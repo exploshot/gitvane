@@ -48,6 +48,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   createStack: notFixtured('createStack'),
   updateStack: notFixtured('updateStack'),
   deleteStack: notFixtured('deleteStack'),
+  previewStackImport: notFixtured('previewStackImport'),
+  confirmStackImport: notFixtured('confirmStackImport'),
   reconcileStack: notFixtured('reconcileStack'),
   getStackProviderProjection: notFixtured('getStackProviderProjection'),
   detectStackMerge: notFixtured('detectStackMerge'),

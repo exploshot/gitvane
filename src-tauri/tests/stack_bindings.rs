@@ -1,4 +1,4 @@
-const STACK_CONTRACT_TYPES: [&str; 21] = [
+const STACK_CONTRACT_TYPES: [&str; 22] = [
     "Stack",
     "StackId",
     "StackForeignSnapshot",
@@ -10,6 +10,7 @@ const STACK_CONTRACT_TYPES: [&str; 21] = [
     "StackProvenance",
     "StackProviderBinding",
     "StackImportPreview",
+    "StackImportOutcome",
     "StackImportRecord",
     "StackNodeOutcome",
     "StackOperation",
@@ -69,7 +70,7 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             .unwrap()
             .to_string()
     };
-    let expectations: [(&str, &[&str], &[&str]); 9] = [
+    let expectations: [(&str, &[&str], &[&str]); 10] = [
         (
             "StackStepAction",
             &[
@@ -145,6 +146,16 @@ fn stack_contract_exports_camel_case_dag_types_once() {
                 "frozenBranches: string[]",
             ],
             &["tool:", "snapshotDigest"],
+        ),
+        (
+            "StackImportOutcome",
+            &[
+                "record: StackImportRecord",
+                "importedStacks: Stack[]",
+                "rewrittenStacks: Stack[]",
+                "removedStackIds: StackId[]",
+            ],
+            &["imported_stacks", "rewritten_stacks", "removed_stack_ids"],
         ),
         (
             "Stack",

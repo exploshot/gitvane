@@ -6,9 +6,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::Error;
 use shared_types::{
-    JobId, Stack, StackBackupRestore, StackEdge, StackId, StackMergeDetection,
-    StackMergeProviderHint, StackOperation, StackOperationId, StackPreview,
-    StackProviderProjection, StackReconciliation,
+    ForeignStackTool, JobId, Stack, StackBackupRestore, StackEdge, StackId, StackImportOutcome,
+    StackImportPreview, StackMembershipChoice, StackMergeDetection, StackMergeProviderHint,
+    StackOperation, StackOperationId, StackPreview, StackProviderProjection, StackReconciliation,
 };
 use tauri::{Manager, State};
 
@@ -45,6 +45,8 @@ const UPDATE_STACK_COMMAND: &str = "update_stack";
 const DELETE_STACK_COMMAND: &str = "delete_stack";
 const RECONCILE_STACK_COMMAND: &str = "reconcile_stack";
 const GET_STACK_PROVIDER_PROJECTION_COMMAND: &str = "get_stack_provider_projection";
+const CONFIRM_STACK_IMPORT_COMMAND: &str = "confirm_stack_import";
+const IMPORTED_PROVENANCE_EXPECTED: &str = "import plan holds a stack without imported provenance";
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
 // see NGG-417: keep the N most recently updated operations' restore refs per
 // stack; older ones are pruned after each restack step that can create one.
@@ -228,12 +230,19 @@ fn stacks_for_membership_check(
     repository_identity: &str,
     excluding_id: &str,
 ) -> shared_errors::Result<Vec<Stack>> {
+    Ok(stacks_for_repository(store, repository_identity)?
+        .into_iter()
+        .filter(|stack| stack.id.as_str() != excluding_id)
+        .collect())
+}
+
+fn stacks_for_repository(
+    store: &store::SqlStore,
+    repository_identity: &str,
+) -> shared_errors::Result<Vec<Stack>> {
     let records = block_on(store.list_stacks_for_repository(repository_identity.to_string()))?;
     let mut stacks = Vec::with_capacity(records.len());
     for record in records {
-        if record.id == excluding_id {
-            continue;
-        }
         let with_import = if matches!(record.provenance, store::StackProvenanceRecord::Imported) {
             let stack_id = record.id.clone();
             block_on(
@@ -241,7 +250,7 @@ fn stacks_for_membership_check(
             )?
             .ok_or_else(|| Error::RecordNotFound {
                 table: store::STACK_TABLE,
-                detail: format!("membership check: {STACK_RECORD_VANISHED}: {stack_id}"),
+                detail: format!("{STACK_RECORD_VANISHED}: {stack_id}"),
             })?
         } else {
             store::StackWithImport { stack: record, import: None }
@@ -734,6 +743,129 @@ pub async fn create_stack_impl(
     .await
 }
 
+pub async fn preview_stack_import_impl(
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    tool: ForeignStackTool,
+) -> Result<Option<StackImportPreview>, IpcError> {
+    let target = repo_path.clone();
+    dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |identity_path| -> shared_errors::Result<Option<StackImportPreview>> {
+            let repository_identity = path_to_utf8_owned(&identity_path)?;
+            if git_engine::detect_foreign_stack(&target, tool)?.is_none() {
+                return Ok(None);
+            }
+            let existing_stacks = stacks_for_repository(&store, &repository_identity)?;
+            let request = git_engine::ForeignStackImportRequest {
+                repo_path: &target,
+                tool,
+                repository_identity: &repository_identity,
+            };
+            git_engine::preview_foreign_stack_import(&request, &existing_stacks, now_unix_ms()?)
+                .map(Some)
+        },
+    )
+    .await
+}
+
+pub async fn confirm_stack_import_impl(
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    tool: ForeignStackTool,
+    preview: StackImportPreview,
+    choices: Vec<StackMembershipChoice>,
+) -> Result<StackImportOutcome, IpcError> {
+    dispatch::run_repository_stack_mutation(
+        None,
+        repo_path,
+        None,
+        move |canonical, _context| -> shared_errors::Result<StackImportOutcome> {
+            let workspace = restack_workspace(&canonical)?;
+            let existing_stacks = stacks_for_repository(&store, &workspace.repository_identity)?;
+            let request = git_engine::ForeignStackImportRequest {
+                repo_path: &workspace.repo_path,
+                tool,
+                repository_identity: &workspace.repository_identity,
+            };
+            let imported_at = now_unix_ms()?;
+            let plan = git_engine::confirm_foreign_stack_import(
+                &request,
+                &existing_stacks,
+                &preview,
+                &choices,
+                imported_at,
+            )?;
+            let application = stack_import_application(
+                &store,
+                &workspace.repository_identity,
+                &plan.imported_stacks,
+                &plan.rewritten_existing_stacks,
+                &plan.emptied_existing_stack_ids,
+                imported_at,
+            )?;
+            block_on(store.apply_stack_import(application))?;
+            Ok(StackImportOutcome {
+                record: plan.record,
+                imported_stacks: plan.imported_stacks,
+                rewritten_stacks: plan.rewritten_existing_stacks,
+                removed_stack_ids: plan.emptied_existing_stack_ids,
+            })
+        },
+    )
+    .await
+}
+
+fn stack_import_application(
+    store: &store::SqlStore,
+    repository_identity: &str,
+    imported_stacks: &[Stack],
+    rewritten_stacks: &[Stack],
+    removed_stack_ids: &[StackId],
+    timestamp: i64,
+) -> shared_errors::Result<store::StackImportApplication> {
+    let mut imported = Vec::with_capacity(imported_stacks.len());
+    for stack in imported_stacks {
+        let created_at =
+            stack_created_at(store, stack.id.as_str(), repository_identity, timestamp)?;
+        let record = stack_to_stored(stack, created_at, timestamp)?;
+        let import = stack_import_record_for(stack).ok_or_else(|| Error::Validation {
+            reason: format!(
+                "{CONFIRM_STACK_IMPORT_COMMAND}: {IMPORTED_PROVENANCE_EXPECTED}: {}",
+                stack.id.as_str()
+            ),
+        })?;
+        imported.push(store::StackImportWrite { stack: record, import });
+    }
+    let mut rewritten = Vec::with_capacity(rewritten_stacks.len());
+    for stack in rewritten_stacks {
+        let created_at =
+            stack_created_at(store, stack.id.as_str(), repository_identity, timestamp)?;
+        rewritten.push(stack_to_stored(stack, created_at, timestamp)?);
+    }
+    Ok(store::StackImportApplication {
+        repository_identity: repository_identity.to_string(),
+        imported,
+        rewritten,
+        removed_stack_ids: removed_stack_ids.iter().map(|id| id.as_str().to_string()).collect(),
+    })
+}
+
+fn stack_created_at(
+    store: &store::SqlStore,
+    stack_id: &str,
+    repository_identity: &str,
+    fallback_unix_ms: i64,
+) -> shared_errors::Result<i64> {
+    let existing =
+        block_on(store.load_stack(stack_id.to_string(), repository_identity.to_string()))?;
+    match existing {
+        Some(record) => Ok(record.created_at_unix_ms),
+        None => Ok(fallback_unix_ms),
+    }
+}
+
 pub async fn update_stack_impl(
     store: Arc<store::SqlStore>,
     repo_path: String,
@@ -1096,6 +1228,28 @@ pub async fn delete_stack(
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
     delete_stack_impl(store.inner().clone(), repo_path, stack_id).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_stack_import(
+    repo_path: String,
+    tool: ForeignStackTool,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Option<StackImportPreview>, IpcError> {
+    preview_stack_import_impl(store.inner().clone(), repo_path, tool).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_stack_import(
+    repo_path: String,
+    tool: ForeignStackTool,
+    preview: StackImportPreview,
+    choices: Vec<StackMembershipChoice>,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<StackImportOutcome, IpcError> {
+    confirm_stack_import_impl(store.inner().clone(), repo_path, tool, preview, choices).await
 }
 
 #[tauri::command]

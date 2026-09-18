@@ -43,6 +43,7 @@ use crate::sql::records::{
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::stack;
+use crate::sql::stack::StackImportApplication;
 use crate::sql::stack_operation;
 use crate::sql::stack_records::{
     StackImportRecord, StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
@@ -970,6 +971,10 @@ impl SqlStore {
         import: StackImportRecord,
     ) -> Result<()> {
         self.call(move |connection| stack::import_stack(connection, &stack_record, &import)).await
+    }
+
+    pub async fn apply_stack_import(&self, application: StackImportApplication) -> Result<()> {
+        self.call(move |connection| stack::apply_stack_import(connection, &application)).await
     }
 
     pub async fn load_stack(

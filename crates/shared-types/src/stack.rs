@@ -193,6 +193,15 @@ pub struct StackImportPreview {
     pub frozen_branches: Vec<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackImportOutcome {
+    pub record: StackImportRecord,
+    pub imported_stacks: Vec<Stack>,
+    pub rewritten_stacks: Vec<Stack>,
+    pub removed_stack_ids: Vec<StackId>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum StackMergeKind {

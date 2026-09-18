@@ -12,9 +12,10 @@ use ngg::error::refusal::{IpcRefusal, IpcStackRefusal};
 use ngg::error::IpcErrorCode;
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase, Stack,
-    StackEdge, StackId, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
-    StackNodeOutcome, StackOperationState, StackPauseReason, StackProviderBinding,
+    ForeignStackTool, JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId,
+    JobPhase, Stack, StackEdge, StackId, StackMembershipChoice, StackMembershipKeep,
+    StackMergeDetection, StackMergeKind, StackMergeProviderHint, StackNodeOutcome,
+    StackOperationState, StackPauseReason, StackProvenance, StackProviderBinding,
 };
 
 const TEST_IDENTITY: &str = "ngg-374-test-identity";
@@ -23,6 +24,12 @@ const TRUNK_FILE: &str = "trunk.txt";
 const BRANCH_A: &str = "stack/a";
 const BRANCH_B: &str = "stack/b";
 const CANCEL_AT_BOUNDARY: u32 = 2;
+const IMPORT_TOOL: ForeignStackTool = ForeignStackTool::GhStack;
+const GH_STACK_METADATA_FILE: &str = "gh-stack";
+const GIT_DIRECTORY: &str = ".git";
+const IMPORT_SCHEMA_VERSION: u64 = 1;
+const EXISTING_IMPORT_STACK_ID: &str = "ngg-411-existing-stack";
+const MOVED_BRANCH_SUFFIX: &str = "-moved";
 const FIRST_BOUNDARY: u32 = 0;
 const ONE_BOUNDARY: u32 = 1;
 
@@ -128,6 +135,25 @@ fn enroll(path: &Path) {
         ngg::ipc::dispatch::GrantSource::UserDialog,
     )
     .unwrap();
+}
+
+fn write_gh_stack_metadata(path: &Path) {
+    let document = serde_json::json!({
+        "schemaVersion": IMPORT_SCHEMA_VERSION,
+        "stacks": [{
+            "trunk": { "branch": TRUNK_BRANCH },
+            "branches": [{ "branch": BRANCH_A }, { "branch": BRANCH_B }],
+        }],
+    });
+    std::fs::write(
+        path.join(GIT_DIRECTORY).join(GH_STACK_METADATA_FILE),
+        serde_json::to_vec(&document).unwrap(),
+    )
+    .unwrap();
+}
+
+fn branch_names(stack: &Stack) -> Vec<String> {
+    stack.nodes.iter().map(|node| node.branch_name.clone()).collect()
 }
 
 fn job(sequence: u32) -> JobId {
@@ -695,6 +721,96 @@ async fn delete_stack_removes_a_persisted_stack_and_rejects_an_unknown_stack_id(
             .await
             .unwrap_err();
     assert!(matches!(redelete.code, IpcErrorCode::NotFound));
+}
+
+#[tokio::test]
+async fn confirm_stack_import_applies_the_submitted_membership_and_refuses_an_unoffered_choice() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let discovered = build_linear_two_node_stack(path);
+    enroll(path);
+    write_gh_stack_metadata(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let mut existing = discovered;
+    existing.id = StackId::new(EXISTING_IMPORT_STACK_ID.to_string());
+    existing.nodes.retain(|node| node.branch_name == BRANCH_A);
+    existing.edges.retain(|edge| edge.child_branch == BRANCH_A);
+    assert_eq!(existing.nodes.len(), 1);
+    assert_eq!(existing.edges.len(), 1);
+    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), existing.clone())
+        .await
+        .unwrap();
+
+    let preview = ngg::stack_commands::preview_stack_import_impl(
+        store.clone(),
+        repo_path.clone(),
+        IMPORT_TOOL,
+    )
+    .await
+    .unwrap()
+    .expect("gh-stack metadata is present and importable");
+    assert_eq!(preview.stacks.len(), 1);
+    assert_eq!(preview.membership_choices.len(), 1);
+    let offered = preview.membership_choices[0].clone();
+    assert_eq!(offered.branch_name, BRANCH_A);
+    assert_eq!(offered.existing_stack_id, existing.id);
+
+    let moved_branch = format!("{BRANCH_A}{MOVED_BRANCH_SUFFIX}");
+    assert!(preview.membership_choices.iter().all(|choice| choice.branch_name != moved_branch));
+    let stale = StackMembershipChoice { branch_name: moved_branch, ..offered.clone() };
+    let refused = ngg::stack_commands::confirm_stack_import_impl(
+        store.clone(),
+        repo_path.clone(),
+        IMPORT_TOOL,
+        preview.clone(),
+        vec![stale],
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(refused.code, IpcErrorCode::Stack));
+    assert!(matches!(
+        refused.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignMembershipChoiceUnoffered })
+    ));
+    let unchanged = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
+        .await
+        .unwrap();
+    assert_eq!(unchanged.len(), 1);
+    assert_eq!(unchanged[0].id, existing.id);
+
+    let keep_existing = StackMembershipChoice { keep: StackMembershipKeep::Existing, ..offered };
+    let outcome = ngg::stack_commands::confirm_stack_import_impl(
+        store.clone(),
+        repo_path.clone(),
+        IMPORT_TOOL,
+        preview.clone(),
+        vec![keep_existing],
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.record.snapshot, preview.snapshot);
+    assert_eq!(outcome.imported_stacks.len(), 1);
+    assert!(outcome.rewritten_stacks.is_empty());
+    assert!(outcome.removed_stack_ids.is_empty());
+    assert_eq!(branch_names(&outcome.imported_stacks[0]), vec![BRANCH_B.to_string()]);
+
+    let persisted =
+        ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+    assert_eq!(persisted.len(), 2);
+    let imported = persisted
+        .iter()
+        .find(|stack| stack.id == outcome.imported_stacks[0].id)
+        .expect("the imported stack is persisted");
+    assert_eq!(branch_names(imported), vec![BRANCH_B.to_string()]);
+    assert!(matches!(imported.provenance, StackProvenance::Imported { .. }));
+    let kept = persisted
+        .iter()
+        .find(|stack| stack.id == existing.id)
+        .expect("the existing stack keeps its membership");
+    assert_eq!(branch_names(kept), vec![BRANCH_A.to_string()]);
 }
 
 #[tokio::test]

@@ -10,6 +10,7 @@ import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_COPY,
+  STACK_MEMBERSHIP_KEEP_OPTIONS,
   STACK_NODE_VERDICT_LABELS,
   STACK_OPERATION_STATE_LABELS,
   STACK_REFUSAL_COPY,
@@ -24,7 +25,9 @@ import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
   diamondStackFixture,
+  graphiteImportPreviewFixture,
   graphiteSnapshotFixture,
+  GRAPHITE_TOOL,
   mergedDetectionFixture,
   NODE_A_SHA,
   NODE_B_SHA,
@@ -33,6 +36,7 @@ import {
   RESTACKED_B_SHA,
   stackBackupRestoreFixture,
   stackEdge,
+  stackImportOutcomeFixture,
   stackNode,
   stackNodePreview,
   stackOperationFixture,
@@ -40,7 +44,7 @@ import {
   stackPreviewFixture,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
-import type { IpcError, Stack, StackOperation } from '@/types/generated/bindings'
+import type { IpcError, Stack, StackImportPreview, StackOperation } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   listStacksForRepository: vi.fn(),
@@ -55,6 +59,8 @@ const mockCommands = vi.hoisted(() => ({
   createStack: vi.fn(),
   updateStack: vi.fn(),
   deleteStack: vi.fn(),
+  previewStackImport: vi.fn(),
+  confirmStackImport: vi.fn(),
   reconcileStack: vi.fn(),
   detectStackMerge: vi.fn(),
   reparentStackOntoMergedUpstream: vi.fn(),
@@ -137,6 +143,7 @@ const MUTATING_COMMANDS = [
   mockCommands.createStack,
   mockCommands.updateStack,
   mockCommands.deleteStack,
+  mockCommands.confirmStackImport,
   mockCommands.reconcileStack,
   mockCommands.reparentStackOntoMergedUpstream,
   mockCommands.resetBranch,
@@ -152,6 +159,7 @@ beforeEach(() => {
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
   mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'notMerged' }))
+  mockCommands.previewStackImport.mockResolvedValue(ok(null))
 })
 
 function liveTips(stacks: readonly Stack[] = [], overrides: Readonly<Record<string, string>> = {}): ReadonlyMap<string, string> {
@@ -190,6 +198,18 @@ async function appliedRestack(operation: StackOperation = stackOperationFixture(
   await mounted.wrapper.get('[data-stack-apply-restack]').trigger('click')
   await flushPromises()
   return { ...mounted, operation }
+}
+
+async function importPreviewPanel(preview: StackImportPreview) {
+  mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+  mockCommands.previewStackImport.mockImplementation(async (_path: string, tool: string) =>
+    ok(tool === GRAPHITE_TOOL ? preview : null),
+  )
+  const mounted = panel()
+  await flushPromises()
+  await mounted.wrapper.get('[data-stack-open-import-preview]').trigger('click')
+  await flushPromises()
+  return mounted
 }
 
 describe('GcStackPanel', () => {
@@ -711,5 +731,55 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-stack-load-error]').text()).toContain('repository is locked')
     expect(wrapper.find('[data-stack-empty]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-build-preview]').exists()).toBe(false)
+  })
+
+  it('submits the membership selection the user changed, not the previewed default', async () => {
+    const preview = graphiteImportPreviewFixture()
+    expect(preview.membershipChoices.length).toBeGreaterThan(0)
+    expect(preview.membershipChoices.every((choice) => choice.keep === 'imported')).toBe(true)
+    mockCommands.confirmStackImport.mockResolvedValue(ok(stackImportOutcomeFixture(preview)))
+
+    const { wrapper } = await importPreviewPanel(preview)
+
+    const options = wrapper.findAll('[data-stack-import-membership-option]')
+    expect(options).toHaveLength(preview.membershipChoices.length * STACK_MEMBERSHIP_KEEP_OPTIONS.length)
+    expect(mutatingCalls()).toBe(0)
+
+    for (const choice of preview.membershipChoices) {
+      await wrapper.get(`[data-stack-import-membership-option="${choice.branchName}:existing"]`).trigger('change')
+    }
+    await wrapper.get('[data-stack-confirm-import]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
+    const submitted = mockCommands.confirmStackImport.mock.calls[0]
+    expect(submitted[0]).toBe(repoPath)
+    expect(submitted[1]).toBe(GRAPHITE_TOOL)
+    expect(submitted[2]).toEqual(preview)
+    expect(submitted[3]).toEqual(preview.membershipChoices.map((choice) => ({ ...choice, keep: 'existing' })))
+  })
+
+  it('renders the typed refusal when the submitted membership selection no longer matches the preview', async () => {
+    const preview = graphiteImportPreviewFixture()
+    expect(preview.membershipChoices.length).toBeGreaterThan(0)
+    mockCommands.confirmStackImport.mockResolvedValue({
+      status: 'error' as const,
+      error: {
+        code: 'stack' as const,
+        message: RAW_IPC_MESSAGE,
+        refusal: { kind: 'stack' as const, reason: 'foreignMembershipChoiceUnoffered' as const },
+      } as IpcError,
+    })
+
+    const { wrapper } = await importPreviewPanel(preview)
+    await wrapper.get('[data-stack-confirm-import]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
+    const refusalText = wrapper.get('[data-stack-import-error]').text()
+    expect(refusalText).toContain(STACK_REFUSAL_COPY.foreignMembershipChoiceUnoffered)
+    expect(refusalText).not.toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-stack-import-membership-option]').length).toBeGreaterThan(0)
   })
 })

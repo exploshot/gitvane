@@ -3,17 +3,17 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use git2::{ErrorCode, Oid, Repository};
 use sha2::{Digest, Sha256};
-use shared_errors::Error;
+use shared_errors::{Error, StackRejection};
 use shared_types::{
-    Stack, StackEdge, StackForeignSnapshot, StackId, StackImportBindingHint, StackImportPreview,
-    StackImportRecord, StackMembershipChoice, StackMembershipKeep, StackNode, StackProvenance,
-    StackUnimportableItem, StackUnimportableReason, STACK_SCHEMA_VERSION,
+    ForeignStackTool, Stack, StackEdge, StackForeignSnapshot, StackId, StackImportBindingHint,
+    StackImportPreview, StackImportRecord, StackMembershipChoice, StackMembershipKeep, StackNode,
+    StackProvenance, StackUnimportableItem, StackUnimportableReason, STACK_SCHEMA_VERSION,
 };
 
 use super::source::canonical_oid_text;
 use super::{tool_label, ForeignBranch, ForeignFork, ForeignRead, ForeignStack, StackImportPlan};
 use crate::repository::git_err;
-use crate::stack_graph::{validate_stack, validate_stack_membership, CommitAncestry};
+use crate::stack_graph::{rejected, validate_stack, validate_stack_membership, CommitAncestry};
 use crate::stack_repository::StackRepository;
 use crate::validation::local_branch_name_is_valid;
 
@@ -23,8 +23,6 @@ const IMPORTED_STACK_ID_PREFIX: &str = "imported-";
 const FIELD_SEPARATOR: [u8; 1] = [0];
 const DIGEST_ENCODING_REASON: &str = "foreign stack state could not be encoded for its digest";
 const DUPLICATE_BRANCH_REASON: &str = "foreign stack lists the same branch more than once";
-const CHOICES_MISMATCH_REASON: &str =
-    "membership choices do not answer exactly the choices of the import preview";
 const EXISTING_STACK_MISSING_REASON: &str =
     "membership choice names a stack that is not among the existing stacks";
 
@@ -116,7 +114,8 @@ pub(crate) fn build_plan(
     choices: &[StackMembershipChoice],
     imported_at_unix_ms: i64,
 ) -> Result<StackImportPlan, Error> {
-    let keep_by_choice = answered_choices(&rebuilt.membership_choices, choices)?;
+    let keep_by_choice =
+        answered_choices(rebuilt.snapshot.tool, &rebuilt.membership_choices, choices)?;
     let mut imported_stacks: Vec<Stack> = rebuilt
         .stacks
         .into_iter()
@@ -492,20 +491,35 @@ fn replace_branch(stack: &mut Stack, imported: &Stack, branch_name: &str) {
 }
 
 fn answered_choices(
+    tool: ForeignStackTool,
     offered: &[StackMembershipChoice],
     answered: &[StackMembershipChoice],
 ) -> Result<BTreeMap<ChoiceKey, StackMembershipKeep>, Error> {
-    let mismatch = || Error::Validation { reason: CHOICES_MISMATCH_REASON.to_string() };
+    let label = tool_label(tool);
     let offered_keys: BTreeSet<ChoiceKey> = offered.iter().map(choice_key).collect();
     let mut keep_by_choice = BTreeMap::new();
     for choice in answered {
         let key = choice_key(choice);
-        if !offered_keys.contains(&key) || keep_by_choice.insert(key, choice.keep).is_some() {
-            return Err(mismatch());
+        if !offered_keys.contains(&key) {
+            return Err(rejected(StackRejection::ForeignMembershipChoiceUnoffered {
+                tool: label.to_string(),
+                branch_name: choice.branch_name.clone(),
+            }));
+        }
+        if keep_by_choice.insert(key, choice.keep).is_some() {
+            return Err(rejected(StackRejection::ForeignMembershipChoiceDuplicated {
+                tool: label.to_string(),
+                branch_name: choice.branch_name.clone(),
+            }));
         }
     }
-    if keep_by_choice.len() != offered_keys.len() {
-        return Err(mismatch());
+    if let Some((branch_name, _, _)) =
+        offered_keys.iter().find(|key| !keep_by_choice.contains_key(*key))
+    {
+        return Err(rejected(StackRejection::ForeignMembershipChoiceUnanswered {
+            tool: label.to_string(),
+            branch_name: branch_name.clone(),
+        }));
     }
     Ok(keep_by_choice)
 }

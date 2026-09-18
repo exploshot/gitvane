@@ -74,6 +74,8 @@ export const STACK_MEMBERSHIP_KEEP_LABELS = {
   imported: 'Use the imported stack membership',
 } as const satisfies Record<StackMembershipKeep, string>
 
+export const STACK_MEMBERSHIP_KEEP_OPTIONS = ['existing', 'imported'] as const satisfies readonly StackMembershipKeep[]
+
 export type StackRestoreRefusal = Extract<IpcStackRefusal, `restackRestore${string}`>
 
 export const STACK_RESTORE_REFUSAL_COPY = {
@@ -93,6 +95,9 @@ export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
   foreignSchemaUnsupported: 'This foreign stack format is not supported by this version of GitVane.',
   foreignToolBusy: 'The foreign stack tool is mid-operation. Try the import again once it finishes.',
   foreignStateChanged: 'The foreign stack changed since this preview was built. Re-import to see the current state.',
+  foreignMembershipChoiceUnoffered: 'A membership choice in this import names a branch the preview never offered. Review the import again.',
+  foreignMembershipChoiceDuplicated: 'A branch in this import was given more than one membership choice. Review the import again.',
+  foreignMembershipChoiceUnanswered: 'A branch in this import still needs a membership choice before it can be imported.',
   joinMergeGateClosed: 'A join in this stack has unmerged secondary parents. Resolve them before restacking through the join.',
   restackPreviewStale: 'The stack changed since this preview was built. Preview again before applying.',
   checkedOutBranchDirty: 'A branch in this stack is checked out with uncommitted changes. Commit or stash first.',
@@ -201,8 +206,6 @@ export const STACK_COPY = {
   importConfirm: 'Import',
   importing: 'Importing…',
   importFailed: 'Import failed.',
-  importRolledBack: 'The import was refused and every stack it had already created was removed.',
-  importRollbackFailed: 'The import was refused and some stacks it created could not be removed. Review the stack list.',
   importHandoff: (tool: string) => `Now managed by GitVane; ${tool} metadata was left unchanged; further ${tool} changes are not picked up.`,
   reimportOffer: 'The foreign stack changed. Review the updated import preview.',
 

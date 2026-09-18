@@ -12,11 +12,26 @@ use crate::sql::tables::{STACK_IMPORT_TABLE, STACK_TABLE};
 pub const WRITE_STACK_OPERATION: &str = "write_stack";
 pub const IMPORT_STACK_OPERATION: &str = "import_stack";
 pub const DELETE_STACK_OPERATION: &str = "delete_stack";
+pub const APPLY_STACK_IMPORT_OPERATION: &str = "apply_stack_import";
 
 const NON_IMPORTED_PROVENANCE_REQUIRED: &str =
     "write_stack rejects imported provenance; use import_stack";
 const IMPORTED_PROVENANCE_REQUIRED: &str =
     "import_stack requires imported provenance; use write_stack";
+const IMPORT_REPOSITORY_MISMATCH: &str =
+    "apply_stack_import received a stack of another repository identity";
+
+pub struct StackImportWrite {
+    pub stack: StackRecord,
+    pub import: StackImportRecord,
+}
+
+pub struct StackImportApplication {
+    pub repository_identity: String,
+    pub imported: Vec<StackImportWrite>,
+    pub rewritten: Vec<StackRecord>,
+    pub removed_stack_ids: Vec<String>,
+}
 
 pub fn write_stack(connection: &mut SqliteConnection, record: &StackRecord) -> Result<()> {
     if matches!(record.provenance, StackProvenanceRecord::Imported) {
@@ -121,6 +136,67 @@ pub fn delete_stack(
                 .into());
             }
             Ok(StackRepository::delete_scoped(conn, id, repository_identity)?)
+        }),
+    )
+}
+
+pub fn apply_stack_import(
+    connection: &mut SqliteConnection,
+    application: &StackImportApplication,
+) -> Result<()> {
+    let identity = application.repository_identity.as_str();
+    for write in &application.imported {
+        if !matches!(write.stack.provenance, StackProvenanceRecord::Imported) {
+            return Err(Error::Validation { reason: IMPORTED_PROVENANCE_REQUIRED.to_string() });
+        }
+    }
+    for record in
+        application.imported.iter().map(|write| &write.stack).chain(&application.rewritten)
+    {
+        if record.repository_identity != identity {
+            return Err(Error::Validation { reason: IMPORT_REPOSITORY_MISMATCH.to_string() });
+        }
+    }
+    unwrap_transaction(
+        APPLY_STACK_IMPORT_OPERATION,
+        STACK_IMPORT_TABLE,
+        connection.transaction::<(), SqlTransactionError, _>(|conn| {
+            for record in
+                application.imported.iter().map(|write| &write.stack).chain(&application.rewritten)
+            {
+                if StackOperationRepository::has_incomplete_for_stack(conn, &record.id, identity)? {
+                    return Err(Error::Stack {
+                        reason: StackRejection::IncompleteOperationsBlockWrite {
+                            stack_id: record.id.clone(),
+                        },
+                    }
+                    .into());
+                }
+            }
+            for stack_id in &application.removed_stack_ids {
+                if StackOperationRepository::has_incomplete_for_stack(conn, stack_id, identity)? {
+                    return Err(Error::Stack {
+                        reason: StackRejection::IncompleteOperationsBlockDelete {
+                            stack_id: stack_id.clone(),
+                        },
+                    }
+                    .into());
+                }
+            }
+            for write in &application.imported {
+                StackRepository::upsert(conn, &write.stack)?;
+                StackRepository::upsert_import(conn, &write.stack.id, &write.import)?;
+            }
+            for record in &application.rewritten {
+                StackRepository::upsert(conn, record)?;
+                if !matches!(record.provenance, StackProvenanceRecord::Imported) {
+                    StackRepository::delete_import(conn, &record.id)?;
+                }
+            }
+            for stack_id in &application.removed_stack_ids {
+                StackRepository::delete_scoped(conn, stack_id, identity)?;
+            }
+            Ok(())
         }),
     )
 }

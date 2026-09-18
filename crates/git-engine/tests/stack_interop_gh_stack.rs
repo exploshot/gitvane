@@ -13,7 +13,7 @@ use git_engine::{
 use serde_json::{json, Value};
 use shared_errors::StackRejection;
 use shared_types::{
-    ForeignStackTool, StackImportBindingHint, StackMembershipChoice, StackMembershipKeep,
+    ForeignStackTool, StackId, StackImportBindingHint, StackMembershipChoice, StackMembershipKeep,
     StackProvenance, StackUnimportableItem, StackUnimportableReason,
 };
 use stack_interop_support::{
@@ -401,19 +401,72 @@ fn branch_already_in_a_stack_offers_a_choice_and_honours_both_answers() {
     assert_eq!(plan.emptied_existing_stack_ids.len(), 1);
     assert_eq!(plan.emptied_existing_stack_ids[0].as_str(), EXISTING_STACK_ID);
 
-    let unanswered =
+    let unanswered = stack_rejection(
         confirm_foreign_stack_import(&request, &existing, &preview, &[], IMPORTED_AT_UNIX_MS)
-            .unwrap_err();
-    assert_validation(unanswered);
-    let doubled = confirm_foreign_stack_import(
-        &request,
-        &existing,
-        &preview,
-        &[offered.clone(), offered],
-        IMPORTED_AT_UNIX_MS,
-    )
-    .unwrap_err();
-    assert_validation(doubled);
+            .unwrap_err(),
+    );
+    assert_eq!(
+        unanswered,
+        StackRejection::ForeignMembershipChoiceUnanswered {
+            tool: TOOL_LABEL.to_string(),
+            branch_name: BRANCH_A.to_string(),
+        }
+    );
+
+    let doubled = stack_rejection(
+        confirm_foreign_stack_import(
+            &request,
+            &existing,
+            &preview,
+            &[offered.clone(), offered.clone()],
+            IMPORTED_AT_UNIX_MS,
+        )
+        .unwrap_err(),
+    );
+    assert_eq!(
+        doubled,
+        StackRejection::ForeignMembershipChoiceDuplicated {
+            tool: TOOL_LABEL.to_string(),
+            branch_name: BRANCH_A.to_string(),
+        }
+    );
+
+    let moved_branch = format!("{BRANCH_A}-moved");
+    let stale = StackMembershipChoice { branch_name: moved_branch.clone(), ..offered.clone() };
+    assert!(preview.membership_choices.iter().all(|choice| choice.branch_name != moved_branch));
+    let unoffered = stack_rejection(
+        confirm_foreign_stack_import(&request, &existing, &preview, &[stale], IMPORTED_AT_UNIX_MS)
+            .unwrap_err(),
+    );
+    assert_eq!(
+        unoffered,
+        StackRejection::ForeignMembershipChoiceUnoffered {
+            tool: TOOL_LABEL.to_string(),
+            branch_name: moved_branch,
+        }
+    );
+
+    let vanished_stack = StackMembershipChoice {
+        imported_stack_id: StackId::new(format!("{}-gone", offered.imported_stack_id.as_str())),
+        ..offered
+    };
+    let rebound = stack_rejection(
+        confirm_foreign_stack_import(
+            &request,
+            &existing,
+            &preview,
+            &[vanished_stack],
+            IMPORTED_AT_UNIX_MS,
+        )
+        .unwrap_err(),
+    );
+    assert_eq!(
+        rebound,
+        StackRejection::ForeignMembershipChoiceUnoffered {
+            tool: TOOL_LABEL.to_string(),
+            branch_name: BRANCH_A.to_string(),
+        }
+    );
 }
 
 #[test]
@@ -476,10 +529,17 @@ fn reimport_over_an_edited_imported_stack_offers_a_choice_per_diverging_node() {
     assert_eq!(offered.imported_stack_id, existing[0].id);
     assert_eq!(offered.keep, StackMembershipKeep::Existing);
 
-    let unanswered =
+    let unanswered = stack_rejection(
         confirm_foreign_stack_import(&request, &existing, &preview, &[], IMPORTED_AT_UNIX_MS)
-            .unwrap_err();
-    assert_validation(unanswered);
+            .unwrap_err(),
+    );
+    assert_eq!(
+        unanswered,
+        StackRejection::ForeignMembershipChoiceUnanswered {
+            tool: TOOL_LABEL.to_string(),
+            branch_name: BRANCH_C.to_string(),
+        }
+    );
 
     let keep_existing =
         StackMembershipChoice { keep: StackMembershipKeep::Existing, ..offered.clone() };

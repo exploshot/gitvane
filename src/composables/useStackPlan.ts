@@ -116,7 +116,7 @@ export function isStackBackupRestore(value: unknown): value is StackBackupRestor
     Array.isArray(value.restoredRefs) && value.restoredRefs.every(isStackRestoredRef)
 }
 
-const FOREIGN_STACK_TOOLS: readonly ForeignStackTool[] = ['ghStack', 'graphite', 'gitButler']
+export const FOREIGN_STACK_TOOLS: readonly ForeignStackTool[] = ['ghStack', 'graphite', 'gitButler']
 
 function isForeignStackTool(value: unknown): value is ForeignStackTool {
   return FOREIGN_STACK_TOOLS.some((tool) => tool === value)
@@ -321,11 +321,4 @@ export function foreignDetectionDigest(detection: ForeignStackDetection): string
 
 export interface StackForeignStackSource {
   detect(repoPath: string): Promise<ForeignStackDetection>
-}
-
-export const unwiredForeignStackSource: StackForeignStackSource = {
-  // see NGG-374: no detectForeignStack IPC command exists yet
-  async detect(): Promise<ForeignStackDetection> {
-    return { kind: 'none' }
-  },
 }

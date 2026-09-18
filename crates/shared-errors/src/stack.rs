@@ -62,6 +62,12 @@ pub enum StackRejection {
     ForeignToolBusy { tool: String },
     #[error("{tool} stack metadata changed since the import preview was built")]
     ForeignStateChanged { tool: String },
+    #[error("{tool} import preview offers no membership choice for branch '{branch_name}'")]
+    ForeignMembershipChoiceUnoffered { tool: String, branch_name: String },
+    #[error("{tool} import was given more than one membership choice for branch '{branch_name}'")]
+    ForeignMembershipChoiceDuplicated { tool: String, branch_name: String },
+    #[error("{tool} import needs a membership choice for branch '{branch_name}'")]
+    ForeignMembershipChoiceUnanswered { tool: String, branch_name: String },
     #[error(
         "join branch '{branch_name}' waits on unmerged parents: {unmerged_secondary_parents:?}"
     )]

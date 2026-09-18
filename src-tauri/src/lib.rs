@@ -208,6 +208,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stack_commands::create_stack,
             stack_commands::update_stack,
             stack_commands::delete_stack,
+            stack_commands::preview_stack_import,
+            stack_commands::confirm_stack_import,
             stack_commands::reconcile_stack,
             stack_commands::get_stack_provider_projection,
             stack_commands::detect_stack_merge,

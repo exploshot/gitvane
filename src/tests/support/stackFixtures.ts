@@ -4,6 +4,7 @@ import type {
   StackBackupRestore,
   StackEdge,
   StackForeignSnapshot,
+  StackImportOutcome,
   StackImportPreview,
   StackMergeDetection,
   StackNode,
@@ -304,6 +305,17 @@ export function graphiteImportPreviewFixture(overrides: Partial<StackImportPrevi
     bindingHints: [{ branchName: 'feature/a', changeRequestNumber: 101 }],
     frozenBranches: ['feature/frozen'],
     ...overrides,
+  }
+}
+
+export const STACK_IMPORTED_AT_UNIX_MS = 1_788_512_400_000
+
+export function stackImportOutcomeFixture(preview: StackImportPreview): StackImportOutcome {
+  return {
+    record: { snapshot: preview.snapshot, importedAtUnixMs: STACK_IMPORTED_AT_UNIX_MS },
+    importedStacks: [...preview.stacks],
+    rewrittenStacks: [],
+    removedStackIds: [],
   }
 }
 

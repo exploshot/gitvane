@@ -81,6 +81,9 @@ pub enum IpcStackRefusal {
     ForeignSchemaUnsupported,
     ForeignToolBusy,
     ForeignStateChanged,
+    ForeignMembershipChoiceUnoffered,
+    ForeignMembershipChoiceDuplicated,
+    ForeignMembershipChoiceUnanswered,
     JoinMergeGateClosed,
     AncestryWalkBoundExceeded,
     TooManyLocalBranches,
@@ -170,6 +173,15 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::ForeignToolBusy { .. } => Self::ForeignToolBusy,
             shared_errors::StackRejection::ForeignStateChanged { .. } => Self::ForeignStateChanged,
+            shared_errors::StackRejection::ForeignMembershipChoiceUnoffered { .. } => {
+                Self::ForeignMembershipChoiceUnoffered
+            }
+            shared_errors::StackRejection::ForeignMembershipChoiceDuplicated { .. } => {
+                Self::ForeignMembershipChoiceDuplicated
+            }
+            shared_errors::StackRejection::ForeignMembershipChoiceUnanswered { .. } => {
+                Self::ForeignMembershipChoiceUnanswered
+            }
             shared_errors::StackRejection::JoinMergeGateClosed { .. } => Self::JoinMergeGateClosed,
             shared_errors::StackRejection::AncestryWalkBoundExceeded { .. } => {
                 Self::AncestryWalkBoundExceeded

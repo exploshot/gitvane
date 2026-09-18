@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
@@ -7,9 +7,11 @@ import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_COPY,
   STACK_MEMBERSHIP_KEEP_LABELS,
+  STACK_MEMBERSHIP_KEEP_OPTIONS,
   STACK_UNIMPORTABLE_REASON_LABELS,
 } from '@/constants/stacks'
 import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
+import type { StackMembershipChoice, StackMembershipKeep } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 
@@ -22,11 +24,32 @@ const importError = computed(() => {
   const error = state.value?.importError ?? null
   return error === null ? null : stackRefusalMessage(error)
 })
-const rollbackNotice = computed(() => {
-  if (state.value?.importRollback === 'rolledBack') return STACK_COPY.importRolledBack
-  if (state.value?.importRollback === 'rollbackFailed') return STACK_COPY.importRollbackFailed
-  return null
-})
+const membershipChoices = computed<readonly StackMembershipChoice[]>(
+  () => detection.value.kind === 'importable' ? detection.value.preview.membershipChoices : [],
+)
+const keepByChoice = ref<Record<string, StackMembershipKeep>>({})
+
+function choiceKey(choice: StackMembershipChoice): string {
+  return `${choice.branchName}\u0000${choice.existingStackId}\u0000${choice.importedStackId}`
+}
+
+function keepFor(choice: StackMembershipChoice): StackMembershipKeep {
+  const chosen = keepByChoice.value[choiceKey(choice)]
+  return chosen === undefined ? choice.keep : chosen
+}
+
+function selectKeep(choice: StackMembershipChoice, keep: StackMembershipKeep): void {
+  keepByChoice.value = { ...keepByChoice.value, [choiceKey(choice)]: keep }
+}
+
+const selectedChoices = computed<StackMembershipChoice[]>(
+  () => membershipChoices.value.map((choice) => ({ ...choice, keep: keepFor(choice) })),
+)
+
+watch(
+  () => detection.value.kind === 'importable' ? detection.value.preview.snapshot.digest : null,
+  () => { keepByChoice.value = {} },
+)
 
 function openPreview(): void {
   showPreview.value = true
@@ -36,7 +59,7 @@ async function confirm(): Promise<void> {
   const current = detection.value
   const repoPath = props.repoPath
   if (repoPath === null || current.kind !== 'importable') return
-  const imported = await stacks.confirmImport(repoPath, current.preview, current.tool)
+  const imported = await stacks.confirmImport(repoPath, current.preview, current.tool, selectedChoices.value)
   if (imported) showPreview.value = false
 }
 
@@ -115,12 +138,23 @@ function dismissHandoff(): void {
 
       <template v-if="detection.preview.membershipChoices.length > 0">
         <p data-stack-import-membership-note class="text-gc-12_5 text-tx2">{{ STACK_COPY.importPreviewMembershipChoice }}</p>
-        <ul class="flex flex-col gap-gc-4">
+        <ul class="flex flex-col gap-gc-8">
           <li
-            v-for="choice in detection.preview.membershipChoices" :key="choice.branchName"
-            :data-stack-import-membership="choice.branchName" class="text-gc-12 text-tx3"
+            v-for="choice in detection.preview.membershipChoices" :key="choiceKey(choice)"
+            :data-stack-import-membership="choice.branchName" class="flex flex-col gap-gc-4 text-gc-12 text-tx3"
           >
-            {{ choice.branchName }} — {{ STACK_MEMBERSHIP_KEEP_LABELS[choice.keep] }}
+            <span class="font-mono">{{ choice.branchName }}</span>
+            <div role="radiogroup" :aria-label="choice.branchName" class="flex flex-col gap-gc-4">
+              <label v-for="keep in STACK_MEMBERSHIP_KEEP_OPTIONS" :key="keep" class="flex items-center gap-gc-4">
+                <input
+                  type="radio" :name="choiceKey(choice)" :value="keep" :checked="keepFor(choice) === keep"
+                  :disabled="state?.importBusy === true"
+                  :data-stack-import-membership-option="`${choice.branchName}:${keep}`"
+                  @change="selectKeep(choice, keep)"
+                >
+                <span>{{ STACK_MEMBERSHIP_KEEP_LABELS[keep] }}</span>
+              </label>
+            </div>
           </li>
         </ul>
       </template>
@@ -133,9 +167,6 @@ function dismissHandoff(): void {
       </div>
       <p v-if="importError !== null" role="alert" data-stack-import-error class="text-gc-12 text-red">
         {{ STACK_COPY.importFailed }} {{ importError }}
-      </p>
-      <p v-if="rollbackNotice !== null" role="alert" data-stack-import-rollback class="text-gc-12 text-tx3">
-        {{ rollbackNotice }}
       </p>
     </section>
   </div>

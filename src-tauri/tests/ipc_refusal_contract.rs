@@ -370,6 +370,53 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
 }
 
 #[test]
+fn stack_import_membership_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::StackRejection as Reason;
+    let cases = [
+        (
+            Reason::ForeignMembershipChoiceUnoffered {
+                tool: "gh-stack".into(),
+                branch_name: "private/branch".into(),
+            },
+            "foreignMembershipChoiceUnoffered",
+        ),
+        (
+            Reason::ForeignMembershipChoiceDuplicated {
+                tool: "gh-stack".into(),
+                branch_name: "private/branch".into(),
+            },
+            "foreignMembershipChoiceDuplicated",
+        ),
+        (
+            Reason::ForeignMembershipChoiceUnanswered {
+                tool: "gh-stack".into(),
+                branch_name: "private/branch".into(),
+            },
+            "foreignMembershipChoiceUnanswered",
+        ),
+    ];
+    let source = include_str!("../../crates/shared-errors/src/stack.rs");
+    let parsed = syn::parse_file(source).unwrap();
+    let variants = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "StackRejection" => Some(&item.variants),
+            _ => None,
+        })
+        .unwrap();
+    let membership_count = variants
+        .iter()
+        .filter(|variant| variant.ident.to_string().starts_with("ForeignMembershipChoice"))
+        .count();
+    assert!(membership_count > 0);
+    assert_eq!(cases.len(), membership_count);
+    for (reason, wire_reason) in cases {
+        assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
+    }
+}
+
+#[test]
 fn branch_hygiene_refusals_preserve_codes_and_serialize_only_discriminants() {
     use shared_errors::BranchHygieneRejection as Reason;
     let cases = [

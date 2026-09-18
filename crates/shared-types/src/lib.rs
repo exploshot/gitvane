@@ -113,12 +113,12 @@ pub mod stack;
 
 pub use stack::{
     ForeignStackTool, ObservedBranchTip, Stack, StackAffectedRef, StackBackupRestore, StackEdge,
-    StackForeignSnapshot, StackId, StackImportBindingHint, StackImportPreview, StackImportRecord,
-    StackMembershipChoice, StackMembershipKeep, StackMergeDetection, StackMergeKind,
-    StackMergePatchPairing, StackMergeProviderHint, StackMergedParent, StackNativeChainOverride,
-    StackNavigationJoin, StackNavigationLink, StackNavigationPosition, StackNavigationView,
-    StackNode, StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict, StackOperation,
-    StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
+    StackForeignSnapshot, StackId, StackImportBindingHint, StackImportOutcome, StackImportPreview,
+    StackImportRecord, StackMembershipChoice, StackMembershipKeep, StackMergeDetection,
+    StackMergeKind, StackMergePatchPairing, StackMergeProviderHint, StackMergedParent,
+    StackNativeChainOverride, StackNavigationJoin, StackNavigationLink, StackNavigationPosition,
+    StackNavigationView, StackNode, StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict,
+    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
     StackOverrideRejectionReason, StackPause, StackPauseReason, StackPreview, StackPreviewEdge,
     StackProjectedBase, StackProjectedChain, StackProvenance, StackProviderBinding,
     StackProviderProjection, StackReconciliation, StackRejectedOverride, StackRestoredRef,

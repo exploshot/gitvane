@@ -105,8 +105,10 @@ pub use repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 pub use repositories::pull_request::HeadReconciliation;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
 pub use stack::{
-    delete_stack, import_stack, list_stacks_for_repository, load_stack, load_stack_with_import,
-    write_stack, DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION, WRITE_STACK_OPERATION,
+    apply_stack_import, delete_stack, import_stack, list_stacks_for_repository, load_stack,
+    load_stack_with_import, write_stack, StackImportApplication, StackImportWrite,
+    APPLY_STACK_IMPORT_OPERATION, DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION,
+    WRITE_STACK_OPERATION,
 };
 pub use stack_operation::{
     append_stack_operation_steps, begin_stack_operation, find_stack_operation,

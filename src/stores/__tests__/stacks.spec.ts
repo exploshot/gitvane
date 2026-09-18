@@ -14,17 +14,23 @@ import {
   GRAPHITE_TOOL,
   linearStackFixture,
   mergedDetectionFixture,
-  NODE_D_SHA,
   partiallyMergedDetectionFixture,
   pausedStackOperationFixture,
   stackEdge,
   stackNode,
   stackBackupRestoreFixture,
+  stackImportOutcomeFixture,
   stackOperationFixture,
   stackPause,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
-import type { IpcError, Stack, StackImportPreview, StackNodePreviewVerdict } from '@/types/generated/bindings'
+import type {
+  ForeignStackTool,
+  IpcError,
+  Stack,
+  StackImportPreview,
+  StackNodePreviewVerdict,
+} from '@/types/generated/bindings'
 
 function chainStackFixture(id: string, seed: number): Stack {
   const parentOid = seed.toString(16).padStart(40, '0')
@@ -49,6 +55,8 @@ const mockCommands = vi.hoisted(() => ({
   createStack: vi.fn(),
   updateStack: vi.fn(),
   deleteStack: vi.fn(),
+  previewStackImport: vi.fn(),
+  confirmStackImport: vi.fn(),
   reconcileStack: vi.fn(),
   detectStackMerge: vi.fn(),
   reparentStackOntoMergedUpstream: vi.fn(),
@@ -63,7 +71,13 @@ vi.mock('@/types/generated/bindings', async () => {
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const err = (message: string) => ({ status: 'error' as const, error: { code: 'ipc' as const, message } })
-const refused = (reason: 'restackPreviewStale' | 'stackAlreadyExists' | 'restackRestorePointMissing') => ({
+const refused = (
+  reason:
+    | 'restackPreviewStale'
+    | 'stackAlreadyExists'
+    | 'restackRestorePointMissing'
+    | 'foreignMembershipChoiceUnoffered',
+) => ({
   status: 'error' as const,
   error: { code: 'stack' as const, message: reason, refusal: { kind: 'stack' as const, reason } } as IpcError,
 })
@@ -86,6 +100,7 @@ const MUTATING_COMMANDS = [
   mockCommands.createStack,
   mockCommands.updateStack,
   mockCommands.deleteStack,
+  mockCommands.confirmStackImport,
   mockCommands.reconcileStack,
   mockCommands.reparentStackOntoMergedUpstream,
   mockCommands.resetBranch,
@@ -503,12 +518,31 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).upstreamMergeBanner?.stackId).toBe(stackMerge.id)
   })
 
-  it('imports a detected foreign stack with no mutating call before confirm, then one createStack per previewed stack', async () => {
+  it('detects an importable foreign stack over previewStackImport without a mutating call', async () => {
+    const preview: StackImportPreview = graphiteImportPreviewFixture()
+    mockCommands.previewStackImport.mockImplementation(async (_repoPath: string, tool: ForeignStackTool) =>
+      ok(tool === GRAPHITE_TOOL ? preview : null),
+    )
+    const store = useStacksStore()
+
+    await store.detectImportable(repoPath)
+
+    const probedTools = mockCommands.previewStackImport.mock.calls.map((call) => call[1])
+    expect(probedTools.length).toBeGreaterThan(0)
+    expect(probedTools).toContain(GRAPHITE_TOOL)
+    expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'importable', tool: GRAPHITE_TOOL, preview })
+    expect(mutatingCalls()).toBe(0)
+  })
+
+  it('imports a detected foreign stack with no mutating call before confirm, then one confirmStackImport carrying the submitted selection', async () => {
     const preview: StackImportPreview = graphiteImportPreviewFixture()
     expect(preview.stacks.length).toBeGreaterThan(1)
+    expect(preview.membershipChoices.length).toBeGreaterThan(0)
     const detection: ForeignStackDetection = { kind: 'importable', tool: GRAPHITE_TOOL, preview }
     const source: StackForeignStackSource = { detect: vi.fn(async () => detection) }
-    mockCommands.createStack.mockImplementation(async (_repoPath: string, stack: unknown) => ok(stack))
+    const choices = preview.membershipChoices.map((choice) => ({ ...choice, keep: 'existing' as const }))
+    expect(choices.every((choice) => choice.keep === 'existing')).toBe(true)
+    mockCommands.confirmStackImport.mockResolvedValue(ok(stackImportOutcomeFixture(preview)))
     mockCommands.listStacksForRepository.mockResolvedValue(ok(preview.stacks))
     const store = useStacksStore()
 
@@ -516,77 +550,36 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).importDetection).toEqual(detection)
     expect(mutatingCalls()).toBe(0)
 
-    expect(await store.confirmImport(repoPath, preview, GRAPHITE_TOOL)).toBe(true)
-    expect(mockCommands.createStack).toHaveBeenCalledTimes(preview.stacks.length)
+    expect(await store.confirmImport(repoPath, preview, GRAPHITE_TOOL, choices)).toBe(true)
+    expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
+    expect(mockCommands.confirmStackImport).toHaveBeenCalledWith(repoPath, GRAPHITE_TOOL, preview, choices)
+    expect(mutatingCalls()).toBe(1)
     expect(store.stateFor(repoPath).showHandoffNotice).toBe(true)
     expect(store.stateFor(repoPath).handoffTool).toBe(GRAPHITE_TOOL)
     expect(store.stateFor(repoPath).importDetection).toEqual({ kind: 'none' })
   })
 
-  it('rolls back every stack it created when a later createStack is refused', async () => {
+  it('surfaces a typed membership refusal for a selection the preview never offered', async () => {
     const preview = graphiteImportPreviewFixture()
-    expect(preview.stacks.length).toBeGreaterThan(1)
-    mockCommands.createStack
-      .mockResolvedValueOnce(ok(preview.stacks[0]))
-      .mockResolvedValue(refused('stackAlreadyExists'))
-    mockCommands.deleteStack.mockResolvedValue(ok(null))
+    expect(preview.membershipChoices.length).toBeGreaterThan(0)
+    const staleChoices = preview.membershipChoices.map((choice) => ({
+      ...choice,
+      branchName: `${choice.branchName}-moved`,
+    }))
+    expect(staleChoices.every((choice) =>
+      !preview.membershipChoices.some((offered) => offered.branchName === choice.branchName),
+    )).toBe(true)
+    mockCommands.confirmStackImport.mockResolvedValue(refused('foreignMembershipChoiceUnoffered'))
     mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
     const store = useStacksStore()
 
-    expect(await store.confirmImport(repoPath, preview, GRAPHITE_TOOL)).toBe(false)
+    expect(await store.confirmImport(repoPath, preview, GRAPHITE_TOOL, staleChoices)).toBe(false)
 
-    expect(mockCommands.deleteStack).toHaveBeenCalledTimes(1)
-    expect(mockCommands.deleteStack).toHaveBeenCalledWith(repoPath, preview.stacks[0].id)
-    expect(store.stateFor(repoPath).importRollback).toBe('rolledBack')
+    expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
+    expect(mutatingCalls()).toBe(1)
     expect(store.stateFor(repoPath).showHandoffNotice).toBe(false)
     const importError = store.stateFor(repoPath).importError
-    expect(stackRefusalMessage(importError as IpcError)).toBe(STACK_REFUSAL_COPY.stackAlreadyExists)
-  })
-
-  it('rolls back stacks it created in strict reverse creation order', async () => {
-    const preview = graphiteImportPreviewFixture({
-      stacks: [
-        linearStackFixture({ id: 'stack-imported-1' }),
-        linearStackFixture({
-          id: 'stack-imported-2',
-          nodes: [stackNode('feature/e', NODE_D_SHA)],
-          edges: [stackEdge('feature/e', 'main', TRUNK_SHA)],
-        }),
-        linearStackFixture({
-          id: 'stack-imported-3',
-          nodes: [stackNode('feature/f', 'f'.repeat(40))],
-          edges: [stackEdge('feature/f', 'main', TRUNK_SHA)],
-        }),
-      ],
-    })
-    expect(preview.stacks.length).toBeGreaterThan(2)
-    mockCommands.createStack
-      .mockResolvedValueOnce(ok(preview.stacks[0]))
-      .mockResolvedValueOnce(ok(preview.stacks[1]))
-      .mockResolvedValue(refused('stackAlreadyExists'))
-    mockCommands.deleteStack.mockResolvedValue(ok(null))
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
-    const store = useStacksStore()
-
-    expect(await store.confirmImport(repoPath, preview, GRAPHITE_TOOL)).toBe(false)
-
-    expect(mockCommands.deleteStack).toHaveBeenCalledTimes(2)
-    expect(mockCommands.deleteStack).toHaveBeenNthCalledWith(1, repoPath, preview.stacks[1].id)
-    expect(mockCommands.deleteStack).toHaveBeenNthCalledWith(2, repoPath, preview.stacks[0].id)
-    expect(store.stateFor(repoPath).importRollback).toBe('rolledBack')
-  })
-
-  it('reports a failed rollback instead of claiming the import was undone', async () => {
-    const preview = graphiteImportPreviewFixture()
-    mockCommands.createStack
-      .mockResolvedValueOnce(ok(preview.stacks[0]))
-      .mockResolvedValue(refused('stackAlreadyExists'))
-    mockCommands.deleteStack.mockResolvedValue(err('delete refused'))
-    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
-    const store = useStacksStore()
-
-    expect(await store.confirmImport(repoPath, preview, GRAPHITE_TOOL)).toBe(false)
-    expect(store.stateFor(repoPath).importRollback).toBe('rollbackFailed')
+    expect(stackRefusalMessage(importError as IpcError)).toBe(STACK_REFUSAL_COPY.foreignMembershipChoiceUnoffered)
   })
 
   it('re-offers a dismissed import only when the foreign snapshot digest changed', async () => {

@@ -716,6 +716,9 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::RestackRestoreOperationMismatch { .. } => 67,
         StackRejection::RestackRestoreStepUnsettled { .. } => 68,
         StackRejection::RestackRestoreBranchMissing { .. } => 69,
+        StackRejection::ForeignMembershipChoiceUnoffered { .. } => 70,
+        StackRejection::ForeignMembershipChoiceDuplicated { .. } => 71,
+        StackRejection::ForeignMembershipChoiceUnanswered { .. } => 72,
     }
 }
 
@@ -744,6 +747,27 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         (
             StackRejection::ForeignStateChanged { tool: FOREIGN_TOOL.to_string() },
             FOREIGN_TOOL.to_string(),
+        ),
+        (
+            StackRejection::ForeignMembershipChoiceUnoffered {
+                tool: FOREIGN_TOOL.to_string(),
+                branch_name: BRANCH_A.to_string(),
+            },
+            BRANCH_A.to_string(),
+        ),
+        (
+            StackRejection::ForeignMembershipChoiceDuplicated {
+                tool: FOREIGN_TOOL.to_string(),
+                branch_name: BRANCH_B.to_string(),
+            },
+            BRANCH_B.to_string(),
+        ),
+        (
+            StackRejection::ForeignMembershipChoiceUnanswered {
+                tool: FOREIGN_TOOL.to_string(),
+                branch_name: BRANCH_C.to_string(),
+            },
+            BRANCH_C.to_string(),
         ),
         (
             StackRejection::JoinMergeGateClosed {

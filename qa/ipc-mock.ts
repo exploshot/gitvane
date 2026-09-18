@@ -67,6 +67,9 @@ import type {
   Stack,
   StackBackupRestore,
   StackEdge,
+  StackForeignSnapshot,
+  StackImportOutcome,
+  StackImportPreview,
   StackMergeDetection,
   StackOperation,
   StackPreview,
@@ -111,6 +114,39 @@ function stackFixture(): Stack {
     schemaVersion: 2, provenance: { kind: 'native' },
     nodes: [{ branchName: STACK_BRANCH, tipOid: HEAD_SHA, providerBinding: null }],
     edges: [STACK_EDGE], nativeChainOverrides: [],
+  }
+}
+
+const IMPORTED_STACK_ID = 'imported-qa-stack'
+const IMPORTED_BRANCH = 'feature/qa-imported'
+const STACK_IMPORT_SNAPSHOT: StackForeignSnapshot = {
+  tool: 'graphite', location: `${DEFAULT_PATH}/.git/.graphite_cache_persist`,
+  detectedFormat: 'graphite-cache-persist', detectedVersion: '1', digest: 'qa-graphite-digest',
+}
+
+function importedStackFixture(): Stack {
+  return {
+    ...stackFixture(), id: IMPORTED_STACK_ID,
+    provenance: {
+      kind: 'imported',
+      record: { snapshot: STACK_IMPORT_SNAPSHOT, importedAtUnixMs: STACK_TIMESTAMP_MS },
+    },
+    nodes: [{ branchName: IMPORTED_BRANCH, tipOid: HEAD_SHA, providerBinding: null }],
+    edges: [{ childBranch: IMPORTED_BRANCH, parentBranch: MAIN_BRANCH, forkOid: ROOT_SHA, primary: true }],
+  }
+}
+
+function stackImportPreview(): StackImportPreview {
+  return {
+    snapshot: STACK_IMPORT_SNAPSHOT,
+    stacks: [importedStackFixture()],
+    unimportable: [{ branchName: 'wip/qa-unimportable', reason: 'forkMissing' }],
+    membershipChoices: [{
+      branchName: STACK_BRANCH, existingStackId: STACK_ID,
+      importedStackId: IMPORTED_STACK_ID, keep: 'imported',
+    }],
+    bindingHints: [{ branchName: IMPORTED_BRANCH, changeRequestNumber: 42 }],
+    frozenBranches: ['wip/qa-frozen'],
   }
 }
 
@@ -294,6 +330,13 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   create_stack: stackFixture,
   update_stack: stackFixture,
   delete_stack: (): null => null,
+  preview_stack_import: (): StackImportPreview | null => stackImportPreview(),
+  confirm_stack_import: (): StackImportOutcome => ({
+    record: { snapshot: STACK_IMPORT_SNAPSHOT, importedAtUnixMs: STACK_TIMESTAMP_MS },
+    importedStacks: [importedStackFixture()],
+    rewrittenStacks: [stackFixture()],
+    removedStackIds: [],
+  }),
   preview_stack_restack: (): StackPreview => ({
     stackId: STACK_ID, operationKind: 'restack', affectedRefs: [],
     nodes: [{ branchName: STACK_BRANCH, verdict: 'unchanged' }],

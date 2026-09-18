@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 
 import {
+  FOREIGN_STACK_TOOLS,
   foreignDetectionDigest,
   isStackBackupRestore,
   isStackImportPreview,
@@ -12,7 +13,6 @@ import {
   stackUpstreamMergeProbeDigest,
   stackUpstreamMergeProbes,
   stackUpstreamMergeUnresolvedEdgeCount,
-  unwiredForeignStackSource,
 } from '@/composables/useStackPlan'
 import type {
   ForeignStackDetection,
@@ -37,8 +37,8 @@ import type {
   Stack,
   StackBackupRestore,
   StackEdge,
-  StackId,
   StackImportPreview,
+  StackMembershipChoice,
   StackMergeDetection,
   StackMergeProviderHint,
   StackOperation,
@@ -47,7 +47,6 @@ import type {
 } from '@/types/generated/bindings'
 
 export type StackLoadState = 'idle' | 'loading' | 'ready' | 'error'
-export type StackImportRollback = 'none' | 'rolledBack' | 'rollbackFailed'
 
 const DEFAULT_MERGE_PROVIDER_HINT: StackMergeProviderHint = 'unknown'
 
@@ -96,7 +95,6 @@ interface StackRepoState {
   importReoffered: boolean
   importBusy: boolean
   importError: IpcError | null
-  importRollback: StackImportRollback
   showHandoffNotice: boolean
   handoffTool: ForeignStackTool | null
 }
@@ -112,7 +110,7 @@ function initialRepoState(): StackRepoState {
     upstreamMergeBanner: null, upstreamMergeError: null, upstreamMergeChecked: new Set<string>(),
     upstreamMergeScanIncomplete: false,
     importDetection: { kind: 'none' }, importDismissed: false, dismissedImportDigest: null,
-    importReoffered: false, importBusy: false, importError: null, importRollback: 'none',
+    importReoffered: false, importBusy: false, importError: null,
     showHandoffNotice: false, handoffTool: null,
   }
 }
@@ -143,6 +141,25 @@ interface StackStoreState {
   repos: Record<string, StackRepoState>
   generations: Record<string, number>
   previewGenerations: Record<string, number>
+}
+
+export const ipcForeignStackSource: StackForeignStackSource = {
+  async detect(repoPath: string): Promise<ForeignStackDetection> {
+    for (const tool of FOREIGN_STACK_TOOLS) {
+      const result = await commands.previewStackImport(repoPath, tool)
+      if (result.status === 'error') {
+        const refusal = result.error.refusal?.kind === 'stack' ? result.error.refusal.reason : null
+        if (refusal === 'foreignSchemaUnsupported') return { kind: 'unsupportedVersion', tool, detail: result.error.message }
+        if (refusal === 'foreignToolBusy') return { kind: 'busy', tool, detail: result.error.message }
+        continue
+      }
+      if (result.data === null) continue
+      if (!isStackImportPreview(result.data)) continue
+      if (result.data.stacks.length === 0) return { kind: 'nothingImportable', tool, snapshot: result.data.snapshot }
+      return { kind: 'importable', tool, preview: result.data }
+    }
+    return { kind: 'none' }
+  },
 }
 
 export const useStacksStore = defineStore('stacks', {
@@ -452,7 +469,7 @@ export const useStacksStore = defineStore('stacks', {
       this.selectStack(repoPath, stackId)
       return this.previewRestack(repoPath, stack)
     },
-    async detectImportable(repoPath: string, source: StackForeignStackSource = unwiredForeignStackSource): Promise<void> {
+    async detectImportable(repoPath: string, source: StackForeignStackSource = ipcForeignStackSource): Promise<void> {
       const state = this.repoState(repoPath)
       const detection = await source.detect(repoPath)
       const digest = foreignDetectionDigest(detection)
@@ -469,9 +486,15 @@ export const useStacksStore = defineStore('stacks', {
       state.importReoffered = false
       state.dismissedImportDigest = foreignDetectionDigest(state.importDetection)
     },
-    // NGG-379: import confirm is the single mutating gesture — one createStack
-    // per previewed stack, rolled back via deleteStack on the first refusal.
-    async confirmImport(repoPath: string, preview: StackImportPreview, tool: ForeignStackTool): Promise<boolean> {
+    // NGG-379/NGG-411: import confirm is the single mutating gesture — one
+    // confirmStackImport carrying the per-branch membership selection, applied
+    // as one transaction by the backend.
+    async confirmImport(
+      repoPath: string,
+      preview: StackImportPreview,
+      tool: ForeignStackTool,
+      choices: readonly StackMembershipChoice[],
+    ): Promise<boolean> {
       const state = this.repoState(repoPath)
       if (state.importBusy) return false
       if (!isStackImportPreview(preview)) {
@@ -480,18 +503,12 @@ export const useStacksStore = defineStore('stacks', {
       }
       state.importBusy = true
       state.importError = null
-      state.importRollback = 'none'
-      const created: StackId[] = []
       try {
-        for (const stack of preview.stacks) {
-          const result = await commands.createStack(repoPath, stack)
-          if (result.status === 'error') {
-            state.importError = result.error
-            state.importRollback = await this.rollbackImport(repoPath, created)
-            await this.load(repoPath)
-            return false
-          }
-          created.push(stack.id)
+        const result = await commands.confirmStackImport(repoPath, tool, preview, [...choices])
+        if (result.status === 'error') {
+          state.importError = result.error
+          await this.load(repoPath)
+          return false
         }
         state.showHandoffNotice = true
         state.handoffTool = tool
@@ -502,23 +519,10 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         state.importError = rejectedIpcError(reason)
-        state.importRollback = await this.rollbackImport(repoPath, created)
         return false
       } finally {
         state.importBusy = false
       }
-    },
-    async rollbackImport(repoPath: string, created: readonly StackId[]): Promise<StackImportRollback> {
-      if (created.length === 0) return 'none'
-      for (const stackId of [...created].reverse()) {
-        try {
-          const result = await commands.deleteStack(repoPath, stackId)
-          if (result.status === 'error') return 'rollbackFailed'
-        } catch {
-          return 'rollbackFailed'
-        }
-      }
-      return 'rolledBack'
     },
     dismissHandoffNotice(repoPath: string): void {
       this.repoState(repoPath).showHandoffNotice = false

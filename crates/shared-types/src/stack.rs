@@ -408,11 +408,22 @@ pub struct StackNodePreview {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackPreviewEdge {
+    pub child_branch: String,
+    pub parent_branch: String,
+    pub primary: bool,
+    pub child_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackPreview {
     pub stack_id: StackId,
     pub operation_kind: StackOperationKind,
     pub affected_refs: Vec<StackAffectedRef>,
     pub nodes: Vec<StackNodePreview>,
+    pub before_edges: Vec<StackPreviewEdge>,
+    pub after_edges: Vec<StackPreviewEdge>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

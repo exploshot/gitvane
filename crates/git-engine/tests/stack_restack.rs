@@ -24,8 +24,8 @@ use shared_types::{
     Stack, StackBackupRestore, StackEdge, StackId, StackMergeDetection, StackMergeKind,
     StackMergePatchPairing, StackMergeProviderHint, StackNode, StackNodePreviewVerdict,
     StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
-    StackPauseReason, StackPreview, StackProvenance, StackStepAction, StackStepState,
-    STACK_SCHEMA_VERSION,
+    StackPauseReason, StackPreview, StackPreviewEdge, StackProvenance, StackStepAction,
+    StackStepState, STACK_SCHEMA_VERSION,
 };
 
 const BRANCH_A: &str = "stack/a";
@@ -3725,4 +3725,60 @@ fn deleting_a_stack_removes_every_restore_ref_in_its_scope_and_spares_foreign_sc
     assert_eq!(after.len(), ONE_RESTORE_SCOPE);
     assert!(after.contains(DELETED_STACK_FOREIGN_OPERATION_ID));
     assert!(!after.contains(operation.id.as_str()));
+}
+
+fn edge_for<'a>(edges: &'a [StackPreviewEdge], child_branch: &str) -> &'a StackPreviewEdge {
+    edges.iter().find(|edge| edge.child_branch == child_branch).unwrap()
+}
+
+// see NGG-412: a restack preview must carry both topologies so the frontend
+// can draw a before/after mini-DAG without re-deriving stack shape itself.
+#[test]
+fn restack_preview_edges_carry_distinct_before_and_after_resolution() {
+    let scenario = conflicted_tree_scenario("restack-preview-edges");
+    let preview = scenario.preview();
+    let expected_edge_count = scenario.validated.ordered_nodes().len();
+    assert_eq!(preview.before_edges.len(), expected_edge_count);
+    assert_eq!(preview.after_edges.len(), expected_edge_count);
+
+    assert!(
+        preview.before_edges.iter().all(|edge| edge.child_oid.is_some()),
+        "every branch's before position is known ahead of any replay"
+    );
+
+    assert_eq!(edge_for(&preview.before_edges, BRANCH_A).parent_branch, MAIN_BRANCH);
+    assert_eq!(edge_for(&preview.before_edges, BRANCH_B).parent_branch, BRANCH_A);
+    assert_eq!(edge_for(&preview.before_edges, BRANCH_C).parent_branch, BRANCH_A);
+    assert_eq!(edge_for(&preview.before_edges, BRANCH_D).parent_branch, BRANCH_B);
+    assert_eq!(edge_for(&preview.after_edges, BRANCH_A).parent_branch, MAIN_BRANCH);
+    assert_eq!(edge_for(&preview.after_edges, BRANCH_B).parent_branch, BRANCH_A);
+    assert_eq!(edge_for(&preview.after_edges, BRANCH_C).parent_branch, BRANCH_A);
+    assert_eq!(edge_for(&preview.after_edges, BRANCH_D).parent_branch, BRANCH_B);
+
+    assert_eq!(
+        edge_for(&preview.before_edges, BRANCH_A).child_oid,
+        Some(scenario.original(BRANCH_A).to_string())
+    );
+    assert_ne!(
+        edge_for(&preview.after_edges, BRANCH_A).child_oid,
+        edge_for(&preview.before_edges, BRANCH_A).child_oid,
+        "A rebases onto the moved trunk, so its after position must differ from before"
+    );
+
+    let unresolved_after: BTreeSet<&str> = preview
+        .after_edges
+        .iter()
+        .filter(|edge| edge.child_oid.is_none())
+        .map(|edge| edge.child_branch.as_str())
+        .collect();
+    assert_eq!(unresolved_after.len(), 2);
+    assert!(unresolved_after.contains(BRANCH_B), "B is conflicted, so its after edge is pending");
+    assert!(
+        unresolved_after.contains(BRANCH_D),
+        "D is blocked by B's conflict, so its after edge is pending too"
+    );
+    assert!(
+        edge_for(&preview.after_edges, BRANCH_C).child_oid.is_some(),
+        "C's sibling branch is unaffected by B's conflict"
+    );
 }

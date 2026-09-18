@@ -65,7 +65,7 @@ pub(super) enum Outcome {
 }
 
 impl Outcome {
-    fn tip(&self) -> Option<Oid> {
+    pub(super) fn tip(&self) -> Option<Oid> {
         match self {
             Self::Unchanged(tip)
             | Self::Rewritten(tip)

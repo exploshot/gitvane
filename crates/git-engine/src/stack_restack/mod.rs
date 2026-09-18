@@ -11,7 +11,8 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{
     StackAffectedRef, StackBackupRestore, StackId, StackNodePreview, StackNodePreviewVerdict,
     StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
-    StackPause, StackPauseReason, StackPreview, StackRestoredRef, StackStepAction, StackStepState,
+    StackPause, StackPauseReason, StackPreview, StackPreviewEdge, StackRestoredRef,
+    StackStepAction, StackStepState,
 };
 
 use crate::repository::{git_err, open_repository};
@@ -980,6 +981,7 @@ fn replayed_preview_matches(expected: &StackPreview, observed: &StackPreview, st
         owed.iter().map(|branch_name| branch_ref(branch_name)).collect();
     let retained_node = |node: &&StackNodePreview| !owed.contains(node.branch_name.as_str());
     let retained_ref = |affected: &&StackAffectedRef| !owed_refs.contains(&affected.ref_name);
+    let retained_edge = |edge: &&StackPreviewEdge| !owed.contains(edge.child_branch.as_str());
     expected.stack_id == observed.stack_id
         && expected.operation_kind == observed.operation_kind
         && expected
@@ -992,6 +994,16 @@ fn replayed_preview_matches(expected: &StackPreview, observed: &StackPreview, st
             .iter()
             .filter(retained_ref)
             .eq(observed.affected_refs.iter().filter(retained_ref))
+        && expected
+            .before_edges
+            .iter()
+            .filter(retained_edge)
+            .eq(observed.before_edges.iter().filter(retained_edge))
+        && expected
+            .after_edges
+            .iter()
+            .filter(retained_edge)
+            .eq(observed.after_edges.iter().filter(retained_edge))
 }
 
 fn build_preview(
@@ -1001,6 +1013,8 @@ fn build_preview(
 ) -> Result<StackPreview, Error> {
     let mut affected_refs = Vec::new();
     let mut nodes = Vec::with_capacity(outcomes.len());
+    let mut before_edges = Vec::new();
+    let mut after_edges = Vec::new();
     for entry in outcomes {
         let verdict = match &entry.outcome {
             Outcome::Unchanged(_) | Outcome::Skipped(_) => StackNodePreviewVerdict::Unchanged,
@@ -1028,6 +1042,34 @@ fn build_preview(
                 proposed_oid,
             });
         }
+        let before_oid = Some(entry.line.original_tip.to_string());
+        let after_oid = entry.outcome.tip().map(|oid| oid.to_string());
+        before_edges.push(StackPreviewEdge {
+            child_branch: entry.line.branch_name.clone(),
+            parent_branch: entry.line.parent_branch.clone(),
+            primary: true,
+            child_oid: before_oid.clone(),
+        });
+        after_edges.push(StackPreviewEdge {
+            child_branch: entry.line.branch_name.clone(),
+            parent_branch: entry.line.parent_branch.clone(),
+            primary: true,
+            child_oid: after_oid.clone(),
+        });
+        if let Some(secondary) = &entry.line.secondary_parent {
+            before_edges.push(StackPreviewEdge {
+                child_branch: entry.line.branch_name.clone(),
+                parent_branch: secondary.parent_branch.clone(),
+                primary: false,
+                child_oid: before_oid.clone(),
+            });
+            after_edges.push(StackPreviewEdge {
+                child_branch: entry.line.branch_name.clone(),
+                parent_branch: secondary.parent_branch.clone(),
+                primary: false,
+                child_oid: after_oid.clone(),
+            });
+        }
         nodes.push(StackNodePreview { branch_name: entry.line.branch_name.clone(), verdict });
     }
     Ok(StackPreview {
@@ -1035,6 +1077,8 @@ fn build_preview(
         operation_kind: StackOperationKind::Restack,
         affected_refs,
         nodes,
+        before_edges,
+        after_edges,
     })
 }
 

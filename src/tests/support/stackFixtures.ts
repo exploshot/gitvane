@@ -121,21 +121,55 @@ export function stackNodePreview(branchName: string, verdict: StackNodePreviewVe
   return { branchName, verdict }
 }
 
+const DIAMOND_PREVIEW_EDGE_TOPOLOGY: ReadonlyArray<{ childBranch: string; parentBranch: string; primary: boolean }> = [
+  { childBranch: 'feature/a', parentBranch: 'main', primary: true },
+  { childBranch: 'feature/b', parentBranch: 'feature/a', primary: true },
+  { childBranch: 'feature/c', parentBranch: 'feature/a', primary: true },
+  { childBranch: 'feature/join', parentBranch: 'feature/b', primary: true },
+  { childBranch: 'feature/join', parentBranch: 'feature/c', primary: false },
+  { childBranch: 'feature/d', parentBranch: 'feature/join', primary: true },
+]
+
+function previewEdgeCurrentOid(branchName: string): string {
+  return CURRENT_OID_BY_BRANCH[branchName] ?? NODE_A_SHA
+}
+
+function previewEdgeProposedOid(branchName: string, verdict: StackNodePreviewVerdict): string | null {
+  if (verdict === 'unchanged') return previewEdgeCurrentOid(branchName)
+  if (verdict === 'blockedByUpstreamConflict') return null
+  return RESTACKED_OID_BY_BRANCH[branchName] ?? RESTACKED_B_SHA
+}
+
+function verdictOrThrow(verdictByBranch: ReadonlyMap<string, StackNodePreviewVerdict>, branchName: string): StackNodePreviewVerdict {
+  const verdict = verdictByBranch.get(branchName)
+  if (verdict === undefined) throw new Error(`${UNKNOWN_FIXTURE_BRANCH}${branchName}`)
+  return verdict
+}
+
 export function stackPreviewFixture(stackId: string, nodes: StackNodePreview[]): StackPreview {
+  const verdictByBranch = new Map(nodes.map((node) => [node.branchName, node.verdict]))
+  const relevantEdges = DIAMOND_PREVIEW_EDGE_TOPOLOGY.filter((edge) => verdictByBranch.has(edge.childBranch))
   return {
     stackId,
     operationKind: 'restack',
-    affectedRefs: nodes.map((node) => {
-      const currentOid = CURRENT_OID_BY_BRANCH[node.branchName] ?? NODE_A_SHA
-      if (node.verdict === 'unchanged') return { refName: `refs/heads/${node.branchName}`, currentOid, proposedOid: currentOid }
-      if (node.verdict === 'blockedByUpstreamConflict') return { refName: `refs/heads/${node.branchName}`, currentOid, proposedOid: null }
-      return {
-        refName: `refs/heads/${node.branchName}`,
-        currentOid,
-        proposedOid: RESTACKED_OID_BY_BRANCH[node.branchName] ?? RESTACKED_B_SHA,
-      }
-    }),
+    affectedRefs: nodes.map((node) => ({
+      refName: `refs/heads/${node.branchName}`,
+      currentOid: previewEdgeCurrentOid(node.branchName),
+      proposedOid: previewEdgeProposedOid(node.branchName, node.verdict),
+    })),
     nodes,
+    beforeEdges: relevantEdges.map((edge) => ({
+      childBranch: edge.childBranch,
+      parentBranch: edge.parentBranch,
+      primary: edge.primary,
+      childOid: previewEdgeCurrentOid(edge.childBranch),
+    })),
+    afterEdges: relevantEdges.map((edge) => ({
+      childBranch: edge.childBranch,
+      parentBranch: edge.parentBranch,
+      primary: edge.primary,
+      childOid: previewEdgeProposedOid(edge.childBranch, verdictOrThrow(verdictByBranch, edge.childBranch)),
+    })),
   }
 }
 

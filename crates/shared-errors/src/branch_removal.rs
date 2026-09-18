@@ -26,8 +26,40 @@ pub enum BranchRemovalRejection {
     VerdictDiverged { branch_name: String },
     #[error("branch '{branch_name}' is unclassified and cannot be removed")]
     VerdictUnclassified { branch_name: String },
+    #[error(
+        "branch '{branch_name}' was supplied as {observed_verdict} but classifies as \
+         {recomputed_verdict} at {tip_oid}; reclassify before removing"
+    )]
+    VerdictMismatch {
+        branch_name: String,
+        tip_oid: String,
+        observed_verdict: BranchVerdictKind,
+        recomputed_verdict: BranchVerdictKind,
+    },
     #[error("no removal backup was found for branch '{branch_name}'")]
     BackupNotFound { branch_name: String },
     #[error("branch '{branch_name}' already exists and cannot be restored")]
     BranchAlreadyExists { branch_name: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BranchVerdictKind {
+    Landed,
+    Superseded,
+    Gone,
+    Diverged,
+    Unclassified,
+}
+
+impl std::fmt::Display for BranchVerdictKind {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let rendered = match self {
+            Self::Landed => "landed",
+            Self::Superseded => "superseded",
+            Self::Gone => "gone",
+            Self::Diverged => "diverged",
+            Self::Unclassified => "unclassified",
+        };
+        formatter.write_str(rendered)
+    }
 }

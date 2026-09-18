@@ -8,7 +8,7 @@ use git_engine::{
     remove_branch_and_worktree, undo_branch_removal, BRANCH_REMOVAL_BACKUP_REF_PREFIX,
     BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
 };
-use shared_errors::{BranchRemovalRejection, Error};
+use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
 use shared_types::{
     BranchContentEquivalence, BranchDivergedEvidence, BranchHygieneVerdict, BranchLandedEvidence,
     BranchRemovalRequest, BranchSupersededEvidence, BranchUnclassifiedReason, WorktreeLockRequest,
@@ -26,6 +26,8 @@ const CURRENT_BRANCH: &str = "wip/current";
 const DIVERGED_BRANCH: &str = "wip/diverged";
 const UNCLASSIFIED_BRANCH: &str = "wip/unclassified";
 const RETENTION_BRANCH: &str = "wip/retention";
+const MISMATCH_BRANCH: &str = "wip/mismatch";
+const CLEAN_WORKTREE_BRANCH: &str = "wip/clean-worktree";
 const MISSING_BRANCH: &str = "wip/missing";
 const MISSING_BASE_REF: &str = "no-such-base";
 const EMPTY_BASE_REF: &str = "";
@@ -37,7 +39,18 @@ const DIRTY_CONTENT: &str = "uncommitted\n";
 const LOCK_REASON: &str = "held for a branch removal fixture";
 const RETENTION_ROUNDS: usize = BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH + 1;
 const RETENTION_STEP_DELAY: Duration = Duration::from_millis(2);
-const EXPECTED_UNIQUE_FIXTURE_REASONS: usize = 12;
+const FEATURE_FILE: &str = "feature.txt";
+const FEATURE_CONTENT: &str = "feature\n";
+const FOLLOWUP_FILE: &str = "feature_fix.txt";
+const FOLLOWUP_CONTENT: &str = "fix\n";
+const OTHER_FILE: &str = "other.txt";
+const OTHER_CONTENT: &str = "other\n";
+const UNIQUE_FILE: &str = "unique.txt";
+const UNIQUE_CONTENT: &str = "unique\n";
+const FEATURE_MESSAGE: &str = "add feature";
+const AMENDED_MESSAGE: &str = "add feature and follow-up fix";
+const OTHER_MESSAGE: &str = "add other";
+const NO_BACKUP_REFS: usize = 0;
 
 struct ScratchRepo {
     repo: Repository,
@@ -70,6 +83,52 @@ fn root_commit(repo: &Repository) -> Oid {
     let tree = repo.find_tree(builder.write().unwrap()).unwrap();
     let signature = test_signature();
     repo.commit(None, &signature, &signature, "root", &tree, &[]).unwrap()
+}
+
+fn commit_with_files(repo: &Repository, parent: Oid, message: &str, files: &[(&str, &str)]) -> Oid {
+    let parent_commit = repo.find_commit(parent).unwrap();
+    let mut builder = repo.treebuilder(Some(&parent_commit.tree().unwrap())).unwrap();
+    for (path, content) in files {
+        let blob = repo.blob(content.as_bytes()).unwrap();
+        builder.insert(*path, blob, FILE_MODE).unwrap();
+    }
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, message, &tree, &[&parent_commit]).unwrap()
+}
+
+struct History {
+    fork: Oid,
+    base_tip: Oid,
+    branch_tip: Oid,
+}
+
+fn diverged_history(scratch: &ScratchRepo, branch_name: &str) -> History {
+    let repo = &scratch.repo;
+    let fork = root_commit(repo);
+    let base_tip = commit_with_files(repo, fork, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    let branch_tip =
+        commit_with_files(repo, fork, FEATURE_MESSAGE, &[(UNIQUE_FILE, UNIQUE_CONTENT)]);
+    checkout_main(scratch, base_tip);
+    set_branch(repo, branch_name, branch_tip);
+    History { fork, base_tip, branch_tip }
+}
+
+fn superseded_history(scratch: &ScratchRepo, branch_name: &str) -> History {
+    let repo = &scratch.repo;
+    let fork = root_commit(repo);
+    let replayed = commit_with_files(
+        repo,
+        fork,
+        AMENDED_MESSAGE,
+        &[(FEATURE_FILE, FEATURE_CONTENT), (FOLLOWUP_FILE, FOLLOWUP_CONTENT)],
+    );
+    let base_tip = commit_with_files(repo, replayed, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    let branch_tip =
+        commit_with_files(repo, fork, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    checkout_main(scratch, base_tip);
+    set_branch(repo, branch_name, branch_tip);
+    History { fork, base_tip, branch_tip }
 }
 
 fn set_branch(repo: &Repository, name: &str, tip: Oid) {
@@ -165,8 +224,21 @@ fn rejection_ordinal(reason: &BranchRemovalRejection) -> usize {
         BranchRemovalRejection::WorktreeLocked { .. } => 7,
         BranchRemovalRejection::VerdictDiverged { .. } => 8,
         BranchRemovalRejection::VerdictUnclassified { .. } => 9,
-        BranchRemovalRejection::BackupNotFound { .. } => 10,
-        BranchRemovalRejection::BranchAlreadyExists { .. } => 11,
+        BranchRemovalRejection::VerdictMismatch { .. } => 10,
+        BranchRemovalRejection::BackupNotFound { .. } => 11,
+        BranchRemovalRejection::BranchAlreadyExists { .. } => 12,
+    }
+}
+
+fn verdict_mismatch(error: Error) -> (String, String, BranchVerdictKind, BranchVerdictKind) {
+    match rejection(error) {
+        BranchRemovalRejection::VerdictMismatch {
+            branch_name,
+            tip_oid,
+            observed_verdict,
+            recomputed_verdict,
+        } => (branch_name, tip_oid, observed_verdict, recomputed_verdict),
+        other => panic!("expected a verdict mismatch rejection, got {other:?}"),
     }
 }
 
@@ -341,6 +413,21 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
         .unwrap_err(),
     ));
 
+    let mismatch = init_repo("removal-verdict-mismatch");
+    let mismatch_history = diverged_history(&mismatch, MISMATCH_BRANCH);
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            mismatch.path(),
+            BASE_BRANCH,
+            &removal_request(
+                MISMATCH_BRANCH,
+                mismatch_history.branch_tip,
+                landed_verdict(mismatch_history.base_tip),
+            ),
+        )
+        .unwrap_err(),
+    ));
+
     let no_backup = init_repo("removal-undo-no-backup");
     let no_backup_root = root_commit(&no_backup.repo);
     checkout_main(&no_backup, no_backup_root);
@@ -359,7 +446,11 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
     set_branch(&already_exists.repo, LANDED_BRANCH, already_exists_root);
     reasons.push(rejection(undo_branch_removal(already_exists.path(), LANDED_BRANCH).unwrap_err()));
 
-    assert_eq!(reasons.len(), EXPECTED_UNIQUE_FIXTURE_REASONS);
+    assert_eq!(
+        reasons.len(),
+        branch_removal_rejection_variant_count(),
+        "one fixture per rejection variant"
+    );
     let ordinals: std::collections::BTreeSet<usize> =
         reasons.iter().map(rejection_ordinal).collect();
     assert_eq!(ordinals.len(), reasons.len(), "each fixture must reach a distinct variant");
@@ -396,23 +487,93 @@ fn a_landed_branch_with_no_worktree_is_removed_and_can_be_undone() {
 }
 
 #[test]
-fn a_superseded_branch_with_a_clean_worktree_removes_both_together() {
-    let scratch = init_repo("removal-superseded-with-worktree");
+fn a_landed_branch_with_a_clean_worktree_removes_both_together() {
+    let scratch = init_repo("removal-landed-with-worktree");
     let root = root_commit(&scratch.repo);
     checkout_main(&scratch, root);
-    let state =
-        git_engine::add_worktree(scratch.path(), WORKTREE_NAME, WORKTREE_PATH, SUPERSEDED_BRANCH)
-            .unwrap();
+    let state = git_engine::add_worktree(
+        scratch.path(),
+        WORKTREE_NAME,
+        WORKTREE_PATH,
+        CLEAN_WORKTREE_BRANCH,
+    )
+    .unwrap();
 
     let outcome = remove_branch_and_worktree(
         scratch.path(),
         BASE_BRANCH,
-        &removal_request(SUPERSEDED_BRANCH, root, superseded_verdict(root, root)),
+        &removal_request(CLEAN_WORKTREE_BRANCH, root, landed_verdict(root)),
     )
     .unwrap();
     assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
     assert!(!Path::new(&state.worktree.path).exists());
+    assert!(scratch.repo.find_branch(CLEAN_WORKTREE_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn a_branch_that_recomputes_as_superseded_is_removed() {
+    let scratch = init_repo("removal-superseded-classified");
+    let history = superseded_history(&scratch, SUPERSEDED_BRANCH);
+
+    let outcome = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(
+            SUPERSEDED_BRANCH,
+            history.branch_tip,
+            superseded_verdict(history.base_tip, history.fork),
+        ),
+    )
+    .unwrap();
+    assert_eq!(outcome.branch_name, SUPERSEDED_BRANCH);
+    assert_eq!(outcome.removed_worktree_path, None);
     assert!(scratch.repo.find_branch(SUPERSEDED_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn supplying_landed_for_a_diverged_branch_with_an_unmoved_tip_is_refused() {
+    let scratch = init_repo("removal-mismatch-landed-for-diverged");
+    let history = diverged_history(&scratch, DIVERGED_BRANCH);
+
+    let error = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(DIVERGED_BRANCH, history.branch_tip, landed_verdict(history.base_tip)),
+    )
+    .unwrap_err();
+
+    let (branch_name, tip_oid, observed, recomputed) = verdict_mismatch(error);
+    assert_eq!(branch_name, DIVERGED_BRANCH);
+    assert_eq!(tip_oid, history.branch_tip.to_string());
+    assert_eq!(observed, BranchVerdictKind::Landed);
+    assert_eq!(recomputed, BranchVerdictKind::Diverged);
+    let survivor = scratch.repo.find_branch(DIVERGED_BRANCH, git2::BranchType::Local).unwrap();
+    assert_eq!(survivor.get().target(), Some(history.branch_tip));
+    assert_eq!(backup_ref_count(&scratch.repo, DIVERGED_BRANCH), NO_BACKUP_REFS);
+}
+
+#[test]
+fn supplying_superseded_for_a_landed_branch_is_refused() {
+    let scratch = init_repo("removal-mismatch-superseded-for-landed");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    set_branch(&scratch.repo, LANDED_BRANCH, root);
+
+    let error = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(LANDED_BRANCH, root, superseded_verdict(root, root)),
+    )
+    .unwrap_err();
+
+    let (branch_name, tip_oid, observed, recomputed) = verdict_mismatch(error);
+    assert_eq!(branch_name, LANDED_BRANCH);
+    assert_eq!(tip_oid, root.to_string());
+    assert_eq!(observed, BranchVerdictKind::Superseded);
+    assert_eq!(recomputed, BranchVerdictKind::Landed);
+    let survivor = scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).unwrap();
+    assert_eq!(survivor.get().target(), Some(root));
+    assert_eq!(backup_ref_count(&scratch.repo, LANDED_BRANCH), NO_BACKUP_REFS);
 }
 
 #[test]

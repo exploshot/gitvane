@@ -114,22 +114,9 @@ pub fn classify_local_branches(
     base_ref: &str,
     limits: BranchHygieneLimits,
 ) -> Result<BranchHygieneReport, Error> {
-    if base_ref.is_empty() || base_ref.chars().any(char::is_control) {
-        return Err(Error::BranchHygiene { reason: BranchHygieneRejection::BaseRefMalformed });
-    }
-
+    validate_base_ref(base_ref)?;
     let repository = open_repository(repo_path)?;
-    let base_reference = match repository.resolve_reference_from_short_name(base_ref) {
-        Ok(reference) => reference,
-        Err(err) if err.code() == ErrorCode::NotFound || err.code() == ErrorCode::InvalidSpec => {
-            return Err(Error::BranchHygiene {
-                reason: BranchHygieneRejection::BaseRefUnresolved {
-                    base_ref: base_ref.to_string(),
-                },
-            })
-        }
-        Err(err) => return Err(git_err(OPERATION, err)),
-    };
+    let base_reference = resolve_base_reference(&repository, base_ref)?;
     let base_ref_name = reference_name(&base_reference)?;
     let base_tip = base_reference.peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id();
 
@@ -142,28 +129,8 @@ pub fn classify_local_branches(
         entries.push(unresolved_hygiene_entry(branch, &bindings));
     }
     for branch in listed {
-        let upstream = match upstream_binding(&repository, &branch) {
-            Ok(upstream) => upstream,
-            Err(error) => {
-                entries.push(hygiene_entry(branch, None, refused(&error), &bindings));
-                continue;
-            }
-        };
-        let upstream_ref = upstream.as_ref().map(|binding| binding.ref_name.clone());
-        let content = match branch_content(&repository, &detector, &branch, base_tip) {
-            Ok(content) => content,
-            Err(error) => {
-                entries.push(hygiene_entry(branch, upstream_ref, refused(&error), &bindings));
-                continue;
-            }
-        };
-        let verdict = match &upstream {
-            Some(binding) if !binding.present => {
-                BranchHygieneVerdict::Gone { upstream_ref: binding.ref_name.clone(), content }
-            }
-            _ => present_verdict(content),
-        };
-        entries.push(hygiene_entry(branch, upstream_ref, verdict, &bindings));
+        let classified = classify_listed_branch(&repository, &detector, &branch, base_tip);
+        entries.push(hygiene_entry(branch, classified.upstream_ref, classified.verdict, &bindings));
     }
     entries.sort_by(|left, right| left.branch_name.cmp(&right.branch_name));
 
@@ -173,6 +140,96 @@ pub fn classify_local_branches(
         base_tip_oid: base_tip.to_string(),
         entries,
     })
+}
+
+// see NGG-444: removal re-derives the verdict through this entry point so a
+// caller-supplied verdict is compared against repository content, never
+// trusted as the classification itself.
+pub fn classify_local_branch(
+    repo_path: &str,
+    base_ref: &str,
+    branch_name: &str,
+    limits: BranchHygieneLimits,
+) -> Result<BranchHygieneVerdict, Error> {
+    validate_base_ref(base_ref)?;
+    let repository = open_repository(repo_path)?;
+    let base_reference = resolve_base_reference(&repository, base_ref)?;
+    let base_tip = base_reference.peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id();
+
+    let branch = match repository.find_branch(branch_name, BranchType::Local) {
+        Ok(branch) => branch,
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            return Err(Error::GitRefNotFound {
+                operation: OPERATION,
+                git_ref: format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}"),
+            })
+        }
+        Err(err) => return Err(git_err(OPERATION, err)),
+    };
+    match branch_listing(&repository, &branch)? {
+        BranchListing::Unresolved(unresolved) => Ok(BranchHygieneVerdict::Unclassified {
+            reason: BranchUnclassifiedReason::TipUnresolved { cause: unresolved.cause },
+        }),
+        BranchListing::Listed(listed) => {
+            let detector = StackMergeDetector::open(repo_path, limits.max_walk_commits)?;
+            Ok(classify_listed_branch(&repository, &detector, &listed, base_tip).verdict)
+        }
+    }
+}
+
+struct ClassifiedBranch {
+    upstream_ref: Option<String>,
+    verdict: BranchHygieneVerdict,
+}
+
+fn classify_listed_branch(
+    repository: &Repository,
+    detector: &StackMergeDetector,
+    branch: &ListedBranch,
+    base_tip: Oid,
+) -> ClassifiedBranch {
+    let upstream = match upstream_binding(repository, branch) {
+        Ok(upstream) => upstream,
+        Err(error) => {
+            return ClassifiedBranch { upstream_ref: None, verdict: refused(&error) };
+        }
+    };
+    let upstream_ref = upstream.as_ref().map(|binding| binding.ref_name.clone());
+    let content = match branch_content(repository, detector, branch, base_tip) {
+        Ok(content) => content,
+        Err(error) => return ClassifiedBranch { upstream_ref, verdict: refused(&error) },
+    };
+    let verdict = match &upstream {
+        Some(binding) if !binding.present => {
+            BranchHygieneVerdict::Gone { upstream_ref: binding.ref_name.clone(), content }
+        }
+        _ => present_verdict(content),
+    };
+    ClassifiedBranch { upstream_ref, verdict }
+}
+
+fn validate_base_ref(base_ref: &str) -> Result<(), Error> {
+    if base_ref.is_empty() || base_ref.chars().any(char::is_control) {
+        return Err(Error::BranchHygiene { reason: BranchHygieneRejection::BaseRefMalformed });
+    }
+    Ok(())
+}
+
+fn resolve_base_reference<'repository>(
+    repository: &'repository Repository,
+    base_ref: &str,
+) -> Result<Reference<'repository>, Error> {
+    match repository.resolve_reference_from_short_name(base_ref) {
+        Ok(reference) => Ok(reference),
+        Err(err) if err.code() == ErrorCode::NotFound || err.code() == ErrorCode::InvalidSpec => {
+            Err(Error::BranchHygiene {
+                reason: BranchHygieneRejection::BaseRefUnresolved {
+                    base_ref: base_ref.to_string(),
+                },
+            })
+        }
+        Err(err) => Err(git_err(OPERATION, err)),
+    }
 }
 
 fn listed_branches(
@@ -195,25 +252,10 @@ fn listed_branches(
         if full_ref == base_ref_name {
             continue;
         }
-        let branch_name = branch_short_name(&branch)?;
-        let Some(tip) = branch.get().target() else {
-            let cause = branch_tip_unresolved_cause(branch.get());
-            unresolved.push(UnresolvedBranch { branch_name, is_head: branch.is_head(), cause });
-            continue;
-        };
-        let tip_commit = match repository.find_commit(tip) {
-            Ok(commit) => {
-                TipCommit::Readable { last_activity_unix_seconds: commit.time().seconds() }
-            }
-            Err(err) => TipCommit::Unreadable { message: git_err(OPERATION, err).to_string() },
-        };
-        listed.push(ListedBranch {
-            full_ref,
-            branch_name,
-            tip,
-            is_head: branch.is_head(),
-            tip_commit,
-        });
+        match branch_listing(repository, &branch)? {
+            BranchListing::Listed(branch) => listed.push(branch),
+            BranchListing::Unresolved(branch) => unresolved.push(branch),
+        }
     }
     if count > limits.max_branches {
         return Err(Error::BranchHygiene {
@@ -224,6 +266,29 @@ fn listed_branches(
         });
     }
     Ok((listed, unresolved))
+}
+
+enum BranchListing {
+    Listed(ListedBranch),
+    Unresolved(UnresolvedBranch),
+}
+
+fn branch_listing(repository: &Repository, branch: &Branch<'_>) -> Result<BranchListing, Error> {
+    let full_ref = reference_name(branch.get())?;
+    let branch_name = branch_short_name(branch)?;
+    let is_head = branch.is_head();
+    let Some(tip) = branch.get().target() else {
+        return Ok(BranchListing::Unresolved(UnresolvedBranch {
+            branch_name,
+            is_head,
+            cause: branch_tip_unresolved_cause(branch.get()),
+        }));
+    };
+    let tip_commit = match repository.find_commit(tip) {
+        Ok(commit) => TipCommit::Readable { last_activity_unix_seconds: commit.time().seconds() },
+        Err(err) => TipCommit::Unreadable { message: git_err(OPERATION, err).to_string() },
+    };
+    Ok(BranchListing::Listed(ListedBranch { full_ref, branch_name, tip, is_head, tip_commit }))
 }
 
 fn branch_tip_unresolved_cause(reference: &Reference<'_>) -> BranchTipUnresolvedCause {

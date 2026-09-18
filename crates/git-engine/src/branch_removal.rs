@@ -1,11 +1,12 @@
 use git2::{BranchType, ErrorCode, Oid, Reference, Repository};
-use shared_errors::{BranchRemovalRejection, Error};
+use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
 use shared_types::{
     BranchDeleteRequest, BranchHygieneVerdict, BranchRemovalOutcome, BranchRemovalRequest,
     BranchRemovalUndo,
 };
 
 use crate::{
+    branch_hygiene::{classify_local_branch, BranchHygieneLimits},
     checkout::delete_branch,
     repository::{git_err, open_repository},
     validation::local_branch_name_is_valid,
@@ -76,20 +77,36 @@ pub fn remove_branch_and_worktree(
         }));
     }
 
-    match &request.observed_verdict {
-        BranchHygieneVerdict::Landed { .. }
-        | BranchHygieneVerdict::Superseded { .. }
-        | BranchHygieneVerdict::Gone { .. } => {}
-        BranchHygieneVerdict::Diverged { .. } => {
+    let observed_kind = verdict_kind(&request.observed_verdict);
+    match observed_kind {
+        BranchVerdictKind::Landed | BranchVerdictKind::Superseded | BranchVerdictKind::Gone => {}
+        BranchVerdictKind::Diverged => {
             return Err(rejected(BranchRemovalRejection::VerdictDiverged {
                 branch_name: branch_name.to_string(),
             }));
         }
-        BranchHygieneVerdict::Unclassified { .. } => {
+        BranchVerdictKind::Unclassified => {
             return Err(rejected(BranchRemovalRejection::VerdictUnclassified {
                 branch_name: branch_name.to_string(),
             }));
         }
+    }
+
+    // see NGG-444: the supplied verdict is untrusted data, so the removable
+    // classification is re-derived from repository content and must agree.
+    let recomputed_kind = verdict_kind(&classify_local_branch(
+        repo_path,
+        base_ref,
+        branch_name,
+        BranchHygieneLimits::standard(),
+    )?);
+    if !kind_is_removable(recomputed_kind) || recomputed_kind != observed_kind {
+        return Err(rejected(BranchRemovalRejection::VerdictMismatch {
+            branch_name: branch_name.to_string(),
+            tip_oid: current_tip.to_string(),
+            observed_verdict: observed_kind,
+            recomputed_verdict: recomputed_kind,
+        }));
     }
 
     // NGG-398/NGG-426: a bound worktree that has already been removed by a
@@ -253,4 +270,21 @@ fn resolved_ref_name(reference: &Reference<'_>) -> Result<String, Error> {
 
 fn rejected(reason: BranchRemovalRejection) -> Error {
     Error::BranchRemoval { reason: Box::new(reason) }
+}
+
+fn verdict_kind(verdict: &BranchHygieneVerdict) -> BranchVerdictKind {
+    match verdict {
+        BranchHygieneVerdict::Landed { .. } => BranchVerdictKind::Landed,
+        BranchHygieneVerdict::Superseded { .. } => BranchVerdictKind::Superseded,
+        BranchHygieneVerdict::Gone { .. } => BranchVerdictKind::Gone,
+        BranchHygieneVerdict::Diverged { .. } => BranchVerdictKind::Diverged,
+        BranchHygieneVerdict::Unclassified { .. } => BranchVerdictKind::Unclassified,
+    }
+}
+
+fn kind_is_removable(kind: BranchVerdictKind) -> bool {
+    matches!(
+        kind,
+        BranchVerdictKind::Landed | BranchVerdictKind::Superseded | BranchVerdictKind::Gone
+    )
 }

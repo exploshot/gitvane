@@ -153,8 +153,8 @@ pub use stack_repository::{
 
 mod branch_hygiene;
 pub use branch_hygiene::{
-    classify_local_branches, BranchHygieneLimits, BRANCH_HYGIENE_MAX_BRANCHES,
-    BRANCH_HYGIENE_MAX_WALK_COMMITS, BRANCH_HYGIENE_MAX_WORKTREES,
+    classify_local_branch, classify_local_branches, BranchHygieneLimits,
+    BRANCH_HYGIENE_MAX_BRANCHES, BRANCH_HYGIENE_MAX_WALK_COMMITS, BRANCH_HYGIENE_MAX_WORKTREES,
 };
 mod branch_removal;
 pub use branch_removal::{

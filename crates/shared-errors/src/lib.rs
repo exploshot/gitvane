@@ -13,7 +13,7 @@ pub mod subtree;
 
 pub use account_registry::AccountRegistryRejection;
 pub use branch_hygiene::BranchHygieneRejection;
-pub use branch_removal::BranchRemovalRejection;
+pub use branch_removal::{BranchRemovalRejection, BranchVerdictKind};
 pub use remote_clone::RemoteCloneRefusal;
 pub use remote_protocol::RemoteProtocolRefusal;
 pub use repository_configuration::RepositoryConfigurationRejection;

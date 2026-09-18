@@ -5,6 +5,8 @@ import type {
   AppSettings,
   ApplicationIdentity,
   BranchHygieneReport,
+  BranchRemovalOutcome,
+  BranchRemovalUndo,
   BranchRef,
   CheckoutOutcome,
   CloneCancelOutcome,
@@ -336,6 +338,12 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
         reason: { kind: 'tipUnresolved', cause: { kind: 'symbolic' } },
       },
     }],
+  }),
+  remove_branch_and_worktree: (): BranchRemovalOutcome => ({
+    branchName: STACK_BRANCH, removedWorktreePath: null, backupRef: `refs/ngg/branch-removal/${STACK_BRANCH}/0`,
+  }),
+  undo_branch_removal: (): BranchRemovalUndo => ({
+    branchName: STACK_BRANCH, restoredTipOid: HEAD_SHA,
   }),
   list_issue_tracker_connections: (): TrackerConnection[] => [],
   connect_issue_tracker: (): TrackerConnectOutcome => ({ kind: 'connected', connection: TRACKER_CONNECTION }),

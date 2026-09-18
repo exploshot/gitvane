@@ -1,0 +1,439 @@
+pub mod common;
+
+use std::{path::Path, time::Duration};
+
+use common::{scratch_repo_path, test_signature};
+use git2::{Oid, Repository};
+use git_engine::{
+    remove_branch_and_worktree, undo_branch_removal, BRANCH_REMOVAL_BACKUP_REF_PREFIX,
+    BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
+};
+use shared_errors::{BranchRemovalRejection, Error};
+use shared_types::{
+    BranchContentEquivalence, BranchDivergedEvidence, BranchHygieneVerdict, BranchLandedEvidence,
+    BranchRemovalRequest, BranchSupersededEvidence, BranchUnclassifiedReason, WorktreeLockRequest,
+};
+
+const FILE_MODE: i32 = 0o100_644;
+const BASE_BRANCH: &str = "main";
+const BASE_FILE: &str = "base.txt";
+const BASE_CONTENT: &str = "base\n";
+const LANDED_BRANCH: &str = "wip/landed";
+const SUPERSEDED_BRANCH: &str = "wip/superseded";
+const DIRTY_BRANCH: &str = "wip/dirty";
+const LOCKED_BRANCH: &str = "wip/locked";
+const CURRENT_BRANCH: &str = "wip/current";
+const DIVERGED_BRANCH: &str = "wip/diverged";
+const UNCLASSIFIED_BRANCH: &str = "wip/unclassified";
+const RETENTION_BRANCH: &str = "wip/retention";
+const MISSING_BRANCH: &str = "wip/missing";
+const MISSING_BASE_REF: &str = "no-such-base";
+const EMPTY_BASE_REF: &str = "";
+const STALE_TIP_OID: &str = "0000000000000000000000000000000000000000";
+const WORKTREE_NAME: &str = "removal-worktree";
+const WORKTREE_PATH: &str = "removal-worktree";
+const DIRTY_FILE: &str = "dirty.txt";
+const DIRTY_CONTENT: &str = "uncommitted\n";
+const LOCK_REASON: &str = "held for a branch removal fixture";
+const RETENTION_ROUNDS: usize = BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH + 1;
+const RETENTION_STEP_DELAY: Duration = Duration::from_millis(2);
+const EXPECTED_UNIQUE_FIXTURE_REASONS: usize = 12;
+
+struct ScratchRepo {
+    repo: Repository,
+    path: std::path::PathBuf,
+}
+
+impl Drop for ScratchRepo {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.path);
+    }
+}
+
+impl ScratchRepo {
+    fn path(&self) -> &str {
+        self.path.to_str().unwrap()
+    }
+}
+
+fn init_repo(name: &str) -> ScratchRepo {
+    let path = scratch_repo_path(name);
+    std::fs::create_dir_all(&path).unwrap();
+    let repo = Repository::init(&path).unwrap();
+    ScratchRepo { repo, path }
+}
+
+fn root_commit(repo: &Repository) -> Oid {
+    let blob = repo.blob(BASE_CONTENT.as_bytes()).unwrap();
+    let mut builder = repo.treebuilder(None).unwrap();
+    builder.insert(BASE_FILE, blob, FILE_MODE).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, "root", &tree, &[]).unwrap()
+}
+
+fn set_branch(repo: &Repository, name: &str, tip: Oid) {
+    let commit = repo.find_commit(tip).unwrap();
+    repo.branch(name, &commit, true).unwrap();
+}
+
+fn checkout_main(scratch: &ScratchRepo, tip: Oid) {
+    set_branch(&scratch.repo, BASE_BRANCH, tip);
+    scratch.repo.set_head(&format!("refs/heads/{BASE_BRANCH}")).unwrap();
+    scratch.repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
+}
+
+fn landed_verdict(base_tip: Oid) -> BranchHygieneVerdict {
+    BranchHygieneVerdict::Landed {
+        evidence: BranchLandedEvidence {
+            equivalence: BranchContentEquivalence::Reachable,
+            base_tip_oid: base_tip.to_string(),
+            matched: Vec::new(),
+        },
+    }
+}
+
+fn superseded_verdict(base_tip: Oid, fork: Oid) -> BranchHygieneVerdict {
+    BranchHygieneVerdict::Superseded {
+        evidence: BranchSupersededEvidence {
+            base_tip_oid: base_tip.to_string(),
+            fork_oid: fork.to_string(),
+            matched: Vec::new(),
+            unmatched_branch_commits: Vec::new(),
+            superseded_paths: Vec::new(),
+            superseding_base_commits: Vec::new(),
+        },
+    }
+}
+
+fn diverged_verdict() -> BranchHygieneVerdict {
+    BranchHygieneVerdict::Diverged {
+        evidence: BranchDivergedEvidence {
+            fork_oid: None,
+            branch_commits_since_fork: Vec::new(),
+            branch_paths_since_fork: Vec::new(),
+            unmerged_paths: Vec::new(),
+            conflicting_paths: Vec::new(),
+        },
+    }
+}
+
+fn unclassified_verdict() -> BranchHygieneVerdict {
+    BranchHygieneVerdict::Unclassified {
+        reason: BranchUnclassifiedReason::ClassificationRefused {
+            message: "fixture-only unclassified verdict".to_string(),
+        },
+    }
+}
+
+fn removal_request(
+    branch_name: &str,
+    tip: Oid,
+    verdict: BranchHygieneVerdict,
+) -> BranchRemovalRequest {
+    BranchRemovalRequest {
+        branch_name: branch_name.to_string(),
+        observed_tip_oid: tip.to_string(),
+        observed_verdict: verdict,
+    }
+}
+
+fn lock_request(worktree_path: &str) -> WorktreeLockRequest {
+    WorktreeLockRequest {
+        worktree_path: worktree_path.to_string(),
+        locked: true,
+        reason: Some(LOCK_REASON.to_string()),
+    }
+}
+
+fn rejection(error: Error) -> BranchRemovalRejection {
+    match error {
+        Error::BranchRemoval { reason } => *reason,
+        other => panic!("expected a branch removal rejection, got {other:?}"),
+    }
+}
+
+fn rejection_ordinal(reason: &BranchRemovalRejection) -> usize {
+    match reason {
+        BranchRemovalRejection::BaseRefMalformed => 0,
+        BranchRemovalRejection::BaseRefUnresolved { .. } => 1,
+        BranchRemovalRejection::BranchNotFound { .. } => 2,
+        BranchRemovalRejection::BranchIsBaseRef { .. } => 3,
+        BranchRemovalRejection::ClassificationStale { .. } => 4,
+        BranchRemovalRejection::BranchCheckedOut { .. } => 5,
+        BranchRemovalRejection::WorktreeDirty { .. } => 6,
+        BranchRemovalRejection::WorktreeLocked { .. } => 7,
+        BranchRemovalRejection::VerdictDiverged { .. } => 8,
+        BranchRemovalRejection::VerdictUnclassified { .. } => 9,
+        BranchRemovalRejection::BackupNotFound { .. } => 10,
+        BranchRemovalRejection::BranchAlreadyExists { .. } => 11,
+    }
+}
+
+fn branch_removal_rejection_variant_count() -> usize {
+    enum_variant_count(
+        include_str!("../../shared-errors/src/branch_removal.rs"),
+        "BranchRemovalRejection",
+    )
+}
+
+fn enum_variant_count(source: &str, name: &str) -> usize {
+    let parsed = syn::parse_file(source).expect("valid source");
+    let found = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == name => Some(item),
+            _ => None,
+        })
+        .expect("the enum exists");
+    let count = found.variants.len();
+    assert!(count > 0, "empty enum {name}");
+    count
+}
+
+fn backup_ref_count(repo: &Repository, branch_name: &str) -> usize {
+    let glob = format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}{branch_name}/*");
+    repo.references_glob(&glob).unwrap().count()
+}
+
+#[test]
+fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
+    let mut reasons = Vec::new();
+
+    let malformed = init_repo("removal-malformed-base");
+    let malformed_root = root_commit(&malformed.repo);
+    checkout_main(&malformed, malformed_root);
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            malformed.path(),
+            EMPTY_BASE_REF,
+            &removal_request(LANDED_BRANCH, malformed_root, landed_verdict(malformed_root)),
+        )
+        .unwrap_err(),
+    ));
+
+    let unresolved = init_repo("removal-unresolved-base");
+    let unresolved_root = root_commit(&unresolved.repo);
+    checkout_main(&unresolved, unresolved_root);
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            unresolved.path(),
+            MISSING_BASE_REF,
+            &removal_request(LANDED_BRANCH, unresolved_root, landed_verdict(unresolved_root)),
+        )
+        .unwrap_err(),
+    ));
+
+    let not_found = init_repo("removal-branch-not-found");
+    let not_found_root = root_commit(&not_found.repo);
+    checkout_main(&not_found, not_found_root);
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            not_found.path(),
+            BASE_BRANCH,
+            &removal_request(MISSING_BRANCH, not_found_root, landed_verdict(not_found_root)),
+        )
+        .unwrap_err(),
+    ));
+
+    let is_base = init_repo("removal-branch-is-base");
+    let is_base_root = root_commit(&is_base.repo);
+    checkout_main(&is_base, is_base_root);
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            is_base.path(),
+            BASE_BRANCH,
+            &removal_request(BASE_BRANCH, is_base_root, landed_verdict(is_base_root)),
+        )
+        .unwrap_err(),
+    ));
+
+    let stale = init_repo("removal-stale-classification");
+    let stale_root = root_commit(&stale.repo);
+    checkout_main(&stale, stale_root);
+    set_branch(&stale.repo, LANDED_BRANCH, stale_root);
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            stale.path(),
+            BASE_BRANCH,
+            &BranchRemovalRequest {
+                branch_name: LANDED_BRANCH.to_string(),
+                observed_tip_oid: STALE_TIP_OID.to_string(),
+                observed_verdict: landed_verdict(stale_root),
+            },
+        )
+        .unwrap_err(),
+    ));
+
+    let checked_out = init_repo("removal-branch-checked-out");
+    let checked_out_root = root_commit(&checked_out.repo);
+    checkout_main(&checked_out, checked_out_root);
+    let checked_out_state =
+        git_engine::add_worktree(checked_out.path(), WORKTREE_NAME, WORKTREE_PATH, CURRENT_BRANCH)
+            .unwrap();
+    let checked_out_worktree_path = checked_out_state.worktree.path;
+    let checked_out_tip = checked_out_root;
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            &checked_out_worktree_path,
+            BASE_BRANCH,
+            &removal_request(CURRENT_BRANCH, checked_out_tip, landed_verdict(checked_out_tip)),
+        )
+        .unwrap_err(),
+    ));
+
+    let dirty = init_repo("removal-worktree-dirty");
+    let dirty_root = root_commit(&dirty.repo);
+    checkout_main(&dirty, dirty_root);
+    let dirty_state =
+        git_engine::add_worktree(dirty.path(), WORKTREE_NAME, WORKTREE_PATH, DIRTY_BRANCH).unwrap();
+    std::fs::write(Path::new(&dirty_state.worktree.path).join(DIRTY_FILE), DIRTY_CONTENT).unwrap();
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            dirty.path(),
+            BASE_BRANCH,
+            &removal_request(DIRTY_BRANCH, dirty_root, landed_verdict(dirty_root)),
+        )
+        .unwrap_err(),
+    ));
+
+    let locked = init_repo("removal-worktree-locked");
+    let locked_root = root_commit(&locked.repo);
+    checkout_main(&locked, locked_root);
+    let locked_state =
+        git_engine::add_worktree(locked.path(), WORKTREE_NAME, WORKTREE_PATH, LOCKED_BRANCH)
+            .unwrap();
+    git_engine::set_worktree_lock(locked.path(), &lock_request(&locked_state.worktree.path))
+        .unwrap();
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            locked.path(),
+            BASE_BRANCH,
+            &removal_request(LOCKED_BRANCH, locked_root, landed_verdict(locked_root)),
+        )
+        .unwrap_err(),
+    ));
+
+    let diverged = init_repo("removal-verdict-diverged");
+    let diverged_root = root_commit(&diverged.repo);
+    checkout_main(&diverged, diverged_root);
+    set_branch(&diverged.repo, DIVERGED_BRANCH, diverged_root);
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            diverged.path(),
+            BASE_BRANCH,
+            &removal_request(DIVERGED_BRANCH, diverged_root, diverged_verdict()),
+        )
+        .unwrap_err(),
+    ));
+
+    let unclassified = init_repo("removal-verdict-unclassified");
+    let unclassified_root = root_commit(&unclassified.repo);
+    checkout_main(&unclassified, unclassified_root);
+    set_branch(&unclassified.repo, UNCLASSIFIED_BRANCH, unclassified_root);
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            unclassified.path(),
+            BASE_BRANCH,
+            &removal_request(UNCLASSIFIED_BRANCH, unclassified_root, unclassified_verdict()),
+        )
+        .unwrap_err(),
+    ));
+
+    let no_backup = init_repo("removal-undo-no-backup");
+    let no_backup_root = root_commit(&no_backup.repo);
+    checkout_main(&no_backup, no_backup_root);
+    reasons.push(rejection(undo_branch_removal(no_backup.path(), MISSING_BRANCH).unwrap_err()));
+
+    let already_exists = init_repo("removal-undo-already-exists");
+    let already_exists_root = root_commit(&already_exists.repo);
+    checkout_main(&already_exists, already_exists_root);
+    set_branch(&already_exists.repo, LANDED_BRANCH, already_exists_root);
+    remove_branch_and_worktree(
+        already_exists.path(),
+        BASE_BRANCH,
+        &removal_request(LANDED_BRANCH, already_exists_root, landed_verdict(already_exists_root)),
+    )
+    .unwrap();
+    set_branch(&already_exists.repo, LANDED_BRANCH, already_exists_root);
+    reasons.push(rejection(undo_branch_removal(already_exists.path(), LANDED_BRANCH).unwrap_err()));
+
+    assert_eq!(reasons.len(), EXPECTED_UNIQUE_FIXTURE_REASONS);
+    let ordinals: std::collections::BTreeSet<usize> =
+        reasons.iter().map(rejection_ordinal).collect();
+    assert_eq!(ordinals.len(), reasons.len(), "each fixture must reach a distinct variant");
+    assert_eq!(
+        ordinals.len(),
+        branch_removal_rejection_variant_count(),
+        "every rejection variant must be reachable from a fixture"
+    );
+}
+
+#[test]
+fn a_landed_branch_with_no_worktree_is_removed_and_can_be_undone() {
+    let scratch = init_repo("removal-landed-no-worktree");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    set_branch(&scratch.repo, LANDED_BRANCH, root);
+
+    let outcome = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(LANDED_BRANCH, root, landed_verdict(root)),
+    )
+    .unwrap();
+    assert_eq!(outcome.branch_name, LANDED_BRANCH);
+    assert_eq!(outcome.removed_worktree_path, None);
+    assert!(scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).is_err());
+    assert_eq!(backup_ref_count(&scratch.repo, LANDED_BRANCH), 1);
+
+    let undone = undo_branch_removal(scratch.path(), LANDED_BRANCH).unwrap();
+    assert_eq!(undone.branch_name, LANDED_BRANCH);
+    assert_eq!(undone.restored_tip_oid, root.to_string());
+    let restored = scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).unwrap();
+    assert_eq!(restored.get().target(), Some(root));
+}
+
+#[test]
+fn a_superseded_branch_with_a_clean_worktree_removes_both_together() {
+    let scratch = init_repo("removal-superseded-with-worktree");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    let state =
+        git_engine::add_worktree(scratch.path(), WORKTREE_NAME, WORKTREE_PATH, SUPERSEDED_BRANCH)
+            .unwrap();
+
+    let outcome = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(SUPERSEDED_BRANCH, root, superseded_verdict(root, root)),
+    )
+    .unwrap();
+    assert_eq!(outcome.removed_worktree_path, Some(state.worktree.path.clone()));
+    assert!(!Path::new(&state.worktree.path).exists());
+    assert!(scratch.repo.find_branch(SUPERSEDED_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn backup_retention_prunes_to_the_configured_count_per_branch() {
+    let scratch = init_repo("removal-backup-retention");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+
+    for _ in 0..RETENTION_ROUNDS {
+        set_branch(&scratch.repo, RETENTION_BRANCH, root);
+        remove_branch_and_worktree(
+            scratch.path(),
+            BASE_BRANCH,
+            &removal_request(RETENTION_BRANCH, root, landed_verdict(root)),
+        )
+        .unwrap();
+        std::thread::sleep(RETENTION_STEP_DELAY);
+    }
+
+    assert_eq!(
+        backup_ref_count(&scratch.repo, RETENTION_BRANCH),
+        BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH
+    );
+}

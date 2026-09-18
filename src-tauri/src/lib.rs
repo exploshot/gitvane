@@ -213,6 +213,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stack_commands::detect_stack_merge,
             stack_commands::reparent_stack_onto_merged_upstream,
             branch_hygiene_commands::classify_branch_hygiene,
+            branch_hygiene_commands::remove_branch_and_worktree,
+            branch_hygiene_commands::undo_branch_removal,
         ])
         .events(tauri_specta::collect_events![])
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()

@@ -156,6 +156,11 @@ pub use branch_hygiene::{
     classify_local_branches, BranchHygieneLimits, BRANCH_HYGIENE_MAX_BRANCHES,
     BRANCH_HYGIENE_MAX_WALK_COMMITS, BRANCH_HYGIENE_MAX_WORKTREES,
 };
+mod branch_removal;
+pub use branch_removal::{
+    remove_branch_and_worktree, undo_branch_removal, BRANCH_REMOVAL_BACKUP_REF_PREFIX,
+    BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH,
+};
 mod stack_merge_detection;
 pub use stack_merge_detection::{
     evaluate_join_merge_gate, reparent_onto_merged_upstream, BoundedCommitWalk, StackMergeDetector,

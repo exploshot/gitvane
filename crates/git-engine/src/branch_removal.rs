@@ -1,0 +1,256 @@
+use git2::{BranchType, ErrorCode, Oid, Reference, Repository};
+use shared_errors::{BranchRemovalRejection, Error};
+use shared_types::{
+    BranchDeleteRequest, BranchHygieneVerdict, BranchRemovalOutcome, BranchRemovalRequest,
+    BranchRemovalUndo,
+};
+
+use crate::{
+    checkout::delete_branch,
+    repository::{git_err, open_repository},
+    validation::local_branch_name_is_valid,
+    worktrees::{get_worktree_state, list_worktrees, remove_worktree},
+};
+
+pub const BRANCH_REMOVAL_BACKUP_REF_PREFIX: &str = "refs/ngg/branch-removal/";
+pub const BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH: usize = 3;
+
+const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+const REMOVE_OPERATION: &str = "remove_branch_and_worktree";
+const UNDO_OPERATION: &str = "undo_branch_removal";
+const REFLOG_MESSAGE: &str = "gitvane: branch removal backup";
+const REF_NAME_NOT_UTF8: &str = "branch removal ref name is not valid UTF-8";
+const BACKUP_REF_NAME_INVALID: &str = "derived branch removal backup ref name is invalid";
+
+pub fn remove_branch_and_worktree(
+    repo_path: &str,
+    base_ref: &str,
+    request: &BranchRemovalRequest,
+) -> Result<BranchRemovalOutcome, Error> {
+    if base_ref.is_empty() || base_ref.chars().any(char::is_control) {
+        return Err(rejected(BranchRemovalRejection::BaseRefMalformed));
+    }
+    let repository = open_repository(repo_path)?;
+    let base_reference = match repository.resolve_reference_from_short_name(base_ref) {
+        Ok(reference) => reference,
+        Err(err) if err.code() == ErrorCode::NotFound || err.code() == ErrorCode::InvalidSpec => {
+            return Err(rejected(BranchRemovalRejection::BaseRefUnresolved {
+                base_ref: base_ref.to_string(),
+            }));
+        }
+        Err(err) => return Err(git_err(REMOVE_OPERATION, err)),
+    };
+    let base_ref_name = resolved_ref_name(&base_reference)?;
+
+    let branch_name = request.branch_name.as_str();
+    let full_branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+    if full_branch_ref == base_ref_name {
+        return Err(rejected(BranchRemovalRejection::BranchIsBaseRef {
+            branch_name: branch_name.to_string(),
+        }));
+    }
+
+    if !local_branch_name_is_valid(branch_name).map_err(|err| git_err(REMOVE_OPERATION, err))? {
+        return Err(rejected(BranchRemovalRejection::BranchNotFound {
+            branch_name: branch_name.to_string(),
+        }));
+    }
+    let branch = match repository.find_branch(branch_name, BranchType::Local) {
+        Ok(branch) => branch,
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            return Err(rejected(BranchRemovalRejection::BranchNotFound {
+                branch_name: branch_name.to_string(),
+            }));
+        }
+        Err(err) => return Err(git_err(REMOVE_OPERATION, err)),
+    };
+    let current_tip = branch.get().target().ok_or_else(|| Error::GitRefNotFound {
+        operation: REMOVE_OPERATION,
+        git_ref: full_branch_ref.clone(),
+    })?;
+    if current_tip.to_string() != request.observed_tip_oid {
+        return Err(rejected(BranchRemovalRejection::ClassificationStale {
+            branch_name: branch_name.to_string(),
+            observed_tip_oid: request.observed_tip_oid.clone(),
+            current_tip_oid: current_tip.to_string(),
+        }));
+    }
+
+    match &request.observed_verdict {
+        BranchHygieneVerdict::Landed { .. }
+        | BranchHygieneVerdict::Superseded { .. }
+        | BranchHygieneVerdict::Gone { .. } => {}
+        BranchHygieneVerdict::Diverged { .. } => {
+            return Err(rejected(BranchRemovalRejection::VerdictDiverged {
+                branch_name: branch_name.to_string(),
+            }));
+        }
+        BranchHygieneVerdict::Unclassified { .. } => {
+            return Err(rejected(BranchRemovalRejection::VerdictUnclassified {
+                branch_name: branch_name.to_string(),
+            }));
+        }
+    }
+
+    // NGG-398/NGG-426: a bound worktree that has already been removed by a
+    // prior partial attempt is a valid, expected state on retry, not an
+    // error; only a worktree that is still present is checked and removed.
+    let bound_worktree = list_worktrees(repo_path)?
+        .into_iter()
+        .find(|worktree| worktree.branch_name.as_deref() == Some(branch_name));
+    if let Some(worktree) = &bound_worktree {
+        let state = get_worktree_state(repo_path, &worktree.path)?;
+        if state.is_current {
+            return Err(rejected(BranchRemovalRejection::BranchCheckedOut {
+                branch_name: branch_name.to_string(),
+                worktree_path: worktree.path.clone(),
+            }));
+        }
+        if state.worktree.locked {
+            return Err(rejected(BranchRemovalRejection::WorktreeLocked {
+                branch_name: branch_name.to_string(),
+                worktree_path: worktree.path.clone(),
+            }));
+        }
+        if !state.status.entries.is_empty() {
+            return Err(rejected(BranchRemovalRejection::WorktreeDirty {
+                branch_name: branch_name.to_string(),
+                worktree_path: worktree.path.clone(),
+            }));
+        }
+    }
+
+    let backup_ref = write_removal_backup(&repository, branch_name, current_tip)?;
+    prune_removal_backups(&repository, branch_name)?;
+
+    let removed_worktree_path = match &bound_worktree {
+        Some(worktree) => {
+            remove_worktree(repo_path, &worktree.path)?;
+            Some(worktree.path.clone())
+        }
+        None => None,
+    };
+
+    let delete_request = BranchDeleteRequest { branch_name: branch_name.to_string() };
+    delete_branch(repo_path, &delete_request, true).map_err(
+        |err| match &removed_worktree_path {
+            Some(worktree_path) => Error::WorktreeRemovalPartiallySucceeded {
+                worktree_path: worktree_path.clone(),
+                branch_name: branch_name.to_string(),
+                detail: err.to_string(),
+            },
+            None => err,
+        },
+    )?;
+
+    Ok(BranchRemovalOutcome {
+        branch_name: branch_name.to_string(),
+        removed_worktree_path,
+        backup_ref,
+    })
+}
+
+pub fn undo_branch_removal(repo_path: &str, branch_name: &str) -> Result<BranchRemovalUndo, Error> {
+    let repository = open_repository(repo_path)?;
+    let scope = backup_scope(branch_name);
+    let glob = format!("{scope}*");
+    let references =
+        repository.references_glob(&glob).map_err(|err| git_err(UNDO_OPERATION, err))?;
+
+    let mut latest: Option<(u128, Oid)> = None;
+    for reference in references {
+        let reference = reference.map_err(|err| git_err(UNDO_OPERATION, err))?;
+        let ref_name = resolved_ref_name(&reference)?;
+        let Some(suffix) = ref_name.strip_prefix(scope.as_str()) else { continue };
+        let Ok(timestamp) = suffix.parse::<u128>() else { continue };
+        let Some(target) = reference.target() else { continue };
+        let is_newer = match latest {
+            Some((newest, _)) => timestamp > newest,
+            None => true,
+        };
+        if is_newer {
+            latest = Some((timestamp, target));
+        }
+    }
+    let Some((_, tip)) = latest else {
+        return Err(rejected(BranchRemovalRejection::BackupNotFound {
+            branch_name: branch_name.to_string(),
+        }));
+    };
+
+    if repository.find_branch(branch_name, BranchType::Local).is_ok() {
+        return Err(rejected(BranchRemovalRejection::BranchAlreadyExists {
+            branch_name: branch_name.to_string(),
+        }));
+    }
+
+    let commit = repository.find_commit(tip).map_err(|err| git_err(UNDO_OPERATION, err))?;
+    repository.branch(branch_name, &commit, false).map_err(|err| git_err(UNDO_OPERATION, err))?;
+
+    Ok(BranchRemovalUndo {
+        branch_name: branch_name.to_string(),
+        restored_tip_oid: tip.to_string(),
+    })
+}
+
+fn write_removal_backup(
+    repository: &Repository,
+    branch_name: &str,
+    tip: Oid,
+) -> Result<String, Error> {
+    let ref_name = backup_ref_name(branch_name, current_unix_millis());
+    if !Reference::is_valid_name(&ref_name) {
+        return Err(Error::Validation { reason: BACKUP_REF_NAME_INVALID.to_string() });
+    }
+    repository
+        .reference(&ref_name, tip, true, REFLOG_MESSAGE)
+        .map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    Ok(ref_name)
+}
+
+fn prune_removal_backups(repository: &Repository, branch_name: &str) -> Result<(), Error> {
+    let scope = backup_scope(branch_name);
+    let glob = format!("{scope}*");
+    let references =
+        repository.references_glob(&glob).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+
+    let mut backups: Vec<(u128, Reference<'_>)> = Vec::new();
+    for reference in references {
+        let reference = reference.map_err(|err| git_err(REMOVE_OPERATION, err))?;
+        let ref_name = resolved_ref_name(&reference)?;
+        let Some(suffix) = ref_name.strip_prefix(scope.as_str()) else { continue };
+        let Ok(timestamp) = suffix.parse::<u128>() else { continue };
+        backups.push((timestamp, reference));
+    }
+    backups.sort_by_key(|left| std::cmp::Reverse(left.0));
+    for (_, mut reference) in backups.into_iter().skip(BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH) {
+        reference.delete().map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    }
+    Ok(())
+}
+
+fn backup_scope(branch_name: &str) -> String {
+    format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}{branch_name}/")
+}
+
+fn backup_ref_name(branch_name: &str, timestamp_millis: u128) -> String {
+    format!("{}{timestamp_millis}", backup_scope(branch_name))
+}
+
+fn current_unix_millis() -> u128 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(duration) => duration.as_millis(),
+        Err(_) => 0,
+    }
+}
+
+fn resolved_ref_name(reference: &Reference<'_>) -> Result<String, Error> {
+    match reference.name() {
+        Ok(name) => Ok(name.to_string()),
+        Err(_) => Err(Error::Validation { reason: REF_NAME_NOT_UTF8.to_string() }),
+    }
+}
+
+fn rejected(reason: BranchRemovalRejection) -> Error {
+    Error::BranchRemoval { reason: Box::new(reason) }
+}

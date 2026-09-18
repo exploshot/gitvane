@@ -104,8 +104,9 @@ pub mod branch_hygiene;
 pub use branch_hygiene::{
     BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
     BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence,
-    BranchScanLimitEvidence, BranchSupersededEvidence, BranchTipUnresolvedCause,
-    BranchUnclassifiedReason, BranchWorktreeBinding, BranchWorktreeCleanliness,
+    BranchRemovalOutcome, BranchRemovalRequest, BranchRemovalUndo, BranchScanLimitEvidence,
+    BranchSupersededEvidence, BranchTipUnresolvedCause, BranchUnclassifiedReason,
+    BranchWorktreeBinding, BranchWorktreeCleanliness,
 };
 
 pub mod stack;

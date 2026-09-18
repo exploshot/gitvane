@@ -53,6 +53,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   detectStackMerge: notFixtured('detectStackMerge'),
   reparentStackOntoMergedUpstream: notFixtured('reparentStackOntoMergedUpstream'),
   classifyBranchHygiene: notFixtured('classifyBranchHygiene'),
+  removeBranchAndWorktree: notFixtured('removeBranchAndWorktree'),
+  undoBranchRemoval: notFixtured('undoBranchRemoval'),
 
   listIssueTrackerConnections: notFixtured('listIssueTrackerConnections'),
   connectIssueTracker: notFixtured('connectIssueTracker'),

@@ -139,3 +139,29 @@ pub struct BranchHygieneReport {
     pub base_tip_oid: String,
     pub entries: Vec<BranchHygieneEntry>,
 }
+
+// see NGG-398: the caller echoes back the verdict and tip it observed, so a
+// stale classification (branch moved since the report was read) is refused
+// rather than acted on.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchRemovalRequest {
+    pub branch_name: String,
+    pub observed_tip_oid: String,
+    pub observed_verdict: BranchHygieneVerdict,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchRemovalOutcome {
+    pub branch_name: String,
+    pub removed_worktree_path: Option<String>,
+    pub backup_ref: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchRemovalUndo {
+    pub branch_name: String,
+    pub restored_tip_oid: String,
+}

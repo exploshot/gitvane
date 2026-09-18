@@ -12,6 +12,7 @@ LANE_RUNNERS_SIGNATURE = (
     "() => Promise<string>> = {"
 )
 LANE_RUNNER_ENTRY = re.compile(r'(\w+): \(\) => (.+?),\n')
+DISCOVERY_PROBE_SIGNATURE = 'const discoveryProbe = (root: string, subject: string) =>'
 
 
 def brace_body(text, open_index):
@@ -50,3 +51,9 @@ def lane_runners(verify_body):
     runners = dict(LANE_RUNNER_ENTRY.findall(object_body))
     assert len(runners) > 0
     return runners
+
+
+def discovery_probe_body(text):
+    start = text.index(DISCOVERY_PROBE_SIGNATURE) + len(DISCOVERY_PROBE_SIGNATURE)
+    end = text.index('\nconst ', start)
+    return text[start:end]

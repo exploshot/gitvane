@@ -10,7 +10,10 @@ import ts_source
 ROOT = Path(__file__).resolve().parents[2]
 CI_SOURCE = ROOT / 'ci/src/index.ts'
 CLAUDE_WORKTREES = '.claude/worktrees'
-REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh'}
+HOOKS_DIRECTORY = ROOT / '.claude/hooks'
+HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
+REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
+                  '.claude/hooks/session-start.sh'}
 
 
 class SourceFilters(unittest.TestCase):
@@ -59,6 +62,15 @@ class SourceFilters(unittest.TestCase):
         includes = self.ci_array('YOUTRACK_SOURCE')
         self.assertIn('tools/youtrack/**', includes)
         self.assertEqual({path for path in includes if path.startswith('.claude/')}, REQUIRED_HOOKS)
+
+    def test_youtrack_mount_carries_every_module_the_guard_hook_imports(self):
+        includes = self.ci_array('YOUTRACK_SOURCE')
+        imported = HOOK_MODULE_IMPORT.findall((HOOKS_DIRECTORY / 'guard-yt.py').read_text())
+        siblings = {name for name in imported if (HOOKS_DIRECTORY / f'{name}.py').is_file()}
+        self.assertGreater(len(siblings), 0)
+        for name in sorted(siblings):
+            with self.subTest(module=name):
+                self.assertIn(f'.claude/hooks/{name}.py', includes)
 
     def test_ci_regressions_are_in_the_full_gate_and_scoped_command(self):
         source = CI_SOURCE.read_text()

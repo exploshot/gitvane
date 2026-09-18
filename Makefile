@@ -187,6 +187,10 @@ verify: gate-lock-acquire
 test-youtrack:
 	$(DAGGER_RUN) youtrack-tests --source=.
 
+.PHONY: test-hooks
+test-hooks:
+	$(DAGGER_RUN) hook-tests --source=.
+
 .PHONY: test-agentq
 test-agentq:
 	$(DAGGER_RUN) agentq-tests --source=.

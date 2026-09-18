@@ -214,6 +214,28 @@ class LaneWiring(unittest.TestCase):
             with self.subTest(lane=name):
                 self.assertRegex(expression, r'^this\.\w+\(source, runId\)$')
 
+    def test_the_hook_lane_runs_the_guard_suites_in_the_container_with_git(self):
+        lane = re.search(r'async hookTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(lane)
+        body = lane.group(1)
+        self.assertIn('HOOK_SOURCE', body)
+        self.assertIn("'apt-get', 'install', '-y', '--no-install-recommends', 'git'", body)
+        self.assertIn("discoveryProbe(HOOK_TESTS, 'hook')", body)
+        probe = ts_source.discovery_probe_body(self.text)
+        self.assertIn('countTestCases() > 0', probe)
+        self.assertIn('${root}', probe)
+        self.assertIn("'python3', '-m', 'unittest', 'discover', '-s', HOOK_TESTS", body)
+        self.assertIn("const HOOK_TESTS = '.claude/hooks/tests'", self.text)
+        self.assertIn('hookTests', ts_source.lane_names(ROOT))
+        self.assertIn('hook-tests --source=.', (ROOT / 'Makefile').read_text())
+
+    def test_the_youtrack_lane_shares_the_discovery_probe(self):
+        lane = re.search(r'async youtrackTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(lane)
+        body = lane.group(1)
+        self.assertIn("discoveryProbe(YOUTRACK_TESTS, 'YouTrack')", body)
+        self.assertNotIn('countTestCases() > 0', body)
+
     def test_make_lint_runs_the_musl_clippy_lane(self):
         makefile = (ROOT / 'Makefile').read_text()
         lint = re.search(r'\nlint:\n((?:\t[^\n]*\n)+)', makefile)
@@ -236,7 +258,8 @@ class LaneWiring(unittest.TestCase):
         self.assertIsNotNone(includes)
         mounted = includes.group(1)
         required = ['tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs',
-                    'ci/tests/**', 'ci/src/index.ts', 'ci/src/verify-lane-names.ts', 'Makefile']
+                    'ci/tests/**', 'ci/src/index.ts', 'ci/src/verify-lane-names.ts', 'Makefile',
+                    '.claude/hooks/**']
         for path in required:
             with self.subTest(path=path):
                 self.assertIn(f"'{path}'", mounted)

@@ -26,11 +26,16 @@ const ESLINT_SOURCE_IGNORE = ['vendor/**', 'dist/**', 'docs/**', 'node_modules/*
 const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
-const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh']
-const CI_TEST_SOURCE = ['ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
+const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh']
+const HOOK_SOURCE = ['.claude/hooks/**']
+const HOOK_TESTS = '.claude/hooks/tests'
+const discoveryProbe = (root: string, subject: string) =>
+  `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
+  `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
+const CI_TEST_SOURCE = ['.claude/hooks/**', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
-const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
-const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
+const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
+const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
 const AGENTQ_WEB_SOURCE = 'tools/agent-queue/web'
 const AGENTQ_WEB_WORKDIR = '/app'
 const AGENTQ_WEB_LOCKFILE = '/app/pnpm-lock.yaml'
@@ -471,6 +476,28 @@ export class Ci {
       .stdout()
   }
 
+  /**
+   * Guard-hook suites. The hooks run host-side in deployment; the
+   * gate runs them in this container, since they are host-agnostic
+   * Python whose only dependency is git. See NGG-421.
+   */
+  @func()
+  async hookTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(
+      dag.container()
+        .from(YOUTRACK_IMAGE)
+        .withExec(['apt-get', 'update'])
+        .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'git'])
+        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: HOOK_SOURCE }))
+        .withWorkdir('/src')
+        .withEnvVariable('LC_ALL', 'C'),
+      runId,
+    )
+      .withExec(['python3', '-c', discoveryProbe(HOOK_TESTS, 'hook')])
+      .withExec(['python3', '-m', 'unittest', 'discover', '-s', HOOK_TESTS])
+      .stdout()
+  }
+
   @func()
   async youtrackTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
     return this.withLaneRunId(
@@ -481,7 +508,7 @@ export class Ci {
         .withEnvVariable('LC_ALL', 'C'),
       runId,
     )
-      .withExec(['python3', '-c', `import unittest; suite = unittest.defaultTestLoader.discover('${YOUTRACK_TESTS}'); assert suite.countTestCases() > 0, 'no YouTrack tests discovered'`])
+      .withExec(['python3', '-c', discoveryProbe(YOUTRACK_TESTS, 'YouTrack')])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', YOUTRACK_TESTS])
       .stdout()
   }
@@ -537,6 +564,7 @@ export class Ci {
       vitest: () => this.vitest(source, runId),
       agentqTests: () => this.agentqTests(source, runId),
       youtrackTests: () => this.youtrackTests(source, runId),
+      hookTests: () => this.hookTests(source, runId),
       agentqWeb: () => this.agentqWeb(source, runId),
       tauriMcp: () => this.tauriMcpTests(source, runId),
       ciTests: () => this.ciTests(source, runId),

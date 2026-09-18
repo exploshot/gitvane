@@ -6,6 +6,7 @@ export const VERIFY_LANE_NAMES = [
   'vitest',
   'agentqTests',
   'youtrackTests',
+  'hookTests',
   'agentqWeb',
   'tauriMcp',
   'ciTests',

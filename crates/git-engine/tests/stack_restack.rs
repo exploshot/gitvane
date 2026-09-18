@@ -15,15 +15,16 @@ use git_engine::{
     validate_stack, StackMergeDetector, StackOperationJournal, StackOperationsInFlight,
     StackRepository, StackRestackCancellation, StackRestackContext, ValidatedStack,
     STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
-    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
-    STACK_RESTACK_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
+    STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     Stack, StackBackupRestore, StackEdge, StackId, StackMergeDetection, StackMergeKind,
-    StackMergeProviderHint, StackNode, StackNodePreviewVerdict, StackOperation, StackOperationId,
-    StackOperationKind, StackOperationState, StackOperationStep, StackPauseReason, StackPreview,
-    StackProvenance, StackStepAction, StackStepState, STACK_SCHEMA_VERSION,
+    StackMergePatchPairing, StackMergeProviderHint, StackNode, StackNodePreviewVerdict,
+    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
+    StackPauseReason, StackPreview, StackProvenance, StackStepAction, StackStepState,
+    STACK_SCHEMA_VERSION,
 };
 
 const BRANCH_A: &str = "stack/a";
@@ -117,6 +118,29 @@ const REPEATED_DESCENDANT_EDIT_CONTENT: &str = "alpha-branch\ndup\nbeta-pr1\ndup
 const REPEATED_RESTACKED_PR3_CONTENT: &str = "alpha-branch\ndup-trunk\nbeta-pr1\ndup-pr3\ngamma\n";
 const REPEATED_RESTACKED_PR4_CONTENT: &str =
     "alpha-branch\ndup-trunk\nbeta-pr1\ndup-pr3\ngamma-pr4\n";
+
+const PARTIAL_STACK_ID: &str = "partial-anchor-fixture";
+const ROOT_MESSAGE: &str = "root";
+const PR1_MESSAGE: &str = "pr1 edits d";
+const PR2_MESSAGE: &str = "pr2 edits c";
+const PR3_MESSAGE: &str = "pr3 edit";
+const PR4_MESSAGE: &str = "pr4 edit";
+const UPSTREAM_AMENDED_SQUASH_CONTENT: &str = "a\nb\nc-upstream\nd-pr1\ne\n";
+const UPSTREAM_AMENDED_SQUASH_MESSAGE: &str = "squash: pr1 edits d + pr2 edits c";
+const TRUNK_REFINED_SQUASH_CONTENT: &str = "a\nb\nc-final\nd-pr1\ne\n";
+const TRUNK_REFINED_SQUASH_MESSAGE: &str = "trunk refines c";
+const PARTIAL_SQUASH_PR4_CONTENT: &str = "a\nb\nc-upstream\nd-pr1\ne-pr4\n";
+const REBASE_PR1_MESSAGE: &str = "pr1 edits e";
+const REBASE_PR2_MESSAGE: &str = "pr2 edits a";
+const REBASE_FIRST_LAYER_CONTENT: &str = "a\nb\nc\nd\ne-pr1\n";
+const REBASE_BRANCH_HEAD_CONTENT: &str = "a-pr2\nb\nc\nd\ne-pr1\n";
+const UPSTREAM_REWRITTEN_TAIL_CONTENT: &str = "a\nb\nc\nd\ne-upstream\n";
+const UPSTREAM_REWRITTEN_TAIL_MESSAGE: &str = "maintainer rewrites e";
+const TRUNK_REFINED_TAIL_CONTENT: &str = "a-pr2\nb\nc\nd\ne-final\n";
+const TRUNK_REFINED_TAIL_MESSAGE: &str = "trunk refines e";
+const REBASE_UPSTREAM_IMAGE_CONTENT: &str = "a-pr2\nb\nc\nd\ne-upstream\n";
+const PARTIAL_REBASE_PR4_CONTENT: &str = "a-pr2\nb-pr4\nc\nd\ne-upstream\n";
+const MERGED_AND_UNMERGED_LAYERS: usize = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fault {
@@ -825,10 +849,10 @@ fn repeated_line_anchor_fixture(name: &str) -> Scenario {
 fn anchor_fixture(name: &str, layers: AnchorLayers<'_>) -> Scenario {
     let fixture = BareRemoteFixture::new(name);
     let start = fixture.local.refname_to_id(MAIN_REF).unwrap();
-    let root = commit_file(&fixture.local, start, TRACKED_FILE, layers.root, "root");
-    let pr1_tip = commit_file(&fixture.local, root, TRACKED_FILE, layers.first_edit, "pr1 edits d");
+    let root = commit_file(&fixture.local, start, TRACKED_FILE, layers.root, ROOT_MESSAGE);
+    let pr1_tip = commit_file(&fixture.local, root, TRACKED_FILE, layers.first_edit, PR1_MESSAGE);
     let branch_head =
-        commit_file(&fixture.local, pr1_tip, TRACKED_FILE, layers.branch_head, "pr2 edits c");
+        commit_file(&fixture.local, pr1_tip, TRACKED_FILE, layers.branch_head, PR2_MESSAGE);
     fixture
         .local
         .reference(&format!("{REF_PREFIX}{PR2_BRANCH}"), branch_head, true, REF_LOG)
@@ -903,6 +927,166 @@ fn anchor_fixture(name: &str, layers: AnchorLayers<'_>) -> Scenario {
     let validated = validate_stack(&stack, &ancestry).unwrap();
     let originals = vec![(PR3_BRANCH.to_string(), pr3_tip), (PR4_BRANCH.to_string(), pr4_tip)];
     Scenario { fixture, validated, originals, trunk: trunk_tip }
+}
+
+struct PartialAnchorLayers<'c> {
+    first_layer: &'c str,
+    first_message: &'c str,
+    branch_head: &'c str,
+    branch_message: &'c str,
+    pr3_equal_to_upstream_image: &'c str,
+    pr4_beyond_upstream_image: &'c str,
+}
+
+fn upstream_rebases_only_the_branch_head(repo: &Repository, root: Oid, branch_head: Oid) -> Oid {
+    let rewritten = commit_file(
+        repo,
+        root,
+        TRACKED_FILE,
+        UPSTREAM_REWRITTEN_TAIL_CONTENT,
+        UPSTREAM_REWRITTEN_TAIL_MESSAGE,
+    );
+    let twin = expected_rewrite(repo, rewritten, branch_head);
+    commit_file(repo, twin, TRACKED_FILE, TRUNK_REFINED_TAIL_CONTENT, TRUNK_REFINED_TAIL_MESSAGE)
+}
+
+fn upstream_squashes_both_layers_with_an_amendment(
+    repo: &Repository,
+    root: Oid,
+    _branch_head: Oid,
+) -> Oid {
+    let squash = commit_file(
+        repo,
+        root,
+        TRACKED_FILE,
+        UPSTREAM_AMENDED_SQUASH_CONTENT,
+        UPSTREAM_AMENDED_SQUASH_MESSAGE,
+    );
+    commit_file(
+        repo,
+        squash,
+        TRACKED_FILE,
+        TRUNK_REFINED_SQUASH_CONTENT,
+        TRUNK_REFINED_SQUASH_MESSAGE,
+    )
+}
+
+fn partially_merged_anchor_fixture(
+    name: &str,
+    layers: PartialAnchorLayers<'_>,
+    build_trunk: fn(&Repository, Oid, Oid) -> Oid,
+) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let start = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let root = commit_file(&fixture.local, start, TRACKED_FILE, ROOT_CONTENT, ROOT_MESSAGE);
+    let first_layer =
+        commit_file(&fixture.local, root, TRACKED_FILE, layers.first_layer, layers.first_message);
+    let branch_head = commit_file(
+        &fixture.local,
+        first_layer,
+        TRACKED_FILE,
+        layers.branch_head,
+        layers.branch_message,
+    );
+    let trunk_tip = build_trunk(&fixture.local, root, branch_head);
+    fixture.local.reference(MAIN_REF, trunk_tip, true, REF_LOG).unwrap();
+    let pr3_tip = commit_file(
+        &fixture.local,
+        branch_head,
+        TRACKED_FILE,
+        layers.pr3_equal_to_upstream_image,
+        PR3_MESSAGE,
+    );
+    fixture.local.reference(&format!("{REF_PREFIX}{PR3_BRANCH}"), pr3_tip, true, REF_LOG).unwrap();
+    let pr4_tip = commit_file(
+        &fixture.local,
+        pr3_tip,
+        TRACKED_FILE,
+        layers.pr4_beyond_upstream_image,
+        PR4_MESSAGE,
+    );
+    fixture.local.reference(&format!("{REF_PREFIX}{PR4_BRANCH}"), pr4_tip, true, REF_LOG).unwrap();
+
+    let stack = Stack {
+        id: StackId::new(PARTIAL_STACK_ID.to_string()),
+        repository_identity: REPOSITORY_IDENTITY.to_string(),
+        trunk_branch: MAIN_BRANCH.to_string(),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![
+            StackNode {
+                branch_name: PR3_BRANCH.to_string(),
+                tip_oid: pr3_tip.to_string(),
+                provider_binding: None,
+            },
+            StackNode {
+                branch_name: PR4_BRANCH.to_string(),
+                tip_oid: pr4_tip.to_string(),
+                provider_binding: None,
+            },
+        ],
+        edges: vec![
+            StackEdge {
+                child_branch: PR3_BRANCH.to_string(),
+                parent_branch: MAIN_BRANCH.to_string(),
+                fork_oid: branch_head.to_string(),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: PR4_BRANCH.to_string(),
+                parent_branch: PR3_BRANCH.to_string(),
+                fork_oid: pr3_tip.to_string(),
+                primary: true,
+            },
+        ],
+        native_chain_overrides: Vec::new(),
+    };
+    let path = fixture.local.workdir().unwrap().to_str().unwrap();
+    let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let validated = validate_stack(&stack, &ancestry).unwrap();
+    let originals = vec![(PR3_BRANCH.to_string(), pr3_tip), (PR4_BRANCH.to_string(), pr4_tip)];
+    Scenario { fixture, validated, originals, trunk: trunk_tip }
+}
+
+fn detection_synthetic_anchor_would_see(scenario: &Scenario) -> (Oid, Oid, StackMergeDetection) {
+    let repo = scenario.repo();
+    let fork = fork_of(scenario, PR3_BRANCH);
+    assert_ne!(fork, scenario.trunk);
+    assert!(!repo.graph_descendant_of(scenario.trunk, fork).unwrap());
+    let split = repo.merge_base(fork, scenario.trunk).unwrap();
+    let detector =
+        StackMergeDetector::open(scenario.repo_path(), STACK_RESTACK_MAX_REPLAY_COMMITS).unwrap();
+    let detection = detector
+        .detect(
+            &fork.to_string(),
+            &split.to_string(),
+            &scenario.trunk.to_string(),
+            StackMergeProviderHint::Unknown,
+        )
+        .unwrap();
+    (fork, split, detection)
+}
+
+fn branch_range_len(repo: &Repository, tip: Oid, fork: Oid, upstream_tip: Oid) -> usize {
+    let mut walk = repo.revwalk().unwrap();
+    walk.push(tip).unwrap();
+    walk.hide(fork).unwrap();
+    walk.hide(upstream_tip).unwrap();
+    walk.count()
+}
+
+fn anchor_candidate_paired_with_fork(matched: &[StackMergePatchPairing], fork: Oid) -> Oid {
+    let fork_oid = fork.to_string();
+    let pairing = matched.iter().find(|pairing| pairing.branch_commit_oid == fork_oid).unwrap();
+    Oid::from_str(&pairing.upstream_commit_oid).unwrap()
+}
+
+fn assert_anchor_would_discard_the_replayed_commit(scenario: &Scenario, candidate: Oid) {
+    let repo = scenario.repo();
+    let fork = fork_of(scenario, PR3_BRANCH);
+    assert_ne!(tree_of(repo, candidate), tree_of(repo, fork));
+    assert_ne!(tree_of(repo, candidate), tree_of(repo, scenario.trunk));
+    assert_eq!(tree_of(repo, candidate), tree_of(repo, scenario.original(PR3_BRANCH)));
 }
 
 fn join_commit(repo: &Repository, primary: Oid, secondary: Oid, message: &str) -> Oid {
@@ -2328,6 +2512,125 @@ fn a_restack_edits_the_repeated_line_the_picked_commit_touched_and_keeps_the_tru
     assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
     assert_eq!(parent_of(repo, pr4_tip), pr3_tip);
     assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_partially_rebased_upstream_declines_the_anchor_that_would_discard_the_replayed_commit() {
+    let scenario = partially_merged_anchor_fixture(
+        "restack-anchor-partial-rebase",
+        PartialAnchorLayers {
+            first_layer: REBASE_FIRST_LAYER_CONTENT,
+            first_message: REBASE_PR1_MESSAGE,
+            branch_head: REBASE_BRANCH_HEAD_CONTENT,
+            branch_message: REBASE_PR2_MESSAGE,
+            pr3_equal_to_upstream_image: REBASE_UPSTREAM_IMAGE_CONTENT,
+            pr4_beyond_upstream_image: PARTIAL_REBASE_PR4_CONTENT,
+        },
+        upstream_rebases_only_the_branch_head,
+    );
+    let repo = scenario.repo();
+    let (fork, split, detection) = detection_synthetic_anchor_would_see(&scenario);
+    let population = branch_range_len(repo, fork, split, scenario.trunk);
+    assert!(population >= MERGED_AND_UNMERGED_LAYERS);
+    let candidate = match &detection {
+        StackMergeDetection::PartiallyMerged {
+            merge_kind: StackMergeKind::Rebase,
+            matched,
+            unmatched_branch_commits,
+        } => {
+            assert_eq!(matched.len() + unmatched_branch_commits.len(), population);
+            anchor_candidate_paired_with_fork(matched, fork)
+        }
+        other => panic!("expected a partially rebased upstream: {other:?}"),
+    };
+    assert_eq!(file_at(repo, candidate, TRACKED_FILE), REBASE_UPSTREAM_IMAGE_CONTENT);
+    assert_anchor_would_discard_the_replayed_commit(&scenario, candidate);
+
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let preview = scenario.preview();
+    assert_eq!(scenario.validated.ordered_nodes().len(), ANCHOR_BRANCHES.len());
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::NeedsResolution);
+    assert_eq!(verdict(&preview, PR4_BRANCH), StackNodePreviewVerdict::BlockedByUpstreamConflict);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    assert_eq!(paused_branches(&operation), vec![PR3_BRANCH]);
+    assert_eq!(pauses[0].reason, StackPauseReason::Conflict);
+    assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(pauses[0].blocked_descendants, vec![PR4_BRANCH.to_string()]);
+    scenario.assert_refs_at_originals();
+}
+
+#[test]
+fn a_partially_squashed_upstream_declines_the_anchor_that_would_discard_the_replayed_commit() {
+    assert!(UPSTREAM_AMENDED_SQUASH_MESSAGE.contains(PR1_MESSAGE));
+    assert!(UPSTREAM_AMENDED_SQUASH_MESSAGE.contains(PR2_MESSAGE));
+    let scenario = partially_merged_anchor_fixture(
+        "restack-anchor-partial-squash",
+        PartialAnchorLayers {
+            first_layer: PR1_EDIT_CONTENT,
+            first_message: PR1_MESSAGE,
+            branch_head: BRANCH_C_EDIT_CONTENT,
+            branch_message: PR2_MESSAGE,
+            pr3_equal_to_upstream_image: UPSTREAM_AMENDED_SQUASH_CONTENT,
+            pr4_beyond_upstream_image: PARTIAL_SQUASH_PR4_CONTENT,
+        },
+        upstream_squashes_both_layers_with_an_amendment,
+    );
+    let repo = scenario.repo();
+    let (fork, split, detection) = detection_synthetic_anchor_would_see(&scenario);
+    let population = branch_range_len(repo, fork, split, scenario.trunk);
+    assert!(population >= MERGED_AND_UNMERGED_LAYERS);
+    let candidate = match &detection {
+        StackMergeDetection::PartiallyMerged {
+            merge_kind: StackMergeKind::Squash,
+            matched,
+            unmatched_branch_commits,
+        } => {
+            assert_eq!(matched.len() + unmatched_branch_commits.len(), population);
+            anchor_candidate_paired_with_fork(matched, fork)
+        }
+        other => panic!("expected a partially squashed upstream: {other:?}"),
+    };
+    assert_eq!(file_at(repo, candidate, TRACKED_FILE), UPSTREAM_AMENDED_SQUASH_CONTENT);
+    assert_anchor_would_discard_the_replayed_commit(&scenario, candidate);
+
+    let pr3_edge = scenario
+        .validated
+        .stack()
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == PR3_BRANCH && edge.primary)
+        .unwrap();
+    let refused = reparent_onto_merged_upstream(pr3_edge, MAIN_BRANCH, &detection).unwrap_err();
+    match stack_rejection(refused) {
+        StackRejection::ReparentRequiresMergedDetection { child_branch } => {
+            assert_eq!(child_branch, PR3_BRANCH);
+        }
+        other => panic!("expected a merged-detection requirement: {other:?}"),
+    }
+
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let preview = scenario.preview();
+    assert_eq!(scenario.validated.ordered_nodes().len(), ANCHOR_BRANCHES.len());
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::NeedsResolution);
+    assert_eq!(verdict(&preview, PR4_BRANCH), StackNodePreviewVerdict::BlockedByUpstreamConflict);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    assert_eq!(paused_branches(&operation), vec![PR3_BRANCH]);
+    assert_eq!(pauses[0].reason, StackPauseReason::Conflict);
+    assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(pauses[0].blocked_descendants, vec![PR4_BRANCH.to_string()]);
+    scenario.assert_refs_at_originals();
 }
 
 #[test]

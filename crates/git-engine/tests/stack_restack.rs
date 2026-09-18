@@ -1,6 +1,7 @@
 pub mod common;
 
 use std::cell::Cell;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use common::{
@@ -10,19 +11,19 @@ use common::{
 use git2::{Oid, Repository, WorktreeAddOptions};
 use git_engine::{
     abort_restack, apply_restack, continue_restack, evaluate_join_merge_gate, list_worktrees,
-    preview_restack, reparent_onto_merged_upstream, skip_restack_node, validate_stack,
-    StackMergeDetector, StackOperationJournal, StackRepository, StackRestackCancellation,
-    StackRestackContext, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS,
-    STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
-    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_PICK_REF_PREFIX,
+    preview_restack, reparent_onto_merged_upstream, restore_stack_backup, skip_restack_node,
+    validate_stack, StackMergeDetector, StackOperationJournal, StackOperationsInFlight,
+    StackRepository, StackRestackCancellation, StackRestackContext, ValidatedStack,
+    STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
+    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
     STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    Stack, StackEdge, StackId, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
-    StackNode, StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationState,
-    StackOperationStep, StackPauseReason, StackPreview, StackProvenance, StackStepAction,
-    StackStepState, STACK_SCHEMA_VERSION,
+    Stack, StackBackupRestore, StackEdge, StackId, StackMergeDetection, StackMergeKind,
+    StackMergeProviderHint, StackNode, StackNodePreviewVerdict, StackOperation, StackOperationId,
+    StackOperationKind, StackOperationState, StackOperationStep, StackPauseReason, StackPreview,
+    StackProvenance, StackStepAction, StackStepState, STACK_SCHEMA_VERSION,
 };
 
 const BRANCH_A: &str = "stack/a";
@@ -48,6 +49,15 @@ const CONFLICT_MARKER: &str = "<<<<<<<";
 const NGG_REF_PREFIX: &str = "refs/ngg/";
 const PAUSE_BRANCH_PREFIX: &str = "refs/heads/ngg-restack-";
 const TRUNK_MESSAGE: &str = "trunk moves";
+const EARLIER_OPERATION_ID: &str = "restack-op-0";
+const FOREIGN_RESTORE_BRANCH: &str = "other/branch";
+const EARLIER_RESTORE_POINTS: usize = 2;
+const ONE_RESTORE_SCOPE: usize = 1;
+const SIBLING_OPERATION_ID: &str = "restack-op-2";
+const FOREIGN_OPERATION_ID: &str = "restack-op-3";
+const FOREIGN_STACK_ID: &str = "stack-two";
+const IGNORED_OPERATIONS: usize = 2;
+const FIRST_STEP: usize = 0;
 const LINEAR_BRANCHES: [&str; 3] = [BRANCH_A, BRANCH_B, BRANCH_C];
 const CANCEL_BEFORE_FIRST_NODE: usize = 0;
 const CANCEL_AFTER_FIRST_NODE: usize = 1;
@@ -409,6 +419,7 @@ fn assert_no_restack_residue(scenario: &Scenario) {
     assert!(names.len() >= scenario.validated.ordered_nodes().len());
     let residue: Vec<&String> = names
         .iter()
+        .filter(|name| !name.starts_with(STACK_RESTACK_RESTORE_REF_PREFIX))
         .filter(|name| {
             name.starts_with(NGG_REF_PREFIX)
                 || name.starts_with(STACK_RESTACK_BACKUP_REF_PREFIX)
@@ -419,6 +430,7 @@ fn assert_no_restack_residue(scenario: &Scenario) {
         })
         .collect();
     assert!(residue.is_empty(), "restack refs must be removed: {residue:?}");
+    assert_restore_point_shape(scenario);
     let listed = list_worktrees(scenario.repo_path()).unwrap();
     assert!(!listed.is_empty(), "the main worktree must be listed");
     let registered = scenario.repo().worktrees().unwrap();
@@ -639,6 +651,124 @@ fn restack_backups(repo: &Repository) -> Vec<String> {
         .into_iter()
         .filter(|name| name.starts_with(STACK_RESTACK_BACKUP_REF_PREFIX))
         .collect()
+}
+
+fn assert_restore_point_shape(scenario: &Scenario) {
+    let recorded = restore_points(scenario.repo());
+    let members: BTreeSet<String> =
+        scenario.validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect();
+    assert!(!members.is_empty(), "the stack under test must hold nodes");
+    let mut scopes: BTreeSet<String> = BTreeSet::new();
+    let mut branches: BTreeSet<String> = BTreeSet::new();
+    for name in &recorded {
+        let trailing = name.strip_prefix(STACK_RESTACK_RESTORE_REF_PREFIX).unwrap();
+        let (operation_id, branch_name) = trailing.split_once('/').unwrap();
+        assert!(!operation_id.is_empty(), "a restore ref must name an operation: {name}");
+        assert!(members.contains(branch_name), "a restore ref must name a node: {name}");
+        scopes.insert(operation_id.to_string());
+        branches.insert(branch_name.to_string());
+    }
+    assert!(scopes.len() <= ONE_RESTORE_SCOPE, "only one restore point may survive: {recorded:?}");
+    assert_eq!(branches.len(), recorded.len(), "restore refs must not repeat: {recorded:?}");
+}
+
+fn assert_restore_point_covers(scenario: &Scenario, branch_names: &[&str]) {
+    assert!(!branch_names.is_empty(), "a restore point must cover at least one node");
+    let expected: BTreeSet<String> =
+        branch_names.iter().map(|branch_name| restore_name(branch_name)).collect();
+    let recorded: BTreeSet<String> = restore_points(scenario.repo()).into_iter().collect();
+    assert_eq!(recorded, expected);
+    assert_restore_point_shape(scenario);
+}
+
+struct InFlight(Vec<StackOperation>);
+
+impl StackOperationsInFlight for InFlight {
+    fn in_flight_operation(&self, stack_id: &StackId) -> Result<Option<StackOperationId>, Error> {
+        Ok(self
+            .0
+            .iter()
+            .find(|candidate| {
+                &candidate.stack_id == stack_id
+                    && matches!(
+                        candidate.state,
+                        StackOperationState::Planned
+                            | StackOperationState::Running
+                            | StackOperationState::Paused { .. }
+                    )
+            })
+            .map(|candidate| candidate.id.clone()))
+    }
+}
+
+fn restore(
+    scenario: &Scenario,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+) -> Result<StackBackupRestore, Error> {
+    restore_with(scenario, validated, operation, &InFlight(Vec::new()))
+}
+
+fn restore_with(
+    scenario: &Scenario,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    in_flight: &dyn StackOperationsInFlight,
+) -> Result<StackBackupRestore, Error> {
+    restore_stack_backup(scenario.repo_path(), validated, operation, in_flight)
+}
+
+fn sibling_operation(
+    operation: &StackOperation,
+    operation_id: &str,
+    state: StackOperationState,
+) -> StackOperation {
+    let mut sibling = operation.clone();
+    sibling.id = StackOperationId::new(operation_id.to_string());
+    sibling.state = state;
+    sibling
+}
+
+fn restore_name(branch_name: &str) -> String {
+    format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{OPERATION_ID}/{branch_name}")
+}
+
+fn restore_points(repo: &Repository) -> Vec<String> {
+    all_ref_names(repo)
+        .into_iter()
+        .filter(|name| name.starts_with(STACK_RESTACK_RESTORE_REF_PREFIX))
+        .collect()
+}
+
+fn completed_linear_restack(name: &str) -> (Scenario, StackOperation, StackPreview) {
+    let scenario = linear_scenario(name);
+    let preview = scenario.preview();
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert!(restack_backups(scenario.repo()).is_empty());
+    let mut recorded = restore_points(scenario.repo());
+    recorded.sort();
+    let mut expected: Vec<String> =
+        LINEAR_BRANCHES.iter().map(|branch_name| restore_name(branch_name)).collect();
+    expected.sort();
+    assert_eq!(recorded.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(recorded, expected);
+    (scenario, operation, preview)
+}
+
+fn stack_without_leaf(scenario: &Scenario, leaf_branch: &str) -> ValidatedStack {
+    let mut stack = scenario.validated.stack().clone();
+    stack.nodes.retain(|node| node.branch_name != leaf_branch);
+    stack.edges.retain(|edge| edge.child_branch != leaf_branch);
+    for node in stack.nodes.iter_mut() {
+        node.tip_oid = tip(scenario.repo(), &node.branch_name).to_string();
+    }
+    for edge in stack.edges.iter_mut() {
+        edge.fork_oid = tip(scenario.repo(), &edge.parent_branch).to_string();
+    }
+    let ancestry = StackRepository::open(scenario.repo_path(), STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    validate_stack(&stack, &ancestry).unwrap()
 }
 
 fn sibling_conflicts_scenario(name: &str) -> Scenario {
@@ -1581,6 +1711,15 @@ fn a_failed_completion_write_happens_after_cleanup_and_records_failed() {
     let repo = scenario.repo();
     assert_eq!(parent_of(repo, tip(repo, BRANCH_B)), tip(repo, BRANCH_A));
     assert_eq!(parent_of(repo, tip(repo, BRANCH_D)), tip(repo, BRANCH_B));
+    let recorded = restore_points(repo);
+    assert!(
+        recorded.contains(&restore_name(BRANCH_B)),
+        "a failed completion keeps the restore point: {recorded:?}"
+    );
+    assert!(
+        recorded.contains(&restore_name(BRANCH_D)),
+        "a failed completion keeps the restore point: {recorded:?}"
+    );
     assert_no_restack_residue(&scenario);
 }
 
@@ -1829,7 +1968,14 @@ fn squash_and_revert_layers_restack_cleanly_when_only_a_nearby_edit_is_concurren
     assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
     assert_eq!(parent_of(repo, pr4_tip), pr3_tip);
     assert_no_restack_residue(&scenario);
-    assert_eq!(all_ref_names(scenario.repo()), refs_before);
+    assert_restore_point_covers(&scenario, &ANCHOR_BRANCHES);
+    let mut expected_refs = refs_before;
+    expected_refs.push(restore_name(PR3_BRANCH));
+    expected_refs.push(restore_name(PR4_BRANCH));
+    expected_refs.sort();
+    let mut refs_after = all_ref_names(scenario.repo());
+    refs_after.sort();
+    assert_eq!(refs_after, expected_refs);
 }
 
 #[test]
@@ -2812,4 +2958,328 @@ fn the_join_merge_gate_opens_when_the_secondary_parent_was_squashed_into_the_tru
     ));
 
     evaluate_join_merge_gate(path, &scenario.validated, BRANCH_D).unwrap();
+}
+
+#[test]
+fn restore_returns_every_node_to_its_pre_restack_tip_and_replays_as_a_no_op() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-happy");
+
+    let restored = restore(&scenario, &scenario.validated, &operation).unwrap();
+
+    assert_eq!(restored.operation_id, scenario.operation_id());
+    assert_eq!(restored.stack_id, scenario.validated.stack().id);
+    assert_eq!(restored.restored_refs.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(restored.restored_refs.len(), LINEAR_BRANCHES.len());
+    for branch_name in LINEAR_BRANCHES {
+        let entry =
+            restored.restored_refs.iter().find(|entry| entry.branch_name == branch_name).unwrap();
+        assert_eq!(entry.ref_name, format!("{REF_PREFIX}{branch_name}"));
+        assert_eq!(entry.restored_oid, scenario.original(branch_name).to_string());
+        assert_eq!(entry.reverted_oid, proposed(&preview, branch_name).to_string());
+    }
+    scenario.assert_refs_at_originals();
+    assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
+    assert_no_restack_residue(&scenario);
+
+    let replayed = restore(&scenario, &scenario.validated, &operation).unwrap();
+
+    assert_eq!(replayed.restored_refs.len(), LINEAR_BRANCHES.len());
+    for entry in &replayed.restored_refs {
+        assert_eq!(entry.reverted_oid, entry.restored_oid);
+    }
+    scenario.assert_refs_at_originals();
+    assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
+}
+
+#[test]
+fn restore_refuses_a_missing_restore_point_without_moving_a_ref() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-missing");
+    scenario.repo().find_reference(&restore_name(BRANCH_C)).unwrap().delete().unwrap();
+
+    let refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::RestackRestorePointMissing { branch_name, restore_ref } => {
+            assert_eq!(branch_name, BRANCH_C);
+            assert_eq!(restore_ref, restore_name(BRANCH_C));
+        }
+        other => panic!("expected a missing restore point: {other:?}"),
+    }
+    let recorded = restore_points(scenario.repo());
+    assert_eq!(recorded.len(), LINEAR_BRANCHES.len() - 1);
+    assert!(!recorded.contains(&restore_name(BRANCH_C)));
+    for branch_name in LINEAR_BRANCHES {
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+}
+
+#[test]
+fn restore_refuses_a_node_that_moved_after_the_restack_without_moving_an_earlier_ref() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-diverged");
+    let moved = branch_commit(scenario.repo(), BRANCH_C, tip(scenario.repo(), BRANCH_C));
+
+    let refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::RestackRestoreTipDiverged { branch_name, restacked_oid, observed_oid } => {
+            assert_eq!(branch_name, BRANCH_C);
+            assert_eq!(restacked_oid, proposed(&preview, BRANCH_C).to_string());
+            assert_eq!(observed_oid, moved.to_string());
+        }
+        other => panic!("expected a diverged tip: {other:?}"),
+    }
+    assert_eq!(tip(scenario.repo(), BRANCH_A), proposed(&preview, BRANCH_A));
+    assert_eq!(tip(scenario.repo(), BRANCH_B), proposed(&preview, BRANCH_B));
+    assert_eq!(restore_points(scenario.repo()).len(), LINEAR_BRANCHES.len());
+}
+
+#[test]
+fn restore_refuses_a_stack_whose_membership_changed_since_the_restore_point() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-membership");
+    let trimmed = stack_without_leaf(&scenario, BRANCH_C);
+    assert_eq!(trimmed.ordered_nodes().len(), LINEAR_BRANCHES.len() - 1);
+
+    let refused = restore(&scenario, &trimmed, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::RestackRestoreStackChanged { stack_id, changed_branches } => {
+            assert_eq!(stack_id, scenario.validated.stack().id.as_str());
+            assert_eq!(changed_branches, vec![BRANCH_C.to_string()]);
+        }
+        other => panic!("expected a changed stack: {other:?}"),
+    }
+    for branch_name in LINEAR_BRANCHES {
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+    assert_eq!(restore_points(scenario.repo()).len(), LINEAR_BRANCHES.len());
+}
+
+#[test]
+fn restore_refuses_an_operation_that_never_completed() {
+    let scenario = conflicted_tree_scenario("restack-restore-unfinished");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused(&operation).len(), ONE_PAUSE);
+    assert!(restore_points(scenario.repo()).is_empty());
+
+    let refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::RestackRestoreOperationUnfinished { operation_id } => {
+            assert_eq!(operation_id, OPERATION_ID)
+        }
+        other => panic!("expected an unfinished operation: {other:?}"),
+    }
+    let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    assert!(restore_points(scenario.repo()).is_empty());
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn completing_a_restack_keeps_the_restore_point_of_an_earlier_operation() {
+    let scenario = linear_scenario("restack-restore-earlier");
+    let member = format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{EARLIER_OPERATION_ID}/{BRANCH_A}");
+    let foreign = format!(
+        "{STACK_RESTACK_RESTORE_REF_PREFIX}{EARLIER_OPERATION_ID}/{FOREIGN_RESTORE_BRANCH}"
+    );
+    scenario.repo().reference(&member, scenario.original(BRANCH_A), true, REF_LOG).unwrap();
+    scenario.repo().reference(&foreign, scenario.trunk, true, REF_LOG).unwrap();
+    let mut journal = RecordingJournal::default();
+
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    let recorded = restore_points(scenario.repo());
+    assert!(recorded.len() > LINEAR_BRANCHES.len());
+    assert_eq!(recorded.len(), LINEAR_BRANCHES.len() + EARLIER_RESTORE_POINTS);
+    assert!(recorded.contains(&member), "an earlier restore point survives: {recorded:?}");
+    assert!(recorded.contains(&foreign), "a foreign restore point survives: {recorded:?}");
+    for branch_name in LINEAR_BRANCHES {
+        assert!(recorded.contains(&restore_name(branch_name)));
+    }
+}
+
+#[test]
+fn restore_refuses_while_another_operation_on_the_stack_is_still_in_flight() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-in-flight");
+    let running = sibling_operation(&operation, SIBLING_OPERATION_ID, StackOperationState::Running);
+
+    let refused =
+        restore_with(&scenario, &scenario.validated, &operation, &InFlight(vec![running]))
+            .unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::RestackRestoreOperationInFlight { stack_id, operation_id } => {
+            assert_eq!(stack_id, scenario.validated.stack().id.as_str());
+            assert_eq!(operation_id, SIBLING_OPERATION_ID);
+        }
+        other => panic!("expected an in-flight operation: {other:?}"),
+    }
+    for branch_name in LINEAR_BRANCHES {
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+    assert_eq!(restore_points(scenario.repo()).len(), LINEAR_BRANCHES.len());
+
+    let mut foreign =
+        sibling_operation(&operation, FOREIGN_OPERATION_ID, StackOperationState::Running);
+    foreign.stack_id = StackId::new(FOREIGN_STACK_ID.to_string());
+    let ignored = [
+        sibling_operation(&operation, SIBLING_OPERATION_ID, StackOperationState::Aborted),
+        foreign,
+    ];
+    assert_eq!(ignored.len(), IGNORED_OPERATIONS);
+
+    let restored =
+        restore_with(&scenario, &scenario.validated, &operation, &InFlight(ignored.to_vec()))
+            .unwrap();
+
+    assert_eq!(restored.restored_refs.len(), LINEAR_BRANCHES.len());
+    scenario.assert_refs_at_originals();
+    assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
+}
+
+#[test]
+fn restore_refuses_an_operation_that_is_not_a_restack_of_this_stack() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-mismatch");
+    let mut submitted = operation.clone();
+    submitted.kind = StackOperationKind::Submit;
+
+    let refused = restore(&scenario, &scenario.validated, &submitted).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::RestackRestoreOperationMismatch { operation_id } => {
+            assert_eq!(operation_id, OPERATION_ID);
+        }
+        other => panic!("expected an operation mismatch: {other:?}"),
+    }
+    for branch_name in LINEAR_BRANCHES {
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+    assert_eq!(restore_points(scenario.repo()).len(), LINEAR_BRANCHES.len());
+}
+
+#[test]
+fn restore_refuses_an_operation_whose_step_never_settled() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-unsettled");
+    let mut unsettled = operation.clone();
+    assert!(!unsettled.steps.is_empty(), "a completed restack must journal steps");
+    unsettled.steps[FIRST_STEP].state = StackStepState::Pending;
+    let stalled = unsettled.steps[FIRST_STEP].branch_name.clone();
+
+    let refused = restore(&scenario, &scenario.validated, &unsettled).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::RestackRestoreStepUnsettled { operation_id, branch_name } => {
+            assert_eq!(operation_id, OPERATION_ID);
+            assert_eq!(branch_name, stalled);
+        }
+        other => panic!("expected an unsettled step: {other:?}"),
+    }
+    for branch_name in LINEAR_BRANCHES {
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+    assert_eq!(restore_points(scenario.repo()).len(), LINEAR_BRANCHES.len());
+}
+
+#[test]
+fn restore_refuses_a_node_whose_branch_was_deleted_after_the_restack() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-deleted");
+    let deleted = format!("{REF_PREFIX}{BRANCH_C}");
+    scenario.repo().find_reference(&deleted).unwrap().delete().unwrap();
+
+    let refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::RestackRestoreBranchMissing { branch_name, ref_name } => {
+            assert_eq!(branch_name, BRANCH_C);
+            assert_eq!(ref_name, deleted);
+        }
+        other => panic!("expected a missing branch: {other:?}"),
+    }
+    assert_eq!(tip(scenario.repo(), BRANCH_A), proposed(&preview, BRANCH_A));
+    assert_eq!(tip(scenario.repo(), BRANCH_B), proposed(&preview, BRANCH_B));
+    assert_eq!(restore_points(scenario.repo()).len(), LINEAR_BRANCHES.len());
+}
+
+#[test]
+fn restore_finishes_a_partially_written_restore_instead_of_refusing_it() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-partial");
+    scenario
+        .repo()
+        .reference(&format!("{REF_PREFIX}{BRANCH_A}"), scenario.original(BRANCH_A), true, REF_LOG)
+        .unwrap();
+    assert_eq!(tip(scenario.repo(), BRANCH_A), scenario.original(BRANCH_A));
+    assert_eq!(tip(scenario.repo(), BRANCH_B), proposed(&preview, BRANCH_B));
+
+    let restored = restore(&scenario, &scenario.validated, &operation).unwrap();
+
+    assert_eq!(restored.restored_refs.len(), LINEAR_BRANCHES.len());
+    let replayed = restored
+        .restored_refs
+        .iter()
+        .find(|entry| entry.branch_name == BRANCH_A)
+        .expect("the already restored node stays in the plan");
+    assert_eq!(replayed.reverted_oid, replayed.restored_oid);
+    scenario.assert_refs_at_originals();
+    assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn restore_refuses_a_retry_whose_checked_out_node_was_already_reverted() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-retry");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    scenario
+        .repo()
+        .reference(&format!("{REF_PREFIX}{BRANCH_C}"), scenario.original(BRANCH_C), true, REF_LOG)
+        .unwrap();
+    assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
+
+    let refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::CheckedOutBranchDirty { branch_name, .. } => {
+            assert_eq!(branch_name, BRANCH_C);
+        }
+        other => panic!("expected a dirty checkout rejection: {other:?}"),
+    }
+    assert_eq!(tip(scenario.repo(), BRANCH_A), proposed(&preview, BRANCH_A));
+    assert_eq!(tip(scenario.repo(), BRANCH_B), proposed(&preview, BRANCH_B));
+    assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
+    drop(linked);
+    unlink_worktree(&scenario);
+}
+
+#[test]
+fn restore_refuses_a_dirty_checkout_and_refreshes_a_clean_one() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-checkout");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    let untracked = linked.workdir().unwrap().join(UNTRACKED_FILE);
+    std::fs::write(&untracked, BRANCH_CONTENT).unwrap();
+
+    let refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::CheckedOutBranchDirty { branch_name, .. } => {
+            assert_eq!(branch_name, BRANCH_C);
+        }
+        other => panic!("expected a dirty checkout rejection: {other:?}"),
+    }
+    for branch_name in LINEAR_BRANCHES {
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+    assert_eq!(restore_points(scenario.repo()).len(), LINEAR_BRANCHES.len());
+
+    std::fs::remove_file(&untracked).unwrap();
+    let restored = restore(&scenario, &scenario.validated, &operation).unwrap();
+
+    assert_eq!(restored.restored_refs.len(), LINEAR_BRANCHES.len());
+    scenario.assert_refs_at_originals();
+    assert_eq!(linked.head().unwrap().target(), Some(scenario.original(BRANCH_C)));
+    assert!(linked.statuses(None).unwrap().is_empty());
+    assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
+    drop(linked);
+    unlink_worktree(&scenario);
+    assert_no_restack_residue(&scenario);
 }

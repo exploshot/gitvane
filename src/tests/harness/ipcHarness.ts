@@ -41,6 +41,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   continueStackRestack: notFixtured('continueStackRestack'),
   skipStackRestackNode: notFixtured('skipStackRestackNode'),
   abortStackRestack: notFixtured('abortStackRestack'),
+  restoreStackBackup: notFixtured('restoreStackBackup'),
   getStackOperation: notFixtured('getStackOperation'),
   listIncompleteStackOperations: notFixtured('listIncompleteStackOperations'),
   listRecoverableStackOperations: notFixtured('listRecoverableStackOperations'),

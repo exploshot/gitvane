@@ -5,8 +5,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::Error;
 use shared_types::{
-    JobId, Stack, StackEdge, StackMergeDetection, StackMergeProviderHint, StackOperation,
-    StackOperationId, StackPreview, StackProviderProjection, StackReconciliation,
+    JobId, Stack, StackBackupRestore, StackEdge, StackId, StackMergeDetection,
+    StackMergeProviderHint, StackOperation, StackOperationId, StackPreview,
+    StackProviderProjection, StackReconciliation,
 };
 use tauri::{Manager, State};
 
@@ -33,6 +34,7 @@ const GET_STACK_OPERATION_COMMAND: &str = "get_stack_operation";
 const CONTINUE_STACK_RESTACK_COMMAND: &str = "continue_stack_restack";
 const SKIP_STACK_RESTACK_COMMAND: &str = "skip_stack_restack_node";
 const ABORT_STACK_RESTACK_COMMAND: &str = "abort_stack_restack";
+const RESTORE_STACK_BACKUP_COMMAND: &str = "restore_stack_backup";
 const STACK_NOT_FOUND: &str = "stack is not present in the local store";
 const STACK_RECORD_VANISHED: &str = "stack record vanished between list and import lookup";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
@@ -122,6 +124,24 @@ fn load_operation_stack(
                 detail: format!("{command}: {STACK_NOT_FOUND}: {stack_id}"),
             })?;
     stack_with_import_to_dto(with_import)
+}
+
+struct StoredOperationsInFlight<'s> {
+    store: &'s store::SqlStore,
+    repository_identity: &'s str,
+}
+
+impl git_engine::StackOperationsInFlight for StoredOperationsInFlight<'_> {
+    fn in_flight_operation(
+        &self,
+        stack_id: &StackId,
+    ) -> shared_errors::Result<Option<StackOperationId>> {
+        let found = block_on(self.store.stack_operation_in_flight(
+            self.repository_identity.to_string(),
+            stack_id.as_str().to_string(),
+        ))?;
+        Ok(found.map(StackOperationId::new))
+    }
 }
 
 pub trait StackRestackCancellationSource: Send + Sync {
@@ -489,6 +509,49 @@ pub async fn abort_stack_restack_impl(
             };
             let mut journal = SqlStackOperationJournal::new(store, workspace.repository_identity);
             git_engine::abort_restack(context, &validated, &operation, &mut journal)
+        },
+    )
+    .await
+}
+
+pub async fn restore_stack_backup_impl(
+    route: Option<RemoteRoute<'_>>,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    operation_id: String,
+    job: JobId,
+) -> Result<StackBackupRestore, IpcError> {
+    let job_marker = job.clone();
+    dispatch::run_repository_stack_mutation(
+        route,
+        repo_path,
+        Some(job),
+        move |canonical, job_context| {
+            check_not_cancelled(&job_context, &job_marker)?;
+            let workspace = restack_workspace(&canonical)?;
+            let operation = load_stack_operation(
+                &store,
+                &workspace.repository_identity,
+                &operation_id,
+                RESTORE_STACK_BACKUP_COMMAND,
+            )?;
+            let stack = load_operation_stack(
+                &store,
+                &workspace.repository_identity,
+                &operation,
+                RESTORE_STACK_BACKUP_COMMAND,
+            )?;
+            let validated = validated_stack(&workspace.repo_path, &stack)?;
+            let in_flight = StoredOperationsInFlight {
+                store: store.as_ref(),
+                repository_identity: &workspace.repository_identity,
+            };
+            git_engine::restore_stack_backup(
+                &workspace.repo_path,
+                &validated,
+                &operation,
+                &in_flight,
+            )
         },
     )
     .await
@@ -865,6 +928,27 @@ pub async fn abort_stack_restack(
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<StackOperation, IpcError> {
     abort_stack_restack_impl(
+        crate::ipc::route(&window, &remote, &windows),
+        store.inner().clone(),
+        repo_path,
+        operation_id,
+        job,
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn restore_stack_backup(
+    repo_path: String,
+    operation_id: String,
+    job: JobId,
+    store: State<'_, Arc<store::SqlStore>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<StackBackupRestore, IpcError> {
+    restore_stack_backup_impl(
         crate::ipc::route(&window, &remote, &windows),
         store.inner().clone(),
         repo_path,

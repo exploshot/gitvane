@@ -23,6 +23,7 @@ const STEP_STATE_OPERATION: &str = "stack_operation_step_transition_state";
 const APPEND_STEPS_OPERATION: &str = "stack_operation_append_steps";
 const PRUNE_OPERATION: &str = "stack_operation_prune_retention";
 const HAS_INCOMPLETE_OPERATION: &str = "stack_operation_has_incomplete_for_stack";
+const IN_FLIGHT_OPERATION: &str = "stack_operation_in_flight_for_stack";
 const OPERATION_NOT_FOUND: &str = "stack operation was not found for the given scope";
 const OPERATION_ALREADY_TERMINAL: &str = "stack operation state is already terminal";
 const DISALLOWED_TRANSITION: &str = "stack operation transition is not allowed from its state";
@@ -382,6 +383,24 @@ impl StackOperationRepository {
                     map_backend_error(PRUNE_OPERATION, STACK_OPERATION_TABLE, error)
                 })?;
         Ok(deleted)
+    }
+
+    pub(crate) fn in_flight_for_stack(
+        conn: &mut SqliteConnection,
+        stack_id: &str,
+        repository_identity: &str,
+    ) -> Result<Option<String>> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+
+        operation_dsl::stack_operation
+            .filter(operation_dsl::stack_id.eq(stack_id))
+            .filter(operation_dsl::repository_identity.eq(repository_identity))
+            .filter(operation_dsl::state.eq_any(INCOMPLETE_STATES))
+            .select(operation_dsl::id)
+            .order(operation_dsl::created_at.desc())
+            .first::<String>(conn)
+            .optional()
+            .map_err(|error| map_backend_error(IN_FLIGHT_OPERATION, STACK_OPERATION_TABLE, error))
     }
 
     pub(crate) fn has_incomplete_for_stack(

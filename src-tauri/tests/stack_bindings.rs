@@ -1,4 +1,4 @@
-const STACK_CONTRACT_TYPES: [&str; 19] = [
+const STACK_CONTRACT_TYPES: [&str; 21] = [
     "Stack",
     "StackId",
     "StackForeignSnapshot",
@@ -18,6 +18,8 @@ const STACK_CONTRACT_TYPES: [&str; 19] = [
     "StackPauseReason",
     "StackPreview",
     "StackProviderProjection",
+    "StackBackupRestore",
+    "StackRestoredRef",
 ];
 
 #[test]

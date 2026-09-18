@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use git2::build::CheckoutBuilder;
@@ -14,6 +14,7 @@ pub const STACK_RESTACK_BACKUP_REF_PREFIX: &str = "refs/ngg/stack/";
 pub const STACK_RESTACK_PICK_REF_PREFIX: &str = "refs/ngg/stack-pick/";
 pub const STACK_RESTACK_BASE_REF_PREFIX: &str = "refs/ngg/stack-base/";
 pub const STACK_RESTACK_SECONDARY_REF_PREFIX: &str = "refs/ngg/stack-secondary/";
+pub const STACK_RESTACK_RESTORE_REF_PREFIX: &str = "refs/ngg/stack-restore/";
 pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
@@ -23,6 +24,8 @@ const OPERATION_ID_INVALID: &str =
     "stack operation id must be 1-64 ASCII letters, digits, '-' or '_'";
 const BACKUP_ALREADY_PRESENT: &str = "stack operation already holds a backup ref for this branch";
 const REF_NAME_INVALID: &str = "derived stack restack ref name is invalid";
+const RESTORE_REF_MALFORMED: &str = "stack restore ref name is not a scoped branch path";
+const RESTORE_REF_SYMBOLIC: &str = "stack restore ref does not resolve to a commit";
 
 pub(super) struct BranchMove {
     pub branch_name: String,
@@ -239,4 +242,70 @@ fn checked_ref_name(ref_name: String) -> Result<String, Error> {
         return Err(Error::Validation { reason: REF_NAME_INVALID.to_string() });
     }
     Ok(ref_name)
+}
+
+pub(super) fn restore_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
+    format!("{}{branch_name}", restore_scope(operation_id))
+}
+
+fn restore_scope(operation_id: &StackOperationId) -> String {
+    format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{}/", operation_id.as_str())
+}
+
+pub(super) fn write_restore_point(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    originals: &[(String, Oid)],
+) -> Result<(), Error> {
+    if originals.is_empty() {
+        return Ok(());
+    }
+    let mut names = Vec::with_capacity(originals.len());
+    for (branch_name, _) in originals {
+        names.push(checked_ref_name(restore_ref(operation_id, branch_name))?);
+    }
+    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    for ref_name in &names {
+        transaction.lock_ref(ref_name).map_err(|err| git_err(OPERATION, err))?;
+    }
+    for (ref_name, (_, original)) in names.iter().zip(originals) {
+        transaction
+            .set_target(ref_name, *original, None, REFLOG_MESSAGE)
+            .map_err(|err| git_err(OPERATION, err))?;
+    }
+    transaction.commit().map_err(|err| git_err(OPERATION, err))
+}
+
+pub(super) fn restore_point(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+) -> Result<BTreeMap<String, Oid>, Error> {
+    let scope = restore_scope(operation_id);
+    let mut recorded = BTreeMap::new();
+    for (ref_name, oid) in refs_under(repository, &scope)? {
+        let branch_name = ref_name
+            .strip_prefix(&scope)
+            .ok_or_else(|| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
+        recorded.insert(branch_name.to_string(), oid);
+    }
+    Ok(recorded)
+}
+
+fn refs_under(repository: &Repository, prefix: &str) -> Result<Vec<(String, Oid)>, Error> {
+    let references = repository.references().map_err(|err| git_err(OPERATION, err))?;
+    let mut found = Vec::new();
+    for reference in references {
+        let reference = reference.map_err(|err| git_err(OPERATION, err))?;
+        if !reference.name_bytes().starts_with(prefix.as_bytes()) {
+            continue;
+        }
+        let ref_name = reference
+            .name()
+            .map_err(|_| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
+        let oid = reference
+            .target()
+            .ok_or_else(|| Error::Validation { reason: RESTORE_REF_SYMBOLIC.to_string() })?;
+        found.push((ref_name.to_string(), oid));
+    }
+    Ok(found)
 }

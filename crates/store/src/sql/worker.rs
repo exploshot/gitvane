@@ -1091,6 +1091,17 @@ impl SqlStore {
         .await
     }
 
+    pub async fn stack_operation_in_flight(
+        &self,
+        repository_identity: String,
+        stack_id: String,
+    ) -> Result<Option<String>> {
+        self.call(move |connection| {
+            stack_operation::stack_operation_in_flight(connection, &stack_id, &repository_identity)
+        })
+        .await
+    }
+
     pub async fn list_recoverable_stack_operations(
         &self,
         repository_identity: String,

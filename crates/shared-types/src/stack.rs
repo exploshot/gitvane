@@ -507,3 +507,20 @@ pub struct StackNavigationView {
     pub children: Vec<StackNavigationLink>,
     pub join: Option<StackNavigationJoin>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackRestoredRef {
+    pub branch_name: String,
+    pub ref_name: String,
+    pub restored_oid: String,
+    pub reverted_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackBackupRestore {
+    pub operation_id: StackOperationId,
+    pub stack_id: StackId,
+    pub restored_refs: Vec<StackRestoredRef>,
+}

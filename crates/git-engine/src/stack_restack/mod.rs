@@ -9,9 +9,9 @@ use std::path::Path;
 use git2::{Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    StackAffectedRef, StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
-    StackOperationKind, StackOperationState, StackOperationStep, StackPause, StackPauseReason,
-    StackPreview, StackStepAction, StackStepState,
+    StackAffectedRef, StackBackupRestore, StackId, StackNodePreview, StackNodePreviewVerdict,
+    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
+    StackPause, StackPauseReason, StackPreview, StackRestoredRef, StackStepAction, StackStepState,
 };
 
 use crate::repository::{git_err, open_repository};
@@ -20,8 +20,8 @@ use crate::stack_graph::{rejected, ValidatedStack};
 use pause::{materialize, pause_path, resolve, Resolution};
 use refs::{
     backup_ref, branch_ref, branch_tip, checked_out_branches, delete_ref, move_branches, ref_tip,
-    refresh_checkouts, require_clean_checkouts, require_tip, tip_mismatch, validate_operation_id,
-    write_backups, BranchMove,
+    refresh_checkouts, require_clean_checkouts, require_tip, restore_point, restore_ref,
+    tip_mismatch, validate_operation_id, write_backups, write_restore_point, BranchMove,
 };
 use replay::{
     drive, drive_seeded, restack_lines, Driven, LineOutcome, Outcome, RestackLine, Seed, Stop,
@@ -30,7 +30,8 @@ use synthetic_anchor::Anchors;
 
 pub use refs::{
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
-    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
+    STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use replay::STACK_RESTACK_MAX_REPLAY_COMMITS;
 
@@ -293,6 +294,63 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     }
     session.transition(StackOperationState::Aborted)?;
     Ok(session.operation)
+}
+
+pub trait StackOperationsInFlight {
+    fn in_flight_operation(&self, stack_id: &StackId) -> Result<Option<StackOperationId>, Error>;
+}
+
+pub fn restore_stack_backup(
+    repo_path: &str,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    in_flight: &dyn StackOperationsInFlight,
+) -> Result<StackBackupRestore, Error> {
+    validate_operation_id(&operation.id)?;
+    if operation.stack_id != validated.stack().id || operation.kind != StackOperationKind::Restack {
+        return Err(rejected(StackRejection::RestackRestoreOperationMismatch {
+            operation_id: operation.id.as_str().to_string(),
+        }));
+    }
+    if !matches!(operation.state, StackOperationState::Completed) {
+        return Err(rejected(StackRejection::RestackRestoreOperationUnfinished {
+            operation_id: operation.id.as_str().to_string(),
+        }));
+    }
+    if let Some(blocking) = in_flight.in_flight_operation(&validated.stack().id)? {
+        return Err(rejected(StackRejection::RestackRestoreOperationInFlight {
+            stack_id: validated.stack().id.as_str().to_string(),
+            operation_id: blocking.as_str().to_string(),
+        }));
+    }
+    let repository = open_repository(repo_path)?;
+    let plan = restore_plan(&repository, validated, operation)?;
+    let moves: Vec<BranchMove> = plan
+        .iter()
+        .filter(|entry| entry.reverted != entry.restored)
+        .map(|entry| BranchMove {
+            branch_name: entry.branch_name.clone(),
+            expected: entry.reverted,
+            target: entry.restored,
+        })
+        .collect();
+    let checkouts = checked_out_branches(repo_path, &plan_names(&plan))?;
+    require_clean_checkouts(&checkouts)?;
+    move_branches(&repository, &moves)?;
+    refresh_checkouts(&checkouts)?;
+    Ok(StackBackupRestore {
+        operation_id: operation.id.clone(),
+        stack_id: validated.stack().id.clone(),
+        restored_refs: plan
+            .into_iter()
+            .map(|entry| StackRestoredRef {
+                ref_name: branch_ref(&entry.branch_name),
+                branch_name: entry.branch_name,
+                restored_oid: entry.restored.to_string(),
+                reverted_oid: entry.reverted.to_string(),
+            })
+            .collect(),
+    })
 }
 
 impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
@@ -602,6 +660,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         require_pause_per_stop(&pauses, stops)?;
         if pauses.is_empty() {
             self.remove_pause_sites()?;
+            self.record_restore_point()?;
             self.delete_backups()?;
             self.leave_pause()?;
             return self.transition(StackOperationState::Completed);
@@ -630,6 +689,12 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let cleanup = self.remove_sites(pauses).and_then(|()| self.delete_backups());
         let failed = self.fail(error);
         cleanup.and(failed)
+    }
+
+    fn record_restore_point(&self) -> Result<(), Error> {
+        let originals: Vec<(String, Oid)> =
+            self.lines.iter().map(|line| (line.branch_name.clone(), line.original_tip)).collect();
+        write_restore_point(&self.repository, &self.operation.id, &originals)
     }
 
     fn delete_backups(&self) -> Result<(), Error> {
@@ -698,6 +763,85 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         self.operation.updated_at_unix_ms = self.context.now_unix_ms;
         Ok(())
     }
+}
+
+struct RestoreEntry {
+    branch_name: String,
+    restored: Oid,
+    reverted: Oid,
+}
+
+fn restore_plan(
+    repository: &Repository,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+) -> Result<Vec<RestoreEntry>, Error> {
+    let recorded = restore_point(repository, &operation.id)?;
+    let members: BTreeSet<&str> =
+        validated.ordered_nodes().iter().map(|node| node.branch_name.as_str()).collect();
+    let departed: Vec<String> = recorded
+        .keys()
+        .filter(|branch_name| !members.contains(branch_name.as_str()))
+        .cloned()
+        .collect();
+    if !departed.is_empty() {
+        return Err(rejected(StackRejection::RestackRestoreStackChanged {
+            stack_id: validated.stack().id.as_str().to_string(),
+            changed_branches: departed,
+        }));
+    }
+    let restacked = restacked_tips(operation)?;
+    let mut plan = Vec::with_capacity(validated.ordered_nodes().len());
+    for node in validated.ordered_nodes() {
+        let restored = *recorded.get(&node.branch_name).ok_or_else(|| {
+            rejected(StackRejection::RestackRestorePointMissing {
+                branch_name: node.branch_name.clone(),
+                restore_ref: restore_ref(&operation.id, &node.branch_name),
+            })
+        })?;
+        let expected = match restacked.get(&node.branch_name) {
+            Some(tip) => *tip,
+            None => restored,
+        };
+        let observed = ref_tip(repository, &branch_ref(&node.branch_name))?.ok_or_else(|| {
+            rejected(StackRejection::RestackRestoreBranchMissing {
+                branch_name: node.branch_name.clone(),
+                ref_name: branch_ref(&node.branch_name),
+            })
+        })?;
+        if observed != expected && observed != restored {
+            return Err(rejected(StackRejection::RestackRestoreTipDiverged {
+                branch_name: node.branch_name.clone(),
+                restacked_oid: expected.to_string(),
+                observed_oid: observed.to_string(),
+            }));
+        }
+        plan.push(RestoreEntry {
+            branch_name: node.branch_name.clone(),
+            restored,
+            reverted: observed,
+        });
+    }
+    Ok(plan)
+}
+
+fn restacked_tips(operation: &StackOperation) -> Result<BTreeMap<String, Oid>, Error> {
+    let mut latest: BTreeMap<String, (u32, Oid)> = BTreeMap::new();
+    for step in &operation.steps {
+        let update = ref_update(step)?;
+        if !matches!(step.state, StackStepState::Applied | StackStepState::Skipped) {
+            return Err(rejected(StackRejection::RestackRestoreStepUnsettled {
+                operation_id: operation.id.as_str().to_string(),
+                branch_name: step.branch_name.clone(),
+            }));
+        }
+        let new_oid = Oid::from_str(update.new_oid).map_err(|err| git_err(OPERATION, err))?;
+        let slot = latest.entry(step.branch_name.clone()).or_insert((step.ordinal, new_oid));
+        if slot.0 <= step.ordinal {
+            *slot = (step.ordinal, new_oid);
+        }
+    }
+    Ok(latest.into_iter().map(|(branch_name, (_, oid))| (branch_name, oid)).collect())
 }
 
 struct RefUpdate<'s> {
@@ -889,6 +1033,10 @@ fn conflicted_lines(outcomes: &[LineOutcome<'_>]) -> Vec<(RestackLine, replay::C
             _ => None,
         })
         .collect()
+}
+
+fn plan_names(plan: &[RestoreEntry]) -> BTreeSet<&str> {
+    plan.iter().map(|entry| entry.branch_name.as_str()).collect()
 }
 
 fn move_names(moves: &[BranchMove]) -> BTreeSet<&str> {

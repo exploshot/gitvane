@@ -102,17 +102,18 @@ pub use review_anchor::{
 pub mod stack;
 
 pub use stack::{
-    ForeignStackTool, ObservedBranchTip, Stack, StackAffectedRef, StackEdge, StackForeignSnapshot,
-    StackId, StackImportBindingHint, StackImportPreview, StackImportRecord, StackMembershipChoice,
-    StackMembershipKeep, StackMergeDetection, StackMergeKind, StackMergePatchPairing,
-    StackMergeProviderHint, StackMergedParent, StackNativeChainOverride, StackNavigationJoin,
-    StackNavigationLink, StackNavigationPosition, StackNavigationView, StackNode, StackNodeOutcome,
-    StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
-    StackOperationKind, StackOperationState, StackOperationStep, StackOverrideRejectionReason,
-    StackPause, StackPauseReason, StackPreview, StackProjectedBase, StackProjectedChain,
-    StackProvenance, StackProviderBinding, StackProviderProjection, StackReconciliation,
-    StackRejectedOverride, StackStepAction, StackStepState, StackUnimportableItem,
-    StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason, STACK_SCHEMA_VERSION,
+    ForeignStackTool, ObservedBranchTip, Stack, StackAffectedRef, StackBackupRestore, StackEdge,
+    StackForeignSnapshot, StackId, StackImportBindingHint, StackImportPreview, StackImportRecord,
+    StackMembershipChoice, StackMembershipKeep, StackMergeDetection, StackMergeKind,
+    StackMergePatchPairing, StackMergeProviderHint, StackMergedParent, StackNativeChainOverride,
+    StackNavigationJoin, StackNavigationLink, StackNavigationPosition, StackNavigationView,
+    StackNode, StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict, StackOperation,
+    StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
+    StackOverrideRejectionReason, StackPause, StackPauseReason, StackPreview, StackProjectedBase,
+    StackProjectedChain, StackProvenance, StackProviderBinding, StackProviderProjection,
+    StackReconciliation, StackRejectedOverride, StackRestoredRef, StackStepAction, StackStepState,
+    StackUnimportableItem, StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason,
+    STACK_SCHEMA_VERSION,
 };
 
 pub mod submodule;

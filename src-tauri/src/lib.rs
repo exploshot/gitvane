@@ -200,6 +200,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stack_commands::continue_stack_restack,
             stack_commands::skip_stack_restack_node,
             stack_commands::abort_stack_restack,
+            stack_commands::restore_stack_backup,
             stack_commands::get_stack_operation,
             stack_commands::list_incomplete_stack_operations,
             stack_commands::list_recoverable_stack_operations,

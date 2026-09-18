@@ -115,6 +115,14 @@ pub fn list_incomplete_stack_operations(
     StackOperationRepository::list_incomplete_for_repository(connection, repository_identity)
 }
 
+pub fn stack_operation_in_flight(
+    connection: &mut SqliteConnection,
+    stack_id: &str,
+    repository_identity: &str,
+) -> Result<Option<String>> {
+    StackOperationRepository::in_flight_for_stack(connection, stack_id, repository_identity)
+}
+
 pub fn list_recoverable_stack_operations(
     connection: &mut SqliteConnection,
     repository_identity: &str,

@@ -80,6 +80,14 @@ pub enum IpcStackRefusal {
     ReparentTargetBranchNotFound,
     RestackCancelled,
     JoinGateBranchUnknown,
+    RestackRestoreOperationUnfinished,
+    RestackRestorePointMissing,
+    RestackRestoreTipDiverged,
+    RestackRestoreStackChanged,
+    RestackRestoreOperationInFlight,
+    RestackRestoreOperationMismatch,
+    RestackRestoreStepUnsettled,
+    RestackRestoreBranchMissing,
 }
 
 impl From<&shared_errors::StackRejection> for IpcStackRefusal {
@@ -224,6 +232,30 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::RestackCancelled { .. } => Self::RestackCancelled,
             shared_errors::StackRejection::JoinGateBranchUnknown { .. } => {
                 Self::JoinGateBranchUnknown
+            }
+            shared_errors::StackRejection::RestackRestoreOperationUnfinished { .. } => {
+                Self::RestackRestoreOperationUnfinished
+            }
+            shared_errors::StackRejection::RestackRestorePointMissing { .. } => {
+                Self::RestackRestorePointMissing
+            }
+            shared_errors::StackRejection::RestackRestoreTipDiverged { .. } => {
+                Self::RestackRestoreTipDiverged
+            }
+            shared_errors::StackRejection::RestackRestoreStackChanged { .. } => {
+                Self::RestackRestoreStackChanged
+            }
+            shared_errors::StackRejection::RestackRestoreOperationInFlight { .. } => {
+                Self::RestackRestoreOperationInFlight
+            }
+            shared_errors::StackRejection::RestackRestoreOperationMismatch { .. } => {
+                Self::RestackRestoreOperationMismatch
+            }
+            shared_errors::StackRejection::RestackRestoreStepUnsettled { .. } => {
+                Self::RestackRestoreStepUnsettled
+            }
+            shared_errors::StackRejection::RestackRestoreBranchMissing { .. } => {
+                Self::RestackRestoreBranchMissing
             }
         }
     }

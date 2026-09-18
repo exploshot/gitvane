@@ -55,6 +55,9 @@ const OBSERVED_ITEMS_FIXTURE: usize = 2_048;
 const OPERATION_ID_FIXTURE: &str = "operation-1";
 const WORKTREE_PATH_FIXTURE: &str = "/worktrees/stack-a";
 const BACKUP_REF_FIXTURE: &str = "refs/gitvane/backup/stack/a";
+const RESTORE_REF_FIXTURE: &str = "refs/ngg/stack-restore/operation-1/stack/a";
+const BRANCH_REF_FIXTURE: &str = "refs/heads/stack/a";
+const SIBLING_OPERATION_ID_FIXTURE: &str = "operation-2";
 const CONFLICTED_PATH_FIXTURE: &str = "src/conflicted.rs";
 const WALK_BOUND_FIXTURE: usize = 3;
 const LOCAL_BRANCH_BOUND_FIXTURE: usize = 4_096;
@@ -705,6 +708,14 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::ReparentTargetBranchNotFound { .. } => 59,
         StackRejection::RestackCancelled { .. } => 60,
         StackRejection::JoinGateBranchUnknown { .. } => 61,
+        StackRejection::RestackRestoreOperationUnfinished { .. } => 62,
+        StackRejection::RestackRestorePointMissing { .. } => 63,
+        StackRejection::RestackRestoreTipDiverged { .. } => 64,
+        StackRejection::RestackRestoreStackChanged { .. } => 65,
+        StackRejection::RestackRestoreOperationInFlight { .. } => 66,
+        StackRejection::RestackRestoreOperationMismatch { .. } => 67,
+        StackRejection::RestackRestoreStepUnsettled { .. } => 68,
+        StackRejection::RestackRestoreBranchMissing { .. } => 69,
     }
 }
 
@@ -953,6 +964,61 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         (
             StackRejection::JoinGateBranchUnknown { branch_name: GHOST_BRANCH.to_string() },
             GHOST_BRANCH.to_string(),
+        ),
+        (
+            StackRejection::RestackRestoreOperationUnfinished {
+                operation_id: OPERATION_ID_FIXTURE.to_string(),
+            },
+            OPERATION_ID_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackRestorePointMissing {
+                branch_name: BRANCH_A.to_string(),
+                restore_ref: RESTORE_REF_FIXTURE.to_string(),
+            },
+            RESTORE_REF_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackRestoreTipDiverged {
+                branch_name: BRANCH_A.to_string(),
+                restacked_oid: oid(A_SEED),
+                observed_oid: oid(NEW_A_SEED),
+            },
+            oid(NEW_A_SEED),
+        ),
+        (
+            StackRejection::RestackRestoreStackChanged {
+                stack_id: STACK_ONE.to_string(),
+                changed_branches: vec![BRANCH_B.to_string()],
+            },
+            BRANCH_B.to_string(),
+        ),
+        (
+            StackRejection::RestackRestoreOperationInFlight {
+                stack_id: STACK_ONE.to_string(),
+                operation_id: SIBLING_OPERATION_ID_FIXTURE.to_string(),
+            },
+            SIBLING_OPERATION_ID_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackRestoreOperationMismatch {
+                operation_id: OPERATION_ID_FIXTURE.to_string(),
+            },
+            OPERATION_ID_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackRestoreStepUnsettled {
+                operation_id: OPERATION_ID_FIXTURE.to_string(),
+                branch_name: BRANCH_B.to_string(),
+            },
+            BRANCH_B.to_string(),
+        ),
+        (
+            StackRejection::RestackRestoreBranchMissing {
+                branch_name: BRANCH_A.to_string(),
+                ref_name: BRANCH_REF_FIXTURE.to_string(),
+            },
+            BRANCH_REF_FIXTURE.to_string(),
         ),
     ];
     let mut reasons: Vec<StackRejection> = Vec::new();

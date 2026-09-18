@@ -143,4 +143,22 @@ pub enum StackRejection {
     RestackCancelled { operation_id: String },
     #[error("branch '{branch_name}' is not a node of this stack, so its join gate is undecidable")]
     JoinGateBranchUnknown { branch_name: String },
+    #[error("stack operation '{operation_id}' never completed, so it holds no restore point")]
+    RestackRestoreOperationUnfinished { operation_id: String },
+    #[error("branch '{branch_name}' has no restack restore point at '{restore_ref}'")]
+    RestackRestorePointMissing { branch_name: String, restore_ref: String },
+    #[error(
+        "branch '{branch_name}' is at '{observed_oid}' but the restack left it at '{restacked_oid}'"
+    )]
+    RestackRestoreTipDiverged { branch_name: String, restacked_oid: String, observed_oid: String },
+    #[error("stack '{stack_id}' no longer holds the restored branches {changed_branches:?}")]
+    RestackRestoreStackChanged { stack_id: String, changed_branches: Vec<String> },
+    #[error("stack '{stack_id}' still runs operation '{operation_id}', so it cannot be restored")]
+    RestackRestoreOperationInFlight { stack_id: String, operation_id: String },
+    #[error("operation '{operation_id}' is not a restack of this stack, so it holds no backup")]
+    RestackRestoreOperationMismatch { operation_id: String },
+    #[error("restack operation '{operation_id}' left '{branch_name}' in an unsettled step")]
+    RestackRestoreStepUnsettled { operation_id: String, branch_name: String },
+    #[error("restored branch '{branch_name}' no longer exists at '{ref_name}'")]
+    RestackRestoreBranchMissing { branch_name: String, ref_name: String },
 }

@@ -1,4 +1,5 @@
 pub mod account_registry;
+pub mod branch_hygiene;
 pub mod remote_clone;
 pub mod remote_protocol;
 pub mod repository_configuration;
@@ -10,6 +11,7 @@ pub mod submodule;
 pub mod subtree;
 
 pub use account_registry::AccountRegistryRejection;
+pub use branch_hygiene::BranchHygieneRejection;
 pub use remote_clone::RemoteCloneRefusal;
 pub use remote_protocol::RemoteProtocolRefusal;
 pub use repository_configuration::RepositoryConfigurationRejection;
@@ -271,6 +273,9 @@ pub enum Error {
 
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },
+
+    #[error("branch hygiene refused: {reason}")]
+    BranchHygiene { reason: BranchHygieneRejection },
 
     #[error("saved pull request view refused: {reason}")]
     SavedPrView { reason: SavedPrViewRejection },

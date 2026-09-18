@@ -99,6 +99,15 @@ pub use review_anchor::{
     DiffSide, HeadTransition, ReviewAnchor, ANCHOR_CONTEXT_LINES,
 };
 
+pub mod branch_hygiene;
+
+pub use branch_hygiene::{
+    BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence,
+    BranchScanLimitEvidence, BranchSupersededEvidence, BranchUnclassifiedReason,
+    BranchWorktreeBinding, BranchWorktreeCleanliness,
+};
+
 pub mod stack;
 
 pub use stack::{

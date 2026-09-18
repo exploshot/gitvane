@@ -1,8 +1,10 @@
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
-use git2::{BranchType, Commit, Diff, ErrorCode, MergeOptions, Oid, Repository, Sort, Tree};
+use git2::{BranchType, Commit, Diff, ErrorCode, Index, MergeOptions, Oid, Repository, Sort, Tree};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     StackEdge, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint,
@@ -18,10 +20,67 @@ const WALK_BOUND_RANGE: RangeInclusive<usize> = 1..=STACK_MERGE_DETECTION_MAX_CO
 const OPERATION: &str = "stack_merge_detection";
 const WALK_BOUND_REASON: &str = "stack merge detection walk bound is outside the supported range";
 const NON_CANONICAL_OID_REASON: &str = "commit OID must be a full lowercase hex object id";
+const NON_UTF8_PATH_REASON: &str = "a changed file path is not valid UTF-8 and cannot be reported";
+const MEMPACK_BACKEND_PRIORITY: i32 = 1_000;
+const COMMIT_INFO_CACHE_CAPACITY: usize = STACK_MERGE_DETECTION_MAX_COMMITS;
 
 pub struct StackMergeDetector {
     repository: Repository,
     max_walk_commits: usize,
+    commit_info_cache: RefCell<BTreeMap<Oid, Rc<BranchCommit>>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WalkedCommit {
+    pub oid: String,
+    pub subject: String,
+    pub paths: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BoundedCommitWalk {
+    Complete { commits: Vec<WalkedCommit> },
+    BoundExceeded { max_commits: usize },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpstreamContentContainment {
+    NoContribution,
+    Contained { branch_paths: Vec<String> },
+    Divergent { unmerged_paths: Vec<String> },
+    Conflicted { conflicting_paths: Vec<String> },
+}
+
+pub struct UpstreamHistory {
+    tip: Oid,
+    fork: Oid,
+    commits: Vec<Rc<BranchCommit>>,
+}
+
+impl UpstreamHistory {
+    pub fn commits_touching_paths(&self, paths: &[String]) -> Result<Vec<WalkedCommit>, Error> {
+        let wanted = paths.iter().map(String::as_str).collect::<BTreeSet<&str>>();
+        self.commits
+            .iter()
+            .filter(|commit| commit.paths.iter().any(|path| path_is_wanted(path, &wanted)))
+            .map(|commit| walked_commit(commit))
+            .collect()
+    }
+}
+
+pub enum PreparedUpstreamHistory {
+    Complete(UpstreamHistory),
+    BoundExceeded { max_commits: usize },
+}
+
+enum BoundedBranchCommits {
+    Complete(Vec<Rc<BranchCommit>>),
+    BoundExceeded,
+}
+
+enum AncestryOutcome {
+    Decided(StackMergeDetection),
+    NeedsContent(Vec<Rc<BranchCommit>>),
 }
 
 struct BranchCommit {
@@ -38,7 +97,9 @@ impl StackMergeDetector {
         if !WALK_BOUND_RANGE.contains(&max_walk_commits) {
             return Err(Error::Validation { reason: WALK_BOUND_REASON.to_string() });
         }
-        Ok(Self { repository: open_repository(repo_path)?, max_walk_commits })
+        let repository = open_repository(repo_path)?;
+        redirect_object_writes_to_memory(&repository)?;
+        Ok(Self { repository, max_walk_commits, commit_info_cache: RefCell::new(BTreeMap::new()) })
     }
 
     pub fn detect(
@@ -51,9 +112,67 @@ impl StackMergeDetector {
         let parent_tip = self.canonical_commit(parent_tip_oid)?;
         let fork = self.canonical_commit(fork_oid)?;
         let upstream_tip = self.canonical_commit(upstream_tip_oid)?;
+        let branch_commits = match self.branch_content_since_fork(parent_tip, fork, upstream_tip)? {
+            AncestryOutcome::Decided(detection) => return Ok(detection),
+            AncestryOutcome::NeedsContent(commits) => commits,
+        };
+        let upstream_commits = self.branch_commits(upstream_tip, fork, &[])?;
+        self.content_detection(fork, parent_tip, &branch_commits, &upstream_commits, provider_hint)
+    }
 
+    pub fn upstream_history(
+        &self,
+        upstream_tip_oid: &str,
+        fork_oid: &str,
+    ) -> Result<PreparedUpstreamHistory, Error> {
+        let tip = self.canonical_commit(upstream_tip_oid)?;
+        let fork = self.canonical_commit(fork_oid)?;
+        if tip == fork {
+            return Ok(PreparedUpstreamHistory::Complete(UpstreamHistory {
+                tip,
+                fork,
+                commits: Vec::new(),
+            }));
+        }
+        match self.walk_commits(tip, &[fork])? {
+            BoundedBranchCommits::Complete(commits) => {
+                Ok(PreparedUpstreamHistory::Complete(UpstreamHistory { tip, fork, commits }))
+            }
+            BoundedBranchCommits::BoundExceeded => {
+                Ok(PreparedUpstreamHistory::BoundExceeded { max_commits: self.max_walk_commits })
+            }
+        }
+    }
+
+    pub fn detect_with_history(
+        &self,
+        parent_tip_oid: &str,
+        history: &UpstreamHistory,
+        provider_hint: StackMergeProviderHint,
+    ) -> Result<StackMergeDetection, Error> {
+        let parent_tip = self.canonical_commit(parent_tip_oid)?;
+        let branch_commits =
+            match self.branch_content_since_fork(parent_tip, history.fork, history.tip)? {
+                AncestryOutcome::Decided(detection) => return Ok(detection),
+                AncestryOutcome::NeedsContent(commits) => commits,
+            };
+        self.content_detection(
+            history.fork,
+            parent_tip,
+            &branch_commits,
+            &history.commits,
+            provider_hint,
+        )
+    }
+
+    fn branch_content_since_fork(
+        &self,
+        parent_tip: Oid,
+        fork: Oid,
+        upstream_tip: Oid,
+    ) -> Result<AncestryOutcome, Error> {
         if parent_tip == fork {
-            return Ok(StackMergeDetection::NotMerged);
+            return Ok(AncestryOutcome::Decided(StackMergeDetection::NotMerged));
         }
 
         if !self
@@ -70,26 +189,35 @@ impl StackMergeDetector {
         }
 
         if self.is_merged_by_ancestry(parent_tip, upstream_tip)? {
-            return Ok(StackMergeDetection::Merged {
+            return Ok(AncestryOutcome::Decided(StackMergeDetection::Merged {
                 merge_kind: StackMergeKind::MergeCommit,
                 matched: Vec::new(),
-            });
+            }));
         }
 
         let branch_commits = self.branch_commits(parent_tip, fork, &[upstream_tip])?;
         if branch_commits.is_empty() {
-            return Ok(StackMergeDetection::NotMerged);
+            return Ok(AncestryOutcome::Decided(StackMergeDetection::NotMerged));
         }
-        let upstream_commits = self.branch_commits(upstream_tip, fork, &[])?;
+        Ok(AncestryOutcome::NeedsContent(branch_commits))
+    }
 
-        if let Some(detection) = self.detect_rebase(&branch_commits, &upstream_commits)? {
+    fn content_detection(
+        &self,
+        fork: Oid,
+        parent_tip: Oid,
+        branch_commits: &[Rc<BranchCommit>],
+        upstream_commits: &[Rc<BranchCommit>],
+        provider_hint: StackMergeProviderHint,
+    ) -> Result<StackMergeDetection, Error> {
+        if let Some(detection) = self.detect_rebase(branch_commits, upstream_commits)? {
             return Ok(detection);
         }
         if matches!(provider_hint, StackMergeProviderHint::Rebase) {
             return Ok(StackMergeDetection::NotMerged);
         }
         if let Some(detection) =
-            self.detect_squash(fork, parent_tip, &branch_commits, &upstream_commits)?
+            self.detect_squash(fork, parent_tip, branch_commits, upstream_commits)?
         {
             return Ok(detection);
         }
@@ -174,11 +302,14 @@ impl StackMergeDetector {
 
     fn detect_rebase(
         &self,
-        branch_commits: &[BranchCommit],
-        upstream_commits: &[BranchCommit],
+        branch_commits: &[Rc<BranchCommit>],
+        upstream_commits: &[Rc<BranchCommit>],
     ) -> Result<Option<StackMergeDetection>, Error> {
-        let candidates: Vec<&BranchCommit> =
-            branch_commits.iter().filter(|commit| commit.patch_id.is_some()).collect();
+        let candidates: Vec<&BranchCommit> = branch_commits
+            .iter()
+            .map(Rc::as_ref)
+            .filter(|commit| commit.patch_id.is_some())
+            .collect();
         if candidates.is_empty() {
             return Ok(None);
         }
@@ -224,8 +355,8 @@ impl StackMergeDetector {
         &self,
         fork: Oid,
         parent_tip: Oid,
-        branch_commits: &[BranchCommit],
-        upstream_commits: &[BranchCommit],
+        branch_commits: &[Rc<BranchCommit>],
+        upstream_commits: &[Rc<BranchCommit>],
     ) -> Result<Option<StackMergeDetection>, Error> {
         let fork_tree = self.tree_of(fork)?;
         let branch_tip_tree = self.tree_of(parent_tip)?;
@@ -246,7 +377,7 @@ impl StackMergeDetector {
         let merge_options = MergeOptions::new();
         let mut same_shape_candidate: Option<Oid> = None;
         for commit in upstream_commits {
-            if commit.patch_id.is_none() {
+            if commit.paths.is_empty() || commit.paths.is_disjoint(&branch_paths) {
                 continue;
             }
             let upstream_commit = self.find_commit(commit.oid)?;
@@ -301,37 +432,133 @@ impl StackMergeDetector {
         }))
     }
 
+    pub fn bounded_commits_between(
+        &self,
+        tip_oid: &str,
+        excluded_oids: &[String],
+    ) -> Result<BoundedCommitWalk, Error> {
+        let tip = self.canonical_commit(tip_oid)?;
+        let mut hidden = Vec::with_capacity(excluded_oids.len());
+        for excluded in excluded_oids {
+            hidden.push(self.canonical_commit(excluded)?);
+        }
+        if hidden.contains(&tip) {
+            return Ok(BoundedCommitWalk::Complete { commits: Vec::new() });
+        }
+        match self.walk_commits(tip, &hidden)? {
+            BoundedBranchCommits::Complete(commits) => {
+                let walked = commits.iter().map(|commit| walked_commit(commit)).collect::<Result<
+                    Vec<WalkedCommit>,
+                    Error,
+                >>(
+                )?;
+                Ok(BoundedCommitWalk::Complete { commits: walked })
+            }
+            BoundedBranchCommits::BoundExceeded => {
+                Ok(BoundedCommitWalk::BoundExceeded { max_commits: self.max_walk_commits })
+            }
+        }
+    }
+
+    pub fn upstream_content_containment(
+        &self,
+        branch_tip_oid: &str,
+        fork_oid: &str,
+        upstream_tip_oid: &str,
+    ) -> Result<UpstreamContentContainment, Error> {
+        let branch_tip = self.canonical_commit(branch_tip_oid)?;
+        let fork = self.canonical_commit(fork_oid)?;
+        let upstream_tip = self.canonical_commit(upstream_tip_oid)?;
+        let fork_tree = self.tree_of(fork)?;
+        let branch_tree = self.tree_of(branch_tip)?;
+        let upstream_tree = self.tree_of(upstream_tip)?;
+        let branch_diff = self
+            .repository
+            .diff_tree_to_tree(Some(&fork_tree), Some(&branch_tree), None)
+            .map_err(|err| git_err(OPERATION, err))?;
+        if branch_diff.deltas().len() == 0 {
+            return Ok(UpstreamContentContainment::NoContribution);
+        }
+        let merge_options = MergeOptions::new();
+        let mut merged = self
+            .repository
+            .merge_trees(&fork_tree, &upstream_tree, &branch_tree, Some(&merge_options))
+            .map_err(|err| git_err(OPERATION, err))?;
+        if merged.has_conflicts() {
+            return Ok(UpstreamContentContainment::Conflicted {
+                conflicting_paths: conflicting_paths(&merged)?,
+            });
+        }
+        let merged_tree_oid =
+            merged.write_tree_to(&self.repository).map_err(|err| git_err(OPERATION, err))?;
+        if merged_tree_oid == upstream_tree.id() {
+            return Ok(UpstreamContentContainment::Contained {
+                branch_paths: path_strings(&diff_paths(&branch_diff))?,
+            });
+        }
+        let merged_tree =
+            self.repository.find_tree(merged_tree_oid).map_err(|err| git_err(OPERATION, err))?;
+        let diff = self
+            .repository
+            .diff_tree_to_tree(Some(&upstream_tree), Some(&merged_tree), None)
+            .map_err(|err| git_err(OPERATION, err))?;
+        Ok(UpstreamContentContainment::Divergent {
+            unmerged_paths: path_strings(&diff_paths(&diff))?,
+        })
+    }
+
+    fn walk_commits(&self, tip: Oid, hidden: &[Oid]) -> Result<BoundedBranchCommits, Error> {
+        let mut walk = self.repository.revwalk().map_err(|err| git_err(OPERATION, err))?;
+        walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
+            .map_err(|err| git_err(OPERATION, err))?;
+        walk.push(tip).map_err(|err| git_err(OPERATION, err))?;
+        for excluded in hidden {
+            walk.hide(*excluded).map_err(|err| git_err(OPERATION, err))?;
+        }
+        let mut commits = Vec::new();
+        for (visited_count, visited) in walk.enumerate() {
+            if visited_count == self.max_walk_commits {
+                return Ok(BoundedBranchCommits::BoundExceeded);
+            }
+            let oid = visited.map_err(|err| git_err(OPERATION, err))?;
+            commits.push(self.commit_info(oid)?);
+        }
+        Ok(BoundedBranchCommits::Complete(commits))
+    }
+
     fn branch_commits(
         &self,
         tip: Oid,
         fork: Oid,
         additional_hidden: &[Oid],
-    ) -> Result<Vec<BranchCommit>, Error> {
+    ) -> Result<Vec<Rc<BranchCommit>>, Error> {
         if tip == fork {
             return Ok(Vec::new());
         }
-        let mut walk = self.repository.revwalk().map_err(|err| git_err(OPERATION, err))?;
-        walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE)
-            .map_err(|err| git_err(OPERATION, err))?;
-        walk.push(tip).map_err(|err| git_err(OPERATION, err))?;
-        walk.hide(fork).map_err(|err| git_err(OPERATION, err))?;
-        for hidden in additional_hidden {
-            walk.hide(*hidden).map_err(|err| git_err(OPERATION, err))?;
+        let mut hidden = Vec::with_capacity(1 + additional_hidden.len());
+        hidden.push(fork);
+        hidden.extend_from_slice(additional_hidden);
+        match self.walk_commits(tip, &hidden)? {
+            BoundedBranchCommits::Complete(commits) => Ok(commits),
+            BoundedBranchCommits::BoundExceeded => Err(Error::Stack {
+                reason: StackRejection::AncestryWalkBoundExceeded {
+                    descendant_oid: tip.to_string(),
+                    max_commits: self.max_walk_commits,
+                },
+            }),
         }
-        let mut commits = Vec::new();
-        for (visited_count, visited) in walk.enumerate() {
-            if visited_count == self.max_walk_commits {
-                return Err(Error::Stack {
-                    reason: StackRejection::AncestryWalkBoundExceeded {
-                        descendant_oid: tip.to_string(),
-                        max_commits: self.max_walk_commits,
-                    },
-                });
-            }
-            let oid = visited.map_err(|err| git_err(OPERATION, err))?;
-            commits.push(self.branch_commit_info(oid)?);
+    }
+
+    fn commit_info(&self, oid: Oid) -> Result<Rc<BranchCommit>, Error> {
+        if let Some(cached) = self.commit_info_cache.borrow().get(&oid) {
+            return Ok(Rc::clone(cached));
         }
-        Ok(commits)
+        let info = Rc::new(self.branch_commit_info(oid)?);
+        let mut cache = self.commit_info_cache.borrow_mut();
+        if cache.len() < COMMIT_INFO_CACHE_CAPACITY {
+            cache.insert(oid, Rc::clone(&info));
+        }
+        Ok(info)
     }
 
     fn branch_commit_info(&self, oid: Oid) -> Result<BranchCommit, Error> {
@@ -448,12 +675,64 @@ pub fn evaluate_join_merge_gate(
     detector.join_merge_gate(branch_name, &secondary_parents, &trunk_tip)
 }
 
+fn redirect_object_writes_to_memory(repository: &Repository) -> Result<(), Error> {
+    let odb = repository.odb().map_err(|err| git_err(OPERATION, err))?;
+    let _mempack = odb
+        .add_new_mempack_backend(MEMPACK_BACKEND_PRIORITY)
+        .map_err(|err| git_err(OPERATION, err))?;
+    Ok(())
+}
+
 fn diff_paths(diff: &Diff<'_>) -> BTreeSet<PathBuf> {
     diff.deltas()
         .filter_map(|delta| {
             delta.new_file().path().or_else(|| delta.old_file().path()).map(PathBuf::from)
         })
         .collect()
+}
+
+fn path_is_wanted(path: &Path, wanted: &BTreeSet<&str>) -> bool {
+    match path.to_str() {
+        Some(value) => wanted.contains(value),
+        None => false,
+    }
+}
+
+fn walked_commit(commit: &BranchCommit) -> Result<WalkedCommit, Error> {
+    Ok(WalkedCommit {
+        oid: commit.oid.to_string(),
+        subject: subject_line(&commit.message).to_string(),
+        paths: path_strings(&commit.paths)?,
+    })
+}
+
+fn path_strings(paths: &BTreeSet<PathBuf>) -> Result<Vec<String>, Error> {
+    paths
+        .iter()
+        .map(|path| match path.to_str() {
+            Some(value) => Ok(value.to_string()),
+            None => Err(Error::Validation { reason: NON_UTF8_PATH_REASON.to_string() }),
+        })
+        .collect()
+}
+
+fn conflicting_paths(index: &Index) -> Result<Vec<String>, Error> {
+    let conflicts = index.conflicts().map_err(|err| git_err(OPERATION, err))?;
+    let mut paths = BTreeSet::new();
+    for conflict in conflicts {
+        let conflict = conflict.map_err(|err| git_err(OPERATION, err))?;
+        for entry in [conflict.ancestor, conflict.our, conflict.their].into_iter().flatten() {
+            match String::from_utf8(entry.path) {
+                Ok(path) => {
+                    paths.insert(path);
+                }
+                Err(_) => {
+                    return Err(Error::Validation { reason: NON_UTF8_PATH_REASON.to_string() })
+                }
+            }
+        }
+    }
+    Ok(paths.into_iter().collect())
 }
 
 fn subject_line(message: &str) -> &str {

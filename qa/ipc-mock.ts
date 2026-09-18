@@ -4,6 +4,7 @@ import type {
   AgentWorktreeLease,
   AppSettings,
   ApplicationIdentity,
+  BranchHygieneReport,
   BranchRef,
   CheckoutOutcome,
   CloneCancelOutcome,
@@ -314,6 +315,20 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   detect_stack_merge: (): StackMergeDetection => ({ kind: 'notMerged' }),
   reparent_stack_onto_merged_upstream: (): StackEdge => ({ ...STACK_EDGE }),
+  classify_branch_hygiene: (): BranchHygieneReport => ({
+    baseRef: MAIN_BRANCH, baseRefName: `refs/heads/${MAIN_BRANCH}`, baseTipOid: ROOT_SHA,
+    entries: [{
+      branchName: STACK_BRANCH, tipOid: HEAD_SHA, isHead: false, upstreamRef: null,
+      lastActivityUnixSeconds: 0, worktree: null,
+      verdict: {
+        kind: 'diverged',
+        evidence: {
+          forkOid: ROOT_SHA, branchCommitsSinceFork: [], branchPathsSinceFork: [],
+          unmergedPaths: [], conflictingPaths: [],
+        },
+      },
+    }],
+  }),
   list_issue_tracker_connections: (): TrackerConnection[] => [],
   connect_issue_tracker: (): TrackerConnectOutcome => ({ kind: 'connected', connection: TRACKER_CONNECTION }),
   disconnect_issue_tracker: (): null => null,

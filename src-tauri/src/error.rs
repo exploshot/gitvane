@@ -69,6 +69,7 @@ pub enum IpcErrorCode {
     ReviewAnchorRejected,
     SavedPrView,
     Stack,
+    BranchHygiene,
     NotFound,
     Unknown,
 }
@@ -201,6 +202,7 @@ impl From<&shared_errors::Error> for IpcError {
             shared_errors::Error::ReviewAnchor { .. } => IpcErrorCode::ReviewAnchorRejected,
             shared_errors::Error::SavedPrView { .. } => IpcErrorCode::SavedPrView,
             shared_errors::Error::Stack { .. } => IpcErrorCode::Stack,
+            shared_errors::Error::BranchHygiene { .. } => IpcErrorCode::BranchHygiene,
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message, refusal, remote_connect: None, remote_clone }

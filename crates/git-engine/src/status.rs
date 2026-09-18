@@ -5,8 +5,27 @@ use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 
 use crate::repository::{git_err, open_repository};
 
+const STATUSES_OPERATION: &str = "statuses";
+
 pub fn get_repository_status(repo_path: &str) -> Result<RepositoryStatus, Error> {
     get_repository_status_with_retry(repo_path, &mut SystemIndexLockWait, || Ok(()))
+}
+
+pub fn worktree_has_local_changes(repo_path: &str) -> Result<bool, Error> {
+    let repo = open_repository(repo_path)?;
+    let checkpoint = || Ok(());
+    retry_index_lock(repo_path, &mut SystemIndexLockWait, &checkpoint, || {
+        let mut options = StatusOptions::new();
+        options.include_untracked(true).recurse_untracked_dirs(false);
+        let statuses = match repo.statuses(Some(&mut options)) {
+            Ok(statuses) => statuses,
+            Err(error) if error.code() == git2::ErrorCode::Locked => {
+                return Ok(IndexAttempt::Locked)
+            }
+            Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
+        };
+        Ok(IndexAttempt::Complete(statuses.iter().any(|entry| entry.status() != Status::CURRENT)))
+    })
 }
 pub fn get_repository_status_with_retry(
     repo_path: &str,
@@ -29,7 +48,7 @@ pub fn get_repository_status_with_retry(
             Err(error) if error.code() == git2::ErrorCode::Locked => {
                 return Ok(IndexAttempt::Locked)
             }
-            Err(error) => return Err(git_err("statuses", error)),
+            Err(error) => return Err(git_err(STATUSES_OPERATION, error)),
         };
 
         let mut entries = Vec::with_capacity(statuses.len());

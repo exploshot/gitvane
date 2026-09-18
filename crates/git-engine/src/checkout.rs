@@ -30,6 +30,7 @@ const UNMERGED_BRANCH: &str = "branch is not merged into HEAD; explicit opt-in r
 const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
+const WORKTREE_STATE_UNVERIFIED: &str = "worktree reservation state could not be verified";
 
 pub fn checkout_branch(
     repo_path: &str,
@@ -206,7 +207,11 @@ fn require_available_worktree_branch(
         path: Some(current.to_path_buf()),
         detail: err.to_string(),
     })?;
-    for worktree in list_worktrees(repo_path)? {
+    let worktrees = list_worktrees(repo_path).map_err(|err| Error::Git {
+        operation: CHECKOUT_REFUSED,
+        detail: format!("{WORKTREE_STATE_UNVERIFIED}: {err}"),
+    })?;
+    for worktree in worktrees {
         if worktree.branch_name.as_deref() == Some(branch_name)
             && Path::new(&worktree.path) != current.as_path()
         {

@@ -52,6 +52,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getStackProviderProjection: notFixtured('getStackProviderProjection'),
   detectStackMerge: notFixtured('detectStackMerge'),
   reparentStackOntoMergedUpstream: notFixtured('reparentStackOntoMergedUpstream'),
+  classifyBranchHygiene: notFixtured('classifyBranchHygiene'),
 
   listIssueTrackerConnections: notFixtured('listIssueTrackerConnections'),
   connectIssueTracker: notFixtured('connectIssueTracker'),

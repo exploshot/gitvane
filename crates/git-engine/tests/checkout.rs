@@ -309,6 +309,7 @@ fn offline_or_missing_worktree_retains_its_administrative_branch_reservation() {
         let file_before =
             std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
         let head_oid = fixture.local.head().unwrap().target();
+        let topic_oid = fixture.local.refname_to_id(TOPIC_REF).unwrap();
         if offline {
             std::fs::rename(
                 &linked.worktree.path,
@@ -322,7 +323,8 @@ fn offline_or_missing_worktree_retains_its_administrative_branch_reservation() {
         assert!(records.len() > 1);
         assert!(records.iter().any(|record| record.path == linked.worktree.path
             && record.prunable
-            && record.branch_name.is_none()));
+            && record.branch_name.as_deref() == Some(TOPIC)
+            && record.head_oid == Some(topic_oid.to_string())));
         assert!(
             matches!(checkout(&fixture, TOPIC_REF), Err(Error::Git { operation: "checkout_refused", detail }) if detail.contains(TOPIC) && detail.contains("reserved"))
         );

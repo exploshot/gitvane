@@ -368,3 +368,44 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
         assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
     }
 }
+
+#[test]
+fn branch_hygiene_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::BranchHygieneRejection as Reason;
+    let cases = [
+        (Reason::BaseRefMalformed, "baseRefMalformed"),
+        (Reason::BaseRefUnresolved { base_ref: "origin/main".into() }, "baseRefUnresolved"),
+        (Reason::TooManyLocalBranches { count: 6, max: 5 }, "tooManyLocalBranches"),
+        (Reason::TooManyWorktrees { count: 4, max: 3 }, "tooManyWorktrees"),
+        (Reason::ScanBoundOutOfRange { bound: 0, min: 1, max: 5 }, "scanBoundOutOfRange"),
+        (
+            Reason::BranchDetectionRefused {
+                branch_name: "wip/amended".into(),
+                tip_oid: "0".repeat(40),
+                reason: Box::new(shared_errors::StackRejection::AncestryWalkBoundExceeded {
+                    descendant_oid: "0".repeat(40),
+                    max_commits: 7,
+                }),
+            },
+            "branchDetectionRefused",
+        ),
+        (Reason::BranchTipUnresolved { branch_name: "wip/amended".into() }, "branchTipUnresolved"),
+        (Reason::RefNameNotUtf8 { ref_name: "refs/heads/broken".into() }, "refNameNotUtf8"),
+    ];
+    let source = include_str!("../../crates/shared-errors/src/branch_hygiene.rs");
+    let rejection_count = source_variant_count(source, "BranchHygieneRejection");
+    assert!(rejection_count > 0);
+    assert_eq!(cases.len(), rejection_count);
+    assert_eq!(
+        rejection_count,
+        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcBranchHygieneRefusal")
+    );
+    for (reason, wire_reason) in cases {
+        assert_mapping(
+            Error::BranchHygiene { reason },
+            IpcErrorCode::BranchHygiene,
+            "branchHygiene",
+            wire_reason,
+        );
+    }
+}

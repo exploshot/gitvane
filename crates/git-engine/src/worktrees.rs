@@ -1,7 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
-    Branch, BranchType, ErrorCode, Reference, Repository, Status as GitStatus, StatusOptions,
+    Branch, BranchType, ErrorCode, Oid, Reference, Repository, Status as GitStatus, StatusOptions,
     Worktree as GitWorktree, WorktreeAddOptions, WorktreeLockStatus, WorktreePruneOptions,
 };
 use shared_errors::Error;
@@ -43,6 +43,11 @@ const REMOVE_WITH_BRANCH_OPERATION: &str = "remove_worktree_with_branch";
 const STATE_OPERATION: &str = "state";
 const UNLOCK_CARRIES_REASON: &str = "an unlock request must not carry a lock reason";
 const DETACHED_WORKTREE_SORT_KEY: &str = "";
+const HEAD_FILE: &str = "HEAD";
+const MALFORMED_WORKTREE_HEAD: &str = "worktree HEAD does not name a reference or a commit";
+const MISSING_WORKTREE_NAME: &str = "worktree name is missing";
+const SYMBOLIC_REF_PREFIX: &str = "ref: ";
+const WORKTREE_ADMIN_DIR: &str = "worktrees";
 
 pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
@@ -66,9 +71,9 @@ fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
     for name in names.iter() {
         let name = name
             .map_err(|err| git_err(LIST_OPERATION, err))?
-            .ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is missing"))?;
+            .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
-        push_worktree_record(&mut linked, &worktree)?;
+        push_worktree_record(&mut linked, repo, &worktree)?;
     }
     linked.sort_by(|left, right| worktree_sort_key(left).cmp(&worktree_sort_key(right)));
     for record in linked {
@@ -268,6 +273,17 @@ fn describe_blocker(blocker: &ConsequenceBlocker) -> String {
     }
 }
 
+pub fn current_worktree_path(repo_path: &str) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    match repo.workdir() {
+        Some(workdir) => Ok(Some(path_as_string(
+            &canonicalize_path(workdir, CURRENT_WORKTREE_OPERATION)?,
+            CURRENT_WORKTREE_OPERATION,
+        )?)),
+        None => Ok(None),
+    }
+}
+
 pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     let repo = open_repository(repo_path)?;
     let names = repo.worktrees().map_err(|err| git_err(LIST_OPERATION, err))?;
@@ -276,10 +292,10 @@ pub fn prune_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
     for name in names.iter() {
         let name = name
             .map_err(|err| git_err(LIST_OPERATION, err))?
-            .ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is missing"))?;
+            .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         if worktree.is_prunable(None).map_err(|err| git_err(PRUNE_OPERATION, err))? {
-            let record = worktree_record(&worktree)?;
+            let record = worktree_record(&repo, &worktree)?;
             worktree.prune(None).map_err(|err| git_err(PRUNE_OPERATION, err))?;
             pruned.push(record);
         }
@@ -329,7 +345,7 @@ fn find_worktree_at_path(repo: &Repository, target_path: &Path) -> Result<GitWor
     for name in names.iter() {
         let name = name
             .map_err(|err| git_err(LIST_OPERATION, err))?
-            .ok_or_else(|| invalid_worktree(LIST_OPERATION, "worktree name is missing"))?;
+            .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
         if paths_match(worktree.path(), target_path)? {
             return Ok(worktree);
@@ -345,7 +361,7 @@ fn worktree_state(repo: &Repository, worktree: &GitWorktree) -> Result<WorktreeS
         Some(current_path) => paths_match(worktree_path, current_path)?,
         None => false,
     };
-    let record = worktree_record(worktree)?;
+    let record = worktree_record(repo, worktree)?;
     // NGG-293: a pruned/moved worktree directory yields a typed empty
     // status instead of a raw open failure surfacing to the caller.
     if record.prunable {
@@ -366,17 +382,18 @@ fn unavailable_status() -> shared_types::RepositoryStatus {
     }
 }
 
-fn worktree_record(worktree: &GitWorktree) -> Result<Worktree, Error> {
+fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree, Error> {
     let locked = match worktree.is_locked().map_err(|err| git_err(STATE_OPERATION, err))? {
         WorktreeLockStatus::Unlocked => false,
         WorktreeLockStatus::Locked(_) => true,
     };
     let prunable = worktree.is_prunable(None).map_err(|err| git_err(STATE_OPERATION, err))?;
     if prunable {
+        let (branch_name, head_oid) = admin_head_details(repo, worktree)?;
         return Ok(Worktree {
             path: path_as_string(worktree.path(), STATE_OPERATION)?,
-            branch_name: None,
-            head_oid: None,
+            branch_name,
+            head_oid,
             locked,
             prunable,
         });
@@ -420,6 +437,41 @@ fn repository_worktree_record(repo: &Repository) -> Result<Worktree, Error> {
         locked: false,
         prunable: false,
     })
+}
+
+// NGG-398: a prunable worktree cannot be opened, so its branch comes from the
+// admin HEAD git2 keeps under the common directory.
+fn admin_head_details(
+    repo: &Repository,
+    worktree: &GitWorktree,
+) -> Result<(Option<String>, Option<String>), Error> {
+    let name = worktree
+        .name()
+        .map_err(|err| git_err(STATE_OPERATION, err))?
+        .ok_or_else(|| invalid_worktree(STATE_OPERATION, MISSING_WORKTREE_NAME))?;
+    let head_path = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name).join(HEAD_FILE);
+    let head = match std::fs::read_to_string(&head_path) {
+        Ok(head) => head,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok((None, None)),
+        Err(err) => return Err(worktree_err(STATE_OPERATION, &err.to_string())),
+    };
+    let head = head.trim();
+    let Some(reference) = head.strip_prefix(SYMBOLIC_REF_PREFIX) else {
+        return match Oid::from_str(head) {
+            Ok(oid) => Ok((None, Some(oid.to_string()))),
+            Err(_) => Err(invalid_worktree(STATE_OPERATION, MALFORMED_WORKTREE_HEAD)),
+        };
+    };
+    let branch_name = match reference.strip_prefix(LOCAL_BRANCH_PREFIX) {
+        Some(short) => short.to_string(),
+        None => reference.to_string(),
+    };
+    let head_oid = match repo.refname_to_id(reference) {
+        Ok(oid) => Some(oid.to_string()),
+        Err(err) if err.code() == ErrorCode::NotFound => None,
+        Err(err) => return Err(git_err(STATE_OPERATION, err)),
+    };
+    Ok((Some(branch_name), head_oid))
 }
 
 fn head_details(repo: &Repository) -> Result<(Option<String>, Option<String>), Error> {
@@ -522,8 +574,12 @@ fn main_repository(repo: &Repository) -> Result<Repository, Error> {
     Repository::open(&common_dir).map_err(|err| git_err(LIST_OPERATION, err))
 }
 
-fn push_worktree_record(records: &mut Vec<Worktree>, worktree: &GitWorktree) -> Result<(), Error> {
-    let record = worktree_record(worktree)?;
+fn push_worktree_record(
+    records: &mut Vec<Worktree>,
+    repo: &Repository,
+    worktree: &GitWorktree,
+) -> Result<(), Error> {
+    let record = worktree_record(repo, worktree)?;
     if !records.iter().any(|listed| listed.path == record.path) {
         records.push(record);
     }

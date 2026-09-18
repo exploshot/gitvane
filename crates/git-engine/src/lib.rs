@@ -150,10 +150,15 @@ pub use stack_repository::{
     STACK_ANCESTRY_MAX_COMMITS, STACK_DISCOVERY_MAX_BRANCHES,
 };
 
+mod branch_hygiene;
+pub use branch_hygiene::{
+    classify_local_branches, BranchHygieneLimits, BRANCH_HYGIENE_MAX_BRANCHES,
+    BRANCH_HYGIENE_MAX_WALK_COMMITS, BRANCH_HYGIENE_MAX_WORKTREES,
+};
 mod stack_merge_detection;
 pub use stack_merge_detection::{
-    evaluate_join_merge_gate, reparent_onto_merged_upstream, StackMergeDetector,
-    STACK_MERGE_DETECTION_MAX_COMMITS,
+    evaluate_join_merge_gate, reparent_onto_merged_upstream, BoundedCommitWalk, StackMergeDetector,
+    UpstreamContentContainment, WalkedCommit, STACK_MERGE_DETECTION_MAX_COMMITS,
 };
 mod stack_interop;
 pub use stack_interop::{

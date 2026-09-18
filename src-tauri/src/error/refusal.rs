@@ -12,6 +12,48 @@ pub enum IpcRefusal {
     Worktree { reason: IpcWorktreeRefusal },
     SavedPrView { reason: IpcSavedPrViewRefusal },
     Stack { reason: IpcStackRefusal },
+    BranchHygiene { reason: IpcBranchHygieneRefusal },
+}
+
+// see NGG-398: one variant per shared_errors::BranchHygieneRejection variant
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcBranchHygieneRefusal {
+    BaseRefMalformed,
+    BaseRefUnresolved,
+    TooManyLocalBranches,
+    TooManyWorktrees,
+    ScanBoundOutOfRange,
+    BranchDetectionRefused,
+    BranchTipUnresolved,
+    RefNameNotUtf8,
+}
+
+impl From<&shared_errors::BranchHygieneRejection> for IpcBranchHygieneRefusal {
+    fn from(reason: &shared_errors::BranchHygieneRejection) -> Self {
+        match reason {
+            shared_errors::BranchHygieneRejection::BaseRefMalformed => Self::BaseRefMalformed,
+            shared_errors::BranchHygieneRejection::BaseRefUnresolved { .. } => {
+                Self::BaseRefUnresolved
+            }
+            shared_errors::BranchHygieneRejection::TooManyLocalBranches { .. } => {
+                Self::TooManyLocalBranches
+            }
+            shared_errors::BranchHygieneRejection::TooManyWorktrees { .. } => {
+                Self::TooManyWorktrees
+            }
+            shared_errors::BranchHygieneRejection::ScanBoundOutOfRange { .. } => {
+                Self::ScanBoundOutOfRange
+            }
+            shared_errors::BranchHygieneRejection::BranchDetectionRefused { .. } => {
+                Self::BranchDetectionRefused
+            }
+            shared_errors::BranchHygieneRejection::BranchTipUnresolved { .. } => {
+                Self::BranchTipUnresolved
+            }
+            shared_errors::BranchHygieneRejection::RefNameNotUtf8 { .. } => Self::RefNameNotUtf8,
+        }
+    }
 }
 
 // see NGG-374: mirrors shared_errors::StackRejection variant-for-variant.
@@ -469,6 +511,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
             Some(IpcRefusal::Worktree { reason: IpcWorktreeRefusal::OccupiedByAgent })
         }
         shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
+        shared_errors::Error::BranchHygiene { reason } => {
+            Some(IpcRefusal::BranchHygiene { reason: reason.into() })
+        }
         _ => None,
     }
 }

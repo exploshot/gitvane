@@ -1,0 +1,679 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::RangeInclusive;
+
+use git2::{Branch, BranchType, Config, ErrorCode, Oid, Reference, Repository};
+use shared_errors::{BranchHygieneRejection, Error, StackRejection};
+use shared_types::{
+    BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
+    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence,
+    BranchScanLimitEvidence, BranchSupersededEvidence, BranchUnclassifiedReason,
+    BranchWorktreeBinding, BranchWorktreeCleanliness, StackMergeDetection, StackMergeKind,
+    StackMergeProviderHint,
+};
+
+use crate::repository::{git_err, open_repository};
+use crate::stack_merge_detection::{
+    BoundedCommitWalk, PreparedUpstreamHistory, StackMergeDetector, UpstreamContentContainment,
+    UpstreamHistory, WalkedCommit,
+};
+use crate::status::worktree_has_local_changes;
+use crate::worktrees::{current_worktree_path, list_worktrees};
+
+pub const BRANCH_HYGIENE_MAX_BRANCHES: usize = 5_000;
+pub const BRANCH_HYGIENE_MAX_WORKTREES: usize = 512;
+pub const BRANCH_HYGIENE_MAX_WALK_COMMITS: usize = 5_000;
+
+const OPERATION: &str = "branch_hygiene";
+const BRANCH_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_BRANCHES;
+const WORKTREE_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WORKTREES;
+const WALK_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WALK_COMMITS;
+const BRANCH_REMOTE_KEY: &str = "remote";
+const BRANCH_MERGE_KEY: &str = "merge";
+const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
+const LOCAL_REPOSITORY_REMOTE: &str = ".";
+const REMOTE_URL_SEPARATOR: char = ':';
+const REMOTE_PATH_SEPARATOR: char = '/';
+const CLEANLINESS_RANK_CLEAN: u8 = 0;
+const CLEANLINESS_RANK_UNAVAILABLE: u8 = 1;
+const CLEANLINESS_RANK_DIRTY: u8 = 2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BranchHygieneLimits {
+    max_branches: usize,
+    max_worktrees: usize,
+    max_walk_commits: usize,
+}
+
+impl BranchHygieneLimits {
+    pub fn standard() -> Self {
+        Self {
+            max_branches: BRANCH_HYGIENE_MAX_BRANCHES,
+            max_worktrees: BRANCH_HYGIENE_MAX_WORKTREES,
+            max_walk_commits: BRANCH_HYGIENE_MAX_WALK_COMMITS,
+        }
+    }
+
+    pub fn bounded(
+        max_branches: usize,
+        max_worktrees: usize,
+        max_walk_commits: usize,
+    ) -> Result<Self, Error> {
+        check_bound(&BRANCH_BOUND_RANGE, max_branches)?;
+        check_bound(&WORKTREE_BOUND_RANGE, max_worktrees)?;
+        check_bound(&WALK_BOUND_RANGE, max_walk_commits)?;
+        Ok(Self { max_branches, max_worktrees, max_walk_commits })
+    }
+
+    pub fn max_branches(&self) -> usize {
+        self.max_branches
+    }
+
+    pub fn max_worktrees(&self) -> usize {
+        self.max_worktrees
+    }
+
+    pub fn max_walk_commits(&self) -> usize {
+        self.max_walk_commits
+    }
+}
+
+struct ListedBranch {
+    full_ref: String,
+    branch_name: String,
+    tip: Oid,
+    is_head: bool,
+    tip_commit: TipCommit,
+}
+
+enum TipCommit {
+    Readable { last_activity_unix_seconds: i64 },
+    Unreadable { message: String },
+}
+
+enum BoundedWalk {
+    Commits(Vec<WalkedCommit>),
+    Exceeded(BranchScanLimitEvidence),
+}
+
+enum DetectionOutcome {
+    Detected(StackMergeDetection),
+    Exceeded(BranchScanLimitEvidence),
+}
+
+pub fn classify_local_branches(
+    repo_path: &str,
+    base_ref: &str,
+    limits: BranchHygieneLimits,
+) -> Result<BranchHygieneReport, Error> {
+    if base_ref.is_empty() || base_ref.chars().any(char::is_control) {
+        return Err(Error::BranchHygiene { reason: BranchHygieneRejection::BaseRefMalformed });
+    }
+
+    let repository = open_repository(repo_path)?;
+    let base_reference = match repository.resolve_reference_from_short_name(base_ref) {
+        Ok(reference) => reference,
+        Err(err) if err.code() == ErrorCode::NotFound || err.code() == ErrorCode::InvalidSpec => {
+            return Err(Error::BranchHygiene {
+                reason: BranchHygieneRejection::BaseRefUnresolved {
+                    base_ref: base_ref.to_string(),
+                },
+            })
+        }
+        Err(err) => return Err(git_err(OPERATION, err)),
+    };
+    let base_ref_name = reference_name(&base_reference)?;
+    let base_tip = base_reference.peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id();
+
+    let listed = listed_branches(&repository, &base_ref_name, &limits)?;
+    let bindings = worktree_bindings(repo_path, &limits)?;
+    let detector = StackMergeDetector::open(repo_path, limits.max_walk_commits)?;
+
+    let mut entries = Vec::with_capacity(listed.len());
+    for branch in listed {
+        let upstream = match upstream_binding(&repository, &branch) {
+            Ok(upstream) => upstream,
+            Err(error) => {
+                entries.push(hygiene_entry(branch, None, refused(&error), &bindings));
+                continue;
+            }
+        };
+        let upstream_ref = upstream.as_ref().map(|binding| binding.ref_name.clone());
+        let content = match branch_content(&repository, &detector, &branch, base_tip) {
+            Ok(content) => content,
+            Err(error) => {
+                entries.push(hygiene_entry(branch, upstream_ref, refused(&error), &bindings));
+                continue;
+            }
+        };
+        let verdict = match &upstream {
+            Some(binding) if !binding.present => {
+                BranchHygieneVerdict::Gone { upstream_ref: binding.ref_name.clone(), content }
+            }
+            _ => present_verdict(content),
+        };
+        entries.push(hygiene_entry(branch, upstream_ref, verdict, &bindings));
+    }
+    entries.sort_by(|left, right| left.branch_name.cmp(&right.branch_name));
+
+    Ok(BranchHygieneReport {
+        base_ref: base_ref.to_string(),
+        base_ref_name,
+        base_tip_oid: base_tip.to_string(),
+        entries,
+    })
+}
+
+fn listed_branches(
+    repository: &Repository,
+    base_ref_name: &str,
+    limits: &BranchHygieneLimits,
+) -> Result<Vec<ListedBranch>, Error> {
+    let branches =
+        repository.branches(Some(BranchType::Local)).map_err(|err| git_err(OPERATION, err))?;
+    let mut listed = Vec::new();
+    let mut count = 0usize;
+    for entry in branches {
+        let (branch, _) = entry.map_err(|err| git_err(OPERATION, err))?;
+        count += 1;
+        if count > limits.max_branches {
+            continue;
+        }
+        let full_ref = reference_name(branch.get())?;
+        if full_ref == base_ref_name {
+            continue;
+        }
+        let branch_name = branch_short_name(&branch)?;
+        let Some(tip) = branch.get().target() else {
+            return Err(Error::BranchHygiene {
+                reason: BranchHygieneRejection::BranchTipUnresolved { branch_name },
+            });
+        };
+        let tip_commit = match repository.find_commit(tip) {
+            Ok(commit) => {
+                TipCommit::Readable { last_activity_unix_seconds: commit.time().seconds() }
+            }
+            Err(err) => TipCommit::Unreadable { message: git_err(OPERATION, err).to_string() },
+        };
+        listed.push(ListedBranch {
+            full_ref,
+            branch_name,
+            tip,
+            is_head: branch.is_head(),
+            tip_commit,
+        });
+    }
+    if count > limits.max_branches {
+        return Err(Error::BranchHygiene {
+            reason: BranchHygieneRejection::TooManyLocalBranches {
+                count,
+                max: limits.max_branches,
+            },
+        });
+    }
+    Ok(listed)
+}
+
+fn hygiene_entry(
+    branch: ListedBranch,
+    upstream_ref: Option<String>,
+    verdict: BranchHygieneVerdict,
+    bindings: &BTreeMap<String, BranchWorktreeBinding>,
+) -> BranchHygieneEntry {
+    let last_activity_unix_seconds = match branch.tip_commit {
+        TipCommit::Readable { last_activity_unix_seconds } => Some(last_activity_unix_seconds),
+        TipCommit::Unreadable { .. } => None,
+    };
+    BranchHygieneEntry {
+        worktree: bindings.get(&branch.branch_name).cloned(),
+        branch_name: branch.branch_name,
+        tip_oid: branch.tip.to_string(),
+        is_head: branch.is_head,
+        upstream_ref,
+        last_activity_unix_seconds,
+        verdict,
+    }
+}
+
+fn refused(error: &Error) -> BranchHygieneVerdict {
+    BranchHygieneVerdict::Unclassified {
+        reason: BranchUnclassifiedReason::ClassificationRefused { message: error.to_string() },
+    }
+}
+
+fn scan_limited(evidence: BranchScanLimitEvidence) -> BranchContentVerdict {
+    BranchContentVerdict::Unclassified {
+        reason: BranchUnclassifiedReason::ScanLimitExceeded { evidence },
+    }
+}
+
+fn branch_content(
+    repository: &Repository,
+    detector: &StackMergeDetector,
+    branch: &ListedBranch,
+    base_tip: Oid,
+) -> Result<BranchContentVerdict, Error> {
+    if let TipCommit::Unreadable { message } = &branch.tip_commit {
+        return Ok(BranchContentVerdict::Unclassified {
+            reason: BranchUnclassifiedReason::ClassificationRefused { message: message.clone() },
+        });
+    }
+    classify_content(repository, detector, branch, base_tip)
+}
+
+fn classify_content(
+    repository: &Repository,
+    detector: &StackMergeDetector,
+    branch: &ListedBranch,
+    base_tip: Oid,
+) -> Result<BranchContentVerdict, Error> {
+    let tip_oid = branch.tip.to_string();
+    let base_oid = base_tip.to_string();
+
+    if branch.tip == base_tip
+        || repository
+            .graph_descendant_of(base_tip, branch.tip)
+            .map_err(|err| git_err(OPERATION, err))?
+    {
+        return Ok(BranchContentVerdict::Landed {
+            evidence: BranchLandedEvidence {
+                equivalence: BranchContentEquivalence::Reachable,
+                base_tip_oid: base_oid,
+                matched: Vec::new(),
+            },
+        });
+    }
+
+    let fork = match repository.merge_base(branch.tip, base_tip) {
+        Ok(fork) => fork,
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            let commits = match bounded_walk(detector, &tip_oid, &[])? {
+                BoundedWalk::Commits(commits) => commits,
+                BoundedWalk::Exceeded(evidence) => return Ok(scan_limited(evidence)),
+            };
+            let branch_paths = union_paths(&commits);
+            return Ok(BranchContentVerdict::Diverged {
+                evidence: BranchDivergedEvidence {
+                    fork_oid: None,
+                    branch_commits_since_fork: summaries(commits),
+                    unmerged_paths: branch_paths.clone(),
+                    branch_paths_since_fork: branch_paths,
+                    conflicting_paths: Vec::new(),
+                },
+            });
+        }
+        Err(err) => return Err(git_err(OPERATION, err)),
+    };
+    let fork_oid = fork.to_string();
+    let excluded = [fork_oid.clone(), base_oid.clone()];
+
+    let containment = detector.upstream_content_containment(&tip_oid, &fork_oid, &base_oid)?;
+    let (unmerged_paths, conflicting_paths) = match containment {
+        UpstreamContentContainment::NoContribution => {
+            return Ok(BranchContentVerdict::Landed {
+                evidence: BranchLandedEvidence {
+                    equivalence: BranchContentEquivalence::TreeEquivalence,
+                    base_tip_oid: base_oid,
+                    matched: Vec::new(),
+                },
+            })
+        }
+        UpstreamContentContainment::Contained { branch_paths } => {
+            return superseded_or_landed(detector, branch, &fork_oid, &base_oid, branch_paths)
+        }
+        UpstreamContentContainment::Divergent { unmerged_paths } => {
+            (Some(unmerged_paths), Vec::new())
+        }
+        UpstreamContentContainment::Conflicted { conflicting_paths } => (None, conflicting_paths),
+    };
+
+    let commits = match bounded_walk(detector, &tip_oid, &excluded)? {
+        BoundedWalk::Commits(commits) => commits,
+        BoundedWalk::Exceeded(evidence) => return Ok(scan_limited(evidence)),
+    };
+    let branch_paths = union_paths(&commits);
+    Ok(BranchContentVerdict::Diverged {
+        evidence: BranchDivergedEvidence {
+            fork_oid: Some(fork_oid),
+            branch_commits_since_fork: summaries(commits),
+            unmerged_paths: match unmerged_paths {
+                Some(paths) => paths,
+                None => branch_paths.clone(),
+            },
+            branch_paths_since_fork: branch_paths,
+            conflicting_paths,
+        },
+    })
+}
+
+fn superseded_or_landed(
+    detector: &StackMergeDetector,
+    branch: &ListedBranch,
+    fork_oid: &str,
+    base_oid: &str,
+    superseded_paths: Vec<String>,
+) -> Result<BranchContentVerdict, Error> {
+    let tip_oid = branch.tip.to_string();
+    let history = match detector.upstream_history(base_oid, fork_oid)? {
+        PreparedUpstreamHistory::Complete(history) => history,
+        PreparedUpstreamHistory::BoundExceeded { max_commits } => {
+            return Ok(scan_limited(BranchScanLimitEvidence {
+                walked_from_oid: base_oid.to_string(),
+                max_commits,
+            }))
+        }
+    };
+    let detection = match branch_detection(detector, branch, &tip_oid, &history)? {
+        DetectionOutcome::Detected(detection) => detection,
+        DetectionOutcome::Exceeded(evidence) => return Ok(scan_limited(evidence)),
+    };
+    let landed =
+        |equivalence: BranchContentEquivalence, matched: Vec<_>| BranchContentVerdict::Landed {
+            evidence: BranchLandedEvidence {
+                equivalence,
+                base_tip_oid: base_oid.to_string(),
+                matched,
+            },
+        };
+    let matched = match detection {
+        StackMergeDetection::Merged { merge_kind, matched } => {
+            return Ok(landed(equivalence_of(merge_kind), matched))
+        }
+        StackMergeDetection::PartiallyMerged { matched, .. } => matched,
+        StackMergeDetection::NotMerged => Vec::new(),
+    };
+
+    let excluded = [fork_oid.to_string(), base_oid.to_string()];
+    let branch_commits = match bounded_walk(detector, &tip_oid, &excluded)? {
+        BoundedWalk::Commits(commits) => commits,
+        BoundedWalk::Exceeded(evidence) => return Ok(scan_limited(evidence)),
+    };
+    let matched_oids = matched
+        .iter()
+        .map(|pairing| pairing.branch_commit_oid.as_str())
+        .collect::<BTreeSet<&str>>();
+    let unmatched_branch_commits = branch_commits
+        .iter()
+        .filter(|commit| !matched_oids.contains(commit.oid.as_str()))
+        .map(|commit| commit.oid.clone())
+        .collect::<Vec<String>>();
+    let superseding_base_commits = summaries(history.commits_touching_paths(&superseded_paths)?);
+    if matched.is_empty() && superseding_base_commits.is_empty() {
+        return Ok(landed(BranchContentEquivalence::TreeEquivalence, Vec::new()));
+    }
+
+    Ok(BranchContentVerdict::Superseded {
+        evidence: BranchSupersededEvidence {
+            base_tip_oid: base_oid.to_string(),
+            fork_oid: fork_oid.to_string(),
+            matched,
+            unmatched_branch_commits,
+            superseded_paths,
+            superseding_base_commits,
+        },
+    })
+}
+
+fn branch_detection(
+    detector: &StackMergeDetector,
+    branch: &ListedBranch,
+    tip_oid: &str,
+    history: &UpstreamHistory,
+) -> Result<DetectionOutcome, Error> {
+    match detector.detect_with_history(tip_oid, history, StackMergeProviderHint::Unknown) {
+        Ok(detection) => Ok(DetectionOutcome::Detected(detection)),
+        Err(Error::Stack {
+            reason: StackRejection::AncestryWalkBoundExceeded { descendant_oid, max_commits },
+        }) => Ok(DetectionOutcome::Exceeded(BranchScanLimitEvidence {
+            walked_from_oid: descendant_oid,
+            max_commits,
+        })),
+        Err(Error::Stack { reason }) => Err(Error::BranchHygiene {
+            reason: BranchHygieneRejection::BranchDetectionRefused {
+                branch_name: branch.branch_name.clone(),
+                tip_oid: tip_oid.to_string(),
+                reason: Box::new(reason),
+            },
+        }),
+        Err(error) => Err(error),
+    }
+}
+
+fn bounded_walk(
+    detector: &StackMergeDetector,
+    walk_from_oid: &str,
+    excluded_oids: &[String],
+) -> Result<BoundedWalk, Error> {
+    match detector.bounded_commits_between(walk_from_oid, excluded_oids)? {
+        BoundedCommitWalk::Complete { commits } => Ok(BoundedWalk::Commits(commits)),
+        BoundedCommitWalk::BoundExceeded { max_commits } => {
+            Ok(BoundedWalk::Exceeded(BranchScanLimitEvidence {
+                walked_from_oid: walk_from_oid.to_string(),
+                max_commits,
+            }))
+        }
+    }
+}
+
+fn present_verdict(content: BranchContentVerdict) -> BranchHygieneVerdict {
+    match content {
+        BranchContentVerdict::Landed { evidence } => BranchHygieneVerdict::Landed { evidence },
+        BranchContentVerdict::Superseded { evidence } => {
+            BranchHygieneVerdict::Superseded { evidence }
+        }
+        BranchContentVerdict::Diverged { evidence } => BranchHygieneVerdict::Diverged { evidence },
+        BranchContentVerdict::Unclassified { reason } => {
+            BranchHygieneVerdict::Unclassified { reason }
+        }
+    }
+}
+
+fn equivalence_of(merge_kind: StackMergeKind) -> BranchContentEquivalence {
+    match merge_kind {
+        StackMergeKind::MergeCommit => BranchContentEquivalence::Reachable,
+        StackMergeKind::Rebase => BranchContentEquivalence::PatchIdentity,
+        StackMergeKind::Squash => BranchContentEquivalence::TreeEquivalence,
+    }
+}
+
+fn summaries(commits: Vec<WalkedCommit>) -> Vec<BranchCommitSummary> {
+    commits
+        .into_iter()
+        .map(|commit| BranchCommitSummary {
+            commit_oid: commit.oid,
+            subject: commit.subject,
+            paths: commit.paths,
+        })
+        .collect()
+}
+
+fn union_paths(commits: &[WalkedCommit]) -> Vec<String> {
+    let mut paths = BTreeSet::new();
+    for commit in commits {
+        for path in &commit.paths {
+            paths.insert(path.clone());
+        }
+    }
+    paths.into_iter().collect()
+}
+
+struct UpstreamBinding {
+    ref_name: String,
+    present: bool,
+}
+
+fn upstream_binding(
+    repository: &Repository,
+    branch: &ListedBranch,
+) -> Result<Option<UpstreamBinding>, Error> {
+    let upstream_name = match repository.branch_upstream_name(&branch.full_ref) {
+        Ok(name) => name,
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            return configured_upstream(repository, &branch.branch_name)
+        }
+        Err(err) => return Err(git_err(OPERATION, err)),
+    };
+    let ref_name = match upstream_name.as_str() {
+        Ok(name) => name.to_string(),
+        Err(_) => {
+            return Err(Error::BranchHygiene {
+                reason: BranchHygieneRejection::RefNameNotUtf8 {
+                    ref_name: String::from_utf8_lossy(&upstream_name).into_owned(),
+                },
+            });
+        }
+    };
+    Ok(Some(upstream_presence(repository, ref_name)?))
+}
+
+fn configured_upstream(
+    repository: &Repository,
+    branch_name: &str,
+) -> Result<Option<UpstreamBinding>, Error> {
+    let config = repository.config().map_err(|err| git_err(OPERATION, err))?;
+    let Some(remote) = configured_branch_value(&config, branch_name, BRANCH_REMOTE_KEY)? else {
+        return Ok(None);
+    };
+    let Some(merge_ref) = configured_branch_value(&config, branch_name, BRANCH_MERGE_KEY)? else {
+        return Ok(None);
+    };
+    Ok(Some(upstream_presence(repository, tracking_ref_name(&remote, &merge_ref))?))
+}
+
+fn configured_branch_value(
+    config: &Config,
+    branch_name: &str,
+    key: &str,
+) -> Result<Option<String>, Error> {
+    match config.get_string(&format!("branch.{branch_name}.{key}")) {
+        Ok(value) if value.is_empty() => Ok(None),
+        Ok(value) => Ok(Some(value)),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
+        Err(err) => Err(git_err(OPERATION, err)),
+    }
+}
+
+fn tracking_ref_name(remote: &str, merge_ref: &str) -> String {
+    if remote == LOCAL_REPOSITORY_REMOTE
+        || remote.contains(REMOTE_URL_SEPARATOR)
+        || remote.contains(REMOTE_PATH_SEPARATOR)
+    {
+        return merge_ref.to_string();
+    }
+    match merge_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+        Some(short) => {
+            format!("{REMOTE_BRANCH_REF_PREFIX}{remote}{REMOTE_PATH_SEPARATOR}{short}")
+        }
+        None => merge_ref.to_string(),
+    }
+}
+
+fn upstream_presence(repository: &Repository, ref_name: String) -> Result<UpstreamBinding, Error> {
+    match repository.find_reference(&ref_name) {
+        Ok(_) => Ok(UpstreamBinding { ref_name, present: true }),
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            Ok(UpstreamBinding { ref_name, present: false })
+        }
+        Err(err) => Err(git_err(OPERATION, err)),
+    }
+}
+
+fn worktree_bindings(
+    repo_path: &str,
+    limits: &BranchHygieneLimits,
+) -> Result<BTreeMap<String, BranchWorktreeBinding>, Error> {
+    let worktrees = list_worktrees(repo_path)?;
+    if worktrees.len() > limits.max_worktrees {
+        return Err(Error::BranchHygiene {
+            reason: BranchHygieneRejection::TooManyWorktrees {
+                count: worktrees.len(),
+                max: limits.max_worktrees,
+            },
+        });
+    }
+    let current = current_worktree_path(repo_path)?;
+    let mut bindings = BTreeMap::new();
+    for worktree in worktrees {
+        let Some(branch_name) = worktree.branch_name.clone() else {
+            continue;
+        };
+        let cleanliness = worktree_cleanliness(&worktree.path, worktree.prunable);
+        let binding = BranchWorktreeBinding {
+            is_current: current.as_deref() == Some(worktree.path.as_str()),
+            path: worktree.path,
+            cleanliness,
+            locked: worktree.locked,
+            prunable: worktree.prunable,
+        };
+        let replaces = match bindings.get(&branch_name) {
+            Some(bound) => binding_priority(&binding) > binding_priority(bound),
+            None => true,
+        };
+        if replaces {
+            bindings.insert(branch_name, binding);
+        }
+    }
+    Ok(bindings)
+}
+
+fn binding_priority(binding: &BranchWorktreeBinding) -> (bool, bool, u8) {
+    (binding.is_current, !binding.prunable, cleanliness_rank(binding.cleanliness))
+}
+
+fn cleanliness_rank(cleanliness: BranchWorktreeCleanliness) -> u8 {
+    match cleanliness {
+        BranchWorktreeCleanliness::Clean => CLEANLINESS_RANK_CLEAN,
+        BranchWorktreeCleanliness::Unavailable => CLEANLINESS_RANK_UNAVAILABLE,
+        BranchWorktreeCleanliness::Dirty => CLEANLINESS_RANK_DIRTY,
+    }
+}
+
+fn worktree_cleanliness(worktree_path: &str, prunable: bool) -> BranchWorktreeCleanliness {
+    if prunable {
+        return BranchWorktreeCleanliness::Unavailable;
+    }
+    match worktree_has_local_changes(worktree_path) {
+        Ok(true) => BranchWorktreeCleanliness::Dirty,
+        Ok(false) => BranchWorktreeCleanliness::Clean,
+        Err(_) => BranchWorktreeCleanliness::Unavailable,
+    }
+}
+
+fn check_bound(range: &RangeInclusive<usize>, bound: usize) -> Result<(), Error> {
+    if range.contains(&bound) {
+        return Ok(());
+    }
+    Err(Error::BranchHygiene {
+        reason: BranchHygieneRejection::ScanBoundOutOfRange {
+            bound,
+            min: *range.start(),
+            max: *range.end(),
+        },
+    })
+}
+
+fn reference_name(reference: &Reference<'_>) -> Result<String, Error> {
+    match reference.name() {
+        Ok(name) => Ok(name.to_string()),
+        Err(_) => Err(Error::BranchHygiene {
+            reason: BranchHygieneRejection::RefNameNotUtf8 {
+                ref_name: String::from_utf8_lossy(reference.name_bytes()).into_owned(),
+            },
+        }),
+    }
+}
+
+fn branch_short_name(branch: &Branch<'_>) -> Result<String, Error> {
+    let name = branch.name().map_err(|err| git_err(OPERATION, err))?;
+    match name {
+        Some(value) => Ok(value.to_string()),
+        None => {
+            let raw = branch.name_bytes().map_err(|err| git_err(OPERATION, err))?;
+            Err(Error::BranchHygiene {
+                reason: BranchHygieneRejection::RefNameNotUtf8 {
+                    ref_name: String::from_utf8_lossy(raw).into_owned(),
+                },
+            })
+        }
+    }
+}

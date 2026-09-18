@@ -3,7 +3,8 @@ mod common;
 
 use std::path::Path;
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use git_engine::{StackRepository, STACK_ANCESTRY_MAX_COMMITS};
@@ -11,9 +12,9 @@ use ngg::error::refusal::{IpcRefusal, IpcStackRefusal};
 use ngg::error::IpcErrorCode;
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    JobCancelRequest, JobCancellationReason, JobId, Stack, StackEdge, StackId, StackMergeDetection,
-    StackMergeKind, StackMergeProviderHint, StackNodeOutcome, StackOperationState,
-    StackProviderBinding,
+    JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase, Stack,
+    StackEdge, StackId, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
+    StackNodeOutcome, StackOperationState, StackPauseReason, StackProviderBinding,
 };
 
 const TEST_IDENTITY: &str = "ngg-374-test-identity";
@@ -21,6 +22,29 @@ const TRUNK_BRANCH: &str = "main";
 const TRUNK_FILE: &str = "trunk.txt";
 const BRANCH_A: &str = "stack/a";
 const BRANCH_B: &str = "stack/b";
+const CANCEL_AT_BOUNDARY: u32 = 2;
+const FIRST_BOUNDARY: u32 = 0;
+const ONE_BOUNDARY: u32 = 1;
+
+struct CancelAtBoundary {
+    boundaries: AtomicU32,
+    request: JobCancelRequest,
+    phases: Mutex<Vec<JobPhase>>,
+}
+
+impl ngg::stack_commands::StackRestackCancellationSource for CancelAtBoundary {
+    fn requested(
+        &self,
+        job_context: &ngg::ipc::dispatch::JobContext,
+    ) -> shared_errors::Result<bool> {
+        let reached = self.boundaries.fetch_add(ONE_BOUNDARY, Ordering::SeqCst) + ONE_BOUNDARY;
+        if reached == CANCEL_AT_BOUNDARY {
+            let progress = ngg::ipc::dispatch::cancel_job(&self.request).unwrap();
+            self.phases.lock().unwrap().push(progress.phase);
+        }
+        job_context.cancellation_requested()
+    }
+}
 
 fn git(path: &Path, args: &[&str]) -> String {
     let output = Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
@@ -191,6 +215,7 @@ async fn apply_stack_restack_rejects_a_stale_preview_without_writing_a_journal_e
         stack,
         preview,
         job(1),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
     )
     .await
     .unwrap_err();
@@ -231,6 +256,7 @@ async fn a_conflicted_apply_pauses_into_a_resumable_journal_that_survives_a_stor
         stack,
         preview,
         job(2),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
     )
     .await
     .unwrap();
@@ -319,6 +345,7 @@ async fn cancelling_a_queued_apply_returns_cancelled_without_an_incomplete_opera
         stack,
         preview,
         job_id.clone(),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
     ));
     let cancel_request =
         JobCancelRequest { job: job_id, reason: JobCancellationReason::RequestedByUser };
@@ -351,6 +378,126 @@ async fn cancelling_a_queued_apply_returns_cancelled_without_an_incomplete_opera
 }
 
 #[tokio::test]
+async fn cancel_job_on_a_running_restack_apply_leaves_a_resumable_journal_that_continue_finishes() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    advance_trunk(path, "trunk moved\n", "trunk moves ahead of the stack");
+
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+    assert_eq!(preview.nodes.len(), 2);
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let original_a = git(path, &["rev-parse", BRANCH_A]);
+    let original_b = git(path, &["rev-parse", BRANCH_B]);
+
+    let apply_job = job(16);
+    let source: &'static CancelAtBoundary = Box::leak(Box::new(CancelAtBoundary {
+        boundaries: AtomicU32::new(FIRST_BOUNDARY),
+        request: JobCancelRequest {
+            job: apply_job.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        },
+        phases: Mutex::new(Vec::new()),
+    }));
+
+    let error = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack,
+        preview,
+        apply_job.clone(),
+        source,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(source.boundaries.load(Ordering::SeqCst), CANCEL_AT_BOUNDARY);
+    let flagged = source.phases.lock().unwrap().clone();
+    assert_eq!(flagged.len(), 1);
+    assert!(
+        matches!(flagged[0], JobPhase::Running),
+        "cancel_job must have flagged a running restack, found {:?}",
+        flagged[0]
+    );
+    assert!(matches!(error.code, IpcErrorCode::Stack));
+    assert_eq!(
+        error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackCancelled })
+    );
+    let phase = ngg::ipc::dispatch::poll_job(&apply_job).unwrap().phase;
+    assert!(
+        matches!(
+            phase,
+            JobPhase::Cancelled {
+                reason: JobCancellationReason::RequestedByUser,
+                point: JobCancellationPoint::SafePoint,
+            }
+        ),
+        "a restack that stopped at a node boundary must report a safe point, found {phase:?}"
+    );
+
+    let replayed_a = git(path, &["rev-parse", BRANCH_A]);
+    assert_ne!(replayed_a, original_a);
+    assert_eq!(git(path, &["rev-parse", BRANCH_B]), original_b);
+
+    let recoverable =
+        ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path.clone())
+            .await
+            .unwrap();
+    let recoverable_before = recoverable.len();
+    assert_eq!(recoverable_before, 1);
+    let pauses = match &recoverable[0].state {
+        StackOperationState::Paused { pauses } => pauses.clone(),
+        other => panic!("cancellation must leave a paused operation, found {other:?}"),
+    };
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0].branch_name, BRANCH_B);
+    assert_eq!(pauses[0].reason, StackPauseReason::Cancelled);
+    assert!(pauses[0].conflicted_paths.is_empty());
+    assert_eq!(pauses[0].blocked_descendants, Vec::<String>::new());
+    assert!(
+        !Path::new(&pauses[0].worktree_path).exists(),
+        "a node-boundary stop must not materialize a pause worktree"
+    );
+
+    let resumed = ngg::stack_commands::continue_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        recoverable[0].id.as_str().to_string(),
+        BRANCH_B.to_string(),
+        job(17),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(resumed.state, StackOperationState::Completed));
+    assert_eq!(git(path, &["rev-parse", BRANCH_A]), replayed_a);
+    let parent_of_b = format!("{BRANCH_B}^");
+    assert_eq!(git(path, &["rev-parse", &parent_of_b]), replayed_a);
+    assert_ne!(git(path, &["rev-parse", BRANCH_B]), original_b);
+
+    let still_recoverable =
+        ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path)
+            .await
+            .unwrap();
+    assert!(
+        still_recoverable.is_empty(),
+        "{recoverable_before} operation(s) were recoverable before the resume, none may remain"
+    );
+}
+
+#[tokio::test]
 async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
@@ -374,6 +521,7 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
         stack,
         preview,
         job(4),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
     )
     .await
     .unwrap();
@@ -834,6 +982,7 @@ async fn paused_restack_refuses_stack_edits_and_delete_then_aborts_every_branch(
         stack.clone(),
         preview,
         job(10),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
     )
     .await
     .unwrap();
@@ -922,6 +1071,7 @@ async fn apply_refuses_overlapping_stack_membership_without_persisting_the_other
         other.clone(),
         preview,
         job(12),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
     )
     .await
     .unwrap_err();
@@ -949,6 +1099,7 @@ async fn apply_refuses_overlapping_stack_membership_without_persisting_the_other
         stack.clone(),
         preview,
         job(13),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
     )
     .await
     .unwrap();
@@ -1007,6 +1158,7 @@ async fn startup_recovery_scan_skips_an_unavailable_repository_and_still_finds_a
         stack,
         preview,
         job(900),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
     )
     .await
     .unwrap();

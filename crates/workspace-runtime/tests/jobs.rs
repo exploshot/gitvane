@@ -3,13 +3,23 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use shared_errors::Error;
-use shared_types::{JobCancelRequest, JobCancellationReason, JobId, JobPhase};
-use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
+use shared_types::{
+    JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId, JobPhase,
+};
+use workspace_runtime::jobs::{
+    GitOperationKind, GitScheduler, MutationInterruption, RUNNING_MUTATION_NOT_INTERRUPTIBLE,
+};
 
 const DEADLINE: Duration = Duration::from_secs(10);
+const SAFE_POINT_INTERVAL: Duration = Duration::from_millis(1);
+const SAFE_POINT_NEVER_FLAGGED: &str = "a resumable mutation never observed its cancellation";
+const SAFE_POINT_STOPPED: &str = "the resumable mutation stopped at a node boundary";
+const SUPERSEDED_QUERY: &str = "gitvane:superseded-resumable";
+const SHUTDOWN_QUERY: &str = "gitvane:shutdown-resumable";
+const NEWER_SEQUENCE: u32 = 2;
 
 #[tokio::test]
 async fn background_read_keeps_foreground_lanes_available_and_observes_shutdown() {
@@ -255,8 +265,16 @@ fn hold_read(
     repository: &str,
     name: &str,
 ) -> HeldRead {
+    hold_read_as(scheduler, kind, repository, job(name))
+}
+
+fn hold_read_as(
+    scheduler: GitScheduler,
+    kind: GitOperationKind,
+    repository: &str,
+    id: JobId,
+) -> HeldRead {
     let repository = PathBuf::from(repository);
-    let id = job(name);
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = mpsc::channel();
     let handle = tokio::spawn(async move {
@@ -438,4 +456,259 @@ async fn shutdown_cancels_both_repository_and_global_read_waiters() {
     release_second.send(()).unwrap();
     assert!(matches!(first.await.unwrap(), Err(Error::JobCancelled { .. })));
     assert!(matches!(second.await.unwrap(), Err(Error::JobCancelled { .. })));
+}
+
+#[tokio::test]
+async fn a_running_mutation_without_a_safe_point_still_refuses_cancellation() {
+    let scheduler = GitScheduler::default();
+    let id = job("running-opaque-mutation");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let held = scheduler.clone();
+    let worker_id = id.clone();
+    let running = tokio::spawn(async move {
+        held.run(
+            GitOperationKind::Mutation,
+            Some(PathBuf::from("opaque")),
+            Some(worker_id),
+            move |_| {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                Ok(())
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Running));
+
+    let refused = scheduler
+        .cancel(&JobCancelRequest {
+            job: id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap_err();
+    assert!(
+        matches!(&refused, Error::Validation { reason } if reason == RUNNING_MUTATION_NOT_INTERRUPTIBLE),
+        "expected the running-mutation refusal, found {refused:?}"
+    );
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Running));
+
+    release.send(()).unwrap();
+    running.await.unwrap().unwrap();
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Succeeded));
+}
+
+#[tokio::test]
+async fn a_running_mutation_resumable_at_a_safe_point_is_flagged_for_its_own_worker() {
+    let scheduler = GitScheduler::default();
+    let id = job("running-resumable-mutation");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let observed = Arc::new(AtomicBool::new(false));
+    let worker_observed = Arc::clone(&observed);
+    let held = scheduler.clone();
+    let worker_id = id.clone();
+    let running = tokio::spawn(async move {
+        held.run_mutation(
+            MutationInterruption::ResumableAtSafePoint,
+            Some(PathBuf::from("resumable")),
+            Some(worker_id),
+            move |context| {
+                entered.send(()).unwrap();
+                let deadline = Instant::now() + DEADLINE;
+                while !context.cancellation_requested()? {
+                    if Instant::now() > deadline {
+                        return Err(Error::Validation {
+                            reason: SAFE_POINT_NEVER_FLAGGED.to_owned(),
+                        });
+                    }
+                    std::thread::sleep(SAFE_POINT_INTERVAL);
+                }
+                worker_observed.store(true, Ordering::SeqCst);
+                Ok(())
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Running));
+
+    let progress = scheduler
+        .cancel(&JobCancelRequest {
+            job: id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap();
+    assert!(matches!(progress.phase, JobPhase::Running));
+    tokio::time::timeout(DEADLINE, running).await.unwrap().unwrap().unwrap();
+    assert!(observed.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn queued_mutations_cancel_before_execution_whatever_their_interruption() {
+    let scheduler = GitScheduler::default();
+    let (occupant, started, release) =
+        hold_read(scheduler.clone(), GitOperationKind::Mutation, "queued", "queued-occupant");
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+
+    let opaque = job("queued-opaque");
+    let mut opaque_future = Box::pin(scheduler.run(
+        GitOperationKind::Mutation,
+        Some(PathBuf::from("queued")),
+        Some(opaque.clone()),
+        |_| -> Result<(), Error> { panic!("cancelled queued mutation executed") },
+    ));
+    let resumable = job("queued-resumable");
+    let mut resumable_future = Box::pin(scheduler.run_mutation(
+        MutationInterruption::ResumableAtSafePoint,
+        Some(PathBuf::from("queued")),
+        Some(resumable.clone()),
+        |_| -> Result<(), Error> { panic!("cancelled queued resumable mutation executed") },
+    ));
+    assert_pending(opaque_future.as_mut()).await;
+    assert_pending(resumable_future.as_mut()).await;
+
+    let queued = [opaque, resumable];
+    for id in &queued {
+        assert!(matches!(scheduler.poll(id).unwrap().phase, JobPhase::Queued));
+        scheduler
+            .cancel(&JobCancelRequest {
+                job: id.clone(),
+                reason: JobCancellationReason::RequestedByUser,
+            })
+            .unwrap();
+    }
+    assert!(matches!(opaque_future.await, Err(Error::JobCancelled { .. })));
+    assert!(matches!(resumable_future.await, Err(Error::JobCancelled { .. })));
+
+    release.send(()).unwrap();
+    occupant.await.unwrap().unwrap();
+}
+
+struct HeldResumableMutation {
+    running: tokio::task::JoinHandle<Result<(), Error>>,
+    release: mpsc::Sender<()>,
+    flagged: mpsc::Receiver<bool>,
+}
+
+fn hold_resumable_mutation(
+    scheduler: GitScheduler,
+    repository: &str,
+    id: JobId,
+) -> (HeldResumableMutation, tokio::sync::oneshot::Receiver<()>) {
+    let repository = PathBuf::from(repository);
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let (record_flag, flagged) = mpsc::channel();
+    let running = tokio::spawn(async move {
+        scheduler
+            .run_mutation(
+                MutationInterruption::ResumableAtSafePoint,
+                Some(repository),
+                Some(id),
+                move |context| {
+                    entered.send(()).unwrap();
+                    wait.recv_timeout(DEADLINE).unwrap();
+                    record_flag.send(context.cancellation_requested()?).unwrap();
+                    Ok(())
+                },
+            )
+            .await
+    });
+    (HeldResumableMutation { running, release, flagged }, started)
+}
+
+#[tokio::test]
+async fn superseding_a_query_key_leaves_a_running_resumable_mutation_alone() {
+    let scheduler = GitScheduler::default();
+    let id = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: 1 };
+    let (held, started) = hold_resumable_mutation(scheduler.clone(), "supersede", id.clone());
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Running));
+
+    let newer = JobId { query_key: SUPERSEDED_QUERY.to_owned(), sequence: NEWER_SEQUENCE };
+    let (occupant, newer_started, release_newer) =
+        hold_read_as(scheduler.clone(), GitOperationKind::Read, "supersede-read", newer);
+    tokio::time::timeout(DEADLINE, newer_started).await.unwrap().unwrap();
+
+    held.release.send(()).unwrap();
+    assert!(!held.flagged.recv_timeout(DEADLINE).unwrap());
+    held.running.await.unwrap().unwrap();
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Succeeded));
+    release_newer.send(()).unwrap();
+    occupant.await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn scheduler_shutdown_leaves_a_running_resumable_mutation_alone() {
+    let scheduler = GitScheduler::default();
+    let id = JobId { query_key: SHUTDOWN_QUERY.to_owned(), sequence: 1 };
+    let (held, started) = hold_resumable_mutation(scheduler.clone(), "shutdown", id.clone());
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Running));
+
+    scheduler.shutdown().unwrap();
+    held.release.send(()).unwrap();
+    assert!(!held.flagged.recv_timeout(DEADLINE).unwrap());
+    held.running.await.unwrap().unwrap();
+    assert!(matches!(scheduler.poll(&id).unwrap().phase, JobPhase::Succeeded));
+}
+
+#[tokio::test]
+async fn a_safe_point_cancellation_is_the_terminal_phase_of_a_resumable_mutation() {
+    let scheduler = GitScheduler::default();
+    let id = job("safe-point-mutation");
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = mpsc::channel();
+    let held = scheduler.clone();
+    let worker_id = id.clone();
+    let running = tokio::spawn(async move {
+        held.run_mutation(
+            MutationInterruption::ResumableAtSafePoint,
+            Some(PathBuf::from("safe-point")),
+            Some(worker_id),
+            move |context| -> Result<(), Error> {
+                entered.send(()).unwrap();
+                wait.recv_timeout(DEADLINE).unwrap();
+                context.complete_safe_point_cancellation()?;
+                Err(Error::Validation { reason: SAFE_POINT_STOPPED.to_owned() })
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(DEADLINE, started).await.unwrap().unwrap();
+    scheduler
+        .cancel(&JobCancelRequest {
+            job: id.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        })
+        .unwrap();
+    release.send(()).unwrap();
+    let stopped = running.await.unwrap().unwrap_err();
+    assert!(
+        matches!(&stopped, Error::Validation { reason } if reason == SAFE_POINT_STOPPED),
+        "expected the node-boundary stop, found {stopped:?}"
+    );
+    assert!(matches!(
+        scheduler.poll(&id).unwrap().phase,
+        JobPhase::Cancelled {
+            reason: JobCancellationReason::RequestedByUser,
+            point: JobCancellationPoint::SafePoint,
+        }
+    ));
+}
+
+#[tokio::test]
+async fn a_mutation_without_a_safe_point_cannot_declare_one() {
+    let scheduler = GitScheduler::default();
+    let (report, refusals) = mpsc::channel();
+    scheduler
+        .run(GitOperationKind::Mutation, Some(PathBuf::from("opaque")), None, move |context| {
+            report.send(context.complete_safe_point_cancellation().unwrap_err()).unwrap();
+            Ok(())
+        })
+        .await
+        .unwrap();
+    let refused = refusals.recv_timeout(DEADLINE).unwrap();
+    assert!(matches!(refused, Error::Validation { .. }), "found {refused:?}");
 }

@@ -313,12 +313,22 @@ pub(crate) fn deserialize_step_action(raw: &str) -> Result<StoredStackStepAction
     })
 }
 
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StoredStackPauseReason {
+    #[default]
+    Conflict,
+    Cancelled,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StoredStackPause {
     pub branch_name: String,
     pub worktree_path: String,
     pub conflicted_paths: Vec<String>,
     pub blocked_descendants: Vec<String>,
+    #[serde(default)]
+    pub reason: StoredStackPauseReason,
 }
 
 pub(crate) fn serialize_pauses(pauses: &[StoredStackPause]) -> Result<String> {

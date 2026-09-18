@@ -124,6 +124,35 @@ fn load_operation_stack(
     stack_with_import_to_dto(with_import)
 }
 
+pub trait StackRestackCancellationSource: Send + Sync {
+    fn requested(&self, job_context: &JobContext) -> shared_errors::Result<bool>;
+}
+
+struct JobCancellationFlag;
+
+impl StackRestackCancellationSource for JobCancellationFlag {
+    fn requested(&self, job_context: &JobContext) -> shared_errors::Result<bool> {
+        job_context.cancellation_requested()
+    }
+}
+
+pub const NODE_BOUNDARY_CANCELLATION: &dyn StackRestackCancellationSource = &JobCancellationFlag;
+
+struct NodeBoundaryCancellation<'a> {
+    job_context: &'a JobContext,
+    source: &'static dyn StackRestackCancellationSource,
+}
+
+impl git_engine::StackRestackCancellation for NodeBoundaryCancellation<'_> {
+    fn cancellation_requested(&self) -> shared_errors::Result<bool> {
+        self.source.requested(self.job_context)
+    }
+}
+
+fn restack_cancelled(error: &Error) -> bool {
+    matches!(error, Error::Stack { reason: shared_errors::StackRejection::RestackCancelled { .. } })
+}
+
 fn check_not_cancelled(job_context: &JobContext, job: &JobId) -> shared_errors::Result<()> {
     if job_context.cancellation_requested()? {
         return Err(Error::JobCancelled {
@@ -267,9 +296,10 @@ pub async fn apply_stack_restack_impl(
     stack: Stack,
     preview: StackPreview,
     job: JobId,
+    cancellation: &'static dyn StackRestackCancellationSource,
 ) -> Result<StackOperation, IpcError> {
     let job_marker = job.clone();
-    dispatch::run_repository_stack_mutation(
+    dispatch::run_resumable_repository_stack_mutation(
         route,
         repo_path,
         Some(job),
@@ -307,7 +337,22 @@ pub async fn apply_stack_restack_impl(
                 now_unix_ms: timestamp,
             };
             let mut journal = SqlStackOperationJournal::new(store, workspace.repository_identity);
-            git_engine::apply_restack(context, &operation_id, &validated, &preview, &mut journal)
+            let boundary =
+                NodeBoundaryCancellation { job_context: &job_context, source: cancellation };
+            match git_engine::apply_restack(
+                context,
+                &operation_id,
+                &validated,
+                &preview,
+                &boundary,
+                &mut journal,
+            ) {
+                Err(error) if restack_cancelled(&error) => {
+                    job_context.complete_safe_point_cancellation()?;
+                    Err(error)
+                }
+                outcome => outcome,
+            }
         },
     )
     .await
@@ -757,6 +802,7 @@ pub async fn apply_stack_restack(
         stack,
         preview,
         job,
+        NODE_BOUNDARY_CANCELLATION,
     )
     .await
 }

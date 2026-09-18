@@ -1,4 +1,4 @@
-const STACK_CONTRACT_TYPES: [&str; 17] = [
+const STACK_CONTRACT_TYPES: [&str; 19] = [
     "Stack",
     "StackId",
     "StackForeignSnapshot",
@@ -14,6 +14,8 @@ const STACK_CONTRACT_TYPES: [&str; 17] = [
     "StackNodeOutcome",
     "StackOperation",
     "StackOperationState",
+    "StackPause",
+    "StackPauseReason",
     "StackPreview",
     "StackProviderProjection",
 ];
@@ -65,7 +67,7 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             .unwrap()
             .to_string()
     };
-    let expectations: [(&str, &[&str], &[&str]); 7] = [
+    let expectations: [(&str, &[&str], &[&str]); 9] = [
         (
             "StackStepAction",
             &[
@@ -100,6 +102,18 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             &["kind: \"paused\"", "pauses: StackPause[]", "kind: \"failed\"", "detail: string"],
             &[],
         ),
+        (
+            "StackPause",
+            &[
+                "branchName: string",
+                "worktreePath: string",
+                "conflictedPaths: string[]",
+                "blockedDescendants: string[]",
+                "reason: StackPauseReason",
+            ],
+            &["pauseReason"],
+        ),
+        ("StackPauseReason", &["\"conflict\"", "\"cancelled\""], &["\"Conflict\""]),
         (
             "StackProvenance",
             &[

@@ -137,4 +137,6 @@ pub enum StackRejection {
     ReparentTargetBranchInvalid { child_branch: String, upstream_branch: String },
     #[error("reparenting '{child_branch}' onto '{upstream_branch}' requires an existing branch")]
     ReparentTargetBranchNotFound { child_branch: String, upstream_branch: String },
+    #[error("stack operation '{operation_id}' stopped at a node boundary and can be resumed")]
+    RestackCancelled { operation_id: String },
 }

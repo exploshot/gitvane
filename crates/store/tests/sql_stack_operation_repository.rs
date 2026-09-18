@@ -121,6 +121,7 @@ fn resuming_after_a_simulated_crash_sees_step_progress_and_can_advance_past_a_pa
         worktree_path: "/workspace/ngg".to_string(),
         conflicted_paths: vec!["src/lib.rs".to_string()],
         blocked_descendants: Vec::new(),
+        reason: store::StoredStackPauseReason::Conflict,
     };
     let paused = store::transition_stack_operation_state(
         &mut connection,
@@ -396,6 +397,7 @@ fn paused_state() -> StackOperationStateRecord {
             worktree_path: "/workspace/ngg-pause".to_string(),
             conflicted_paths: vec!["src/lib.rs".to_string()],
             blocked_descendants: Vec::new(),
+            reason: store::StoredStackPauseReason::Conflict,
         }],
     }
 }
@@ -530,4 +532,76 @@ fn appending_steps_rejects_ordinal_gaps_foreign_scopes_and_unknown_operations_wi
             .expect("operation present");
     assert_eq!(untouched.steps, operation.steps);
     assert!(!untouched.steps.is_empty());
+}
+
+const LEGACY_PAUSED_JSON: &str = r#"[{"branch_name":"feature","worktree_path":"/workspace/ngg-pause","conflicted_paths":["src/lib.rs"],"blocked_descendants":[]}]"#;
+const REWRITE_PAUSED_JSON: &str =
+    "UPDATE stack_operation SET paused_json = ? WHERE id = ? AND repository_identity = ?";
+const SINGLE_ROW: usize = 1;
+const LEGACY_PAUSE_COUNT: usize = 1;
+
+fn pauses_of(state: &StackOperationStateRecord) -> &[store::StoredStackPause] {
+    match state {
+        StackOperationStateRecord::Paused { pauses } => pauses,
+        other => panic!("expected a paused operation: {other:?}"),
+    }
+}
+
+#[test]
+fn a_journalled_pause_reason_round_trips_and_a_legacy_pause_without_one_decodes_as_a_conflict() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+    let operation = begin_paused_operation(&mut connection);
+    store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Running,
+        BASE_TIMESTAMP + 8,
+    )
+    .expect("operation resumes before the cancelled pause");
+    store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Paused {
+            pauses: vec![store::StoredStackPause {
+                branch_name: "feature".to_string(),
+                worktree_path: "/workspace/ngg-pause".to_string(),
+                conflicted_paths: Vec::new(),
+                blocked_descendants: vec!["base".to_string()],
+                reason: store::StoredStackPauseReason::Cancelled,
+            }],
+        },
+        BASE_TIMESTAMP + 9,
+    )
+    .expect("cancelled pause journalled");
+
+    let cancelled =
+        store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
+            .expect("cancelled read")
+            .expect("operation present");
+    let stored = pauses_of(&cancelled.state);
+    assert_eq!(stored.len(), LEGACY_PAUSE_COUNT);
+    assert_eq!(stored[0].reason, store::StoredStackPauseReason::Cancelled);
+    assert_eq!(stored[0].blocked_descendants, vec!["base".to_string()]);
+
+    let rewritten = diesel::sql_query(REWRITE_PAUSED_JSON)
+        .bind::<diesel::sql_types::Text, _>(LEGACY_PAUSED_JSON)
+        .bind::<diesel::sql_types::Text, _>(operation.id.as_str())
+        .bind::<diesel::sql_types::Text, _>(STACK_REPOSITORY_IDENTITY)
+        .execute(&mut connection)
+        .expect("legacy pause payload written");
+    assert_eq!(rewritten, SINGLE_ROW);
+
+    let legacy =
+        store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
+            .expect("legacy read")
+            .expect("operation present");
+    let decoded = pauses_of(&legacy.state);
+    assert_eq!(decoded.len(), LEGACY_PAUSE_COUNT);
+    assert_eq!(decoded[0].reason, store::StoredStackPauseReason::Conflict);
+    assert_eq!(decoded[0].branch_name, "feature");
+    assert_eq!(decoded[0].conflicted_paths, vec!["src/lib.rs".to_string()]);
 }

@@ -10,8 +10,8 @@ use git2::{Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     StackAffectedRef, StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
-    StackOperationKind, StackOperationState, StackOperationStep, StackPause, StackPreview,
-    StackStepAction, StackStepState,
+    StackOperationKind, StackOperationState, StackOperationStep, StackPause, StackPauseReason,
+    StackPreview, StackStepAction, StackStepState,
 };
 
 use crate::repository::{git_err, open_repository};
@@ -23,7 +23,10 @@ use refs::{
     refresh_checkouts, require_clean_checkouts, require_tip, tip_mismatch, validate_operation_id,
     write_backups, BranchMove,
 };
-use replay::{descendants, drive, restack_lines, LineOutcome, Outcome, RestackLine, Seed};
+use replay::{
+    descendants, drive, drive_seeded, restack_lines, LineOutcome, Outcome, RestackLine, Seed,
+    Suspension,
+};
 use synthetic_anchor::Anchors;
 
 pub use refs::{
@@ -39,6 +42,16 @@ const PAUSE_PATH_MISMATCH: &str =
 const FOREIGN_STEP_ACTION: &str = "restack operation carries a step that is not a ref update";
 const ORDINAL_OVERFLOW: &str = "stack operation step ordinal exceeds its bound";
 const PREVIEW_SCRATCH_ODB_PRIORITY: i32 = 1_000;
+
+pub trait StackRestackCancellation {
+    fn cancellation_requested(&self) -> Result<bool, Error>;
+}
+
+impl StackRestackCancellation for () {
+    fn cancellation_requested(&self) -> Result<bool, Error> {
+        Ok(false)
+    }
+}
 
 pub trait StackOperationJournal {
     fn begin(&mut self, operation: &StackOperation) -> Result<(), Error>;
@@ -77,6 +90,12 @@ enum Target {
     Resolved(Oid),
     Repaused(Vec<String>),
     Skipped,
+    Replay,
+}
+
+struct PausedNode {
+    line: RestackLine,
+    reason: StackPauseReason,
 }
 
 struct Session<'a, J: StackOperationJournal + ?Sized> {
@@ -95,8 +114,8 @@ pub fn preview_restack(repo_path: &str, validated: &ValidatedStack) -> Result<St
         .add_new_mempack_backend(PREVIEW_SCRATCH_ODB_PRIORITY)
         .map_err(|err| git_err(OPERATION, err))?;
     let lines = restack_lines(validated, &recorded_tips(validated)?)?;
-    let outcomes = drive_from_trunk(&repository, repo_path, validated, &lines, BTreeMap::new())?;
-    let preview = build_preview(&repository, validated, &outcomes)?;
+    let driven = drive_from_trunk(&repository, repo_path, validated, &lines, &())?;
+    let preview = build_preview(&repository, validated, &driven.outcomes)?;
     scratch.reset().map_err(|err| git_err(OPERATION, err))?;
     Ok(preview)
 }
@@ -106,19 +125,26 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     operation_id: &StackOperationId,
     validated: &ValidatedStack,
     preview: &StackPreview,
+    cancellation: &dyn StackRestackCancellation,
     journal: &mut J,
 ) -> Result<StackOperation, Error> {
     validate_operation_id(operation_id)?;
     let repository = open_repository(context.repo_path)?;
     let lines = restack_lines(validated, &recorded_tips(validated)?)?;
-    let outcomes =
-        drive_from_trunk(&repository, context.repo_path, validated, &lines, BTreeMap::new())?;
+    let driven = drive_from_trunk(&repository, context.repo_path, validated, &lines, cancellation)?;
+    let outcomes = driven.outcomes;
+    let suspension = driven.suspension;
     for entry in &outcomes {
         if !matches!(entry.outcome, Outcome::Unchanged(_)) {
             require_tip(&repository, &entry.line.branch_name, entry.line.original_tip)?;
         }
     }
-    if build_preview(&repository, validated, &outcomes)? != *preview {
+    let observed = build_preview(&repository, validated, &outcomes)?;
+    let agreed = match &suspension {
+        None => observed == *preview,
+        Some(suspension) => replayed_preview_matches(preview, &observed, suspension),
+    };
+    if !agreed {
         return Err(rejected(StackRejection::RestackPreviewStale {
             stack_id: validated.stack().id.as_str().to_string(),
         }));
@@ -149,17 +175,31 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     if let Err(error) = write_backups(&session.repository, operation_id, &backups) {
         return session.fail(error);
     }
-    let pauses = match session.materialize_pauses(&conflicts) {
+    let mut pauses = match session.materialize_pauses(&conflicts) {
         Ok(pauses) => pauses,
         Err(error) => return session.discard_and_fail(error, &[]),
     };
+    if let Some(suspension) = &suspension {
+        match session.suspension_pause(suspension) {
+            Ok(pause) => pauses.push(pause),
+            Err(error) => return session.discard_and_fail(error, &pauses),
+        }
+    }
     if let Err(error) = session.move_refs(&moves, &checkouts) {
         return session.discard_and_fail(error, &pauses);
     }
-    session.conclude(pauses, |session| {
+    let operation = session.conclude(pauses, |session| {
         refresh_checkouts(&checkouts)?;
         session.mark_applied(&moves)
-    })
+    })?;
+    match suspension {
+        Some(_) if matches!(operation.state, StackOperationState::Paused { .. }) => {
+            Err(rejected(StackRejection::RestackCancelled {
+                operation_id: operation_id.as_str().to_string(),
+            }))
+        }
+        _ => Ok(operation),
+    }
 }
 
 pub fn continue_restack<J: StackOperationJournal + ?Sized>(
@@ -170,7 +210,10 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
     journal: &mut J,
 ) -> Result<StackOperation, Error> {
     let session = Session::resume(context, validated, operation, journal)?;
-    let line = session.paused_line(branch_name)?;
+    let PausedNode { line, reason } = session.paused_node(branch_name)?;
+    if reason == StackPauseReason::Cancelled {
+        return session.advance(&line, Target::Replay);
+    }
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(&session.repository, trunk_branch)?;
     let mut anchors = Anchors::open(context.repo_path, trunk_branch, trunk_tip)?;
@@ -196,7 +239,7 @@ pub fn skip_restack_node<J: StackOperationJournal + ?Sized>(
     journal: &mut J,
 ) -> Result<StackOperation, Error> {
     let session = Session::resume(context, validated, operation, journal)?;
-    let line = session.paused_line(branch_name)?;
+    let PausedNode { line, .. } = session.paused_node(branch_name)?;
     session.advance(&line, Target::Skipped)
 }
 
@@ -290,7 +333,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         }
     }
 
-    fn paused_line(&self, branch_name: &str) -> Result<RestackLine, Error> {
+    fn paused_node(&self, branch_name: &str) -> Result<PausedNode, Error> {
         let not_paused = || {
             rejected(StackRejection::RestackNodeNotPaused { branch_name: branch_name.to_string() })
         };
@@ -304,11 +347,27 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         {
             return Err(Error::Validation { reason: PAUSE_PATH_MISMATCH.to_string() });
         }
-        self.lines
+        let line = self
+            .lines
             .iter()
             .find(|line| line.branch_name == branch_name)
             .cloned()
-            .ok_or_else(not_paused)
+            .ok_or_else(not_paused)?;
+        Ok(PausedNode { line, reason: pause.reason })
+    }
+
+    fn suspension_pause(&self, suspension: &Suspension) -> Result<StackPause, Error> {
+        Ok(StackPause {
+            branch_name: suspension.branch_name.clone(),
+            worktree_path: pause_path(
+                self.context.worktree_root,
+                &self.operation.id,
+                &suspension.branch_name,
+            )?,
+            conflicted_paths: Vec::new(),
+            blocked_descendants: suspension.blocked.clone(),
+            reason: StackPauseReason::Cancelled,
+        })
     }
 
     fn backup_of(&self, line: &RestackLine) -> String {
@@ -354,11 +413,12 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let mut seeds = BTreeMap::new();
         for line in &self.lines {
             let seed = if line.branch_name == target_line.branch_name {
-                Seed::Fixed(match &target {
-                    Target::Resolved(tip) => Outcome::Rewritten(*tip),
-                    Target::Repaused(_) => Outcome::Held,
-                    Target::Skipped => Outcome::Skipped(line.original_tip),
-                })
+                match &target {
+                    Target::Resolved(tip) => Seed::Fixed(Outcome::Rewritten(*tip)),
+                    Target::Repaused(_) => Seed::Fixed(Outcome::Held),
+                    Target::Skipped => Seed::Fixed(Outcome::Skipped(line.original_tip)),
+                    Target::Replay => Seed::Replay,
+                }
             } else if previous_pauses.iter().any(|pause| pause.branch_name == line.branch_name) {
                 Seed::Fixed(Outcome::Held)
             } else if let Some(tip) = self.settled_tip(line)? {
@@ -370,7 +430,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             };
             seeds.insert(line.branch_name.clone(), seed);
         }
-        let outcomes = drive_from_trunk(
+        let outcomes = drive_seeded_from_trunk(
             &self.repository,
             self.context.repo_path,
             self.validated,
@@ -399,10 +459,12 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                         &target_line.branch_name,
                     )?,
                     conflicted_paths: paths,
-                    blocked_descendants: Vec::new(),
+                    blocked_descendants: descendants(&self.lines, &target_line.branch_name),
+                    reason: StackPauseReason::Conflict,
                 });
                 None
             }
+            Target::Replay => None,
             Target::Resolved(_) => Some(target_line.branch_name.clone()),
             Target::Skipped => {
                 let skipped = BranchMove {
@@ -495,7 +557,8 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                     branch_name: branch_name.clone(),
                     worktree_path: materialized.worktree_path,
                     conflicted_paths: materialized.conflicted_paths,
-                    blocked_descendants: Vec::new(),
+                    blocked_descendants: descendants(&self.lines, branch_name),
+                    reason: StackPauseReason::Conflict,
                 }),
                 Err(error) => {
                     self.remove_sites(&pauses)?;
@@ -518,15 +581,12 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         }
     }
 
-    fn finish(&mut self, mut pauses: Vec<StackPause>) -> Result<(), Error> {
+    fn finish(&mut self, pauses: Vec<StackPause>) -> Result<(), Error> {
         if pauses.is_empty() {
             self.remove_pause_sites()?;
             self.delete_backups()?;
             self.leave_pause()?;
             return self.transition(StackOperationState::Completed);
-        }
-        for pause in &mut pauses {
-            pause.blocked_descendants = descendants(&self.lines, &pause.branch_name);
         }
         self.leave_pause()?;
         self.transition(StackOperationState::Paused { pauses })
@@ -687,12 +747,49 @@ fn drive_from_trunk<'l>(
     repo_path: &str,
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
+    cancellation: &dyn StackRestackCancellation,
+) -> Result<replay::Driven<'l>, Error> {
+    let trunk_branch = &validated.stack().trunk_branch;
+    let trunk_tip = branch_tip(repository, trunk_branch)?;
+    let mut anchors = Anchors::open(repo_path, trunk_branch, trunk_tip)?;
+    drive(repository, &mut anchors, trunk_branch, trunk_tip, lines, cancellation)
+}
+
+fn drive_seeded_from_trunk<'l>(
+    repository: &Repository,
+    repo_path: &str,
+    validated: &ValidatedStack,
+    lines: &'l [RestackLine],
     seeds: BTreeMap<String, Seed>,
 ) -> Result<Vec<LineOutcome<'l>>, Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
     let mut anchors = Anchors::open(repo_path, trunk_branch, trunk_tip)?;
-    drive(repository, &mut anchors, trunk_branch, trunk_tip, lines, seeds)
+    drive_seeded(repository, &mut anchors, trunk_branch, trunk_tip, lines, seeds)
+}
+
+fn replayed_preview_matches(
+    expected: &StackPreview,
+    observed: &StackPreview,
+    suspension: &Suspension,
+) -> bool {
+    let owed: BTreeSet<&str> = suspension.owed().collect();
+    let owed_refs: BTreeSet<String> =
+        owed.iter().map(|branch_name| branch_ref(branch_name)).collect();
+    let retained_node = |node: &&StackNodePreview| !owed.contains(node.branch_name.as_str());
+    let retained_ref = |affected: &&StackAffectedRef| !owed_refs.contains(&affected.ref_name);
+    expected.stack_id == observed.stack_id
+        && expected.operation_kind == observed.operation_kind
+        && expected
+            .nodes
+            .iter()
+            .filter(retained_node)
+            .eq(observed.nodes.iter().filter(retained_node))
+        && expected
+            .affected_refs
+            .iter()
+            .filter(retained_ref)
+            .eq(observed.affected_refs.iter().filter(retained_ref))
 }
 
 fn build_preview(
@@ -707,7 +804,9 @@ fn build_preview(
             Outcome::Unchanged(_) | Outcome::Skipped(_) => StackNodePreviewVerdict::Unchanged,
             Outcome::Rewritten(_) | Outcome::Settled(_) => StackNodePreviewVerdict::Clean,
             Outcome::RewrittenViaSyntheticAnchor(_) => StackNodePreviewVerdict::AutoResolved,
-            Outcome::Conflicted(_) | Outcome::Held => StackNodePreviewVerdict::NeedsResolution,
+            Outcome::Conflicted(_) | Outcome::Held | Outcome::Suspended => {
+                StackNodePreviewVerdict::NeedsResolution
+            }
             Outcome::Blocked => StackNodePreviewVerdict::BlockedByUpstreamConflict,
         };
         let affected = !matches!(

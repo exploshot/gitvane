@@ -35,6 +35,8 @@ const RESULT_BYTES: usize = 32 * 1024 * 1024;
 const QUERY_KEY_BYTES: usize = 256;
 const ERROR_BYTES: usize = 1024;
 const ANONYMOUS_QUERY: &str = "gitvane:anonymous";
+pub const RUNNING_MUTATION_NOT_INTERRUPTIBLE: &str =
+    "a running Git mutation cannot be cancelled; wait for completion";
 const CLOSED: &str = "Git command dispatcher is closed";
 const FAILED_WORKER: &str = "Git command worker did not complete";
 const RUNTIME_UNAVAILABLE: &str = "Git command requires an active Tokio runtime";
@@ -101,6 +103,7 @@ struct RecordState {
 struct Record {
     state: Mutex<RecordState>,
     kind: GitOperationKind,
+    interruption: MutationInterruption,
     notify: Notify,
 }
 
@@ -114,6 +117,20 @@ struct RegisteredJob {
 pub enum MutationCancellation {
     RequestedBeforeExecution,
     AlreadyRunningOrFinished,
+}
+
+// see NGG-374: a mutation that stops between whole units of work, leaving a
+// resumable journal, may be flagged for cancellation while it runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MutationInterruption {
+    Unsupported,
+    ResumableAtSafePoint,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunningMutationPolicy {
+    Interrupt,
+    Leave,
 }
 
 #[derive(Clone)]
@@ -151,6 +168,21 @@ impl JobContext {
             .ok_or_else(|| invalid("transport cancellation was not requested"))?;
         state.progress.phase =
             JobPhase::Cancelled { reason, point: JobCancellationPoint::ReadCheckpoint };
+        Ok(())
+    }
+
+    pub fn complete_safe_point_cancellation(&self) -> Result<(), Error> {
+        if self.record.kind != GitOperationKind::Mutation
+            || self.record.interruption != MutationInterruption::ResumableAtSafePoint
+        {
+            return Err(invalid("only resumable mutations stop at a safe point"));
+        }
+        let mut state = lock(&self.record.state)?;
+        let reason = state
+            .cancellation
+            .ok_or_else(|| invalid("safe-point cancellation was not requested"))?;
+        state.progress.phase =
+            JobPhase::Cancelled { reason, point: JobCancellationPoint::SafePoint };
         Ok(())
     }
 
@@ -230,7 +262,7 @@ impl GitScheduler {
             return Err(invalid("only user-requested cancellation may be submitted"));
         }
         let record = self.record(&request.job)?;
-        request_cancellation(&record, request.reason, true)?;
+        request_cancellation(&record, request.reason, RunningMutationPolicy::Interrupt)?;
         self.poll(&request.job)
     }
 
@@ -255,7 +287,11 @@ impl GitScheduler {
         state.closed = true;
         self.inner.admission.close();
         for record in state.records.values() {
-            request_cancellation(record, JobCancellationReason::SchedulerShutdown, false)?;
+            request_cancellation(
+                record,
+                JobCancellationReason::SchedulerShutdown,
+                RunningMutationPolicy::Leave,
+            )?;
         }
         Ok(())
     }
@@ -284,6 +320,35 @@ impl GitScheduler {
         T: Serialize + Send + 'static,
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
+        self.submit(kind, MutationInterruption::Unsupported, repository, job, operation).await
+    }
+
+    pub async fn run_mutation<T, F>(
+        &self,
+        interruption: MutationInterruption,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
+    {
+        self.submit(GitOperationKind::Mutation, interruption, repository, job, operation).await
+    }
+
+    async fn submit<T, F>(
+        &self,
+        kind: GitOperationKind,
+        interruption: MutationInterruption,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+        operation: F,
+    ) -> Result<T, Error>
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
+    {
         let runtime =
             tokio::runtime::Handle::try_current().map_err(|_| ipc(RUNTIME_UNAVAILABLE))?;
         let admission = self.inner.admission.clone().try_acquire_owned().map_err(|error| {
@@ -297,7 +362,7 @@ impl GitScheduler {
             }
         })?;
         let RegisteredJob { record, repository_slot, read_slot } =
-            self.register(kind, repository, job)?;
+            self.register(kind, interruption, repository, job)?;
         let mut guard = QueuedGuard { record: Arc::clone(&record), started: false };
         let repository_permit = match repository_slot {
             Some(slot) => Some(acquire(slot, &record).await?),
@@ -364,6 +429,7 @@ impl GitScheduler {
     fn register(
         &self,
         kind: GitOperationKind,
+        interruption: MutationInterruption,
         repository: Option<PathBuf>,
         job: Option<JobId>,
     ) -> Result<RegisteredJob, Error> {
@@ -404,7 +470,7 @@ impl GitScheduler {
                     request_cancellation(
                         old,
                         JobCancellationReason::SupersededByNewerRequest,
-                        false,
+                        RunningMutationPolicy::Leave,
                     )?;
                 }
             }
@@ -431,6 +497,7 @@ impl GitScheduler {
         }
         let record = Arc::new(Record {
             kind,
+            interruption,
             notify: Notify::new(),
             state: Mutex::new(RecordState {
                 progress: JobProgress {
@@ -567,7 +634,7 @@ async fn acquire(slot: Arc<Semaphore>, record: &Record) -> Result<OwnedSemaphore
 fn request_cancellation(
     record: &Record,
     reason: JobCancellationReason,
-    reject_running_mutation: bool,
+    policy: RunningMutationPolicy,
 ) -> Result<(), Error> {
     let mut state = lock(&record.state)?;
     if terminal(&state.progress.phase) {
@@ -576,11 +643,13 @@ fn request_cancellation(
     if record.kind == GitOperationKind::Mutation
         && matches!(state.progress.phase, JobPhase::Running)
     {
-        return if reject_running_mutation {
-            Err(invalid("a running Git mutation cannot be cancelled; wait for completion"))
-        } else {
-            Ok(())
-        };
+        match (policy, record.interruption) {
+            (RunningMutationPolicy::Leave, _) => return Ok(()),
+            (RunningMutationPolicy::Interrupt, MutationInterruption::Unsupported) => {
+                return Err(invalid(RUNNING_MUTATION_NOT_INTERRUPTIBLE))
+            }
+            (RunningMutationPolicy::Interrupt, MutationInterruption::ResumableAtSafePoint) => {}
+        }
     }
     if state.cancellation.is_none() {
         state.cancellation = Some(reason);

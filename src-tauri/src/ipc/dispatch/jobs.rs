@@ -7,7 +7,7 @@ use shared_types::{JobCancelRequest, JobId, JobProgress};
 use super::GitOperationKind;
 use crate::error::IpcError;
 
-pub use workspace_runtime::jobs::{JobContext, SchedulerLimits};
+pub use workspace_runtime::jobs::{JobContext, MutationInterruption, SchedulerLimits};
 
 #[derive(Clone, Default)]
 pub struct GitScheduler(workspace_runtime::jobs::GitScheduler);
@@ -98,5 +98,19 @@ impl GitScheduler {
         F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
     {
         self.0.run(kind, repository, job, operation).await.map_err(IpcError::from)
+    }
+
+    pub async fn run_mutation_job<T, F>(
+        &self,
+        interruption: MutationInterruption,
+        repository: Option<PathBuf>,
+        job: Option<JobId>,
+        operation: F,
+    ) -> Result<T, IpcError>
+    where
+        T: Serialize + Send + 'static,
+        F: FnOnce(JobContext) -> Result<T, Error> + Send + 'static,
+    {
+        self.0.run_mutation(interruption, repository, job, operation).await.map_err(IpcError::from)
     }
 }

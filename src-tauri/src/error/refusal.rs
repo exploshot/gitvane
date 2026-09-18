@@ -78,6 +78,7 @@ pub enum IpcStackRefusal {
     IncompleteOperationsBlockDelete,
     ReparentTargetBranchInvalid,
     ReparentTargetBranchNotFound,
+    RestackCancelled,
 }
 
 impl From<&shared_errors::StackRejection> for IpcStackRefusal {
@@ -219,6 +220,7 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::ReparentTargetBranchNotFound { .. } => {
                 Self::ReparentTargetBranchNotFound
             }
+            shared_errors::StackRejection::RestackCancelled { .. } => Self::RestackCancelled,
         }
     }
 }

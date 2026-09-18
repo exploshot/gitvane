@@ -296,6 +296,14 @@ pub struct StackPause {
     pub worktree_path: String,
     pub conflicted_paths: Vec<String>,
     pub blocked_descendants: Vec<String>,
+    pub reason: StackPauseReason,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackPauseReason {
+    Conflict,
+    Cancelled,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

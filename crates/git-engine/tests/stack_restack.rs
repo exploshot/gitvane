@@ -1,5 +1,6 @@
 pub mod common;
 
+use std::cell::Cell;
 use std::path::{Path, PathBuf};
 
 use common::{
@@ -10,16 +11,16 @@ use git2::{Oid, Repository, WorktreeAddOptions};
 use git_engine::{
     abort_restack, apply_restack, continue_restack, list_worktrees, preview_restack,
     reparent_onto_merged_upstream, skip_restack_node, validate_stack, StackMergeDetector,
-    StackOperationJournal, StackRepository, StackRestackContext, ValidatedStack,
-    STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
-    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_PICK_REF_PREFIX,
+    StackOperationJournal, StackRepository, StackRestackCancellation, StackRestackContext,
+    ValidatedStack, STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS,
+    STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_PICK_REF_PREFIX,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     Stack, StackEdge, StackId, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
     StackNode, StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationState,
-    StackOperationStep, StackPreview, StackProvenance, StackStepAction, StackStepState,
-    STACK_SCHEMA_VERSION,
+    StackOperationStep, StackPauseReason, StackPreview, StackProvenance, StackStepAction,
+    StackStepState, STACK_SCHEMA_VERSION,
 };
 
 const BRANCH_A: &str = "stack/a";
@@ -46,7 +47,13 @@ const NGG_REF_PREFIX: &str = "refs/ngg/";
 const PAUSE_BRANCH_PREFIX: &str = "refs/heads/ngg-restack-";
 const TRUNK_MESSAGE: &str = "trunk moves";
 const LINEAR_BRANCHES: [&str; 3] = [BRANCH_A, BRANCH_B, BRANCH_C];
+const CANCEL_BEFORE_FIRST_NODE: usize = 0;
+const CANCEL_AFTER_FIRST_NODE: usize = 1;
+const ONE_BOUNDARY: usize = 1;
+const BLOCKED_BY_SUSPENSION: usize = 1;
 const TREE_BRANCHES: [&str; 4] = [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D];
+const SIBLING_SUBTREE_ROOTS: usize = 1;
+const ONE_PAUSE: usize = 1;
 
 // NGG-372: squash/revert fixtures with separated and conflicting edits.
 const PR2_BRANCH: &str = "pr2";
@@ -300,6 +307,47 @@ fn linear_scenario(name: &str) -> Scenario {
     })
 }
 
+fn forked_scenario(name: &str) -> Scenario {
+    scenario(name, &TREE_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        let b = branch_commit(repo, BRANCH_B, a);
+        branch_commit(repo, BRANCH_C, a);
+        branch_commit(repo, BRANCH_D, b);
+    })
+}
+
+fn up_to_date_linear_scenario(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let a = branch_commit(&fixture.local, BRANCH_A, base);
+    let b = branch_commit(&fixture.local, BRANCH_B, a);
+    branch_commit(&fixture.local, BRANCH_C, b);
+    let validated = discover(&fixture);
+    assert_eq!(validated.ordered_nodes().len(), LINEAR_BRANCHES.len());
+    let originals = LINEAR_BRANCHES
+        .iter()
+        .map(|branch_name| (branch_name.to_string(), tip(&fixture.local, branch_name)))
+        .collect();
+    let trunk = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    Scenario { fixture, validated, originals, trunk }
+}
+
+fn ordered_branches(scenario: &Scenario) -> Vec<String> {
+    scenario.validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect()
+}
+
+fn parent_branch(scenario: &Scenario, branch_name: &str) -> String {
+    scenario
+        .validated
+        .stack()
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == branch_name)
+        .unwrap()
+        .parent_branch
+        .clone()
+}
+
 fn conflicted_tree_scenario(name: &str) -> Scenario {
     scenario(name, &TREE_BRANCHES, |repo, base| {
         let a = branch_commit(repo, BRANCH_A, base);
@@ -414,7 +462,11 @@ fn paused(operation: &StackOperation) -> &[shared_types::StackPause] {
     }
 }
 
-fn apply_conflicted(scenario: &Scenario, journal: &mut RecordingJournal) -> StackOperation {
+fn apply_with(
+    scenario: &Scenario,
+    cancellation: &dyn StackRestackCancellation,
+    journal: &mut RecordingJournal,
+) -> Result<StackOperation, Error> {
     let preview = scenario.preview();
     let root = scenario.pause_root();
     apply_restack(
@@ -422,9 +474,58 @@ fn apply_conflicted(scenario: &Scenario, journal: &mut RecordingJournal) -> Stac
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
+        cancellation,
         journal,
     )
-    .unwrap()
+}
+
+fn apply_conflicted(scenario: &Scenario, journal: &mut RecordingJournal) -> StackOperation {
+    apply_with(scenario, &(), journal).unwrap()
+}
+
+struct CancelAfter {
+    boundaries: Cell<usize>,
+}
+
+impl CancelAfter {
+    fn new(boundaries: usize) -> Self {
+        Self { boundaries: Cell::new(boundaries) }
+    }
+}
+
+impl StackRestackCancellation for CancelAfter {
+    fn cancellation_requested(&self) -> Result<bool, Error> {
+        let remaining = self.boundaries.get();
+        if remaining == CANCEL_BEFORE_FIRST_NODE {
+            return Ok(true);
+        }
+        self.boundaries.set(remaining - ONE_BOUNDARY);
+        Ok(false)
+    }
+}
+
+fn tree_at(repo: &Repository, branch_name: &str) -> Oid {
+    repo.find_commit(tip(repo, branch_name)).unwrap().tree_id()
+}
+
+fn trees_of(scenario: &Scenario, branches: &[&str]) -> Vec<(String, Oid)> {
+    branches
+        .iter()
+        .map(|branch_name| (branch_name.to_string(), tree_at(scenario.repo(), branch_name)))
+        .collect()
+}
+
+fn cancelled_operation(
+    scenario: &Scenario,
+    boundaries: usize,
+    journal: &mut RecordingJournal,
+) -> StackOperation {
+    let refused = apply_with(scenario, &CancelAfter::new(boundaries), journal).unwrap_err();
+    match stack_rejection(refused) {
+        StackRejection::RestackCancelled { operation_id } => assert_eq!(operation_id, OPERATION_ID),
+        other => panic!("expected a cancelled restack: {other:?}"),
+    }
+    journal.operation.clone().unwrap()
 }
 
 fn run_continue(
@@ -670,6 +771,7 @@ fn apply_moves_every_linear_ref_and_refreshes_a_clean_checkout() {
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
+        &(),
         &mut journal,
     )
     .unwrap();
@@ -707,6 +809,7 @@ fn apply_refuses_before_any_write_when_a_branch_moved_after_preview() {
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
+        &(),
         &mut journal,
     )
     .unwrap_err();
@@ -740,6 +843,7 @@ fn apply_refuses_a_dirty_checked_out_branch() {
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
+        &(),
         &mut journal,
     )
     .unwrap_err();
@@ -998,6 +1102,7 @@ fn a_journal_failure_after_refs_moved_records_the_operation_as_failed() {
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
+        &(),
         &mut journal,
     )
     .unwrap_err();
@@ -1263,6 +1368,7 @@ fn squash_and_revert_layers_restack_cleanly_when_only_a_nearby_edit_is_concurren
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
+        &(),
         &mut journal,
     )
     .unwrap();
@@ -1320,6 +1426,7 @@ fn squash_and_revert_layers_restack_cleanly_across_a_trunk_line_insertion() {
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
+        &(),
         &mut journal,
     )
     .unwrap();
@@ -1351,6 +1458,7 @@ fn squash_and_revert_layers_preserve_picked_commit_whitespace_through_restack() 
         &scenario.operation_id(),
         &scenario.validated,
         &preview,
+        &(),
         &mut journal,
     )
     .unwrap();
@@ -1386,4 +1494,204 @@ fn adjacent_trunk_edit_and_whitespace_revert_pause_without_losing_the_picked_cha
         file_at(scenario.repo(), scenario.original(PR3_BRANCH), TRACKED_FILE),
         PR3_WHITESPACE_REVERT_CONTENT
     );
+}
+
+#[test]
+fn a_cancelled_restack_suspends_at_the_next_node_without_a_pause_worktree() {
+    let twin = linear_scenario("restack-cancel-linear-twin");
+    let mut twin_journal = RecordingJournal::default();
+    assert_eq!(
+        apply_with(&twin, &(), &mut twin_journal).unwrap().state,
+        StackOperationState::Completed
+    );
+    let expected = trees_of(&twin, &LINEAR_BRANCHES);
+
+    let scenario = linear_scenario("restack-cancel-linear");
+    let population = scenario.validated.ordered_nodes().len();
+    assert_eq!(population, twin.validated.ordered_nodes().len());
+    assert!(
+        population > CANCEL_AFTER_FIRST_NODE + BLOCKED_BY_SUSPENSION,
+        "the fixture must carry a descendant behind the suspended node"
+    );
+    let mut journal = RecordingJournal::default();
+
+    let operation = cancelled_operation(&scenario, CANCEL_AFTER_FIRST_NODE, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0].branch_name, BRANCH_B);
+    assert_eq!(pauses[0].reason, StackPauseReason::Cancelled);
+    assert!(pauses[0].conflicted_paths.is_empty());
+    assert_eq!(pauses[0].blocked_descendants, vec![BRANCH_C.to_string()]);
+    assert!(!Path::new(&pauses[0].worktree_path).exists());
+    assert!(scenario.repo().worktrees().unwrap().is_empty());
+    assert_ne!(tip(scenario.repo(), BRANCH_A), scenario.original(BRANCH_A));
+    assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
+    assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
+
+    let resumed = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+
+    assert_eq!(resumed.state, StackOperationState::Completed);
+    assert_eq!(trees_of(&scenario, &LINEAR_BRANCHES), expected);
+    assert_eq!(parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_A)), scenario.trunk);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_cancelled_synthetic_anchor_node_resumes_through_the_tier_two_transport() {
+    let twin = synthetic_anchor_fixture(
+        "restack-cancel-anchor-twin",
+        TRUNK_NEAR_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    let mut twin_journal = RecordingJournal::default();
+    assert_eq!(
+        apply_with(&twin, &(), &mut twin_journal).unwrap().state,
+        StackOperationState::Completed
+    );
+    let anchored = [PR3_BRANCH, PR4_BRANCH];
+    let expected = trees_of(&twin, &anchored);
+
+    let scenario = synthetic_anchor_fixture(
+        "restack-cancel-anchor",
+        TRUNK_NEAR_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    assert!(!tier1_direct_merge_conflicts(&scenario));
+    let population = scenario.validated.ordered_nodes().len();
+    assert_eq!(population, twin.validated.ordered_nodes().len());
+    assert!(
+        population > BLOCKED_BY_SUSPENSION,
+        "the fixture must carry a descendant behind the suspended node"
+    );
+    let mut journal = RecordingJournal::default();
+
+    let operation = cancelled_operation(&scenario, CANCEL_BEFORE_FIRST_NODE, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0].branch_name, PR3_BRANCH);
+    assert_eq!(pauses[0].reason, StackPauseReason::Cancelled);
+    assert!(pauses[0].conflicted_paths.is_empty());
+    assert_eq!(pauses[0].blocked_descendants, vec![PR4_BRANCH.to_string()]);
+    assert!(!Path::new(&pauses[0].worktree_path).exists());
+    assert_eq!(tip(scenario.repo(), PR3_BRANCH), scenario.original(PR3_BRANCH));
+    assert_eq!(tip(scenario.repo(), PR4_BRANCH), scenario.original(PR4_BRANCH));
+
+    let resumed = run_continue(&scenario, &operation, PR3_BRANCH, &mut journal).unwrap();
+
+    assert_eq!(resumed.state, StackOperationState::Completed);
+    let repo = scenario.repo();
+    assert_eq!(file_at(repo, tip(repo, PR3_BRANCH), TRACKED_FILE), SYNTHETIC_ANCHOR_RESULT_CONTENT);
+    assert_eq!(
+        file_at(repo, tip(repo, PR4_BRANCH), TRACKED_FILE),
+        SYNTHETIC_ANCHOR_PR4_RESULT_CONTENT
+    );
+    assert_eq!(trees_of(&scenario, &anchored), expected);
+    assert_eq!(parent_of(repo, tip(repo, PR3_BRANCH)), scenario.trunk);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_cancelled_restack_on_a_forked_stack_owes_every_unreplayed_node_and_resumes_all_of_them() {
+    let twin = forked_scenario("restack-cancel-fork-twin");
+    let mut twin_journal = RecordingJournal::default();
+    assert_eq!(
+        apply_with(&twin, &(), &mut twin_journal).unwrap().state,
+        StackOperationState::Completed
+    );
+    let expected = trees_of(&twin, &TREE_BRANCHES);
+
+    let scenario = forked_scenario("restack-cancel-fork");
+    let population = scenario.validated.ordered_nodes().len();
+    assert_eq!(population, twin.validated.ordered_nodes().len());
+    assert!(
+        population > CANCEL_AFTER_FIRST_NODE + BLOCKED_BY_SUSPENSION + SIBLING_SUBTREE_ROOTS,
+        "the fork fixture needs a replayed node, a suspended node, a sibling subtree root and a \
+         descendant behind the suspended node"
+    );
+    let ordered = ordered_branches(&scenario);
+    let suspended = ordered[CANCEL_AFTER_FIRST_NODE].clone();
+    let owed: Vec<String> = ordered[CANCEL_AFTER_FIRST_NODE + ONE_BOUNDARY..].to_vec();
+    assert_eq!(owed.len(), population - CANCEL_AFTER_FIRST_NODE - ONE_BOUNDARY);
+    let suspended_parent = parent_branch(&scenario, &suspended);
+    let siblings: Vec<&String> = owed
+        .iter()
+        .filter(|branch_name| parent_branch(&scenario, branch_name) == suspended_parent)
+        .collect();
+    assert_eq!(
+        siblings.len(),
+        SIBLING_SUBTREE_ROOTS,
+        "the suspended node must owe a sibling subtree that does not descend from it"
+    );
+    let mut journal = RecordingJournal::default();
+
+    let operation = cancelled_operation(&scenario, CANCEL_AFTER_FIRST_NODE, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    assert_eq!(pauses[0].branch_name, suspended);
+    assert_eq!(pauses[0].reason, StackPauseReason::Cancelled);
+    assert!(pauses[0].conflicted_paths.is_empty());
+    assert_eq!(pauses[0].blocked_descendants, owed);
+    assert_eq!(restack_backups(scenario.repo()).len(), population);
+    for branch_name in &owed {
+        assert_eq!(
+            tip(scenario.repo(), branch_name),
+            scenario.original(branch_name),
+            "{branch_name} must not move while the restack is suspended"
+        );
+    }
+
+    let resumed = run_continue(&scenario, &operation, &suspended, &mut journal).unwrap();
+
+    assert_eq!(resumed.state, StackOperationState::Completed);
+    assert_eq!(trees_of(&scenario, &TREE_BRANCHES), expected);
+    assert_eq!(parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_A)), scenario.trunk);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn aborting_a_cancelled_restack_restores_every_node_and_leaves_no_residue() {
+    let scenario = forked_scenario("restack-cancel-fork-abort");
+    let population = scenario.validated.ordered_nodes().len();
+    assert!(
+        population > CANCEL_AFTER_FIRST_NODE + BLOCKED_BY_SUSPENSION,
+        "the fixture must carry a node behind the suspended one"
+    );
+    let mut journal = RecordingJournal::default();
+    let operation = cancelled_operation(&scenario, CANCEL_AFTER_FIRST_NODE, &mut journal);
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    assert_eq!(pauses[0].reason, StackPauseReason::Cancelled);
+    assert_ne!(tip(scenario.repo(), BRANCH_A), scenario.original(BRANCH_A));
+
+    let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
+
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    scenario.assert_refs_at_originals();
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_cancelled_restack_with_no_suspendable_node_completes_every_node_unchanged() {
+    let scenario = up_to_date_linear_scenario("restack-cancel-up-to-date");
+    let population = scenario.validated.ordered_nodes().len();
+    assert!(
+        population > CANCEL_BEFORE_FIRST_NODE + BLOCKED_BY_SUSPENSION,
+        "the fixture must offer a node the cancellation could have suspended"
+    );
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), population);
+    for node in &preview.nodes {
+        assert_eq!(node.verdict, StackNodePreviewVerdict::Unchanged);
+    }
+    let mut journal = RecordingJournal::default();
+
+    let operation =
+        apply_with(&scenario, &CancelAfter::new(CANCEL_BEFORE_FIRST_NODE), &mut journal).unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    scenario.assert_refs_at_originals();
+    assert_no_restack_residue(&scenario);
 }

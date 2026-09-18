@@ -1,7 +1,7 @@
 mod jobs;
 use crate::error::IpcError;
 use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
-pub use jobs::{GitScheduler, JobContext, SchedulerLimits};
+pub use jobs::{GitScheduler, JobContext, MutationInterruption, SchedulerLimits};
 use serde::Serialize;
 use shared_types::endpoint::{parse_repository_endpoint, REMOTE_SCHEME};
 use shared_types::{JobCancelRequest, JobId, JobProgress, RepositoryEndpoint, RepositoryIdentity};
@@ -333,6 +333,34 @@ where
     T: Serialize + Send + 'static,
     F: FnOnce(PathBuf, JobContext) -> shared_errors::Result<T> + Send + 'static,
 {
+    stack_mutation(route, repo_path, job, MutationInterruption::Unsupported, operation).await
+}
+
+pub async fn run_resumable_repository_stack_mutation<T, F>(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    job: Option<JobId>,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf, JobContext) -> shared_errors::Result<T> + Send + 'static,
+{
+    stack_mutation(route, repo_path, job, MutationInterruption::ResumableAtSafePoint, operation)
+        .await
+}
+
+async fn stack_mutation<T, F>(
+    route: Option<RemoteRoute<'_>>,
+    repo_path: String,
+    job: Option<JobId>,
+    interruption: MutationInterruption,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf, JobContext) -> shared_errors::Result<T> + Send + 'static,
+{
     let AdmissionIdentity { common, admission, .. } =
         identity_on(scheduler(), repo_path, GitOperationKind::Read).await?;
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
@@ -341,7 +369,7 @@ where
     let scope = repository_scope_handle();
     let admission = Arc::new(admission);
     scheduler()
-        .run(GitOperationKind::Mutation, Some(common), job, move |context| {
+        .run_mutation_job(interruption, Some(common), job, move |context| {
             log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
             context.checkpoint()?;
             let guard = workspace_runtime::mutations::MutationAdmission::acquire(

@@ -138,8 +138,8 @@ pub use stack_graph::{
 mod stack_restack;
 pub use stack_restack::{
     abort_restack, apply_restack, continue_restack, preview_restack, skip_restack_node,
-    StackOperationJournal, StackRestackContext, STACK_OPERATION_ID_MAX_BYTES,
-    STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
+    StackOperationJournal, StackRestackCancellation, StackRestackContext,
+    STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
     STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
 };
 

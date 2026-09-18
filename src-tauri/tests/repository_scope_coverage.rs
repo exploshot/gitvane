@@ -21,17 +21,28 @@ const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
 const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
-const CHOKEPOINTS: [&str; 8] = [
+const CHOKEPOINTS: [&str; 9] = [
     "run_repository_operation",
     "run_repository_identity_operation",
     "run_repository_job",
     "run_repository_read",
     "run_repository_mutation",
     "run_repository_stack_mutation",
+    "run_resumable_repository_stack_mutation",
     "run_repository_transport",
     "run_history_query",
 ];
 const ENDPOINT_DISPATCH_MODULE: &str = "src/ipc/dispatch.rs";
+const STACK_COMMANDS_MODULE: &str = "src/stack_commands.rs";
+const STACK_MUTATION_SUBMISSION: &str = "run_mutation_job";
+const STACK_MUTATION_INTERRUPTION_BINDING: &str = "interruption";
+const STACK_MUTATION_HELPER: &str = "run_repository_stack_mutation";
+const RESUMABLE_STACK_MUTATION_HELPER: &str = "run_resumable_repository_stack_mutation";
+const STACK_MUTATION_FENCE_HELPER: &str = "stack_mutation";
+const RESUMABLE_STACK_COMMAND: &str = "apply_stack_restack_impl";
+const STACK_MUTATION_PROPERTY_TYPE: &str = "MutationInterruption";
+const RESUMABLE_PROPERTY: &str = "ResumableAtSafePoint";
+const REFUSING_PROPERTY: &str = "Unsupported";
 const REPOSITORY_ENDPOINT_TYPE: &str = "RepositoryEndpoint";
 const LOCAL_ENDPOINT_VARIANT: &str = "Local";
 const REMOTE_ENDPOINT_VARIANT: &str = "Remote";
@@ -2737,7 +2748,8 @@ fn stack_helpers_are_traced_inside_and_outside_dispatch_closures() {
     });
     assert!(EngineScan::of_block(&pointer).engine_sites > 0);
     let wrapper: Block = syn::parse_quote!({
-        apply_stack_restack_impl(None, store, repo, stack, preview, job).await
+        apply_stack_restack_impl(None, store, repo, stack, preview, job, NODE_BOUNDARY_CANCELLATION)
+            .await
     });
     let wrapper_scan = EngineScan::of_block(&wrapper);
     assert!(wrapper_scan.chokepoint_sites > 0);
@@ -2752,23 +2764,42 @@ fn stack_mutation_dispatch_retains_admission_and_exclusive_queue_fences() {
         .items
         .iter()
         .find_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident == "run_repository_stack_mutation" => {
+            syn::Item::Fn(function) if function.sig.ident == STACK_MUTATION_FENCE_HELPER => {
                 Some(function)
             }
             _ => None,
         })
         .expect("stack mutation dispatch helper");
     let calls = history_call_names(&helper.block);
-    for required in ["identity_on", "reserve_local", "repository_scope_handle", "run"] {
+    for required in
+        ["identity_on", "reserve_local", "repository_scope_handle", STACK_MUTATION_SUBMISSION]
+    {
         assert!(calls.contains(required), "missing stack dispatch fence {required}");
     }
+    assert!(
+        !calls.contains("run"),
+        "the stack lane must submit through the interruption-carrying entry point"
+    );
+    assert!(
+        helper.sig.inputs.iter().any(|input| matches!(
+            input,
+            syn::FnArg::Typed(typed)
+                if matches!(typed.pat.as_ref(), syn::Pat::Ident(name) if name.ident == "interruption")
+        )),
+        "the stack dispatch helper must carry the interruption property of its job"
+    );
     #[derive(Default)]
     struct MutationClosure(Vec<Block>);
     impl<'ast> Visit<'ast> for MutationClosure {
         fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
-            if call.method == "run" {
-                let Expr::Path(kind) = &call.args[0] else { panic!("explicit mutation lane") };
-                assert_eq!(kind.path.segments.last().unwrap().ident, "Mutation");
+            if call.method == STACK_MUTATION_SUBMISSION {
+                let Expr::Path(property) = &call.args[0] else {
+                    panic!("explicit interruption property")
+                };
+                assert_eq!(
+                    property.path.segments.last().unwrap().ident,
+                    STACK_MUTATION_INTERRUPTION_BINDING
+                );
                 let Expr::Closure(closure) = call.args.last().unwrap() else {
                     panic!("mutation closure required")
                 };
@@ -2809,6 +2840,90 @@ fn stack_mutation_dispatch_retains_admission_and_exclusive_queue_fences() {
     assert!(checkpoints[0] < position("acquire"));
     assert!(checkpoints[1] > position("acquire"));
     assert!(checkpoints[1] < position("operation"));
+
+    let wrappers = [
+        (STACK_MUTATION_HELPER, REFUSING_PROPERTY),
+        (RESUMABLE_STACK_MUTATION_HELPER, RESUMABLE_PROPERTY),
+    ];
+    let mut delegating = 0;
+    for item in &source.items {
+        let syn::Item::Fn(function) = item else { continue };
+        let Some((_, property)) = wrappers.iter().find(|(name, _)| function.sig.ident == *name)
+        else {
+            continue;
+        };
+        let calls = history_call_names(&function.block);
+        assert!(
+            calls.contains(STACK_MUTATION_FENCE_HELPER),
+            "{} must delegate to the fenced helper",
+            function.sig.ident
+        );
+        let declared = interruption_properties(&function.block);
+        assert_eq!(declared, [(*property).to_owned()], "{}", function.sig.ident);
+        delegating += 1;
+    }
+    assert_eq!(delegating, wrappers.len());
+}
+
+#[derive(Default)]
+struct InterruptionProperties(Vec<String>);
+
+impl<'ast> Visit<'ast> for InterruptionProperties {
+    fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
+        let mut segments = path.path.segments.iter().rev();
+        if let (Some(property), Some(owner)) = (segments.next(), segments.next()) {
+            if owner.ident == STACK_MUTATION_PROPERTY_TYPE {
+                self.0.push(property.ident.to_string());
+            }
+        }
+        syn::visit::visit_expr_path(self, path);
+    }
+}
+
+fn interruption_properties(block: &Block) -> Vec<String> {
+    let mut properties = InterruptionProperties::default();
+    properties.visit_block(block);
+    properties.0
+}
+
+#[test]
+fn only_the_restack_apply_command_submits_through_the_resumable_stack_lane() {
+    let source = parse(STACK_COMMANDS_MODULE);
+    #[derive(Default)]
+    struct StackSubmissions(Vec<String>);
+    impl<'ast> Visit<'ast> for StackSubmissions {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if let Some(name) = called_name(&call.func) {
+                if name == STACK_MUTATION_HELPER || name == RESUMABLE_STACK_MUTATION_HELPER {
+                    self.0.push(name);
+                }
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+    }
+    let mut submissions = StackSubmissions::default();
+    submissions.visit_file(&source);
+    let population = submissions.0.len();
+    assert!(population > 1, "the stack lane must have more than one submission site");
+    let resumable =
+        submissions.0.iter().filter(|name| name.as_str() == RESUMABLE_STACK_MUTATION_HELPER);
+    assert_eq!(resumable.count(), 1);
+    let refusing = submissions.0.iter().filter(|name| name.as_str() == STACK_MUTATION_HELPER);
+    assert_eq!(refusing.count(), population - 1);
+
+    let resumable_command = source
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == RESUMABLE_STACK_COMMAND => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("restack apply command");
+    let mut declared = StackSubmissions::default();
+    declared.visit_block(&resumable_command.block);
+    assert_eq!(declared.0, [RESUMABLE_STACK_MUTATION_HELPER.to_owned()]);
 }
 
 #[test]

@@ -319,6 +319,7 @@ fn phase_two_unit_enums_serialize_as_camel_case_strings() {
     }
     pair!(JobCancellationPoint::BeforeExecution, "beforeExecution");
     pair!(JobCancellationPoint::ReadCheckpoint, "readCheckpoint");
+    pair!(JobCancellationPoint::SafePoint, "safePoint");
     pair!(JobCancellationReason::RequestedByUser, "requestedByUser");
     pair!(JobCancellationReason::SupersededByNewerRequest, "supersededByNewerRequest");
     pair!(JobCancellationReason::SchedulerShutdown, "schedulerShutdown");

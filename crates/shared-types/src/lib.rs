@@ -109,10 +109,10 @@ pub use stack::{
     StackNavigationLink, StackNavigationPosition, StackNavigationView, StackNode, StackNodeOutcome,
     StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
     StackOperationKind, StackOperationState, StackOperationStep, StackOverrideRejectionReason,
-    StackPause, StackPreview, StackProjectedBase, StackProjectedChain, StackProvenance,
-    StackProviderBinding, StackProviderProjection, StackReconciliation, StackRejectedOverride,
-    StackStepAction, StackStepState, StackUnimportableItem, StackUnimportableReason,
-    StackUnprojectedEdge, StackUnprojectedReason, STACK_SCHEMA_VERSION,
+    StackPause, StackPauseReason, StackPreview, StackProjectedBase, StackProjectedChain,
+    StackProvenance, StackProviderBinding, StackProviderProjection, StackReconciliation,
+    StackRejectedOverride, StackStepAction, StackStepState, StackUnimportableItem,
+    StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason, STACK_SCHEMA_VERSION,
 };
 
 pub mod submodule;
@@ -554,6 +554,7 @@ pub struct JobId {
 pub enum JobCancellationPoint {
     BeforeExecution,
     ReadCheckpoint,
+    SafePoint,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

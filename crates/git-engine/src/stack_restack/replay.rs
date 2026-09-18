@@ -5,6 +5,7 @@ use shared_errors::{Error, StackRejection};
 use shared_types::StackEdge;
 
 use super::synthetic_anchor::{Anchors, Transport};
+use super::StackRestackCancellation;
 use crate::repository::git_err;
 use crate::stack_graph::{rejected, ValidatedStack};
 
@@ -49,6 +50,7 @@ pub(super) enum Outcome {
     Settled(Oid),
     Conflicted(Conflict),
     Held,
+    Suspended,
     Blocked,
 }
 
@@ -60,7 +62,7 @@ impl Outcome {
             | Self::RewrittenViaSyntheticAnchor(tip)
             | Self::Skipped(tip)
             | Self::Settled(tip) => Some(*tip),
-            Self::Conflicted(_) | Self::Held | Self::Blocked => None,
+            Self::Conflicted(_) | Self::Held | Self::Suspended | Self::Blocked => None,
         }
     }
 }
@@ -73,6 +75,22 @@ pub(super) enum Seed {
 pub(super) struct LineOutcome<'a> {
     pub line: &'a RestackLine,
     pub outcome: Outcome,
+}
+
+pub(super) struct Suspension {
+    pub branch_name: String,
+    pub blocked: Vec<String>,
+}
+
+impl Suspension {
+    pub fn owed(&self) -> impl Iterator<Item = &str> {
+        std::iter::once(self.branch_name.as_str()).chain(self.blocked.iter().map(String::as_str))
+    }
+}
+
+pub(super) struct Driven<'a> {
+    pub outcomes: Vec<LineOutcome<'a>>,
+    pub suspension: Option<Suspension>,
 }
 
 pub(super) fn restack_lines(
@@ -238,6 +256,50 @@ pub(super) fn drive<'a>(
     trunk_branch: &str,
     trunk_tip: Oid,
     lines: &'a [RestackLine],
+    cancellation: &dyn StackRestackCancellation,
+) -> Result<Driven<'a>, Error> {
+    let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
+    let mut requested = false;
+    for (index, line) in lines.iter().enumerate() {
+        if !requested {
+            requested = cancellation.cancellation_requested()?;
+        }
+        let parent_tip = parent_tip(&outcomes, trunk_branch, trunk_tip, line)?;
+        if requested && suspendable(line, parent_tip) {
+            return suspend(lines, index, outcomes);
+        }
+        let outcome = replay_line(repository, anchors, lines, line, parent_tip)?;
+        outcomes.push(LineOutcome { line, outcome });
+    }
+    Ok(Driven { outcomes, suspension: None })
+}
+
+fn suspend<'a>(
+    lines: &'a [RestackLine],
+    index: usize,
+    mut outcomes: Vec<LineOutcome<'a>>,
+) -> Result<Driven<'a>, Error> {
+    let remaining = lines.get(index..).ok_or_else(missing_line)?;
+    let (suspended, blocked) = remaining.split_first().ok_or_else(missing_line)?;
+    outcomes.push(LineOutcome { line: suspended, outcome: Outcome::Suspended });
+    for line in blocked {
+        outcomes.push(LineOutcome { line, outcome: Outcome::Blocked });
+    }
+    Ok(Driven {
+        outcomes,
+        suspension: Some(Suspension {
+            branch_name: suspended.branch_name.clone(),
+            blocked: blocked.iter().map(|line| line.branch_name.clone()).collect(),
+        }),
+    })
+}
+
+pub(super) fn drive_seeded<'a>(
+    repository: &Repository,
+    anchors: &mut Anchors<'_>,
+    trunk_branch: &str,
+    trunk_tip: Oid,
+    lines: &'a [RestackLine],
     mut seeds: BTreeMap<String, Seed>,
 ) -> Result<Vec<LineOutcome<'a>>, Error> {
     let mut outcomes: Vec<LineOutcome<'a>> = Vec::with_capacity(lines.len());
@@ -245,22 +307,34 @@ pub(super) fn drive<'a>(
         let outcome = match seeds.remove(&line.branch_name) {
             Some(Seed::Fixed(outcome)) => outcome,
             Some(Seed::Replay) | None => {
-                let parent_tip = if line.parent_branch == trunk_branch {
-                    Some(trunk_tip)
-                } else {
-                    outcomes
-                        .iter()
-                        .find(|entry| entry.line.branch_name == line.parent_branch)
-                        .ok_or_else(missing_line)?
-                        .outcome
-                        .tip()
-                };
+                let parent_tip = parent_tip(&outcomes, trunk_branch, trunk_tip, line)?;
                 replay_line(repository, anchors, lines, line, parent_tip)?
             }
         };
         outcomes.push(LineOutcome { line, outcome });
     }
     Ok(outcomes)
+}
+
+fn parent_tip(
+    outcomes: &[LineOutcome<'_>],
+    trunk_branch: &str,
+    trunk_tip: Oid,
+    line: &RestackLine,
+) -> Result<Option<Oid>, Error> {
+    if line.parent_branch == trunk_branch {
+        return Ok(Some(trunk_tip));
+    }
+    Ok(outcomes
+        .iter()
+        .find(|entry| entry.line.branch_name == line.parent_branch)
+        .ok_or_else(missing_line)?
+        .outcome
+        .tip())
+}
+
+fn suspendable(line: &RestackLine, parent_tip: Option<Oid>) -> bool {
+    parent_tip.is_some_and(|base| base != line.fork)
 }
 
 fn replay_line(

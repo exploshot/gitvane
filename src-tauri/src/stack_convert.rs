@@ -6,7 +6,7 @@ use shared_types::{
     ForeignStackTool, StackEdge, StackForeignSnapshot, StackId,
     StackImportRecord as DtoImportRecord, StackNativeChainOverride, StackNode, StackOperation,
     StackOperationId, StackOperationKind, StackOperationState, StackOperationStep, StackPause,
-    StackProvenance, StackProviderBinding, StackStepAction, StackStepState,
+    StackPauseReason, StackProvenance, StackProviderBinding, StackStepAction, StackStepState,
 };
 
 const CHANGE_REQUEST_NUMBER_OUT_OF_RANGE: &str = "change request number does not fit its store";
@@ -203,6 +203,10 @@ fn stack_pause_to_stored(pause: &StackPause) -> store::StoredStackPause {
         worktree_path: pause.worktree_path.clone(),
         conflicted_paths: pause.conflicted_paths.clone(),
         blocked_descendants: pause.blocked_descendants.clone(),
+        reason: match pause.reason {
+            StackPauseReason::Conflict => store::StoredStackPauseReason::Conflict,
+            StackPauseReason::Cancelled => store::StoredStackPauseReason::Cancelled,
+        },
     }
 }
 
@@ -212,6 +216,10 @@ fn stored_stack_pause_to_dto(pause: store::StoredStackPause) -> StackPause {
         worktree_path: pause.worktree_path,
         conflicted_paths: pause.conflicted_paths,
         blocked_descendants: pause.blocked_descendants,
+        reason: match pause.reason {
+            store::StoredStackPauseReason::Conflict => StackPauseReason::Conflict,
+            store::StoredStackPauseReason::Cancelled => StackPauseReason::Cancelled,
+        },
     }
 }
 

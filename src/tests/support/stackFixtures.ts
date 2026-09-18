@@ -1,6 +1,7 @@
 import type {
   ForeignStackTool,
   Stack,
+  StackBackupRestore,
   StackEdge,
   StackForeignSnapshot,
   StackImportPreview,
@@ -13,6 +14,7 @@ import type {
   StackPause,
   StackPreview,
   StackProviderBinding,
+  StackRestoredRef,
 } from '@/types/generated/bindings'
 
 export const TRUNK_SHA = '1'.repeat(40)
@@ -31,6 +33,7 @@ const DIAMOND_STACK_ID = 'stack-diamond'
 const LINEAR_STACK_ID = 'stack-linear'
 const REPOSITORY_IDENTITY = '/qa/gitvane/.git'
 const STACK_SCHEMA_VERSION = 2
+const UNKNOWN_FIXTURE_BRANCH = 'unknown fixture branch: '
 
 const CURRENT_OID_BY_BRANCH: Readonly<Record<string, string>> = {
   main: TRUNK_SHA,
@@ -193,6 +196,44 @@ export function stackOperationFixture(overrides: Partial<StackOperation> = {}): 
 
 export function pausedStackOperationFixture(pauses: StackPause[]): StackOperation {
   return stackOperationFixture({ state: { kind: 'paused', pauses } })
+}
+
+function restoredOidFor(branchName: string): string {
+  const oid = CURRENT_OID_BY_BRANCH[branchName]
+  if (oid === undefined) throw new Error(`${UNKNOWN_FIXTURE_BRANCH}${branchName}`)
+  return oid
+}
+
+function revertedOidFor(branchName: string): string {
+  const oid = RESTACKED_OID_BY_BRANCH[branchName]
+  if (oid === undefined) throw new Error(`${UNKNOWN_FIXTURE_BRANCH}${branchName}`)
+  return oid
+}
+
+function movedRestoredRef(branchName: string): StackRestoredRef {
+  return {
+    branchName,
+    refName: `refs/heads/${branchName}`,
+    restoredOid: restoredOidFor(branchName),
+    revertedOid: revertedOidFor(branchName),
+  }
+}
+
+function unmovedRestoredRef(branchName: string): StackRestoredRef {
+  const oid = restoredOidFor(branchName)
+  return { branchName, refName: `refs/heads/${branchName}`, restoredOid: oid, revertedOid: oid }
+}
+
+export function stackBackupRestoreFixture(
+  operationId: string,
+  movedBranches: readonly string[],
+  unmovedBranches: readonly string[] = [],
+): StackBackupRestore {
+  return {
+    operationId,
+    stackId: DIAMOND_STACK_ID,
+    restoredRefs: [...movedBranches.map(movedRestoredRef), ...unmovedBranches.map(unmovedRestoredRef)],
+  }
 }
 
 export function graphiteSnapshotFixture(overrides: Partial<StackForeignSnapshot> = {}): StackForeignSnapshot {

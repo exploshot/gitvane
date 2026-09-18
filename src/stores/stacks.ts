@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 
 import {
   foreignDetectionDigest,
+  isStackBackupRestore,
   isStackImportPreview,
   isStackList,
   isStackMergeDetection,
@@ -22,6 +23,7 @@ import {
   STACK_COPY,
   STACK_FIRST_JOB_SEQUENCE,
   STACK_JOB_RESTACK_PREFIX,
+  STACK_JOB_RESTORE_PREFIX,
   STACK_JOB_SEQUENCE_STEP,
   STACK_REFUSAL_COPY,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
@@ -33,6 +35,7 @@ import type {
   IpcError,
   JobId,
   Stack,
+  StackBackupRestore,
   StackEdge,
   StackId,
   StackImportPreview,
@@ -73,6 +76,10 @@ interface StackRepoState {
   operationError: IpcError | null
   selectedPauseBranch: string | null
 
+  restoreBusy: boolean
+  restoreError: IpcError | null
+  restore: StackBackupRestore | null
+
   recoveryLoadState: StackLoadState
   recoveryError: IpcError | null
   incompleteOperations: StackOperation[]
@@ -100,6 +107,7 @@ function initialRepoState(): StackRepoState {
     previewState: 'idle', preview: null, previewError: null,
     applyBusy: false, applyError: null,
     operation: null, operationBusy: false, operationError: null, selectedPauseBranch: null,
+    restoreBusy: false, restoreError: null, restore: null,
     recoveryLoadState: 'idle', recoveryError: null, incompleteOperations: [], recoverableOperations: [],
     upstreamMergeBanner: null, upstreamMergeError: null, upstreamMergeChecked: new Set<string>(),
     upstreamMergeScanIncomplete: false,
@@ -175,6 +183,8 @@ export const useStacksStore = defineStore('stacks', {
       state.preview = null
       state.previewState = 'idle'
       state.previewError = null
+      state.restore = null
+      state.restoreError = null
       this.previewGenerations[repoPath] = (this.previewGenerations[repoPath] ?? 0) + 1
     },
     async load(repoPath: string): Promise<void> {
@@ -259,6 +269,8 @@ export const useStacksStore = defineStore('stacks', {
         state.operation = result.data
         state.preview = null
         state.previewState = 'idle'
+        state.restore = null
+        state.restoreError = null
         await this.load(repoPath)
         await this.afterMutation(repoPath)
         return true
@@ -277,6 +289,37 @@ export const useStacksStore = defineStore('stacks', {
     },
     async abortOperation(repoPath: string, operationId: string): Promise<boolean> {
       return this.runOperationStep(repoPath, () => commands.abortStackRestack(repoPath, operationId, newJobId(STACK_JOB_RESTACK_PREFIX)))
+    },
+    async restoreBackup(repoPath: string, operationId: string): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      if (state.restoreBusy) return false
+      state.restoreBusy = true
+      state.restoreError = null
+      try {
+        const result = await commands.restoreStackBackup(repoPath, operationId, newJobId(STACK_JOB_RESTORE_PREFIX))
+        if (result.status === 'error') {
+          state.restoreError = result.error
+          return false
+        }
+        if (!isStackBackupRestore(result.data)) {
+          state.restoreError = malformedPayloadError()
+          return false
+        }
+        if (result.data.operationId !== operationId || (state.operation !== null && result.data.stackId !== state.operation.stackId)) {
+          state.restoreError = malformedPayloadError()
+          return false
+        }
+        state.restore = result.data
+        await this.load(repoPath)
+        await this.loadRecoveries(repoPath)
+        await this.afterMutation(repoPath)
+        return true
+      } catch (reason: unknown) {
+        state.restoreError = rejectedIpcError(reason)
+        return false
+      } finally {
+        state.restoreBusy = false
+      }
     },
     async runOperationStep(repoPath: string, call: () => ReturnType<typeof commands.continueStackRestack>): Promise<boolean> {
       const state = this.repoState(repoPath)

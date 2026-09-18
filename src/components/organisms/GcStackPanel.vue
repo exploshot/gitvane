@@ -12,13 +12,14 @@ import GcStackRecoveryBanner from '@/components/molecules/GcStackRecoveryBanner.
 import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.vue'
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
-import { computeStackNextSteps, orderStackNodes, verdictForBranch } from '@/composables/useStackPlan'
+import { computeStackNextSteps, orderStackNodes, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
   STACK_COPY,
   STACK_OPERATION_STATE_LABELS,
   STACK_OPERATION_STATE_TONES,
+  STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
 import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
@@ -31,6 +32,7 @@ const repository = useRepositoryStore()
 const state = computed(() => stacks.stateFor(props.repoPath))
 const stack = computed(() => stacks.selectedStack(props.repoPath))
 const showRecoveries = ref(false)
+const confirmingUndo = ref(false)
 
 const branchTips = computed<ReadonlyMap<string, string>>(() =>
   new Map(repository.localBranches.map((branch) => [branch.name, branch.targetSha])))
@@ -60,6 +62,19 @@ const pauses = computed(() => stacks.pausesFor(operation.value))
 const selectedPause = computed(() => pauses.value.find((pause) => pause.branchName === state.value.selectedPauseBranch) ?? pauses.value[0] ?? null)
 const pausedBranches = computed(() => new Set(pauses.value.map((pause) => pause.branchName)))
 const canAbort = computed(() => operation.value !== null && STACK_ABORTABLE_OPERATION_STATES.includes(operation.value.state.kind))
+const restoredOperationId = computed(() => state.value.restore?.operationId ?? null)
+const canUndo = computed(() => operation.value !== null
+  && STACK_UNDOABLE_OPERATION_STATES.includes(operation.value.state.kind)
+  && restoredOperationId.value !== operation.value.id)
+const mutationBusy = computed(() => state.value.applyBusy || state.value.operationBusy || state.value.restoreBusy)
+const restoredNotice = computed(() => {
+  const restore = state.value.restore
+  if (restore === null) return null
+  const movedRefCount = stackRestoreMovedRefCount(restore)
+  return movedRefCount === 0 ? STACK_COPY.undoRestoredNone : STACK_COPY.undoRestored(movedRefCount)
+})
+
+watch(() => operation.value?.id ?? null, () => { confirmingUndo.value = false })
 const recoveries = computed(() => [
   { heading: STACK_COPY.recoveryIncompleteHeading, operations: state.value.incompleteOperations },
   { heading: STACK_COPY.recoveryRecoverableHeading, operations: state.value.recoverableOperations },
@@ -120,6 +135,12 @@ async function abortOperation(): Promise<void> {
   if (props.repoPath === null || operation.value === null) return
   await stacks.abortOperation(props.repoPath, operation.value.id)
 }
+
+async function undoRestack(): Promise<void> {
+  if (props.repoPath === null || operation.value === null) return
+  await stacks.restoreBackup(props.repoPath, operation.value.id)
+  confirmingUndo.value = false
+}
 </script>
 
 <template>
@@ -132,6 +153,12 @@ async function abortOperation(): Promise<void> {
         <h2 class="text-gc-15 font-semibold text-tx">{{ STACK_COPY.heading }}</h2>
         <p v-if="repoPath === null" class="text-gc-13 text-tx2">{{ STACK_COPY.idle }}</p>
         <template v-else>
+          <p v-if="restoredNotice !== null" role="status" data-stack-undo-restored class="text-gc-12 text-tx2">
+            {{ restoredNotice }}
+          </p>
+          <p v-if="state.restoreError" role="alert" data-stack-undo-error class="text-gc-12 text-red">
+            {{ STACK_COPY.undoFailed }} {{ errorMessage(state.restoreError) }}
+          </p>
           <p v-if="state.loadState === 'loading'" role="status" class="text-gc-13 text-tx2">{{ STACK_COPY.loading }}</p>
           <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
             {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}
@@ -162,7 +189,7 @@ async function abortOperation(): Promise<void> {
               </ol>
 
               <GcButton
-                data-stack-build-preview :disabled="state.previewState === 'loading'"
+                data-stack-build-preview :disabled="state.previewState === 'loading' || mutationBusy"
                 @click="buildPreview"
               >
                 {{ state.previewState === 'loading' ? STACK_COPY.buildingPreview : STACK_COPY.buildPreview }}
@@ -173,7 +200,7 @@ async function abortOperation(): Promise<void> {
 
               <GcStackRestackPreview
                 v-if="state.preview !== null" :stack="stack" :preview="state.preview"
-                :next-steps="nextSteps" :applying="state.applyBusy" :branch-tips="branchTips"
+                :next-steps="nextSteps" :applying="state.applyBusy" :blocked="mutationBusy" :branch-tips="branchTips"
                 @apply="applyRestack"
               />
               <p v-if="state.applyError" role="alert" data-stack-apply-error class="text-gc-12 text-red">
@@ -209,6 +236,24 @@ async function abortOperation(): Promise<void> {
               <p v-if="state.operationError" role="alert" data-stack-operation-error class="text-gc-12 text-red">
                 {{ errorMessage(state.operationError) }}
               </p>
+
+              <template v-if="canUndo">
+                <GcButton
+                  v-if="!confirmingUndo" data-stack-undo :disabled="mutationBusy"
+                  @click="confirmingUndo = true"
+                >{{ STACK_COPY.undo }}</GcButton>
+                <div v-else data-ui="stacks.undo-confirm" class="flex flex-col gap-gc-6">
+                  <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
+                  <div class="flex gap-gc-8">
+                    <GcButton data-stack-undo-confirm variant="primary" :disabled="mutationBusy" @click="undoRestack">
+                      {{ state.restoreBusy ? STACK_COPY.undoing : STACK_COPY.undoConfirm }}
+                    </GcButton>
+                    <GcButton data-stack-undo-cancel :disabled="mutationBusy" @click="confirmingUndo = false">
+                      {{ STACK_COPY.undoCancel }}
+                    </GcButton>
+                  </div>
+                </div>
+              </template>
             </div>
 
             <div v-if="showRecoveries" data-ui="stacks.recoveries" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">

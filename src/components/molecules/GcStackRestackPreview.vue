@@ -21,6 +21,7 @@ const props = defineProps<{
   preview: StackPreview
   nextSteps: StackNextSteps
   applying: boolean
+  blocked: boolean
   branchTips: ReadonlyMap<string, string>
 }>()
 
@@ -113,7 +114,7 @@ const hasNextSteps = computed(() => props.nextSteps.pushBranches.length > 0 || p
       </ul>
     </div>
     <GcButton
-      data-stack-apply-restack variant="primary" :disabled="applying || rows.length === 0"
+      data-stack-apply-restack variant="primary" :disabled="applying || blocked || rows.length === 0"
       @click="$emit('apply')"
     >
       {{ applying ? STACK_COPY.applying : STACK_COPY.applyPreview }}

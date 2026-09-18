@@ -19,6 +19,7 @@ import {
   pausedStackOperationFixture,
   stackEdge,
   stackNode,
+  stackBackupRestoreFixture,
   stackOperationFixture,
   stackPause,
   TRUNK_SHA,
@@ -42,6 +43,7 @@ const mockCommands = vi.hoisted(() => ({
   continueStackRestack: vi.fn(),
   skipStackRestackNode: vi.fn(),
   abortStackRestack: vi.fn(),
+  restoreStackBackup: vi.fn(),
   listIncompleteStackOperations: vi.fn(),
   listRecoverableStackOperations: vi.fn(),
   createStack: vi.fn(),
@@ -61,12 +63,14 @@ vi.mock('@/types/generated/bindings', async () => {
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const err = (message: string) => ({ status: 'error' as const, error: { code: 'ipc' as const, message } })
-const refused = (reason: 'restackPreviewStale' | 'stackAlreadyExists') => ({
+const refused = (reason: 'restackPreviewStale' | 'stackAlreadyExists' | 'restackRestorePointMissing') => ({
   status: 'error' as const,
   error: { code: 'stack' as const, message: reason, refusal: { kind: 'stack' as const, reason } } as IpcError,
 })
 
 const repoPath = '/qa/gitvane'
+const FOREIGN_OPERATION_ID = '00000000-0000-4000-8000-0000000000ff'
+const RESTORED_BRANCHES = ['feature/b', 'feature/c']
 
 function liveTips(stacks: readonly Stack[], overrides: Readonly<Record<string, string>> = {}): ReadonlyMap<string, string> {
   const recorded = Object.fromEntries(stacks.flatMap((stack) => stack.nodes.map((node) => [node.branchName, node.tipOid])))
@@ -78,6 +82,7 @@ const MUTATING_COMMANDS = [
   mockCommands.continueStackRestack,
   mockCommands.skipStackRestackNode,
   mockCommands.abortStackRestack,
+  mockCommands.restoreStackBackup,
   mockCommands.createStack,
   mockCommands.updateStack,
   mockCommands.deleteStack,
@@ -606,6 +611,64 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).importReoffered).toBe(true)
     expect(store.stateFor(repoPath).importDetection).toEqual(detections[2])
     expect(mutatingCalls()).toBe(0)
+  })
+
+  it('rejects a restore payload that does not belong to the operation it was asked to undo', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    const operation = stackOperationFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(operation))
+    const store = useStacksStore()
+
+    expect(await store.applyRestack(repoPath, stack, preview)).toBe(true)
+    expect(store.stateFor(repoPath).operation?.id).toBe(operation.id)
+
+    const foreignOperation = stackBackupRestoreFixture(FOREIGN_OPERATION_ID, RESTORED_BRANCHES)
+    expect(foreignOperation.operationId).not.toBe(operation.id)
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(foreignOperation))
+    expect(await store.restoreBackup(repoPath, operation.id)).toBe(false)
+    expect(store.stateFor(repoPath).restore).toBeNull()
+    expect(store.stateFor(repoPath).restoreError).not.toBeNull()
+
+    const foreignStack = { ...stackBackupRestoreFixture(operation.id, RESTORED_BRANCHES), stackId: linearStackFixture().id }
+    expect(foreignStack.stackId).not.toBe(operation.stackId)
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(foreignStack))
+    expect(await store.restoreBackup(repoPath, operation.id)).toBe(false)
+    expect(store.stateFor(repoPath).restore).toBeNull()
+
+    const correlated = stackBackupRestoreFixture(operation.id, RESTORED_BRANCHES)
+    expect(correlated.stackId).toBe(operation.stackId)
+    expect(correlated.restoredRefs).toHaveLength(RESTORED_BRANCHES.length)
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(correlated))
+    expect(await store.restoreBackup(repoPath, operation.id)).toBe(true)
+    expect(store.stateFor(repoPath).restore?.restoredRefs).toHaveLength(RESTORED_BRANCHES.length)
+    expect(store.stateFor(repoPath).restoreError).toBeNull()
+  })
+
+  it('drops the restore result and its refusal when another stack is selected', async () => {
+    const stacks = [diamondStackFixture(), linearStackFixture()]
+    const operationId = stackOperationFixture().id
+    const restore = stackBackupRestoreFixture(operationId, RESTORED_BRANCHES)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok(stacks))
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(restore))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    expect(store.stateFor(repoPath).stacks).toHaveLength(stacks.length)
+    expect(await store.restoreBackup(repoPath, operationId)).toBe(true)
+    expect(store.stateFor(repoPath).restore?.restoredRefs).toHaveLength(RESTORED_BRANCHES.length)
+
+    mockCommands.restoreStackBackup.mockResolvedValue(refused('restackRestorePointMissing'))
+    expect(await store.restoreBackup(repoPath, operationId)).toBe(false)
+    expect(store.stateFor(repoPath).restoreError).not.toBeNull()
+    expect(store.stateFor(repoPath).restore).not.toBeNull()
+
+    store.selectStack(repoPath, stacks[1].id)
+    expect(store.selectedStack(repoPath)?.id).toBe(stacks[1].id)
+    expect(store.stateFor(repoPath).restore).toBeNull()
+    expect(store.stateFor(repoPath).restoreError).toBeNull()
   })
 
   it('surfaces a recovery listing failure instead of reporting an empty list', async () => {

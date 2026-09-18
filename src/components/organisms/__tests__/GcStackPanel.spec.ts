@@ -13,8 +13,11 @@ import {
   STACK_NODE_VERDICT_LABELS,
   STACK_OPERATION_STATE_LABELS,
   STACK_REFUSAL_COPY,
+  STACK_RESTORE_REFUSAL_COPY,
   STACK_SHORT_OID_LENGTH,
+  STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
+import type { StackRestoreRefusal } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import {
@@ -28,6 +31,7 @@ import {
   partiallyMergedDetectionFixture,
   pausedStackOperationFixture,
   RESTACKED_B_SHA,
+  stackBackupRestoreFixture,
   stackEdge,
   stackNode,
   stackNodePreview,
@@ -36,7 +40,7 @@ import {
   stackPreviewFixture,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
-import type { IpcError, Stack } from '@/types/generated/bindings'
+import type { IpcError, Stack, StackOperation } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   listStacksForRepository: vi.fn(),
@@ -45,6 +49,7 @@ const mockCommands = vi.hoisted(() => ({
   continueStackRestack: vi.fn(),
   skipStackRestackNode: vi.fn(),
   abortStackRestack: vi.fn(),
+  restoreStackBackup: vi.fn(),
   listIncompleteStackOperations: vi.fn(),
   listRecoverableStackOperations: vi.fn(),
   createStack: vi.fn(),
@@ -75,13 +80,60 @@ const staleRefusal = () => ({
   } as IpcError,
 })
 
+function isStackRestoreRefusal(value: string): value is StackRestoreRefusal {
+  return value in STACK_RESTORE_REFUSAL_COPY
+}
+
+function restoreRefusalReasons(): StackRestoreRefusal[] {
+  return Object.keys(STACK_RESTORE_REFUSAL_COPY).filter(isStackRestoreRefusal)
+}
+
+function restoreRefusal(reason: StackRestoreRefusal): { status: 'error'; error: IpcError } {
+  return {
+    status: 'error',
+    error: {
+      code: 'stack',
+      message: RAW_IPC_MESSAGE,
+      refusal: { kind: 'stack', reason },
+    },
+  }
+}
+
 const repoPath = '/qa/gitvane'
+const EXPECTED_RESTORE_REFUSAL_COUNT = 8
+const FAILURE_DETAIL = 'the restack engine stopped on feature/c'
+const MOVED_UNDO_BRANCHES = ['feature/b', 'feature/c']
+const UNMOVED_UNDO_BRANCHES = ['feature/a']
+
+const ipcFailure = () => ({ status: 'error' as const, error: { code: 'ipc' as const, message: RAW_IPC_MESSAGE } })
+
+type StackOperationStateKind = StackOperation['state']['kind']
+
+function isOperationStateKind(value: string): value is StackOperationStateKind {
+  return value in STACK_OPERATION_STATE_LABELS
+}
+
+function operationState(kind: StackOperationStateKind): StackOperation['state'] {
+  switch (kind) {
+    case 'planned': return { kind: 'planned' }
+    case 'running': return { kind: 'running' }
+    case 'paused': return { kind: 'paused', pauses: [stackPause('feature/c')] }
+    case 'completed': return { kind: 'completed' }
+    case 'aborted': return { kind: 'aborted' }
+    case 'failed': return { kind: 'failed', detail: FAILURE_DETAIL }
+  }
+}
+
+function movedRefCount(restore: { restoredRefs: readonly { restoredOid: string; revertedOid: string }[] }): number {
+  return restore.restoredRefs.filter((entry) => entry.restoredOid !== entry.revertedOid).length
+}
 
 const MUTATING_COMMANDS = [
   mockCommands.applyStackRestack,
   mockCommands.continueStackRestack,
   mockCommands.skipStackRestackNode,
   mockCommands.abortStackRestack,
+  mockCommands.restoreStackBackup,
   mockCommands.createStack,
   mockCommands.updateStack,
   mockCommands.deleteStack,
@@ -125,6 +177,21 @@ function stackRows(wrapper: ReturnType<typeof panel>['wrapper']) {
   return wrapper.findAllComponents(GcStackNodeRow).filter((row) => row.props('trailingOid') === undefined)
 }
 
+async function appliedRestack(operation: StackOperation = stackOperationFixture()) {
+  const stack = diamondStackFixture()
+  mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+  mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
+  mockCommands.applyStackRestack.mockResolvedValue(ok(operation))
+
+  const mounted = panel()
+  await flushPromises()
+  await mounted.wrapper.get('[data-stack-build-preview]').trigger('click')
+  await flushPromises()
+  await mounted.wrapper.get('[data-stack-apply-restack]').trigger('click')
+  await flushPromises()
+  return { ...mounted, operation }
+}
+
 describe('GcStackPanel', () => {
   it('renders every verdict and a before/after oid column for the diamond, mutating nothing until the single apply confirmation', async () => {
     const stack = diamondStackFixture()
@@ -164,7 +231,8 @@ describe('GcStackPanel', () => {
     expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
     expect(mutatingCalls()).toBe(1)
     expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
-    expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-undo]').exists()).toBe(true)
+    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(false)
   })
 
   it('shows the live branch tip in the Before column when the preview omits an affected ref for an unchanged node', async () => {
@@ -289,6 +357,148 @@ describe('GcStackPanel', () => {
     expect(error).toContain(STACK_REFUSAL_COPY.restackPreviewStale)
     expect(error).not.toContain(RAW_IPC_MESSAGE)
     expect(wrapper.find('[data-stack-apply-restack]').exists()).toBe(false)
+  })
+
+  it('restores the backup only after a single confirmation, and keeps the restack when the confirmation is declined', async () => {
+    const { wrapper } = await appliedRestack()
+    expect(mutatingCalls()).toBe(1)
+
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
+    expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
+    expect(mutatingCalls()).toBe(1)
+
+    await wrapper.get('[data-stack-undo-cancel]').trigger('click')
+    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-undo]').exists()).toBe(true)
+    expect(wrapper.find('[data-stack-undo-restored]').exists()).toBe(false)
+    expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
+    expect(mutatingCalls()).toBe(1)
+  })
+
+  it('counts only the refs that moved back, not every node the restore plan carried', async () => {
+    const { wrapper, store, operation } = await appliedRestack()
+    const restore = stackBackupRestoreFixture(operation.id, MOVED_UNDO_BRANCHES, UNMOVED_UNDO_BRANCHES)
+    const moved = movedRefCount(restore)
+    expect(moved).toBe(MOVED_UNDO_BRANCHES.length)
+    expect(moved).toBeGreaterThan(0)
+    expect(moved).toBeLessThan(restore.restoredRefs.length)
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(restore))
+
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(1)
+    expect(mockCommands.restoreStackBackup.mock.calls[0].slice(0, 2)).toEqual([repoPath, operation.id])
+    expect(store.stateFor(repoPath).restore?.restoredRefs).toHaveLength(restore.restoredRefs.length)
+    const notice = wrapper.get('[data-stack-undo-restored]').text()
+    expect(notice).toBe(STACK_COPY.undoRestored(moved))
+    expect(notice).not.toBe(STACK_COPY.undoRestored(restore.restoredRefs.length))
+    expect(wrapper.find('[data-stack-undo]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-undo-error]').exists()).toBe(false)
+  })
+
+  it('says nothing moved when every ref in the restore plan was already at its pre-restack commit', async () => {
+    const { wrapper, operation } = await appliedRestack()
+    const restore = stackBackupRestoreFixture(operation.id, [], [...MOVED_UNDO_BRANCHES, ...UNMOVED_UNDO_BRANCHES])
+    expect(restore.restoredRefs.length).toBeGreaterThan(0)
+    expect(movedRefCount(restore)).toBe(0)
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(restore))
+
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-undo-restored]').text()).toBe(STACK_COPY.undoRestoredNone)
+  })
+
+  it('keeps the restored notice on screen when the refresh after the undo fails', async () => {
+    const { wrapper, operation } = await appliedRestack()
+    const restore = stackBackupRestoreFixture(operation.id, MOVED_UNDO_BRANCHES)
+    expect(restore.restoredRefs.length).toBeGreaterThan(0)
+    expect(movedRefCount(restore)).toBe(restore.restoredRefs.length)
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(restore))
+    mockCommands.listStacksForRepository.mockResolvedValue(ipcFailure())
+
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-stack-load-error]').exists()).toBe(true)
+    expect(wrapper.get('[data-stack-undo-restored]').text()).toBe(STACK_COPY.undoRestored(restore.restoredRefs.length))
+  })
+
+  it('blocks a new preview and a new apply while the undo is still in flight', async () => {
+    const { wrapper, operation } = await appliedRestack()
+    const restore = stackBackupRestoreFixture(operation.id, MOVED_UNDO_BRANCHES)
+    let releaseRestore = (): void => {}
+    mockCommands.restoreStackBackup.mockReturnValue(new Promise((resolve) => {
+      releaseRestore = () => { resolve(ok(restore)) }
+    }))
+
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-stack-apply-restack]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-build-preview]').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('[data-stack-apply-restack]').attributes('disabled')).toBeDefined()
+    expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
+
+    releaseRestore()
+    await flushPromises()
+    expect(wrapper.get('[data-stack-build-preview]').attributes('disabled')).toBeUndefined()
+    expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)
+  })
+
+  it('names every restore refusal in the panel instead of the raw IPC message', async () => {
+    const reasons = restoreRefusalReasons()
+    const messages = reasons.map((reason) => STACK_RESTORE_REFUSAL_COPY[reason])
+    expect(reasons).toHaveLength(EXPECTED_RESTORE_REFUSAL_COUNT)
+    expect(reasons).toContain('restackRestorePointMissing')
+    expect(reasons).toContain('restackRestoreTipDiverged')
+    expect(new Set(messages).size).toBe(reasons.length)
+
+    const { wrapper } = await appliedRestack()
+
+    for (const reason of reasons) {
+      mockCommands.restoreStackBackup.mockResolvedValue(restoreRefusal(reason))
+      await wrapper.get('[data-stack-undo]').trigger('click')
+      await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+      await flushPromises()
+
+      const failure = wrapper.get('[data-stack-undo-error]').text()
+      expect(failure).toContain(STACK_RESTORE_REFUSAL_COPY[reason])
+      expect(failure).not.toContain(RAW_IPC_MESSAGE)
+      expect(wrapper.find('[data-stack-undo-restored]').exists()).toBe(false)
+      expect(wrapper.find('[data-stack-undo]').exists()).toBe(true)
+    }
+
+    expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(reasons.length)
+  })
+
+  it('offers undo for exactly the undoable operation states and withholds it for every other one', async () => {
+    const declaredKinds = Object.keys(STACK_OPERATION_STATE_LABELS).filter(isOperationStateKind)
+    expect(declaredKinds.length).toBeGreaterThan(STACK_UNDOABLE_OPERATION_STATES.length)
+    expect(STACK_UNDOABLE_OPERATION_STATES.length).toBeGreaterThan(0)
+    const offered: StackOperationStateKind[] = []
+
+    for (const kind of declaredKinds) {
+      const { wrapper } = await appliedRestack(stackOperationFixture({ state: operationState(kind) }))
+      expect(wrapper.find(`[data-stack-operation-state="${kind}"]`).exists()).toBe(true)
+      if (wrapper.find('[data-stack-undo]').exists()) offered.push(kind)
+      expect(wrapper.find('[data-ui="stacks.undo-confirm"]').exists()).toBe(false)
+      wrapper.unmount()
+    }
+
+    expect([...offered].sort()).toEqual([...STACK_UNDOABLE_OPERATION_STATES].sort())
+    expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
   })
 
   it('raises the upstream-merge banner from its own load and opens a preview without mutating anything', async () => {

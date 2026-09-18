@@ -1,0 +1,28 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+import { STACK_RESTORE_REFUSAL_COPY } from '@/constants/stacks'
+import { camelCasedRustEnumVariants } from '@/tests/support/rustEnumVariants'
+
+const ROOT = process.cwd()
+const REFUSAL_PATH = 'src-tauri/src/error/refusal.rs'
+const REFUSAL_ENUM = 'IpcStackRefusal'
+const RESTORE_PREFIX = 'restackRestore'
+const EXPECTED_RESTORE_REFUSAL_COUNT = 8
+
+describe('STACK_RESTORE_REFUSAL_COPY', () => {
+  it('covers every restack-restore refusal the Rust refusal enum declares, with distinct copy', () => {
+    const declared = camelCasedRustEnumVariants(readFileSync(resolve(ROOT, REFUSAL_PATH), 'utf8'), REFUSAL_ENUM)
+    expect(declared.length).toBeGreaterThan(EXPECTED_RESTORE_REFUSAL_COUNT)
+
+    const restoreRefusals = declared.filter((variant) => variant.startsWith(RESTORE_PREFIX))
+    expect(restoreRefusals).toHaveLength(EXPECTED_RESTORE_REFUSAL_COUNT)
+    expect(Object.keys(STACK_RESTORE_REFUSAL_COPY).sort()).toEqual([...restoreRefusals].sort())
+
+    const messages = Object.values(STACK_RESTORE_REFUSAL_COPY)
+    expect(messages).toHaveLength(EXPECTED_RESTORE_REFUSAL_COUNT)
+    expect(new Set(messages).size).toBe(EXPECTED_RESTORE_REFUSAL_COUNT)
+  })
+})

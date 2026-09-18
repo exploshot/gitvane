@@ -48,6 +48,8 @@ export const STACK_ABORTABLE_OPERATION_STATES: readonly StackOperationState['kin
   'planned', 'running', 'paused',
 ]
 
+export const STACK_UNDOABLE_OPERATION_STATES: readonly StackOperationState['kind'][] = ['completed']
+
 export const FOREIGN_STACK_TOOL_LABELS = {
   ghStack: 'gh-stack',
   graphite: 'Graphite',
@@ -70,7 +72,21 @@ export const STACK_MEMBERSHIP_KEEP_LABELS = {
   imported: 'Use the imported stack membership',
 } as const satisfies Record<StackMembershipKeep, string>
 
+export type StackRestoreRefusal = Extract<IpcStackRefusal, `restackRestore${string}`>
+
+export const STACK_RESTORE_REFUSAL_COPY = {
+  restackRestoreOperationUnfinished: 'This restack never completed, so it kept no restore point to undo from.',
+  restackRestorePointMissing: 'A branch in this restack has no restore point, so the undo was refused.',
+  restackRestoreTipDiverged: 'A branch moved since this restack finished. Undoing it now would discard that work.',
+  restackRestoreStackChanged: 'The stack no longer holds every branch this restack touched, so the undo was refused.',
+  restackRestoreOperationInFlight: 'Another stack operation is still open. Finish or abort it before undoing this restack.',
+  restackRestoreOperationMismatch: 'That operation is not a restack of this stack, so it holds no restore point.',
+  restackRestoreStepUnsettled: 'This restack left a step unsettled, so its restore point cannot be trusted.',
+  restackRestoreBranchMissing: 'A branch this restack touched no longer exists, so the undo was refused.',
+} as const satisfies Record<StackRestoreRefusal, string>
+
 export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
+  ...STACK_RESTORE_REFUSAL_COPY,
   schemaVersionUnsupported: 'This stack was written by a newer version of GitVane. Update GitVane to continue.',
   foreignSchemaUnsupported: 'This foreign stack format is not supported by this version of GitVane.',
   foreignToolBusy: 'The foreign stack tool is mid-operation. Try the import again once it finishes.',
@@ -95,6 +111,7 @@ export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
 } as const
 
 export const STACK_JOB_RESTACK_PREFIX = 'stack-restack-'
+export const STACK_JOB_RESTORE_PREFIX = 'stack-restore-'
 export const STACK_FIRST_JOB_SEQUENCE = 0
 export const STACK_JOB_SEQUENCE_STEP = 1
 export const STACK_SHORT_OID_LENGTH = 7
@@ -134,6 +151,15 @@ export const STACK_COPY = {
   abort: 'Abort restack',
   aborting: 'Aborting…',
   operationPaused: (branch: string) => `Paused on ${branch}`,
+
+  undo: 'Undo restack',
+  undoConfirmQuestion: 'Move every branch in this stack back to the commit it sat on before the restack?',
+  undoConfirm: 'Undo the restack',
+  undoCancel: 'Keep the restack',
+  undoing: 'Undoing restack…',
+  undoFailed: 'The undo did not finish. Check the branch tips before retrying.',
+  undoRestored: (count: number) => `${count} ${count === 1 ? 'branch' : 'branches'} moved back to the pre-restack commit.`,
+  undoRestoredNone: 'Every branch was already at its pre-restack commit.',
 
   upstreamMergeBannerHeading: 'Upstream branch was merged',
   upstreamMergeBannerBody: (mergedBranch: string, newBaseBranch: string, childBranch: string) =>

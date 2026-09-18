@@ -6,6 +6,7 @@ import {
   foreignDetectionDigest,
   groupStackPreviewByVerdict,
   isStack,
+  isStackBackupRestore,
   isStackEdge,
   isStackImportPreview,
   isStackList,
@@ -19,6 +20,7 @@ import {
   stackPreviewHasConflicts,
   stackPreviewMovingRefCount,
   stackRefToBranchName,
+  stackRestoreMovedRefCount,
   stackUpstreamMergeProbeDigest,
   stackUpstreamMergeProbes,
   stackUpstreamMergeUnresolvedEdgeCount,
@@ -39,6 +41,7 @@ import {
   partiallyMergedDetectionFixture,
   providerBinding,
   RESTACKED_B_SHA,
+  stackBackupRestoreFixture,
   stackNodePreview,
   stackOperationFixture,
   stackPreviewFixture,
@@ -73,6 +76,27 @@ describe('useStackPlan type guards', () => {
     expect(isStackOperation({ id: 'x' })).toBe(false)
     expect(isStackOperationList([stackOperationFixture()])).toBe(true)
     expect(isStackOperationList([stackOperationFixture(), { id: 'x' }])).toBe(false)
+  })
+
+  it('counts only the restored refs whose oid actually changed', () => {
+    const operationId = stackOperationFixture().id
+    const movedBranches = ['feature/b', 'feature/c']
+    const unmovedBranches = ['feature/a']
+    const restore = stackBackupRestoreFixture(operationId, movedBranches, unmovedBranches)
+    expect(restore.restoredRefs).toHaveLength(movedBranches.length + unmovedBranches.length)
+    expect(stackRestoreMovedRefCount(restore)).toBe(movedBranches.length)
+    expect(stackRestoreMovedRefCount(stackBackupRestoreFixture(operationId, [], unmovedBranches))).toBe(0)
+    expect(stackRestoreMovedRefCount(stackBackupRestoreFixture(operationId, movedBranches))).toBe(movedBranches.length)
+  })
+
+  it('validates a backup restore and rejects one whose restored refs are malformed', () => {
+    const operationId = stackOperationFixture().id
+    const restore = stackBackupRestoreFixture(operationId, ['feature/b', 'feature/c'])
+    expect(restore.restoredRefs.length).toBeGreaterThan(1)
+    expect(isStackBackupRestore(restore)).toBe(true)
+    expect(isStackBackupRestore({ ...restore, restoredRefs: [{ ...restore.restoredRefs[0], restoredOid: null }] })).toBe(false)
+    expect(isStackBackupRestore({ ...restore, restoredRefs: [{ branchName: 'feature/b' }] })).toBe(false)
+    expect(isStackBackupRestore({ operationId, stackId: restore.stackId })).toBe(false)
   })
 
   it('rejects a stack whose provenance or operation state kind is not a modelled variant', () => {

@@ -1,6 +1,7 @@
 import type {
   ForeignStackTool,
   Stack,
+  StackBackupRestore,
   StackEdge,
   StackForeignSnapshot,
   StackImportPreview,
@@ -14,6 +15,7 @@ import type {
   StackOperationState,
   StackPreview,
   StackProvenance,
+  StackRestoredRef,
 } from '@/types/generated/bindings'
 
 const REF_HEADS_PREFIX = 'refs/heads/'
@@ -98,6 +100,20 @@ export function isStackOperation(value: unknown): value is StackOperation {
 
 export function isStackOperationList(value: unknown): value is StackOperation[] {
   return Array.isArray(value) && value.every(isStackOperation)
+}
+
+function isStackRestoredRef(value: unknown): value is StackRestoredRef {
+  return record(value) && typeof value.branchName === 'string' && typeof value.refName === 'string' &&
+    isOidString(value.restoredOid) && isOidString(value.revertedOid)
+}
+
+export function stackRestoreMovedRefCount(restore: StackBackupRestore): number {
+  return restore.restoredRefs.filter((entry) => entry.restoredOid !== entry.revertedOid).length
+}
+
+export function isStackBackupRestore(value: unknown): value is StackBackupRestore {
+  return record(value) && typeof value.operationId === 'string' && typeof value.stackId === 'string' &&
+    Array.isArray(value.restoredRefs) && value.restoredRefs.every(isStackRestoredRef)
 }
 
 const FOREIGN_STACK_TOOLS: readonly ForeignStackTool[] = ['ghStack', 'graphite', 'gitButler']

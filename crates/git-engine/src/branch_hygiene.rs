@@ -6,9 +6,9 @@ use shared_errors::{BranchHygieneRejection, Error, StackRejection};
 use shared_types::{
     BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
     BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence,
-    BranchScanLimitEvidence, BranchSupersededEvidence, BranchUnclassifiedReason,
-    BranchWorktreeBinding, BranchWorktreeCleanliness, StackMergeDetection, StackMergeKind,
-    StackMergeProviderHint,
+    BranchScanLimitEvidence, BranchSupersededEvidence, BranchTipUnresolvedCause,
+    BranchUnclassifiedReason, BranchWorktreeBinding, BranchWorktreeCleanliness,
+    StackMergeDetection, StackMergeKind, StackMergeProviderHint,
 };
 
 use crate::repository::{git_err, open_repository};
@@ -37,6 +37,8 @@ const REMOTE_PATH_SEPARATOR: char = '/';
 const CLEANLINESS_RANK_CLEAN: u8 = 0;
 const CLEANLINESS_RANK_UNAVAILABLE: u8 = 1;
 const CLEANLINESS_RANK_DIRTY: u8 = 2;
+const UNRESOLVED_TIP_NEITHER_DIRECT_NOR_SYMBOLIC: &str =
+    "branch ref has neither a direct nor a symbolic target";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BranchHygieneLimits {
@@ -86,6 +88,12 @@ struct ListedBranch {
     tip_commit: TipCommit,
 }
 
+struct UnresolvedBranch {
+    branch_name: String,
+    is_head: bool,
+    cause: BranchTipUnresolvedCause,
+}
+
 enum TipCommit {
     Readable { last_activity_unix_seconds: i64 },
     Unreadable { message: String },
@@ -125,11 +133,14 @@ pub fn classify_local_branches(
     let base_ref_name = reference_name(&base_reference)?;
     let base_tip = base_reference.peel_to_commit().map_err(|err| git_err(OPERATION, err))?.id();
 
-    let listed = listed_branches(&repository, &base_ref_name, &limits)?;
+    let (listed, unresolved) = listed_branches(&repository, &base_ref_name, &limits)?;
     let bindings = worktree_bindings(repo_path, &limits)?;
     let detector = StackMergeDetector::open(repo_path, limits.max_walk_commits)?;
 
-    let mut entries = Vec::with_capacity(listed.len());
+    let mut entries = Vec::with_capacity(listed.len() + unresolved.len());
+    for branch in unresolved {
+        entries.push(unresolved_hygiene_entry(branch, &bindings));
+    }
     for branch in listed {
         let upstream = match upstream_binding(&repository, &branch) {
             Ok(upstream) => upstream,
@@ -168,10 +179,11 @@ fn listed_branches(
     repository: &Repository,
     base_ref_name: &str,
     limits: &BranchHygieneLimits,
-) -> Result<Vec<ListedBranch>, Error> {
+) -> Result<(Vec<ListedBranch>, Vec<UnresolvedBranch>), Error> {
     let branches =
         repository.branches(Some(BranchType::Local)).map_err(|err| git_err(OPERATION, err))?;
     let mut listed = Vec::new();
+    let mut unresolved = Vec::new();
     let mut count = 0usize;
     for entry in branches {
         let (branch, _) = entry.map_err(|err| git_err(OPERATION, err))?;
@@ -185,9 +197,9 @@ fn listed_branches(
         }
         let branch_name = branch_short_name(&branch)?;
         let Some(tip) = branch.get().target() else {
-            return Err(Error::BranchHygiene {
-                reason: BranchHygieneRejection::BranchTipUnresolved { branch_name },
-            });
+            let cause = branch_tip_unresolved_cause(branch.get());
+            unresolved.push(UnresolvedBranch { branch_name, is_head: branch.is_head(), cause });
+            continue;
         };
         let tip_commit = match repository.find_commit(tip) {
             Ok(commit) => {
@@ -211,7 +223,36 @@ fn listed_branches(
             },
         });
     }
-    Ok(listed)
+    Ok((listed, unresolved))
+}
+
+fn branch_tip_unresolved_cause(reference: &Reference<'_>) -> BranchTipUnresolvedCause {
+    match reference.symbolic_target() {
+        Ok(Some(_)) => BranchTipUnresolvedCause::Symbolic,
+        Ok(None) => BranchTipUnresolvedCause::Other {
+            message: UNRESOLVED_TIP_NEITHER_DIRECT_NOR_SYMBOLIC.to_string(),
+        },
+        Err(err) => {
+            BranchTipUnresolvedCause::Other { message: git_err(OPERATION, err).to_string() }
+        }
+    }
+}
+
+fn unresolved_hygiene_entry(
+    branch: UnresolvedBranch,
+    bindings: &BTreeMap<String, BranchWorktreeBinding>,
+) -> BranchHygieneEntry {
+    BranchHygieneEntry {
+        worktree: bindings.get(&branch.branch_name).cloned(),
+        branch_name: branch.branch_name,
+        tip_oid: None,
+        is_head: branch.is_head,
+        upstream_ref: None,
+        last_activity_unix_seconds: None,
+        verdict: BranchHygieneVerdict::Unclassified {
+            reason: BranchUnclassifiedReason::TipUnresolved { cause: branch.cause },
+        },
+    }
 }
 
 fn hygiene_entry(
@@ -227,7 +268,7 @@ fn hygiene_entry(
     BranchHygieneEntry {
         worktree: bindings.get(&branch.branch_name).cloned(),
         branch_name: branch.branch_name,
-        tip_oid: branch.tip.to_string(),
+        tip_oid: Some(branch.tip.to_string()),
         is_head: branch.is_head,
         upstream_ref,
         last_activity_unix_seconds,
@@ -597,11 +638,12 @@ fn worktree_bindings(
         let Some(branch_name) = worktree.branch_name.clone() else {
             continue;
         };
-        let cleanliness = worktree_cleanliness(&worktree.path, worktree.prunable);
+        let outcome = worktree_cleanliness(&worktree.path, worktree.prunable);
         let binding = BranchWorktreeBinding {
             is_current: current.as_deref() == Some(worktree.path.as_str()),
             path: worktree.path,
-            cleanliness,
+            cleanliness: outcome.cleanliness,
+            unavailable_reason: outcome.unavailable_reason,
             locked: worktree.locked,
             prunable: worktree.prunable,
         };
@@ -628,14 +670,31 @@ fn cleanliness_rank(cleanliness: BranchWorktreeCleanliness) -> u8 {
     }
 }
 
-fn worktree_cleanliness(worktree_path: &str, prunable: bool) -> BranchWorktreeCleanliness {
+struct WorktreeCleanlinessOutcome {
+    cleanliness: BranchWorktreeCleanliness,
+    unavailable_reason: Option<String>,
+}
+
+fn worktree_cleanliness(worktree_path: &str, prunable: bool) -> WorktreeCleanlinessOutcome {
     if prunable {
-        return BranchWorktreeCleanliness::Unavailable;
+        return WorktreeCleanlinessOutcome {
+            cleanliness: BranchWorktreeCleanliness::Unavailable,
+            unavailable_reason: None,
+        };
     }
     match worktree_has_local_changes(worktree_path) {
-        Ok(true) => BranchWorktreeCleanliness::Dirty,
-        Ok(false) => BranchWorktreeCleanliness::Clean,
-        Err(_) => BranchWorktreeCleanliness::Unavailable,
+        Ok(true) => WorktreeCleanlinessOutcome {
+            cleanliness: BranchWorktreeCleanliness::Dirty,
+            unavailable_reason: None,
+        },
+        Ok(false) => WorktreeCleanlinessOutcome {
+            cleanliness: BranchWorktreeCleanliness::Clean,
+            unavailable_reason: None,
+        },
+        Err(error) => WorktreeCleanlinessOutcome {
+            cleanliness: BranchWorktreeCleanliness::Unavailable,
+            unavailable_reason: Some(error.to_string()),
+        },
     }
 }
 

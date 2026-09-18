@@ -96,6 +96,7 @@ const ROOT_SHA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 const MAIN_BRANCH = 'main'
 const STACK_ID = 'qa-stack'
 const STACK_BRANCH = 'feature/qa-stack'
+const SYMBOLIC_BRANCH = 'wip/qa-symbolic'
 const STACK_OPERATION_ID = '00000000-0000-4000-8000-000000000001'
 const STACK_TIMESTAMP_MS = 1788512400000
 const STACK_EDGE: StackEdge = {
@@ -326,6 +327,13 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
           forkOid: ROOT_SHA, branchCommitsSinceFork: [], branchPathsSinceFork: [],
           unmergedPaths: [], conflictingPaths: [],
         },
+      },
+    }, {
+      branchName: SYMBOLIC_BRANCH, tipOid: null, isHead: false, upstreamRef: null,
+      lastActivityUnixSeconds: null, worktree: null,
+      verdict: {
+        kind: 'unclassified',
+        reason: { kind: 'tipUnresolved', cause: { kind: 'symbolic' } },
       },
     }],
   }),

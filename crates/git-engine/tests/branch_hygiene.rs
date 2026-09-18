@@ -8,7 +8,8 @@ use git_engine::{classify_local_branches, BranchHygieneLimits};
 use shared_errors::{BranchHygieneRejection, Error, StackRejection};
 use shared_types::{
     BranchContentEquivalence, BranchContentVerdict, BranchHygieneEntry, BranchHygieneReport,
-    BranchHygieneVerdict, BranchUnclassifiedReason, BranchWorktreeCleanliness,
+    BranchHygieneVerdict, BranchTipUnresolvedCause, BranchUnclassifiedReason,
+    BranchWorktreeCleanliness,
 };
 
 const FILE_MODE: i32 = 0o100644;
@@ -39,6 +40,7 @@ const BOUNDED_BRANCH: &str = "wip/bounded";
 const LINKED_BRANCH: &str = "wip/linked";
 const LINKED_WORKTREE_NAME: &str = "linked";
 const SYMBOLIC_BRANCH_REF: &str = "refs/heads/wip/symbolic";
+const SYMBOLIC_BRANCH_NAME: &str = "wip/symbolic";
 const PACKED_REFS_FILE: &str = "packed-refs";
 const PACKED_REFS_HEADER: &str = "# pack-refs with: peeled fully-peeled sorted \n";
 const NON_UTF8_REF_BYTE: u8 = 0xff;
@@ -75,7 +77,8 @@ const WORKTREE_ADMIN_DIR: &str = "worktrees";
 const INDEX_FILE: &str = "index";
 const CORRUPT_INDEX_CONTENT: &[u8] = b"not a git index";
 const EXPECTED_TWO_BRANCHES: usize = 2;
-const EXPECTED_BOUND_WORKTREES: usize = 2;
+const EXPECTED_TOTAL_WORKTREE_RECORDS: usize = 2;
+const EXPECTED_WORKTREE_RECORDS_FOR_BRANCH: usize = 2;
 
 struct ScratchRepo {
     repo: Repository,
@@ -205,7 +208,7 @@ fn replayed_then_amended_branch_is_superseded_with_naming_evidence() {
     assert_eq!(report.entries.len(), 1);
 
     let entry = entry(&report, WIP_BRANCH);
-    assert_eq!(entry.tip_oid, branch_tip.to_string());
+    assert_eq!(entry.tip_oid, Some(branch_tip.to_string()));
     let BranchHygieneVerdict::Superseded { evidence } = &entry.verdict else {
         panic!("expected superseded, got {:?}", entry.verdict);
     };
@@ -693,20 +696,35 @@ fn every_verdict_variant_is_produced_by_the_classifier() {
 }
 
 #[test]
-fn a_branch_ref_without_a_commit_is_refused() {
+fn a_symbolic_branch_ref_is_unclassified_and_the_others_still_classify() {
     let scratch = init_repo("hygiene-symbolic");
     let repo = &scratch.repo;
     let root = root_commit(repo);
-    set_branch(repo, BASE_BRANCH, root);
+    let base_tip = commit_with_files(repo, root, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    let diverged_tip =
+        commit_with_files(repo, root, FEATURE_MESSAGE, &[(UNIQUE_FILE, UNIQUE_CONTENT)]);
+    set_branch(repo, BASE_BRANCH, base_tip);
+    set_branch(repo, DIVERGED_BRANCH, diverged_tip);
     repo.reference_symbolic(SYMBOLIC_BRANCH_REF, BASE_REF_NAME, true, "symbolic branch").unwrap();
 
-    let refused = classify_local_branches(scratch.path(), BASE_BRANCH, limits());
-    let BranchHygieneRejection::BranchTipUnresolved { branch_name } =
-        rejection(refused.unwrap_err())
-    else {
-        panic!("expected BranchTipUnresolved");
+    let report = classify(&scratch);
+    assert_eq!(report.entries.len(), EXPECTED_TWO_BRANCHES);
+
+    let symbolic = entry(&report, SYMBOLIC_BRANCH_NAME);
+    assert_eq!(symbolic.tip_oid, None);
+    assert_eq!(symbolic.last_activity_unix_seconds, None);
+    let BranchHygieneVerdict::Unclassified { reason } = &symbolic.verdict else {
+        panic!("expected unclassified, got {:?}", symbolic.verdict);
     };
-    assert!(SYMBOLIC_BRANCH_REF.ends_with(&branch_name));
+    let BranchUnclassifiedReason::TipUnresolved { cause } = reason else {
+        panic!("expected a tip-unresolved reason, got {reason:?}");
+    };
+    assert_eq!(cause, &BranchTipUnresolvedCause::Symbolic);
+
+    assert!(matches!(
+        entry(&report, DIVERGED_BRANCH).verdict,
+        BranchHygieneVerdict::Diverged { .. }
+    ));
 }
 
 #[test]
@@ -784,17 +802,6 @@ fn every_branch_hygiene_rejection_variant_is_produced_or_named_unreachable() {
         classify_local_branches(base.path(), BASE_BRANCH, branch_bound).unwrap_err(),
     ));
 
-    let symbolic = init_repo("hygiene-parity-symbolic");
-    let symbolic_root = root_commit(&symbolic.repo);
-    set_branch(&symbolic.repo, BASE_BRANCH, symbolic_root);
-    symbolic
-        .repo
-        .reference_symbolic(SYMBOLIC_BRANCH_REF, BASE_REF_NAME, true, "symbolic branch")
-        .unwrap();
-    reasons.push(rejection(
-        classify_local_branches(symbolic.path(), BASE_BRANCH, limits()).unwrap_err(),
-    ));
-
     let packed_repo = init_repo("hygiene-parity-packed");
     let packed_root = root_commit(&packed_repo.repo);
     set_branch(&packed_repo.repo, BASE_BRANCH, packed_root);
@@ -866,8 +873,7 @@ fn rejection_ordinal(reason: &BranchHygieneRejection) -> usize {
         BranchHygieneRejection::TooManyWorktrees { .. } => 3,
         BranchHygieneRejection::ScanBoundOutOfRange { .. } => 4,
         BranchHygieneRejection::BranchDetectionRefused { .. } => 5,
-        BranchHygieneRejection::BranchTipUnresolved { .. } => 6,
-        BranchHygieneRejection::RefNameNotUtf8 { .. } => 7,
+        BranchHygieneRejection::RefNameNotUtf8 { .. } => 6,
     }
 }
 
@@ -888,7 +894,7 @@ fn a_branch_tip_that_is_not_a_commit_is_unclassified_without_losing_the_report()
     let report = classify(&scratch);
     assert_eq!(report.entries.len(), EXPECTED_TWO_BRANCHES);
     let broken = entry(&report, TREE_TIP_BRANCH);
-    assert_eq!(broken.tip_oid, tree_oid.to_string());
+    assert_eq!(broken.tip_oid, Some(tree_oid.to_string()));
     assert_eq!(broken.last_activity_unix_seconds, None);
     let BranchHygieneVerdict::Unclassified { reason } = &broken.verdict else {
         panic!("expected unclassified, got {:?}", broken.verdict);
@@ -931,7 +937,7 @@ fn a_worktree_whose_status_cannot_be_read_reports_unavailable_without_losing_the
     assert!(Repository::open(&linked.worktree.path).unwrap().statuses(None).is_err());
 
     let records = git_engine::list_worktrees(scratch.path()).unwrap();
-    assert_eq!(records.len(), EXPECTED_BOUND_WORKTREES);
+    assert_eq!(records.len(), EXPECTED_TOTAL_WORKTREE_RECORDS);
     assert!(records
         .iter()
         .any(|record| !record.prunable && record.branch_name.as_deref() == Some(LINKED_BRANCH)));
@@ -941,6 +947,7 @@ fn a_worktree_whose_status_cannot_be_read_reports_unavailable_without_losing_the
     let binding = entry(&report, LINKED_BRANCH).worktree.as_ref().unwrap();
     assert!(!binding.prunable);
     assert_eq!(binding.cleanliness, BranchWorktreeCleanliness::Unavailable);
+    assert!(binding.unavailable_reason.as_deref().is_some_and(|reason| !reason.is_empty()));
     assert!(matches!(entry(&report, LINKED_BRANCH).verdict, BranchHygieneVerdict::Diverged { .. }));
 }
 
@@ -971,7 +978,7 @@ fn a_prunable_worktree_does_not_mask_the_live_worktree_for_the_same_branch() {
         .iter()
         .filter(|record| record.branch_name.as_deref() == Some(LINKED_BRANCH))
         .count();
-    assert_eq!(bound, EXPECTED_BOUND_WORKTREES);
+    assert_eq!(bound, EXPECTED_WORKTREE_RECORDS_FOR_BRANCH);
 
     let report = classify(&scratch);
     assert_eq!(report.entries.len(), 1);

@@ -25,7 +25,6 @@ pub enum IpcBranchHygieneRefusal {
     TooManyWorktrees,
     ScanBoundOutOfRange,
     BranchDetectionRefused,
-    BranchTipUnresolved,
     RefNameNotUtf8,
 }
 
@@ -47,9 +46,6 @@ impl From<&shared_errors::BranchHygieneRejection> for IpcBranchHygieneRefusal {
             }
             shared_errors::BranchHygieneRejection::BranchDetectionRefused { .. } => {
                 Self::BranchDetectionRefused
-            }
-            shared_errors::BranchHygieneRejection::BranchTipUnresolved { .. } => {
-                Self::BranchTipUnresolved
             }
             shared_errors::BranchHygieneRejection::RefNameNotUtf8 { .. } => Self::RefNameNotUtf8,
         }

@@ -14,8 +14,6 @@ pub enum BranchHygieneRejection {
     ScanBoundOutOfRange { bound: usize, min: usize, max: usize },
     #[error("branch '{branch_name}' at {tip_oid} could not be compared: {reason}")]
     BranchDetectionRefused { branch_name: String, tip_oid: String, reason: Box<StackRejection> },
-    #[error("branch '{branch_name}' has no commit at its tip")]
-    BranchTipUnresolved { branch_name: String },
     #[error("ref '{ref_name}' is not valid UTF-8 and cannot be classified")]
     RefNameNotUtf8 { ref_name: String },
 }

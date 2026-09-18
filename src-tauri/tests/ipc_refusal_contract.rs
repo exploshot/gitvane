@@ -389,7 +389,6 @@ fn branch_hygiene_refusals_preserve_codes_and_serialize_only_discriminants() {
             },
             "branchDetectionRefused",
         ),
-        (Reason::BranchTipUnresolved { branch_name: "wip/amended".into() }, "branchTipUnresolved"),
         (Reason::RefNameNotUtf8 { ref_name: "refs/heads/broken".into() }, "refNameNotUtf8"),
     ];
     let source = include_str!("../../crates/shared-errors/src/branch_hygiene.rs");

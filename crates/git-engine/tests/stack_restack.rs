@@ -88,6 +88,25 @@ const SYNTHETIC_ANCHOR_RESULT_CONTENT: &str = "a-trunk\nb\nc\nd-pr1\ne\n";
 const SYNTHETIC_ANCHOR_PR4_RESULT_CONTENT: &str = "a-trunk\nb\nc\nd-pr1\ne-pr4\n";
 const SYNTHETIC_ANCHOR_INSERTED_RESULT_CONTENT: &str = "z\na\nb\nc\nd-pr1\ne\n";
 const SYNTHETIC_ANCHOR_WHITESPACE_RESULT_CONTENT: &str = "a-trunk\nb\nc \nd-pr1\ne\n";
+const ANCHOR_BRANCHES: [&str; 2] = [PR3_BRANCH, PR4_BRANCH];
+const PR3_PARTIAL_REVERT_CONTENT: &str = "a\nb\nc-fixed\nd-pr1\ne\n";
+const REPAIRED_ANCHOR_RESULT_CONTENT: &str = "a-trunk\nb\nc-fixed\nd-pr1\ne\n";
+const TRUNK_TAIL_EDIT_CONTENT: &str = "a\nb\nc-branch\nd-pr1\ne-trunk\n";
+const ANCHOR_HAND_RESOLVED_CONTENT: &str = "a\nb\nc-resolved\nd-pr1\ne\n";
+const ANCHOR_HAND_RESOLVED_PR4_CONTENT: &str = "a\nb\nc-resolved\nd-pr1\ne-pr4\n";
+const SYNTHETIC_ANCHOR_TAIL_RESULT_CONTENT: &str = "a\nb\nc\nd-pr1\ne-trunk\n";
+const SYNTHETIC_ANCHOR_TAIL_RESOLVED_CONTENT: &str = "a\nb\nc\nd-pr1\ne-merged\n";
+const REPEATED_ROOT_CONTENT: &str = "alpha\ndup\nbeta\ndup\ngamma\n";
+const REPEATED_FIRST_EDIT_CONTENT: &str = "alpha\ndup\nbeta-pr1\ndup\ngamma\n";
+const REPEATED_BRANCH_EDIT_CONTENT: &str = "alpha-branch\ndup\nbeta-pr1\ndup\ngamma\n";
+const REPEATED_TRUNK_FIRST_OCCURRENCE_CONTENT: &str =
+    "alpha-branch\ndup-trunk\nbeta-pr1\ndup\ngamma\n";
+const REPEATED_SECOND_OCCURRENCE_EDIT_CONTENT: &str =
+    "alpha-branch\ndup\nbeta-pr1\ndup-pr3\ngamma\n";
+const REPEATED_DESCENDANT_EDIT_CONTENT: &str = "alpha-branch\ndup\nbeta-pr1\ndup-pr3\ngamma-pr4\n";
+const REPEATED_RESTACKED_PR3_CONTENT: &str = "alpha-branch\ndup-trunk\nbeta-pr1\ndup-pr3\ngamma\n";
+const REPEATED_RESTACKED_PR4_CONTENT: &str =
+    "alpha-branch\ndup-trunk\nbeta-pr1\ndup-pr3\ngamma-pr4\n";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fault {
@@ -631,32 +650,68 @@ fn sibling_conflicts_scenario(name: &str) -> Scenario {
     })
 }
 
-// NGG-372 M3: detect the real PR1+PR2 squash and derive PR3's reparented edge.
+struct AnchorLayers<'c> {
+    root: &'c str,
+    first_edit: &'c str,
+    branch_head: &'c str,
+    trunk_edit: &'c str,
+    revert: &'c str,
+    descendant_edit: &'c str,
+}
+
 fn synthetic_anchor_fixture(
     name: &str,
     trunk_edit_content: &str,
     pr3_revert_content: &str,
 ) -> Scenario {
+    anchor_fixture(
+        name,
+        AnchorLayers {
+            root: ROOT_CONTENT,
+            first_edit: PR1_EDIT_CONTENT,
+            branch_head: BRANCH_C_EDIT_CONTENT,
+            trunk_edit: trunk_edit_content,
+            revert: pr3_revert_content,
+            descendant_edit: PR4_EDIT_CONTENT,
+        },
+    )
+}
+
+fn repeated_line_anchor_fixture(name: &str) -> Scenario {
+    anchor_fixture(
+        name,
+        AnchorLayers {
+            root: REPEATED_ROOT_CONTENT,
+            first_edit: REPEATED_FIRST_EDIT_CONTENT,
+            branch_head: REPEATED_BRANCH_EDIT_CONTENT,
+            trunk_edit: REPEATED_TRUNK_FIRST_OCCURRENCE_CONTENT,
+            revert: REPEATED_SECOND_OCCURRENCE_EDIT_CONTENT,
+            descendant_edit: REPEATED_DESCENDANT_EDIT_CONTENT,
+        },
+    )
+}
+
+// NGG-372 M3: detect the real PR1+PR2 squash and derive PR3's reparented edge.
+fn anchor_fixture(name: &str, layers: AnchorLayers<'_>) -> Scenario {
     let fixture = BareRemoteFixture::new(name);
     let start = fixture.local.refname_to_id(MAIN_REF).unwrap();
-    let root = commit_file(&fixture.local, start, TRACKED_FILE, ROOT_CONTENT, "root");
-    let pr1_tip = commit_file(&fixture.local, root, TRACKED_FILE, PR1_EDIT_CONTENT, "pr1 edits d");
+    let root = commit_file(&fixture.local, start, TRACKED_FILE, layers.root, "root");
+    let pr1_tip = commit_file(&fixture.local, root, TRACKED_FILE, layers.first_edit, "pr1 edits d");
     let branch_head =
-        commit_file(&fixture.local, pr1_tip, TRACKED_FILE, BRANCH_C_EDIT_CONTENT, "pr2 edits c");
+        commit_file(&fixture.local, pr1_tip, TRACKED_FILE, layers.branch_head, "pr2 edits c");
     fixture
         .local
         .reference(&format!("{REF_PREFIX}{PR2_BRANCH}"), branch_head, true, REF_LOG)
         .unwrap();
     let squash =
-        commit_file(&fixture.local, root, TRACKED_FILE, BRANCH_C_EDIT_CONTENT, "squash pr1+pr2");
+        commit_file(&fixture.local, root, TRACKED_FILE, layers.branch_head, "squash pr1+pr2");
     fixture.local.reference(MAIN_REF, squash, true, REF_LOG).unwrap();
     let trunk_tip =
-        commit_file(&fixture.local, squash, TRACKED_FILE, trunk_edit_content, "concurrent edit");
+        commit_file(&fixture.local, squash, TRACKED_FILE, layers.trunk_edit, "concurrent edit");
     fixture.local.reference(MAIN_REF, trunk_tip, true, REF_LOG).unwrap();
-    let pr3_tip =
-        commit_file(&fixture.local, branch_head, TRACKED_FILE, pr3_revert_content, "revert");
+    let pr3_tip = commit_file(&fixture.local, branch_head, TRACKED_FILE, layers.revert, "revert");
     fixture.local.reference(&format!("{REF_PREFIX}{PR3_BRANCH}"), pr3_tip, true, REF_LOG).unwrap();
-    let pr4_tip = commit_file(&fixture.local, pr3_tip, TRACKED_FILE, PR4_EDIT_CONTENT, "pr4");
+    let pr4_tip = commit_file(&fixture.local, pr3_tip, TRACKED_FILE, layers.descendant_edit, "pr4");
     fixture.local.reference(&format!("{REF_PREFIX}{PR4_BRANCH}"), pr4_tip, true, REF_LOG).unwrap();
 
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
@@ -1050,6 +1105,42 @@ fn join_merge_gate_scenario(name: &str) -> Scenario {
     let originals =
         vec![(BRANCH_B.to_string(), b), (BRANCH_C.to_string(), c), (BRANCH_D.to_string(), d)];
     Scenario { fixture, validated, originals, trunk: trunk_after_merge }
+}
+
+fn lca_of_fork_and_trunk(scenario: &Scenario) -> Oid {
+    let repo = scenario.repo();
+    let fork = parent_of(repo, scenario.original(PR3_BRANCH));
+    repo.merge_base(fork, scenario.trunk).unwrap()
+}
+
+fn lca_merge_conflicts(scenario: &Scenario) -> bool {
+    let repo = scenario.repo();
+    let pr3_original = repo.find_commit(scenario.original(PR3_BRANCH)).unwrap();
+    let split = repo.find_commit(lca_of_fork_and_trunk(scenario)).unwrap();
+    let ancestor = split.tree().unwrap();
+    let ours = repo.find_commit(scenario.trunk).unwrap().tree().unwrap();
+    let theirs = pr3_original.tree().unwrap();
+    let index = repo.merge_trees(&ancestor, &ours, &theirs, None).unwrap();
+    index.has_conflicts()
+}
+
+fn fork_of(scenario: &Scenario, branch_name: &str) -> Oid {
+    let edge = scenario
+        .validated
+        .stack()
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == branch_name && edge.primary)
+        .unwrap();
+    Oid::from_str(&edge.fork_oid).unwrap()
+}
+
+fn tree_of(repo: &Repository, oid: Oid) -> Oid {
+    repo.find_commit(oid).unwrap().tree_id()
+}
+
+fn paused_branches(operation: &StackOperation) -> Vec<&str> {
+    paused(operation).iter().map(|pause| pause.branch_name.as_str()).collect()
 }
 
 fn tier1_direct_merge_conflicts(scenario: &Scenario) -> bool {
@@ -1890,6 +1981,206 @@ fn a_cancelled_restack_suspends_at_the_next_node_without_a_pause_worktree() {
     assert_eq!(resumed.state, StackOperationState::Completed);
     assert_eq!(trees_of(&scenario, &LINEAR_BRANCHES), expected);
     assert_eq!(parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_A)), scenario.trunk);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn an_lca_anchored_merge_conflicts_where_the_repaired_fork_anchor_replays_the_edit_cleanly() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-lca-anchor-baseline",
+        TRUNK_NEAR_EDIT_CONTENT,
+        PR3_PARTIAL_REVERT_CONTENT,
+    );
+    let repo = scenario.repo();
+    let fork = parent_of(repo, scenario.original(PR3_BRANCH));
+    let split = lca_of_fork_and_trunk(&scenario);
+    assert_ne!(split, fork);
+    assert!(repo.graph_descendant_of(fork, split).unwrap());
+    assert!(lca_merge_conflicts(&scenario));
+    assert!(!tier1_direct_merge_conflicts(&scenario));
+
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::Clean);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    let pr3_tip = tip(repo, PR3_BRANCH);
+    assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), REPAIRED_ANCHOR_RESULT_CONTENT);
+    assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn continue_after_a_hand_resolution_on_a_synthetic_anchor_node_restacks_its_descendant() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-anchor-continue",
+        TRUNK_TOUCHING_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    assert_eq!(scenario.validated.ordered_nodes().len(), ANCHOR_BRANCHES.len());
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused_branches(&operation), vec![PR3_BRANCH]);
+    assert_eq!(paused(&operation)[0].blocked_descendants, vec![PR4_BRANCH.to_string()]);
+
+    resolve_pause(&operation, PR3_BRANCH, ANCHOR_HAND_RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, PR3_BRANCH, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(journal.operation.as_ref(), Some(&completed));
+    let repo = scenario.repo();
+    let pr3_tip = tip(repo, PR3_BRANCH);
+    let pr4_tip = tip(repo, PR4_BRANCH);
+    assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), ANCHOR_HAND_RESOLVED_CONTENT);
+    assert_eq!(file_at(repo, pr4_tip, TRACKED_FILE), ANCHOR_HAND_RESOLVED_PR4_CONTENT);
+    assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
+    assert_eq!(parent_of(repo, pr4_tip), pr3_tip);
+    let applied: Vec<&str> = completed
+        .steps
+        .iter()
+        .filter(|step| step.state == StackStepState::Applied)
+        .map(|step| step.branch_name.as_str())
+        .collect();
+    assert_eq!(applied, ANCHOR_BRANCHES.to_vec());
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn skip_on_a_synthetic_anchor_node_leaves_it_and_its_descendant_at_their_original_tips() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-anchor-skip",
+        TRUNK_TOUCHING_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    assert_eq!(scenario.validated.ordered_nodes().len(), ANCHOR_BRANCHES.len());
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused_branches(&operation), vec![PR3_BRANCH]);
+
+    let completed = run_skip(&scenario, &operation, PR3_BRANCH, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(journal.operation.as_ref(), Some(&completed));
+    let repo = scenario.repo();
+    assert_eq!(tip(repo, PR3_BRANCH), scenario.original(PR3_BRANCH));
+    assert_eq!(tip(repo, PR4_BRANCH), scenario.original(PR4_BRANCH));
+    let skipped: Vec<&StackOperationStep> =
+        completed.steps.iter().filter(|step| step.state == StackStepState::Skipped).collect();
+    let skipped_branches: Vec<&str> =
+        skipped.iter().map(|step| step.branch_name.as_str()).collect();
+    assert_eq!(skipped_branches, vec![PR3_BRANCH]);
+    match &skipped[0].action {
+        StackStepAction::RefUpdate { expected_oid, new_oid, .. } => {
+            assert_eq!(expected_oid, new_oid)
+        }
+        other => panic!("expected a ref update step: {other:?}"),
+    }
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn abort_on_a_synthetic_anchor_node_restores_every_ref_and_removes_its_backups() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-anchor-abort",
+        TRUNK_TOUCHING_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused_branches(&operation), vec![PR3_BRANCH]);
+    assert_eq!(restack_backups(scenario.repo()).len(), ANCHOR_BRANCHES.len());
+    let pause_path = PathBuf::from(&paused(&operation)[0].worktree_path);
+    assert!(pause_path.exists());
+
+    let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
+
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    assert_eq!(journal.operation.as_ref(), Some(&aborted));
+    scenario.assert_refs_at_originals();
+    assert!(restack_backups(scenario.repo()).is_empty());
+    assert!(!pause_path.exists());
+    assert_no_restack_residue(&scenario);
+
+    let finished = run_continue(&scenario, &aborted, PR3_BRANCH, &mut journal).unwrap_err();
+    assert_eq!(
+        stack_rejection(finished),
+        StackRejection::RestackOperationFinished { operation_id: OPERATION_ID.to_string() }
+    );
+}
+
+#[test]
+fn a_descendant_asks_for_its_own_synthetic_anchor_and_pauses_because_it_repeats_its_fork_tree() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-anchor-descendant",
+        TRUNK_TAIL_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    let repo = scenario.repo();
+    assert_eq!(parent_branch(&scenario, PR4_BRANCH), PR3_BRANCH);
+    assert_eq!(fork_of(&scenario, PR4_BRANCH), scenario.original(PR3_BRANCH));
+    let squash = parent_of(repo, scenario.trunk);
+    let branch_head = parent_of(repo, scenario.original(PR3_BRANCH));
+    assert_eq!(tree_of(repo, squash), tree_of(repo, branch_head));
+    assert!(!tier1_direct_merge_conflicts(&scenario));
+
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, PR4_BRANCH), StackNodePreviewVerdict::NeedsResolution);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    assert_eq!(paused_branches(&operation), vec![PR4_BRANCH]);
+    assert_eq!(paused(&operation)[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    let pr3_tip = tip(repo, PR3_BRANCH);
+    assert_ne!(pr3_tip, scenario.original(PR3_BRANCH));
+    assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
+    assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), SYNTHETIC_ANCHOR_TAIL_RESULT_CONTENT);
+    assert_eq!(tip(repo, PR4_BRANCH), scenario.original(PR4_BRANCH));
+
+    resolve_pause(&operation, PR4_BRANCH, SYNTHETIC_ANCHOR_TAIL_RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, PR4_BRANCH, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    let pr4_tip = tip(repo, PR4_BRANCH);
+    assert_eq!(file_at(repo, pr4_tip, TRACKED_FILE), SYNTHETIC_ANCHOR_TAIL_RESOLVED_CONTENT);
+    assert_eq!(parent_of(repo, pr4_tip), pr3_tip);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_restack_edits_the_repeated_line_the_picked_commit_touched_and_keeps_the_trunk_edit_above_it() {
+    let scenario = repeated_line_anchor_fixture("restack-anchor-repeated-line");
+    let repo = scenario.repo();
+    assert_eq!(scenario.validated.ordered_nodes().len(), ANCHOR_BRANCHES.len());
+    assert!(!tier1_direct_merge_conflicts(&scenario));
+    assert_eq!(
+        file_at(repo, scenario.trunk, TRACKED_FILE),
+        REPEATED_TRUNK_FIRST_OCCURRENCE_CONTENT
+    );
+    assert_eq!(
+        file_at(repo, scenario.original(PR3_BRANCH), TRACKED_FILE),
+        REPEATED_SECOND_OCCURRENCE_EDIT_CONTENT
+    );
+
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, PR4_BRANCH), StackNodePreviewVerdict::Clean);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    let pr3_tip = tip(repo, PR3_BRANCH);
+    let pr4_tip = tip(repo, PR4_BRANCH);
+    assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), REPEATED_RESTACKED_PR3_CONTENT);
+    assert_eq!(file_at(repo, pr4_tip, TRACKED_FILE), REPEATED_RESTACKED_PR4_CONTENT);
+    assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
+    assert_eq!(parent_of(repo, pr4_tip), pr3_tip);
     assert_no_restack_residue(&scenario);
 }
 

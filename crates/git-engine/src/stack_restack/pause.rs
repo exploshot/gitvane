@@ -15,7 +15,7 @@ use super::refs::{
 };
 use super::replay::{
     commit_like, conflicted_paths, is_join_merge, line_commits, merge_commit_like, replay_commits,
-    Conflict, Replay, ReplayContext, RestackLine,
+    Halt, HaltCause, Replay, ReplayContext, RestackLine,
 };
 use super::synthetic_anchor::Anchors;
 use crate::repository::git_err;
@@ -69,7 +69,7 @@ pub(super) struct Materialized {
 
 pub(super) enum Resolution {
     Resolved(Oid),
-    Paused(Vec<String>),
+    Paused { conflicted_paths: Vec<String>, cause: HaltCause },
 }
 
 pub(super) fn materialize(
@@ -77,7 +77,7 @@ pub(super) fn materialize(
     worktree_root: &Path,
     operation_id: &StackOperationId,
     line: &RestackLine,
-    conflict: &Conflict,
+    halt: &Halt,
 ) -> Result<Materialized, Error> {
     let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
     fs::create_dir_all(worktree_root).map_err(fs_err)?;
@@ -87,7 +87,7 @@ pub(super) fn materialize(
             detail: PAUSE_SITE_OCCUPIED.to_string(),
         });
     }
-    match create_site(repository, &site, operation_id, line, conflict) {
+    match create_site(repository, &site, operation_id, line, halt) {
         Ok(materialized) => Ok(materialized),
         Err(error) => {
             remove(repository, worktree_root, operation_id, &line.branch_name)?;
@@ -101,9 +101,9 @@ fn create_site(
     site: &PauseSite,
     operation_id: &StackOperationId,
     line: &RestackLine,
-    conflict: &Conflict,
+    halt: &Halt,
 ) -> Result<Materialized, Error> {
-    let base = repository.find_commit(conflict.base).map_err(|err| git_err(OPERATION, err))?;
+    let base = repository.find_commit(halt.base).map_err(|err| git_err(OPERATION, err))?;
     let transient =
         repository.branch(&site.name, &base, false).map_err(|err| git_err(OPERATION, err))?;
     let worktree = {
@@ -115,25 +115,25 @@ fn create_site(
     };
     let isolated =
         Repository::open_from_worktree(&worktree).map_err(|err| git_err(OPERATION, err))?;
-    isolated.set_head_detached(conflict.base).map_err(|err| git_err(OPERATION, err))?;
+    isolated.set_head_detached(halt.base).map_err(|err| git_err(OPERATION, err))?;
     drop(transient);
     delete_ref(repository, &branch_ref(&site.name))?;
     let conflicted_paths = {
         let picked_commit =
-            repository.find_commit(conflict.picked).map_err(|err| git_err(OPERATION, err))?;
+            repository.find_commit(halt.picked).map_err(|err| git_err(OPERATION, err))?;
         if is_join_merge(line, &picked_commit) {
-            merge_into(&isolated, conflict.secondary_tip.ok_or_else(join_tip_missing)?)?
+            merge_into(&isolated, halt.secondary_tip.ok_or_else(join_tip_missing)?)?
         } else {
-            pick_into(&isolated, conflict.picked)?
+            pick_into(&isolated, halt.picked)?
         }
     };
     write_pause_site(
         repository,
         operation_id,
         &line.branch_name,
-        conflict.picked,
-        conflict.base,
-        conflict.secondary_tip,
+        halt.picked,
+        halt.base,
+        halt.secondary_tip,
     )?;
     Ok(Materialized { worktree_path: site.path_string()?, conflicted_paths })
 }
@@ -207,31 +207,30 @@ pub(super) fn resolve(
         secondary_tip,
     )? {
         Replay::Clean(tip) | Replay::CleanViaSyntheticAnchor(tip) => Ok(Resolution::Resolved(tip)),
-        Replay::Conflicted(conflict) => {
+        Replay::Halted(halt) => {
             isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
-            isolated.set_head_detached(conflict.base).map_err(|err| git_err(OPERATION, err))?;
+            isolated.set_head_detached(halt.base).map_err(|err| git_err(OPERATION, err))?;
             let mut checkout = CheckoutBuilder::new();
             checkout.force().remove_untracked(true);
             isolated.checkout_head(Some(&mut checkout)).map_err(|err| git_err(OPERATION, err))?;
             let paths = {
-                let repaused_commit = repository
-                    .find_commit(conflict.picked)
-                    .map_err(|err| git_err(OPERATION, err))?;
+                let repaused_commit =
+                    repository.find_commit(halt.picked).map_err(|err| git_err(OPERATION, err))?;
                 if is_join_merge(line, &repaused_commit) {
-                    merge_into(&isolated, conflict.secondary_tip.ok_or_else(join_tip_missing)?)?
+                    merge_into(&isolated, halt.secondary_tip.ok_or_else(join_tip_missing)?)?
                 } else {
-                    pick_into(&isolated, conflict.picked)?
+                    pick_into(&isolated, halt.picked)?
                 }
             };
             write_pause_site(
                 repository,
                 operation_id,
                 &line.branch_name,
-                conflict.picked,
-                conflict.base,
-                conflict.secondary_tip,
+                halt.picked,
+                halt.base,
+                halt.secondary_tip,
             )?;
-            Ok(Resolution::Paused(paths))
+            Ok(Resolution::Paused { conflicted_paths: paths, cause: halt.cause })
         }
     }
 }

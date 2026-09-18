@@ -15,6 +15,7 @@ export const STACK_NODE_VERDICT_LABELS = {
   clean: 'Clean',
   autoResolved: 'Auto-resolved',
   needsResolution: 'Needs you',
+  joinTreeDiverged: 'Join content changed',
   blockedByUpstreamConflict: 'Blocked upstream',
 } as const satisfies Record<StackNodePreviewVerdict, string>
 
@@ -23,6 +24,7 @@ export const STACK_NODE_VERDICT_TONES = {
   clean: 'passed',
   autoResolved: 'passed',
   needsResolution: 'running',
+  joinTreeDiverged: 'running',
   blockedByUpstreamConflict: 'failed',
 } as const satisfies Record<StackNodePreviewVerdict, StackTone>
 
@@ -151,6 +153,8 @@ export const STACK_COPY = {
   abort: 'Abort restack',
   aborting: 'Aborting…',
   operationPaused: (branch: string) => `Paused on ${branch}`,
+  divergedHeading: 'Rebuilding this merge would change its content',
+  divergedExplainer: 'The original merge deliberately left this content out. Restore the exclusion here before continuing, or continue to accept the rebuilt merge.',
 
   undo: 'Undo restack',
   undoConfirmQuestion: 'Move every branch in this stack back to the commit it sat on before the restack?',

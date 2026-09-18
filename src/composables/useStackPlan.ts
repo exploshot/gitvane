@@ -62,7 +62,7 @@ export function isStackList(value: unknown): value is Stack[] {
 }
 
 const STACK_NODE_PREVIEW_VERDICTS: readonly StackNodePreviewVerdict[] = [
-  'unchanged', 'clean', 'autoResolved', 'needsResolution', 'blockedByUpstreamConflict',
+  'unchanged', 'clean', 'autoResolved', 'needsResolution', 'joinTreeDiverged', 'blockedByUpstreamConflict',
 ]
 
 export function isStackNodePreviewVerdict(value: unknown): value is StackNodePreviewVerdict {
@@ -168,7 +168,8 @@ export function orderStackNodes(stack: Stack): StackNode[] {
 
 export function groupStackPreviewByVerdict(preview: StackPreview): Record<StackNodePreviewVerdict, StackNodePreview[]> {
   const groups: Record<StackNodePreviewVerdict, StackNodePreview[]> = {
-    unchanged: [], clean: [], autoResolved: [], needsResolution: [], blockedByUpstreamConflict: [],
+    unchanged: [], clean: [], autoResolved: [], needsResolution: [], joinTreeDiverged: [],
+    blockedByUpstreamConflict: [],
   }
   preview.nodes.forEach((node) => {
     if (!isStackNodePreviewVerdict(node.verdict)) return
@@ -194,7 +195,8 @@ export function stackPreviewMovingRefCount(preview: StackPreview): number {
 }
 
 export function stackPreviewHasConflicts(preview: StackPreview): boolean {
-  return preview.nodes.some((node) => node.verdict === 'needsResolution' || node.verdict === 'blockedByUpstreamConflict')
+  return preview.nodes.some((node) => node.verdict === 'needsResolution' ||
+    node.verdict === 'joinTreeDiverged' || node.verdict === 'blockedByUpstreamConflict')
 }
 
 export interface StackNextSteps {

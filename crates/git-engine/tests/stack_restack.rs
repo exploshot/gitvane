@@ -514,6 +514,11 @@ fn file_at(repo: &Repository, oid: Oid, path: &str) -> String {
     String::from_utf8(blob.content().to_vec()).unwrap()
 }
 
+fn path_absent(repo: &Repository, oid: Oid, path: &str) -> bool {
+    let tree = repo.find_commit(oid).unwrap().tree().unwrap();
+    tree.get_path(Path::new(path)).is_err()
+}
+
 fn link_worktree(scenario: &Scenario, branch_name: &str) -> Repository {
     let repo = scenario.repo();
     let branch = repo.find_branch(branch_name, git2::BranchType::Local).unwrap();
@@ -1143,6 +1148,26 @@ fn manual_join_commit(
     let signature = test_signature();
     repo.commit(None, &signature, &signature, message, &tree, &[&primary_commit, &secondary_commit])
         .unwrap()
+}
+
+fn ours_join_commit(repo: &Repository, primary: Oid, secondary: Oid, message: &str) -> Oid {
+    let primary_commit = repo.find_commit(primary).unwrap();
+    let secondary_commit = repo.find_commit(secondary).unwrap();
+    let tree = primary_commit.tree().unwrap();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, message, &tree, &[&primary_commit, &secondary_commit])
+        .unwrap()
+}
+
+fn ours_join_scenario(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let a = branch_commit(&fixture.local, BRANCH_A, base);
+    let b = branch_commit(&fixture.local, BRANCH_B, a);
+    let c = branch_commit(&fixture.local, BRANCH_C, a);
+    let join = ours_join_commit(&fixture.local, b, c, JOIN_MESSAGE);
+    let d = branch_commit(&fixture.local, BRANCH_D, join);
+    diamond_scenario(fixture, base, a, b, c, d)
 }
 
 fn diamond_scenario(
@@ -2897,6 +2922,43 @@ fn join_merge_conflict_pauses_only_the_join_while_siblings_complete() {
         preview.affected_refs.iter().filter(|entry| entry.proposed_oid.is_some()).count();
     assert_eq!(operation.steps.len(), rewritten);
     assert!(operation.steps.iter().all(|step| step.state == StackStepState::Applied));
+}
+
+#[test]
+fn a_join_that_excluded_its_secondary_pauses_instead_of_rebuilding_it_two_way() {
+    let scenario = ours_join_scenario("restack-join-ours-diverged");
+    let repo = scenario.repo();
+    let excluded = own_file(BRANCH_C);
+    assert_eq!(file_at(repo, scenario.original(BRANCH_C), &excluded), BRANCH_C);
+    assert!(path_absent(repo, scenario.original(BRANCH_D), &excluded));
+
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, BRANCH_A), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_B), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_C), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_D), StackNodePreviewVerdict::JoinTreeDiverged);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    let pause = &pauses[0];
+    assert_eq!(pause.branch_name, BRANCH_D);
+    assert_eq!(pause.reason, StackPauseReason::JoinTreeDiverged);
+    assert_eq!(pause.diverged_paths, vec![excluded.clone()]);
+    let replayed_paths = pause.diverged_paths.len() + pause.conflicted_paths.len();
+    assert_eq!(replayed_paths, pause.diverged_paths.len());
+    assert!(replayed_paths >= ONE_PAUSE);
+    assert!(pause.conflicted_paths.is_empty());
+    assert!(Path::new(&pause.worktree_path).starts_with(scenario.pause_root()));
+    assert!(Path::new(&pause.worktree_path).join(&excluded).exists());
+
+    assert_eq!(tip(repo, BRANCH_A), proposed(&preview, BRANCH_A));
+    assert_eq!(tip(repo, BRANCH_B), proposed(&preview, BRANCH_B));
+    assert_eq!(tip(repo, BRANCH_C), proposed(&preview, BRANCH_C));
+    assert_eq!(tip(repo, BRANCH_D), scenario.original(BRANCH_D));
+    assert!(path_absent(repo, tip(repo, BRANCH_D), &excluded));
 }
 
 #[test]

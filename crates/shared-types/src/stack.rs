@@ -295,6 +295,7 @@ pub struct StackPause {
     pub branch_name: String,
     pub worktree_path: String,
     pub conflicted_paths: Vec<String>,
+    pub diverged_paths: Vec<String>,
     pub blocked_descendants: Vec<String>,
     pub reason: StackPauseReason,
 }
@@ -303,6 +304,7 @@ pub struct StackPause {
 #[serde(rename_all = "camelCase")]
 pub enum StackPauseReason {
     Conflict,
+    JoinTreeDiverged,
     Cancelled,
 }
 
@@ -396,6 +398,7 @@ pub enum StackNodePreviewVerdict {
     Clean,
     AutoResolved,
     NeedsResolution,
+    JoinTreeDiverged,
     BlockedByUpstreamConflict,
 }
 

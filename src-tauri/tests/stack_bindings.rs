@@ -110,12 +110,17 @@ fn stack_contract_exports_camel_case_dag_types_once() {
                 "branchName: string",
                 "worktreePath: string",
                 "conflictedPaths: string[]",
+                "divergedPaths: string[]",
                 "blockedDescendants: string[]",
                 "reason: StackPauseReason",
             ],
             &["pauseReason"],
         ),
-        ("StackPauseReason", &["\"conflict\"", "\"cancelled\""], &["\"Conflict\""]),
+        (
+            "StackPauseReason",
+            &["\"conflict\"", "\"joinTreeDiverged\"", "\"cancelled\""],
+            &["\"Conflict\""],
+        ),
         (
             "StackProvenance",
             &[

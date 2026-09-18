@@ -26,7 +26,8 @@ use refs::{
     write_restore_point, BranchMove,
 };
 use replay::{
-    drive, drive_seeded, restack_lines, Driven, LineOutcome, Outcome, RestackLine, Seed, Stop,
+    drive, drive_seeded, restack_lines, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine,
+    Seed, Stop,
 };
 use synthetic_anchor::Anchors;
 
@@ -92,7 +93,7 @@ pub struct StackRestackContext<'a> {
 
 enum Target {
     Resolved(Oid),
-    Repaused(Vec<String>),
+    Repaused { conflicted_paths: Vec<String>, cause: HaltCause },
     Skipped,
     Replay,
 }
@@ -164,7 +165,7 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
         .filter(|entry| !matches!(entry.outcome, Outcome::Unchanged(_)))
         .map(|entry| (entry.line.branch_name.clone(), entry.line.original_tip))
         .collect();
-    let conflicts = conflicted_lines(&outcomes);
+    let halts = halted_lines(&outcomes);
 
     let steps = ref_update_steps(operation_id, &moves, 0, StackStepState::Pending)?;
     let operation = StackOperation {
@@ -182,7 +183,7 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     if let Err(error) = write_backups(&session.repository, operation_id, &backups) {
         return session.fail(error);
     }
-    let mut pauses = match session.materialize_pauses(&conflicts, &stops) {
+    let mut pauses = match session.materialize_pauses(&halts, &stops) {
         Ok(pauses) => pauses,
         Err(error) => return session.discard_and_fail(error, &[]),
     };
@@ -233,7 +234,9 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
         &line,
     )? {
         Resolution::Resolved(tip) => Target::Resolved(tip),
-        Resolution::Paused(paths) => Target::Repaused(paths),
+        Resolution::Paused { conflicted_paths, cause } => {
+            Target::Repaused { conflicted_paths, cause }
+        }
     };
     session.advance(&line, target)
 }
@@ -457,6 +460,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 &stop.branch_name,
             )?,
             conflicted_paths: Vec::new(),
+            diverged_paths: Vec::new(),
             blocked_descendants: stop.blocked.clone(),
             reason: StackPauseReason::Cancelled,
         })
@@ -507,7 +511,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             let seed = if line.branch_name == target_line.branch_name {
                 match &target {
                     Target::Resolved(tip) => Seed::Fixed(Outcome::Rewritten(*tip)),
-                    Target::Repaused(_) => Seed::Fixed(Outcome::Held),
+                    Target::Repaused { .. } => Seed::Fixed(Outcome::Held),
                     Target::Skipped => Seed::Fixed(Outcome::Skipped(line.original_tip)),
                     Target::Replay => Seed::Replay,
                 }
@@ -535,7 +539,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         }
         let checkouts = checked_out_branches(self.context.repo_path, &move_names(&moves))?;
         require_clean_checkouts(&checkouts)?;
-        let conflicts = conflicted_lines(&outcomes);
+        let halts = halted_lines(&outcomes);
 
         let mut pauses: Vec<StackPause> = Vec::with_capacity(previous_pauses.len());
         for mut pause in previous_pauses {
@@ -546,7 +550,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             pauses.push(pause);
         }
         let settled_site = match target {
-            Target::Repaused(paths) => {
+            Target::Repaused { conflicted_paths, cause } => {
                 pauses.push(StackPause {
                     branch_name: target_line.branch_name.clone(),
                     worktree_path: pause_path(
@@ -554,9 +558,10 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                         &self.operation.id,
                         &target_line.branch_name,
                     )?,
-                    conflicted_paths: paths,
+                    conflicted_paths,
+                    diverged_paths: cause.diverged_paths(),
                     blocked_descendants: stop_of(&stops, &target_line.branch_name)?.blocked.clone(),
-                    reason: StackPauseReason::Conflict,
+                    reason: cause.pause_reason(),
                 });
                 None
             }
@@ -585,7 +590,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             StackStepState::Pending,
         )?;
         self.append_steps(steps)?;
-        let fresh = self.materialize_pauses(&conflicts, &stops)?;
+        let fresh = self.materialize_pauses(&halts, &stops)?;
         if let Err(error) = self.move_refs(&moves, &checkouts) {
             self.remove_sites(&fresh)?;
             return Err(error);
@@ -638,11 +643,11 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
 
     fn materialize_pauses(
         &self,
-        conflicts: &[(RestackLine, replay::Conflict)],
+        halts: &[(RestackLine, Halt)],
         stops: &[Stop],
     ) -> Result<Vec<StackPause>, Error> {
-        let mut pauses = Vec::with_capacity(conflicts.len());
-        for (line, conflict) in conflicts {
+        let mut pauses = Vec::with_capacity(halts.len());
+        for (line, halt) in halts {
             let blocked = match stop_of(stops, &line.branch_name) {
                 Ok(stop) => stop.blocked.clone(),
                 Err(error) => {
@@ -655,14 +660,15 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 self.context.worktree_root,
                 &self.operation.id,
                 line,
-                conflict,
+                halt,
             ) {
                 Ok(materialized) => pauses.push(StackPause {
                     branch_name: line.branch_name.clone(),
                     worktree_path: materialized.worktree_path,
                     conflicted_paths: materialized.conflicted_paths,
+                    diverged_paths: halt.cause.diverged_paths(),
                     blocked_descendants: blocked,
-                    reason: StackPauseReason::Conflict,
+                    reason: halt.cause.pause_reason(),
                 }),
                 Err(error) => {
                     self.remove_sites(&pauses)?;
@@ -1020,9 +1026,11 @@ fn build_preview(
             Outcome::Unchanged(_) | Outcome::Skipped(_) => StackNodePreviewVerdict::Unchanged,
             Outcome::Rewritten(_) | Outcome::Settled(_) => StackNodePreviewVerdict::Clean,
             Outcome::RewrittenViaSyntheticAnchor(_) => StackNodePreviewVerdict::AutoResolved,
-            Outcome::Conflicted(_) | Outcome::Held | Outcome::Suspended => {
-                StackNodePreviewVerdict::NeedsResolution
-            }
+            Outcome::Halted(halt) => match halt.cause {
+                HaltCause::Conflict => StackNodePreviewVerdict::NeedsResolution,
+                HaltCause::JoinTreeDiverged { .. } => StackNodePreviewVerdict::JoinTreeDiverged,
+            },
+            Outcome::Held | Outcome::Suspended => StackNodePreviewVerdict::NeedsResolution,
             Outcome::Blocked => StackNodePreviewVerdict::BlockedByUpstreamConflict,
         };
         let affected = !matches!(
@@ -1098,11 +1106,11 @@ fn rewritten_moves(outcomes: &[LineOutcome<'_>]) -> Vec<BranchMove> {
         .collect()
 }
 
-fn conflicted_lines(outcomes: &[LineOutcome<'_>]) -> Vec<(RestackLine, replay::Conflict)> {
+fn halted_lines(outcomes: &[LineOutcome<'_>]) -> Vec<(RestackLine, Halt)> {
     outcomes
         .iter()
         .filter_map(|entry| match &entry.outcome {
-            Outcome::Conflicted(conflict) => Some((entry.line.clone(), conflict.clone())),
+            Outcome::Halted(halt) => Some((entry.line.clone(), halt.clone())),
             _ => None,
         })
         .collect()

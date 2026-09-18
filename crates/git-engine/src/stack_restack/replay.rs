@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use git2::{Commit, Index, Oid, Repository, Sort};
 use shared_errors::{Error, StackRejection};
-use shared_types::StackEdge;
+use shared_types::{StackEdge, StackPauseReason};
 
 use super::synthetic_anchor::{Anchors, Transport};
 use super::StackRestackCancellation;
@@ -18,7 +18,7 @@ pub(super) const FIRST_PARENT: usize = 0;
 const FIRST_POSITION: usize = 0;
 const NON_MERGE_MAINLINE: u32 = 0;
 const NON_UTF8_MESSAGE: &str = "commit message is not valid UTF-8";
-const NON_UTF8_PATH: &str = "conflicted path is not valid UTF-8";
+const NON_UTF8_PATH: &str = "restack path is not valid UTF-8";
 const CONFLICT_WITHOUT_PATH: &str = "conflict entry carries no path";
 const LINE_MISSING: &str = "restack line is missing for a stack node";
 const BLOCKED_WITHOUT_CAUSE: &str = "restack line is blocked without a recorded cause";
@@ -39,16 +39,39 @@ pub(super) struct RestackLine {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct Conflict {
+pub(super) enum HaltCause {
+    Conflict,
+    JoinTreeDiverged { diverged_paths: Vec<String> },
+}
+
+impl HaltCause {
+    pub fn pause_reason(&self) -> StackPauseReason {
+        match self {
+            Self::Conflict => StackPauseReason::Conflict,
+            Self::JoinTreeDiverged { .. } => StackPauseReason::JoinTreeDiverged,
+        }
+    }
+
+    pub fn diverged_paths(&self) -> Vec<String> {
+        match self {
+            Self::Conflict => Vec::new(),
+            Self::JoinTreeDiverged { diverged_paths } => diverged_paths.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Halt {
     pub base: Oid,
     pub picked: Oid,
     pub secondary_tip: Option<Oid>,
+    pub cause: HaltCause,
 }
 
 pub(super) enum Replay {
     Clean(Oid),
     CleanViaSyntheticAnchor(Oid),
-    Conflicted(Conflict),
+    Halted(Halt),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -58,7 +81,7 @@ pub(super) enum Outcome {
     RewrittenViaSyntheticAnchor(Oid),
     Skipped(Oid),
     Settled(Oid),
-    Conflicted(Conflict),
+    Halted(Halt),
     Held,
     Suspended,
     Blocked,
@@ -72,7 +95,7 @@ impl Outcome {
             | Self::RewrittenViaSyntheticAnchor(tip)
             | Self::Skipped(tip)
             | Self::Settled(tip) => Some(*tip),
-            Self::Conflicted(_) | Self::Held | Self::Suspended | Self::Blocked => None,
+            Self::Halted(_) | Self::Held | Self::Suspended | Self::Blocked => None,
         }
     }
 }
@@ -112,7 +135,7 @@ impl Stops {
         cause: Option<&str>,
     ) -> Result<(), Error> {
         match outcome {
-            Outcome::Conflicted(_) | Outcome::Held | Outcome::Suspended => {
+            Outcome::Halted(_) | Outcome::Held | Outcome::Suspended => {
                 self.owner.insert(branch_name.to_string(), self.roots.len());
                 self.roots.push(Stop { branch_name: branch_name.to_string(), blocked: Vec::new() });
                 Ok(())
@@ -277,9 +300,24 @@ pub(super) fn replay_commits(
                 .merge_commits(&base_commit, &secondary_commit, None)
                 .map_err(|err| git_err(OPERATION, err))?;
             if index.has_conflicts() {
-                return Ok(Replay::Conflicted(Conflict { base, picked: *picked, secondary_tip }));
+                return Ok(Replay::Halted(Halt {
+                    base,
+                    picked: *picked,
+                    secondary_tip,
+                    cause: HaltCause::Conflict,
+                }));
             }
             let tree = index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?;
+            let diverged_paths =
+                join_divergence(repository, &picked_commit, base_commit.tree_id(), tree)?;
+            if !diverged_paths.is_empty() {
+                return Ok(Replay::Halted(Halt {
+                    base,
+                    picked: *picked,
+                    secondary_tip,
+                    cause: HaltCause::JoinTreeDiverged { diverged_paths },
+                }));
+            }
             base = merge_commit_like(
                 repository,
                 &picked_commit,
@@ -303,7 +341,12 @@ pub(super) fn replay_commits(
                 Some(None) | None => None,
             };
             let Some(tree) = replayed else {
-                return Ok(Replay::Conflicted(Conflict { base, picked: *picked, secondary_tip }));
+                return Ok(Replay::Halted(Halt {
+                    base,
+                    picked: *picked,
+                    secondary_tip,
+                    cause: HaltCause::Conflict,
+                }));
             };
             used_synthetic_anchor = true;
             tree
@@ -355,6 +398,45 @@ pub(super) fn merge_commit_like(
             &[primary_parent, secondary_parent],
         )
         .map_err(|err| git_err(OPERATION, err))
+}
+
+fn join_divergence(
+    repository: &Repository,
+    original_join: &Commit<'_>,
+    replayed_base_tree: Oid,
+    replayed_tree: Oid,
+) -> Result<Vec<String>, Error> {
+    let original_first_parent =
+        original_join.parent(FIRST_PARENT).map_err(|err| git_err(OPERATION, err))?;
+    let original_contribution =
+        changed_paths(repository, original_first_parent.tree_id(), original_join.tree_id())?;
+    let replayed_contribution = changed_paths(repository, replayed_base_tree, replayed_tree)?;
+    Ok(original_contribution.symmetric_difference(&replayed_contribution).cloned().collect())
+}
+
+fn changed_paths(
+    repository: &Repository,
+    before: Oid,
+    after: Oid,
+) -> Result<BTreeSet<String>, Error> {
+    let before = repository.find_tree(before).map_err(|err| git_err(OPERATION, err))?;
+    let after = repository.find_tree(after).map_err(|err| git_err(OPERATION, err))?;
+    let diff = repository
+        .diff_tree_to_tree(Some(&before), Some(&after), None)
+        .map_err(|err| git_err(OPERATION, err))?;
+    let mut paths = BTreeSet::new();
+    for delta in diff.deltas() {
+        for file in [delta.old_file(), delta.new_file()] {
+            let Some(path) = file.path() else {
+                continue;
+            };
+            let path = path
+                .to_str()
+                .ok_or_else(|| Error::Validation { reason: NON_UTF8_PATH.to_string() })?;
+            paths.insert(path.to_string());
+        }
+    }
+    Ok(paths)
 }
 
 pub(super) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
@@ -526,7 +608,7 @@ fn replay_line(
         )? {
             Replay::Clean(tip) => Outcome::Rewritten(tip),
             Replay::CleanViaSyntheticAnchor(tip) => Outcome::RewrittenViaSyntheticAnchor(tip),
-            Replay::Conflicted(conflict) => Outcome::Conflicted(conflict),
+            Replay::Halted(halt) => Outcome::Halted(halt),
         },
     )
 }

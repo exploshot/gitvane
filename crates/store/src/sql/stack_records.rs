@@ -318,6 +318,7 @@ pub(crate) fn deserialize_step_action(raw: &str) -> Result<StoredStackStepAction
 pub enum StoredStackPauseReason {
     #[default]
     Conflict,
+    JoinTreeDiverged,
     Cancelled,
 }
 
@@ -326,6 +327,8 @@ pub struct StoredStackPause {
     pub branch_name: String,
     pub worktree_path: String,
     pub conflicted_paths: Vec<String>,
+    #[serde(default)]
+    pub diverged_paths: Vec<String>,
     pub blocked_descendants: Vec<String>,
     #[serde(default)]
     pub reason: StoredStackPauseReason,

@@ -120,6 +120,7 @@ fn resuming_after_a_simulated_crash_sees_step_progress_and_can_advance_past_a_pa
         branch_name: "base".to_string(),
         worktree_path: "/workspace/ngg".to_string(),
         conflicted_paths: vec!["src/lib.rs".to_string()],
+        diverged_paths: Vec::new(),
         blocked_descendants: Vec::new(),
         reason: store::StoredStackPauseReason::Conflict,
     };
@@ -396,6 +397,7 @@ fn paused_state() -> StackOperationStateRecord {
             branch_name: "feature".to_string(),
             worktree_path: "/workspace/ngg-pause".to_string(),
             conflicted_paths: vec!["src/lib.rs".to_string()],
+            diverged_paths: Vec::new(),
             blocked_descendants: Vec::new(),
             reason: store::StoredStackPauseReason::Conflict,
         }],
@@ -570,6 +572,7 @@ fn a_journalled_pause_reason_round_trips_and_a_legacy_pause_without_one_decodes_
                 branch_name: "feature".to_string(),
                 worktree_path: "/workspace/ngg-pause".to_string(),
                 conflicted_paths: Vec::new(),
+                diverged_paths: Vec::new(),
                 blocked_descendants: vec!["base".to_string()],
                 reason: store::StoredStackPauseReason::Cancelled,
             }],

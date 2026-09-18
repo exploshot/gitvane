@@ -179,6 +179,7 @@ export function diamondPreviewAllVerdicts(): StackPreview {
     stackNodePreview('feature/b', 'clean'),
     stackNodePreview('feature/c', 'autoResolved'),
     stackNodePreview('feature/join', 'needsResolution'),
+    stackNodePreview('feature/side', 'joinTreeDiverged'),
     stackNodePreview('feature/d', 'blockedByUpstreamConflict'),
   ])
 }
@@ -188,6 +189,7 @@ export function stackPause(branchName: string, overrides: Partial<StackPause> = 
     branchName,
     worktreePath: `/qa/gitvane/.gitvane-worktrees/${branchName.replace('/', '-')}`,
     conflictedPaths: ['src/lib.rs'],
+    divergedPaths: [],
     blockedDescendants: [],
     reason: 'conflict',
     ...overrides,

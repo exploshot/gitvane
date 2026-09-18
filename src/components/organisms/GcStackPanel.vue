@@ -224,6 +224,13 @@ async function undoRestack(): Promise<void> {
                     @click="repoPath !== null && stacks.selectPause(repoPath, pause.branchName)"
                   >{{ pause.branchName }}</button>
                 </nav>
+                <section v-if="selectedPause.divergedPaths.length > 0" data-stack-diverged class="rounded-gc-6 border border-amber p-gc-8">
+                  <h4 class="text-gc-12 text-tx">{{ STACK_COPY.divergedHeading }}</h4>
+                  <p class="text-gc-11_5 text-tx2">{{ STACK_COPY.divergedExplainer }}</p>
+                  <ul class="mt-gc-4 flex flex-col gap-gc-2">
+                    <li v-for="path in selectedPause.divergedPaths" :key="path" class="font-mono text-gc-11_5 text-tx2">{{ path }}</li>
+                  </ul>
+                </section>
                 <GcConflictResolutionPanel :repo-path="selectedPause.worktreePath" />
                 <div class="flex gap-gc-8">
                   <GcButton data-stack-continue :disabled="state.operationBusy" variant="primary" @click="continueNode(selectedPause.branchName)">{{ STACK_COPY.continue }}</GcButton>

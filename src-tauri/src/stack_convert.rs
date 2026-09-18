@@ -202,9 +202,11 @@ fn stack_pause_to_stored(pause: &StackPause) -> store::StoredStackPause {
         branch_name: pause.branch_name.clone(),
         worktree_path: pause.worktree_path.clone(),
         conflicted_paths: pause.conflicted_paths.clone(),
+        diverged_paths: pause.diverged_paths.clone(),
         blocked_descendants: pause.blocked_descendants.clone(),
         reason: match pause.reason {
             StackPauseReason::Conflict => store::StoredStackPauseReason::Conflict,
+            StackPauseReason::JoinTreeDiverged => store::StoredStackPauseReason::JoinTreeDiverged,
             StackPauseReason::Cancelled => store::StoredStackPauseReason::Cancelled,
         },
     }
@@ -215,9 +217,11 @@ fn stored_stack_pause_to_dto(pause: store::StoredStackPause) -> StackPause {
         branch_name: pause.branch_name,
         worktree_path: pause.worktree_path,
         conflicted_paths: pause.conflicted_paths,
+        diverged_paths: pause.diverged_paths,
         blocked_descendants: pause.blocked_descendants,
         reason: match pause.reason {
             store::StoredStackPauseReason::Conflict => StackPauseReason::Conflict,
+            store::StoredStackPauseReason::JoinTreeDiverged => StackPauseReason::JoinTreeDiverged,
             store::StoredStackPauseReason::Cancelled => StackPauseReason::Cancelled,
         },
     }

@@ -1,4 +1,5 @@
 // see NGG-374: typed IPC commands and background jobs for stack operations.
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -45,6 +46,9 @@ const DELETE_STACK_COMMAND: &str = "delete_stack";
 const RECONCILE_STACK_COMMAND: &str = "reconcile_stack";
 const GET_STACK_PROVIDER_PROJECTION_COMMAND: &str = "get_stack_provider_projection";
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
+// see NGG-417: keep the N most recently updated operations' restore refs per
+// stack; older ones are pruned after each restack step that can create one.
+const STACK_RESTORE_POINT_RETENTION_PER_STACK: usize = 5;
 
 fn stack_store(window: &tauri::Window) -> Result<Arc<store::SqlStore>, IpcError> {
     window
@@ -93,6 +97,24 @@ fn restack_workspace(canonical: &Path) -> shared_errors::Result<RestackWorkspace
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     let worktree_root = identity_path.join(STACK_RESTACK_WORKTREE_DIR_NAME);
     Ok(RestackWorkspace { repo_path, repository_identity, worktree_root })
+}
+
+// see NGG-417: ids beyond the retention window are stale; each caller
+// deletes them via git_engine inside its own chokepoint closure.
+fn stale_stack_restore_point_ids(
+    store: &store::SqlStore,
+    stack_id: &str,
+    repository_identity: &str,
+) -> shared_errors::Result<BTreeSet<String>> {
+    let ids = block_on(store.list_stack_operation_ids_for_stack(
+        stack_id.to_string(),
+        repository_identity.to_string(),
+    ))?;
+    Ok(ids
+        .into_iter()
+        .skip(STACK_RESTORE_POINT_RETENTION_PER_STACK)
+        .map(|id| id.as_str().to_string())
+        .collect())
 }
 
 fn load_stack_operation(
@@ -332,19 +354,23 @@ pub async fn apply_stack_restack_impl(
                 APPLY_STACK_RESTACK_COMMAND,
             )?;
             let validated = validated_stack(&workspace.repo_path, &stack)?;
-            let stack_id = stack.id.as_str().to_string();
-            let mut siblings =
-                stacks_for_membership_check(&store, &workspace.repository_identity, &stack_id)?;
+            let mut siblings = stacks_for_membership_check(
+                &store,
+                &workspace.repository_identity,
+                stack.id.as_str(),
+            )?;
             siblings.push(stack.clone());
             git_engine::validate_stack_membership(&siblings)?;
             let operation_id = generate_stack_operation_id()?;
             let timestamp = now_unix_ms()?;
-            let created_at = match block_on(
-                store.load_stack(stack_id, workspace.repository_identity.clone()),
-            )? {
-                Some(existing) => existing.created_at_unix_ms,
-                None => timestamp,
-            };
+            let created_at =
+                match block_on(store.load_stack(
+                    stack.id.as_str().to_string(),
+                    workspace.repository_identity.clone(),
+                ))? {
+                    Some(existing) => existing.created_at_unix_ms,
+                    None => timestamp,
+                };
             let record = stack_to_stored(&stack, created_at, timestamp)?;
             match stack_import_record_for(&stack) {
                 Some(import) => block_on(store.import_stack(record, import))?,
@@ -356,7 +382,10 @@ pub async fn apply_stack_restack_impl(
                 worktree_root: &workspace.worktree_root,
                 now_unix_ms: timestamp,
             };
-            let mut journal = SqlStackOperationJournal::new(store, workspace.repository_identity);
+            let mut journal = SqlStackOperationJournal::new(
+                Arc::clone(&store),
+                workspace.repository_identity.clone(),
+            );
             let boundary =
                 NodeBoundaryCancellation { job_context: &job_context, source: cancellation };
             match git_engine::apply_restack(
@@ -370,6 +399,20 @@ pub async fn apply_stack_restack_impl(
                 Err(error) if restack_cancelled(&error) => {
                     job_context.complete_safe_point_cancellation()?;
                     Err(error)
+                }
+                Ok(operation) => {
+                    let stale_restore_points = stale_stack_restore_point_ids(
+                        &store,
+                        stack.id.as_str(),
+                        &workspace.repository_identity,
+                    )?;
+                    if !stale_restore_points.is_empty() {
+                        git_engine::delete_restore_points(
+                            &workspace.repo_path,
+                            &stale_restore_points,
+                        )?;
+                    }
+                    Ok(operation)
                 }
                 outcome => outcome,
             }
@@ -413,14 +456,26 @@ pub async fn continue_stack_restack_impl(
                 worktree_root: &workspace.worktree_root,
                 now_unix_ms: now_unix_ms()?,
             };
-            let mut journal = SqlStackOperationJournal::new(store, workspace.repository_identity);
-            git_engine::continue_restack(
+            let mut journal = SqlStackOperationJournal::new(
+                Arc::clone(&store),
+                workspace.repository_identity.clone(),
+            );
+            let outcome = git_engine::continue_restack(
                 context,
                 &validated,
                 &operation,
                 &branch_name,
                 &mut journal,
-            )
+            )?;
+            let stale_restore_points = stale_stack_restore_point_ids(
+                &store,
+                stack.id.as_str(),
+                &workspace.repository_identity,
+            )?;
+            if !stale_restore_points.is_empty() {
+                git_engine::delete_restore_points(&workspace.repo_path, &stale_restore_points)?;
+            }
+            Ok(outcome)
         },
     )
     .await
@@ -461,14 +516,26 @@ pub async fn skip_stack_restack_node_impl(
                 worktree_root: &workspace.worktree_root,
                 now_unix_ms: now_unix_ms()?,
             };
-            let mut journal = SqlStackOperationJournal::new(store, workspace.repository_identity);
-            git_engine::skip_restack_node(
+            let mut journal = SqlStackOperationJournal::new(
+                Arc::clone(&store),
+                workspace.repository_identity.clone(),
+            );
+            let outcome = git_engine::skip_restack_node(
                 context,
                 &validated,
                 &operation,
                 &branch_name,
                 &mut journal,
-            )
+            )?;
+            let stale_restore_points = stale_stack_restore_point_ids(
+                &store,
+                stack.id.as_str(),
+                &workspace.repository_identity,
+            )?;
+            if !stale_restore_points.is_empty() {
+                git_engine::delete_restore_points(&workspace.repo_path, &stale_restore_points)?;
+            }
+            Ok(outcome)
         },
     )
     .await
@@ -714,8 +781,23 @@ pub async fn delete_stack_impl(
         repo_path,
         None,
         move |canonical, _context| -> shared_errors::Result<()> {
-            let repository_identity = restack_workspace(&canonical)?.repository_identity;
-            let deleted = block_on(store.delete_stack(stack_id.clone(), repository_identity))?;
+            let workspace = restack_workspace(&canonical)?;
+            // see NGG-417: stack_operation rows are never FK'd to stack (they
+            // survive deletion for audit/history), so git refs under this
+            // stack's restore scopes need explicit, separate cleanup here.
+            let operation_ids: BTreeSet<String> =
+                block_on(store.list_stack_operation_ids_for_stack(
+                    stack_id.clone(),
+                    workspace.repository_identity.clone(),
+                ))?
+                .into_iter()
+                .map(|id| id.as_str().to_string())
+                .collect();
+            if !operation_ids.is_empty() {
+                git_engine::delete_restore_points(&workspace.repo_path, &operation_ids)?;
+            }
+            let deleted =
+                block_on(store.delete_stack(stack_id.clone(), workspace.repository_identity))?;
             if !deleted {
                 return Err(Error::RecordNotFound {
                     table: store::STACK_TABLE,

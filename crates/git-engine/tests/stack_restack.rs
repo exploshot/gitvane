@@ -10,11 +10,12 @@ use common::{
 };
 use git2::{Oid, Repository, WorktreeAddOptions};
 use git_engine::{
-    abort_restack, apply_restack, continue_restack, evaluate_join_merge_gate, list_worktrees,
-    preview_restack, reparent_onto_merged_upstream, restore_stack_backup, skip_restack_node,
-    validate_stack, StackMergeDetector, StackOperationJournal, StackOperationsInFlight,
-    StackRepository, StackRestackCancellation, StackRestackContext, ValidatedStack,
-    STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
+    abort_restack, apply_restack, continue_restack, delete_restore_points,
+    evaluate_join_merge_gate, list_restore_point_operations, list_worktrees, preview_restack,
+    reparent_onto_merged_upstream, restore_stack_backup, skip_restack_node, validate_stack,
+    StackMergeDetector, StackOperationJournal, StackOperationsInFlight, StackRepository,
+    StackRestackCancellation, StackRestackContext, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS,
+    STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
     STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
     STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
@@ -58,6 +59,11 @@ const SIBLING_OPERATION_ID: &str = "restack-op-2";
 const FOREIGN_OPERATION_ID: &str = "restack-op-3";
 const FOREIGN_STACK_ID: &str = "stack-two";
 const IGNORED_OPERATIONS: usize = 2;
+const RETENTION_ATTEMPTS: usize = 5;
+const RETENTION_KEEP: usize = 2;
+const DELETED_STACK_FOREIGN_OPERATION_ID: &str = "restack-op-foreign-stack";
+const DELETED_STACK_FOREIGN_BRANCH: &str = "other/kept-branch";
+const FOREIGN_SCOPE_AND_DELETED_SCOPE: usize = 2;
 const FIRST_STEP: usize = 0;
 const LINEAR_BRANCHES: [&str; 3] = [BRANCH_A, BRANCH_B, BRANCH_C];
 const CANCEL_BEFORE_FIRST_NODE: usize = 0;
@@ -3379,6 +3385,38 @@ fn restore_refuses_an_operation_that_never_completed() {
     assert_no_restack_residue(&scenario);
 }
 
+// see NGG-418: finish() writes the restore point and deletes backups before
+// the terminal transition; when that transition itself fails, conclude()
+// routes into fail(), leaving a Failed operation with a consumable point.
+#[test]
+fn restore_succeeds_for_a_failed_operation_whose_restore_point_survived_completion_failure() {
+    let scenario = linear_scenario("restack-restore-failed-consumable");
+    let preview = scenario.preview();
+    let mut journal =
+        RecordingJournal { fault: Some(Fault::Completion), ..RecordingJournal::default() };
+
+    let error = apply_with(&scenario, &(), &mut journal).unwrap_err();
+
+    assert_injected(error);
+    let operation = journal.operation.clone().unwrap();
+    assert!(matches!(operation.state, StackOperationState::Failed { .. }));
+    assert!(restack_backups(scenario.repo()).is_empty());
+    assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
+
+    let restored = restore(&scenario, &scenario.validated, &operation).unwrap();
+
+    assert_eq!(restored.restored_refs.len(), LINEAR_BRANCHES.len());
+    for branch_name in LINEAR_BRANCHES {
+        let entry =
+            restored.restored_refs.iter().find(|entry| entry.branch_name == branch_name).unwrap();
+        assert_eq!(entry.restored_oid, scenario.original(branch_name).to_string());
+        assert_eq!(entry.reverted_oid, proposed(&preview, branch_name).to_string());
+    }
+    scenario.assert_refs_at_originals();
+    assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
+    assert_no_restack_residue(&scenario);
+}
+
 #[test]
 fn completing_a_restack_keeps_the_restore_point_of_an_earlier_operation() {
     let scenario = linear_scenario("restack-restore-earlier");
@@ -3585,4 +3623,106 @@ fn restore_refuses_a_dirty_checkout_and_refreshes_a_clean_one() {
     drop(linked);
     unlink_worktree(&scenario);
     assert_no_restack_residue(&scenario);
+}
+
+// see NGG-417: repeated restacks each write their own operation-scoped restore
+// point and nothing deletes the old ones; retention must bound the count.
+#[test]
+fn repeated_restacks_accumulate_restore_scopes_until_pruned_to_a_bounded_count() {
+    let scenario = linear_scenario("restack-restore-retention");
+    let mut operation_ids: Vec<StackOperationId> = Vec::with_capacity(RETENTION_ATTEMPTS);
+    let mut validated = discover(&scenario.fixture);
+    for index in 0..RETENTION_ATTEMPTS {
+        let operation_id = StackOperationId::new(format!("retention-op-{index}"));
+        let preview = preview_restack(scenario.repo_path(), &validated).unwrap();
+        let root = scenario.pause_root();
+        let mut journal = RecordingJournal::default();
+        let operation = apply_restack(
+            context(scenario.repo_path(), &root),
+            &operation_id,
+            &validated,
+            &preview,
+            &(),
+            &mut journal,
+        )
+        .unwrap();
+        assert_eq!(operation.state, StackOperationState::Completed);
+        operation_ids.push(operation_id);
+        advance_trunk(scenario.repo());
+        validated = discover(&scenario.fixture);
+    }
+
+    let before = list_restore_point_operations(scenario.repo_path()).unwrap();
+    let population = before.len();
+    assert!(
+        population >= RETENTION_ATTEMPTS,
+        "expected at least the {RETENTION_ATTEMPTS} scopes this test just created, saw {population}"
+    );
+    assert_eq!(population, RETENTION_ATTEMPTS);
+    for operation_id in &operation_ids {
+        assert!(before.contains(operation_id.as_str()));
+    }
+
+    let stale: BTreeSet<String> = operation_ids
+        .iter()
+        .take(RETENTION_ATTEMPTS - RETENTION_KEEP)
+        .map(|operation_id| operation_id.as_str().to_string())
+        .collect();
+    assert_eq!(stale.len(), RETENTION_ATTEMPTS - RETENTION_KEEP);
+
+    delete_restore_points(scenario.repo_path(), &stale).unwrap();
+
+    let after = list_restore_point_operations(scenario.repo_path()).unwrap();
+    assert_eq!(after.len(), RETENTION_KEEP, "pruning must leave exactly the retained window");
+    for operation_id in operation_ids.iter().skip(RETENTION_ATTEMPTS - RETENTION_KEEP) {
+        assert!(
+            after.contains(operation_id.as_str()),
+            "{} must survive retention",
+            operation_id.as_str()
+        );
+    }
+    for operation_id in operation_ids.iter().take(RETENTION_ATTEMPTS - RETENTION_KEEP) {
+        assert!(!after.contains(operation_id.as_str()), "{} must be pruned", operation_id.as_str());
+    }
+    assert_eq!(restore_points(scenario.repo()).len(), RETENTION_KEEP * LINEAR_BRANCHES.len());
+}
+
+// see NGG-417: stack_operation rows are never FK'd to stack, so deleting a
+// stack needs an explicit, separate git-ref cleanup step; it must not touch
+// another operation's restore scope.
+#[test]
+fn deleting_a_stack_removes_every_restore_ref_in_its_scope_and_spares_foreign_scopes() {
+    let (scenario, operation, _preview) = completed_linear_restack("restack-restore-delete-stack");
+    let foreign = format!(
+        "{STACK_RESTACK_RESTORE_REF_PREFIX}{DELETED_STACK_FOREIGN_OPERATION_ID}/{DELETED_STACK_FOREIGN_BRANCH}"
+    );
+    scenario.repo().reference(&foreign, scenario.trunk, true, REF_LOG).unwrap();
+
+    let before = list_restore_point_operations(scenario.repo_path()).unwrap();
+    let population = before.len();
+    assert!(
+        population >= FOREIGN_SCOPE_AND_DELETED_SCOPE,
+        "expected the deleted stack's scope plus the seeded foreign scope, saw {population}"
+    );
+    assert_eq!(population, FOREIGN_SCOPE_AND_DELETED_SCOPE);
+    assert!(before.contains(operation.id.as_str()));
+    assert!(before.contains(DELETED_STACK_FOREIGN_OPERATION_ID));
+
+    let deleted_stack_operation_ids: BTreeSet<String> =
+        [operation.id.as_str().to_string()].into_iter().collect();
+    delete_restore_points(scenario.repo_path(), &deleted_stack_operation_ids).unwrap();
+
+    let remaining_refs = restore_points(scenario.repo());
+    for branch_name in LINEAR_BRANCHES {
+        assert!(
+            !remaining_refs.contains(&restore_name(branch_name)),
+            "the deleted stack's restore ref must not survive: {branch_name}"
+        );
+    }
+    assert!(remaining_refs.contains(&foreign), "a foreign stack's restore point must survive");
+
+    let after = list_restore_point_operations(scenario.repo_path()).unwrap();
+    assert_eq!(after.len(), ONE_RESTORE_SCOPE);
+    assert!(after.contains(DELETED_STACK_FOREIGN_OPERATION_ID));
+    assert!(!after.contains(operation.id.as_str()));
 }

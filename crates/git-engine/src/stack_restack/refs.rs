@@ -292,13 +292,11 @@ pub(super) fn restore_point(
 }
 
 fn refs_under(repository: &Repository, prefix: &str) -> Result<Vec<(String, Oid)>, Error> {
-    let references = repository.references().map_err(|err| git_err(OPERATION, err))?;
+    let glob = format!("{prefix}*");
+    let references = repository.references_glob(&glob).map_err(|err| git_err(OPERATION, err))?;
     let mut found = Vec::new();
     for reference in references {
         let reference = reference.map_err(|err| git_err(OPERATION, err))?;
-        if !reference.name_bytes().starts_with(prefix.as_bytes()) {
-            continue;
-        }
         let ref_name = reference
             .name()
             .map_err(|_| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
@@ -308,4 +306,35 @@ fn refs_under(repository: &Repository, prefix: &str) -> Result<Vec<(String, Oid)
         found.push((ref_name.to_string(), oid));
     }
     Ok(found)
+}
+
+// see NGG-417: deletes every restore ref for one operation, refusing rather
+// than silently skipping a ref that fails to delete.
+pub(super) fn delete_restore_scope(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+) -> Result<(), Error> {
+    let scope = restore_scope(operation_id);
+    for (ref_name, _) in refs_under(repository, &scope)? {
+        delete_ref(repository, &ref_name)?;
+    }
+    Ok(())
+}
+
+// see NGG-417: enumerates the operation ids that currently hold a restore
+// point, for retention pruning and for `delete_stack_impl` cleanup.
+pub(super) fn restore_point_operation_ids(
+    repository: &Repository,
+) -> Result<BTreeSet<String>, Error> {
+    let mut ids = BTreeSet::new();
+    for (ref_name, _) in refs_under(repository, STACK_RESTACK_RESTORE_REF_PREFIX)? {
+        let remainder = ref_name
+            .strip_prefix(STACK_RESTACK_RESTORE_REF_PREFIX)
+            .ok_or_else(|| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
+        let (operation_id, _) = remainder
+            .split_once('/')
+            .ok_or_else(|| Error::Validation { reason: RESTORE_REF_MALFORMED.to_string() })?;
+        ids.insert(operation_id.to_string());
+    }
+    Ok(ids)
 }

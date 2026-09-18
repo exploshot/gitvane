@@ -19,9 +19,10 @@ use crate::stack_graph::{rejected, ValidatedStack};
 
 use pause::{materialize, pause_path, resolve, Resolution};
 use refs::{
-    backup_ref, branch_ref, branch_tip, checked_out_branches, delete_ref, move_branches, ref_tip,
-    refresh_checkouts, require_clean_checkouts, require_tip, restore_point, restore_ref,
-    tip_mismatch, validate_operation_id, write_backups, write_restore_point, BranchMove,
+    backup_ref, branch_ref, branch_tip, checked_out_branches, delete_ref, delete_restore_scope,
+    move_branches, ref_tip, refresh_checkouts, require_clean_checkouts, require_tip, restore_point,
+    restore_point_operation_ids, restore_ref, tip_mismatch, validate_operation_id, write_backups,
+    write_restore_point, BranchMove,
 };
 use replay::{
     drive, drive_seeded, restack_lines, Driven, LineOutcome, Outcome, RestackLine, Seed, Stop,
@@ -312,7 +313,13 @@ pub fn restore_stack_backup(
             operation_id: operation.id.as_str().to_string(),
         }));
     }
-    if !matches!(operation.state, StackOperationState::Completed) {
+    // see NGG-418: Failed still carries a consumable restore point because
+    // finish() always settles every step before writing one; restore_plan
+    // below refuses on any missing/unsettled entry regardless of state.
+    if !matches!(
+        operation.state,
+        StackOperationState::Completed | StackOperationState::Failed { .. }
+    ) {
         return Err(rejected(StackRejection::RestackRestoreOperationUnfinished {
             operation_id: operation.id.as_str().to_string(),
         }));
@@ -351,6 +358,28 @@ pub fn restore_stack_backup(
             })
             .collect(),
     })
+}
+
+// see NGG-417: enumerates operation ids that currently hold a restore point,
+// for retention pruning and stack-deletion cleanup decisions in src-tauri.
+pub fn list_restore_point_operations(repo_path: &str) -> Result<BTreeSet<String>, Error> {
+    let repository = open_repository(repo_path)?;
+    restore_point_operation_ids(&repository)
+}
+
+// see NGG-417: refuses rather than silently skipping a restore point that
+// fails to delete; callers decide which operation ids are prune-eligible.
+pub fn delete_restore_points(
+    repo_path: &str,
+    operation_ids: &BTreeSet<String>,
+) -> Result<(), Error> {
+    let repository = open_repository(repo_path)?;
+    for raw_id in operation_ids {
+        let operation_id = StackOperationId::new(raw_id.clone());
+        validate_operation_id(&operation_id)?;
+        delete_restore_scope(&repository, &operation_id)?;
+    }
+    Ok(())
 }
 
 impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {

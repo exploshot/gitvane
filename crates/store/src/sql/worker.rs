@@ -1112,6 +1112,21 @@ impl SqlStore {
         .await
     }
 
+    pub async fn list_stack_operation_ids_for_stack(
+        &self,
+        stack_id: String,
+        repository_identity: String,
+    ) -> Result<Vec<RecordId>> {
+        self.call(move |connection| {
+            stack_operation::list_stack_operation_ids_for_stack(
+                connection,
+                &stack_id,
+                &repository_identity,
+            )
+        })
+        .await
+    }
+
     pub async fn prune_stack_operation_retention(
         &self,
         repository_identity: String,

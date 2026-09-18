@@ -6,7 +6,10 @@ use crate::sql::db_models::{
     DbStackOperationStep,
 };
 use crate::sql::error::map_backend_error;
-use crate::sql::limits::{STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_OPERATION_RETENTION_LIMIT};
+use crate::sql::limits::{
+    STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_OPERATION_FOR_STACK_LIST_LIMIT,
+    STACK_OPERATION_RETENTION_LIMIT,
+};
 use crate::sql::stack_records::{
     validate_step_timestamp, validate_steps_from, StackOperationRecord, StackOperationStateRecord,
     StackOperationStepRecord,
@@ -18,6 +21,7 @@ const INSERT_OPERATION: &str = "stack_operation_insert";
 const FIND_OPERATION: &str = "stack_operation_find";
 const LIST_INCOMPLETE_OPERATION: &str = "stack_operation_list_incomplete";
 const LIST_RECOVERABLE_OPERATION: &str = "stack_operation_list_recoverable";
+const LIST_FOR_STACK_OPERATION: &str = "stack_operation_list_for_stack";
 const TRANSITION_OPERATION: &str = "stack_operation_transition_state";
 const STEP_STATE_OPERATION: &str = "stack_operation_step_transition_state";
 const APPEND_STEPS_OPERATION: &str = "stack_operation_append_steps";
@@ -183,6 +187,28 @@ impl StackOperationRepository {
             records.push(row.into_record(steps)?);
         }
         Ok(records)
+    }
+
+    // see NGG-417: any state, ordered newest-first, so a caller can keep the
+    // N most recent restore-eligible operations and prune the rest.
+    pub(crate) fn list_ids_for_stack(
+        conn: &mut SqliteConnection,
+        stack_id: &str,
+        repository_identity: &str,
+    ) -> Result<Vec<RecordId>> {
+        use crate::sql::schema::stack_operation::dsl as operation_dsl;
+
+        let ids: Vec<String> = operation_dsl::stack_operation
+            .filter(operation_dsl::stack_id.eq(stack_id))
+            .filter(operation_dsl::repository_identity.eq(repository_identity))
+            .select(operation_dsl::id)
+            .order(operation_dsl::updated_at.desc())
+            .limit(STACK_OPERATION_FOR_STACK_LIST_LIMIT)
+            .load(conn)
+            .map_err(|error| {
+                map_backend_error(LIST_FOR_STACK_OPERATION, STACK_OPERATION_TABLE, error)
+            })?;
+        ids.into_iter().map(|id| RecordId::parse(&id)).collect()
     }
 
     pub(crate) fn transition_state(

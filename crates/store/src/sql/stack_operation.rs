@@ -130,6 +130,14 @@ pub fn list_recoverable_stack_operations(
     StackOperationRepository::list_recoverable_for_repository(connection, repository_identity)
 }
 
+pub fn list_stack_operation_ids_for_stack(
+    connection: &mut SqliteConnection,
+    stack_id: &str,
+    repository_identity: &str,
+) -> Result<Vec<RecordId>> {
+    StackOperationRepository::list_ids_for_stack(connection, stack_id, repository_identity)
+}
+
 pub fn prune_stack_operation_retention(
     connection: &mut SqliteConnection,
     repository_identity: &str,

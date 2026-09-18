@@ -1287,3 +1287,422 @@ async fn startup_recovery_scan_skips_an_unavailable_repository_and_still_finds_a
     assert_eq!(seed.repositories_with_recoverable, 1);
     assert_eq!(seed.recoverable_operations, 1);
 }
+
+// see NGG-419: restore_stack_backup had no IPC coverage, so a wrong
+// StackRejection -> IpcStackRefusal mapping could reach the frontend
+// unnoticed. Fixtures below drive every RestackRestore* refusal through
+// the store-backed harness, not through a hand-built engine operation.
+
+async fn completed_linear_restack(
+    job_sequence: u32,
+) -> (
+    tempfile::TempDir,
+    tempfile::TempDir,
+    Arc<store::SqlStore>,
+    String,
+    Stack,
+    shared_types::StackOperation,
+) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    advance_trunk(path, "trunk moved\n", "trunk moves for a restore fixture");
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let operation = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack.clone(),
+        preview,
+        job(job_sequence),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(operation.state, StackOperationState::Completed),
+        "fixture restack must complete cleanly: {:?}",
+        operation.state
+    );
+
+    (directory, store_directory, store, repo_path, stack, operation)
+}
+
+#[tokio::test]
+async fn restore_stack_backup_replays_the_original_tips_and_reports_the_dto_shape() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let original_a = git(path, &["rev-parse", BRANCH_A]);
+    let original_b = git(path, &["rev-parse", BRANCH_B]);
+
+    advance_trunk(path, "trunk moved\n", "trunk moves for the restore happy path");
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let operation = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack.clone(),
+        preview,
+        job(40),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(operation.state, StackOperationState::Completed));
+    let reverted_a = git(path, &["rev-parse", BRANCH_A]);
+    let reverted_b = git(path, &["rev-parse", BRANCH_B]);
+    assert_ne!(reverted_a, original_a);
+    assert_ne!(reverted_b, original_b);
+
+    let restored = ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path.clone(),
+        operation.id.as_str().to_string(),
+        job(41),
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(restored.operation_id, operation.id);
+    assert_eq!(restored.stack_id, stack.id);
+    assert_eq!(restored.restored_refs.len(), stack.nodes.len());
+
+    let entry_a =
+        restored.restored_refs.iter().find(|entry| entry.branch_name == BRANCH_A).unwrap();
+    assert_eq!(entry_a.ref_name, format!("refs/heads/{BRANCH_A}"));
+    assert_eq!(entry_a.restored_oid, original_a);
+    assert_eq!(entry_a.reverted_oid, reverted_a);
+
+    let entry_b =
+        restored.restored_refs.iter().find(|entry| entry.branch_name == BRANCH_B).unwrap();
+    assert_eq!(entry_b.ref_name, format!("refs/heads/{BRANCH_B}"));
+    assert_eq!(entry_b.restored_oid, original_b);
+    assert_eq!(entry_b.reverted_oid, reverted_b);
+
+    assert_eq!(git(path, &["rev-parse", BRANCH_A]), original_a);
+    assert_eq!(git(path, &["rev-parse", BRANCH_B]), original_b);
+}
+
+#[tokio::test]
+async fn restore_stack_backup_refuses_an_operation_that_has_not_finished() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_conflicting_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    advance_trunk(path, "trunk moved\n", "trunk moves conflictingly for restore");
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let operation = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack,
+        preview,
+        job(50),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(operation.state, StackOperationState::Paused { .. }));
+
+    let refused = ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path,
+        operation.id.as_str().to_string(),
+        job(51),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Stack);
+    assert_eq!(
+        refused.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackRestoreOperationUnfinished })
+    );
+}
+
+#[tokio::test]
+async fn restore_stack_backup_refuses_an_operation_that_is_not_a_restack() {
+    let (_directory, _store_directory, store, repo_path, stack, _operation) =
+        completed_linear_restack(60).await;
+    let repository_identity =
+        git_engine::repository_identity(&repo_path).unwrap().to_str().unwrap().to_string();
+    let decoy_id = store::RecordId::generate().unwrap();
+    store
+        .begin_stack_operation(store::StackOperationRecord {
+            id: decoy_id.clone(),
+            stack_id: stack.id.as_str().to_string(),
+            repository_identity,
+            kind: store::StoredStackOperationKind::Submit,
+            state: store::StackOperationStateRecord::Completed,
+            steps: Vec::new(),
+            created_at_unix_ms: 0,
+            updated_at_unix_ms: 0,
+        })
+        .await
+        .unwrap();
+
+    let refused = ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path,
+        decoy_id.as_str().to_string(),
+        job(61),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Stack);
+    assert_eq!(
+        refused.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackRestoreOperationMismatch })
+    );
+}
+
+#[tokio::test]
+async fn restore_stack_backup_refuses_while_another_operation_on_the_stack_is_in_flight() {
+    let (_directory, _store_directory, store, repo_path, stack, operation) =
+        completed_linear_restack(70).await;
+    let repository_identity =
+        git_engine::repository_identity(&repo_path).unwrap().to_str().unwrap().to_string();
+    let running_id = store::RecordId::generate().unwrap();
+    store
+        .begin_stack_operation(store::StackOperationRecord {
+            id: running_id.clone(),
+            stack_id: stack.id.as_str().to_string(),
+            repository_identity,
+            kind: store::StoredStackOperationKind::Restack,
+            state: store::StackOperationStateRecord::Running,
+            steps: Vec::new(),
+            created_at_unix_ms: 0,
+            updated_at_unix_ms: 0,
+        })
+        .await
+        .unwrap();
+
+    let refused = ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path,
+        operation.id.as_str().to_string(),
+        job(71),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Stack);
+    assert_eq!(
+        refused.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackRestoreOperationInFlight })
+    );
+}
+
+#[tokio::test]
+async fn restore_stack_backup_refuses_a_branch_deleted_after_the_restack() {
+    let (directory, _store_directory, store, repo_path, _stack, operation) =
+        completed_linear_restack(80).await;
+    let path = directory.path();
+    git(path, &["branch", "-D", BRANCH_B]);
+
+    let refused = ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path,
+        operation.id.as_str().to_string(),
+        job(81),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Stack);
+    assert_eq!(
+        refused.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackRestoreBranchMissing })
+    );
+}
+
+#[tokio::test]
+async fn restore_stack_backup_refuses_a_tip_that_diverged_after_the_restack() {
+    let (directory, _store_directory, store, repo_path, _stack, operation) =
+        completed_linear_restack(90).await;
+    let path = directory.path();
+    move_branch_forward(path, BRANCH_B);
+
+    let refused = ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path,
+        operation.id.as_str().to_string(),
+        job(91),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Stack);
+    assert_eq!(
+        refused.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackRestoreTipDiverged })
+    );
+}
+
+#[tokio::test]
+async fn restore_stack_backup_refuses_a_stack_whose_membership_changed_since_the_restack() {
+    let (_directory, _store_directory, store, repo_path, stack, operation) =
+        completed_linear_restack(100).await;
+    let mut trimmed = stack.clone();
+    trimmed.nodes.retain(|node| node.branch_name != BRANCH_B);
+    trimmed.edges.retain(|edge| edge.child_branch != BRANCH_B);
+    ngg::stack_commands::update_stack_impl(store.clone(), repo_path.clone(), trimmed)
+        .await
+        .unwrap();
+
+    let refused = ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path,
+        operation.id.as_str().to_string(),
+        job(101),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Stack);
+    assert_eq!(
+        refused.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackRestoreStackChanged })
+    );
+}
+
+// see NGG-419: a legitimately produced operation is always fully settled
+// before it goes terminal, so this fabricates the row directly instead of
+// mutating a completed operation's step (store forbids that mutation).
+#[tokio::test]
+async fn restore_stack_backup_refuses_an_operation_whose_step_never_settled() {
+    let (_directory, _store_directory, store, repo_path, stack, _operation) =
+        completed_linear_restack(110).await;
+    let repository_identity =
+        git_engine::repository_identity(&repo_path).unwrap().to_str().unwrap().to_string();
+    let stalled_id = store::RecordId::generate().unwrap();
+    store
+        .begin_stack_operation(store::StackOperationRecord {
+            id: stalled_id.clone(),
+            stack_id: stack.id.as_str().to_string(),
+            repository_identity,
+            kind: store::StoredStackOperationKind::Restack,
+            state: store::StackOperationStateRecord::Completed,
+            steps: vec![store::StackOperationStepRecord {
+                ordinal: 0,
+                branch_name: BRANCH_B.to_string(),
+                action: store::StoredStackStepAction::RefUpdate {
+                    ref_name: format!("refs/heads/{BRANCH_B}"),
+                    expected_oid: "0".repeat(40),
+                    new_oid: "1".repeat(40),
+                    backup_ref: format!("refs/ngg/stack-backup/{}/{BRANCH_B}", stalled_id.as_str()),
+                },
+                state: store::StoredStackStepState::Pending,
+            }],
+            created_at_unix_ms: 0,
+            updated_at_unix_ms: 0,
+        })
+        .await
+        .unwrap();
+
+    let refused = ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path,
+        stalled_id.as_str().to_string(),
+        job(111),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Stack);
+    assert_eq!(
+        refused.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackRestoreStepUnsettled })
+    );
+}
+
+#[tokio::test]
+async fn restore_stack_backup_refuses_a_missing_restore_point() {
+    let (directory, _store_directory, store, repo_path, _stack, operation) =
+        completed_linear_restack(120).await;
+    let path = directory.path();
+    let restore_ref = format!("refs/ngg/stack-restore/{}/{BRANCH_B}", operation.id.as_str());
+    git(path, &["update-ref", "-d", &restore_ref]);
+
+    let refused = ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path,
+        operation.id.as_str().to_string(),
+        job(121),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.code, IpcErrorCode::Stack);
+    assert_eq!(
+        refused.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackRestorePointMissing })
+    );
+}
+
+// see NGG-419 item 3: restore_stack_backup has no dedicated policy table;
+// it shares the per-repository MutationAdmission gate that every
+// run_repository_stack_mutation caller queues behind.
+#[tokio::test]
+async fn restore_stack_backup_queues_behind_an_in_flight_repository_mutation() {
+    let (_directory, _store_directory, store, repo_path, _stack, operation) =
+        completed_linear_restack(130).await;
+
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let blocker = tokio::spawn(ngg::ipc::dispatch::run_repository_stack_mutation(
+        None,
+        repo_path.clone(),
+        None,
+        move |_, _| -> shared_errors::Result<()> {
+            started.send(()).unwrap();
+            wait.recv().unwrap();
+            Ok(())
+        },
+    ));
+    ready.await.unwrap();
+
+    let mut restore = tokio::spawn(ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store,
+        repo_path,
+        operation.id.as_str().to_string(),
+        job(131),
+    ));
+
+    let still_queued = tokio::time::timeout(Duration::from_millis(300), &mut restore).await;
+    assert!(
+        still_queued.is_err(),
+        "restore_stack_backup must queue behind the in-flight mutation, not run concurrently"
+    );
+
+    release.send(()).unwrap();
+    blocker.await.unwrap().unwrap();
+    let restored = restore.await.unwrap().unwrap();
+    assert_eq!(restored.operation_id, operation.id);
+}

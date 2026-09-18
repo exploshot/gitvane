@@ -1,6 +1,6 @@
 pub mod common;
 
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 use common::{scratch_repo_path, test_signature};
 use git2::{Oid, Repository};
@@ -38,7 +38,17 @@ const DIRTY_FILE: &str = "dirty.txt";
 const DIRTY_CONTENT: &str = "uncommitted\n";
 const LOCK_REASON: &str = "held for a branch removal fixture";
 const RETENTION_ROUNDS: usize = BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH + 1;
-const RETENTION_STEP_DELAY: Duration = Duration::from_millis(2);
+const NO_DELAY_BRANCH: &str = "wip/no-delay";
+const BACKUP_COLLISION_BRANCH: &str = "wip/backup-collision";
+const BACKUP_LOCK_BRANCH: &str = "wip/backup-lock";
+const MAX_BACKUP_SEQUENCE: u128 = u128::MAX;
+const FIRST_BACKUP_SEQUENCE: u128 = 0;
+const PROBE_BACKUP_SEQUENCE: u128 = 1;
+const SEEDED_BACKUP_REFS: usize = 1;
+const BACKUP_REF_LOCK_SUFFIX: &str = ".lock";
+const BACKUP_LOCK_CONTENT: &str = "held by a concurrent branch removal fixture\n";
+const SEEDED_BACKUP_MESSAGE: &str = "gitvane fixture: seeded branch removal backup";
+const BASE_BRANCH_MESSAGE: &str = "gitvane fixture: advance the base branch";
 const FEATURE_FILE: &str = "feature.txt";
 const FEATURE_CONTENT: &str = "feature\n";
 const FOLLOWUP_FILE: &str = "feature_fix.txt";
@@ -137,8 +147,9 @@ fn set_branch(repo: &Repository, name: &str, tip: Oid) {
 }
 
 fn checkout_main(scratch: &ScratchRepo, tip: Oid) {
-    set_branch(&scratch.repo, BASE_BRANCH, tip);
-    scratch.repo.set_head(&format!("refs/heads/{BASE_BRANCH}")).unwrap();
+    let base_ref = format!("refs/heads/{BASE_BRANCH}");
+    scratch.repo.reference(&base_ref, tip, true, BASE_BRANCH_MESSAGE).unwrap();
+    scratch.repo.set_head(&base_ref).unwrap();
     scratch.repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
 }
 
@@ -227,6 +238,7 @@ fn rejection_ordinal(reason: &BranchRemovalRejection) -> usize {
         BranchRemovalRejection::VerdictMismatch { .. } => 10,
         BranchRemovalRejection::BackupNotFound { .. } => 11,
         BranchRemovalRejection::BranchAlreadyExists { .. } => 12,
+        BranchRemovalRejection::BackupRefCollision { .. } => 13,
     }
 }
 
@@ -267,6 +279,58 @@ fn enum_variant_count(source: &str, name: &str) -> usize {
 fn backup_ref_count(repo: &Repository, branch_name: &str) -> usize {
     let glob = format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}{branch_name}/*");
     repo.references_glob(&glob).unwrap().count()
+}
+
+fn backup_ref_name_for(branch_name: &str, sequence: u128) -> String {
+    format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}{branch_name}/{sequence}")
+}
+
+fn seed_backup_ref(repo: &Repository, branch_name: &str, sequence: u128, tip: Oid) -> String {
+    let ref_name = backup_ref_name_for(branch_name, sequence);
+    repo.reference(&ref_name, tip, false, SEEDED_BACKUP_MESSAGE).unwrap();
+    ref_name
+}
+
+fn assert_backup_glob_populates(repo: &Repository, branch_name: &str, tip: Oid) {
+    seed_backup_ref(repo, branch_name, PROBE_BACKUP_SEQUENCE, tip);
+    assert_eq!(backup_ref_count(repo, branch_name), SEEDED_BACKUP_REFS);
+}
+
+fn backup_ref_lock_path(
+    repo: &Repository,
+    branch_name: &str,
+    sequence: u128,
+) -> std::path::PathBuf {
+    let ref_name = backup_ref_name_for(branch_name, sequence);
+    repo.path().join(format!("{ref_name}{BACKUP_REF_LOCK_SUFFIX}"))
+}
+
+fn exhausted_sequence_backup_collision() -> (BranchRemovalRejection, String) {
+    let scratch = init_repo("removal-backup-ref-collision");
+    let root = root_commit(&scratch.repo);
+    let tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    checkout_main(&scratch, tip);
+    set_branch(&scratch.repo, BACKUP_COLLISION_BRANCH, tip);
+    let seeded = seed_backup_ref(&scratch.repo, BACKUP_COLLISION_BRANCH, MAX_BACKUP_SEQUENCE, root);
+    assert_eq!(backup_ref_count(&scratch.repo, BACKUP_COLLISION_BRANCH), SEEDED_BACKUP_REFS);
+
+    let reason = rejection(
+        remove_branch_and_worktree(
+            scratch.path(),
+            BASE_BRANCH,
+            &removal_request(BACKUP_COLLISION_BRANCH, tip, landed_verdict(tip)),
+        )
+        .unwrap_err(),
+    );
+
+    let survivor =
+        scratch.repo.find_branch(BACKUP_COLLISION_BRANCH, git2::BranchType::Local).unwrap();
+    assert_eq!(survivor.get().target(), Some(tip));
+    let preserved = scratch.repo.find_reference(&seeded).unwrap();
+    assert_eq!(preserved.target(), Some(root));
+    assert_eq!(backup_ref_count(&scratch.repo, BACKUP_COLLISION_BRANCH), SEEDED_BACKUP_REFS);
+    (reason, seeded)
 }
 
 #[test]
@@ -446,6 +510,8 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
     set_branch(&already_exists.repo, LANDED_BRANCH, already_exists_root);
     reasons.push(rejection(undo_branch_removal(already_exists.path(), LANDED_BRANCH).unwrap_err()));
 
+    reasons.push(exhausted_sequence_backup_collision().0);
+
     assert_eq!(
         reasons.len(),
         branch_removal_rejection_variant_count(),
@@ -550,6 +616,7 @@ fn supplying_landed_for_a_diverged_branch_with_an_unmoved_tip_is_refused() {
     let survivor = scratch.repo.find_branch(DIVERGED_BRANCH, git2::BranchType::Local).unwrap();
     assert_eq!(survivor.get().target(), Some(history.branch_tip));
     assert_eq!(backup_ref_count(&scratch.repo, DIVERGED_BRANCH), NO_BACKUP_REFS);
+    assert_backup_glob_populates(&scratch.repo, DIVERGED_BRANCH, history.branch_tip);
 }
 
 #[test]
@@ -574,6 +641,7 @@ fn supplying_superseded_for_a_landed_branch_is_refused() {
     let survivor = scratch.repo.find_branch(LANDED_BRANCH, git2::BranchType::Local).unwrap();
     assert_eq!(survivor.get().target(), Some(root));
     assert_eq!(backup_ref_count(&scratch.repo, LANDED_BRANCH), NO_BACKUP_REFS);
+    assert_backup_glob_populates(&scratch.repo, LANDED_BRANCH, root);
 }
 
 #[test]
@@ -590,11 +658,104 @@ fn backup_retention_prunes_to_the_configured_count_per_branch() {
             &removal_request(RETENTION_BRANCH, root, landed_verdict(root)),
         )
         .unwrap();
-        std::thread::sleep(RETENTION_STEP_DELAY);
     }
 
     assert_eq!(
         backup_ref_count(&scratch.repo, RETENTION_BRANCH),
         BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH
     );
+}
+
+#[test]
+fn a_backup_ref_that_would_overwrite_an_existing_backup_is_refused() {
+    let (reason, seeded) = exhausted_sequence_backup_collision();
+
+    match reason {
+        BranchRemovalRejection::BackupRefCollision { branch_name, ref_name } => {
+            assert_eq!(branch_name, BACKUP_COLLISION_BRANCH);
+            assert_eq!(ref_name, seeded);
+        }
+        other => panic!("expected a backup ref collision, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_backup_ref_whose_lock_is_held_is_refused_as_a_collision() {
+    let scratch = init_repo("removal-backup-ref-locked");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+    set_branch(&scratch.repo, BACKUP_LOCK_BRANCH, root);
+    let lock_path = backup_ref_lock_path(&scratch.repo, BACKUP_LOCK_BRANCH, FIRST_BACKUP_SEQUENCE);
+    std::fs::create_dir_all(lock_path.parent().unwrap()).unwrap();
+    std::fs::write(&lock_path, BACKUP_LOCK_CONTENT).unwrap();
+
+    let reason = rejection(
+        remove_branch_and_worktree(
+            scratch.path(),
+            BASE_BRANCH,
+            &removal_request(BACKUP_LOCK_BRANCH, root, landed_verdict(root)),
+        )
+        .unwrap_err(),
+    );
+
+    match reason {
+        BranchRemovalRejection::BackupRefCollision { branch_name, ref_name } => {
+            assert_eq!(branch_name, BACKUP_LOCK_BRANCH);
+            assert_eq!(ref_name, backup_ref_name_for(BACKUP_LOCK_BRANCH, FIRST_BACKUP_SEQUENCE));
+        }
+        other => panic!("expected a backup ref collision, got {other:?}"),
+    }
+    let survivor = scratch.repo.find_branch(BACKUP_LOCK_BRANCH, git2::BranchType::Local).unwrap();
+    assert_eq!(survivor.get().target(), Some(root));
+    assert_eq!(backup_ref_count(&scratch.repo, BACKUP_LOCK_BRANCH), NO_BACKUP_REFS);
+    assert_backup_glob_populates(&scratch.repo, BACKUP_LOCK_BRANCH, root);
+}
+
+#[test]
+fn two_removals_of_the_same_branch_with_no_delay_produce_distinct_restorable_backups() {
+    let scratch = init_repo("removal-no-delay-distinct-backups");
+    let root = root_commit(&scratch.repo);
+    checkout_main(&scratch, root);
+
+    let first_tip =
+        commit_with_files(&scratch.repo, root, FEATURE_MESSAGE, &[(FEATURE_FILE, FEATURE_CONTENT)]);
+    checkout_main(&scratch, first_tip);
+    set_branch(&scratch.repo, NO_DELAY_BRANCH, first_tip);
+    let first_outcome = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(NO_DELAY_BRANCH, first_tip, landed_verdict(first_tip)),
+    )
+    .unwrap();
+
+    let second_tip =
+        commit_with_files(&scratch.repo, first_tip, OTHER_MESSAGE, &[(OTHER_FILE, OTHER_CONTENT)]);
+    checkout_main(&scratch, second_tip);
+    set_branch(&scratch.repo, NO_DELAY_BRANCH, second_tip);
+    let second_outcome = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(NO_DELAY_BRANCH, second_tip, landed_verdict(second_tip)),
+    )
+    .unwrap();
+
+    assert_ne!(first_outcome.backup_ref, second_outcome.backup_ref);
+    assert_eq!(backup_ref_count(&scratch.repo, NO_DELAY_BRANCH), 2);
+
+    let first_backup = scratch.repo.find_reference(&first_outcome.backup_ref).unwrap();
+    assert_eq!(first_backup.target(), Some(first_tip));
+    let second_backup = scratch.repo.find_reference(&second_outcome.backup_ref).unwrap();
+    assert_eq!(second_backup.target(), Some(second_tip));
+
+    let undone_latest = undo_branch_removal(scratch.path(), NO_DELAY_BRANCH).unwrap();
+    assert_eq!(undone_latest.restored_tip_oid, second_tip.to_string());
+
+    scratch.repo.find_branch(NO_DELAY_BRANCH, git2::BranchType::Local).unwrap().delete().unwrap();
+    let mut latest_backup = scratch.repo.find_reference(&second_outcome.backup_ref).unwrap();
+    latest_backup.delete().unwrap();
+
+    let undone_first = undo_branch_removal(scratch.path(), NO_DELAY_BRANCH).unwrap();
+    assert_eq!(undone_first.restored_tip_oid, first_tip.to_string());
+    let recreated = scratch.repo.find_branch(NO_DELAY_BRANCH, git2::BranchType::Local).unwrap();
+    assert_eq!(recreated.get().target(), Some(first_tip));
 }

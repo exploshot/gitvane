@@ -179,14 +179,14 @@ pub fn undo_branch_removal(repo_path: &str, branch_name: &str) -> Result<BranchR
         let reference = reference.map_err(|err| git_err(UNDO_OPERATION, err))?;
         let ref_name = resolved_ref_name(&reference)?;
         let Some(suffix) = ref_name.strip_prefix(scope.as_str()) else { continue };
-        let Ok(timestamp) = suffix.parse::<u128>() else { continue };
+        let Ok(sequence) = suffix.parse::<u128>() else { continue };
         let Some(target) = reference.target() else { continue };
         let is_newer = match latest {
-            Some((newest, _)) => timestamp > newest,
+            Some((newest, _)) => sequence > newest,
             None => true,
         };
         if is_newer {
-            latest = Some((timestamp, target));
+            latest = Some((sequence, target));
         }
     }
     let Some((_, tip)) = latest else {
@@ -202,7 +202,15 @@ pub fn undo_branch_removal(repo_path: &str, branch_name: &str) -> Result<BranchR
     }
 
     let commit = repository.find_commit(tip).map_err(|err| git_err(UNDO_OPERATION, err))?;
-    repository.branch(branch_name, &commit, false).map_err(|err| git_err(UNDO_OPERATION, err))?;
+    repository.branch(branch_name, &commit, false).map_err(|err| {
+        if err.code() == ErrorCode::Exists {
+            rejected(BranchRemovalRejection::BranchAlreadyExists {
+                branch_name: branch_name.to_string(),
+            })
+        } else {
+            git_err(UNDO_OPERATION, err)
+        }
+    })?;
 
     Ok(BranchRemovalUndo {
         branch_name: branch_name.to_string(),
@@ -215,14 +223,52 @@ fn write_removal_backup(
     branch_name: &str,
     tip: Oid,
 ) -> Result<String, Error> {
-    let ref_name = backup_ref_name(branch_name, current_unix_millis());
+    let sequence = next_backup_sequence(repository, branch_name)?;
+    let ref_name = backup_ref_name(branch_name, sequence);
     if !Reference::is_valid_name(&ref_name) {
         return Err(Error::Validation { reason: BACKUP_REF_NAME_INVALID.to_string() });
     }
-    repository
-        .reference(&ref_name, tip, true, REFLOG_MESSAGE)
-        .map_err(|err| git_err(REMOVE_OPERATION, err))?;
+    repository.reference(&ref_name, tip, false, REFLOG_MESSAGE).map_err(|err| {
+        if backup_ref_name_is_taken(err.code()) {
+            rejected(BranchRemovalRejection::BackupRefCollision {
+                branch_name: branch_name.to_string(),
+                ref_name: ref_name.clone(),
+            })
+        } else {
+            git_err(REMOVE_OPERATION, err)
+        }
+    })?;
     Ok(ref_name)
+}
+
+// see NGG-443: the derived backup ref is taken either by a committed ref
+// (Exists) or by a concurrent writer holding its lock file (Locked); both
+// refuse instead of overwriting, every other git failure propagates.
+fn backup_ref_name_is_taken(code: ErrorCode) -> bool {
+    matches!(code, ErrorCode::Exists | ErrorCode::Locked)
+}
+
+fn next_backup_sequence(repository: &Repository, branch_name: &str) -> Result<u128, Error> {
+    let scope = backup_scope(branch_name);
+    let glob = format!("{scope}*");
+    let references =
+        repository.references_glob(&glob).map_err(|err| git_err(REMOVE_OPERATION, err))?;
+
+    let mut highest: Option<u128> = None;
+    for reference in references {
+        let reference = reference.map_err(|err| git_err(REMOVE_OPERATION, err))?;
+        let ref_name = resolved_ref_name(&reference)?;
+        let Some(suffix) = ref_name.strip_prefix(scope.as_str()) else { continue };
+        let Ok(sequence) = suffix.parse::<u128>() else { continue };
+        highest = Some(match highest {
+            Some(current) => current.max(sequence),
+            None => sequence,
+        });
+    }
+    Ok(match highest {
+        Some(value) => value.saturating_add(1),
+        None => 0,
+    })
 }
 
 fn prune_removal_backups(repository: &Repository, branch_name: &str) -> Result<(), Error> {
@@ -236,8 +282,8 @@ fn prune_removal_backups(repository: &Repository, branch_name: &str) -> Result<(
         let reference = reference.map_err(|err| git_err(REMOVE_OPERATION, err))?;
         let ref_name = resolved_ref_name(&reference)?;
         let Some(suffix) = ref_name.strip_prefix(scope.as_str()) else { continue };
-        let Ok(timestamp) = suffix.parse::<u128>() else { continue };
-        backups.push((timestamp, reference));
+        let Ok(sequence) = suffix.parse::<u128>() else { continue };
+        backups.push((sequence, reference));
     }
     backups.sort_by_key(|left| std::cmp::Reverse(left.0));
     for (_, mut reference) in backups.into_iter().skip(BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH) {
@@ -250,15 +296,8 @@ fn backup_scope(branch_name: &str) -> String {
     format!("{BRANCH_REMOVAL_BACKUP_REF_PREFIX}{branch_name}/")
 }
 
-fn backup_ref_name(branch_name: &str, timestamp_millis: u128) -> String {
-    format!("{}{timestamp_millis}", backup_scope(branch_name))
-}
-
-fn current_unix_millis() -> u128 {
-    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
-        Ok(duration) => duration.as_millis(),
-        Err(_) => 0,
-    }
+fn backup_ref_name(branch_name: &str, sequence: u128) -> String {
+    format!("{}{sequence}", backup_scope(branch_name))
 }
 
 fn resolved_ref_name(reference: &Reference<'_>) -> Result<String, Error> {

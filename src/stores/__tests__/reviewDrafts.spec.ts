@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, watchEffect } from 'vue'
 
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -140,6 +141,35 @@ describe('useReviewDraftsStore comment submission (NGG-341-gated)', () => {
     }))
     expect(store.records[TAB_ID]?.syncState).toBe('saved')
     expect(store.records[TAB_ID]?.persistedCommentIds['comment-1']).toBe(true)
+  })
+
+  it('returns the reference held in the reactive container, so a write through it reaches watchers reading the store', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store)
+
+    const created = store.upsertComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), PLACEHOLDER_CONTEXT_HASH, {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10, anchorHeadOid: 'b'.repeat(40), body: 'left a note',
+    })
+    expect(created).not.toBeNull()
+    if (created === null) return
+
+    expect(store.records[TAB_ID]?.draft?.comments.find((entry) => entry.id === created.id)).toBe(created)
+
+    const observed: string[] = []
+    const scope = effectScope()
+    scope.run(() => {
+      watchEffect(() => {
+        observed.push(store.records[TAB_ID]?.draft?.comments.find((entry) => entry.id === created.id)?.body ?? '')
+      })
+    })
+    await nextTick()
+    expect(observed).toEqual(['left a note'])
+
+    created.body = 'edited through the held reference'
+    await nextTick()
+
+    expect(observed.at(-1)).toBe('edited through the held reference')
+    scope.stop()
   })
 })
 

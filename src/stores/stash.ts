@@ -53,9 +53,10 @@ export const useStashStore = defineStore('stash', {
     repoState(repoPath: string): StashRepoState {
       const existing = this.repos[repoPath]
       if (existing !== undefined) return existing
-      const created = initialRepoState()
-      this.repos[repoPath] = created
-      return created
+      this.repos[repoPath] = initialRepoState()
+      const inserted = this.repos[repoPath]
+      if (inserted === undefined) throw new Error(STASH_COPY.repoStateInsertMissing)
+      return inserted
     },
     setPending(repoPath: string, index: number, pending: boolean): void {
       const state = this.repoState(repoPath)

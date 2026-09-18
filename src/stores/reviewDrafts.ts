@@ -189,8 +189,9 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     upsertComment(id: string, baseOid: string, headOid: string, contextHash: string, input: NewDraftCommentInput): DraftCommentDto | null {
       const draft = this.ensureDraft(id, baseOid, headOid)
       if (draft === null) return null
-      const comment: DraftCommentDto = {
-        id: generateRecordId(),
+      const commentId = generateRecordId()
+      draft.comments = [...draft.comments, {
+        id: commentId,
         reviewDraftId: draft.id,
         path: input.path,
         side: input.side,
@@ -201,10 +202,11 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         anchorHeadOid: input.anchorHeadOid,
         anchorState: 'fresh',
         updatedAt: Math.floor(Date.now() / 1000),
-      }
-      draft.comments = [...draft.comments, comment]
+      }]
       this.scheduleSave(id)
-      return comment
+      const inserted = draft.comments.find((entry) => entry.id === commentId)
+      if (inserted === undefined) throw new Error(REVIEW_DRAFT_COPY.commentInsertMissing)
+      return inserted
     },
     async resolveAnchorContextHash(id: string, path: string, side: DiffSide, lineNumber: number, baseOid: string, headOid: string): Promise<string | null> {
       const record = this.records[id]

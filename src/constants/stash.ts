@@ -19,6 +19,7 @@ export const STASH_COPY = {
   noBranch: 'detached',
   noMessage: '(no message)',
   entryMoved: 'This stash changed since it was listed. The list has been refreshed — try again.',
+  repoStateInsertMissing: 'Stash repo state was not readable immediately after insertion.',
 } as const
 
 export const STASH_LIST_JOB_PREFIX = 'stash-list-'

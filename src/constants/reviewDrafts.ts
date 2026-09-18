@@ -63,6 +63,7 @@ export const REVIEW_DRAFT_COPY = {
     + 'through, or reopen the draft to edit and retry.',
   confirmSubmitted: 'It went through',
   reopenSubmission: 'Reopen draft',
+  commentInsertMissing: 'The draft comment was not readable immediately after insertion.',
 } as const
 
 export interface MarkdownToolbarAction {

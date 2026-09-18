@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, watchEffect } from 'vue'
 
 import { STASH_COPY } from '@/constants/stash'
 import type { StashEntry, StashListing } from '@/types/generated/bindings'
@@ -175,6 +176,32 @@ describe('useStashStore apply/pop/drop', () => {
   })
 })
 
+describe('useStashStore repoState', () => {
+  it('returns a reference read back from the reactive container, so a write through it reaches watchers reading the store', async () => {
+    const store = useStashStore()
+    const held = store.repoState(REPO_PATH)
+    const observed: string[] = []
+    const scope = effectScope()
+    scope.run(() => {
+      watchEffect(() => { observed.push(store.stateFor(REPO_PATH).loadState) })
+    })
+    await nextTick()
+    expect(observed).toEqual(['idle'])
+
+    held.loadState = 'ready'
+    await nextTick()
+
+    expect(observed.at(-1)).toBe('ready')
+    scope.stop()
+  })
+
+  it('returns the same reactive reference on a second call for an already-created entry', () => {
+    const store = useStashStore()
+    const first = store.repoState(REPO_PATH)
+    const second = store.repoState(REPO_PATH)
+    expect(second).toBe(first)
+  })
+})
 
 describe.each(['apply', 'pop'] as const)('useStashStore %s refusal refresh', operation => {
   const conflict = { code: 'git', message: 'stash operation refused: conflicts in tracked.txt' }

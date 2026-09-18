@@ -9,10 +9,10 @@ use std::path::Path;
 use git2::{Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    StackAffectedRef, StackBackupRestore, StackId, StackNodePreview, StackNodePreviewVerdict,
-    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
-    StackPause, StackPauseReason, StackPreview, StackPreviewEdge, StackRestoredRef,
-    StackStepAction, StackStepState,
+    StackAffectedRef, StackBackupRestore, StackId, StackMergeBaseCollapse, StackNodePreview,
+    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
+    StackOperationState, StackOperationStep, StackPause, StackPauseReason, StackPreview,
+    StackPreviewEdge, StackRestoredRef, StackStepAction, StackStepState,
 };
 
 use crate::repository::{git_err, open_repository};
@@ -119,8 +119,8 @@ pub fn preview_restack(repo_path: &str, validated: &ValidatedStack) -> Result<St
         .add_new_mempack_backend(PREVIEW_SCRATCH_ODB_PRIORITY)
         .map_err(|err| git_err(OPERATION, err))?;
     let lines = restack_lines(validated, &recorded_tips(validated)?)?;
-    let driven = drive_from_trunk(&repository, repo_path, validated, &lines, &())?;
-    let preview = build_preview(&repository, validated, &driven.outcomes)?;
+    let (driven, collapses) = drive_from_trunk(&repository, repo_path, validated, &lines, &())?;
+    let preview = build_preview(&repository, validated, &driven.outcomes, &collapses)?;
     scratch.reset().map_err(|err| git_err(OPERATION, err))?;
     Ok(preview)
 }
@@ -136,14 +136,14 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     validate_operation_id(operation_id)?;
     let repository = open_repository(context.repo_path)?;
     let lines = restack_lines(validated, &recorded_tips(validated)?)?;
-    let Driven { outcomes, stops, suspended } =
+    let (Driven { outcomes, stops, suspended }, collapses) =
         drive_from_trunk(&repository, context.repo_path, validated, &lines, cancellation)?;
     for entry in &outcomes {
         if !matches!(entry.outcome, Outcome::Unchanged(_)) {
             require_tip(&repository, &entry.line.branch_name, entry.line.original_tip)?;
         }
     }
-    let observed = build_preview(&repository, validated, &outcomes)?;
+    let observed = build_preview(&repository, validated, &outcomes, &collapses)?;
     let suspension = match &suspended {
         Some(branch_name) => Some(stop_of(&stops, branch_name)?),
         None => None,
@@ -946,11 +946,12 @@ fn drive_from_trunk<'l>(
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
     cancellation: &dyn StackRestackCancellation,
-) -> Result<replay::Driven<'l>, Error> {
+) -> Result<(replay::Driven<'l>, BTreeMap<String, StackMergeBaseCollapse>), Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
     let mut anchors = Anchors::open(repo_path, trunk_branch, trunk_tip)?;
-    drive(repository, &mut anchors, trunk_branch, trunk_tip, lines, cancellation)
+    let driven = drive(repository, &mut anchors, trunk_branch, trunk_tip, lines, cancellation)?;
+    Ok((driven, anchors.take_collapses()))
 }
 
 fn drive_seeded_from_trunk<'l>(
@@ -1016,6 +1017,7 @@ fn build_preview(
     repository: &Repository,
     validated: &ValidatedStack,
     outcomes: &[LineOutcome<'_>],
+    collapses: &BTreeMap<String, StackMergeBaseCollapse>,
 ) -> Result<StackPreview, Error> {
     let mut affected_refs = Vec::new();
     let mut nodes = Vec::with_capacity(outcomes.len());
@@ -1078,7 +1080,11 @@ fn build_preview(
                 child_oid: after_oid.clone(),
             });
         }
-        nodes.push(StackNodePreview { branch_name: entry.line.branch_name.clone(), verdict });
+        nodes.push(StackNodePreview {
+            branch_name: entry.line.branch_name.clone(),
+            verdict,
+            merge_base_collapse: collapses.get(&entry.line.branch_name).cloned(),
+        });
     }
     Ok(StackPreview {
         stack_id: validated.stack().id.clone(),

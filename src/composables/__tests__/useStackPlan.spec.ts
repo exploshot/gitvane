@@ -16,6 +16,7 @@ import {
   isStackOperation,
   isStackOperationList,
   isStackPreview,
+  mergeBaseCollapseForBranch,
   orderStackNodes,
   stackPreviewHasConflicts,
   stackPreviewMovingRefCount,
@@ -42,6 +43,7 @@ import {
   providerBinding,
   RESTACKED_B_SHA,
   stackBackupRestoreFixture,
+  stackMergeBaseCollapseFixture,
   stackNodePreview,
   stackOperationFixture,
   stackPreviewFixture,
@@ -76,6 +78,26 @@ describe('useStackPlan type guards', () => {
     expect(isStackOperation({ id: 'x' })).toBe(false)
     expect(isStackOperationList([stackOperationFixture()])).toBe(true)
     expect(isStackOperationList([stackOperationFixture(), { id: 'x' }])).toBe(false)
+  })
+
+  it('validates a node preview whose merge base collapse is present, absent or malformed', () => {
+    const collapse = stackMergeBaseCollapseFixture()
+    const withCollapse = stackPreviewFixture('x', [stackNodePreview('a', 'autoResolved', collapse)])
+    const withoutCollapse = stackPreviewFixture('x', [stackNodePreview('a', 'clean')])
+    expect(isStackPreview(withCollapse)).toBe(true)
+    expect(isStackPreview(withoutCollapse)).toBe(true)
+    expect(
+      isStackPreview({
+        ...withCollapse,
+        nodes: [{ branchName: 'a', verdict: 'autoResolved', mergeBaseCollapse: { forkOid: 'f' } }],
+      }),
+    ).toBe(false)
+    expect(
+      isStackPreview({
+        ...withCollapse,
+        nodes: [{ branchName: 'a', verdict: 'autoResolved', mergeBaseCollapse: 'not-an-object' }],
+      }),
+    ).toBe(false)
   })
 
   it('counts only the restored refs whose oid actually changed', () => {
@@ -180,9 +202,19 @@ describe('groupStackPreviewByVerdict / verdictForBranch', () => {
     expect(stackPreviewHasConflicts(preview)).toBe(true)
   })
 
+  it('reports the merge base collapse only for the branch that carries one', () => {
+    const preview = diamondPreviewAllVerdicts()
+    const collapsed = preview.nodes.filter((node) => node.mergeBaseCollapse !== null)
+    expect(collapsed).toHaveLength(1)
+    expect(collapsed[0]?.branchName).toBe('feature/c')
+    expect(mergeBaseCollapseForBranch(preview, 'feature/c')).toEqual(collapsed[0]?.mergeBaseCollapse)
+    expect(mergeBaseCollapseForBranch(preview, 'feature/b')).toBeNull()
+    expect(mergeBaseCollapseForBranch(preview, 'unknown-branch')).toBeNull()
+  })
+
   it('drops a node whose verdict is not a declared verdict', () => {
     const preview = diamondPreviewAllVerdicts()
-    const poisoned = { ...preview, nodes: [...preview.nodes, { branchName: 'feature/x', verdict: 'shipIt' as never }] }
+    const poisoned = { ...preview, nodes: [...preview.nodes, stackNodePreview('feature/x', 'shipIt' as never)] }
     const grouped = groupStackPreviewByVerdict(poisoned)
     const total = Object.values(grouped).reduce((sum, nodes) => sum + nodes.length, 0)
     expect(poisoned.nodes.length).toBeGreaterThan(preview.nodes.length)

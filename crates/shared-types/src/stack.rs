@@ -413,9 +413,18 @@ pub enum StackNodePreviewVerdict {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackMergeBaseCollapse {
+    pub fork_oid: String,
+    pub graph_merge_base_oid: String,
+    pub recovered_anchor_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackNodePreview {
     pub branch_name: String,
     pub verdict: StackNodePreviewVerdict,
+    pub merge_base_collapse: Option<StackMergeBaseCollapse>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

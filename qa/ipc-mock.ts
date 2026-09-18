@@ -339,7 +339,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   preview_stack_restack: (): StackPreview => ({
     stackId: STACK_ID, operationKind: 'restack', affectedRefs: [],
-    nodes: [{ branchName: STACK_BRANCH, verdict: 'unchanged' }],
+    nodes: [{ branchName: STACK_BRANCH, verdict: 'unchanged', mergeBaseCollapse: null }],
     beforeEdges: [
       { childBranch: STACK_BRANCH, parentBranch: MAIN_BRANCH, primary: true, childOid: ROOT_SHA },
     ],

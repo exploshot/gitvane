@@ -22,10 +22,10 @@ use git_engine::{
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     Stack, StackBackupRestore, StackEdge, StackId, StackMergeDetection, StackMergeKind,
-    StackMergePatchPairing, StackMergeProviderHint, StackNode, StackNodePreviewVerdict,
-    StackOperation, StackOperationId, StackOperationKind, StackOperationState, StackOperationStep,
-    StackPauseReason, StackPreview, StackPreviewEdge, StackProvenance, StackStepAction,
-    StackStepState, STACK_SCHEMA_VERSION,
+    StackMergePatchPairing, StackMergeProviderHint, StackNode, StackNodePreview,
+    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
+    StackOperationState, StackOperationStep, StackPauseReason, StackPreview, StackPreviewEdge,
+    StackProvenance, StackStepAction, StackStepState, STACK_SCHEMA_VERSION,
 };
 
 const BRANCH_A: &str = "stack/a";
@@ -478,6 +478,10 @@ fn assert_no_restack_residue(scenario: &Scenario) {
 
 fn verdict(preview: &StackPreview, branch_name: &str) -> StackNodePreviewVerdict {
     preview.nodes.iter().find(|node| node.branch_name == branch_name).unwrap().verdict
+}
+
+fn node<'p>(preview: &'p StackPreview, branch_name: &str) -> &'p StackNodePreview {
+    preview.nodes.iter().find(|node| node.branch_name == branch_name).unwrap()
 }
 
 fn proposed(preview: &StackPreview, branch_name: &str) -> Oid {
@@ -2213,6 +2217,56 @@ fn squash_and_revert_layers_pause_at_tier_three_when_the_concurrent_edit_truly_c
     assert_eq!(pr3_pause.conflicted_paths, vec![TRACKED_FILE.to_string()]);
     assert_eq!(tip(scenario.repo(), PR3_BRANCH), scenario.original(PR3_BRANCH));
     assert_eq!(tip(scenario.repo(), PR4_BRANCH), scenario.original(PR4_BRANCH));
+}
+
+// NGG-401: the graph merge base collapses to `root` once pr1+pr2 are squashed onto
+// trunk, while the content-equivalent point is the squash commit itself. The preview
+// must carry that collapse as a typed diagnostic rather than silently replaying against
+// the stale ancestor.
+#[test]
+fn preview_surfaces_a_collapsed_merge_base_diagnostic_when_the_parent_was_squashed() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-anchor-collapse-diagnostic",
+        TRUNK_TOUCHING_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let (fork, split, detection) = detection_synthetic_anchor_would_see(&scenario);
+    let matched = match &detection {
+        StackMergeDetection::Merged { merge_kind: StackMergeKind::Squash, matched } => matched,
+        other => panic!("expected a squash merge detection: {other:?}"),
+    };
+    let recovered = anchor_candidate_paired_with_fork(matched, fork);
+    assert_ne!(
+        recovered, split,
+        "the recovered anchor must differ from the collapsed graph merge base"
+    );
+
+    let preview = scenario.preview();
+    assert!(!preview.nodes.is_empty(), "the preview must contain the stack's nodes");
+    let pr3_collapse = node(&preview, PR3_BRANCH)
+        .merge_base_collapse
+        .as_ref()
+        .expect("pr3's collapsed merge base must be reported");
+    assert_eq!(pr3_collapse.fork_oid, fork.to_string());
+    assert_eq!(pr3_collapse.graph_merge_base_oid, split.to_string());
+    assert_eq!(pr3_collapse.recovered_anchor_oid, Some(recovered.to_string()));
+
+    // pr4 is blocked by pr3's unresolved pause and never reaches the anchor machinery
+    // itself, so it must not carry a fabricated collapse diagnostic.
+    assert_eq!(verdict(&preview, PR4_BRANCH), StackNodePreviewVerdict::BlockedByUpstreamConflict);
+    assert!(node(&preview, PR4_BRANCH).merge_base_collapse.is_none());
+}
+
+// NGG-401: an ordinary linear stack with no rewritten parent must never report a
+// collapsed merge base for any of its nodes.
+#[test]
+fn preview_reports_no_merge_base_collapse_when_the_parent_was_never_rewritten() {
+    let scenario = linear_scenario("restack-no-merge-base-collapse");
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), LINEAR_BRANCHES.len());
+    assert!(!preview.nodes.is_empty(), "the preview must contain the stack's nodes");
+    assert!(preview.nodes.iter().all(|node| node.merge_base_collapse.is_none()));
 }
 
 // NGG-372 M2: preserve clean replay across a trunk line insertion.

@@ -1,14 +1,25 @@
 <script setup lang="ts">
-import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import { STACK_NODE_VERDICT_LABELS, STACK_NODE_VERDICT_TONES } from '@/constants/stacks'
-import type { StackNodePreviewVerdict } from '@/types/generated/bindings'
+import { computed } from 'vue'
 
-defineProps<{
+import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
+import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_NODE_VERDICT_TONES } from '@/constants/stacks'
+import type { StackMergeBaseCollapse, StackNodePreviewVerdict } from '@/types/generated/bindings'
+
+const props = defineProps<{
   branchName: string
   verdict: StackNodePreviewVerdict
   paused?: boolean
   trailingOid?: string
+  mergeBaseCollapse?: StackMergeBaseCollapse | null
 }>()
+
+const collapseExplanation = computed(() => {
+  const collapse = props.mergeBaseCollapse
+  if (collapse === null || collapse === undefined) return null
+  return collapse.recoveredAnchorOid === null
+    ? STACK_COPY.mergeBaseCollapseUnresolved(collapse.graphMergeBaseOid)
+    : STACK_COPY.mergeBaseCollapseRecovered(collapse.graphMergeBaseOid, collapse.recoveredAnchorOid)
+})
 </script>
 
 <template>
@@ -20,6 +31,11 @@ defineProps<{
   >
     <span class="min-w-0 flex-1 truncate font-mono text-gc-12_5 text-tx">{{ branchName }}</span>
     <span v-if="trailingOid !== undefined" :data-stack-after="branchName" class="shrink-0 font-mono text-gc-12 text-tx3">{{ trailingOid }}</span>
+    <GcStatusPill
+      v-if="collapseExplanation !== null"
+      :data-stack-merge-base-collapse="branchName" tone="running"
+      :label="STACK_COPY.mergeBaseCollapseBadge" :title="collapseExplanation"
+    />
     <GcStatusPill :tone="STACK_NODE_VERDICT_TONES[verdict]" :label="STACK_NODE_VERDICT_LABELS[verdict]" />
   </li>
 </template>

@@ -246,6 +246,24 @@ describe('GcStackPanel', () => {
     expect(wrapper.get('[data-stack-after="feature/d"]').text()).toBe(STACK_COPY.previewUnchangedOid)
     expect(wrapper.find('[data-stack-preview-conflicts]').exists()).toBe(true)
 
+    const collapseNode = preview.nodes.find((node) => node.branchName === 'feature/c')
+    const collapse = collapseNode?.mergeBaseCollapse
+    expect(collapse).toBeTruthy()
+    const collapseBadge = wrapper.get('[data-stack-merge-base-collapse="feature/c"]')
+    expect(collapseBadge.text()).toBe(STACK_COPY.mergeBaseCollapseBadge)
+    expect(collapseBadge.attributes('title')).toBe(
+      collapse?.recoveredAnchorOid === null || collapse?.recoveredAnchorOid === undefined
+        ? STACK_COPY.mergeBaseCollapseUnresolved(collapse?.graphMergeBaseOid ?? '')
+        : STACK_COPY.mergeBaseCollapseRecovered(collapse.graphMergeBaseOid, collapse.recoveredAnchorOid),
+    )
+    const nonCollapsedBranches = preview.nodes
+      .filter((node) => node.branchName !== 'feature/c')
+      .map((node) => node.branchName)
+    expect(nonCollapsedBranches.length).toBeGreaterThan(0)
+    nonCollapsedBranches.forEach((branchName) => {
+      expect(wrapper.find(`[data-stack-merge-base-collapse="${branchName}"]`).exists()).toBe(false)
+    })
+
     await wrapper.get('[data-stack-apply-restack]').trigger('click')
     await flushPromises()
     expect(mockCommands.applyStackRestack).toHaveBeenCalledTimes(1)

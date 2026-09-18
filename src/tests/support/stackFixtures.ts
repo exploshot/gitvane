@@ -6,6 +6,7 @@ import type {
   StackForeignSnapshot,
   StackImportOutcome,
   StackImportPreview,
+  StackMergeBaseCollapse,
   StackMergeDetection,
   StackNode,
   StackNodePreview,
@@ -118,8 +119,21 @@ export function diamondStackFixture(overrides: Partial<Stack> = {}): Stack {
   }
 }
 
-export function stackNodePreview(branchName: string, verdict: StackNodePreviewVerdict): StackNodePreview {
-  return { branchName, verdict }
+export function stackNodePreview(
+  branchName: string,
+  verdict: StackNodePreviewVerdict,
+  mergeBaseCollapse: StackMergeBaseCollapse | null = null,
+): StackNodePreview {
+  return { branchName, verdict, mergeBaseCollapse }
+}
+
+export function stackMergeBaseCollapseFixture(overrides: Partial<StackMergeBaseCollapse> = {}): StackMergeBaseCollapse {
+  return {
+    forkOid: NODE_A_SHA,
+    graphMergeBaseOid: TRUNK_SHA,
+    recoveredAnchorOid: NODE_B_SHA,
+    ...overrides,
+  }
 }
 
 const DIAMOND_PREVIEW_EDGE_TOPOLOGY: ReadonlyArray<{ childBranch: string; parentBranch: string; primary: boolean }> = [
@@ -178,7 +192,7 @@ export function diamondPreviewAllVerdicts(): StackPreview {
   return stackPreviewFixture(DIAMOND_STACK_ID, [
     stackNodePreview('feature/a', 'unchanged'),
     stackNodePreview('feature/b', 'clean'),
-    stackNodePreview('feature/c', 'autoResolved'),
+    stackNodePreview('feature/c', 'autoResolved', stackMergeBaseCollapseFixture()),
     stackNodePreview('feature/join', 'needsResolution'),
     stackNodePreview('feature/side', 'joinTreeDiverged'),
     stackNodePreview('feature/d', 'blockedByUpstreamConflict'),

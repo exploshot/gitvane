@@ -5,6 +5,7 @@ import type {
   StackEdge,
   StackForeignSnapshot,
   StackImportPreview,
+  StackMergeBaseCollapse,
   StackMergeDetection,
   StackMergeKind,
   StackMergePatchPairing,
@@ -69,8 +70,14 @@ export function isStackNodePreviewVerdict(value: unknown): value is StackNodePre
   return STACK_NODE_PREVIEW_VERDICTS.some((verdict) => verdict === value)
 }
 
+function isStackMergeBaseCollapse(value: unknown): value is StackMergeBaseCollapse {
+  return record(value) && typeof value.forkOid === 'string' && typeof value.graphMergeBaseOid === 'string' &&
+    (value.recoveredAnchorOid === null || typeof value.recoveredAnchorOid === 'string')
+}
+
 function isStackNodePreview(value: unknown): value is StackNodePreview {
-  return record(value) && typeof value.branchName === 'string' && isStackNodePreviewVerdict(value.verdict)
+  return record(value) && typeof value.branchName === 'string' && isStackNodePreviewVerdict(value.verdict) &&
+    (value.mergeBaseCollapse === null || isStackMergeBaseCollapse(value.mergeBaseCollapse))
 }
 
 function isStackAffectedRef(value: unknown): boolean {
@@ -180,6 +187,10 @@ export function groupStackPreviewByVerdict(preview: StackPreview): Record<StackN
 
 export function verdictForBranch(preview: StackPreview, branchName: string): StackNodePreviewVerdict {
   return preview.nodes.find((node) => node.branchName === branchName)?.verdict ?? 'unchanged'
+}
+
+export function mergeBaseCollapseForBranch(preview: StackPreview, branchName: string): StackMergeBaseCollapse | null {
+  return preview.nodes.find((node) => node.branchName === branchName)?.mergeBaseCollapse ?? null
 }
 
 export function stackRefToBranchName(refName: string): string {

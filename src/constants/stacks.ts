@@ -211,4 +211,10 @@ export const STACK_COPY = {
 
   refusalFallback: 'The stack operation was refused.',
   ipcFailed: 'The stack request failed unexpectedly.',
+
+  mergeBaseCollapseBadge: 'Parent rewritten',
+  mergeBaseCollapseRecovered: (graphMergeBaseOid: string, recoveredAnchorOid: string) =>
+    `The parent branch was squashed or rebased, so the graph merge base (${graphMergeBaseOid}) no longer matches what this branch actually forked from. GitVane replayed against the recovered content-equivalent commit (${recoveredAnchorOid}) instead.`,
+  mergeBaseCollapseUnresolved: (graphMergeBaseOid: string) =>
+    `The parent branch was rewritten and the graph merge base (${graphMergeBaseOid}) no longer matches what this branch forked from, but GitVane could not recover a reliable replacement. Review this restack carefully.`,
 } as const

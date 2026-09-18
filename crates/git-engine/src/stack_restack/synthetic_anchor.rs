@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use git2::{ErrorCode, Oid, Repository};
 use shared_errors::{Error, StackRejection};
-use shared_types::{StackMergeDetection, StackMergeKind, StackMergeProviderHint};
+use shared_types::{
+    StackMergeBaseCollapse, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
+};
 
 use super::replay::{
     line_commits, missing_line, RestackLine, FIRST_PARENT, SINGLE_PARENT,
@@ -22,6 +24,7 @@ pub(super) struct Anchors<'p> {
     trunk_branch: &'p str,
     trunk_tip: Oid,
     resolved: BTreeMap<String, Option<Oid>>,
+    collapses: BTreeMap<String, StackMergeBaseCollapse>,
 }
 
 impl<'p> Anchors<'p> {
@@ -31,7 +34,12 @@ impl<'p> Anchors<'p> {
             trunk_branch,
             trunk_tip,
             resolved: BTreeMap::new(),
+            collapses: BTreeMap::new(),
         })
+    }
+
+    pub fn take_collapses(&mut self) -> BTreeMap<String, StackMergeBaseCollapse> {
+        std::mem::take(&mut self.collapses)
     }
 
     pub fn transport<'c>(
@@ -54,7 +62,7 @@ impl<'p> Anchors<'p> {
             return Ok(*resolved);
         }
         let anchor = if line.parent_branch == self.trunk_branch {
-            self.upstream_equivalent(repository, line.fork)?
+            self.upstream_equivalent(repository, &line.branch_name, line.fork)?
         } else {
             let parent = lines
                 .iter()
@@ -62,6 +70,9 @@ impl<'p> Anchors<'p> {
                 .ok_or_else(missing_line)?;
             match self.anchor(repository, lines, parent)? {
                 Some(parent_anchor) if line.fork == parent.original_tip => {
+                    if let Some(collapse) = self.collapses.get(&parent.branch_name).cloned() {
+                        self.collapses.insert(line.branch_name.clone(), collapse);
+                    }
                     let commits = line_commits(repository, lines, parent)?;
                     let mut transport = Transport::new(&commits, parent_anchor);
                     transport.tree_after(repository, commits.len())?
@@ -74,8 +85,9 @@ impl<'p> Anchors<'p> {
     }
 
     fn upstream_equivalent(
-        &self,
+        &mut self,
         repository: &Repository,
+        branch_name: &str,
         fork: Oid,
     ) -> Result<Option<Oid>, Error> {
         if fork == self.trunk_tip
@@ -109,17 +121,41 @@ impl<'p> Anchors<'p> {
                 matched,
             } => matched,
             StackMergeDetection::Merged { merge_kind: StackMergeKind::MergeCommit, .. }
-            | StackMergeDetection::PartiallyMerged { .. }
             | StackMergeDetection::NotMerged => return Ok(None),
+            StackMergeDetection::PartiallyMerged { .. } => {
+                self.record_collapse(branch_name, &fork_oid, split, None);
+                return Ok(None);
+            }
         };
         let Some(pairing) = matched.iter().find(|pairing| pairing.branch_commit_oid == fork_oid)
         else {
+            self.record_collapse(branch_name, &fork_oid, split, None);
             return Ok(None);
         };
         let upstream =
             Oid::from_str(&pairing.upstream_commit_oid).map_err(|err| git_err(OPERATION, err))?;
+        if upstream != split {
+            self.record_collapse(branch_name, &fork_oid, split, Some(upstream));
+        }
         let commit = repository.find_commit(upstream).map_err(|err| git_err(OPERATION, err))?;
         Ok(Some(commit.tree_id()))
+    }
+
+    fn record_collapse(
+        &mut self,
+        branch_name: &str,
+        fork_oid: &str,
+        graph_merge_base: Oid,
+        recovered: Option<Oid>,
+    ) {
+        self.collapses.insert(
+            branch_name.to_string(),
+            StackMergeBaseCollapse {
+                fork_oid: fork_oid.to_string(),
+                graph_merge_base_oid: graph_merge_base.to_string(),
+                recovered_anchor_oid: recovered.map(|oid| oid.to_string()),
+            },
+        );
     }
 }
 

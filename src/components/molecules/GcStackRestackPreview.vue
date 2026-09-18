@@ -8,13 +8,14 @@ import type { StackNextSteps } from '@/composables/useStackPlan'
 import {
   affectedRefForBranch,
   groupStackPreviewByVerdict,
+  mergeBaseCollapseForBranch,
   orderStackNodes,
   stackPreviewHasConflicts,
   stackPreviewMovingRefCount,
   verdictForBranch,
 } from '@/composables/useStackPlan'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_SHORT_OID_LENGTH } from '@/constants/stacks'
-import type { Stack, StackNodePreviewVerdict, StackPreview } from '@/types/generated/bindings'
+import type { Stack, StackMergeBaseCollapse, StackNodePreviewVerdict, StackPreview } from '@/types/generated/bindings'
 
 const props = defineProps<{
   stack: Stack
@@ -36,6 +37,7 @@ interface PreviewRow {
   verdict: StackNodePreviewVerdict
   beforeOid: string
   afterOid: string
+  mergeBaseCollapse: StackMergeBaseCollapse | null
 }
 
 const rows = computed<PreviewRow[]>(() => orderStackNodes(props.stack).map((node) => {
@@ -47,6 +49,7 @@ const rows = computed<PreviewRow[]>(() => orderStackNodes(props.stack).map((node
     verdict: verdictForBranch(props.preview, node.branchName),
     beforeOid: shortOid(beforeOid),
     afterOid: proposedOid === null || proposedOid === beforeOid ? STACK_COPY.previewUnchangedOid : shortOid(proposedOid),
+    mergeBaseCollapse: mergeBaseCollapseForBranch(props.preview, node.branchName),
   }
 }))
 
@@ -97,6 +100,7 @@ const hasNextSteps = computed(() => props.nextSteps.pushBranches.length > 0 || p
           <GcStackNodeRow
             v-for="row in rows" :key="row.branchName"
             :branch-name="row.branchName" :verdict="row.verdict" :trailing-oid="row.afterOid"
+            :merge-base-collapse="row.mergeBaseCollapse"
           />
         </ol>
       </div>

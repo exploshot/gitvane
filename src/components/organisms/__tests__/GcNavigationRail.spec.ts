@@ -17,6 +17,7 @@ import GcStatusBar from '@/components/organisms/GcStatusBar.vue'
 import GcTopBar from '@/components/organisms/GcTopBar.vue'
 import GcAppShell from '@/components/templates/GcAppShell.vue'
 import { SHELL_COPY } from '@/constants/copy'
+import { PROVIDER_COPY } from '@/constants/providers'
 import {
   MACOS_PLATFORM_TOKENS,
   NAVIGATION_RAIL_BASE_TOP_INSET_CLASS,
@@ -176,7 +177,12 @@ describe('GcNavigationRail', () => {
       expect(wrapper.getComponent(GcTopBar).element).toBe(header)
       expect(wrapper.getComponent(GcStatusBar).element).toBe(footer)
       expect(wrapper.getComponent(GcNavigationRail).element).toBe(rail)
-      if (destination.view !== 'agents') {
+      if (destination.view === 'pullRequests') {
+        const pullRequests = wrapper.getComponent(GcPullRequestsView)
+        expect(pullRequests.get('h1').text()).toBe(PROVIDER_COPY.title)
+        expect(pullRequests.get('.provider-content').exists()).toBe(true)
+        expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
+      } else if (destination.view !== 'agents') {
         expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(1)
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
       }

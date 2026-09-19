@@ -299,7 +299,7 @@ fn device_authorization(expires_in: u64, interval: u64) -> Value {
 }
 
 fn github_grant() -> Value {
-    json!({ "access_token": ACCESS_TOKEN, "scope": "repo,read:user" })
+    json!({ "access_token": ACCESS_TOKEN, "scope": "repo,read:user,read:org" })
 }
 
 fn gitlab_grant() -> Value {
@@ -419,13 +419,16 @@ async fn device_flow_connects_and_never_exposes_the_device_code() {
     assert_eq!(completions[0].grant, ProviderOAuthGrant::DeviceCode);
     assert_eq!(completions[0].scope_profile, ProviderScopeProfile::Full);
     assert_eq!(completions[0].access, ACCESS_TOKEN);
-    assert_eq!(completions[0].scopes.len(), 2);
+    assert_eq!(
+        completions[0].scopes,
+        vec!["repo".to_owned(), "read:user".to_owned(), "read:org".to_owned()]
+    );
 
     let requests = harness.transport.requests();
     assert_eq!(requests.len(), 3);
     assert_eq!(harness.transport.remaining(), 0);
     assert!(requests.iter().all(|(_, body)| !body.contains("client_secret")));
-    assert!(requests[0].1.contains("scope=repo+read%3Auser"));
+    assert!(requests[0].1.contains("scope=repo+read%3Auser+read%3Aorg"));
     assert_eq!(harness.opener.urls(), vec![VERIFICATION_URL.to_owned()]);
     assert_eq!(harness.sleeper.intervals(), vec![5, 5]);
 }
@@ -483,10 +486,10 @@ async fn device_attempt_expires_when_the_clock_passes_the_deadline() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_token_missing_a_required_scope_never_reaches_the_connection_sink() {
+async fn a_token_missing_the_organization_read_scope_never_reaches_the_connection_sink() {
     let harness = device_harness(vec![
         device_authorization(900, 5),
-        json!({ "access_token": ACCESS_TOKEN, "scope": "read:user" }),
+        json!({ "access_token": ACCESS_TOKEN, "scope": "repo,read:user" }),
     ]);
     let started =
         harness.registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();

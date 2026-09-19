@@ -33,7 +33,7 @@ pub const OAUTH_CALLBACK_HOST: &str = "oauth";
 pub const GITLAB_CALLBACK_PATH: &str = "/gitlab";
 pub const GITHUB_CALLBACK_PATH: &str = "/github";
 
-pub const GITHUB_SCOPES: [&str; 2] = ["repo", "read:user"];
+pub const GITHUB_SCOPES: [&str; 3] = ["repo", "read:user", "read:org"];
 pub const GITLAB_SCOPES: [&str; 1] = ["api"];
 pub const GITLAB_READ_ONLY_SCOPES: [&str; 1] = ["read_api"];
 

@@ -65,7 +65,6 @@ fn repository_absent_detail() -> String {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[non_exhaustive]
 pub enum Error {
     #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },

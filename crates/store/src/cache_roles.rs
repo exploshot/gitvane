@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 
 use redb::{Database, ReadableTable, TableHandle};
 #[cfg(unix)]
-use rustix::fs::{linkat, mkdirat, open, openat, renameat, unlinkat, AtFlags, Dir, Mode, OFlags};
+use rustix::fs::{linkat, mkdirat, openat, renameat, unlinkat, AtFlags, Dir, Mode, OFlags};
 use shared_errors::{Error, Result};
 
 use crate::schema::{CACHE_IDENTITY_TABLE, STORE_FILE_NAME};

@@ -1,9 +1,10 @@
 use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Map, Value};
+use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    ConfirmStackSubmissionRequest, ProviderKind, ProviderRequestState, StackId, StackOperationId,
-    StackProjectedBase, StackProjectedChain, StackProviderBinding, StackProviderProjection,
-    StackSubmissionAction, StackSubmissionLayer, StackSubmissionOutcome, StackSubmissionPreview,
+    ConfirmStackSubmissionRequest, StackId, StackOperationId, StackProjectedBase,
+    StackProjectedChain, StackProviderBinding, StackProviderProjection, StackSubmissionAction,
+    StackSubmissionLayer, StackSubmissionOutcome, StackSubmissionPreview,
     StackSubmissionPreviewRequest, StackSubmissionReceipt, StackSubmissionRejection,
     StackSubmissionRemoteTip, StackSubmissionUncertainDelivery,
 };

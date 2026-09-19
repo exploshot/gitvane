@@ -368,12 +368,26 @@ pub(crate) fn deserialize_pauses(raw: &str) -> Result<Vec<StoredStackPause>> {
         .map_err(|error| Error::Validation { reason: format!("{MALFORMED_PAUSES_JSON}: {error}") })
 }
 
+// see NGG-427: rows journalled before the anchor verdict existed carry no
+// verdict, so they read back as Unrecorded rather than as a fabricated one.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum StoredStackSyntheticAnchorVerdict {
+    Recovered,
+    DeclinedUpstreamPartiallyMerged,
+    DeclinedForkPatchUnpaired,
+    #[default]
+    Unrecorded,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct StoredStackMergeBaseCollapse {
     pub branch_name: String,
     pub fork_oid: String,
     pub graph_merge_base_oid: String,
     pub recovered_anchor_oid: Option<String>,
+    #[serde(default)]
+    pub anchor_verdict: StoredStackSyntheticAnchorVerdict,
 }
 
 pub(crate) fn serialize_merge_base_collapses(

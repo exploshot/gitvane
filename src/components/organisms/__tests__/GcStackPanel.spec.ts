@@ -10,6 +10,7 @@ import { stackJoinBranchNames, stackUpstreamMergeProbes } from '@/composables/us
 import { STACK_GRAPH_SIDES } from '@/composables/useStackPreviewGraph'
 import {
   FOREIGN_STACK_TOOL_LABELS,
+  STACK_ANCHOR_VERDICT_LABELS,
   STACK_COPY,
   STACK_JOIN_GATE_LABELS,
   STACK_MEMBERSHIP_KEEP_OPTIONS,
@@ -41,6 +42,7 @@ import {
   stackBackupRestoreFixture,
   stackEdge,
   stackImportOutcomeFixture,
+  stackMergeBaseCollapseFixture,
   stackNode,
   stackNodeMergeBaseCollapseFixture,
   stackNodePreview,
@@ -534,6 +536,69 @@ describe('GcStackPanel', () => {
     otherBranches.forEach((branchName) => {
       expect(wrapper.find(`[data-stack-merge-base-collapse="${branchName}"]`).exists()).toBe(false)
     })
+  })
+
+  // see NGG-427: a declined synthetic anchor and a tier-1 content conflict pause
+  // with the same reason and paths; only the journalled verdict separates them.
+  it('separates a declined synthetic anchor from a byte-identical content conflict pause', async () => {
+    const stack = diamondStackFixture()
+    const declinedBranch = 'feature/c'
+    const conflictedBranch = 'feature/b'
+    const declinedPause = stackPause(declinedBranch)
+    const conflictedPause = stackPause(conflictedBranch)
+    expect(declinedPause.reason).toBe(conflictedPause.reason)
+    expect(declinedPause.conflictedPaths).toEqual(conflictedPause.conflictedPaths)
+    expect(declinedPause.conflictedPaths.length).toBeGreaterThan(0)
+    const declinedCollapse = stackMergeBaseCollapseFixture({
+      recoveredAnchorOid: null,
+      anchorVerdict: 'declinedUpstreamPartiallyMerged',
+    })
+    const preview = stackPreviewFixture(stack.id, [
+      stackNodePreview('feature/a', 'unchanged'),
+      stackNodePreview(conflictedBranch, 'needsResolution'),
+      stackNodePreview(declinedBranch, 'needsResolution', declinedCollapse),
+    ])
+    const paused = stackOperationFixture({
+      state: { kind: 'paused', pauses: [declinedPause, conflictedPause] },
+      mergeBaseCollapses: [stackNodeMergeBaseCollapseFixture(declinedBranch, {
+        recoveredAnchorOid: null,
+        anchorVerdict: 'declinedUpstreamPartiallyMerged',
+      })],
+    })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(paused))
+
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await flushPromises()
+
+    const pauses = store.pausesFor(store.stateFor(repoPath).operation)
+    expect(pauses).toHaveLength(2)
+    const collapsedPreviewNodes = preview.nodes.filter((node) => node.mergeBaseCollapse !== null)
+    expect(collapsedPreviewNodes).toHaveLength(1)
+
+    await wrapper.get(`[data-stack-select-pause="${declinedBranch}"]`).trigger('click')
+    await flushPromises()
+    const notice = wrapper.get('[data-stack-pause-anchor-decline]')
+    expect(notice.attributes('data-stack-pause-anchor-decline')).toBe('declinedUpstreamPartiallyMerged')
+    expect(notice.text()).toContain(STACK_COPY.anchorDeclineHeading)
+    expect(notice.text()).toContain(STACK_COPY.anchorDeclinePartiallyMerged(declinedCollapse.graphMergeBaseOid))
+    expect(wrapper.get('[data-stack-pause-anchor-next-step]').text()).toBe(STACK_COPY.anchorDeclineNoReparent)
+    expect(wrapper.find('[data-stack-pause-reparent-upstream-merge]').exists()).toBe(false)
+    const declinedBadge = wrapper.get(`[data-stack-merge-base-collapse="${declinedBranch}"]`)
+    expect(declinedBadge.attributes('data-stack-anchor-verdict')).toBe('declinedUpstreamPartiallyMerged')
+    expect(declinedBadge.text()).toBe(STACK_ANCHOR_VERDICT_LABELS.declinedUpstreamPartiallyMerged)
+    expect(declinedBadge.text()).not.toBe(STACK_COPY.mergeBaseCollapseBadge)
+
+    await wrapper.get(`[data-stack-select-pause="${conflictedBranch}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-stack-pause-anchor-decline]').exists()).toBe(false)
+    expect(wrapper.find(`[data-stack-merge-base-collapse="${conflictedBranch}"]`).exists()).toBe(false)
+    expect(wrapper.find('[data-stack-continue]').exists()).toBe(true)
   })
 
   it('offers abort for a running operation that has no pause to continue', async () => {

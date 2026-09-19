@@ -420,12 +420,24 @@ pub enum StackNodePreviewVerdict {
     BlockedByUpstreamConflict,
 }
 
+// see NGG-427: the synthetic anchor's own verdict, so a pause caused by a
+// declined anchor is not read as a plain content conflict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackSyntheticAnchorVerdict {
+    Recovered,
+    DeclinedUpstreamPartiallyMerged,
+    DeclinedForkPatchUnpaired,
+    Unrecorded,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackMergeBaseCollapse {
     pub fork_oid: String,
     pub graph_merge_base_oid: String,
     pub recovered_anchor_oid: Option<String>,
+    pub anchor_verdict: StackSyntheticAnchorVerdict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

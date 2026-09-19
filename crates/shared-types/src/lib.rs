@@ -123,8 +123,8 @@ pub use stack::{
     StackPause, StackPauseReason, StackPreview, StackPreviewEdge, StackProjectedBase,
     StackProjectedChain, StackProvenance, StackProviderBinding, StackProviderProjection,
     StackReconciliation, StackRejectedOverride, StackResolutionTier, StackRestoredRef,
-    StackStepAction, StackStepState, StackUnimportableItem, StackUnimportableReason,
-    StackUnprojectedEdge, StackUnprojectedReason, STACK_SCHEMA_VERSION,
+    StackStepAction, StackStepState, StackSyntheticAnchorVerdict, StackUnimportableItem,
+    StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason, STACK_SCHEMA_VERSION,
 };
 
 pub mod submodule;

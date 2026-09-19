@@ -25,6 +25,7 @@ import type {
   StackProvenance,
   StackResolutionTier,
   StackRestoredRef,
+  StackSyntheticAnchorVerdict,
 } from '@/types/generated/bindings'
 
 const REF_HEADS_PREFIX = 'refs/heads/'
@@ -78,9 +79,31 @@ export function isStackNodePreviewVerdict(value: unknown): value is StackNodePre
   return STACK_NODE_PREVIEW_VERDICTS.some((verdict) => verdict === value)
 }
 
+const STACK_SYNTHETIC_ANCHOR_VERDICTS: readonly StackSyntheticAnchorVerdict[] = [
+  'recovered', 'declinedUpstreamPartiallyMerged', 'declinedForkPatchUnpaired', 'unrecorded',
+]
+
+const DECLINED_SYNTHETIC_ANCHOR_VERDICTS: readonly StackSyntheticAnchorVerdict[] = [
+  'declinedUpstreamPartiallyMerged', 'declinedForkPatchUnpaired',
+]
+
+export function isStackSyntheticAnchorVerdict(value: unknown): value is StackSyntheticAnchorVerdict {
+  return STACK_SYNTHETIC_ANCHOR_VERDICTS.some((verdict) => verdict === value)
+}
+
+// see NGG-427: a pause on a branch that journalled a declined anchor is an
+// upstream rewrite; a tier-1 content conflict journals no collapse at all.
+export function declinedAnchorVerdict(
+  collapse: StackMergeBaseCollapse | null,
+): StackSyntheticAnchorVerdict | null {
+  if (collapse === null) return null
+  return DECLINED_SYNTHETIC_ANCHOR_VERDICTS.includes(collapse.anchorVerdict) ? collapse.anchorVerdict : null
+}
+
 function isStackMergeBaseCollapse(value: unknown): value is StackMergeBaseCollapse {
   return record(value) && typeof value.forkOid === 'string' && typeof value.graphMergeBaseOid === 'string' &&
-    (value.recoveredAnchorOid === null || typeof value.recoveredAnchorOid === 'string')
+    (value.recoveredAnchorOid === null || typeof value.recoveredAnchorOid === 'string') &&
+    isStackSyntheticAnchorVerdict(value.anchorVerdict)
 }
 
 function isStackNodeMergeBaseCollapse(value: unknown): value is StackNodeMergeBaseCollapse {

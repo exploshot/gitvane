@@ -8,6 +8,7 @@ use shared_types::{
     StackNode, StackNodeMergeBaseCollapse, StackOperation, StackOperationId, StackOperationKind,
     StackOperationState, StackOperationStep, StackPause, StackPauseReason, StackProvenance,
     StackProviderBinding, StackResolutionTier, StackStepAction, StackStepState,
+    StackSyntheticAnchorVerdict,
 };
 
 const CHANGE_REQUEST_NUMBER_OUT_OF_RANGE: &str = "change request number does not fit its store";
@@ -218,6 +219,44 @@ pub fn stored_stack_operation_step_to_dto(
     })
 }
 
+fn stack_synthetic_anchor_verdict_to_stored(
+    verdict: StackSyntheticAnchorVerdict,
+) -> store::StoredStackSyntheticAnchorVerdict {
+    match verdict {
+        StackSyntheticAnchorVerdict::Recovered => {
+            store::StoredStackSyntheticAnchorVerdict::Recovered
+        }
+        StackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged => {
+            store::StoredStackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged
+        }
+        StackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired => {
+            store::StoredStackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired
+        }
+        StackSyntheticAnchorVerdict::Unrecorded => {
+            store::StoredStackSyntheticAnchorVerdict::Unrecorded
+        }
+    }
+}
+
+fn stored_synthetic_anchor_verdict_to_dto(
+    verdict: store::StoredStackSyntheticAnchorVerdict,
+) -> StackSyntheticAnchorVerdict {
+    match verdict {
+        store::StoredStackSyntheticAnchorVerdict::Recovered => {
+            StackSyntheticAnchorVerdict::Recovered
+        }
+        store::StoredStackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged => {
+            StackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged
+        }
+        store::StoredStackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired => {
+            StackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired
+        }
+        store::StoredStackSyntheticAnchorVerdict::Unrecorded => {
+            StackSyntheticAnchorVerdict::Unrecorded
+        }
+    }
+}
+
 fn stack_node_merge_base_collapse_to_stored(
     collapse: &StackNodeMergeBaseCollapse,
 ) -> store::StoredStackMergeBaseCollapse {
@@ -226,6 +265,7 @@ fn stack_node_merge_base_collapse_to_stored(
         fork_oid: collapse.collapse.fork_oid.clone(),
         graph_merge_base_oid: collapse.collapse.graph_merge_base_oid.clone(),
         recovered_anchor_oid: collapse.collapse.recovered_anchor_oid.clone(),
+        anchor_verdict: stack_synthetic_anchor_verdict_to_stored(collapse.collapse.anchor_verdict),
     }
 }
 
@@ -238,6 +278,7 @@ fn stored_merge_base_collapse_to_dto(
             fork_oid: collapse.fork_oid,
             graph_merge_base_oid: collapse.graph_merge_base_oid,
             recovered_anchor_oid: collapse.recovered_anchor_oid,
+            anchor_verdict: stored_synthetic_anchor_verdict_to_dto(collapse.anchor_verdict),
         },
     }
 }

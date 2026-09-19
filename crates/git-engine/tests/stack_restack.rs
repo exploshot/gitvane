@@ -25,7 +25,8 @@ use shared_types::{
     StackMergeKind, StackMergePatchPairing, StackMergeProviderHint, StackNode, StackNodePreview,
     StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
     StackOperationState, StackOperationStep, StackPauseReason, StackPreview, StackPreviewEdge,
-    StackProvenance, StackResolutionTier, StackStepAction, StackStepState, STACK_SCHEMA_VERSION,
+    StackProvenance, StackResolutionTier, StackStepAction, StackStepState,
+    StackSyntheticAnchorVerdict, STACK_SCHEMA_VERSION,
 };
 
 const BRANCH_A: &str = "stack/a";
@@ -2674,6 +2675,7 @@ fn preview_surfaces_a_collapsed_merge_base_diagnostic_when_the_parent_was_squash
     assert_eq!(pr3_collapse.fork_oid, fork.to_string());
     assert_eq!(pr3_collapse.graph_merge_base_oid, split.to_string());
     assert_eq!(pr3_collapse.recovered_anchor_oid, Some(recovered.to_string()));
+    assert_eq!(pr3_collapse.anchor_verdict, StackSyntheticAnchorVerdict::Recovered);
 
     // pr4 is blocked by pr3's unresolved pause and never reaches the anchor machinery
     // itself, so it must not carry a fabricated collapse diagnostic.
@@ -3313,6 +3315,82 @@ fn a_partially_squashed_upstream_declines_the_anchor_that_would_discard_the_repl
         std::fs::read_to_string(Path::new(&pauses[0].worktree_path).join(TRACKED_FILE));
     assert!(conflicted.unwrap().contains(CONFLICT_MARKER));
     scenario.assert_refs_at_originals();
+}
+
+// NGG-427: the decline is correct (NGG-405) but was invisible: both pauses carry
+// reason=Conflict over the same paths, so only the journalled anchor verdict can
+// tell an upstream rewrite from a tier-1 content conflict.
+#[test]
+fn a_declined_partially_merged_anchor_is_distinguishable_from_a_plain_content_conflict() {
+    let declined = partially_merged_anchor_fixture(
+        "restack-anchor-decline-visible",
+        PartialAnchorLayers {
+            first_layer: PR1_EDIT_CONTENT,
+            first_message: PR1_MESSAGE,
+            branch_head: BRANCH_C_EDIT_CONTENT,
+            branch_message: PR2_MESSAGE,
+            pr3_equal_to_upstream_image: UPSTREAM_AMENDED_SQUASH_CONTENT,
+            pr4_beyond_upstream_image: PARTIAL_SQUASH_PR4_CONTENT,
+        },
+        upstream_squashes_both_layers_with_an_amendment,
+    );
+    let (fork, split, detection) = detection_synthetic_anchor_would_see(&declined);
+    let population = branch_range_len(declined.repo(), fork, split, declined.trunk);
+    assert!(population >= MERGED_AND_UNMERGED_LAYERS);
+    match &detection {
+        StackMergeDetection::PartiallyMerged { merge_kind: StackMergeKind::Squash, .. } => {}
+        other => panic!("expected a partially squashed upstream: {other:?}"),
+    }
+
+    let declined_preview = declined.preview();
+    assert_eq!(declined_preview.nodes.len(), declined.validated.ordered_nodes().len());
+    let declined_node_collapse = node(&declined_preview, PR3_BRANCH)
+        .merge_base_collapse
+        .as_ref()
+        .expect("the declined anchor must reach the preview as a typed diagnostic");
+    assert_eq!(
+        declined_node_collapse.anchor_verdict,
+        StackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged
+    );
+    assert_eq!(declined_node_collapse.recovered_anchor_oid, None);
+    assert_eq!(declined_node_collapse.fork_oid, fork.to_string());
+    assert_eq!(declined_node_collapse.graph_merge_base_oid, split.to_string());
+
+    let mut declined_journal = RecordingJournal::default();
+    let declined_operation = apply_conflicted(&declined, &mut declined_journal);
+    let declined_pauses = paused(&declined_operation);
+    assert_eq!(declined_pauses.len(), ONE_PAUSE);
+    assert_eq!(declined_pauses[0].branch_name, PR3_BRANCH);
+    let journalled = collapse_of(&declined_operation, PR3_BRANCH)
+        .expect("the paused branch must journal the verdict that produced the pause");
+    assert_eq!(
+        journalled.anchor_verdict,
+        StackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged
+    );
+    assert_eq!(journalled.recovered_anchor_oid, None);
+
+    let plain = conflicted_tree_scenario("restack-anchor-decline-control");
+    let plain_preview = plain.preview();
+    assert_eq!(plain_preview.nodes.len(), plain.validated.ordered_nodes().len());
+    assert!(!plain_preview.nodes.is_empty());
+    assert!(plain_preview.nodes.iter().all(|entry| entry.merge_base_collapse.is_none()));
+    let mut plain_journal = RecordingJournal::default();
+    let plain_operation = apply_conflicted(&plain, &mut plain_journal);
+    let plain_pauses = paused(&plain_operation);
+    assert_eq!(plain_pauses.len(), ONE_PAUSE);
+    assert_eq!(plain_pauses[0].branch_name, BRANCH_B);
+    assert_eq!(collapse_of(&plain_operation, BRANCH_B), None);
+    assert!(plain_operation.merge_base_collapses.is_empty());
+
+    assert_eq!(declined_pauses[0].reason, plain_pauses[0].reason);
+    assert_eq!(declined_pauses[0].reason, StackPauseReason::Conflict);
+    assert_eq!(declined_pauses[0].conflicted_paths, plain_pauses[0].conflicted_paths);
+    assert_eq!(declined_pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_ne!(
+        collapse_of(&declined_operation, PR3_BRANCH),
+        collapse_of(&plain_operation, BRANCH_B),
+        "the anchor verdict is the only thing separating the two pauses"
+    );
 }
 
 #[test]

@@ -4,6 +4,7 @@ use git2::{ErrorCode, Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     StackMergeBaseCollapse, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
+    StackSyntheticAnchorVerdict,
 };
 
 use super::replay::{line_commits, missing_line, RestackLine, FIRST_PARENT, SINGLE_PARENT};
@@ -134,19 +135,37 @@ impl<'p> Anchors<'p> {
             }
             | StackMergeDetection::NotMerged => return Ok(None),
             StackMergeDetection::PartiallyMerged { .. } => {
-                self.record_collapse(branch_name, &fork_oid, split, None);
+                self.record_collapse(
+                    branch_name,
+                    &fork_oid,
+                    split,
+                    None,
+                    StackSyntheticAnchorVerdict::DeclinedUpstreamPartiallyMerged,
+                );
                 return Ok(None);
             }
         };
         let Some(pairing) = matched.iter().find(|pairing| pairing.branch_commit_oid == fork_oid)
         else {
-            self.record_collapse(branch_name, &fork_oid, split, None);
+            self.record_collapse(
+                branch_name,
+                &fork_oid,
+                split,
+                None,
+                StackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired,
+            );
             return Ok(None);
         };
         let upstream =
             Oid::from_str(&pairing.upstream_commit_oid).map_err(|err| git_err(OPERATION, err))?;
         if upstream != split {
-            self.record_collapse(branch_name, &fork_oid, split, Some(upstream));
+            self.record_collapse(
+                branch_name,
+                &fork_oid,
+                split,
+                Some(upstream),
+                StackSyntheticAnchorVerdict::Recovered,
+            );
         }
         let commit = repository.find_commit(upstream).map_err(|err| git_err(OPERATION, err))?;
         Ok(Some(commit.tree_id()))
@@ -158,6 +177,7 @@ impl<'p> Anchors<'p> {
         fork_oid: &str,
         graph_merge_base: Oid,
         recovered: Option<Oid>,
+        anchor_verdict: StackSyntheticAnchorVerdict,
     ) {
         self.collapses.insert(
             branch_name.to_string(),
@@ -165,6 +185,7 @@ impl<'p> Anchors<'p> {
                 fork_oid: fork_oid.to_string(),
                 graph_merge_base_oid: graph_merge_base.to_string(),
                 recovered_anchor_oid: recovered.map(|oid| oid.to_string()),
+                anchor_verdict,
             },
         );
     }

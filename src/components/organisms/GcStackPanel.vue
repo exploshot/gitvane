@@ -12,17 +12,18 @@ import GcStackRecoveryBanner from '@/components/molecules/GcStackRecoveryBanner.
 import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.vue'
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
-import { computeStackNextSteps, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
+import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
+  STACK_ANCHOR_VERDICT_EXPLAINERS,
   STACK_COPY,
   STACK_OPERATION_STATE_LABELS,
   STACK_OPERATION_STATE_TONES,
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
-import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
+import { stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import type { IpcError, Stack, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackOperation, StackResolutionTier } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
@@ -106,6 +107,30 @@ function nodeMergeBaseCollapse(branchName: string): StackMergeBaseCollapse | nul
   return operation.value === null ? null : mergeBaseCollapseForOperation(operation.value, branchName)
 }
 
+// see NGG-427: a declined synthetic anchor pauses on an upstream rewrite, so
+// the pause must not be read as a tier-1 content conflict.
+const pausedAnchorCollapse = computed<StackMergeBaseCollapse | null>(() =>
+  selectedPause.value === null ? null : nodeMergeBaseCollapse(selectedPause.value.branchName))
+const pausedAnchorDecline = computed(() => declinedAnchorVerdict(pausedAnchorCollapse.value))
+const pausedAnchorExplanation = computed(() => {
+  const collapse = pausedAnchorCollapse.value
+  const verdict = pausedAnchorDecline.value
+  return collapse === null || verdict === null ? null : STACK_ANCHOR_VERDICT_EXPLAINERS[verdict](collapse)
+})
+const pausedAnchorReparentLabel = computed(() => {
+  const banner = state.value.upstreamMergeBanner
+  const pause = selectedPause.value
+  if (pause === null || banner === null || pausedAnchorDecline.value === null) return null
+  if (!upstreamMergeReparentOffered(banner) || banner.edge.childBranch !== pause.branchName) return null
+  return STACK_COPY.upstreamMergeReparentAction(banner.edge.childBranch, banner.newBaseBranch)
+})
+const pausedAnchorNextStep = computed(() => {
+  if (pausedAnchorDecline.value === null) return null
+  return pausedAnchorReparentLabel.value === null
+    ? STACK_COPY.anchorDeclineNoReparent
+    : STACK_COPY.anchorDeclineReparentNextStep
+})
+
 function nodeResolutionTier(branchName: string): StackResolutionTier | null {
   return operation.value === null ? null : resolutionTierForBranch(operation.value, branchName)
 }
@@ -154,6 +179,12 @@ async function skipNode(branchName: string): Promise<void> {
 async function abortOperation(): Promise<void> {
   if (props.repoPath === null || operation.value === null) return
   await stacks.abortOperation(props.repoPath, operation.value.id)
+}
+
+async function reparentPausedBranch(): Promise<void> {
+  const repoPath = props.repoPath
+  if (repoPath === null) return
+  if (await stacks.reparentOntoMergedUpstream(repoPath)) await continueUpstreamMergeScan()
 }
 
 async function undoRestack(): Promise<void> {
@@ -250,6 +281,19 @@ async function undoRestack(): Promise<void> {
                     @click="repoPath !== null && stacks.selectPause(repoPath, pause.branchName)"
                   >{{ pause.branchName }}</button>
                 </nav>
+                <section
+                  v-if="pausedAnchorDecline !== null && pausedAnchorExplanation !== null"
+                  :data-stack-pause-anchor-decline="pausedAnchorDecline"
+                  class="flex flex-col gap-gc-4 rounded-gc-6 border border-amber p-gc-8"
+                >
+                  <h4 class="text-gc-12 text-tx">{{ STACK_COPY.anchorDeclineHeading }}</h4>
+                  <p class="text-gc-11_5 text-tx2">{{ pausedAnchorExplanation }}</p>
+                  <p data-stack-pause-anchor-next-step class="text-gc-11_5 text-tx2">{{ pausedAnchorNextStep }}</p>
+                  <GcButton
+                    v-if="pausedAnchorReparentLabel !== null" data-stack-pause-reparent-upstream-merge
+                    :disabled="state.upstreamMergeReparentBusy || mutationBusy" @click="reparentPausedBranch"
+                  >{{ state.upstreamMergeReparentBusy ? STACK_COPY.upstreamMergeReparenting : pausedAnchorReparentLabel }}</GcButton>
+                </section>
                 <section v-if="selectedPause.divergedPaths.length > 0" data-stack-diverged class="rounded-gc-6 border border-amber p-gc-8">
                   <h4 class="text-gc-12 text-tx">{{ STACK_COPY.divergedHeading }}</h4>
                   <p class="text-gc-11_5 text-tx2">{{ STACK_COPY.divergedExplainer }}</p>

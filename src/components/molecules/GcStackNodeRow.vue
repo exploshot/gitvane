@@ -3,6 +3,9 @@ import { computed } from 'vue'
 
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import {
+  STACK_ANCHOR_VERDICT_EXPLAINERS,
+  STACK_ANCHOR_VERDICT_LABELS,
+  STACK_ANCHOR_VERDICT_TONES,
   STACK_COPY,
   STACK_JOIN_GATE_LABELS,
   STACK_JOIN_GATE_TONES,
@@ -46,12 +49,14 @@ const joinExplanation = computed(() => {
     : STACK_COPY.joinGateBlockedExplainer(parents, join.secondaryParents.length)
 })
 
+// see NGG-427: the badge names the anchor's own verdict, so a declined anchor
+// does not read as the recovered-anchor case.
+const collapseVerdict = computed(() => props.mergeBaseCollapse?.anchorVerdict ?? null)
+
 const collapseExplanation = computed(() => {
   const collapse = props.mergeBaseCollapse
   if (collapse === null || collapse === undefined) return null
-  return collapse.recoveredAnchorOid === null
-    ? STACK_COPY.mergeBaseCollapseUnresolved(collapse.graphMergeBaseOid)
-    : STACK_COPY.mergeBaseCollapseRecovered(collapse.graphMergeBaseOid, collapse.recoveredAnchorOid)
+  return STACK_ANCHOR_VERDICT_EXPLAINERS[collapse.anchorVerdict](collapse)
 })
 </script>
 
@@ -65,9 +70,10 @@ const collapseExplanation = computed(() => {
     <span class="min-w-0 flex-1 truncate font-mono text-gc-12_5 text-tx">{{ branchName }}</span>
     <span v-if="trailingOid !== undefined" :data-stack-after="branchName" class="shrink-0 font-mono text-gc-12 text-tx3">{{ trailingOid }}</span>
     <GcStatusPill
-      v-if="collapseExplanation !== null"
-      :data-stack-merge-base-collapse="branchName" tone="running"
-      :label="STACK_COPY.mergeBaseCollapseBadge" :title="collapseExplanation"
+      v-if="collapseExplanation !== null && collapseVerdict !== null"
+      :data-stack-merge-base-collapse="branchName" :data-stack-anchor-verdict="collapseVerdict"
+      :tone="STACK_ANCHOR_VERDICT_TONES[collapseVerdict]"
+      :label="STACK_ANCHOR_VERDICT_LABELS[collapseVerdict]" :title="collapseExplanation"
     />
     <GcStatusPill
       v-if="resolutionTier !== null && resolutionTier !== undefined"

@@ -133,6 +133,7 @@ export function stackMergeBaseCollapseFixture(overrides: Partial<StackMergeBaseC
     forkOid: NODE_A_SHA,
     graphMergeBaseOid: TRUNK_SHA,
     recoveredAnchorOid: NODE_B_SHA,
+    anchorVerdict: 'recovered',
     ...overrides,
   }
 }

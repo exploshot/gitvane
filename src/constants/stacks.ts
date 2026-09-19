@@ -3,9 +3,11 @@ import type {
   ForeignStackTool,
   IpcStackRefusal,
   StackMembershipKeep,
+  StackMergeBaseCollapse,
   StackNodePreviewVerdict,
   StackOperationState,
   StackResolutionTier,
+  StackSyntheticAnchorVerdict,
   StackUnimportableReason,
 } from '@/types/generated/bindings'
 
@@ -294,4 +296,39 @@ export const STACK_COPY = {
     `The parent branch was squashed or rebased, so the graph merge base (${graphMergeBaseOid}) no longer matches what this branch actually forked from. GitVane replayed against the recovered content-equivalent commit (${recoveredAnchorOid}) instead.`,
   mergeBaseCollapseUnresolved: (graphMergeBaseOid: string) =>
     `The parent branch was rewritten and the graph merge base (${graphMergeBaseOid}) no longer matches what this branch forked from, but GitVane could not recover a reliable replacement. Review this restack carefully.`,
+
+  anchorDeclineBadge: 'Anchor declined',
+  anchorDeclineHeading: 'Paused by a rewritten upstream, not by a plain content conflict',
+  anchorDeclinePartiallyMerged: (graphMergeBaseOid: string) =>
+    `Part of the parent branch was squashed or rebased onto the trunk and part of it was not, so the graph merge base (${graphMergeBaseOid}) no longer describes where this branch forked. GitVane declined to replay against a recovered anchor that would have discarded the parent commits still waiting to land, and fell back to a commit-by-commit replay. The conflicts below come from that upstream rewrite.`,
+  anchorDeclineForkUnpaired: (graphMergeBaseOid: string) =>
+    `The parent branch landed on the trunk, but this branch's fork commit has no content-equivalent commit there, so the graph merge base (${graphMergeBaseOid}) cannot be replaced safely. GitVane declined the recovered anchor and fell back to a commit-by-commit replay. The conflicts below come from that upstream rewrite.`,
+  anchorDeclineReparentNextStep: 'The parent has fully landed on the trunk, so reparenting this branch onto the merged upstream avoids replaying it against a rewritten base.',
+  anchorDeclineNoReparent: 'Reparenting onto the merged upstream is not offered here, because the parent has not fully landed on the trunk. Land the rest of it, then restack.',
 } as const
+
+export const STACK_ANCHOR_VERDICT_LABELS = {
+  recovered: STACK_COPY.mergeBaseCollapseBadge,
+  declinedUpstreamPartiallyMerged: STACK_COPY.anchorDeclineBadge,
+  declinedForkPatchUnpaired: STACK_COPY.anchorDeclineBadge,
+  unrecorded: STACK_COPY.mergeBaseCollapseBadge,
+} as const satisfies Record<StackSyntheticAnchorVerdict, string>
+
+export const STACK_ANCHOR_VERDICT_TONES = {
+  recovered: 'running',
+  declinedUpstreamPartiallyMerged: 'failed',
+  declinedForkPatchUnpaired: 'failed',
+  unrecorded: 'running',
+} as const satisfies Record<StackSyntheticAnchorVerdict, StackTone>
+
+export const STACK_ANCHOR_VERDICT_EXPLAINERS = {
+  recovered: (collapse: StackMergeBaseCollapse) => collapse.recoveredAnchorOid === null
+    ? STACK_COPY.mergeBaseCollapseUnresolved(collapse.graphMergeBaseOid)
+    : STACK_COPY.mergeBaseCollapseRecovered(collapse.graphMergeBaseOid, collapse.recoveredAnchorOid),
+  declinedUpstreamPartiallyMerged: (collapse: StackMergeBaseCollapse) =>
+    STACK_COPY.anchorDeclinePartiallyMerged(collapse.graphMergeBaseOid),
+  declinedForkPatchUnpaired: (collapse: StackMergeBaseCollapse) =>
+    STACK_COPY.anchorDeclineForkUnpaired(collapse.graphMergeBaseOid),
+  unrecorded: (collapse: StackMergeBaseCollapse) =>
+    STACK_COPY.mergeBaseCollapseUnresolved(collapse.graphMergeBaseOid),
+} as const satisfies Record<StackSyntheticAnchorVerdict, (collapse: StackMergeBaseCollapse) => string>

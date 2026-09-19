@@ -168,7 +168,10 @@ function stackOperation(): StackOperation {
     }],
     mergeBaseCollapses: [{
       branchName: STACK_BRANCH,
-      collapse: { forkOid: ROOT_SHA, graphMergeBaseOid: ROOT_SHA, recoveredAnchorOid: HEAD_SHA },
+      collapse: {
+        forkOid: ROOT_SHA, graphMergeBaseOid: ROOT_SHA, recoveredAnchorOid: HEAD_SHA,
+        anchorVerdict: 'recovered',
+      },
     }],
     createdAtUnixMs: STACK_TIMESTAMP_MS, updatedAtUnixMs: STACK_TIMESTAMP_MS,
   }

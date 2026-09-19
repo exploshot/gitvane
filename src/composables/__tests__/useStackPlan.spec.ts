@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import {
   affectedRefForBranch,
   computeStackNextSteps,
+  declinedAnchorVerdict,
   foreignDetectionDigest,
   groupStackPreviewByVerdict,
   isStack,
@@ -16,6 +17,7 @@ import {
   isStackOperation,
   isStackOperationList,
   isStackPreview,
+  isStackSyntheticAnchorVerdict,
   mergeBaseCollapseForBranch,
   mergeBaseCollapseForOperation,
   orderStackNodes,
@@ -106,12 +108,33 @@ describe('useStackPlan type guards', () => {
     expect(mergeBaseCollapseForOperation(stackOperationFixture(), 'feature/c')).toBeNull()
   })
 
+  // see NGG-427: a declined anchor and a plain conflict differ only here.
+  it('names the declined synthetic anchor verdicts and reports nothing for the recovered one', () => {
+    const declined = ['declinedUpstreamPartiallyMerged', 'declinedForkPatchUnpaired'] as const
+    expect(declined.length).toBeGreaterThan(0)
+    declined.forEach((anchorVerdict) => {
+      expect(isStackSyntheticAnchorVerdict(anchorVerdict)).toBe(true)
+      const collapse = stackMergeBaseCollapseFixture({ recoveredAnchorOid: null, anchorVerdict })
+      expect(declinedAnchorVerdict(collapse)).toBe(anchorVerdict)
+    })
+    expect(declinedAnchorVerdict(stackMergeBaseCollapseFixture())).toBeNull()
+    expect(declinedAnchorVerdict(stackMergeBaseCollapseFixture({ anchorVerdict: 'unrecorded' }))).toBeNull()
+    expect(declinedAnchorVerdict(null)).toBeNull()
+    expect(isStackSyntheticAnchorVerdict('declined')).toBe(false)
+  })
+
   it('rejects an operation whose journalled merge base collapse is malformed or missing', () => {
     const operation = stackOperationFixture({ mergeBaseCollapses: [stackNodeMergeBaseCollapseFixture('feature/c')] })
     const withoutCollapses: Record<string, unknown> = { ...operation }
     delete withoutCollapses.mergeBaseCollapses
     expect(isStackOperation(withoutCollapses)).toBe(false)
     expect(isStackOperation({ ...operation, mergeBaseCollapses: [{ branchName: 'feature/c' }] })).toBe(false)
+    const withoutVerdict: Record<string, unknown> = { ...stackMergeBaseCollapseFixture() }
+    delete withoutVerdict.anchorVerdict
+    expect(isStackOperation({
+      ...operation,
+      mergeBaseCollapses: [{ branchName: 'feature/c', collapse: withoutVerdict }],
+    })).toBe(false)
     expect(isStackOperation({ ...operation, mergeBaseCollapses: [] })).toBe(true)
   })
 

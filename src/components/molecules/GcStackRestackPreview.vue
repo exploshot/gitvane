@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
+import GcStackPreviewGraph from '@/components/molecules/GcStackPreviewGraph.vue'
 import type { StackNextSteps } from '@/composables/useStackPlan'
 import {
   affectedRefForBranch,
@@ -14,6 +15,7 @@ import {
   stackPreviewMovingRefCount,
   verdictForBranch,
 } from '@/composables/useStackPlan'
+import { STACK_GRAPH_SIDES, stackPreviewHasGraph } from '@/composables/useStackPreviewGraph'
 import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_SHORT_OID_LENGTH } from '@/constants/stacks'
 import type { Stack, StackMergeBaseCollapse, StackNodePreviewVerdict, StackPreview } from '@/types/generated/bindings'
 
@@ -62,6 +64,7 @@ const verdictCounts = computed(() => {
     .map((verdict) => ({ verdict, count: groups[verdict].length }))
 })
 const hasNextSteps = computed(() => props.nextSteps.pushBranches.length > 0 || props.nextSteps.retargetBranches.length > 0)
+const hasGraph = computed(() => stackPreviewHasGraph(props.preview))
 </script>
 
 <template>
@@ -79,6 +82,16 @@ const hasNextSteps = computed(() => props.nextSteps.pushBranches.length > 0 || p
     <p v-if="hasConflicts" role="status" data-stack-preview-conflicts class="text-gc-12 text-amber">
       {{ STACK_COPY.previewConflicts }}
     </p>
+    <section v-if="hasGraph" data-stack-preview-graphs :aria-label="STACK_COPY.previewGraphHeading" class="flex flex-col gap-gc-6">
+      <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ STACK_COPY.previewGraphHeading }}</h3>
+      <div class="grid min-w-0 grid-cols-1 items-start gap-gc-16 lg:grid-cols-2">
+        <GcStackPreviewGraph v-for="side in STACK_GRAPH_SIDES" :key="side" :preview="preview" :side="side" />
+      </div>
+      <ul class="flex flex-wrap gap-x-gc-16 gap-y-gc-4 text-gc-11_5 text-tx3">
+        <li data-stack-graph-legend="unresolved">{{ STACK_COPY.previewGraphUnresolvedLegend }}</li>
+        <li data-stack-graph-legend="join">{{ STACK_COPY.previewGraphJoinLegend }}</li>
+      </ul>
+    </section>
     <p v-if="rows.length === 0" class="text-gc-13 text-tx2">{{ STACK_COPY.previewEmpty }}</p>
     <div v-else class="grid grid-cols-2 gap-gc-16">
       <div class="flex flex-col gap-gc-6">

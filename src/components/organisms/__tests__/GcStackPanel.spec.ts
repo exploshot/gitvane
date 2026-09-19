@@ -7,6 +7,7 @@ import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
 import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
+import { STACK_GRAPH_SIDES } from '@/composables/useStackPreviewGraph'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_COPY,
@@ -350,6 +351,50 @@ describe('GcStackPanel', () => {
     unjournalled.forEach((branchName) => {
       expect(wrapper.find(`[data-stack-resolution-tier="${branchName}"]`).exists()).toBe(false)
     })
+  })
+
+  it('draws the before and after graphs from the preview edges, agreeing with the node verdicts', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+
+    const { wrapper } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+
+    expect(preview.beforeEdges.length).toBeGreaterThan(1)
+    expect(preview.afterEdges.length).toBeGreaterThan(1)
+    expect(wrapper.find('[data-stack-preview-graphs]').exists()).toBe(true)
+
+    const graphedBranches = new Set([
+      ...preview.afterEdges.flatMap((edge) => [edge.childBranch, edge.parentBranch]),
+      ...preview.nodes.map((node) => node.branchName),
+    ])
+    expect(graphedBranches.size).toBeGreaterThan(1)
+
+    STACK_GRAPH_SIDES.forEach((side) => {
+      const drawn = wrapper.get(`[data-stack-graph="${side}"]`)
+      const sideEdges = side === 'before' ? preview.beforeEdges : preview.afterEdges
+      expect(drawn.findAll('[data-stack-graph-node]')).toHaveLength(graphedBranches.size)
+      expect(drawn.findAll('[data-stack-graph-edge-child]')).toHaveLength(sideEdges.length)
+      preview.nodes.forEach((node) => {
+        expect(drawn.get(`[data-stack-graph-node="${node.branchName}"]`).attributes('data-stack-graph-verdict'))
+          .toBe(node.verdict)
+      })
+    })
+
+    const afterGraph = wrapper.get('[data-stack-graph="after"]')
+    const unresolvedBranches = preview.afterEdges.filter((edge) => edge.childOid === null).map((edge) => edge.childBranch)
+    const joinEdges = preview.afterEdges.filter((edge) => !edge.primary)
+    expect(unresolvedBranches.length).toBeGreaterThan(0)
+    expect(joinEdges.length).toBeGreaterThan(0)
+    unresolvedBranches.forEach((branchName) => {
+      expect(afterGraph.get(`[data-stack-graph-node="${branchName}"]`).attributes('data-stack-graph-unresolved')).toBe('true')
+    })
+    expect(afterGraph.findAll('[data-stack-graph-edge-kind="join"]')).toHaveLength(joinEdges.length)
+    expect(mutatingCalls()).toBe(0)
   })
 
   it('marks only the paused branches and wires continue to the paused node', async () => {

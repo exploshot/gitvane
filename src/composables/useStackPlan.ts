@@ -16,6 +16,7 @@ import type {
   StackOperationState,
   StackOperationStep,
   StackPreview,
+  StackPreviewEdge,
   StackProvenance,
   StackResolutionTier,
   StackRestoredRef,
@@ -87,10 +88,21 @@ function isStackAffectedRef(value: unknown): boolean {
     (value.proposedOid === null || typeof value.proposedOid === 'string')
 }
 
+export function isStackPreviewEdge(value: unknown): value is StackPreviewEdge {
+  return record(value) && typeof value.childBranch === 'string' && typeof value.parentBranch === 'string' &&
+    typeof value.primary === 'boolean' &&
+    (value.childOid === null || typeof value.childOid === 'string')
+}
+
+export function isStackPreviewEdgeList(value: unknown): value is StackPreviewEdge[] {
+  return Array.isArray(value) && value.every(isStackPreviewEdge)
+}
+
 export function isStackPreview(value: unknown): value is StackPreview {
   return record(value) && typeof value.stackId === 'string' &&
     Array.isArray(value.affectedRefs) && value.affectedRefs.every(isStackAffectedRef) &&
-    Array.isArray(value.nodes) && value.nodes.every(isStackNodePreview)
+    Array.isArray(value.nodes) && value.nodes.every(isStackNodePreview) &&
+    isStackPreviewEdgeList(value.beforeEdges) && isStackPreviewEdgeList(value.afterEdges)
 }
 
 const STACK_OPERATION_STATE_KINDS: readonly StackOperationState['kind'][] = [

@@ -44,6 +44,14 @@ export const STACK_RESOLUTION_TIER_EXPLAINERS = {
   syntheticAnchor: 'The parent was rewritten, so GitVane replayed this branch against the recovered content-equivalent commit instead of the graph merge base.',
 } as const satisfies Record<StackResolutionTier, string>
 
+export const STACK_GRAPH_TONE_MARK_CLASSES = {
+  neutral: 'text-tx2',
+  passed: 'text-green',
+  failed: 'text-red',
+  running: 'text-amber',
+  draft: 'text-tx3',
+} as const satisfies Record<StackTone, string>
+
 export const STACK_OPERATION_STATE_LABELS = {
   planned: 'Restack planned',
   running: 'Restacking',
@@ -140,6 +148,7 @@ export const STACK_FIRST_JOB_SEQUENCE = 0
 export const STACK_JOB_SEQUENCE_STEP = 1
 export const STACK_SHORT_OID_LENGTH = 7
 export const STACK_UPSTREAM_MERGE_SCAN_LIMIT = 24
+export const STACK_GRAPH_LABEL_MAX_CHARS = 18
 
 export const STACK_COPY = {
   heading: 'Stacked PRs',
@@ -160,6 +169,19 @@ export const STACK_COPY = {
   previewConflicts: 'Some nodes need you before this restack can finish.',
   previewUnchangedOid: 'unchanged',
   previewEmpty: 'Nothing to restack — the stack already matches its bases.',
+  previewGraphHeading: 'Restack shape',
+  previewGraphBefore: 'Before this restack',
+  previewGraphAfter: 'After this restack',
+  previewGraphLabel: (branchName: string) => branchName.length > STACK_GRAPH_LABEL_MAX_CHARS
+    ? `${branchName.slice(0, STACK_GRAPH_LABEL_MAX_CHARS - 1)}…`
+    : branchName,
+  previewGraphNode: (branchName: string, verdictLabel: string) => `${branchName} — ${verdictLabel}`,
+  previewGraphUnresolvedNode: (branchName: string, verdictLabel: string) =>
+    `${branchName} — ${verdictLabel}; this restack could not resolve where it lands.`,
+  previewGraphParentEdge: (childBranch: string, parentBranch: string) => `${childBranch} sits on ${parentBranch}`,
+  previewGraphJoinEdge: (childBranch: string, parentBranch: string) => `${childBranch} also merges ${parentBranch}`,
+  previewGraphUnresolvedLegend: 'Hollow nodes have no resolved position in this restack.',
+  previewGraphJoinLegend: 'Dashed edges are joins — a second parent merged into the branch.',
   previewNextSteps: 'Next step: push and retarget',
   previewNextStepsEmpty: 'No pushes or provider retargets are needed after this restack.',
   previewPush: (branch: string) => `Push ${branch} to its remote`,

@@ -75,9 +75,9 @@ fn assert_graph_matches(actual: &[CommitNode], expected: &[CommitNode]) {
     }
 }
 
-fn cache_miss_signature<'a>(
-    diagnostics: &'a [std::sync::Arc<shared_errors::Error>],
-) -> (&'static str, &'a str, &'a str) {
+fn cache_miss_signature(
+    diagnostics: &[std::sync::Arc<shared_errors::Error>],
+) -> (&'static str, &str, &str) {
     assert_eq!(diagnostics.len(), 1);
     match diagnostics[0].as_ref() {
         shared_errors::Error::Store { operation, table, detail } => (*operation, table, detail),

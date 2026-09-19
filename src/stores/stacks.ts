@@ -327,6 +327,8 @@ export const useStacksStore = defineStore('stacks', {
           return false
         }
         state.restore = result.data
+        state.preview = null
+        state.previewState = 'idle'
         await this.load(repoPath)
         await this.loadRecoveries(repoPath)
         await this.afterMutation(repoPath)
@@ -354,6 +356,8 @@ export const useStacksStore = defineStore('stacks', {
           return false
         }
         state.operation = result.data
+        state.preview = null
+        state.previewState = 'idle'
         await this.load(repoPath)
         await this.loadRecoveries(repoPath)
         await this.afterMutation(repoPath)

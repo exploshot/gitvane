@@ -245,6 +245,25 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).operation?.state.kind).toBe('aborted')
   })
 
+  it('clears a preview built mid-operation once continue moves the tip', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    const pause = stackPause('feature/c')
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    mockCommands.continueStackRestack.mockResolvedValue(ok(stackOperationFixture()))
+    const store = useStacksStore()
+
+    await store.previewRestack(repoPath, stack)
+    expect(store.stateFor(repoPath).preview).toEqual(preview)
+    expect(store.stateFor(repoPath).preview?.nodes.length).toBeGreaterThan(0)
+
+    expect(await store.continueNode(repoPath, stackOperationFixture().id, pause.branchName)).toBe(true)
+
+    expect(store.stateFor(repoPath).preview).toBeNull()
+    expect(store.stateFor(repoPath).previewState).toBe('idle')
+  })
+
   it('refuses a second operation step while one is still in flight', async () => {
     const pause = stackPause('feature/c')
     let release: ((value: unknown) => void) | undefined
@@ -662,6 +681,26 @@ describe('useStacksStore', () => {
     expect(store.selectedStack(repoPath)?.id).toBe(stacks[1].id)
     expect(store.stateFor(repoPath).restore).toBeNull()
     expect(store.stateFor(repoPath).restoreError).toBeNull()
+  })
+
+  it('clears the restack preview once a backup restore moves tips back', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    const operationId = stackOperationFixture().id
+    const restore = stackBackupRestoreFixture(operationId, RESTORED_BRANCHES)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(restore))
+    const store = useStacksStore()
+
+    await store.previewRestack(repoPath, stack)
+    expect(store.stateFor(repoPath).preview).toEqual(preview)
+    expect(store.stateFor(repoPath).preview?.nodes.length).toBeGreaterThan(0)
+
+    expect(await store.restoreBackup(repoPath, operationId)).toBe(true)
+
+    expect(store.stateFor(repoPath).preview).toBeNull()
+    expect(store.stateFor(repoPath).previewState).toBe('idle')
   })
 
   it('surfaces a recovery listing failure instead of reporting an empty list', async () => {

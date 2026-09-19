@@ -190,7 +190,9 @@ pub fn create_local_pull_request(
     let parent_oids = unique_oids(&[base.id(), head.id()]);
     let metadata_oid = write_metadata_commit(&repository, &manifest, &parent_oids)?;
     let ref_name = ref_name(&request.id);
-    match repository.reference(&ref_name, metadata_oid, false, REFLOG_MESSAGE) {
+    let reference_result =
+        repository.reference(&ref_name, metadata_oid, false, REFLOG_MESSAGE).map(|_| ());
+    match reference_result {
         Ok(_) => Ok(CreateLocalPullRequestOutcome::Created(record(&manifest, metadata_oid)?)),
         Err(error) if error.code() == ErrorCode::Exists => Ok(
             CreateLocalPullRequestOutcome::Refused(LocalPullRequestCreateRefusal::AlreadyExists {
@@ -385,7 +387,10 @@ where
     let parents = unique_oids(&[expected, base_oid, head.id()]);
     let metadata_oid = write_metadata_commit(&repository, &manifest, &parents)?;
     rendezvous()?;
-    match repository.reference_matching(&name, metadata_oid, true, expected, REFLOG_MESSAGE) {
+    let reference_result = repository
+        .reference_matching(&name, metadata_oid, true, expected, REFLOG_MESSAGE)
+        .map(|_| ());
+    match reference_result {
         Ok(_) => Ok(AdvanceLocalPullRequestHeadOutcome::Advanced(record(&manifest, metadata_oid)?)),
         Err(error) if error.code() == ErrorCode::Modified => Ok(
             AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Changed {
@@ -580,7 +585,7 @@ fn read_reference(
     reference: &Reference<'_>,
     id: &LocalPullRequestId,
 ) -> Result<LocalPullRequest, ReadFailure> {
-    let name = reference.name().map(sanitized_rejected_ref_name).ok_or_else(|| {
+    let name = reference.name().map(sanitized_rejected_ref_name).map_err(|_| {
         ReadFailure::Corrupt(LocalPullRequestCorruption::MalformedReference {
             reference: sanitized_rejected_ref_name(&String::from_utf8_lossy(
                 reference.name_bytes(),

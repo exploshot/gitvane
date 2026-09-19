@@ -62,7 +62,7 @@ pub enum RefusalCode {
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Reply {
-    Success { schema_version: u32, result: ReadResult },
+    Success { schema_version: u32, result: Box<ReadResult> },
     Failure { schema_version: u32, code: RefusalCode, message: String },
 }
 
@@ -102,7 +102,7 @@ pub async fn worktree_list(repository: PathBuf) -> Result<ReadResult, Error> {
 
 pub async fn execute(repository: PathBuf) -> Reply {
     match worktree_list(repository).await {
-        Ok(result) => Reply::Success { schema_version: SCHEMA_VERSION, result },
+        Ok(result) => Reply::Success { schema_version: SCHEMA_VERSION, result: Box::new(result) },
         Err(error) => refusal(RefusalCode::RepositoryReadFailed, error),
     }
 }

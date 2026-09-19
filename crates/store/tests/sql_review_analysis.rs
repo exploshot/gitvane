@@ -4,8 +4,8 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisInventoryFile,
-    ReviewAnalysisScope, ReviewAnchor, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
+    DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewInventoryFile,
+    ReviewAnchor, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
     ReviewInventoryCompleteness, ReviewLineUnavailableReason, ReviewNodeId, ReviewPriority,
     ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackTree, ReviewTree,
     SetReviewDensityRequest, SetReviewNodeExpandedRequest, REVIEW_ANALYSIS_SCHEMA_VERSION,
@@ -82,7 +82,7 @@ fn inventory() -> ReviewAnalysisInventory {
     ReviewAnalysisInventory {
         scope: scope(),
         completeness: ReviewInventoryCompleteness::Complete,
-        files: vec![ReviewAnalysisInventoryFile {
+        files: vec![ReviewInventoryFile {
             id: "file-unavailable".to_string(),
             path: "src/unavailable.rs".to_string(),
             previous_path: None,
@@ -129,7 +129,7 @@ fn section_inventory() -> ReviewAnalysisInventory {
     ReviewAnalysisInventory {
         scope: scope(),
         completeness: ReviewInventoryCompleteness::Complete,
-        files: vec![ReviewAnalysisInventoryFile {
+        files: vec![ReviewInventoryFile {
             id: "file-section".to_string(),
             path: "src/section.rs".to_string(),
             previous_path: None,

@@ -329,7 +329,12 @@ pub enum StackOperationState {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind",
+    deny_unknown_fields
+)]
 pub enum StackStepAction {
     RefUpdate {
         #[serde(rename = "refName")]
@@ -358,6 +363,39 @@ pub enum StackStepAction {
     RecordImport {
         #[serde(rename = "importedStackId")]
         imported_stack_id: StackId,
+    },
+    LeasePush {
+        #[serde(rename = "remoteName")]
+        remote_name: String,
+        layer: StackSubmissionLayer,
+        #[serde(rename = "leaseFence")]
+        lease_fence: StackSubmissionRemoteTip,
+    },
+    SubmissionRetargetBase {
+        #[serde(rename = "branchName")]
+        branch_name: String,
+        binding: StackProviderBinding,
+        #[serde(rename = "projectedBase")]
+        projected_base: StackProjectedBase,
+    },
+    UnstackPullRequest {
+        #[serde(rename = "branchName")]
+        branch_name: String,
+        binding: StackProviderBinding,
+        #[serde(rename = "projectedChain")]
+        projected_chain: StackProjectedChain,
+    },
+    AddToNativeStack {
+        #[serde(rename = "branchName")]
+        branch_name: String,
+        binding: StackProviderBinding,
+        #[serde(rename = "projectedChain")]
+        projected_chain: StackProjectedChain,
+    },
+    CreateNativeStack {
+        #[serde(rename = "projectedChain")]
+        projected_chain: StackProjectedChain,
+        bindings: Vec<StackProviderBinding>,
     },
 }
 
@@ -438,24 +476,32 @@ pub enum StackSubmissionRemoteTip {
 pub enum StackSubmissionAction {
     LeasePush {
         layer: StackSubmissionLayer,
+        #[serde(rename = "leaseFence")]
         lease_fence: StackSubmissionRemoteTip,
     },
     RetargetBase {
+        #[serde(rename = "branchName")]
         branch_name: String,
         binding: StackProviderBinding,
+        #[serde(rename = "projectedBase")]
         projected_base: StackProjectedBase,
     },
     UnstackPullRequest {
+        #[serde(rename = "branchName")]
         branch_name: String,
         binding: StackProviderBinding,
+        #[serde(rename = "projectedChain")]
         projected_chain: StackProjectedChain,
     },
     AddToNativeStack {
+        #[serde(rename = "branchName")]
         branch_name: String,
         binding: StackProviderBinding,
+        #[serde(rename = "projectedChain")]
         projected_chain: StackProjectedChain,
     },
     CreateNativeStack {
+        #[serde(rename = "projectedChain")]
         projected_chain: StackProjectedChain,
         bindings: Vec<StackProviderBinding>,
     },
@@ -491,7 +537,9 @@ pub struct ConfirmStackSubmissionRequest {
 pub enum StackSubmissionRejection {
     LeasePush {
         layer: StackSubmissionLayer,
+        #[serde(rename = "leaseFence")]
         lease_fence: StackSubmissionRemoteTip,
+        #[serde(rename = "observedRemoteTip")]
         observed_remote_tip: StackSubmissionRemoteTip,
     },
     Provider {
@@ -517,8 +565,11 @@ pub struct StackSubmissionUncertainDelivery {
 pub enum StackSubmissionOutcome {
     Completed,
     Rejected {
+        #[serde(rename = "firstRejection")]
         first_rejection: StackSubmissionRejection,
+        #[serde(rename = "inconsistentProviderBindings")]
         inconsistent_provider_bindings: Vec<StackProviderBinding>,
+        #[serde(rename = "unattemptedActions")]
         unattempted_actions: Vec<StackSubmissionAction>,
     },
     Uncertain {

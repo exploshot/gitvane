@@ -198,6 +198,7 @@ pub use sql::{
     StoredStackOperationKind, StoredStackOperationStateTag, StoredStackPause,
     StoredStackPauseReason, StoredStackProvenanceTag, StoredStackResolutionTier,
     StoredStackStepAction, StoredStackStepState, StoredStackSyntheticAnchorVerdict,
+    LEGACY_STACK_STEP_ACTION_VERSION, SUBMISSION_STACK_STEP_ACTION_VERSION,
     APPEND_STACK_OPERATION_STEPS, APPLY_STACK_IMPORT_OPERATION, BEGIN_STACK_OPERATION,
     DELETE_STACK_OPERATION, IMPORT_STACK_OPERATION, PRUNE_STACK_OPERATION_RETENTION,
     SET_STACK_OPERATION_STEP_STATE, STACK_EDGE_TABLE, STACK_IMPORT_TABLE,

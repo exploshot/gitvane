@@ -544,11 +544,12 @@ fn every_declared_column_survives_the_applied_migrations() {
             stack_operation_step::ordinal,
             stack_operation_step::branch_name,
             stack_operation_step::action_json,
+            stack_operation_step::action_version,
             stack_operation_step::state,
             stack_operation_step::resolution,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, i32, String, String, String, Option<String>)>(&mut connection)
+        .load::<(String, i32, String, String, i32, String, Option<String>)>(&mut connection)
         .expect("stack operation step projection");
     assert!(stack_operation_steps.is_empty());
     covered += 1;

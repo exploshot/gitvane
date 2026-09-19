@@ -167,6 +167,40 @@ pub fn stack_step_action_to_stored(
                 imported_stack_id: imported_stack_id.as_str().to_string(),
             }
         }
+        StackStepAction::LeasePush { remote_name, layer, lease_fence } => {
+            store::StoredStackStepAction::LeasePush {
+                remote_name: remote_name.clone(),
+                layer: layer.clone(),
+                lease_fence: lease_fence.clone(),
+            }
+        }
+        StackStepAction::SubmissionRetargetBase { branch_name, binding, projected_base } => {
+            store::StoredStackStepAction::SubmissionRetargetBase {
+                branch_name: branch_name.clone(),
+                binding: binding.clone(),
+                projected_base: projected_base.clone(),
+            }
+        }
+        StackStepAction::UnstackPullRequest { branch_name, binding, projected_chain } => {
+            store::StoredStackStepAction::UnstackPullRequest {
+                branch_name: branch_name.clone(),
+                binding: binding.clone(),
+                projected_chain: projected_chain.clone(),
+            }
+        }
+        StackStepAction::AddToNativeStack { branch_name, binding, projected_chain } => {
+            store::StoredStackStepAction::AddToNativeStack {
+                branch_name: branch_name.clone(),
+                binding: binding.clone(),
+                projected_chain: projected_chain.clone(),
+            }
+        }
+        StackStepAction::CreateNativeStack { projected_chain, bindings } => {
+            store::StoredStackStepAction::CreateNativeStack {
+                projected_chain: projected_chain.clone(),
+                bindings: bindings.clone(),
+            }
+        }
     })
 }
 
@@ -188,6 +222,27 @@ pub fn stored_stack_step_action_to_dto(
         }
         store::StoredStackStepAction::RecordImport { imported_stack_id } => {
             StackStepAction::RecordImport { imported_stack_id: StackId::new(imported_stack_id) }
+        }
+        store::StoredStackStepAction::LeasePush { remote_name, layer, lease_fence } => {
+            StackStepAction::LeasePush { remote_name, layer, lease_fence }
+        }
+        store::StoredStackStepAction::SubmissionRetargetBase {
+            branch_name,
+            binding,
+            projected_base,
+        } => StackStepAction::SubmissionRetargetBase { branch_name, binding, projected_base },
+        store::StoredStackStepAction::UnstackPullRequest {
+            branch_name,
+            binding,
+            projected_chain,
+        } => StackStepAction::UnstackPullRequest { branch_name, binding, projected_chain },
+        store::StoredStackStepAction::AddToNativeStack {
+            branch_name,
+            binding,
+            projected_chain,
+        } => StackStepAction::AddToNativeStack { branch_name, binding, projected_chain },
+        store::StoredStackStepAction::CreateNativeStack { projected_chain, bindings } => {
+            StackStepAction::CreateNativeStack { projected_chain, bindings }
         }
     })
 }

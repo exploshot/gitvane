@@ -52,6 +52,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   confirmStackImport: notFixtured('confirmStackImport'),
   reconcileStack: notFixtured('reconcileStack'),
   getStackProviderProjection: notFixtured('getStackProviderProjection'),
+  getStackNavigationView: notFixtured('getStackNavigationView'),
   detectStackMerge: notFixtured('detectStackMerge'),
   reparentStackOntoMergedUpstream: notFixtured('reparentStackOntoMergedUpstream'),
   classifyBranchHygiene: notFixtured('classifyBranchHygiene'),

@@ -212,6 +212,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stack_commands::confirm_stack_import,
             stack_commands::reconcile_stack,
             stack_commands::get_stack_provider_projection,
+            stack_commands::get_stack_navigation_view,
             stack_commands::detect_stack_merge,
             stack_commands::reparent_stack_onto_merged_upstream,
             branch_hygiene_commands::classify_branch_hygiene,

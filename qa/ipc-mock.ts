@@ -71,6 +71,7 @@ import type {
   StackImportOutcome,
   StackImportPreview,
   StackMergeDetection,
+  StackNavigationView,
   StackOperation,
   StackPreview,
   StackProviderProjection,
@@ -102,6 +103,9 @@ const MAIN_BRANCH = 'main'
 const STACK_ID = 'qa-stack'
 const STACK_BRANCH = 'feature/qa-stack'
 const SYMBOLIC_BRANCH = 'wip/qa-symbolic'
+const STACK_JOIN_PARENT_BRANCH = 'feature/qa-join-parent'
+const STACK_JOIN_POSITION_INDEX = 1
+const STACK_JOIN_POSITION_COUNT = 2
 const STACK_OPERATION_ID = '00000000-0000-4000-8000-000000000001'
 const STACK_TIMESTAMP_MS = 1788512400000
 const STACK_EDGE: StackEdge = {
@@ -376,6 +380,16 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     stackId: STACK_ID, nativeChains: [],
     baseChains: [{ bottomToTopBranches: [STACK_BRANCH] }],
     changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [],
+  }),
+  get_stack_navigation_view: (): StackNavigationView => ({
+    stackId: STACK_ID, branchName: STACK_BRANCH,
+    position: { index: STACK_JOIN_POSITION_INDEX, count: STACK_JOIN_POSITION_COUNT },
+    parents: [{ branchName: MAIN_BRANCH, changeRequestNumber: null }],
+    children: [],
+    join: {
+      secondaryParents: [{ branchName: STACK_JOIN_PARENT_BRANCH, changeRequestNumber: null }],
+      gateOpen: false,
+    },
   }),
   detect_stack_merge: (): StackMergeDetection => ({ kind: 'notMerged' }),
   reparent_stack_onto_merged_upstream: (): StackEdge => ({ ...STACK_EDGE }),

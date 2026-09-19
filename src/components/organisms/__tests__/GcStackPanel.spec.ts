@@ -6,11 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import { makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import GcStackPanel from '@/components/organisms/GcStackPanel.vue'
-import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
+import { stackJoinBranchNames, stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_GRAPH_SIDES } from '@/composables/useStackPreviewGraph'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_COPY,
+  STACK_JOIN_GATE_LABELS,
   STACK_MEMBERSHIP_KEEP_OPTIONS,
   STACK_NODE_VERDICT_LABELS,
   STACK_OPERATION_STATE_LABELS,
@@ -48,7 +49,7 @@ import {
   stackPreviewFixture,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
-import type { IpcError, Stack, StackImportPreview, StackOperation, StackResolutionTier } from '@/types/generated/bindings'
+import type { IpcError, Stack, StackImportPreview, StackNavigationView, StackOperation, StackResolutionTier } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   listStacksForRepository: vi.fn(),
@@ -66,6 +67,7 @@ const mockCommands = vi.hoisted(() => ({
   previewStackImport: vi.fn(),
   confirmStackImport: vi.fn(),
   reconcileStack: vi.fn(),
+  getStackNavigationView: vi.fn(),
   detectStackMerge: vi.fn(),
   reparentStackOntoMergedUpstream: vi.fn(),
   resetBranch: vi.fn(),
@@ -158,12 +160,30 @@ function mutatingCalls(): number {
   return MUTATING_COMMANDS.reduce((total, command) => total + command.mock.calls.length, 0)
 }
 
+const JOIN_SECONDARY_PARENT = 'feature/c'
+const JOIN_POSITION_INDEX = 3
+const JOIN_POSITION_COUNT = 5
+
+function navigationView(branchName: string, gateOpen: boolean | null): StackNavigationView {
+  return {
+    stackId: diamondStackFixture().id,
+    branchName,
+    position: { index: JOIN_POSITION_INDEX, count: JOIN_POSITION_COUNT },
+    parents: [],
+    children: [],
+    join: gateOpen === null
+      ? null
+      : { secondaryParents: [{ branchName: JOIN_SECONDARY_PARENT, changeRequestNumber: null }], gateOpen },
+  }
+}
+
 beforeEach(() => {
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
   mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'notMerged' }))
   mockCommands.previewStackImport.mockResolvedValue(ok(null))
+  mockCommands.getStackNavigationView.mockResolvedValue(ok(navigationView(JOIN_SECONDARY_PARENT, null)))
 })
 
 function liveTips(stacks: readonly Stack[] = [], overrides: Readonly<Record<string, string>> = {}): ReadonlyMap<string, string> {
@@ -925,5 +945,54 @@ describe('GcStackPanel', () => {
     expect(refusalText).not.toContain(RAW_IPC_MESSAGE)
     expect(wrapper.find('[data-ui="stacks.import-handoff"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-stack-import-membership-option]').length).toBeGreaterThan(0)
+  })
+
+  it('renders the engine-derived join gate on the joining node only', async () => {
+    const stack = diamondStackFixture()
+    const joinBranches = stackJoinBranchNames(stack)
+    expect(joinBranches.length).toBeGreaterThan(0)
+    expect(joinBranches.length).toBeLessThan(stack.nodes.length)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.getStackNavigationView.mockResolvedValue(ok(navigationView(joinBranches[0], false)))
+
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const rows = stackRows(wrapper)
+    expect(rows).toHaveLength(stack.nodes.length)
+    const gated = rows.filter((row) => row.find('[data-stack-join-gate]').exists())
+    expect(gated).toHaveLength(joinBranches.length)
+    expect(gated.map((row) => row.props('branchName'))).toEqual(joinBranches)
+    expect(gated[0].get('[data-stack-join-gate]').attributes('data-stack-join-gate')).toBe('blocked')
+    expect(mockCommands.getStackNavigationView).toHaveBeenCalledWith(repoPath, stack, joinBranches[0])
+  })
+
+  it('renders an open join gate distinguishably from a blocked one', async () => {
+    const stack = diamondStackFixture()
+    const joinBranches = stackJoinBranchNames(stack)
+    expect(joinBranches.length).toBeGreaterThan(0)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.getStackNavigationView.mockResolvedValue(ok(navigationView(joinBranches[0], true)))
+
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    const pill = wrapper.get('[data-stack-join-gate]')
+    expect(pill.attributes('data-stack-join-gate')).toBe('open')
+    expect(pill.text()).toBe(STACK_JOIN_GATE_LABELS.open)
+    expect(wrapper.find('[data-stack-join-error]').exists()).toBe(false)
+  })
+
+  it('surfaces a refused join navigation read without dropping the node list', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.getStackNavigationView.mockResolvedValue(ipcFailure())
+
+    const { wrapper } = panel(liveTips([stack]))
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-join-error]').text()).toContain(STACK_COPY.joinNavigationFailed)
+    expect(stackRows(wrapper)).toHaveLength(stack.nodes.length)
+    expect(wrapper.find('[data-stack-join-gate]').exists()).toBe(false)
   })
 })

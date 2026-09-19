@@ -1,4 +1,4 @@
-const STACK_CONTRACT_TYPES: [&str; 22] = [
+const STACK_CONTRACT_TYPES: [&str; 26] = [
     "Stack",
     "StackId",
     "StackForeignSnapshot",
@@ -21,6 +21,10 @@ const STACK_CONTRACT_TYPES: [&str; 22] = [
     "StackProviderProjection",
     "StackBackupRestore",
     "StackRestoredRef",
+    "StackNavigationView",
+    "StackNavigationJoin",
+    "StackNavigationLink",
+    "StackNavigationPosition",
 ];
 
 #[test]
@@ -70,7 +74,7 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             .unwrap()
             .to_string()
     };
-    let expectations: [(&str, &[&str], &[&str]); 10] = [
+    let expectations: [(&str, &[&str], &[&str]); 13] = [
         (
             "StackStepAction",
             &[
@@ -166,6 +170,30 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             "StackOperation",
             &["createdAtUnixMs: number", "updatedAtUnixMs: number", "stackId: StackId"],
             &["createdAt:", "updatedAt:"],
+        ),
+        // see NGG-453: the navigation view crosses IPC, so its join gate has
+        // to reach the frontend under its camelCase wire name.
+        (
+            "StackNavigationJoin",
+            &["secondaryParents: StackNavigationLink[]", "gateOpen: boolean"],
+            &["secondary_parents", "gate_open"],
+        ),
+        (
+            "StackNavigationView",
+            &[
+                "stackId: StackId",
+                "branchName: string",
+                "position: StackNavigationPosition",
+                "parents: StackNavigationLink[]",
+                "children: StackNavigationLink[]",
+                "join: StackNavigationJoin | null",
+            ],
+            &["stack_id", "branch_name"],
+        ),
+        (
+            "StackNavigationLink",
+            &["branchName: string", "changeRequestNumber: number | null"],
+            &["change_request_number"],
         ),
     ];
     let mut checked_fragments = 0;

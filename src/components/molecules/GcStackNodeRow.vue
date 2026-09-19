@@ -4,14 +4,18 @@ import { computed } from 'vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import {
   STACK_COPY,
+  STACK_JOIN_GATE_LABELS,
+  STACK_JOIN_GATE_TONES,
   STACK_NODE_VERDICT_LABELS,
   STACK_NODE_VERDICT_TONES,
   STACK_RESOLUTION_TIER_EXPLAINERS,
   STACK_RESOLUTION_TIER_LABELS,
   STACK_RESOLUTION_TIER_TONES,
 } from '@/constants/stacks'
+import type { StackJoinGate } from '@/constants/stacks'
 import type {
   StackMergeBaseCollapse,
+  StackNavigationJoin,
   StackNodePreviewVerdict,
   StackResolutionTier,
 } from '@/types/generated/bindings'
@@ -23,7 +27,24 @@ const props = defineProps<{
   trailingOid?: string
   mergeBaseCollapse?: StackMergeBaseCollapse | null
   resolutionTier?: StackResolutionTier | null
+  join?: StackNavigationJoin | null
 }>()
+
+// see NGG-453: gateOpen arrives derived from git-engine; the row only maps it.
+const joinGate = computed<StackJoinGate | null>(() => {
+  const join = props.join
+  if (join === null || join === undefined) return null
+  return join.gateOpen ? 'open' : 'blocked'
+})
+
+const joinExplanation = computed(() => {
+  const join = props.join
+  if (join === null || join === undefined) return null
+  const parents = join.secondaryParents.map((link) => link.branchName).join(STACK_COPY.joinGateSeparator)
+  return join.gateOpen
+    ? STACK_COPY.joinGateOpenExplainer(parents, join.secondaryParents.length)
+    : STACK_COPY.joinGateBlockedExplainer(parents, join.secondaryParents.length)
+})
 
 const collapseExplanation = computed(() => {
   const collapse = props.mergeBaseCollapse
@@ -53,6 +74,12 @@ const collapseExplanation = computed(() => {
       :data-stack-resolution-tier="branchName" :tone="STACK_RESOLUTION_TIER_TONES[resolutionTier]"
       :label="STACK_RESOLUTION_TIER_LABELS[resolutionTier]"
       :title="STACK_RESOLUTION_TIER_EXPLAINERS[resolutionTier]"
+    />
+    <GcStatusPill
+      v-if="joinGate !== null && joinExplanation !== null"
+      :data-stack-join-gate="joinGate" :data-stack-join-branch="branchName"
+      :tone="STACK_JOIN_GATE_TONES[joinGate]" :label="STACK_JOIN_GATE_LABELS[joinGate]"
+      :title="joinExplanation"
     />
     <GcStatusPill :tone="STACK_NODE_VERDICT_TONES[verdict]" :label="STACK_NODE_VERDICT_LABELS[verdict]" />
   </li>

@@ -23,7 +23,7 @@ import {
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
 import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
-import type { IpcError, Stack, StackMergeBaseCollapse, StackNodePreviewVerdict, StackOperation, StackResolutionTier } from '@/types/generated/bindings'
+import type { IpcError, Stack, StackMergeBaseCollapse, StackNavigationJoin, StackNodePreviewVerdict, StackOperation, StackResolutionTier } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 
@@ -50,6 +50,11 @@ watch(() => props.repoPath, async (repoPath) => {
   await stacks.loadRecoveries(repoPath)
   await stacks.detectImportable(repoPath)
   await stacks.checkUpstreamMerges(repoPath, branchTips.value)
+}, { immediate: true })
+
+watch(() => stack.value?.id ?? null, async (stackId) => {
+  if (props.repoPath === null || stackId === null || stack.value === null) return
+  await stacks.loadJoinNavigation(props.repoPath, stack.value)
 }, { immediate: true })
 
 const orderedNodes = computed(() => stack.value === null ? [] : orderStackNodes(stack.value))
@@ -103,6 +108,10 @@ function nodeMergeBaseCollapse(branchName: string): StackMergeBaseCollapse | nul
 
 function nodeResolutionTier(branchName: string): StackResolutionTier | null {
   return operation.value === null ? null : resolutionTierForBranch(operation.value, branchName)
+}
+
+function nodeJoin(branchName: string): StackNavigationJoin | null {
+  return state.value.joinNavigation[branchName]?.join ?? null
 }
 
 function operationLabel(candidate: StackOperation): string {
@@ -198,8 +207,12 @@ async function undoRestack(): Promise<void> {
                   :paused="pausedBranches.has(node.branchName)"
                   :merge-base-collapse="nodeMergeBaseCollapse(node.branchName)"
                   :resolution-tier="nodeResolutionTier(node.branchName)"
+                  :join="nodeJoin(node.branchName)"
                 />
               </ol>
+              <p v-if="state.joinNavigationError" role="alert" data-stack-join-error class="text-gc-12 text-red">
+                {{ STACK_COPY.joinNavigationFailed }} {{ errorMessage(state.joinNavigationError) }}
+              </p>
 
               <GcButton
                 data-stack-build-preview :disabled="state.previewState === 'loading' || mutationBusy"

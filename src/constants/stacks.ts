@@ -44,6 +44,18 @@ export const STACK_RESOLUTION_TIER_EXPLAINERS = {
   syntheticAnchor: 'The parent was rewritten, so GitVane replayed this branch against the recovered content-equivalent commit instead of the graph merge base.',
 } as const satisfies Record<StackResolutionTier, string>
 
+export type StackJoinGate = 'open' | 'blocked'
+
+export const STACK_JOIN_GATE_LABELS = {
+  open: 'Join ready',
+  blocked: 'Join blocked',
+} as const satisfies Record<StackJoinGate, string>
+
+export const STACK_JOIN_GATE_TONES = {
+  open: 'passed',
+  blocked: 'failed',
+} as const satisfies Record<StackJoinGate, StackTone>
+
 export const STACK_GRAPH_TONE_MARK_CLASSES = {
   neutral: 'text-tx2',
   passed: 'text-green',
@@ -252,6 +264,13 @@ export const STACK_COPY = {
   importFailed: 'Import failed.',
   importHandoff: (tool: string) => `Now managed by GitVane; ${tool} metadata was left unchanged; further ${tool} changes are not picked up.`,
   reimportOffer: 'The foreign stack changed. Review the updated import preview.',
+
+  joinGateSeparator: ', ',
+  joinGateOpenExplainer: (parents: string, count: number) =>
+    `${parents} ${count === 1 ? 'is' : 'are'} merged into this branch and already landed on the trunk, so a restack will not rebuild that merge.`,
+  joinGateBlockedExplainer: (parents: string, count: number) =>
+    `${parents} ${count === 1 ? 'is' : 'are'} merged into this branch but ${count === 1 ? 'has' : 'have'} not landed on the trunk yet. Land ${count === 1 ? 'it' : 'them'} before restacking, or the merge is rebuilt from unlanded work.`,
+  joinNavigationFailed: 'Could not check whether this stack\'s joins are ready.',
 
   refusalFallback: 'The stack operation was refused.',
   ipcFailed: 'The stack request failed unexpectedly.',

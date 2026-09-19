@@ -23,6 +23,11 @@ const TRUNK_BRANCH: &str = "main";
 const TRUNK_FILE: &str = "trunk.txt";
 const BRANCH_A: &str = "stack/a";
 const BRANCH_B: &str = "stack/b";
+// see NGG-453: the secondary parent of the join at BRANCH_B.
+const BRANCH_C: &str = "stack/c";
+const JOIN_STACK_ID: &str = "ngg-453-join-stack";
+const JOIN_SECONDARY_EDGE_COUNT: usize = 1;
+const JOIN_STACK_NODE_COUNT: usize = 3;
 const CANCEL_AT_BOUNDARY: u32 = 2;
 const IMPORT_TOOL: ForeignStackTool = ForeignStackTool::GhStack;
 const GH_STACK_METADATA_FILE: &str = "gh-stack";
@@ -124,6 +129,62 @@ fn move_branch_forward(path: &Path, branch: &str) {
     write_file(path, "later.txt", "later\n");
     commit_all(path, "branch moves further");
     git(path, &["checkout", TRUNK_BRANCH]);
+}
+
+fn stack_node(branch_name: &str, tip_oid: &str) -> shared_types::StackNode {
+    shared_types::StackNode {
+        branch_name: branch_name.to_string(),
+        tip_oid: tip_oid.to_string(),
+        provider_binding: None,
+    }
+}
+
+fn stack_edge(child: &str, parent: &str, fork_oid: &str, primary: bool) -> StackEdge {
+    StackEdge {
+        child_branch: child.to_string(),
+        parent_branch: parent.to_string(),
+        fork_oid: fork_oid.to_string(),
+        primary,
+    }
+}
+
+// see NGG-453: BRANCH_B merges BRANCH_C into the BRANCH_A chain, so the join
+// gate is derived from whether trunk already carries BRANCH_C.
+fn build_join_stack(path: &Path) -> Stack {
+    init_repo_with_trunk_file(path);
+    let trunk_tip = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["checkout", "-b", BRANCH_A]);
+    write_file(path, "a.txt", "a\n");
+    commit_all(path, "a commit");
+    let branch_a_tip = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["checkout", "-b", BRANCH_C, TRUNK_BRANCH]);
+    write_file(path, "c.txt", "c\n");
+    commit_all(path, "c commit");
+    let branch_c_tip = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["checkout", "-b", BRANCH_B, BRANCH_A]);
+    git(path, &["merge", "--no-ff", "-m", "b joins c", BRANCH_C]);
+    let branch_b_tip = git(path, &["rev-parse", "HEAD"]);
+    git(path, &["checkout", TRUNK_BRANCH]);
+    let identity_path = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    Stack {
+        id: StackId::new(JOIN_STACK_ID.to_string()),
+        repository_identity: identity_path.to_str().unwrap().to_string(),
+        trunk_branch: TRUNK_BRANCH.to_string(),
+        schema_version: shared_types::STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![
+            stack_node(BRANCH_A, &branch_a_tip),
+            stack_node(BRANCH_C, &branch_c_tip),
+            stack_node(BRANCH_B, &branch_b_tip),
+        ],
+        edges: vec![
+            stack_edge(BRANCH_A, TRUNK_BRANCH, &trunk_tip, true),
+            stack_edge(BRANCH_C, TRUNK_BRANCH, &trunk_tip, true),
+            stack_edge(BRANCH_B, BRANCH_A, &branch_a_tip, true),
+            stack_edge(BRANCH_B, BRANCH_C, &branch_c_tip, false),
+        ],
+        native_chain_overrides: Vec::new(),
+    }
 }
 
 fn enroll(path: &Path) {
@@ -899,6 +960,91 @@ async fn get_stack_provider_projection_projects_the_stack_and_rejects_a_reposito
     let error = ngg::stack_commands::get_stack_provider_projection_impl(repo_path, mismatched)
         .await
         .unwrap_err();
+    assert!(matches!(error.code, IpcErrorCode::Stack));
+    assert!(matches!(
+        error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RepositoryIdentityMismatch })
+    ));
+}
+
+// see NGG-453: gate_open must come from the repository, so the same stack
+// record is read twice with only the trunk changing in between.
+#[tokio::test]
+async fn get_stack_navigation_view_derives_the_join_gate_from_the_repository() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_join_stack(path);
+    assert_eq!(stack.nodes.len(), JOIN_STACK_NODE_COUNT);
+    assert_eq!(stack.edges.iter().filter(|edge| !edge.primary).count(), JOIN_SECONDARY_EDGE_COUNT);
+    let repo_path = path.to_str().unwrap().to_string();
+    common::initialize_desktop_workers();
+
+    let ungranted = ngg::stack_commands::get_stack_navigation_view_impl(
+        repo_path.clone(),
+        stack.clone(),
+        BRANCH_B.to_string(),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(ungranted.code, IpcErrorCode::Repo));
+
+    enroll(path);
+
+    let blocked = ngg::stack_commands::get_stack_navigation_view_impl(
+        repo_path.clone(),
+        stack.clone(),
+        BRANCH_B.to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(blocked.stack_id, stack.id);
+    assert_eq!(usize::try_from(blocked.position.count).unwrap(), stack.nodes.len());
+    assert_eq!(
+        blocked.parents.iter().map(|link| link.branch_name.as_str()).collect::<Vec<&str>>(),
+        vec![BRANCH_A]
+    );
+    let blocked_join = blocked.join.expect("the join node carries a join");
+    assert_eq!(
+        blocked_join
+            .secondary_parents
+            .iter()
+            .map(|link| link.branch_name.as_str())
+            .collect::<Vec<&str>>(),
+        vec![BRANCH_C]
+    );
+    assert!(!blocked_join.gate_open);
+
+    let linear = ngg::stack_commands::get_stack_navigation_view_impl(
+        repo_path.clone(),
+        stack.clone(),
+        BRANCH_A.to_string(),
+    )
+    .await
+    .unwrap();
+    assert!(linear.join.is_none());
+
+    git(path, &["merge", "--no-ff", "-m", "trunk takes c", BRANCH_C]);
+
+    let opened = ngg::stack_commands::get_stack_navigation_view_impl(
+        repo_path.clone(),
+        stack.clone(),
+        BRANCH_B.to_string(),
+    )
+    .await
+    .unwrap();
+    let opened_join = opened.join.expect("the join node still carries a join");
+    assert_eq!(opened_join.secondary_parents, blocked_join.secondary_parents);
+    assert!(opened_join.gate_open);
+
+    let mut mismatched = stack;
+    mismatched.repository_identity = TEST_IDENTITY.to_string();
+    let error = ngg::stack_commands::get_stack_navigation_view_impl(
+        repo_path,
+        mismatched,
+        BRANCH_B.to_string(),
+    )
+    .await
+    .unwrap_err();
     assert!(matches!(error.code, IpcErrorCode::Stack));
     assert!(matches!(
         error.refusal,

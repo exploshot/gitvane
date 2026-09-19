@@ -8,7 +8,8 @@ use shared_errors::Error;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackEdge, StackId, StackImportOutcome,
     StackImportPreview, StackMembershipChoice, StackMergeDetection, StackMergeProviderHint,
-    StackOperation, StackOperationId, StackPreview, StackProviderProjection, StackReconciliation,
+    StackNavigationView, StackOperation, StackOperationId, StackPreview, StackProviderProjection,
+    StackReconciliation,
 };
 use tauri::{Manager, State};
 
@@ -45,6 +46,7 @@ const UPDATE_STACK_COMMAND: &str = "update_stack";
 const DELETE_STACK_COMMAND: &str = "delete_stack";
 const RECONCILE_STACK_COMMAND: &str = "reconcile_stack";
 const GET_STACK_PROVIDER_PROJECTION_COMMAND: &str = "get_stack_provider_projection";
+const GET_STACK_NAVIGATION_VIEW_COMMAND: &str = "get_stack_navigation_view";
 const CONFIRM_STACK_IMPORT_COMMAND: &str = "confirm_stack_import";
 const IMPORTED_PROVENANCE_EXPECTED: &str = "import plan holds a stack without imported provenance";
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
@@ -996,6 +998,31 @@ pub async fn get_stack_provider_projection_impl(
     .await
 }
 
+pub async fn get_stack_navigation_view_impl(
+    repo_path: String,
+    stack: Stack,
+    branch_name: String,
+) -> Result<StackNavigationView, IpcError> {
+    let target = repo_path.clone();
+    dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |identity_path| -> shared_errors::Result<StackNavigationView> {
+            let repository_identity = path_to_utf8_owned(&identity_path)?;
+            verify_stack_repository_identity(
+                &stack,
+                &repository_identity,
+                GET_STACK_NAVIGATION_VIEW_COMMAND,
+            )?;
+            let repository =
+                git_engine::StackRepository::open(&target, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+            let validated = git_engine::validate_stack(&stack, &repository)?;
+            repository.navigation_view(&validated, &branch_name)
+        },
+    )
+    .await
+}
+
 pub async fn detect_stack_merge_impl(
     repo_path: String,
     parent_tip_oid: String,
@@ -1276,6 +1303,16 @@ pub async fn get_stack_provider_projection(
     stack: Stack,
 ) -> Result<StackProviderProjection, IpcError> {
     get_stack_provider_projection_impl(repo_path, stack).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_stack_navigation_view(
+    repo_path: String,
+    stack: Stack,
+    branch_name: String,
+) -> Result<StackNavigationView, IpcError> {
+    get_stack_navigation_view_impl(repo_path, stack, branch_name).await
 }
 
 #[tauri::command]

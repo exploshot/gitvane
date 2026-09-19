@@ -7,9 +7,11 @@ import {
   isStackImportPreview,
   isStackList,
   isStackMergeDetection,
+  isStackNavigationView,
   isStackOperation,
   isStackOperationList,
   isStackPreview,
+  stackJoinBranchNames,
   stackUpstreamMergeProbeDigest,
   stackUpstreamMergeProbes,
   stackUpstreamMergeUnresolvedEdgeCount,
@@ -41,6 +43,7 @@ import type {
   StackMembershipChoice,
   StackMergeDetection,
   StackMergeProviderHint,
+  StackNavigationView,
   StackOperation,
   StackPause,
   StackPreview,
@@ -84,6 +87,9 @@ interface StackRepoState {
   incompleteOperations: StackOperation[]
   recoverableOperations: StackOperation[]
 
+  joinNavigation: Record<string, StackNavigationView>
+  joinNavigationError: IpcError | null
+
   upstreamMergeBanner: UpstreamMergeBanner | null
   upstreamMergeError: IpcError | null
   upstreamMergeChecked: Set<string>
@@ -107,6 +113,7 @@ function initialRepoState(): StackRepoState {
     operation: null, operationBusy: false, operationError: null, selectedPauseBranch: null,
     restoreBusy: false, restoreError: null, restore: null,
     recoveryLoadState: 'idle', recoveryError: null, incompleteOperations: [], recoverableOperations: [],
+    joinNavigation: {}, joinNavigationError: null,
     upstreamMergeBanner: null, upstreamMergeError: null, upstreamMergeChecked: new Set<string>(),
     upstreamMergeScanIncomplete: false,
     importDetection: { kind: 'none' }, importDismissed: false, dismissedImportDigest: null,
@@ -141,6 +148,7 @@ interface StackStoreState {
   repos: Record<string, StackRepoState>
   generations: Record<string, number>
   previewGenerations: Record<string, number>
+  joinGenerations: Record<string, number>
 }
 
 export const ipcForeignStackSource: StackForeignStackSource = {
@@ -163,7 +171,7 @@ export const ipcForeignStackSource: StackForeignStackSource = {
 }
 
 export const useStacksStore = defineStore('stacks', {
-  state: (): StackStoreState => ({ repos: {}, generations: {}, previewGenerations: {} }),
+  state: (): StackStoreState => ({ repos: {}, generations: {}, previewGenerations: {}, joinGenerations: {} }),
   getters: {
     stateFor(state) {
       return (repoPath: string | null): StackRepoState => (repoPath === null ? initialRepoState() : state.repos[repoPath] ?? initialRepoState())
@@ -202,6 +210,8 @@ export const useStacksStore = defineStore('stacks', {
       state.previewError = null
       state.restore = null
       state.restoreError = null
+      state.joinNavigation = {}
+      state.joinNavigationError = null
       this.previewGenerations[repoPath] = (this.previewGenerations[repoPath] ?? 0) + 1
     },
     async load(repoPath: string): Promise<void> {
@@ -461,6 +471,33 @@ export const useStacksStore = defineStore('stacks', {
           if (await this.checkUpstreamMerge(repoPath, stack.id, probe)) state.upstreamMergeChecked.add(digest)
           if (state.upstreamMergeBanner !== bannerAtStart) return
         }
+      }
+    },
+    // see NGG-453: one navigation view per join branch; gateOpen is read from
+    // the engine reply and never recomputed here.
+    async loadJoinNavigation(repoPath: string, stack: Stack): Promise<void> {
+      const state = this.repoState(repoPath)
+      const generation = (this.joinGenerations[repoPath] ?? 0) + 1
+      this.joinGenerations[repoPath] = generation
+      state.joinNavigationError = null
+      state.joinNavigation = {}
+      try {
+        for (const branchName of stackJoinBranchNames(stack)) {
+          const result = await commands.getStackNavigationView(repoPath, stack, branchName)
+          if (this.joinGenerations[repoPath] !== generation) return
+          if (result.status === 'error') {
+            state.joinNavigationError = result.error
+            return
+          }
+          if (!isStackNavigationView(result.data)) {
+            state.joinNavigationError = malformedPayloadError()
+            return
+          }
+          state.joinNavigation[branchName] = result.data
+        }
+      } catch (reason: unknown) {
+        if (this.joinGenerations[repoPath] !== generation) return
+        state.joinNavigationError = rejectedIpcError(reason)
       }
     },
     dismissUpstreamMergeBanner(repoPath: string): void {

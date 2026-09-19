@@ -9,6 +9,10 @@ import type {
   StackMergeDetection,
   StackMergeKind,
   StackMergePatchPairing,
+  StackNavigationJoin,
+  StackNavigationLink,
+  StackNavigationPosition,
+  StackNavigationView,
   StackNode,
   StackNodeMergeBaseCollapse,
   StackNodePreview,
@@ -366,6 +370,38 @@ export function isStackMergeDetection(value: unknown): value is StackMergeDetect
   if (value.kind === 'merged') return true
   if (value.kind !== 'partiallyMerged') return false
   return Array.isArray(value.unmatchedBranchCommits) && value.unmatchedBranchCommits.every(isOidString)
+}
+
+function isStackNavigationLink(value: unknown): value is StackNavigationLink {
+  return record(value) && typeof value.branchName === 'string' &&
+    (value.changeRequestNumber === null || typeof value.changeRequestNumber === 'number')
+}
+
+function isStackNavigationLinkList(value: unknown): value is StackNavigationLink[] {
+  return Array.isArray(value) && value.every(isStackNavigationLink)
+}
+
+function isStackNavigationPosition(value: unknown): value is StackNavigationPosition {
+  return record(value) && typeof value.index === 'number' && typeof value.count === 'number'
+}
+
+// see NGG-453: gateOpen is derived by the engine, so the boundary only checks
+// its shape here and never recomputes it from the stack record.
+export function isStackNavigationJoin(value: unknown): value is StackNavigationJoin {
+  return record(value) && typeof value.gateOpen === 'boolean' &&
+    isStackNavigationLinkList(value.secondaryParents)
+}
+
+export function isStackNavigationView(value: unknown): value is StackNavigationView {
+  return record(value) && typeof value.stackId === 'string' &&
+    typeof value.branchName === 'string' && isStackNavigationPosition(value.position) &&
+    isStackNavigationLinkList(value.parents) && isStackNavigationLinkList(value.children) &&
+    (value.join === null || isStackNavigationJoin(value.join))
+}
+
+export function stackJoinBranchNames(stack: Stack): string[] {
+  const joined = new Set(stack.edges.filter((edge) => !edge.primary).map((edge) => edge.childBranch))
+  return [...joined].sort()
 }
 
 export type ForeignStackDetection =

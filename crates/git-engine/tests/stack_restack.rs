@@ -3201,6 +3201,10 @@ fn a_partially_rebased_upstream_declines_the_anchor_that_would_discard_the_repla
     assert_eq!(pauses[0].reason, StackPauseReason::Conflict);
     assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
     assert_eq!(pauses[0].blocked_descendants, vec![PR4_BRANCH.to_string()]);
+    assert!(Path::new(&pauses[0].worktree_path).starts_with(scenario.pause_root()));
+    let conflicted =
+        std::fs::read_to_string(Path::new(&pauses[0].worktree_path).join(TRACKED_FILE));
+    assert!(conflicted.unwrap().contains(CONFLICT_MARKER));
     scenario.assert_refs_at_originals();
 }
 
@@ -3304,6 +3308,10 @@ fn a_partially_squashed_upstream_declines_the_anchor_that_would_discard_the_repl
     assert_eq!(pauses[0].reason, StackPauseReason::Conflict);
     assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
     assert_eq!(pauses[0].blocked_descendants, vec![PR4_BRANCH.to_string()]);
+    assert!(Path::new(&pauses[0].worktree_path).starts_with(scenario.pause_root()));
+    let conflicted =
+        std::fs::read_to_string(Path::new(&pauses[0].worktree_path).join(TRACKED_FILE));
+    assert!(conflicted.unwrap().contains(CONFLICT_MARKER));
     scenario.assert_refs_at_originals();
 }
 

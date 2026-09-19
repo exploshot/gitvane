@@ -88,7 +88,7 @@ fn second_process_shares_durable_sql_writes_while_parent_holds_cache_redb() {
     }
     let root = tempfile::tempdir().unwrap();
     let sql = open_app_sql_store(root.path()).unwrap();
-    let _cache_owner = store::open_app_store(root.path()).unwrap();
+    let _cache_owner = store::open_cache_store(root.path(), &store::CacheInstance::gui()).unwrap();
     let child = Command::new(std::env::current_exe().unwrap())
         .arg("second_process_shares_durable_sql_writes_while_parent_holds_cache_redb")
         .arg("--exact")

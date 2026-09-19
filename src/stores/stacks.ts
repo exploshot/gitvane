@@ -149,7 +149,7 @@ function malformedPayloadError(): IpcError {
 
 export function stackRefusalMessage(error: IpcError): string {
   if (error.refusal?.kind !== 'stack') return error.message
-  return STACK_REFUSAL_COPY[error.refusal.reason] ?? STACK_COPY.refusalFallback
+  return STACK_REFUSAL_COPY[error.refusal.reason]
 }
 
 function isRestackPreviewStaleRefusal(error: IpcError): boolean {

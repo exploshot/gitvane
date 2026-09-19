@@ -1,9 +1,11 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ForeignStackDetection, StackForeignStackSource } from '@/composables/useStackPlan'
 import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
-import { STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
+import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
 import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import {
   branchTipsFixture,
@@ -26,9 +28,11 @@ import {
   stackPause,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
+import { camelCasedRustEnumVariants } from '@/tests/support/rustEnumVariants'
 import type {
   ForeignStackTool,
   IpcError,
+  IpcStackRefusal,
   Stack,
   StackImportPreview,
   StackNodePreviewVerdict,
@@ -905,5 +909,43 @@ describe('useStacksStore', () => {
     expect(store.stateFor(repoPath).incompleteOperations).toHaveLength(incomplete.length)
     expect(store.stateFor(repoPath).recoverableOperations).toHaveLength(recoverable.length)
     expect(store.stateFor(repoPath).recoverableOperations[0].state.kind).toBe('failed')
+  })
+})
+
+// see NGG-468: exercise the full wire enum, including graph validation failures.
+describe('stackRefusalMessage', () => {
+  it('renders dedicated copy for every refusal declared by Rust', () => {
+    const source = readFileSync(resolve(process.cwd(), 'src-tauri/src/error/refusal.rs'), 'utf8')
+    const declared = camelCasedRustEnumVariants(source, 'IpcStackRefusal')
+    expect(declared.length).toBeGreaterThan(0)
+    expect(Object.keys(STACK_REFUSAL_COPY).sort()).toEqual([...declared].sort())
+
+    for (const variant of declared) {
+      const reason = variant as IpcStackRefusal
+      const error: IpcError = {
+        code: 'validation',
+        message: 'raw engine detail',
+        refusal: { kind: 'stack', reason },
+      }
+      const message = stackRefusalMessage(error)
+      expect(message, reason).toBe(STACK_REFUSAL_COPY[reason])
+      expect(message, reason).not.toBe(STACK_COPY.refusalFallback)
+      expect(message, reason).not.toBe(error.message)
+      expect(message.trim().length, reason).toBeGreaterThan(0)
+    }
+  })
+
+  it('preserves the message of a non-stack error', () => {
+    const error: IpcError = { code: 'validation', message: 'Repository input is invalid.' }
+    expect(stackRefusalMessage(error)).toBe(error.message)
+  })
+
+  it('preserves another refusal family even when its reason matches a stack key', () => {
+    const error: IpcError = {
+      code: 'validation',
+      message: 'Branch hygiene scan exceeded its branch limit.',
+      refusal: { kind: 'branchHygiene', reason: 'tooManyLocalBranches' },
+    }
+    expect(stackRefusalMessage(error)).toBe(error.message)
   })
 })

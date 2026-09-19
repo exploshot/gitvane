@@ -13,7 +13,6 @@ const COMMANDS_PATH = 'src-tauri/src/stack_commands.rs'
 const REFUSAL_ENUM = 'IpcStackRefusal'
 const REPLAY_BOUND_CONST = 'STACK_RESTACK_MAX_REPLAY_COMMITS'
 const ANCHOR_BOUND_REFUSAL = 'restackSyntheticAnchorBoundExceeded'
-const EXPECTED_REFUSAL_COPY_COUNT = 45
 const WIRED_BOUND_SITES = 4
 const REPARENT_PREFIX = 'reparent'
 const EXPECTED_REPARENT_REFUSAL_COUNT = 9
@@ -30,19 +29,20 @@ function rustUsizeConst(source: string, name: string): number {
 }
 
 describe('STACK_REFUSAL_COPY', () => {
-  it('maps only refusals the Rust enum declares and reaches the hand-bumped population floor', () => {
+  it('maps every refusal the Rust enum declares', () => {
     const declared = camelCasedRustEnumVariants(read(REFUSAL_PATH), REFUSAL_ENUM)
-    expect(declared.length).toBeGreaterThanOrEqual(EXPECTED_REFUSAL_COPY_COUNT)
+    expect(declared.length).toBeGreaterThan(0)
 
     const covered = Object.keys(STACK_REFUSAL_COPY)
-    expect(covered).toHaveLength(EXPECTED_REFUSAL_COPY_COUNT)
-    for (const refusal of covered) expect(declared).toContain(refusal)
+    expect(covered.sort()).toEqual([...declared].sort())
+    for (const message of Object.values(STACK_REFUSAL_COPY)) {
+      expect(message.trim().length).toBeGreaterThan(0)
+    }
     expect(declared).toContain(ANCHOR_BOUND_REFUSAL)
     expect(covered).toContain(ANCHOR_BOUND_REFUSAL)
   })
 
-  // see NGG-458: the reparent action is the only caller of these refusals, so
-  // an uncovered one reaches the user as the raw IPC message.
+  // see NGG-458: retain distinct explanations for reparent-specific failures.
   it('gives every reparent refusal the Rust enum declares its own distinct copy', () => {
     const declared = camelCasedRustEnumVariants(read(REFUSAL_PATH), REFUSAL_ENUM)
     const declaredReparent = declared.filter((variant) => variant.startsWith(REPARENT_PREFIX))

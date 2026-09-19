@@ -878,12 +878,6 @@ fn restacked_tips(operation: &StackOperation) -> Result<BTreeMap<String, Oid>, E
     let mut latest: BTreeMap<String, (u32, Oid)> = BTreeMap::new();
     for step in &operation.steps {
         let update = ref_update(step)?;
-        if !matches!(step.state, StackStepState::Applied | StackStepState::Skipped) {
-            return Err(rejected(StackRejection::RestackRestoreStepUnsettled {
-                operation_id: operation.id.as_str().to_string(),
-                branch_name: step.branch_name.clone(),
-            }));
-        }
         let new_oid = Oid::from_str(update.new_oid).map_err(|err| git_err(OPERATION, err))?;
         let slot = latest.entry(step.branch_name.clone()).or_insert((step.ordinal, new_oid));
         if slot.0 <= step.ordinal {

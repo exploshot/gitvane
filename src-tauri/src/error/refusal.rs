@@ -128,7 +128,6 @@ pub enum IpcStackRefusal {
     RestackRestoreStackChanged,
     RestackRestoreOperationInFlight,
     RestackRestoreOperationMismatch,
-    RestackRestoreStepUnsettled,
     RestackRestoreBranchMissing,
 }
 
@@ -304,9 +303,6 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::RestackRestoreOperationMismatch { .. } => {
                 Self::RestackRestoreOperationMismatch
-            }
-            shared_errors::StackRejection::RestackRestoreStepUnsettled { .. } => {
-                Self::RestackRestoreStepUnsettled
             }
             shared_errors::StackRejection::RestackRestoreBranchMissing { .. } => {
                 Self::RestackRestoreBranchMissing

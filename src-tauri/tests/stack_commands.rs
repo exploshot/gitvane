@@ -1596,58 +1596,6 @@ async fn restore_stack_backup_refuses_a_stack_whose_membership_changed_since_the
     );
 }
 
-// see NGG-419: a legitimately produced operation is always fully settled
-// before it goes terminal, so this fabricates the row directly instead of
-// mutating a completed operation's step (store forbids that mutation).
-#[tokio::test]
-async fn restore_stack_backup_refuses_an_operation_whose_step_never_settled() {
-    let (_directory, _store_directory, store, repo_path, stack, _operation) =
-        completed_linear_restack(110).await;
-    let repository_identity =
-        git_engine::repository_identity(&repo_path).unwrap().to_str().unwrap().to_string();
-    let stalled_id = store::RecordId::generate().unwrap();
-    store
-        .begin_stack_operation(store::StackOperationRecord {
-            id: stalled_id.clone(),
-            stack_id: stack.id.as_str().to_string(),
-            repository_identity,
-            kind: store::StoredStackOperationKind::Restack,
-            state: store::StackOperationStateRecord::Completed,
-            steps: vec![store::StackOperationStepRecord {
-                ordinal: 0,
-                branch_name: BRANCH_B.to_string(),
-                action: store::StoredStackStepAction::RefUpdate {
-                    ref_name: format!("refs/heads/{BRANCH_B}"),
-                    expected_oid: "0".repeat(40),
-                    new_oid: "1".repeat(40),
-                    backup_ref: format!("refs/ngg/stack-backup/{}/{BRANCH_B}", stalled_id.as_str()),
-                },
-                state: store::StoredStackStepState::Pending,
-                resolution: None,
-            }],
-            merge_base_collapses: Vec::new(),
-            created_at_unix_ms: 0,
-            updated_at_unix_ms: 0,
-        })
-        .await
-        .unwrap();
-
-    let refused = ngg::stack_commands::restore_stack_backup_impl(
-        None,
-        store,
-        repo_path,
-        stalled_id.as_str().to_string(),
-        job(111),
-    )
-    .await
-    .unwrap_err();
-    assert_eq!(refused.code, IpcErrorCode::Stack);
-    assert_eq!(
-        refused.refusal,
-        Some(IpcRefusal::Stack { reason: IpcStackRefusal::RestackRestoreStepUnsettled })
-    );
-}
-
 #[tokio::test]
 async fn restore_stack_backup_refuses_a_missing_restore_point() {
     let (directory, _store_directory, store, repo_path, _stack, operation) =

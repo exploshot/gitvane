@@ -175,8 +175,6 @@ pub enum StackRejection {
     RestackRestoreOperationInFlight { stack_id: String, operation_id: String },
     #[error("operation '{operation_id}' is not a restack of this stack, so it holds no backup")]
     RestackRestoreOperationMismatch { operation_id: String },
-    #[error("restack operation '{operation_id}' left '{branch_name}' in an unsettled step")]
-    RestackRestoreStepUnsettled { operation_id: String, branch_name: String },
     #[error("restored branch '{branch_name}' no longer exists at '{ref_name}'")]
     RestackRestoreBranchMissing { branch_name: String, ref_name: String },
 }

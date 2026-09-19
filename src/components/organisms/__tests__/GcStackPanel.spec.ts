@@ -110,7 +110,7 @@ function restoreRefusal(reason: StackRestoreRefusal): { status: 'error'; error: 
 }
 
 const repoPath = '/qa/gitvane'
-const EXPECTED_RESTORE_REFUSAL_COUNT = 8
+const EXPECTED_RESTORE_REFUSAL_COUNT = 7
 const FAILURE_DETAIL = 'the restack engine stopped on feature/c'
 const MOVED_UNDO_BRANCHES = ['feature/b', 'feature/c']
 const UNMOVED_UNDO_BRANCHES = ['feature/a']

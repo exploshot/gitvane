@@ -714,7 +714,6 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::RestackRestoreStackChanged { .. } => 65,
         StackRejection::RestackRestoreOperationInFlight { .. } => 66,
         StackRejection::RestackRestoreOperationMismatch { .. } => 67,
-        StackRejection::RestackRestoreStepUnsettled { .. } => 68,
         StackRejection::RestackRestoreBranchMissing { .. } => 69,
         StackRejection::ForeignMembershipChoiceUnoffered { .. } => 70,
         StackRejection::ForeignMembershipChoiceDuplicated { .. } => 71,
@@ -1039,13 +1038,6 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 operation_id: OPERATION_ID_FIXTURE.to_string(),
             },
             OPERATION_ID_FIXTURE.to_string(),
-        ),
-        (
-            StackRejection::RestackRestoreStepUnsettled {
-                operation_id: OPERATION_ID_FIXTURE.to_string(),
-                branch_name: BRANCH_B.to_string(),
-            },
-            BRANCH_B.to_string(),
         ),
         (
             StackRejection::RestackRestoreBranchMissing {

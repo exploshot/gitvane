@@ -64,7 +64,6 @@ const RETENTION_KEEP: usize = 2;
 const DELETED_STACK_FOREIGN_OPERATION_ID: &str = "restack-op-foreign-stack";
 const DELETED_STACK_FOREIGN_BRANCH: &str = "other/kept-branch";
 const FOREIGN_SCOPE_AND_DELETED_SCOPE: usize = 2;
-const FIRST_STEP: usize = 0;
 const LINEAR_BRANCHES: [&str; 3] = [BRANCH_A, BRANCH_B, BRANCH_C];
 const CANCEL_BEFORE_FIRST_NODE: usize = 0;
 const CANCEL_AFTER_FIRST_NODE: usize = 1;
@@ -4105,29 +4104,6 @@ fn restore_refuses_an_operation_that_is_not_a_restack_of_this_stack() {
             assert_eq!(operation_id, OPERATION_ID);
         }
         other => panic!("expected an operation mismatch: {other:?}"),
-    }
-    for branch_name in LINEAR_BRANCHES {
-        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
-    }
-    assert_eq!(restore_points(scenario.repo()).len(), LINEAR_BRANCHES.len());
-}
-
-#[test]
-fn restore_refuses_an_operation_whose_step_never_settled() {
-    let (scenario, operation, preview) = completed_linear_restack("restack-restore-unsettled");
-    let mut unsettled = operation.clone();
-    assert!(!unsettled.steps.is_empty(), "a completed restack must journal steps");
-    unsettled.steps[FIRST_STEP].state = StackStepState::Pending;
-    let stalled = unsettled.steps[FIRST_STEP].branch_name.clone();
-
-    let refused = restore(&scenario, &scenario.validated, &unsettled).unwrap_err();
-
-    match stack_rejection(refused) {
-        StackRejection::RestackRestoreStepUnsettled { operation_id, branch_name } => {
-            assert_eq!(operation_id, OPERATION_ID);
-            assert_eq!(branch_name, stalled);
-        }
-        other => panic!("expected an unsettled step: {other:?}"),
     }
     for branch_name in LINEAR_BRANCHES {
         assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));

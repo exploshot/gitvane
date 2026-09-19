@@ -10,7 +10,7 @@ const ROOT = process.cwd()
 const REFUSAL_PATH = 'src-tauri/src/error/refusal.rs'
 const REFUSAL_ENUM = 'IpcStackRefusal'
 const RESTORE_PREFIX = 'restackRestore'
-const EXPECTED_RESTORE_REFUSAL_COUNT = 8
+const EXPECTED_RESTORE_REFUSAL_COUNT = 7
 
 describe('STACK_RESTORE_REFUSAL_COPY', () => {
   it('covers every restack-restore refusal the Rust refusal enum declares, with distinct copy', () => {

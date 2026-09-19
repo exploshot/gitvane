@@ -109,7 +109,6 @@ export const STACK_RESTORE_REFUSAL_COPY = {
   restackRestoreStackChanged: 'The stack no longer holds every branch this restack touched, so the undo was refused.',
   restackRestoreOperationInFlight: 'Another stack operation is still open. Finish or abort it before undoing this restack.',
   restackRestoreOperationMismatch: 'That operation is not a restack of this stack, so it holds no restore point.',
-  restackRestoreStepUnsettled: 'This restack left a step unsettled, so its restore point cannot be trusted.',
   restackRestoreBranchMissing: 'A branch this restack touched no longer exists, so the undo was refused.',
 } as const satisfies Record<StackRestoreRefusal, string>
 

@@ -84,7 +84,7 @@ fn authentication_refusal_never_prompts() {
     let (url, closed, worker) = server(Some(b"HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Basic realm=\"test\"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
     let started = Instant::now();
     let error = fetch(OPERATION, "vendor/source", &url, "main", BUDGET).unwrap_err();
-    assert!(matches!(error, shared_errors::Error::Git { .. }));
+    assert!(matches!(error, shared_errors::Error::Git { .. }), "{error:?}");
     assert!(started.elapsed() < Duration::from_secs(3));
     assert!(closed.recv_timeout(ACCEPT_BUDGET).unwrap());
     worker.join().unwrap();
@@ -112,8 +112,8 @@ fn deadline_closes_descendant_held_stderr_and_stops_descendant_work() {
         BUDGET,
     )
     .unwrap_err();
-    assert!(matches!(error, shared_errors::Error::Validation { .. }));
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(matches!(error, shared_errors::Error::Validation { .. }), "{error:?}");
+    assert!(started.elapsed() < Duration::from_secs(3), "{error:?}");
     let stopped = std::fs::metadata(&heartbeat).unwrap().len();
     assert!(stopped > 0, "descendant must execute before timeout");
     std::thread::sleep(Duration::from_millis(200));

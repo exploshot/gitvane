@@ -18,6 +18,8 @@ const POLL_INTERVAL: Duration = Duration::from_millis(10);
 const STDERR_LIMIT: usize = 8192;
 const READ_CHUNK: usize = 4096;
 const READS_PER_POLL: usize = 8;
+// see NGG-455: a concurrent fork holding a write fd makes execve fail ETXTBSY.
+const SPAWN_ATTEMPTS: usize = 4;
 const TIMEOUT: &str = "subtree fetch exceeded its time budget";
 const CONFIGURATION: [&str; 11] = [
     "credential.helper=",
@@ -114,7 +116,7 @@ fn run(
         .stdout(Stdio::null())
         .stderr(Stdio::piped());
     let deadline = Instant::now() + budget;
-    let mut child = command.spawn().map_err(|error| fault(operation, error))?;
+    let mut child = spawn(operation, &mut command)?;
     let result = drive(operation, &mut child, deadline);
     let cleanup = terminate(operation, &mut child);
     match (result, cleanup) {
@@ -128,6 +130,19 @@ fn run(
             rollback_detail: cleanup.to_string(),
         }),
     }
+}
+
+fn spawn(operation: &'static str, command: &mut Command) -> Result<Child, Error> {
+    for _ in 1..SPAWN_ATTEMPTS {
+        match command.spawn() {
+            Ok(child) => return Ok(child),
+            Err(error) if Errno::from_io_error(&error) == Some(Errno::TXTBSY) => {
+                std::thread::sleep(POLL_INTERVAL);
+            }
+            Err(error) => return Err(fault(operation, error)),
+        }
+    }
+    command.spawn().map_err(|error| fault(operation, error))
 }
 
 fn drive(operation: &'static str, child: &mut Child, deadline: Instant) -> Result<(), Error> {

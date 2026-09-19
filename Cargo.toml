@@ -23,6 +23,7 @@ license = "UNLICENSED"
 repository = "https://github.com/exploshot/next-git-gui"
 
 [workspace.dependencies]
+unicode-width = "0.2"
 clap = { version = "4.5", features = ["derive"] }
 image = { version = "=0.25.10", default-features = false, features = ["png", "jpeg"] }
 futures-util = "=0.3.34"

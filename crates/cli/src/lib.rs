@@ -1,3 +1,5 @@
+pub mod views;
+
 use clap::{Parser, Subcommand};
 use serde::Serialize;
 use shared_errors::Error;
@@ -19,7 +21,7 @@ const CANONICALIZE_OPERATION: &str = "cli_repository_canonicalize";
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 
 #[derive(Debug, Parser, PartialEq, Eq)]
-#[command(name = "gv", version, about = ABOUT)]
+#[command(name = "gv", version, about = ABOUT, color = clap::ColorChoice::Never)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -40,7 +42,7 @@ pub enum WorktreeCommand {
     List {
         #[arg(long, value_name = "DIRECTORY", help = REPO_HELP, value_parser = parse_repository)]
         repo: PathBuf,
-        #[arg(long, required = true, help = JSON_HELP)]
+        #[arg(long, help = JSON_HELP)]
         json: bool,
     },
 }

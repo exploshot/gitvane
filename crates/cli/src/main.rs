@@ -28,11 +28,24 @@ async fn main() -> Result<ExitCode, Error> {
             return Ok(ExitCode::from(ARGUMENT_ERROR_EXIT));
         }
     };
-    let reply = match cli.command {
-        Command::Worktree { command: WorktreeCommand::List { repo, .. } } => execute(repo).await,
+    let (reply, json) = match cli.command {
+        Command::Worktree { command: WorktreeCommand::List { repo, json } } => {
+            (execute(repo).await, json)
+        }
     };
     let status = if reply.succeeded() { ExitCode::SUCCESS } else { ExitCode::FAILURE };
-    write_output(std::io::stdout().lock(), &format!("{}\n", reply.to_json()?))?;
+    if json {
+        write_output(std::io::stdout().lock(), &format!("{}\n", reply.to_json()?))?;
+    } else {
+        match reply {
+            gitvane_cli::Reply::Success { result, .. } => {
+                write_output(std::io::stdout().lock(), &gitvane_cli::views::worktrees(&result)?)?;
+            }
+            gitvane_cli::Reply::Failure { message, .. } => {
+                write_output(std::io::stderr().lock(), &gitvane_cli::views::error(&message))?;
+            }
+        }
+    }
     Ok(status)
 }
 

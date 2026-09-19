@@ -1,6 +1,6 @@
 # Standalone CLI (NGG-476)
 
-`gv worktree list --repo <directory> --json` lists the main and linked local
+`gv worktree list --repo <directory>` lists the main and linked local
 worktrees through the same `workspace-runtime::reads::execute_read` operation
 used by the application. No GUI process is needed. `gv --help` lists the
 implemented syntax; `gv --version` prints the package version. Clap derive owns
@@ -32,6 +32,17 @@ feature for vendored OpenSSL. The deployment target is macOS 11.0.
 The export checks Mach-O ARM64 format. Native smoke testing of the exported
 binary is still required to establish SDK/toolchain compatibility and runtime
 linking; this development artifact is not signed distribution packaging.
+
+Human output is the default: a titled table with branch, full HEAD, status, and
+complete path. The runtime’s first worktree stays first; remaining rows sort by
+branch and path. No row is guessed to be the main worktree. Unicode display
+widths align columns; controls are escaped. Output is plain text, including when
+piped. Empty results are explicit; human errors go to stderr. `--json` opts into
+the unchanged versioned machine response.
+
+Command-owned view layout and typed row projection live in `src/views/worktrees.rs`;
+shared pure table/error rendering lives in `src/views/mod.rs`. This is normal
+command output, with no interactive terminal mode or background refresh.
 
 The explicit repository argument authorizes only an ephemeral, process-local
 repository scope. The command does not open GUI durable stores, restore GUI

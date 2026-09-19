@@ -26,7 +26,6 @@ fn clap_rejects_missing_duplicate_empty_and_unsupported_arguments() {
         vec!["gv"],
         vec!["gv", "stack", "submit"],
         vec!["gv", "worktree", "list"],
-        vec!["gv", "worktree", "list", "--repo", "repo"],
         vec!["gv", "worktree", "list", "--repo", "", "--json"],
         vec!["gv", "worktree", "list", "--repo", "repo", "--force"],
         vec!["gv", "worktree", "list", "--repo", "repo", "--json", "--json"],

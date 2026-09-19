@@ -3,10 +3,10 @@ use serde_json::{json, Map, Value};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     ConfirmStackSubmissionRequest, StackId, StackOperationId, StackProjectedBase,
-    StackProjectedChain, StackProviderBinding, StackProviderProjection, StackSubmissionAction,
-    StackSubmissionLayer, StackSubmissionOutcome, StackSubmissionPreview,
+    StackProjectedChain, StackProviderBinding, StackProviderProjection, StackStepAction,
+    StackSubmissionAction, StackSubmissionLayer, StackSubmissionOutcome, StackSubmissionPreview,
     StackSubmissionPreviewRequest, StackSubmissionReceipt, StackSubmissionRejection,
-    StackSubmissionRemoteTip, StackSubmissionUncertainDelivery, StackStepAction,
+    StackSubmissionRemoteTip, StackSubmissionUncertainDelivery,
 };
 
 const JOURNAL_ACTION_COUNT: usize = 5;
@@ -304,12 +304,8 @@ fn submission_actions_name_every_uncertain_delivery_class() {
 fn journal_actions_preserve_each_submission_payload_and_lease_fence() {
     let actions = journal_actions();
     let encoded = serde_json::to_value(&actions).unwrap();
-    let kinds: Vec<&str> = encoded
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|action| action["kind"].as_str().unwrap())
-        .collect();
+    let kinds: Vec<&str> =
+        encoded.as_array().unwrap().iter().map(|action| action["kind"].as_str().unwrap()).collect();
 
     assert_eq!(actions.len(), JOURNAL_ACTION_COUNT);
     assert_eq!(
@@ -328,13 +324,13 @@ fn journal_actions_preserve_each_submission_payload_and_lease_fence() {
     assert_eq!(encoded[0]["leaseFence"], json!({ "kind": "atOid", "oid": "c".repeat(40) }));
     assert_eq!(encoded[1]["binding"]["changeRequestNumber"], 11);
     assert_eq!(encoded[1]["projectedBase"]["targetBranch"], "main");
-    assert_eq!(encoded[2]["projectedChain"]["bottomToTopBranches"], json!(["topic-11", "topic-12"]));
+    assert_eq!(
+        encoded[2]["projectedChain"]["bottomToTopBranches"],
+        json!(["topic-11", "topic-12"])
+    );
     assert_eq!(encoded[3]["binding"]["changeRequestNumber"], 12);
     assert_eq!(encoded[4]["bindings"].as_array().unwrap().len(), 2);
-    assert_eq!(
-        serde_json::from_value::<Vec<StackStepAction>>(encoded).unwrap(),
-        actions
-    );
+    assert_eq!(serde_json::from_value::<Vec<StackStepAction>>(encoded).unwrap(), actions);
     rejects_unknown_field(actions[0].clone());
 }
 

@@ -19,7 +19,8 @@ use crate::sql_support::{
 
 const SUBMISSION_ACTIONS_VERSION: &str = "00000000000024";
 const OPERATION_SEED: &str = "24";
-const LEGACY_REF_UPDATE_JSON: &str = "{\"kind\":\"ref_update\",\"ref_name\":\"refs/heads/topic-1\",\
+const LEGACY_REF_UPDATE_JSON: &str =
+    "{\"kind\":\"ref_update\",\"ref_name\":\"refs/heads/topic-1\",\
      \"expected_oid\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\
      \"new_oid\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\
      \"backup_ref\":\"refs/stack-backup/topic-1\"}";
@@ -170,9 +171,7 @@ fn legacy_actions() -> Vec<(StoredStackOperationKind, StoredStackStepAction)> {
         ),
         (
             StoredStackOperationKind::Import,
-            StoredStackStepAction::RecordImport {
-                imported_stack_id: "imported-stack".to_string(),
-            },
+            StoredStackStepAction::RecordImport { imported_stack_id: "imported-stack".to_string() },
         ),
     ]
 }
@@ -180,10 +179,7 @@ fn legacy_actions() -> Vec<(StoredStackOperationKind, StoredStackStepAction)> {
 fn action_version_column_present(connection: &mut SqliteConnection) -> bool {
     use store::sql_schema::stack_operation_step::dsl;
 
-    dsl::stack_operation_step
-        .select(dsl::action_version)
-        .load::<i32>(connection)
-        .is_ok()
+    dsl::stack_operation_step.select(dsl::action_version).load::<i32>(connection).is_ok()
 }
 
 fn insert_legacy_operation(
@@ -280,13 +276,10 @@ fn migration_backfills_legacy_actions_as_version_one_without_reinterpretation() 
             backup_ref: "refs/stack-backup/topic-1".to_string(),
         }
     );
-    let submitted = store::find_stack_operation(
-        &mut connection,
-        &seeded_id("25"),
-        STACK_REPOSITORY_IDENTITY,
-    )
-    .expect("legacy submit operation read")
-    .expect("legacy submit operation retained");
+    let submitted =
+        store::find_stack_operation(&mut connection, &seeded_id("25"), STACK_REPOSITORY_IDENTITY)
+            .expect("legacy submit operation read")
+            .expect("legacy submit operation retained");
     assert_eq!(submitted.kind, StoredStackOperationKind::Submit);
     assert_eq!(submitted.steps.len(), 2);
     assert_eq!(submitted.steps[0].state, StoredStackStepState::Pending);
@@ -305,13 +298,10 @@ fn migration_backfills_legacy_actions_as_version_one_without_reinterpretation() 
             },
         ]
     );
-    let imported = store::find_stack_operation(
-        &mut connection,
-        &seeded_id("26"),
-        STACK_REPOSITORY_IDENTITY,
-    )
-    .expect("legacy import operation read")
-    .expect("legacy import operation retained");
+    let imported =
+        store::find_stack_operation(&mut connection, &seeded_id("26"), STACK_REPOSITORY_IDENTITY)
+            .expect("legacy import operation read")
+            .expect("legacy import operation retained");
     assert_eq!(imported.kind, StoredStackOperationKind::Import);
     assert_eq!(imported.steps.len(), 1);
     assert_eq!(imported.steps[0].state, StoredStackStepState::RolledBack);
@@ -331,13 +321,10 @@ fn every_submission_action_round_trips_with_its_version_two_payload() {
 
     store::begin_stack_operation(&mut connection, &operation).expect("submission operation stored");
 
-    let loaded = store::find_stack_operation(
-        &mut connection,
-        &operation.id,
-        STACK_REPOSITORY_IDENTITY,
-    )
-    .expect("submission operation read")
-    .expect("submission operation retained");
+    let loaded =
+        store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
+            .expect("submission operation read")
+            .expect("submission operation retained");
     assert_eq!(loaded.steps.len(), ACTION_COUNT);
     assert_eq!(
         loaded.steps.iter().map(|step| &step.action).collect::<Vec<_>>(),
@@ -353,9 +340,7 @@ fn every_submission_action_round_trips_with_its_version_two_payload() {
         .expect("submission action versions");
     assert_eq!(versions.len(), ACTION_COUNT);
     assert!(
-        versions
-            .iter()
-            .all(|version| *version == SUBMISSION_STACK_STEP_ACTION_VERSION),
+        versions.iter().all(|version| *version == SUBMISSION_STACK_STEP_ACTION_VERSION),
         "every submission payload must retain version two"
     );
 }
@@ -414,10 +399,8 @@ fn an_appended_submission_payload_tagged_as_legacy_is_refused_without_reinterpre
         .set(dsl::action_version.eq(LEGACY_STACK_STEP_ACTION_VERSION))
         .execute(&mut connection)
         .expect("corrupt appended action version written");
-    assert!(
-        store::find_stack_operation(&mut connection, &journal.id, STACK_REPOSITORY_IDENTITY)
-            .is_err()
-    );
+    assert!(store::find_stack_operation(&mut connection, &journal.id, STACK_REPOSITORY_IDENTITY)
+        .is_err());
 }
 
 #[test]
@@ -430,15 +413,13 @@ fn every_submission_action_rejects_non_submit_kinds_at_begin_and_append() {
             let mut connection = crate::sql_support::open_in(directory.path());
             let rejected = operation(kind, vec![step(action.clone(), "topic-1")]);
             assert!(store::begin_stack_operation(&mut connection, &rejected).is_err());
-            assert!(
-                store::find_stack_operation(
-                    &mut connection,
-                    &rejected.id,
-                    STACK_REPOSITORY_IDENTITY,
-                )
-                .expect("rejected operation lookup")
-                .is_none()
-            );
+            assert!(store::find_stack_operation(
+                &mut connection,
+                &rejected.id,
+                STACK_REPOSITORY_IDENTITY,
+            )
+            .expect("rejected operation lookup")
+            .is_none());
 
             let journal = operation(kind, Vec::new());
             store::begin_stack_operation(&mut connection, &journal)
@@ -472,10 +453,7 @@ fn legacy_actions_accept_only_their_existing_operation_kinds_at_begin_and_append
         let mut connection = crate::sql_support::open_in(directory.path());
         let mut appended = step(action.clone(), "topic-1");
         appended.ordinal = 1;
-        let accepted = operation(
-            expected_kind,
-            vec![step(action.clone(), "topic-1")],
-        );
+        let accepted = operation(expected_kind, vec![step(action.clone(), "topic-1")]);
         store::begin_stack_operation(&mut connection, &accepted)
             .expect("legacy action accepted at begin");
         store::append_stack_operation_steps(
@@ -497,10 +475,7 @@ fn legacy_actions_accept_only_their_existing_operation_kinds_at_begin_and_append
         {
             let directory = scratch();
             let mut connection = crate::sql_support::open_in(directory.path());
-            let rejected = operation(
-                rejected_kind,
-                vec![step(action.clone(), "topic-1")],
-            );
+            let rejected = operation(rejected_kind, vec![step(action.clone(), "topic-1")]);
             assert!(store::begin_stack_operation(&mut connection, &rejected).is_err());
 
             let journal = operation(rejected_kind, Vec::new());
@@ -542,13 +517,10 @@ fn every_submission_action_rejects_a_divergent_outer_branch_at_begin_and_append(
             1,
         )
         .is_err());
-        let retained = store::find_stack_operation(
-            &mut connection,
-            &journal.id,
-            STACK_REPOSITORY_IDENTITY,
-        )
-        .expect("operation read after rejected append")
-        .expect("operation retained after rejected append");
+        let retained =
+            store::find_stack_operation(&mut connection, &journal.id, STACK_REPOSITORY_IDENTITY)
+                .expect("operation read after rejected append")
+                .expect("operation retained after rejected append");
         assert!(retained.steps.is_empty());
     }
 }
@@ -565,10 +537,8 @@ fn submission_retarget_rejects_conflicting_payload_branches_at_begin_and_append(
     };
     let directory = scratch();
     let mut connection = crate::sql_support::open_in(directory.path());
-    let rejected = operation(
-        StoredStackOperationKind::Submit,
-        vec![step(action.clone(), "topic-1")],
-    );
+    let rejected =
+        operation(StoredStackOperationKind::Submit, vec![step(action.clone(), "topic-1")]);
     assert!(store::begin_stack_operation(&mut connection, &rejected).is_err());
 
     let journal = operation(StoredStackOperationKind::Submit, Vec::new());
@@ -592,10 +562,8 @@ fn native_stack_creation_uses_the_projected_chain_bottom_as_its_step_branch() {
     };
     let directory = scratch();
     let mut connection = crate::sql_support::open_in(directory.path());
-    let rejected = operation(
-        StoredStackOperationKind::Submit,
-        vec![step(action.clone(), "topic-2")],
-    );
+    let rejected =
+        operation(StoredStackOperationKind::Submit, vec![step(action.clone(), "topic-2")]);
     assert!(store::begin_stack_operation(&mut connection, &rejected).is_err());
 
     let journal = operation(StoredStackOperationKind::Submit, Vec::new());
@@ -633,10 +601,8 @@ fn legacy_and_unknown_action_versions_are_refused_without_reinterpretation() {
         .set(dsl::action_version.eq(SUBMISSION_STACK_STEP_ACTION_VERSION))
         .execute(&mut connection)
         .expect("mismatched action version written");
-    assert!(
-        store::find_stack_operation(&mut connection, &legacy.id, STACK_REPOSITORY_IDENTITY)
-            .is_err()
-    );
+    assert!(store::find_stack_operation(&mut connection, &legacy.id, STACK_REPOSITORY_IDENTITY)
+        .is_err());
 
     diesel::sql_query("PRAGMA ignore_check_constraints = ON")
         .execute(&mut connection)
@@ -645,10 +611,8 @@ fn legacy_and_unknown_action_versions_are_refused_without_reinterpretation() {
         .set(dsl::action_version.eq(3))
         .execute(&mut connection)
         .expect("unknown action version written");
-    assert!(
-        store::find_stack_operation(&mut connection, &legacy.id, STACK_REPOSITORY_IDENTITY)
-            .is_err()
-    );
+    assert!(store::find_stack_operation(&mut connection, &legacy.id, STACK_REPOSITORY_IDENTITY)
+        .is_err());
 }
 
 #[test]
@@ -675,22 +639,18 @@ fn refusing_the_irreversible_downgrade_preserves_marker_column_and_rows() {
         .load::<(i32, String, String, i32, String, Option<String>)>(&mut connection)
         .expect("submission rows before downgrade refusal");
     assert_eq!(before.len(), ACTION_COUNT);
-    assert!(
-        applied_migration_versions(&mut connection)
-            .iter()
-            .any(|version| version == SUBMISSION_ACTIONS_VERSION)
-    );
+    assert!(applied_migration_versions(&mut connection)
+        .iter()
+        .any(|version| version == SUBMISSION_ACTIONS_VERSION));
 
     connection
         .revert_last_migration(store::MIGRATIONS)
         .expect_err("irreversible submission migration must refuse downgrade");
 
     assert!(action_version_column_present(&mut connection));
-    assert!(
-        applied_migration_versions(&mut connection)
-            .iter()
-            .any(|version| version == SUBMISSION_ACTIONS_VERSION)
-    );
+    assert!(applied_migration_versions(&mut connection)
+        .iter()
+        .any(|version| version == SUBMISSION_ACTIONS_VERSION));
     let after = dsl::stack_operation_step
         .filter(dsl::operation_id.eq(&journal.id))
         .select((

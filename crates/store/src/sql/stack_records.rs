@@ -45,8 +45,7 @@ const OVERSIZED_STEP_ACTION_JSON: &str = "serialized stack step action json exce
 const UNKNOWN_STEP_ACTION_VERSION: &str = "serialized stack step action version is unsupported";
 const STEP_ACTION_VERSION_MISMATCH: &str =
     "serialized stack step action does not match its recorded version";
-const STEP_ACTION_KIND_MISMATCH: &str =
-    "stack operation kind does not support the step action";
+const STEP_ACTION_KIND_MISMATCH: &str = "stack operation kind does not support the step action";
 const STEP_ACTION_BRANCH_MISMATCH: &str =
     "stack operation step branch does not match the action payload";
 const MALFORMED_PAUSES_JSON: &str = "serialized stack pause json is invalid";
@@ -298,10 +297,24 @@ pub const SUBMISSION_STACK_STEP_ACTION_VERSION: i32 = 2;
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum StoredStackStepAction {
-    RefUpdate { ref_name: String, expected_oid: String, new_oid: String, backup_ref: String },
-    Push { remote_name: String, expected_remote_oid: Option<String>, new_oid: String },
-    RetargetBase { change_request_number: i64, target_branch: String },
-    RecordImport { imported_stack_id: String },
+    RefUpdate {
+        ref_name: String,
+        expected_oid: String,
+        new_oid: String,
+        backup_ref: String,
+    },
+    Push {
+        remote_name: String,
+        expected_remote_oid: Option<String>,
+        new_oid: String,
+    },
+    RetargetBase {
+        change_request_number: i64,
+        target_branch: String,
+    },
+    RecordImport {
+        imported_stack_id: String,
+    },
     LeasePush {
         remote_name: String,
         layer: StackSubmissionLayer,
@@ -351,10 +364,7 @@ impl StoredStackStepAction {
         let kind_matches = matches!(
             (operation_kind, self),
             (StoredStackOperationKind::Restack, Self::RefUpdate { .. })
-                | (
-                    StoredStackOperationKind::Submit,
-                    Self::Push { .. } | Self::RetargetBase { .. }
-                )
+                | (StoredStackOperationKind::Submit, Self::Push { .. } | Self::RetargetBase { .. })
                 | (StoredStackOperationKind::Import, Self::RecordImport { .. })
                 | (
                     StoredStackOperationKind::Submit,
@@ -371,8 +381,7 @@ impl StoredStackStepAction {
         let branch_matches = match self {
             Self::LeasePush { layer, .. } => step_branch == layer.branch_name.as_str(),
             Self::SubmissionRetargetBase { branch_name, projected_base, .. } => {
-                step_branch == branch_name.as_str()
-                    && branch_name == &projected_base.branch_name
+                step_branch == branch_name.as_str() && branch_name == &projected_base.branch_name
             }
             Self::UnstackPullRequest { branch_name, .. }
             | Self::AddToNativeStack { branch_name, .. } => step_branch == branch_name.as_str(),
@@ -426,8 +435,8 @@ pub(crate) fn deserialize_step_action(
             reason: format!("{UNKNOWN_STEP_ACTION_VERSION}: {action_version}"),
         });
     }
-    let action = serde_json::from_str(raw).map_err(|error| Error::Validation {
-        reason: format!("{MALFORMED_STEP_ACTION_JSON}: {error}"),
+    let action: StoredStackStepAction = serde_json::from_str(raw).map_err(|error| {
+        Error::Validation { reason: format!("{MALFORMED_STEP_ACTION_JSON}: {error}") }
     })?;
     if action.version() != action_version {
         return Err(Error::Validation { reason: STEP_ACTION_VERSION_MISMATCH.to_string() });

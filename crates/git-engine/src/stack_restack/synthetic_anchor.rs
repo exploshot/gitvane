@@ -6,11 +6,9 @@ use shared_types::{
     StackMergeBaseCollapse, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
 };
 
-use super::replay::{
-    line_commits, missing_line, RestackLine, FIRST_PARENT, SINGLE_PARENT,
-    STACK_RESTACK_MAX_REPLAY_COMMITS,
-};
+use super::replay::{line_commits, missing_line, RestackLine, FIRST_PARENT, SINGLE_PARENT};
 use crate::repository::git_err;
+use crate::stack_graph::rejected;
 use crate::stack_merge_detection::StackMergeDetector;
 
 const OPERATION: &str = "stack_restack_synthetic_anchor";
@@ -28,9 +26,14 @@ pub(super) struct Anchors<'p> {
 }
 
 impl<'p> Anchors<'p> {
-    pub fn open(repo_path: &str, trunk_branch: &'p str, trunk_tip: Oid) -> Result<Self, Error> {
+    pub fn open(
+        repo_path: &str,
+        trunk_branch: &'p str,
+        trunk_tip: Oid,
+        max_walk_commits: usize,
+    ) -> Result<Self, Error> {
         Ok(Self {
-            detector: StackMergeDetector::open(repo_path, STACK_RESTACK_MAX_REPLAY_COMMITS)?,
+            detector: StackMergeDetector::open(repo_path, max_walk_commits)?,
             trunk_branch,
             trunk_tip,
             resolved: BTreeMap::new(),
@@ -110,8 +113,14 @@ impl<'p> Anchors<'p> {
             StackMergeProviderHint::Unknown,
         ) {
             Ok(detection) => detection,
-            Err(Error::Stack { reason: StackRejection::AncestryWalkBoundExceeded { .. } }) => {
-                return Ok(None)
+            Err(Error::Stack {
+                reason: StackRejection::AncestryWalkBoundExceeded { descendant_oid, max_commits },
+            }) => {
+                return Err(rejected(StackRejection::RestackSyntheticAnchorBoundExceeded {
+                    branch_name: branch_name.to_string(),
+                    descendant_oid,
+                    max_commits,
+                }))
             }
             Err(error) => return Err(error),
         };

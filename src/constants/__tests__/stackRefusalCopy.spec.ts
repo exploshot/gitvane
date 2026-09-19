@@ -1,0 +1,54 @@
+// @vitest-environment node
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+import { STACK_REFUSAL_COPY, STACK_RESTACK_MAX_REPLAY_COMMITS } from '@/constants/stacks'
+import { camelCasedRustEnumVariants } from '@/tests/support/rustEnumVariants'
+
+const ROOT = process.cwd()
+const REFUSAL_PATH = 'src-tauri/src/error/refusal.rs'
+const REPLAY_PATH = 'crates/git-engine/src/stack_restack/replay.rs'
+const COMMANDS_PATH = 'src-tauri/src/stack_commands.rs'
+const REFUSAL_ENUM = 'IpcStackRefusal'
+const REPLAY_BOUND_CONST = 'STACK_RESTACK_MAX_REPLAY_COMMITS'
+const ANCHOR_BOUND_REFUSAL = 'restackSyntheticAnchorBoundExceeded'
+const EXPECTED_REFUSAL_COPY_COUNT = 33
+const WIRED_BOUND_SITES = 4
+
+const read = (path: string): string => readFileSync(resolve(ROOT, path), 'utf8')
+
+function rustUsizeConst(source: string, name: string): number {
+  const pattern = new RegExp(`\\bconst ${name}\\s*:\\s*usize\\s*=\\s*([\\d_]+)\\s*;`, 'g')
+  const matches = [...source.matchAll(pattern)]
+  expect(matches, `expected exactly one usize const named ${name}`).toHaveLength(1)
+  const value = matches[0]?.[1]
+  if (value === undefined) throw new Error(`NGG-409: ${name} matched without a captured digit group`)
+  return Number(value.replaceAll('_', ''))
+}
+
+describe('STACK_REFUSAL_COPY', () => {
+  it('maps only refusals the Rust enum declares and reaches the hand-bumped population floor', () => {
+    const declared = camelCasedRustEnumVariants(read(REFUSAL_PATH), REFUSAL_ENUM)
+    expect(declared.length).toBeGreaterThanOrEqual(EXPECTED_REFUSAL_COPY_COUNT)
+
+    const covered = Object.keys(STACK_REFUSAL_COPY)
+    expect(covered).toHaveLength(EXPECTED_REFUSAL_COPY_COUNT)
+    for (const refusal of covered) expect(declared).toContain(refusal)
+    expect(declared).toContain(ANCHOR_BOUND_REFUSAL)
+    expect(covered).toContain(ANCHOR_BOUND_REFUSAL)
+  })
+
+  // see NGG-409: stackRefusalMessage discards the Rust message, so the bound
+  // only reaches the user if this copy names it. Guard the mirror, not the copy.
+  it('states the replay bound the Rust engine actually enforces', () => {
+    expect(rustUsizeConst(read(REPLAY_PATH), REPLAY_BOUND_CONST)).toBe(STACK_RESTACK_MAX_REPLAY_COMMITS)
+
+    const wired = [...read(COMMANDS_PATH).matchAll(new RegExp(`git_engine::${REPLAY_BOUND_CONST}\\b`, 'g'))]
+    expect(wired.length).toBeGreaterThanOrEqual(WIRED_BOUND_SITES)
+
+    const copy = STACK_REFUSAL_COPY[ANCHOR_BOUND_REFUSAL]
+    expect(copy).toBeDefined()
+    expect(copy).toContain(String(STACK_RESTACK_MAX_REPLAY_COMMITS))
+  })
+})

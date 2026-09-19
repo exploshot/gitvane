@@ -112,6 +112,11 @@ export const STACK_RESTORE_REFUSAL_COPY = {
   restackRestoreBranchMissing: 'A branch this restack touched no longer exists, so the undo was refused.',
 } as const satisfies Record<StackRestoreRefusal, string>
 
+// see NGG-409: mirrored from crates/git-engine/src/stack_restack/replay.rs
+// because specta emits field types, not const values. Drift-guarded by
+// src/constants/__tests__/stackRefusalCopy.spec.ts.
+export const STACK_RESTACK_MAX_REPLAY_COMMITS = 10_000
+
 export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
   ...STACK_RESTORE_REFUSAL_COPY,
   schemaVersionUnsupported: 'This stack was written by a newer version of GitVane. Update GitVane to continue.',
@@ -139,6 +144,7 @@ export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
   stackAlreadyExists: 'A stack with this identity already exists in this repository.',
   incompleteOperationsBlockWrite: 'An unfinished stack operation is still open. Finish or abort it first.',
   incompleteOperationsBlockDelete: 'An unfinished stack operation is still open. Finish or abort it first.',
+  restackSyntheticAnchorBoundExceeded: `A branch in this stack needs a rebuilt anchor, but the history search passed ${STACK_RESTACK_MAX_REPLAY_COMMITS} commits without finding one. GitVane stopped rather than restack against the wrong base.`,
 } as const
 
 export const STACK_JOB_RESTACK_PREFIX = 'stack-restack-'

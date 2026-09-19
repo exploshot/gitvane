@@ -854,6 +854,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::RestackRestoreOperationInFlight { .. } => 66,
         StackRejection::RestackRestoreOperationMismatch { .. } => 67,
         StackRejection::RestackRestoreBranchMissing { .. } => 69,
+        StackRejection::RestackSyntheticAnchorBoundExceeded { .. } => 68,
         StackRejection::ForeignMembershipChoiceUnoffered { .. } => 70,
         StackRejection::ForeignMembershipChoiceDuplicated { .. } => 71,
         StackRejection::ForeignMembershipChoiceUnanswered { .. } => 72,
@@ -1184,6 +1185,14 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 ref_name: BRANCH_REF_FIXTURE.to_string(),
             },
             BRANCH_REF_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackSyntheticAnchorBoundExceeded {
+                branch_name: BRANCH_A.to_string(),
+                descendant_oid: oid(D_SEED),
+                max_commits: WALK_BOUND_FIXTURE,
+            },
+            WALK_BOUND_FIXTURE.to_string(),
         ),
     ];
     let mut reasons: Vec<StackRejection> = Vec::new();

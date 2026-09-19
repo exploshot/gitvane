@@ -98,6 +98,7 @@ const BRANCH_C_EDIT_CONTENT: &str = "a\nb\nc-branch\nd-pr1\ne\n";
 const TRUNK_NEAR_EDIT_CONTENT: &str = "a-trunk\nb\nc-branch\nd-pr1\ne\n";
 const TRUNK_ADJACENT_EDIT_CONTENT: &str = "a\nb-trunk\nc-branch\nd-pr1\ne\n";
 const TRUNK_TOUCHING_EDIT_CONTENT: &str = "a\nb\nc-concurrent\nd-pr1\ne\n";
+const SMALL_ANCHOR_WALK_BOUND: usize = 1;
 const TRUNK_INSERTED_LINE_CONTENT: &str = "z\na\nb\nc-branch\nd-pr1\ne\n";
 const PR3_REVERT_CONTENT: &str = "a\nb\nc\nd-pr1\ne\n";
 const PR3_WHITESPACE_REVERT_CONTENT: &str = "a\nb\nc \nd-pr1\ne\n";
@@ -312,7 +313,8 @@ impl Scenario {
     }
 
     fn preview(&self) -> StackPreview {
-        preview_restack(self.repo_path(), &self.validated).unwrap()
+        preview_restack(self.repo_path(), &self.validated, STACK_RESTACK_MAX_REPLAY_COMMITS)
+            .unwrap()
     }
 
     fn assert_refs_at_originals(&self) {
@@ -324,7 +326,12 @@ impl Scenario {
 }
 
 fn context<'a>(repo_path: &'a str, pause_root: &'a Path) -> StackRestackContext<'a> {
-    StackRestackContext { repo_path, worktree_root: pause_root, now_unix_ms: NOW_UNIX_MS }
+    StackRestackContext {
+        repo_path,
+        worktree_root: pause_root,
+        now_unix_ms: NOW_UNIX_MS,
+        synthetic_anchor_max_commits: STACK_RESTACK_MAX_REPLAY_COMMITS,
+    }
 }
 
 fn tip(repo: &Repository, branch_name: &str) -> Oid {
@@ -1765,7 +1772,15 @@ fn linear_preview_rewrites_every_layer_onto_the_moved_trunk_without_writing() {
     assert_eq!(proposed(&preview, BRANCH_C), c_expected);
     assert_eq!(file_at(scenario.repo(), c_expected, TRACKED_FILE), TRUNK_CONTENT);
     assert_eq!(file_at(scenario.repo(), c_expected, &own_file(BRANCH_A)), BRANCH_A);
-    assert_eq!(preview_restack(scenario.repo_path(), &scenario.validated).unwrap(), preview);
+    assert_eq!(
+        preview_restack(
+            scenario.repo_path(),
+            &scenario.validated,
+            STACK_RESTACK_MAX_REPLAY_COMMITS
+        )
+        .unwrap(),
+        preview
+    );
     scenario.assert_refs_at_originals();
     assert_eq!(all_ref_names(scenario.repo()), refs_before);
 }
@@ -2555,6 +2570,45 @@ fn squash_and_revert_layers_pause_at_tier_three_when_the_concurrent_edit_truly_c
     assert_eq!(pr3_pause.conflicted_paths, vec![TRACKED_FILE.to_string()]);
     assert_eq!(tip(scenario.repo(), PR3_BRANCH), scenario.original(PR3_BRANCH));
     assert_eq!(tip(scenario.repo(), PR4_BRANCH), scenario.original(PR4_BRANCH));
+}
+
+// see NGG-409: a tier two anchor that runs past its walk bound must decline by
+// name instead of disappearing into an unexplained tier three pause.
+#[test]
+fn a_synthetic_anchor_walk_past_its_bound_declines_and_names_the_bound() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-anchor-bound-exceeded",
+        TRUNK_TOUCHING_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let within_bound = preview_restack(
+        scenario.repo_path(),
+        &scenario.validated,
+        STACK_RESTACK_MAX_REPLAY_COMMITS,
+    )
+    .unwrap();
+    assert_eq!(verdict(&within_bound, PR3_BRANCH), StackNodePreviewVerdict::NeedsResolution);
+
+    let error = preview_restack(scenario.repo_path(), &scenario.validated, SMALL_ANCHOR_WALK_BOUND)
+        .unwrap_err();
+    let rendered = error.to_string();
+    match stack_rejection(error) {
+        StackRejection::RestackSyntheticAnchorBoundExceeded {
+            branch_name,
+            descendant_oid,
+            max_commits,
+        } => {
+            assert_eq!(branch_name, PR3_BRANCH);
+            assert_eq!(max_commits, SMALL_ANCHOR_WALK_BOUND);
+            assert!(!descendant_oid.is_empty(), "the decline must name where the walk stopped");
+        }
+        other => panic!("expected a synthetic anchor bound decline: {other:?}"),
+    }
+    assert!(
+        rendered.contains(&SMALL_ANCHOR_WALK_BOUND.to_string()),
+        "'{rendered}' must state the bound it stopped at"
+    );
 }
 
 // NGG-401: the graph merge base collapses to `root` once pr1+pr2 are squashed onto
@@ -3613,7 +3667,12 @@ fn a_join_whose_external_secondary_branch_was_deleted_refuses_by_name() {
     let join_oid = parent_of(repo, scenario.original(BRANCH_B));
     repo.find_reference(&format!("{REF_PREFIX}{BRANCH_SIDE}")).unwrap().delete().unwrap();
 
-    let error = preview_restack(scenario.repo_path(), &scenario.validated).unwrap_err();
+    let error = preview_restack(
+        scenario.repo_path(),
+        &scenario.validated,
+        STACK_RESTACK_MAX_REPLAY_COMMITS,
+    )
+    .unwrap_err();
     match stack_rejection(error) {
         StackRejection::RestackExternalSecondaryUnresolved {
             branch_name,
@@ -4340,7 +4399,9 @@ fn repeated_restacks_accumulate_restore_scopes_until_pruned_to_a_bounded_count()
     let mut validated = discover(&scenario.fixture);
     for index in 0..RETENTION_ATTEMPTS {
         let operation_id = StackOperationId::new(format!("retention-op-{index}"));
-        let preview = preview_restack(scenario.repo_path(), &validated).unwrap();
+        let preview =
+            preview_restack(scenario.repo_path(), &validated, STACK_RESTACK_MAX_REPLAY_COMMITS)
+                .unwrap();
         let root = scenario.pause_root();
         let mut journal = RecordingJournal::default();
         let operation = apply_restack(

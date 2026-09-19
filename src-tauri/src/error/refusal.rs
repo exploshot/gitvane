@@ -129,6 +129,7 @@ pub enum IpcStackRefusal {
     RestackRestoreOperationInFlight,
     RestackRestoreOperationMismatch,
     RestackRestoreBranchMissing,
+    RestackSyntheticAnchorBoundExceeded,
 }
 
 impl From<&shared_errors::StackRejection> for IpcStackRefusal {
@@ -306,6 +307,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::RestackRestoreBranchMissing { .. } => {
                 Self::RestackRestoreBranchMissing
+            }
+            shared_errors::StackRejection::RestackSyntheticAnchorBoundExceeded { .. } => {
+                Self::RestackSyntheticAnchorBoundExceeded
             }
         }
     }

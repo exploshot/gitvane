@@ -334,7 +334,11 @@ pub async fn preview_stack_restack_impl(
                 PREVIEW_STACK_RESTACK_COMMAND,
             )?;
             let validated = validated_stack(&target, &stack)?;
-            git_engine::preview_restack(&target, &validated)
+            git_engine::preview_restack(
+                &target,
+                &validated,
+                git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+            )
         },
     )
     .await
@@ -390,6 +394,7 @@ pub async fn apply_stack_restack_impl(
                 repo_path: &workspace.repo_path,
                 worktree_root: &workspace.worktree_root,
                 now_unix_ms: timestamp,
+                synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
             };
             let mut journal = SqlStackOperationJournal::new(
                 Arc::clone(&store),
@@ -464,6 +469,7 @@ pub async fn continue_stack_restack_impl(
                 repo_path: &workspace.repo_path,
                 worktree_root: &workspace.worktree_root,
                 now_unix_ms: now_unix_ms()?,
+                synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
             };
             let mut journal = SqlStackOperationJournal::new(
                 Arc::clone(&store),
@@ -524,6 +530,7 @@ pub async fn skip_stack_restack_node_impl(
                 repo_path: &workspace.repo_path,
                 worktree_root: &workspace.worktree_root,
                 now_unix_ms: now_unix_ms()?,
+                synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
             };
             let mut journal = SqlStackOperationJournal::new(
                 Arc::clone(&store),
@@ -582,6 +589,7 @@ pub async fn abort_stack_restack_impl(
                 repo_path: &workspace.repo_path,
                 worktree_root: &workspace.worktree_root,
                 now_unix_ms: now_unix_ms()?,
+                synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
             };
             let mut journal = SqlStackOperationJournal::new(store, workspace.repository_identity);
             git_engine::abort_restack(context, &validated, &operation, &mut journal)

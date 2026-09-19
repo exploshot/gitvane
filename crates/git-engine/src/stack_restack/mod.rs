@@ -90,6 +90,7 @@ pub struct StackRestackContext<'a> {
     pub repo_path: &'a str,
     pub worktree_root: &'a Path,
     pub now_unix_ms: i64,
+    pub synthetic_anchor_max_commits: usize,
 }
 
 enum Target {
@@ -113,14 +114,25 @@ struct Session<'a, J: StackOperationJournal + ?Sized> {
     journal: &'a mut J,
 }
 
-pub fn preview_restack(repo_path: &str, validated: &ValidatedStack) -> Result<StackPreview, Error> {
+pub fn preview_restack(
+    repo_path: &str,
+    validated: &ValidatedStack,
+    synthetic_anchor_max_commits: usize,
+) -> Result<StackPreview, Error> {
     let repository = open_repository(repo_path)?;
     let odb = repository.odb().map_err(|err| git_err(OPERATION, err))?;
     let scratch = odb
         .add_new_mempack_backend(PREVIEW_SCRATCH_ODB_PRIORITY)
         .map_err(|err| git_err(OPERATION, err))?;
     let lines = restack_lines(&repository, validated, &recorded_tips(validated)?)?;
-    let (driven, collapses) = drive_from_trunk(&repository, repo_path, validated, &lines, &())?;
+    let (driven, collapses) = drive_from_trunk(
+        &repository,
+        repo_path,
+        synthetic_anchor_max_commits,
+        validated,
+        &lines,
+        &(),
+    )?;
     let preview = build_preview(&repository, validated, &driven.outcomes, &collapses)?;
     scratch.reset().map_err(|err| git_err(OPERATION, err))?;
     Ok(preview)
@@ -137,8 +149,14 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     validate_operation_id(operation_id)?;
     let repository = open_repository(context.repo_path)?;
     let lines = restack_lines(&repository, validated, &recorded_tips(validated)?)?;
-    let (Driven { outcomes, stops, suspended }, collapses) =
-        drive_from_trunk(&repository, context.repo_path, validated, &lines, cancellation)?;
+    let (Driven { outcomes, stops, suspended }, collapses) = drive_from_trunk(
+        &repository,
+        context.repo_path,
+        context.synthetic_anchor_max_commits,
+        validated,
+        &lines,
+        cancellation,
+    )?;
     for entry in &outcomes {
         if !matches!(entry.outcome, Outcome::Unchanged(_)) {
             require_tip(&repository, &entry.line.branch_name, entry.line.original_tip)?;
@@ -232,7 +250,12 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
     }
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(&session.repository, trunk_branch)?;
-    let mut anchors = Anchors::open(context.repo_path, trunk_branch, trunk_tip)?;
+    let mut anchors = Anchors::open(
+        context.repo_path,
+        trunk_branch,
+        trunk_tip,
+        context.synthetic_anchor_max_commits,
+    )?;
     let target = match resolve(
         &session.repository,
         &mut anchors,
@@ -539,6 +562,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let Driven { outcomes, stops, .. } = drive_seeded_from_trunk(
             &self.repository,
             self.context.repo_path,
+            self.context.synthetic_anchor_max_commits,
             self.validated,
             &self.lines,
             seeds,
@@ -950,13 +974,15 @@ fn recorded_tips(validated: &ValidatedStack) -> Result<BTreeMap<String, Oid>, Er
 fn drive_from_trunk<'l>(
     repository: &Repository,
     repo_path: &str,
+    synthetic_anchor_max_commits: usize,
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
     cancellation: &dyn StackRestackCancellation,
 ) -> Result<(replay::Driven<'l>, BTreeMap<String, StackMergeBaseCollapse>), Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
-    let mut anchors = Anchors::open(repo_path, trunk_branch, trunk_tip)?;
+    let mut anchors =
+        Anchors::open(repo_path, trunk_branch, trunk_tip, synthetic_anchor_max_commits)?;
     let driven = drive(repository, &mut anchors, trunk_branch, trunk_tip, lines, cancellation)?;
     Ok((driven, anchors.take_collapses()))
 }
@@ -964,13 +990,15 @@ fn drive_from_trunk<'l>(
 fn drive_seeded_from_trunk<'l>(
     repository: &Repository,
     repo_path: &str,
+    synthetic_anchor_max_commits: usize,
     validated: &ValidatedStack,
     lines: &'l [RestackLine],
     seeds: BTreeMap<String, Seed>,
 ) -> Result<Driven<'l>, Error> {
     let trunk_branch = &validated.stack().trunk_branch;
     let trunk_tip = branch_tip(repository, trunk_branch)?;
-    let mut anchors = Anchors::open(repo_path, trunk_branch, trunk_tip)?;
+    let mut anchors =
+        Anchors::open(repo_path, trunk_branch, trunk_tip, synthetic_anchor_max_commits)?;
     drive_seeded(repository, &mut anchors, trunk_branch, trunk_tip, lines, seeds)
 }
 

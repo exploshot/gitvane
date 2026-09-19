@@ -177,4 +177,14 @@ pub enum StackRejection {
     RestackRestoreOperationMismatch { operation_id: String },
     #[error("restored branch '{branch_name}' no longer exists at '{ref_name}'")]
     RestackRestoreBranchMissing { branch_name: String, ref_name: String },
+    // see NGG-409: a declined synthetic anchor must name the bound it stopped at.
+    #[error(
+        "branch '{branch_name}' needs a synthetic anchor, but the ancestry walk from \
+         '{descendant_oid}' stopped after {max_commits} commits"
+    )]
+    RestackSyntheticAnchorBoundExceeded {
+        branch_name: String,
+        descendant_oid: String,
+        max_commits: usize,
+    },
 }

@@ -4,7 +4,7 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisInventoryFile, ReviewAnalysisScope,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewInventoryFile,
     ReviewDensity, ReviewInventoryCompleteness, ReviewNodeId, SetReviewDensityRequest,
     SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_JSON_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
@@ -581,7 +581,7 @@ pub(crate) fn get_review_analysis(
         files: analysis
             .files
             .iter()
-            .map(|file| ReviewAnalysisInventoryFile {
+            .map(|file| ReviewInventoryFile {
                 id: file.id.clone(),
                 path: file.path.clone(),
                 previous_path: file.previous_path.clone(),
@@ -784,18 +784,25 @@ pub(crate) fn set_review_node_expanded(
                 map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error)
             })?;
     } else {
-        let mut target = review_analysis_node_expansion::table
-            .filter(review_analysis_node_expansion::review_analysis_id.eq(&analysis_id))
-            .filter(review_analysis_node_expansion::node_kind.eq(node_kind))
-            .filter(review_analysis_node_expansion::file_id.eq(file_id))
-            .into_boxed();
-        target = match section_id {
-            Some(section_id) => {
-                target.filter(review_analysis_node_expansion::section_id.eq(section_id))
-            }
-            None => target.filter(review_analysis_node_expansion::section_id.is_null()),
+        let deleted = match section_id {
+            Some(section_id) => diesel::delete(
+                review_analysis_node_expansion::table
+                    .filter(review_analysis_node_expansion::review_analysis_id.eq(&analysis_id))
+                    .filter(review_analysis_node_expansion::node_kind.eq(node_kind))
+                    .filter(review_analysis_node_expansion::file_id.eq(file_id))
+                    .filter(review_analysis_node_expansion::section_id.eq(section_id)),
+            )
+            .execute(connection),
+            None => diesel::delete(
+                review_analysis_node_expansion::table
+                    .filter(review_analysis_node_expansion::review_analysis_id.eq(&analysis_id))
+                    .filter(review_analysis_node_expansion::node_kind.eq(node_kind))
+                    .filter(review_analysis_node_expansion::file_id.eq(file_id))
+                    .filter(review_analysis_node_expansion::section_id.is_null()),
+            )
+            .execute(connection),
         };
-        diesel::delete(target).execute(connection).map_err(|error| {
+        deleted.map_err(|error| {
             map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error)
         })?;
     }

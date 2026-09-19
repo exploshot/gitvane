@@ -1,7 +1,8 @@
 // see NGG-374: typed IPC commands and background jobs for stack operations.
 mod common;
 
-use std::path::Path;
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -10,6 +11,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use git_engine::{StackRepository, STACK_ANCESTRY_MAX_COMMITS};
 use ngg::error::refusal::{IpcRefusal, IpcStackRefusal};
 use ngg::error::IpcErrorCode;
+use rusqlite::{params, Connection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     ForeignStackTool, JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId,
@@ -31,12 +33,47 @@ const JOIN_STACK_ID: &str = "ngg-453-join-stack";
 const JOIN_SECONDARY_EDGE_COUNT: usize = 1;
 const JOIN_STACK_NODE_COUNT: usize = 3;
 const CANCEL_AT_BOUNDARY: u32 = 2;
-const IMPORT_TOOL: ForeignStackTool = ForeignStackTool::GhStack;
 const GH_STACK_METADATA_FILE: &str = "gh-stack";
 const GIT_DIRECTORY: &str = ".git";
 const IMPORT_SCHEMA_VERSION: u64 = 1;
 const EXISTING_IMPORT_STACK_ID: &str = "ngg-411-existing-stack";
 const MOVED_BRANCH_SUFFIX: &str = "-moved";
+const IMPORT_TOOL_COUNT: usize = 3;
+const GRAPHITE_DATABASE_FILE: &str = ".graphite_metadata.db";
+const GRAPHITE_CONFIG_FILE: &str = ".graphite_repo_config";
+const GRAPHITE_WAL_FILE: &str = ".graphite_metadata.db-wal";
+const GRAPHITE_MIGRATIONS: [&str; 3] = [
+    "20260211_initial_schema",
+    "20260212_add_validation_columns",
+    "20260220_add_parent_head_revision",
+];
+const GRAPHITE_FUTURE_MIGRATION: &str = "20260301_future";
+const GRAPHITE_SCHEMA: &str = "
+    CREATE TABLE kysely_migration (name VARCHAR(255) NOT NULL PRIMARY KEY, timestamp VARCHAR(255) NOT NULL);
+    CREATE TABLE kysely_migration_lock (id VARCHAR(255) NOT NULL PRIMARY KEY, is_locked INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE branch_metadata (
+        branch_name TEXT PRIMARY KEY NOT NULL,
+        parent_branch_name TEXT,
+        parent_branch_revision TEXT,
+        last_submitted_version TEXT,
+        state TEXT,
+        children TEXT,
+        branch_revision TEXT,
+        validation_result TEXT,
+        parent_head_revision TEXT
+    );
+";
+const GRAPHITE_MIGRATION_TIMESTAMP: &str = "2026-02-20T00:00:00.000Z";
+const GRAPHITE_TRUNK_RESULT: &str = "TRUNK";
+const GRAPHITE_VALID_RESULT: &str = "VALID";
+const GITBUTLER_STORAGE_DIRECTORY: &str = "gitbutler";
+const GITBUTLER_DATABASE_FILE: &str = "but.sqlite";
+const GITBUTLER_WAL_FILE: &str = "but.sqlite-wal";
+const GITBUTLER_REQUIRED_MIGRATION: &str = "20260219130000";
+const GITBUTLER_STACK_ID: &str = "matrix-stack";
+const GITBUTLER_SCHEMA: &str =
+    include_str!("../../crates/git-engine/tests/fixtures/stack_interop/git_butler/schema.sql");
+const ORIGIN: &str = "origin";
 const FIRST_BOUNDARY: u32 = 0;
 const ONE_BOUNDARY: u32 = 1;
 
@@ -200,7 +237,22 @@ fn enroll(path: &Path) {
     .unwrap();
 }
 
-fn write_gh_stack_metadata(path: &Path) {
+fn git_directory(path: &Path) -> PathBuf {
+    path.join(GIT_DIRECTORY)
+}
+
+fn metadata_bytes(paths: &[PathBuf]) -> Vec<Vec<u8>> {
+    paths.iter().map(|entry| std::fs::read(entry).unwrap()).collect()
+}
+
+fn assert_metadata_bytes_unchanged(paths: &[PathBuf], before: &[Vec<u8>]) {
+    assert_eq!(paths.len(), before.len());
+    for (path, expected) in paths.iter().zip(before) {
+        assert_eq!(std::fs::read(path).unwrap(), *expected, "{}", path.display());
+    }
+}
+
+fn write_gh_stack_metadata(path: &Path) -> Vec<PathBuf> {
     let document = serde_json::json!({
         "schemaVersion": IMPORT_SCHEMA_VERSION,
         "stacks": [{
@@ -208,11 +260,129 @@ fn write_gh_stack_metadata(path: &Path) {
             "branches": [{ "branch": BRANCH_A }, { "branch": BRANCH_B }],
         }],
     });
-    std::fs::write(
-        path.join(GIT_DIRECTORY).join(GH_STACK_METADATA_FILE),
-        serde_json::to_vec(&document).unwrap(),
-    )
-    .unwrap();
+    let metadata = git_directory(path).join(GH_STACK_METADATA_FILE);
+    std::fs::write(&metadata, serde_json::to_vec(&document).unwrap()).unwrap();
+    vec![metadata]
+}
+
+fn write_graphite_metadata(path: &Path, future_migration: bool) -> Vec<PathBuf> {
+    let metadata = git_directory(path).join(GRAPHITE_DATABASE_FILE);
+    let main = git(path, &["rev-parse", TRUNK_BRANCH]);
+    let a = git(path, &["rev-parse", BRANCH_A]);
+    let b = git(path, &["rev-parse", BRANCH_B]);
+    let connection = Connection::open(&metadata).unwrap();
+    connection.execute_batch(GRAPHITE_SCHEMA).unwrap();
+    for migration in GRAPHITE_MIGRATIONS {
+        connection
+            .execute(
+                "INSERT INTO kysely_migration (name, timestamp) VALUES (?1, ?2)",
+                params![migration, GRAPHITE_MIGRATION_TIMESTAMP],
+            )
+            .unwrap();
+    }
+    if future_migration {
+        connection
+            .execute(
+                "INSERT INTO kysely_migration (name, timestamp) VALUES (?1, ?2)",
+                params![GRAPHITE_FUTURE_MIGRATION, GRAPHITE_MIGRATION_TIMESTAMP],
+            )
+            .unwrap();
+    }
+    connection
+        .execute(
+            "INSERT INTO kysely_migration_lock (id, is_locked) VALUES (?1, ?2)",
+            params!["matrix", 0_i64],
+        )
+        .unwrap();
+    for (branch, parent, parent_revision, children, revision, validation) in [
+        (TRUNK_BRANCH, None, None, r#"["stack/a"]"#, None, GRAPHITE_TRUNK_RESULT),
+        (BRANCH_A, Some(TRUNK_BRANCH), Some(main.as_str()), r#"["stack/b"]"#, Some(a.as_str()), GRAPHITE_VALID_RESULT),
+        (BRANCH_B, Some(BRANCH_A), Some(a.as_str()), "[]", Some(b.as_str()), GRAPHITE_VALID_RESULT),
+    ] {
+        connection
+            .execute(
+                "INSERT INTO branch_metadata (branch_name, parent_branch_name, parent_branch_revision, children, branch_revision, validation_result) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![branch, parent, parent_revision, children, revision, validation],
+            )
+            .unwrap();
+    }
+    connection.close().unwrap();
+    let config = git_directory(path).join(GRAPHITE_CONFIG_FILE);
+    std::fs::write(&config, br#"{"trunk":"main","lastFetchedFeatureFlagsInMs":1}"#).unwrap();
+    vec![metadata, config]
+}
+
+fn write_gitbutler_metadata(path: &Path, unsupported_version: bool) -> Vec<PathBuf> {
+    let storage = git_directory(path).join(GITBUTLER_STORAGE_DIRECTORY);
+    std::fs::create_dir_all(&storage).unwrap();
+    let metadata = storage.join(GITBUTLER_DATABASE_FILE);
+    let main = git(path, &["rev-parse", TRUNK_BRANCH]);
+    git(path, &["update-ref", "refs/remotes/origin/main", &main]);
+    let a = git(path, &["rev-parse", BRANCH_A]);
+    let b = git(path, &["rev-parse", BRANCH_B]);
+    let connection = Connection::open(&metadata).unwrap();
+    connection.execute_batch(GITBUTLER_SCHEMA).unwrap();
+    connection
+        .pragma_update(None, "user_version", if unsupported_version { 1_i64 } else { 0_i64 })
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO __diesel_schema_migrations (version) VALUES (?1)",
+            params![GITBUTLER_REQUIRED_MIGRATION],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO vb_state (id, default_target_remote_name, default_target_branch_name, default_target_sha) VALUES (1, ?1, ?2, ?3)",
+            params![ORIGIN, TRUNK_BRANCH, main],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO vb_stacks (id, sort_order, in_workspace) VALUES (?1, ?2, ?3)",
+            params![GITBUTLER_STACK_ID, 0_i64, 1_i64],
+        )
+        .unwrap();
+    for (position, branch, oid) in [(0_i64, BRANCH_A, a), (1_i64, BRANCH_B, b)] {
+        connection
+            .execute(
+                "INSERT INTO vb_stack_heads (stack_id, position, name, head_sha, archived) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![GITBUTLER_STACK_ID, position, branch, oid, 0_i64],
+            )
+            .unwrap();
+    }
+    connection.close().unwrap();
+    vec![metadata]
+}
+
+fn write_import_metadata(
+    path: &Path,
+    tool: ForeignStackTool,
+    unsupported_version: bool,
+) -> Vec<PathBuf> {
+    match tool {
+        ForeignStackTool::GhStack => write_gh_stack_metadata(path),
+        ForeignStackTool::Graphite => write_graphite_metadata(path, unsupported_version),
+        ForeignStackTool::GitButler => write_gitbutler_metadata(path, unsupported_version),
+    }
+}
+
+fn busy_sidecar(path: &Path, tool: ForeignStackTool) -> PathBuf {
+    match tool {
+        ForeignStackTool::GhStack => panic!("gh-stack has no SQLite busy sidecar fixture"),
+        ForeignStackTool::Graphite => git_directory(path).join(GRAPHITE_WAL_FILE),
+        ForeignStackTool::GitButler => git_directory(path)
+            .join(GITBUTLER_STORAGE_DIRECTORY)
+            .join(GITBUTLER_WAL_FILE),
+    }
+}
+
+fn tool_label(tool: ForeignStackTool) -> &'static str {
+    match tool {
+        ForeignStackTool::GhStack => "gh-stack",
+        ForeignStackTool::Graphite => "Graphite",
+        ForeignStackTool::GitButler => "GitButler",
+    }
 }
 
 fn branch_names(stack: &Stack) -> Vec<String> {
@@ -790,93 +960,180 @@ async fn delete_stack_removes_a_persisted_stack_and_rejects_an_unknown_stack_id(
 }
 
 #[tokio::test]
-async fn confirm_stack_import_applies_the_submitted_membership_and_refuses_an_unoffered_choice() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path();
-    let discovered = build_linear_two_node_stack(path);
-    enroll(path);
-    write_gh_stack_metadata(path);
-    let repo_path = path.to_str().unwrap().to_string();
-    let store_directory = tempfile::tempdir().unwrap();
-    let store = sql_store_fixture(store_directory.path()).await;
+async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_metadata() {
+    let tools = [
+        ForeignStackTool::GhStack,
+        ForeignStackTool::Graphite,
+        ForeignStackTool::GitButler,
+    ];
+    let mut confirmed = Vec::new();
+    for tool in tools {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        let discovered = build_linear_two_node_stack(path);
+        enroll(path);
+        let metadata_paths = write_import_metadata(path, tool, false);
+        let metadata_before = metadata_bytes(&metadata_paths);
+        let repo_path = path.to_str().unwrap().to_string();
+        let store_directory = tempfile::tempdir().unwrap();
+        let store = sql_store_fixture(store_directory.path()).await;
 
-    let mut existing = discovered;
-    existing.id = StackId::new(EXISTING_IMPORT_STACK_ID.to_string());
-    existing.nodes.retain(|node| node.branch_name == BRANCH_A);
-    existing.edges.retain(|edge| edge.child_branch == BRANCH_A);
-    assert_eq!(existing.nodes.len(), 1);
-    assert_eq!(existing.edges.len(), 1);
-    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), existing.clone())
+        let mut existing = discovered;
+        existing.id = StackId::new(EXISTING_IMPORT_STACK_ID.to_string());
+        existing.nodes.retain(|node| node.branch_name == BRANCH_A);
+        existing.edges.retain(|edge| edge.child_branch == BRANCH_A);
+        assert_eq!(existing.nodes.len(), 1);
+        assert_eq!(existing.edges.len(), 1);
+        ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), existing.clone())
+            .await
+            .unwrap();
+
+        let preview = ngg::stack_commands::preview_stack_import_impl(
+            store.clone(),
+            repo_path.clone(),
+            tool,
+        )
+        .await
+        .unwrap()
+        .expect("foreign metadata is present and importable");
+        assert_eq!(preview.stacks.len(), 1, "{}", tool_label(tool));
+        assert_eq!(preview.membership_choices.len(), 1, "{}", tool_label(tool));
+        let offered = preview.membership_choices[0].clone();
+        assert_eq!(offered.branch_name, BRANCH_A, "{}", tool_label(tool));
+        assert_eq!(offered.existing_stack_id, existing.id, "{}", tool_label(tool));
+
+        let moved_branch = format!("{BRANCH_A}{MOVED_BRANCH_SUFFIX}");
+        assert!(
+            preview.membership_choices.iter().all(|choice| choice.branch_name != moved_branch),
+            "{}",
+            tool_label(tool)
+        );
+        let stale = StackMembershipChoice { branch_name: moved_branch, ..offered.clone() };
+        let refused = ngg::stack_commands::confirm_stack_import_impl(
+            store.clone(),
+            repo_path.clone(),
+            tool,
+            preview.clone(),
+            vec![stale],
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(refused.code, IpcErrorCode::Stack));
+        assert!(matches!(
+            refused.refusal,
+            Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignMembershipChoiceUnoffered })
+        ));
+        let unchanged =
+            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
+                .await
+                .unwrap();
+        assert_eq!(unchanged.len(), 1, "{}", tool_label(tool));
+        assert_eq!(unchanged[0].id, existing.id, "{}", tool_label(tool));
+
+        let keep_existing = StackMembershipChoice { keep: StackMembershipKeep::Existing, ..offered };
+        let outcome = ngg::stack_commands::confirm_stack_import_impl(
+            store.clone(),
+            repo_path.clone(),
+            tool,
+            preview.clone(),
+            vec![keep_existing],
+        )
         .await
         .unwrap();
+        assert_eq!(outcome.record.snapshot, preview.snapshot, "{}", tool_label(tool));
+        assert_eq!(outcome.imported_stacks.len(), 1, "{}", tool_label(tool));
+        assert!(outcome.rewritten_stacks.is_empty());
+        assert!(outcome.removed_stack_ids.is_empty());
+        assert_eq!(branch_names(&outcome.imported_stacks[0]), vec![BRANCH_B.to_string()]);
 
-    let preview = ngg::stack_commands::preview_stack_import_impl(
-        store.clone(),
-        repo_path.clone(),
-        IMPORT_TOOL,
-    )
-    .await
-    .unwrap()
-    .expect("gh-stack metadata is present and importable");
-    assert_eq!(preview.stacks.len(), 1);
-    assert_eq!(preview.membership_choices.len(), 1);
-    let offered = preview.membership_choices[0].clone();
-    assert_eq!(offered.branch_name, BRANCH_A);
-    assert_eq!(offered.existing_stack_id, existing.id);
+        let persisted =
+            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+        assert_eq!(persisted.len(), 2, "{}", tool_label(tool));
+        let imported = persisted
+            .iter()
+            .find(|stack| stack.id == outcome.imported_stacks[0].id)
+            .expect("the imported stack is persisted");
+        assert_eq!(branch_names(imported), vec![BRANCH_B.to_string()]);
+        assert!(matches!(imported.provenance, StackProvenance::Imported { .. }));
+        let kept = persisted
+            .iter()
+            .find(|stack| stack.id == existing.id)
+            .expect("the existing stack keeps its membership");
+        assert_eq!(branch_names(kept), vec![BRANCH_A.to_string()]);
+        assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
+        confirmed.push(tool);
+    }
 
-    let moved_branch = format!("{BRANCH_A}{MOVED_BRANCH_SUFFIX}");
-    assert!(preview.membership_choices.iter().all(|choice| choice.branch_name != moved_branch));
-    let stale = StackMembershipChoice { branch_name: moved_branch, ..offered.clone() };
-    let refused = ngg::stack_commands::confirm_stack_import_impl(
-        store.clone(),
-        repo_path.clone(),
-        IMPORT_TOOL,
-        preview.clone(),
-        vec![stale],
-    )
-    .await
-    .unwrap_err();
-    assert!(matches!(refused.code, IpcErrorCode::Stack));
-    assert!(matches!(
-        refused.refusal,
-        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignMembershipChoiceUnoffered })
-    ));
-    let unchanged = ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path.clone())
-        .await
-        .unwrap();
-    assert_eq!(unchanged.len(), 1);
-    assert_eq!(unchanged[0].id, existing.id);
+    let confirmed_tools: BTreeSet<_> = confirmed.iter().map(|tool| tool_label(*tool)).collect();
+    assert_eq!(confirmed.len(), IMPORT_TOOL_COUNT);
+    assert_eq!(confirmed_tools.len(), IMPORT_TOOL_COUNT);
+    assert_eq!(confirmed_tools, ["GitButler", "Graphite", "gh-stack"].into_iter().collect());
+}
 
-    let keep_existing = StackMembershipChoice { keep: StackMembershipKeep::Existing, ..offered };
-    let outcome = ngg::stack_commands::confirm_stack_import_impl(
-        store.clone(),
-        repo_path.clone(),
-        IMPORT_TOOL,
-        preview.clone(),
-        vec![keep_existing],
-    )
-    .await
-    .unwrap();
-    assert_eq!(outcome.record.snapshot, preview.snapshot);
-    assert_eq!(outcome.imported_stacks.len(), 1);
-    assert!(outcome.rewritten_stacks.is_empty());
-    assert!(outcome.removed_stack_ids.is_empty());
-    assert_eq!(branch_names(&outcome.imported_stacks[0]), vec![BRANCH_B.to_string()]);
+#[tokio::test]
+async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_metadata() {
+    let tools = [ForeignStackTool::Graphite, ForeignStackTool::GitButler];
+    let mut unsupported = Vec::new();
+    let mut busy = Vec::new();
+    for tool in tools {
+        let unsupported_directory = tempfile::tempdir().unwrap();
+        let unsupported_path = unsupported_directory.path();
+        build_linear_two_node_stack(unsupported_path);
+        enroll(unsupported_path);
+        let metadata_paths = write_import_metadata(unsupported_path, tool, true);
+        let metadata_before = metadata_bytes(&metadata_paths);
+        let repo_path = unsupported_path.to_str().unwrap().to_string();
+        let store_directory = tempfile::tempdir().unwrap();
+        let store = sql_store_fixture(store_directory.path()).await;
+        let refusal = ngg::stack_commands::preview_stack_import_impl(store.clone(), repo_path.clone(), tool)
+            .await
+            .unwrap_err();
+        assert!(matches!(refusal.code, IpcErrorCode::Stack));
+        assert!(matches!(
+            refusal.refusal,
+            Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignSchemaUnsupported })
+        ));
+        assert!(
+            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
+        unsupported.push(tool);
 
-    let persisted =
-        ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
-    assert_eq!(persisted.len(), 2);
-    let imported = persisted
-        .iter()
-        .find(|stack| stack.id == outcome.imported_stacks[0].id)
-        .expect("the imported stack is persisted");
-    assert_eq!(branch_names(imported), vec![BRANCH_B.to_string()]);
-    assert!(matches!(imported.provenance, StackProvenance::Imported { .. }));
-    let kept = persisted
-        .iter()
-        .find(|stack| stack.id == existing.id)
-        .expect("the existing stack keeps its membership");
-    assert_eq!(branch_names(kept), vec![BRANCH_A.to_string()]);
+        let busy_directory = tempfile::tempdir().unwrap();
+        let busy_path = busy_directory.path();
+        build_linear_two_node_stack(busy_path);
+        enroll(busy_path);
+        let mut metadata_paths = write_import_metadata(busy_path, tool, false);
+        let sidecar = busy_sidecar(busy_path, tool);
+        std::fs::write(&sidecar, b"pending frames").unwrap();
+        metadata_paths.push(sidecar);
+        let metadata_before = metadata_bytes(&metadata_paths);
+        let repo_path = busy_path.to_str().unwrap().to_string();
+        let store_directory = tempfile::tempdir().unwrap();
+        let store = sql_store_fixture(store_directory.path()).await;
+        let refusal = ngg::stack_commands::preview_stack_import_impl(store.clone(), repo_path.clone(), tool)
+            .await
+            .unwrap_err();
+        assert!(matches!(refusal.code, IpcErrorCode::Stack));
+        assert!(matches!(
+            refusal.refusal,
+            Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignToolBusy })
+        ));
+        assert!(
+            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
+        busy.push(tool);
+    }
+
+    assert_eq!(unsupported.len(), tools.len());
+    assert_eq!(busy.len(), tools.len());
 }
 
 #[tokio::test]

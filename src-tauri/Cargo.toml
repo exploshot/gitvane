@@ -55,6 +55,7 @@ tokio = { workspace = true, features = ["time"] }
 tokio-tungstenite = { workspace = true }
 reqwest = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }
+rusqlite = { workspace = true }
 
 [[test]]
 name = "mcp_authentication"

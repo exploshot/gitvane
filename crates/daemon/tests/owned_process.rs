@@ -1,7 +1,6 @@
 #![cfg(unix)]
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use providers_remote::{AuthSecret, ClientWorkerOutput, RemoteClient, TransportLimits};
-use redb::ReadableTable;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, RemoteGrantId, RpcFailure, RpcFailureCode,

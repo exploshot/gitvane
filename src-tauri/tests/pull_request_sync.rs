@@ -58,10 +58,7 @@ const ACCOUNT_LOGIN: &str = "octocat";
 
 #[test]
 fn sync_failure_classification_preserves_meaningful_failures_and_redacts_unclassified_details() {
-    let authentication = Error::Authentication {
-        host: "github.com".to_owned(),
-        username: None,
-    };
+    let authentication = Error::Authentication { host: "github.com".to_owned(), username: None };
     assert_eq!(
         classify_error_to_sync_failure(&authentication),
         PullRequestSyncFailure::Authentication
@@ -73,10 +70,8 @@ fn sync_failure_classification_preserves_meaningful_failures_and_redacts_unclass
     let validation = Error::Validation { reason: "invalid cursor".to_owned() };
     assert_eq!(classify_error_to_sync_failure(&validation), PullRequestSyncFailure::InvalidPage);
 
-    let rate_limited = Error::RateLimited {
-        provider: "github".to_owned(),
-        detail: "retry later".to_owned(),
-    };
+    let rate_limited =
+        Error::RateLimited { provider: "github".to_owned(), detail: "retry later".to_owned() };
     assert_eq!(classify_error_to_sync_failure(&rate_limited), PullRequestSyncFailure::RateLimited);
 
     let provider_response = Error::ProviderResponse {
@@ -93,10 +88,8 @@ fn sync_failure_classification_preserves_meaningful_failures_and_redacts_unclass
         )
     );
 
-    let provider = Error::Provider {
-        provider: "github".to_owned(),
-        detail: "service unavailable".to_owned(),
-    };
+    let provider =
+        Error::Provider { provider: "github".to_owned(), detail: "service unavailable".to_owned() };
     assert_eq!(
         classify_error_to_sync_failure(&provider),
         PullRequestSyncFailure::provider(
@@ -107,10 +100,7 @@ fn sync_failure_classification_preserves_meaningful_failures_and_redacts_unclass
     );
 
     let sensitive_detail = "/private/repository/.git/config token=secret";
-    let unclassified = Error::Git {
-        operation: "fetch",
-        detail: sensitive_detail.to_owned(),
-    };
+    let unclassified = Error::Git { operation: "fetch", detail: sensitive_detail.to_owned() };
     let failure = classify_error_to_sync_failure(&unclassified);
     assert_eq!(
         failure,

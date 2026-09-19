@@ -159,7 +159,9 @@ impl GithubAdapter {
     ) -> Result<ReviewCaptureOutcome> {
         let before = github_start(self, repository, number).await?;
         let Some(comparison_candidate) = before.comparison_candidate.clone() else {
-            return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::CandidateBaseUnavailable));
+            return Ok(ReviewCaptureOutcome::Refused(
+                ReviewCaptureRefusal::CandidateBaseUnavailable,
+            ));
         };
         let ExpectedInventory::Exact(expected_file_count) = before.expected_inventory else {
             return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
@@ -191,7 +193,9 @@ impl GitlabAdapter {
     ) -> Result<ReviewCaptureOutcome> {
         let before = gitlab_start(self, repository, number).await?;
         let Some(comparison_candidate) = before.comparison_candidate.clone() else {
-            return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::GitlabDiffBaseUnavailable));
+            return Ok(ReviewCaptureOutcome::Refused(
+                ReviewCaptureRefusal::GitlabDiffBaseUnavailable,
+            ));
         };
         let ExpectedInventory::Exact(expected_file_count) = before.expected_inventory else {
             return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::InventoryTruncated(
@@ -203,17 +207,12 @@ impl GitlabAdapter {
                 ReviewInventoryTruncation::FileLimit,
             )));
         }
-        let selected_version = before.selected_version.as_ref().ok_or_else(|| Error::Validation {
-            reason: "gitlab review version is unavailable".to_owned(),
+        let selected_version = before.selected_version.as_ref().ok_or_else(|| {
+            Error::Validation { reason: "gitlab review version is unavailable".to_owned() }
         })?;
-        let collected = collect_gitlab_files(
-            self,
-            repository,
-            number,
-            expected_file_count,
-            selected_version,
-        )
-        .await?;
+        let collected =
+            collect_gitlab_files(self, repository, number, expected_file_count, selected_version)
+                .await?;
         let after = gitlab_start(self, repository, number).await?;
         if !same_acquisition(&before, &after) {
             return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture {
@@ -292,7 +291,8 @@ async fn github_start_without_compare(
     let mut path = adapter.repository_path(repository).await?;
     path.extend(["pulls".into(), positive_number(number)?]);
     let value = adapter.client().get(&borrow_path(&path)).await?;
-    let change = github::parse_change_request(&value, adapter.scope().instance(), repository.remote_id())?;
+    let change =
+        github::parse_change_request(&value, adapter.scope().instance(), repository.remote_id())?;
     if change.number != number {
         return Err(Error::Validation { reason: "github pull request number changed".to_owned() });
     }
@@ -328,23 +328,30 @@ async fn gitlab_start(
     let mut path = adapter.repository_path(repository)?;
     path.extend(["merge_requests".into(), positive_number(number)?]);
     let value = adapter.client().get(&borrow_path(&path)).await?;
-    let change = gitlab::parse_change_request(&value, adapter.scope().instance(), repository.remote_id())?;
+    let change =
+        gitlab::parse_change_request(&value, adapter.scope().instance(), repository.remote_id())?;
     if change.number != number {
         return Err(Error::Validation { reason: "gitlab merge request number changed".to_owned() });
     }
     let declared_count = gitlab_expected_inventory(&value)?;
-    let diff_refs = wire::optional_object(&value, "diff_refs")?
-        .ok_or_else(|| Error::Validation { reason: "gitlab diff_refs are unavailable".to_owned() })?;
-    let version_head = wire::optional_commit_oid(diff_refs, "head_sha")?
-        .ok_or_else(|| Error::Validation { reason: "gitlab diff_refs.head_sha is unavailable".to_owned() })?;
-    let base = wire::optional_commit_oid(diff_refs, "base_sha")?
-        .ok_or_else(|| Error::Validation { reason: "gitlab diff_refs.base_sha is unavailable".to_owned() })?;
-    let version_target_tip = wire::optional_commit_oid(diff_refs, "start_sha")?
-        .ok_or_else(|| Error::Validation { reason: "gitlab diff_refs.start_sha is unavailable".to_owned() })?;
+    let diff_refs = wire::optional_object(&value, "diff_refs")?.ok_or_else(|| {
+        Error::Validation { reason: "gitlab diff_refs are unavailable".to_owned() }
+    })?;
+    let version_head = wire::optional_commit_oid(diff_refs, "head_sha")?.ok_or_else(|| {
+        Error::Validation { reason: "gitlab diff_refs.head_sha is unavailable".to_owned() }
+    })?;
+    let base = wire::optional_commit_oid(diff_refs, "base_sha")?.ok_or_else(|| {
+        Error::Validation { reason: "gitlab diff_refs.base_sha is unavailable".to_owned() }
+    })?;
+    let version_target_tip =
+        wire::optional_commit_oid(diff_refs, "start_sha")?.ok_or_else(|| Error::Validation {
+            reason: "gitlab diff_refs.start_sha is unavailable".to_owned(),
+        })?;
     if version_head != change.head_oid {
         return Err(Error::Validation { reason: "gitlab diff_refs.head_sha changed".to_owned() });
     }
-    let target_branch_tip = gitlab_target_branch_tip(adapter, repository, &change.target.ref_name).await?;
+    let target_branch_tip =
+        gitlab_target_branch_tip(adapter, repository, &change.target.ref_name).await?;
     let selected_version = gitlab_selected_version(
         adapter,
         repository,
@@ -361,7 +368,9 @@ async fn gitlab_start(
         }
         (ExpectedInventory::Truncated, _) | (_, None) => ExpectedInventory::Truncated,
         (ExpectedInventory::Exact(_), Some(_)) => {
-            return Err(Error::Validation { reason: "gitlab version file count differs from merge request".to_owned() });
+            return Err(Error::Validation {
+                reason: "gitlab version file count differs from merge request".to_owned(),
+            });
         }
     };
     let comparison_candidate = Some(ReviewComparisonCandidate {
@@ -401,9 +410,9 @@ fn gitlab_expected_inventory(value: &Value) -> Result<ExpectedInventory> {
     match raw.parse::<u64>() {
         Ok(count) => checked_expected_count(count).map(ExpectedInventory::Exact),
         Err(_) if raw.ends_with('+') => Ok(ExpectedInventory::Truncated),
-        Err(_) => Err(Error::Validation {
-            reason: "provider review changes_count is invalid".to_owned(),
-        }),
+        Err(_) => {
+            Err(Error::Validation { reason: "provider review changes_count is invalid".to_owned() })
+        }
     }
 }
 
@@ -479,10 +488,12 @@ async fn gitlab_selected_version(
                 }
                 cursor = next;
             }
-            None => return Ok(match selected {
-                Some((version, count)) => (Some(version), Some(count)),
-                None => (None, None),
-            }),
+            None => {
+                return Ok(match selected {
+                    Some((version, count)) => (Some(version), Some(count)),
+                    None => (None, None),
+                })
+            }
         }
     }
 }
@@ -506,9 +517,7 @@ async fn collect_github_files(
     let mut path = adapter.repository_path(repository).await?;
     path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
     collect_pages(
-        |cursor| async {
-            adapter.client().page(&borrow_path(&path), &page_query(), cursor).await
-        },
+        |cursor| async { adapter.client().page(&borrow_path(&path), &page_query(), cursor).await },
         expected_file_count,
         ReviewInventoryCountProvenance::GithubPullChangedFiles,
         ReviewPatchProvenance::GithubFiles,
@@ -553,7 +562,9 @@ fn gitlab_version_diffs(value: &Value) -> Result<&Vec<Value>> {
         reason: "gitlab selected version diffs are unavailable".to_owned(),
     })?;
     if diffs.len() > MAX_REVIEW_ANALYSIS_FILES {
-        return Err(Error::Validation { reason: "gitlab selected version exceeds file limit".to_owned() });
+        return Err(Error::Validation {
+            reason: "gitlab selected version exceeds file limit".to_owned(),
+        });
     }
     Ok(diffs)
 }
@@ -758,11 +769,7 @@ fn parse_gitlab_file(value: &Value) -> Result<(ChangedFile, ReviewPatchCoverage)
     Ok((file, coverage))
 }
 
-fn coverage_for_file(
-    file: &ChangedFile,
-    collapsed: bool,
-    too_large: bool,
-) -> ReviewPatchCoverage {
+fn coverage_for_file(file: &ChangedFile, collapsed: bool, too_large: bool) -> ReviewPatchCoverage {
     if collapsed {
         return ReviewPatchCoverage::ProviderCollapsed;
     }

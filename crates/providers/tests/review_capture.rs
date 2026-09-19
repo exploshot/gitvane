@@ -3,7 +3,10 @@ use std::sync::{Arc, Mutex};
 
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
-    identity::{AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId, RepositoryIdentity, RepositoryLocator},
+    identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind, RemoteRepositoryId,
+        RepositoryIdentity, RepositoryLocator,
+    },
 };
 use providers::github::GithubAdapter;
 use providers::gitlab::GitlabAdapter;
@@ -12,8 +15,13 @@ use providers::review_capture::{
     ReviewInventoryTruncation, ReviewPatchCoverage,
 };
 use providers::transport::origin::InstanceOrigin;
-use providers::transport::{ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult};
-use reqwest::{header::{HeaderMap, HeaderValue}, Request, StatusCode};
+use providers::transport::{
+    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+};
+use reqwest::{
+    header::{HeaderMap, HeaderValue},
+    Request, StatusCode,
+};
 use serde_json::{json, Value};
 
 const BASE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -38,7 +46,12 @@ impl ScriptedTransport {
     }
 
     fn request_paths(&self) -> Vec<String> {
-        self.requests.lock().unwrap().iter().map(|request| request.url().path().to_owned()).collect()
+        self.requests
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|request| request.url().path().to_owned())
+            .collect()
     }
 }
 
@@ -62,7 +75,9 @@ fn response(value: Value) -> TransportResult {
 fn paged_response(value: Value, next: Option<&str>) -> TransportResult {
     let mut reply = response(value).unwrap();
     if let Some(next) = next {
-        reply.headers.insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+        reply
+            .headers
+            .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
     }
     Ok(reply)
 }
@@ -205,7 +220,10 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
     };
     assert_eq!(capture.files.len(), 1_001);
     assert_eq!(capture.comparison_candidate.oid, CANDIDATE);
-    assert_eq!(capture.comparison_candidate.source, ReviewComparisonBaseSource::GithubPinnedCompare);
+    assert_eq!(
+        capture.comparison_candidate.source,
+        ReviewComparisonBaseSource::GithubPinnedCompare
+    );
     assert_eq!(capture.files[0].coverage, ReviewPatchCoverage::ProviderOmitted);
     assert_eq!(capture.files[1].coverage, ReviewPatchCoverage::ProviderOmitted);
     assert_eq!(capture.inventory_provenance.expected_file_count, 1_001);
@@ -220,7 +238,8 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
 #[tokio::test]
 async fn github_refuses_the_2001st_file_before_file_page_traversal() {
     let scope = github_scope();
-    let transport = ScriptedTransport::new(vec![response(github_pull(2_001, HEAD)), response(compare())]);
+    let transport =
+        ScriptedTransport::new(vec![response(github_pull(2_001, HEAD)), response(compare())]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
     assert_eq!(
@@ -331,10 +350,16 @@ async fn github_rejects_duplicate_provider_paths() {
 #[tokio::test]
 async fn github_refuses_an_unresolvable_cross_fork_compare_candidate() {
     let scope = github_scope();
-    let transport = ScriptedTransport::new(vec![response(github_pull(1, HEAD)), status(StatusCode::UNPROCESSABLE_ENTITY)]);
+    let transport = ScriptedTransport::new(vec![
+        response(github_pull(1, HEAD)),
+        status(StatusCode::UNPROCESSABLE_ENTITY),
+    ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
-    assert_eq!(outcome, ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::CandidateBaseUnavailable));
+    assert_eq!(
+        outcome,
+        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::CandidateBaseUnavailable)
+    );
     transport.assert_consumed();
 }
 
@@ -359,8 +384,10 @@ async fn gitlab_requires_a_diff_base_bound_to_the_captured_head_and_retains_coll
     assert_eq!(capture.files[0].coverage, ReviewPatchCoverage::ProviderCollapsed);
     transport.assert_consumed();
 
-    let mismatch_transport = ScriptedTransport::new(vec![response(gitlab_merge("1", HEAD, MOVED_HEAD))]);
-    let mismatch_adapter = GitlabAdapter::new(client(scope.clone(), mismatch_transport.clone())).unwrap();
+    let mismatch_transport =
+        ScriptedTransport::new(vec![response(gitlab_merge("1", HEAD, MOVED_HEAD))]);
+    let mismatch_adapter =
+        GitlabAdapter::new(client(scope.clone(), mismatch_transport.clone())).unwrap();
     assert!(mismatch_adapter.capture_review_inventory(&repository(&scope), 7).await.is_err());
     mismatch_transport.assert_consumed();
 }
@@ -388,7 +415,8 @@ async fn gitlab_rejects_target_tip_movement_after_the_selected_version_is_collec
 }
 
 #[tokio::test]
-async fn gitlab_captures_a_stable_version_when_its_historical_start_differs_from_current_target_tip() {
+async fn gitlab_captures_a_stable_version_when_its_historical_start_differs_from_current_target_tip(
+) {
     let scope = gitlab_scope();
     let current_target = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
     let transport = ScriptedTransport::new(vec![
@@ -432,7 +460,8 @@ async fn gitlab_rejects_a_current_version_switch_with_the_same_request_tuple() {
 }
 
 #[tokio::test]
-async fn gitlab_refuses_provider_declared_truncation_without_inferring_completion_from_a_terminal_page() {
+async fn gitlab_refuses_provider_declared_truncation_without_inferring_completion_from_a_terminal_page(
+) {
     let scope = gitlab_scope();
     let transport = ScriptedTransport::new(vec![
         response(gitlab_merge("1000+", HEAD, HEAD)),

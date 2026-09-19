@@ -4331,6 +4331,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "review-analysis"
+version = "0.1.0"
+dependencies = [
+ "git-engine",
+ "git2",
+ "shared-errors",
+ "shared-types",
+ "tempfile",
+]
+
+[[package]]
 name = "rfd"
 version = "0.15.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"

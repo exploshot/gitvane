@@ -8,7 +8,7 @@ use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 
 use crate::schema::{
     APP_SETTINGS_CURRENT_KEY, COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION_KEY,
-    STORE_FILE_NAME, WORKSPACE_SESSION_CURRENT_SLOT,
+    WORKSPACE_SESSION_CURRENT_SLOT,
 };
 use crate::sql::durable_records;
 use crate::sql::tables::{DURABLE_APP_SETTINGS_TABLE, DURABLE_WORKSPACE_SESSION_TABLE};
@@ -67,7 +67,7 @@ pub fn store_identity(database: &Database, store: &SqlStore) -> Result<StoreIden
         .map_err(durable_err("len", COMMIT_GRAPH_CACHE_TABLE.name()))?;
 
     Ok(StoreIdentity {
-        file_name: STORE_FILE_NAME.to_string(),
+        file_name: crate::cache_roles::cache_file_name(database)?,
         schema_version,
         commit_graph_cache_rows,
         worktree_view_state_rows: count_records(

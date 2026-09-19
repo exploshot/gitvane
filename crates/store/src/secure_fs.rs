@@ -1,4 +1,5 @@
 use std::fmt::Display;
+use std::fs::File;
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
@@ -12,12 +13,15 @@ const RESTRICT_OPERATION: &str = "restrict_permissions";
 const SECURE_FS_SUBJECT: &str = "app_data_files";
 const MISSING_FILE_DETAIL: &str = "cannot restrict permissions on a file that does not exist";
 const NOT_A_DIRECTORY_DETAIL: &str = "path exists and is not a directory";
+const FOREIGN_DIRECTORY_DETAIL: &str = "app data directory is not owned by the current user";
+const PRIVATE_DIRECTORY_DETAIL: &str = "app data directory permissions are not private";
 
 pub(crate) fn create_private_directory(path: &Path) -> Result<()> {
     for ancestor in absent_ancestors(path) {
         create_owned_directory(&ancestor)?;
     }
-    ensure_directory(path)
+    ensure_directory(path)?;
+    open_private_directory(path).map(drop)
 }
 
 pub(crate) fn create_private_file(path: &Path) -> Result<()> {
@@ -55,7 +59,7 @@ fn absent_ancestors(path: &Path) -> Vec<PathBuf> {
 
 fn create_owned_directory(path: &Path) -> Result<()> {
     match std::fs::create_dir(path) {
-        Ok(()) => restrict_directory(path),
+        Ok(()) => open_private_directory(path).map(drop),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
         Err(error) => Err(secure_fs_err(CREATE_DIRECTORY_OPERATION)(error)),
     }
@@ -113,17 +117,45 @@ fn restrict_file(path: &Path) -> Result<bool> {
 }
 
 #[cfg(unix)]
-fn restrict_directory(path: &Path) -> Result<()> {
+pub(crate) fn open_private_directory(path: &Path) -> Result<File> {
+    use std::os::unix::fs::MetadataExt;
+
     use rustix::fs::OFlags;
 
-    let directory = rustix::fs::open(
-        path,
-        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )
-    .map_err(secure_fs_err(RESTRICT_OPERATION))?;
+    let directory = File::from(
+        rustix::fs::open(
+            path,
+            OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+            rustix::fs::Mode::empty(),
+        )
+        .map_err(secure_fs_err(RESTRICT_OPERATION))?,
+    );
+    let metadata = directory.metadata().map_err(secure_fs_err(RESTRICT_OPERATION))?;
+    if metadata.uid() != rustix::process::geteuid().as_raw() {
+        return Err(Error::Store {
+            operation: RESTRICT_OPERATION,
+            table: SECURE_FS_SUBJECT.to_string(),
+            detail: FOREIGN_DIRECTORY_DETAIL.to_string(),
+        });
+    }
     rustix::fs::fchmod(&directory, PRIVATE_DIRECTORY_PERMISSIONS)
-        .map_err(secure_fs_err(RESTRICT_OPERATION))
+        .map_err(secure_fs_err(RESTRICT_OPERATION))?;
+    let restricted = directory.metadata().map_err(secure_fs_err(RESTRICT_OPERATION))?;
+    if restricted.uid() != rustix::process::geteuid().as_raw() {
+        return Err(Error::Store {
+            operation: RESTRICT_OPERATION,
+            table: SECURE_FS_SUBJECT.to_string(),
+            detail: FOREIGN_DIRECTORY_DETAIL.to_string(),
+        });
+    }
+    if restricted.mode() & 0o7777 == PRIVATE_DIRECTORY_MODE {
+        return Ok(directory);
+    }
+    Err(Error::Store {
+        operation: RESTRICT_OPERATION,
+        table: SECURE_FS_SUBJECT.to_string(),
+        detail: PRIVATE_DIRECTORY_DETAIL.to_string(),
+    })
 }
 
 #[cfg(not(unix))]
@@ -142,8 +174,8 @@ fn restrict_file(path: &Path) -> Result<bool> {
 }
 
 #[cfg(not(unix))]
-fn restrict_directory(_path: &Path) -> Result<()> {
-    Ok(())
+pub(crate) fn open_private_directory(path: &Path) -> Result<File> {
+    File::open(path).map_err(secure_fs_err(RESTRICT_OPERATION))
 }
 
 fn secure_fs_err<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {

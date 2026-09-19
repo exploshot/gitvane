@@ -36,6 +36,7 @@ pub const LEGACY_DURABLE_MIGRATION_ID: &str = "redb-durable-v12";
 pub const FRESH_DURABLE_MIGRATION_ID: &str = "fresh-durable-v12";
 pub const LEGACY_DURABLE_TABLE_COUNT: usize = 10;
 const LEGACY_SCHEMA_VERSION: u32 = 11;
+const FINALIZED_CACHE_SCHEMA_VERSION: u32 = 12;
 const GUI_GRANTEE: &str = "gui";
 const MIGRATION_OPERATION: &str = "migrate_legacy_durable_state";
 
@@ -80,7 +81,9 @@ pub fn migrate_legacy_durable_state(
         database.begin_write().map_err(redb_error("begin_write", META_TABLE.name()))?;
     let source_version = legacy_schema_version(&legacy_write)?;
     let marker = completion_kind(store, &source_path)?;
-    if source_version == crate::schema::SCHEMA_VERSION {
+    if source_version == FINALIZED_CACHE_SCHEMA_VERSION
+        || source_version == crate::schema::SCHEMA_VERSION
+    {
         if marker.is_none() {
             return Err(migration_error("schema 12 requires a completion marker"));
         }
@@ -253,6 +256,12 @@ pub fn initialize_fresh_durable_state(store: &SqlStore, source_path: &Path) -> R
     })
 }
 
+pub fn has_valid_legacy_durable_completion(store: &SqlStore, source_path: &Path) -> Result<bool> {
+    let source_path =
+        source_path.to_str().ok_or_else(|| migration_error("source path is not UTF-8"))?.to_owned();
+    completion_kind(store, &source_path).map(|completion| completion.is_some())
+}
+
 fn completion_kind(store: &SqlStore, source_path: &str) -> Result<Option<CompletionKind>> {
     let source_path = source_path.to_owned();
     store.call_blocking(move |connection| completion_kind_connection(connection, &source_path))
@@ -339,7 +348,7 @@ fn finalize_legacy_store(transaction: &WriteTransaction) -> Result<()> {
     }
     let mut meta =
         transaction.open_table(META_TABLE).map_err(redb_error("open_table", META_TABLE.name()))?;
-    meta.insert(SCHEMA_VERSION_KEY, crate::schema::SCHEMA_VERSION)
+    meta.insert(SCHEMA_VERSION_KEY, FINALIZED_CACHE_SCHEMA_VERSION)
         .map_err(redb_error("insert", META_TABLE.name()))?;
     Ok(())
 }

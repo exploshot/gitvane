@@ -1,14 +1,15 @@
 use std::fmt::Display;
+use std::fs::File;
 use std::path::Path;
 
 use redb::{Database, ReadableTable, TableHandle, WriteTransaction};
 use shared_errors::Error;
 
 use crate::schema::{
-    ACCOUNT_REGISTRY_TABLE, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE,
+    ACCOUNT_REGISTRY_TABLE, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE, CACHE_IDENTITY_TABLE,
     COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, PROVIDER_PROFILES_TABLE,
     REMOTE_DEPLOYMENT_CONSENT_TABLE, REPOSITORY_CONFIGURATION_TABLE, SCHEMA_VERSION,
-    SCHEMA_VERSION_KEY, STORE_FILE_NAME, TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE,
+    SCHEMA_VERSION_KEY, TRACKER_BINDINGS_TABLE, TRACKER_CONNECTIONS_TABLE,
     WORKSPACE_SESSION_TABLE, WORKTREE_VIEW_STATE_TABLE,
 };
 
@@ -25,16 +26,11 @@ const SCHEMA_VERSION_REMOTE_DEPLOYMENT_CONSENT: u32 = 8;
 const SCHEMA_VERSION_REPOSITORY_CONFIGURATION: u32 = 9;
 const SCHEMA_VERSION_ACCOUNT_REGISTRY: u32 = 10;
 const SCHEMA_VERSION_ISSUE_TRACKERS: u32 = 11;
+const SCHEMA_VERSION_CACHE_ONLY: u32 = 12;
 const LIST_TABLES_OPERATION: &str = "list_tables";
 const MISSING_SCHEMA_OPERATION: &str = "missing_schema_version";
 const MISSING_SCHEMA_DETAIL: &str =
     "nonempty store has no schema version; recovery requires review";
-
-pub fn open_app_store(app_data_dir: &Path) -> Result<StoreHandle, Error> {
-    std::fs::create_dir_all(app_data_dir)
-        .map_err(store_err("create_directory", META_TABLE.name()))?;
-    open_or_create(&app_data_dir.join(STORE_FILE_NAME))
-}
 
 pub fn open_in_memory() -> Result<StoreHandle, Error> {
     let database = Database::builder()
@@ -48,6 +44,28 @@ pub fn open_or_create(path: &Path) -> Result<StoreHandle, Error> {
     let database = Database::create(path).map_err(store_err("create", META_TABLE.name()))?;
     ensure_schema_version(&database)?;
     Ok(database)
+}
+
+pub(crate) fn open_file(file: File) -> Result<StoreHandle, Error> {
+    Database::builder().create_file(file).map_err(store_err("open", META_TABLE.name()))
+}
+
+pub(crate) fn try_open_file(file: File) -> Result<Option<StoreHandle>, Error> {
+    match Database::builder().create_file(file) {
+        Ok(database) => Ok(Some(database)),
+        Err(redb::DatabaseError::DatabaseAlreadyOpen) => Ok(None),
+        Err(error) => Err(store_err("open", META_TABLE.name())(error)),
+    }
+}
+
+pub(crate) fn open_cache_file(file: File) -> Result<StoreHandle, Error> {
+    let database = open_file(file)?;
+    ensure_schema_version(&database)?;
+    Ok(database)
+}
+
+pub(crate) fn ensure_cache_schema(database: &Database) -> Result<(), Error> {
+    ensure_schema_version(database)
 }
 
 pub fn open_for_durable_migration(path: &Path) -> Result<StoreHandle, Error> {
@@ -121,10 +139,16 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
                 create_tracker_tables(write_txn)?;
                 SCHEMA_VERSION_ISSUE_TRACKERS
             }
-            SCHEMA_VERSION_ISSUE_TRACKERS => {
+            SCHEMA_VERSION_ISSUE_TRACKERS => SCHEMA_VERSION_CACHE_ONLY,
+            SCHEMA_VERSION_CACHE_ONLY => {
+                write_txn
+                    .open_table(CACHE_IDENTITY_TABLE)
+                    .map_err(store_err("open_table", CACHE_IDENTITY_TABLE.name()))?;
+                SCHEMA_VERSION
+            }
+            _ => {
                 return Err(Error::Migration { version_found: from, version_expected: to });
             }
-            _ => return Err(Error::Migration { version_found: from, version_expected: to }),
         };
     }
     if reached != to {

@@ -4,11 +4,13 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 12;
+pub const SCHEMA_VERSION: u32 = 13;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
 pub const STORE_FILE_NAME: &str = "state.redb";
+
+pub const CACHE_IDENTITY_TABLE: TableDefinition<&str, &str> = TableDefinition::new("cache_identity_v1");
 
 pub const META_TABLE: TableDefinition<&str, u32> = TableDefinition::new("meta");
 

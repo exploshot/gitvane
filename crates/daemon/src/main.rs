@@ -162,9 +162,16 @@ async fn serve_claimed(
             repositories.push((label, Arc::new(scope.admit(&canonical)?)));
         }
         let scheduler = GitScheduler::default();
-        let graph_cache = Arc::new(GraphCacheService::new(Arc::new(store::open_in_memory()?))?);
+        let cache_database = if owned {
+            Arc::new(store::open_in_memory()?)
+        } else {
+            let instance = store::CacheInstance::daemon()?;
+            let (database, _) = store::open_cache_store(&config.path, &instance)?;
+            Arc::new(database)
+        };
+        let graph_cache = Arc::new(GraphCacheService::new(Arc::clone(&cache_database))?);
         let history_index = Arc::new(HistoryIndexService::new(
-            Arc::new(store::open_in_memory()?),
+            cache_database,
             Arc::clone(&scope),
             scheduler.clone(),
             tokio::runtime::Handle::try_current().map_err(|_| invalid())?,

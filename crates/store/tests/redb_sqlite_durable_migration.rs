@@ -384,6 +384,46 @@ fn populated_legacy_state_imports_once_and_never_replays_a_revoked_gui_grant() {
 }
 
 #[test]
+fn legacy_durable_state_adopts_to_gui_cache_and_reopens_without_replaying_sql_rows() {
+    let root = tempfile::tempdir().unwrap();
+    let (database, source) = legacy_database(root.path(), false);
+    let expected_rows: Vec<ImportedTableRows> = LEGACY_TABLES
+        .iter()
+        .map(|(legacy_table, sqlite_table, security)| {
+            (*sqlite_table, *security, legacy_rows(&database, *legacy_table))
+        })
+        .collect();
+    drop(database);
+
+    let sql = store::open_app_sql_store(root.path()).unwrap();
+    let cache = store::open_gui_cache_store(root.path(), &sql).unwrap();
+    assert!(!source.exists(), "adoption must remove only the completed legacy source path");
+    let destination = root.path().join("cache-gui.redb");
+    assert!(destination.is_file());
+    assert_eq!(store::store_identity(&cache, &sql).unwrap().file_name, "cache-gui.redb");
+
+    let connection = rusqlite::Connection::open(root.path().join("state.sqlite3")).unwrap();
+    for (sqlite_table, security, rows) in &expected_rows {
+        assert_eq!(
+            sqlite_rows(&connection, sqlite_table, *security),
+            rows.clone(),
+            "adoption must preserve {sqlite_table} rows in SQLite",
+        );
+    }
+    drop(cache);
+
+    let reopened = store::open_gui_cache_store(root.path(), &sql).unwrap();
+    assert_eq!(store::store_identity(&reopened, &sql).unwrap().file_name, "cache-gui.redb");
+    for (sqlite_table, security, rows) in &expected_rows {
+        assert_eq!(
+            sqlite_rows(&connection, sqlite_table, *security),
+            rows.clone(),
+            "reopen must not replay {sqlite_table} rows",
+        );
+    }
+}
+
+#[test]
 fn committed_legacy_marker_finalizes_a_v11_restart_without_replaying_a_revoked_sql_grant() {
     let root = tempfile::tempdir().unwrap();
     let (database, path) = legacy_database(root.path(), false);
@@ -466,7 +506,7 @@ fn fresh_initialization_survives_reopen_with_a_zero_count_completion_marker() {
     let path = root.path().join("state.redb");
     let sql = store::open_app_sql_store(root.path()).unwrap();
     store::initialize_fresh_durable_state(&sql, &path).unwrap();
-    let database = store::open_app_store(root.path()).unwrap();
+    let database = store::open_or_create(&path).unwrap();
     drop(database);
 
     let database = store::open_for_durable_migration(&path).unwrap();

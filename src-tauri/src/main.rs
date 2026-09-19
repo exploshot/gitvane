@@ -153,20 +153,8 @@ fn main() {
             )));
             let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
             app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
-            let legacy_store_path = app_data_dir.join(store::STORE_FILE_NAME);
             let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
-            let store_handle = if legacy_store_path.exists() {
-                let database = store::open_for_durable_migration(&legacy_store_path)?;
-                store::migrate_legacy_durable_state(
-                    &database,
-                    sql_store.as_ref(),
-                    &legacy_store_path,
-                )?;
-                Arc::new(database)
-            } else {
-                store::initialize_fresh_durable_state(sql_store.as_ref(), &legacy_store_path)?;
-                Arc::new(store::open_app_store(&app_data_dir)?)
-            };
+            let store_handle = Arc::new(store::open_gui_cache_store(&app_data_dir, sql_store.as_ref())?);
             app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(
                 &sql_store,
             ))));

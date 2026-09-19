@@ -26,6 +26,12 @@ pub enum BranchRemovalRejection {
     VerdictDiverged { branch_name: String },
     #[error("branch '{branch_name}' is unclassified and cannot be removed")]
     VerdictUnclassified { branch_name: String },
+    // see NGG-445
+    #[error(
+        "branch '{branch_name}' upstream is gone but commit {commit_oid} is reachable from no \
+         other ref; reclassify or push a new upstream before removing"
+    )]
+    GoneBranchHasUniqueContent { branch_name: String, commit_oid: String },
     #[error(
         "branch '{branch_name}' was supplied as {observed_verdict} but classifies as \
          {recomputed_verdict} at {tip_oid}; reclassify before removing"

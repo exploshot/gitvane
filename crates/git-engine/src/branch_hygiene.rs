@@ -5,10 +5,10 @@ use git2::{Branch, BranchType, Config, ErrorCode, Oid, Reference, Repository};
 use shared_errors::{BranchHygieneRejection, Error, StackRejection};
 use shared_types::{
     BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
-    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence,
-    BranchScanLimitEvidence, BranchSupersededEvidence, BranchTipUnresolvedCause,
-    BranchUnclassifiedReason, BranchWorktreeBinding, BranchWorktreeCleanliness,
-    StackMergeDetection, StackMergeKind, StackMergeProviderHint,
+    BranchGoneUniqueContentEvidence, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
+    BranchLandedEvidence, BranchScanLimitEvidence, BranchSupersededEvidence,
+    BranchTipUnresolvedCause, BranchUnclassifiedReason, BranchWorktreeBinding,
+    BranchWorktreeCleanliness, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
 };
 
 use crate::repository::{git_err, open_repository};
@@ -22,6 +22,8 @@ use crate::worktrees::{current_worktree_path, list_worktrees};
 pub const BRANCH_HYGIENE_MAX_BRANCHES: usize = 5_000;
 pub const BRANCH_HYGIENE_MAX_WORKTREES: usize = 512;
 pub const BRANCH_HYGIENE_MAX_WALK_COMMITS: usize = 5_000;
+// see NGG-445
+pub const BRANCH_REMOVAL_BACKUP_REF_PREFIX: &str = "refs/ngg/branch-removal/";
 
 const OPERATION: &str = "branch_hygiene";
 const BRANCH_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_BRANCHES;
@@ -201,11 +203,72 @@ fn classify_listed_branch(
     };
     let verdict = match &upstream {
         Some(binding) if !binding.present => {
-            BranchHygieneVerdict::Gone { upstream_ref: binding.ref_name.clone(), content }
+            let unique_content = match gone_unique_content(repository, branch, &content) {
+                Ok(evidence) => evidence,
+                Err(error) => return ClassifiedBranch { upstream_ref, verdict: refused(&error) },
+            };
+            BranchHygieneVerdict::Gone {
+                upstream_ref: binding.ref_name.clone(),
+                content,
+                unique_content,
+            }
         }
         _ => present_verdict(content),
     };
     ClassifiedBranch { upstream_ref, verdict }
+}
+
+fn is_diverged_from_base(content: &BranchContentVerdict) -> bool {
+    matches!(content, BranchContentVerdict::Diverged { .. })
+}
+
+// see NGG-445
+fn gone_unique_content(
+    repository: &Repository,
+    branch: &ListedBranch,
+    content: &BranchContentVerdict,
+) -> Result<Option<BranchGoneUniqueContentEvidence>, Error> {
+    if !is_diverged_from_base(content) {
+        return Ok(None);
+    }
+    if branch_tip_reachable_from_other_ref(repository, branch)? {
+        return Ok(None);
+    }
+    Ok(Some(BranchGoneUniqueContentEvidence { unreachable_commit_oid: branch.tip.to_string() }))
+}
+
+// see NGG-445
+fn is_branch_own_ref(name: &str, branch: &ListedBranch) -> bool {
+    name == branch.full_ref
+}
+
+fn is_removal_backup_ref(name: &str) -> bool {
+    name.starts_with(BRANCH_REMOVAL_BACKUP_REF_PREFIX)
+}
+
+fn branch_tip_reachable_from_other_ref(
+    repository: &Repository,
+    branch: &ListedBranch,
+) -> Result<bool, Error> {
+    let references = repository.references().map_err(|err| git_err(OPERATION, err))?;
+    for reference in references {
+        let reference = reference.map_err(|err| git_err(OPERATION, err))?;
+        let name = reference.name().map_err(|err| git_err(OPERATION, err))?;
+        if is_branch_own_ref(name, branch) || is_removal_backup_ref(name) {
+            continue;
+        }
+        let Some(target) = reference.target() else { continue };
+        if target == branch.tip {
+            return Ok(true);
+        }
+        if repository
+            .graph_descendant_of(target, branch.tip)
+            .map_err(|err| git_err(OPERATION, err))?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn validate_base_ref(base_ref: &str) -> Result<(), Error> {

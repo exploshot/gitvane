@@ -10,7 +10,8 @@ use git_engine::{
 };
 use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
 use shared_types::{
-    BranchContentEquivalence, BranchDivergedEvidence, BranchHygieneVerdict, BranchLandedEvidence,
+    BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
+    BranchGoneUniqueContentEvidence, BranchHygieneVerdict, BranchLandedEvidence,
     BranchRemovalRequest, BranchSupersededEvidence, BranchUnclassifiedReason, WorktreeLockRequest,
 };
 
@@ -61,6 +62,10 @@ const FEATURE_MESSAGE: &str = "add feature";
 const AMENDED_MESSAGE: &str = "add feature and follow-up fix";
 const OTHER_MESSAGE: &str = "add other";
 const NO_BACKUP_REFS: usize = 0;
+const REMOTE_NAME: &str = "origin";
+const GONE_UNIQUE_BRANCH: &str = "wip/gone-unique";
+const GONE_REACHABLE_BRANCH: &str = "wip/gone-reachable";
+const GONE_REACHABLE_MIRROR_BRANCH: &str = "wip/gone-reachable-mirror";
 
 struct ScratchRepo {
     repo: Repository,
@@ -153,6 +158,18 @@ fn checkout_main(scratch: &ScratchRepo, tip: Oid) {
     scratch.repo.checkout_head(Some(git2::build::CheckoutBuilder::new().force())).unwrap();
 }
 
+fn configure_gone_upstream(repo: &Repository, branch_name: &str) {
+    let mut config = repo.config().unwrap();
+    config.set_str(&format!("branch.{branch_name}.remote"), REMOTE_NAME).unwrap();
+    config
+        .set_str(&format!("branch.{branch_name}.merge"), &format!("refs/heads/{branch_name}"))
+        .unwrap();
+}
+
+fn gone_upstream_ref(branch_name: &str) -> String {
+    format!("refs/remotes/{REMOTE_NAME}/{branch_name}")
+}
+
 fn landed_verdict(base_tip: Oid) -> BranchHygieneVerdict {
     BranchHygieneVerdict::Landed {
         evidence: BranchLandedEvidence {
@@ -185,6 +202,23 @@ fn diverged_verdict() -> BranchHygieneVerdict {
             unmerged_paths: Vec::new(),
             conflicting_paths: Vec::new(),
         },
+    }
+}
+
+fn gone_verdict(upstream_ref: &str, unique_content: Option<Oid>) -> BranchHygieneVerdict {
+    BranchHygieneVerdict::Gone {
+        upstream_ref: upstream_ref.to_string(),
+        content: BranchContentVerdict::Diverged {
+            evidence: BranchDivergedEvidence {
+                fork_oid: None,
+                branch_commits_since_fork: Vec::new(),
+                branch_paths_since_fork: Vec::new(),
+                unmerged_paths: Vec::new(),
+                conflicting_paths: Vec::new(),
+            },
+        },
+        unique_content: unique_content
+            .map(|tip| BranchGoneUniqueContentEvidence { unreachable_commit_oid: tip.to_string() }),
     }
 }
 
@@ -235,10 +269,11 @@ fn rejection_ordinal(reason: &BranchRemovalRejection) -> usize {
         BranchRemovalRejection::WorktreeLocked { .. } => 7,
         BranchRemovalRejection::VerdictDiverged { .. } => 8,
         BranchRemovalRejection::VerdictUnclassified { .. } => 9,
-        BranchRemovalRejection::VerdictMismatch { .. } => 10,
-        BranchRemovalRejection::BackupNotFound { .. } => 11,
-        BranchRemovalRejection::BranchAlreadyExists { .. } => 12,
-        BranchRemovalRejection::BackupRefCollision { .. } => 13,
+        BranchRemovalRejection::GoneBranchHasUniqueContent { .. } => 10,
+        BranchRemovalRejection::VerdictMismatch { .. } => 11,
+        BranchRemovalRejection::BackupNotFound { .. } => 12,
+        BranchRemovalRejection::BranchAlreadyExists { .. } => 13,
+        BranchRemovalRejection::BackupRefCollision { .. } => 14,
     }
 }
 
@@ -477,6 +512,22 @@ fn every_branch_removal_rejection_variant_is_reachable_from_a_fixture() {
         .unwrap_err(),
     ));
 
+    let gone_unique = init_repo("removal-verdict-gone-unique-content");
+    let gone_unique_history = diverged_history(&gone_unique, GONE_UNIQUE_BRANCH);
+    configure_gone_upstream(&gone_unique.repo, GONE_UNIQUE_BRANCH);
+    reasons.push(rejection(
+        remove_branch_and_worktree(
+            gone_unique.path(),
+            BASE_BRANCH,
+            &removal_request(
+                GONE_UNIQUE_BRANCH,
+                gone_unique_history.branch_tip,
+                gone_verdict(&gone_upstream_ref(GONE_UNIQUE_BRANCH), None),
+            ),
+        )
+        .unwrap_err(),
+    ));
+
     let mismatch = init_repo("removal-verdict-mismatch");
     let mismatch_history = diverged_history(&mismatch, MISMATCH_BRANCH);
     reasons.push(rejection(
@@ -642,6 +693,61 @@ fn supplying_superseded_for_a_landed_branch_is_refused() {
     assert_eq!(survivor.get().target(), Some(root));
     assert_eq!(backup_ref_count(&scratch.repo, LANDED_BRANCH), NO_BACKUP_REFS);
     assert_backup_glob_populates(&scratch.repo, LANDED_BRANCH, root);
+}
+
+#[test]
+fn a_gone_branch_with_a_commit_reachable_from_no_other_ref_is_refused() {
+    let scratch = init_repo("removal-gone-unique-content");
+    let history = diverged_history(&scratch, GONE_UNIQUE_BRANCH);
+    configure_gone_upstream(&scratch.repo, GONE_UNIQUE_BRANCH);
+
+    let error = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(
+            GONE_UNIQUE_BRANCH,
+            history.branch_tip,
+            gone_verdict(&gone_upstream_ref(GONE_UNIQUE_BRANCH), None),
+        ),
+    )
+    .unwrap_err();
+
+    match rejection(error) {
+        BranchRemovalRejection::GoneBranchHasUniqueContent { branch_name, commit_oid } => {
+            assert_eq!(branch_name, GONE_UNIQUE_BRANCH);
+            assert_eq!(commit_oid, history.branch_tip.to_string());
+        }
+        other => panic!("expected GoneBranchHasUniqueContent, got {other:?}"),
+    }
+    let survivor = scratch.repo.find_branch(GONE_UNIQUE_BRANCH, git2::BranchType::Local).unwrap();
+    assert_eq!(survivor.get().target(), Some(history.branch_tip));
+    assert_eq!(backup_ref_count(&scratch.repo, GONE_UNIQUE_BRANCH), NO_BACKUP_REFS);
+    assert_backup_glob_populates(&scratch.repo, GONE_UNIQUE_BRANCH, history.branch_tip);
+}
+
+#[test]
+fn a_gone_branch_whose_commit_is_reachable_from_another_ref_is_removed() {
+    let scratch = init_repo("removal-gone-reachable-elsewhere");
+    let history = diverged_history(&scratch, GONE_REACHABLE_BRANCH);
+    configure_gone_upstream(&scratch.repo, GONE_REACHABLE_BRANCH);
+    set_branch(&scratch.repo, GONE_REACHABLE_MIRROR_BRANCH, history.branch_tip);
+
+    let outcome = remove_branch_and_worktree(
+        scratch.path(),
+        BASE_BRANCH,
+        &removal_request(
+            GONE_REACHABLE_BRANCH,
+            history.branch_tip,
+            gone_verdict(&gone_upstream_ref(GONE_REACHABLE_BRANCH), None),
+        ),
+    )
+    .unwrap();
+
+    assert_eq!(outcome.branch_name, GONE_REACHABLE_BRANCH);
+    assert!(scratch.repo.find_branch(GONE_REACHABLE_BRANCH, git2::BranchType::Local).is_err());
+    let mirror =
+        scratch.repo.find_branch(GONE_REACHABLE_MIRROR_BRANCH, git2::BranchType::Local).unwrap();
+    assert_eq!(mirror.get().target(), Some(history.branch_tip));
 }
 
 #[test]

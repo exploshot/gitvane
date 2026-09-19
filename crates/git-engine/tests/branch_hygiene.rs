@@ -431,7 +431,8 @@ fn gone_upstream_keeps_the_content_verdict_it_wraps() {
     assert_eq!(report.entries.len(), 1);
     let entry = entry(&report, WIP_BRANCH);
     assert_eq!(entry.upstream_ref, Some(GONE_UPSTREAM_REF.to_string()));
-    let BranchHygieneVerdict::Gone { upstream_ref, content } = &entry.verdict else {
+    let BranchHygieneVerdict::Gone { upstream_ref, content, unique_content } = &entry.verdict
+    else {
         panic!("expected gone, got {:?}", entry.verdict);
     };
     assert_eq!(upstream_ref, GONE_UPSTREAM_REF);
@@ -440,6 +441,10 @@ fn gone_upstream_keeps_the_content_verdict_it_wraps() {
     };
     assert_eq!(evidence.branch_commits_since_fork.len(), 1);
     assert_eq!(evidence.branch_commits_since_fork[0].commit_oid, branch_tip.to_string());
+    let Some(unique) = unique_content else {
+        panic!("branch tip {branch_tip} is reachable from no other ref and must be unique");
+    };
+    assert_eq!(unique.unreachable_commit_oid, branch_tip.to_string());
 }
 
 #[test]
@@ -1008,11 +1013,16 @@ fn a_branch_whose_remote_was_never_configured_is_still_gone() {
     assert_eq!(report.entries.len(), 1);
     let entry = entry(&report, WIP_BRANCH);
     assert_eq!(entry.upstream_ref, Some(GONE_UPSTREAM_REF.to_string()));
-    let BranchHygieneVerdict::Gone { upstream_ref, content } = &entry.verdict else {
+    let BranchHygieneVerdict::Gone { upstream_ref, content, unique_content } = &entry.verdict
+    else {
         panic!("expected gone, got {:?}", entry.verdict);
     };
     assert_eq!(upstream_ref, GONE_UPSTREAM_REF);
     assert!(matches!(content, BranchContentVerdict::Diverged { .. }));
+    let Some(unique) = unique_content else {
+        panic!("branch tip {branch_tip} is reachable from no other ref and must be unique");
+    };
+    assert_eq!(unique.unreachable_commit_oid, branch_tip.to_string());
 }
 
 fn verdict_ordinal(verdict: &BranchHygieneVerdict) -> usize {

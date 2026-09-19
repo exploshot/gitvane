@@ -1,8 +1,8 @@
 use git2::{BranchType, ErrorCode, Oid, Reference, Repository};
 use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
 use shared_types::{
-    BranchDeleteRequest, BranchHygieneVerdict, BranchRemovalOutcome, BranchRemovalRequest,
-    BranchRemovalUndo,
+    BranchDeleteRequest, BranchGoneUniqueContentEvidence, BranchHygieneVerdict,
+    BranchRemovalOutcome, BranchRemovalRequest, BranchRemovalUndo,
 };
 
 use crate::{
@@ -13,7 +13,8 @@ use crate::{
     worktrees::{get_worktree_state, list_worktrees, remove_worktree},
 };
 
-pub const BRANCH_REMOVAL_BACKUP_REF_PREFIX: &str = "refs/ngg/branch-removal/";
+// see NGG-445
+pub use crate::branch_hygiene::BRANCH_REMOVAL_BACKUP_REF_PREFIX;
 pub const BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH: usize = 3;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
@@ -94,18 +95,21 @@ pub fn remove_branch_and_worktree(
 
     // see NGG-444: the supplied verdict is untrusted data, so the removable
     // classification is re-derived from repository content and must agree.
-    let recomputed_kind = verdict_kind(&classify_local_branch(
-        repo_path,
-        base_ref,
-        branch_name,
-        BranchHygieneLimits::standard(),
-    )?);
+    let recomputed_verdict =
+        classify_local_branch(repo_path, base_ref, branch_name, BranchHygieneLimits::standard())?;
+    let recomputed_kind = verdict_kind(&recomputed_verdict);
     if !kind_is_removable(recomputed_kind) || recomputed_kind != observed_kind {
         return Err(rejected(BranchRemovalRejection::VerdictMismatch {
             branch_name: branch_name.to_string(),
             tip_oid: current_tip.to_string(),
             observed_verdict: observed_kind,
             recomputed_verdict: recomputed_kind,
+        }));
+    }
+    if let Some(evidence) = gone_unique_content_evidence(&recomputed_verdict) {
+        return Err(rejected(BranchRemovalRejection::GoneBranchHasUniqueContent {
+            branch_name: branch_name.to_string(),
+            commit_oid: evidence.unreachable_commit_oid.clone(),
         }));
     }
 
@@ -326,4 +330,14 @@ fn kind_is_removable(kind: BranchVerdictKind) -> bool {
         kind,
         BranchVerdictKind::Landed | BranchVerdictKind::Superseded | BranchVerdictKind::Gone
     )
+}
+
+// see NGG-445
+fn gone_unique_content_evidence(
+    verdict: &BranchHygieneVerdict,
+) -> Option<&BranchGoneUniqueContentEvidence> {
+    match verdict {
+        BranchHygieneVerdict::Gone { unique_content: Some(evidence), .. } => Some(evidence),
+        _ => None,
+    }
 }

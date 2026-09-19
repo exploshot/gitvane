@@ -78,6 +78,13 @@ pub enum BranchContentVerdict {
     Unclassified { reason: BranchUnclassifiedReason },
 }
 
+// see NGG-445
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchGoneUniqueContentEvidence {
+    pub unreachable_commit_oid: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum BranchHygieneVerdict {
@@ -94,6 +101,8 @@ pub enum BranchHygieneVerdict {
         #[serde(rename = "upstreamRef")]
         upstream_ref: String,
         content: BranchContentVerdict,
+        #[serde(rename = "uniqueContent")]
+        unique_content: Option<BranchGoneUniqueContentEvidence>,
     },
     Unclassified {
         reason: BranchUnclassifiedReason,

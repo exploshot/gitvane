@@ -103,10 +103,10 @@ pub mod branch_hygiene;
 
 pub use branch_hygiene::{
     BranchCommitSummary, BranchContentEquivalence, BranchContentVerdict, BranchDivergedEvidence,
-    BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict, BranchLandedEvidence,
-    BranchRemovalOutcome, BranchRemovalRequest, BranchRemovalUndo, BranchScanLimitEvidence,
-    BranchSupersededEvidence, BranchTipUnresolvedCause, BranchUnclassifiedReason,
-    BranchWorktreeBinding, BranchWorktreeCleanliness,
+    BranchGoneUniqueContentEvidence, BranchHygieneEntry, BranchHygieneReport, BranchHygieneVerdict,
+    BranchLandedEvidence, BranchRemovalOutcome, BranchRemovalRequest, BranchRemovalUndo,
+    BranchScanLimitEvidence, BranchSupersededEvidence, BranchTipUnresolvedCause,
+    BranchUnclassifiedReason, BranchWorktreeBinding, BranchWorktreeCleanliness,
 };
 
 pub mod stack;

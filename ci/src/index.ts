@@ -450,6 +450,20 @@ export class Ci {
   }
 
   @func()
+  async restackRepresentativeMeasurement(@argument({ ignore: SOURCE_IGNORE }) source: Directory, snapshot: File, runId: string): Promise<string> {
+    if (runId.length === 0) throw new Error('Representative restack measurement run ID is required')
+    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+      .withFile('/tmp/restack-snapshot.tar', snapshot)
+      .withExec(['sh', '-ec', 'echo "7ff330bb7b35e8fea3fd79616dd7266d2b8824ea768a676e4ca4a239a51064bd  /tmp/restack-snapshot.tar" | sha256sum --check'])
+      .withExec(['mkdir', '/tmp/restack-snapshot'])
+      .withExec(['tar', '--extract', '--file=/tmp/restack-snapshot.tar', '--directory=/tmp/restack-snapshot', '--no-same-owner'])
+      .withEnvVariable('NGG_RESTACK_SNAPSHOT', '/tmp/restack-snapshot')
+      .withExec(['sh', '-ec', 'uname -sm; rustc --version'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'stack_restack', 'representative::measure_project_histories', '--', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
+      .stdout()
+  }
+
+  @func()
   async historyIndexRangeBenchmark(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string, revisionLabel: string): Promise<string> {
     if (runId.length === 0 || revisionLabel.length === 0) throw new Error('Benchmark run ID and revision label are required')
     return this.rustToolchainContainer(source)

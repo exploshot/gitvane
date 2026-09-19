@@ -1025,7 +1025,10 @@ fn squash_anchor_paired_with_the_fork(scenario: &Scenario) -> Oid {
 
 // NGG-372 M3: detect the real PR1+PR2 squash and derive PR3's reparented edge.
 fn anchor_fixture(name: &str, layers: AnchorLayers<'_>) -> Scenario {
-    let fixture = BareRemoteFixture::new(name);
+    anchor_fixture_in(BareRemoteFixture::new(name), layers)
+}
+
+fn anchor_fixture_in(fixture: BareRemoteFixture, layers: AnchorLayers<'_>) -> Scenario {
     let start = fixture.local.refname_to_id(MAIN_REF).unwrap();
     let root = commit_file(&fixture.local, start, TRACKED_FILE, layers.root, ROOT_MESSAGE);
     let pr1_tip = commit_file(&fixture.local, root, TRACKED_FILE, layers.first_edit, PR1_MESSAGE);
@@ -4812,3 +4815,6 @@ fn restack_preview_edges_carry_distinct_before_and_after_resolution() {
         "C's sibling branch is unaffected by B's conflict"
     );
 }
+
+#[path = "common/restack_representative.rs"]
+mod representative;

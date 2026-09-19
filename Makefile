@@ -140,6 +140,13 @@ test-runtime-ownership: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) runtime-ownership-tests --source=. --run-id="$(LANE_RUN_ID)"
 
+REPRESENTATIVE_SNAPSHOT ?=
+.PHONY: measure-restack-representative
+measure-restack-representative: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	test -f "$(REPRESENTATIVE_SNAPSHOT)" || { echo "set REPRESENTATIVE_SNAPSHOT to the approved archive" >&2; exit 1; }; \
+	$(DAGGER_RUN) restack-representative-measurement --source=. --snapshot="$(REPRESENTATIVE_SNAPSHOT)" --run-id="$$(python3 -c 'import uuid; print(uuid.uuid4())')"
+
 .PHONY: measure-restack-renames
 measure-restack-renames: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \

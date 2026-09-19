@@ -55,3 +55,50 @@ real rename churn. A follow-up can use this repository’s authorized history; n
 private user repository is inherently required. Select and record representative
 commit ranges before tuning thresholds or adopting another rename/copy strategy. No timing threshold is
 asserted in CI. The ordinary full gate runs correctness fixtures, not the probe.
+
+
+## Project-sized controlled histories
+
+```sh
+make measure-restack-representative REPRESENTATIVE_SNAPSHOT=/tmp/ngg-resume-0919/representative-22cdc596.tar
+```
+
+The orchestrator exported this archive from committed GitVane snapshot
+`22cdc5965ee065ece90004cdbbe25c64b5db87f9`. It is an external measurement input,
+never committed. Dagger verifies SHA-256
+`7ff330bb7b35e8fea3fd79616dd7266d2b8824ea768a676e4ca4a239a51064bd`
+before extraction. Each disposable repository independently imports and checks
+Git tree `c6955576c1b1efd2ba0364be388dc7cf4dfc53f6`, preserving nested paths,
+blob bytes, executable modes and symlink targets. Runtime guards require at
+least 2,000 blobs and 20 MB; exact populations are printed. The original
+repository and extracted source snapshot are never mutated by fixture code.
+
+Three controlled histories use the actual README content on that full tree:
+rename plus appended edit, competing renames, and the existing successful
+synthetic-anchor topology extended by a README rename/edit and a conflicting
+descendant. Each runs three fresh fixtures: nine preview/apply operations,
+18 duration values, and 27 default/on/off primitive comparisons. Preview and
+apply are timed separately; fixture import and validation are outside those
+timers. Primitive comparison runs afterward and measures tree lookup plus merge
+index creation. These are warm-after-preview/validation observations, not cold
+filesystem measurements. Release compilation is outside every timer.
+
+Every result checks exact expected trees or conflict paths, journal equality,
+nonempty operation steps and node population. Competing renames must pause
+without moving refs; anchor recovery must record SyntheticAnchor and leave its
+conflicting descendant paused. The off control intentionally loses rename
+semantics (rename/edit conflicts, competing renames become separate files).
+Default/on comparisons do not change the production engine's options.
+
+Record all nine NGG406_REP_RUN and 27 NGG406_REP_PRIMITIVE rows, deduplicating
+only byte-identical repeated tool output. NGG406_PROJECT rows identify imported
+population/tree; the target also prints engine platform and Rust version.
+Summarize median/range per history and phase, and per primitive mode. Keep the
+source SHA, pinned snapshot provenance and checksum in the ticket evidence.
+
+This closes the project-size and real preview/apply evidence gaps if assertions
+pass. Histories are constructed on real project content, not a replay of the
+project's original development history. They represent bounded text-file
+rename scenarios and the documented anchor shape; they do not establish
+performance for arbitrary binary files, massive rename sets or all histories.
+No production behavior change or ticket closure is automatic.

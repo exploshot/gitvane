@@ -114,6 +114,14 @@ const ANCHOR_HAND_RESOLVED_CONTENT: &str = "a\nb\nc-resolved\nd-pr1\ne\n";
 const ANCHOR_HAND_RESOLVED_PR4_CONTENT: &str = "a\nb\nc-resolved\nd-pr1\ne-pr4\n";
 const SYNTHETIC_ANCHOR_TAIL_RESULT_CONTENT: &str = "a\nb\nc\nd-pr1\ne-trunk\n";
 const SYNTHETIC_ANCHOR_TAIL_RESOLVED_CONTENT: &str = "a\nb\nc\nd-pr1\ne-merged\n";
+const ANCHOR_LEAD_TRUNK_CONTENT: &str = "a-trunk\nb\nc\nd\ne\n";
+const ANCHOR_LEAD_SQUASH_CONTENT: &str = "a-trunk\nb\nc-branch\nd-pr1\ne\n";
+const ANCHOR_LEAD_TRUNK_REFINED_CONTENT: &str = "a-final\nb\nc-branch\nd-pr1\ne\n";
+const ANCHOR_LEAD_PR3_CONTENT: &str = "a-trunk\nb\nc-branch\nd-pr1\ne-pr3\n";
+const ANCHOR_LEAD_PR4_CONTENT: &str = "a-pr4\nb\nc-branch\nd-pr1\ne-pr3\n";
+const ANCHOR_LEAD_PR3_RESULT_CONTENT: &str = "a-final\nb\nc-branch\nd-pr1\ne-pr3\n";
+const ANCHOR_LEAD_PR4_RESOLVED_CONTENT: &str = "a-resolved\nb\nc-branch\nd-pr1\ne-pr3\n";
+const ANCHOR_LEAD_MESSAGE: &str = "trunk edits a before the squash lands";
 const REPEATED_ROOT_CONTENT: &str = "alpha\ndup\nbeta\ndup\ngamma\n";
 const REPEATED_FIRST_EDIT_CONTENT: &str = "alpha\ndup\nbeta-pr1\ndup\ngamma\n";
 const REPEATED_BRANCH_EDIT_CONTENT: &str = "alpha-branch\ndup\nbeta-pr1\ndup\ngamma\n";
@@ -870,6 +878,8 @@ struct AnchorLayers<'c> {
     root: &'c str,
     first_edit: &'c str,
     branch_head: &'c str,
+    trunk_lead: Option<&'c str>,
+    squash: &'c str,
     trunk_edit: &'c str,
     revert: &'c str,
     descendant_edit: &'c str,
@@ -886,6 +896,8 @@ fn synthetic_anchor_fixture(
             root: ROOT_CONTENT,
             first_edit: PR1_EDIT_CONTENT,
             branch_head: BRANCH_C_EDIT_CONTENT,
+            trunk_lead: None,
+            squash: BRANCH_C_EDIT_CONTENT,
             trunk_edit: trunk_edit_content,
             revert: pr3_revert_content,
             descendant_edit: PR4_EDIT_CONTENT,
@@ -900,11 +912,50 @@ fn repeated_line_anchor_fixture(name: &str) -> Scenario {
             root: REPEATED_ROOT_CONTENT,
             first_edit: REPEATED_FIRST_EDIT_CONTENT,
             branch_head: REPEATED_BRANCH_EDIT_CONTENT,
+            trunk_lead: None,
+            squash: REPEATED_BRANCH_EDIT_CONTENT,
             trunk_edit: REPEATED_TRUNK_FIRST_OCCURRENCE_CONTENT,
             revert: REPEATED_SECOND_OCCURRENCE_EDIT_CONTENT,
             descendant_edit: REPEATED_DESCENDANT_EDIT_CONTENT,
         },
     )
+}
+
+// NGG-452: the upstream squash lands on a trunk commit that already edited line
+// one, so the anchor tree differs from the fork tree. pr3 repeats that same edit,
+// which a plain cherry-pick cannot reconcile with trunk's later refinement.
+fn resolvable_synthetic_anchor_fixture(name: &str) -> Scenario {
+    anchor_fixture(
+        name,
+        AnchorLayers {
+            root: ROOT_CONTENT,
+            first_edit: PR1_EDIT_CONTENT,
+            branch_head: BRANCH_C_EDIT_CONTENT,
+            trunk_lead: Some(ANCHOR_LEAD_TRUNK_CONTENT),
+            squash: ANCHOR_LEAD_SQUASH_CONTENT,
+            trunk_edit: ANCHOR_LEAD_TRUNK_REFINED_CONTENT,
+            revert: ANCHOR_LEAD_PR3_CONTENT,
+            descendant_edit: ANCHOR_LEAD_PR4_CONTENT,
+        },
+    )
+}
+
+fn squash_anchor_paired_with_the_fork(scenario: &Scenario) -> Oid {
+    let (fork, split, detection) = detection_synthetic_anchor_would_see(scenario);
+    let matched = match &detection {
+        StackMergeDetection::Merged { merge_kind: StackMergeKind::Squash, matched } => matched,
+        other => panic!("the anchor is squash-only since NGG-404: {other:?}"),
+    };
+    assert!(!matched.is_empty(), "a squash detection must pair the fork with an upstream commit");
+    let anchor = anchor_candidate_paired_with_fork(matched, fork);
+    assert_ne!(anchor, split, "the anchor must differ from the collapsed graph merge base");
+    let repo = scenario.repo();
+    assert_ne!(
+        tree_of(repo, anchor),
+        tree_of(repo, fork),
+        "an anchor tree equal to the fork tree would make tier two a renamed tier one"
+    );
+    anchor
 }
 
 // NGG-372 M3: detect the real PR1+PR2 squash and derive PR3's reparented edge.
@@ -919,8 +970,12 @@ fn anchor_fixture(name: &str, layers: AnchorLayers<'_>) -> Scenario {
         .local
         .reference(&format!("{REF_PREFIX}{PR2_BRANCH}"), branch_head, true, REF_LOG)
         .unwrap();
+    let squash_base = match layers.trunk_lead {
+        Some(lead) => commit_file(&fixture.local, root, TRACKED_FILE, lead, ANCHOR_LEAD_MESSAGE),
+        None => root,
+    };
     let squash =
-        commit_file(&fixture.local, root, TRACKED_FILE, layers.branch_head, "squash pr1+pr2");
+        commit_file(&fixture.local, squash_base, TRACKED_FILE, layers.squash, "squash pr1+pr2");
     fixture.local.reference(MAIN_REF, squash, true, REF_LOG).unwrap();
     let trunk_tip =
         commit_file(&fixture.local, squash, TRACKED_FILE, layers.trunk_edit, "concurrent edit");
@@ -2415,6 +2470,69 @@ fn a_restack_journals_the_resolution_tier_every_preview_verdict_reported() {
         );
     }
     assert_eq!(journal.operation.as_ref(), Some(&operation));
+}
+
+// NGG-452: no fixture reached a successful tier-2 resolution, so the mapping from
+// Replay's synthetic-anchor tier into the journal was only covered indirectly.
+#[test]
+fn a_node_a_cherry_pick_cannot_replay_resolves_through_the_synthetic_anchor() {
+    let scenario = resolvable_synthetic_anchor_fixture("restack-anchor-resolves");
+    let repo = scenario.repo();
+    assert_eq!(scenario.validated.ordered_nodes().len(), ANCHOR_BRANCHES.len());
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let anchor = squash_anchor_paired_with_the_fork(&scenario);
+    assert_eq!(file_at(repo, anchor, TRACKED_FILE), ANCHOR_LEAD_SQUASH_CONTENT);
+
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::AutoResolved);
+    assert_eq!(verdict(&preview, PR4_BRANCH), StackNodePreviewVerdict::NeedsResolution);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    assert_eq!(paused_branches(&operation), vec![PR4_BRANCH]);
+    let pr3_tip = tip(repo, PR3_BRANCH);
+    assert_ne!(pr3_tip, scenario.original(PR3_BRANCH));
+    assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
+    assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), ANCHOR_LEAD_PR3_RESULT_CONTENT);
+    assert_eq!(tip(repo, PR4_BRANCH), scenario.original(PR4_BRANCH));
+    assert_eq!(tier_of(&operation, PR3_BRANCH), Some(StackResolutionTier::SyntheticAnchor));
+    assert_eq!(tier_of(&operation, PR3_BRANCH), tier_for_verdict(verdict(&preview, PR3_BRANCH)));
+}
+
+// NGG-452: the durable tier only earns its keep if a resumed operation still tells a
+// synthetic-anchor replay from a plain cherry-pick on a node it never revisited.
+#[test]
+fn a_synthetic_anchor_tier_survives_a_continue_on_a_different_node() {
+    let scenario = resolvable_synthetic_anchor_fixture("restack-anchor-tier-survives-continue");
+    let repo = scenario.repo();
+    assert_eq!(scenario.validated.ordered_nodes().len(), ANCHOR_BRANCHES.len());
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    squash_anchor_paired_with_the_fork(&scenario);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused_branches(&operation), vec![PR4_BRANCH]);
+    assert_eq!(paused(&operation)[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(tier_of(&operation, PR3_BRANCH), Some(StackResolutionTier::SyntheticAnchor));
+
+    resolve_pause(&operation, PR4_BRANCH, ANCHOR_LEAD_PR4_RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, PR4_BRANCH, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(journal.operation.as_ref(), Some(&completed));
+    let applied: Vec<&str> =
+        applied_steps(&completed).into_iter().map(|step| step.branch_name.as_str()).collect();
+    assert!(!applied.is_empty(), "the resumed operation must journal applied steps");
+    assert_eq!(applied, ANCHOR_BRANCHES.to_vec());
+    assert_eq!(tier_of(&completed, PR3_BRANCH), Some(StackResolutionTier::SyntheticAnchor));
+    assert_eq!(tier_of(&completed, PR4_BRANCH), Some(StackResolutionTier::CherryPick));
+    let pr3_tip = tip(repo, PR3_BRANCH);
+    let pr4_tip = tip(repo, PR4_BRANCH);
+    assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), ANCHOR_LEAD_PR3_RESULT_CONTENT);
+    assert_eq!(file_at(repo, pr4_tip, TRACKED_FILE), ANCHOR_LEAD_PR4_RESOLVED_CONTENT);
+    assert_eq!(parent_of(repo, pr4_tip), pr3_tip);
+    assert_no_restack_residue(&scenario);
 }
 
 #[test]

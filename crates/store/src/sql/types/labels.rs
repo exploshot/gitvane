@@ -175,6 +175,11 @@ impl StoredStackOperationStateTag {
     }
 }
 
+labelled_enum!(StoredStackResolutionTier {
+    CherryPick => "cherry_pick",
+    SyntheticAnchor => "synthetic_anchor",
+});
+
 labelled_enum!(StoredStackStepState {
     Pending => "pending",
     Applied => "applied",

@@ -217,6 +217,7 @@ function refUpdateStep(
   expectedOid: string,
   newOid: string,
   state: StackOperationStep['state'] = 'applied',
+  resolution: StackOperationStep['resolution'] = 'cherryPick',
 ): StackOperationStep {
   return {
     ordinal,
@@ -229,6 +230,7 @@ function refUpdateStep(
       backupRef: `refs/gitvane/stack-backup/${branchName}`,
     },
     state,
+    resolution,
   }
 }
 
@@ -238,7 +240,10 @@ export function stackOperationFixture(overrides: Partial<StackOperation> = {}): 
     stackId: DIAMOND_STACK_ID,
     kind: 'restack',
     state: { kind: 'completed' },
-    steps: [refUpdateStep(0, 'feature/b', NODE_B_SHA, RESTACKED_B_SHA)],
+    steps: [
+      refUpdateStep(0, 'feature/b', NODE_B_SHA, RESTACKED_B_SHA),
+      refUpdateStep(1, 'feature/c', NODE_C_SHA, RESTACKED_C_SHA, 'applied', 'syntheticAnchor'),
+    ],
     createdAtUnixMs: 1_788_512_400_000,
     updatedAtUnixMs: 1_788_512_400_000,
     ...overrides,

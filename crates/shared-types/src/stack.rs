@@ -371,6 +371,13 @@ pub enum StackStepState {
     Skipped,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackResolutionTier {
+    CherryPick,
+    SyntheticAnchor,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackOperationStep {
@@ -378,6 +385,7 @@ pub struct StackOperationStep {
     pub branch_name: String,
     pub action: StackStepAction,
     pub state: StackStepState,
+    pub resolution: Option<StackResolutionTier>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

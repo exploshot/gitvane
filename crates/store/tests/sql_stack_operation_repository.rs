@@ -4,12 +4,13 @@ mod sql_support;
 use diesel::prelude::*;
 use store::{
     RecordId, StackOperationRecord, StackOperationStateRecord, StoredStackOperationKind,
-    StoredStackStepState, STACK_OPERATION_RETENTION_LIMIT,
+    StoredStackResolutionTier, StoredStackStepState, STACK_OPERATION_RETENTION_LIMIT,
 };
 
 use crate::sql_support::{
     open_in, scratch, stack, stack_edge, stack_node, stack_operation, stack_operation_id,
-    stack_step, BASE_TIMESTAMP, STACK_OTHER_REPOSITORY_IDENTITY, STACK_REPOSITORY_IDENTITY,
+    stack_step, stack_step_resolved, BASE_TIMESTAMP, STACK_OTHER_REPOSITORY_IDENTITY,
+    STACK_REPOSITORY_IDENTITY,
 };
 
 const STACK_ID: &str = "stack-journal";
@@ -68,6 +69,58 @@ fn beginning_an_operation_journals_its_steps_and_surfaces_it_as_incomplete() {
             .expect("incomplete listing");
     assert_eq!(incomplete.len(), 1);
     assert_eq!(incomplete[0].id, operation.id);
+}
+
+// see NGG-403: a resolution tier is provenance, so the journal must return the
+// tier it was given and leave an unrecorded one absent.
+#[test]
+fn a_journalled_resolution_tier_survives_the_reload_that_resumes_the_operation() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+
+    let steps = vec![
+        stack_step_resolved(
+            0,
+            "feature",
+            StoredStackStepState::Pending,
+            StoredStackResolutionTier::SyntheticAnchor,
+        ),
+        stack_step_resolved(
+            1,
+            "base",
+            StoredStackStepState::Pending,
+            StoredStackResolutionTier::CherryPick,
+        ),
+        stack_step(2, "feature", StoredStackStepState::Skipped),
+    ];
+    let operation = stack_operation(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        StackOperationStateRecord::Planned,
+        steps,
+    );
+    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+
+    let loaded =
+        store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
+            .expect("operation read")
+            .expect("operation present");
+    assert_eq!(
+        loaded.steps.len(),
+        operation.steps.len(),
+        "the reload must return every journalled step to assert a tier over"
+    );
+    let tiers: Vec<Option<StoredStackResolutionTier>> =
+        loaded.steps.iter().map(|step| step.resolution).collect();
+    assert_eq!(
+        tiers,
+        vec![
+            Some(StoredStackResolutionTier::SyntheticAnchor),
+            Some(StoredStackResolutionTier::CherryPick),
+            None,
+        ]
+    );
 }
 
 #[test]

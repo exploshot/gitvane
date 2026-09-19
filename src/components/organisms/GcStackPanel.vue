@@ -12,7 +12,7 @@ import GcStackRecoveryBanner from '@/components/molecules/GcStackRecoveryBanner.
 import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.vue'
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
-import { computeStackNextSteps, mergeBaseCollapseForBranch, orderStackNodes, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
+import { computeStackNextSteps, mergeBaseCollapseForBranch, orderStackNodes, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
@@ -23,7 +23,7 @@ import {
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
 import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
-import type { IpcError, Stack, StackMergeBaseCollapse, StackNodePreviewVerdict, StackOperation } from '@/types/generated/bindings'
+import type { IpcError, Stack, StackMergeBaseCollapse, StackNodePreviewVerdict, StackOperation, StackResolutionTier } from '@/types/generated/bindings'
 
 const props = defineProps<{ repoPath: string | null }>()
 
@@ -96,6 +96,10 @@ function nodeVerdict(branchName: string): StackNodePreviewVerdict {
 
 function nodeMergeBaseCollapse(branchName: string): StackMergeBaseCollapse | null {
   return state.value.preview === null ? null : mergeBaseCollapseForBranch(state.value.preview, branchName)
+}
+
+function nodeResolutionTier(branchName: string): StackResolutionTier | null {
+  return operation.value === null ? null : resolutionTierForBranch(operation.value, branchName)
 }
 
 function operationLabel(candidate: StackOperation): string {
@@ -190,6 +194,7 @@ async function undoRestack(): Promise<void> {
                   :branch-name="node.branchName" :verdict="nodeVerdict(node.branchName)"
                   :paused="pausedBranches.has(node.branchName)"
                   :merge-base-collapse="nodeMergeBaseCollapse(node.branchName)"
+                  :resolution-tier="nodeResolutionTier(node.branchName)"
                 />
               </ol>
 

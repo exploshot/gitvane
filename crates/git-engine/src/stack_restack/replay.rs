@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use git2::{Commit, Index, Oid, Repository, Sort};
 use shared_errors::{Error, StackRejection};
-use shared_types::{StackEdge, StackPauseReason};
+use shared_types::{StackEdge, StackPauseReason, StackResolutionTier};
 
 use super::synthetic_anchor::{Anchors, Transport};
 use super::StackRestackCancellation;
@@ -79,16 +79,14 @@ pub(super) struct Halt {
 }
 
 pub(super) enum Replay {
-    Clean(Oid),
-    CleanViaSyntheticAnchor(Oid),
+    Replayed { tip: Oid, tier: StackResolutionTier },
     Halted(Halt),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Outcome {
     Unchanged(Oid),
-    Rewritten(Oid),
-    RewrittenViaSyntheticAnchor(Oid),
+    Rewritten { tip: Oid, tier: StackResolutionTier },
     Skipped(Oid),
     Settled(Oid),
     Halted(Halt),
@@ -100,11 +98,8 @@ pub(super) enum Outcome {
 impl Outcome {
     pub(super) fn tip(&self) -> Option<Oid> {
         match self {
-            Self::Unchanged(tip)
-            | Self::Rewritten(tip)
-            | Self::RewrittenViaSyntheticAnchor(tip)
-            | Self::Skipped(tip)
-            | Self::Settled(tip) => Some(*tip),
+            Self::Unchanged(tip) | Self::Skipped(tip) | Self::Settled(tip) => Some(*tip),
+            Self::Rewritten { tip, .. } => Some(*tip),
             Self::Halted(_) | Self::Held | Self::Suspended | Self::Blocked => None,
         }
     }
@@ -152,8 +147,7 @@ impl Stops {
             }
             Outcome::Blocked => self.owe(cause.ok_or_else(blocked_without_cause)?, branch_name),
             Outcome::Unchanged(_)
-            | Outcome::Rewritten(_)
-            | Outcome::RewrittenViaSyntheticAnchor(_)
+            | Outcome::Rewritten { .. }
             | Outcome::Skipped(_)
             | Outcome::Settled(_) => Ok(()),
         }
@@ -388,7 +382,7 @@ pub(super) fn replay_commits(
     let ReplayContext { repository, anchors, lines, line } = context;
     let mut base = onto;
     let mut tier_two: Option<Option<Transport<'_>>> = None;
-    let mut used_synthetic_anchor = false;
+    let mut tier = StackResolutionTier::CherryPick;
     for (position, picked) in commits.iter().enumerate().skip(start) {
         let picked_commit =
             repository.find_commit(*picked).map_err(|err| git_err(OPERATION, err))?;
@@ -449,18 +443,14 @@ pub(super) fn replay_commits(
                     cause: HaltCause::Conflict,
                 }));
             };
-            used_synthetic_anchor = true;
+            tier = StackResolutionTier::SyntheticAnchor;
             tree
         } else {
             index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?
         };
         base = commit_like(repository, &picked_commit, tree, &base_commit)?;
     }
-    Ok(if used_synthetic_anchor {
-        Replay::CleanViaSyntheticAnchor(base)
-    } else {
-        Replay::Clean(base)
-    })
+    Ok(Replay::Replayed { tip: base, tier })
 }
 
 pub(super) fn commit_like(
@@ -708,8 +698,7 @@ fn replay_line(
             parent_tip,
             secondary_tip,
         )? {
-            Replay::Clean(tip) => Outcome::Rewritten(tip),
-            Replay::CleanViaSyntheticAnchor(tip) => Outcome::RewrittenViaSyntheticAnchor(tip),
+            Replay::Replayed { tip, tier } => Outcome::Rewritten { tip, tier },
             Replay::Halted(halt) => Outcome::Halted(halt),
         },
     )

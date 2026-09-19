@@ -273,6 +273,7 @@ diesel::table! {
         branch_name -> Text,
         action_json -> Text,
         state -> Text,
+        resolution -> Nullable<Text>,
     }
 }
 

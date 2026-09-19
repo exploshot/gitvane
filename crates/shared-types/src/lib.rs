@@ -122,7 +122,7 @@ pub use stack::{
     StackOperationState, StackOperationStep, StackOverrideRejectionReason, StackPause,
     StackPauseReason, StackPreview, StackPreviewEdge, StackProjectedBase, StackProjectedChain,
     StackProvenance, StackProviderBinding, StackProviderProjection, StackReconciliation,
-    StackRejectedOverride, StackRestoredRef, StackStepAction, StackStepState,
+    StackRejectedOverride, StackResolutionTier, StackRestoredRef, StackStepAction, StackStepState,
     StackUnimportableItem, StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason,
     STACK_SCHEMA_VERSION,
 };

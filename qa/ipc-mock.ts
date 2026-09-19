@@ -153,7 +153,15 @@ function stackImportPreview(): StackImportPreview {
 function stackOperation(): StackOperation {
   return {
     id: STACK_OPERATION_ID, stackId: STACK_ID, kind: 'restack',
-    state: { kind: 'completed' }, steps: [],
+    state: { kind: 'completed' },
+    steps: [{
+      ordinal: 0, branchName: STACK_BRANCH, state: 'applied', resolution: 'syntheticAnchor',
+      action: {
+        kind: 'refUpdate', refName: `refs/heads/${STACK_BRANCH}`,
+        expectedOid: ROOT_SHA, newOid: HEAD_SHA,
+        backupRef: `refs/gitvane/stack-backup/${STACK_BRANCH}`,
+      },
+    }],
     createdAtUnixMs: STACK_TIMESTAMP_MS, updatedAtUnixMs: STACK_TIMESTAMP_MS,
   }
 }

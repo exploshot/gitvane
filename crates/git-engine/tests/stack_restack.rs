@@ -25,7 +25,7 @@ use shared_types::{
     StackMergePatchPairing, StackMergeProviderHint, StackNode, StackNodePreview,
     StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
     StackOperationState, StackOperationStep, StackPauseReason, StackPreview, StackPreviewEdge,
-    StackProvenance, StackStepAction, StackStepState, STACK_SCHEMA_VERSION,
+    StackProvenance, StackResolutionTier, StackStepAction, StackStepState, STACK_SCHEMA_VERSION,
 };
 
 const BRANCH_A: &str = "stack/a";
@@ -490,6 +490,31 @@ fn assert_no_restack_residue(scenario: &Scenario) {
 
 fn verdict(preview: &StackPreview, branch_name: &str) -> StackNodePreviewVerdict {
     preview.nodes.iter().find(|node| node.branch_name == branch_name).unwrap().verdict
+}
+
+fn tier_of(operation: &StackOperation, branch_name: &str) -> Option<StackResolutionTier> {
+    operation
+        .steps
+        .iter()
+        .rev()
+        .find(|step| step.branch_name == branch_name)
+        .expect("the journal must carry a step for this branch")
+        .resolution
+}
+
+fn tier_for_verdict(verdict: StackNodePreviewVerdict) -> Option<StackResolutionTier> {
+    match verdict {
+        StackNodePreviewVerdict::Clean => Some(StackResolutionTier::CherryPick),
+        StackNodePreviewVerdict::AutoResolved => Some(StackResolutionTier::SyntheticAnchor),
+        StackNodePreviewVerdict::Unchanged
+        | StackNodePreviewVerdict::NeedsResolution
+        | StackNodePreviewVerdict::JoinTreeDiverged
+        | StackNodePreviewVerdict::BlockedByUpstreamConflict => None,
+    }
+}
+
+fn applied_steps(operation: &StackOperation) -> Vec<&StackOperationStep> {
+    operation.steps.iter().filter(|step| step.state == StackStepState::Applied).collect()
 }
 
 fn node<'p>(preview: &'p StackPreview, branch_name: &str) -> &'p StackNodePreview {
@@ -2344,6 +2369,44 @@ fn squash_and_revert_layers_restack_cleanly_when_only_a_nearby_edit_is_concurren
     assert_eq!(refs_after, expected_refs);
 }
 
+// see NGG-403: the journal carries the tier each node resolved at, so a resumed
+// operation can tell a synthetic-anchor replay from a plain cherry-pick.
+#[test]
+fn a_restack_journals_the_resolution_tier_every_preview_verdict_reported() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-resolution-tier",
+        TRUNK_NEAR_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    let preview = scenario.preview();
+    let expected: Vec<(&str, StackResolutionTier)> = preview
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            tier_for_verdict(node.verdict).map(|tier| (node.branch_name.as_str(), tier))
+        })
+        .collect();
+    assert_eq!(
+        expected.len(),
+        ANCHOR_BRANCHES.len(),
+        "the fixture must replay every node so the journal has a tier to record"
+    );
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert_eq!(applied_steps(&operation).len(), expected.len());
+    for (branch_name, tier) in expected {
+        assert_eq!(
+            tier_of(&operation, branch_name),
+            Some(tier),
+            "the journalled tier must match the verdict the preview reported for {branch_name}"
+        );
+    }
+    assert_eq!(journal.operation.as_ref(), Some(&operation));
+}
+
 #[test]
 fn squash_and_revert_layers_pause_at_tier_three_when_the_concurrent_edit_truly_conflicts() {
     let scenario = synthetic_anchor_fixture(
@@ -2607,6 +2670,13 @@ fn continue_after_a_hand_resolution_on_a_synthetic_anchor_node_restacks_its_desc
         .map(|step| step.branch_name.as_str())
         .collect();
     assert_eq!(applied, ANCHOR_BRANCHES.to_vec());
+    assert!(!applied.is_empty(), "the resumed operation must journal applied steps");
+    for branch_name in ANCHOR_BRANCHES {
+        assert!(
+            tier_of(&completed, branch_name).is_some(),
+            "a resumed node must journal the tier it resolved at: {branch_name}"
+        );
+    }
     assert_no_restack_residue(&scenario);
 }
 
@@ -2927,6 +2997,19 @@ fn a_cancelled_synthetic_anchor_node_resumes_through_the_tier_two_transport() {
         population > BLOCKED_BY_SUSPENSION,
         "the fixture must carry a descendant behind the suspended node"
     );
+    let preview = scenario.preview();
+    let expected_tiers: Vec<(&str, StackResolutionTier)> = preview
+        .nodes
+        .iter()
+        .filter_map(|node| {
+            tier_for_verdict(node.verdict).map(|tier| (node.branch_name.as_str(), tier))
+        })
+        .collect();
+    assert_eq!(
+        expected_tiers.len(),
+        anchored.len(),
+        "the resumed nodes must each carry a tier the journal can record"
+    );
     let mut journal = RecordingJournal::default();
 
     let operation = cancelled_operation(&scenario, CANCEL_BEFORE_FIRST_NODE, &mut journal);
@@ -2952,6 +3035,13 @@ fn a_cancelled_synthetic_anchor_node_resumes_through_the_tier_two_transport() {
     );
     assert_eq!(trees_of(&scenario, &anchored), expected);
     assert_eq!(parent_of(repo, tip(repo, PR3_BRANCH)), scenario.trunk);
+    for (branch_name, tier) in expected_tiers {
+        assert_eq!(
+            tier_of(&resumed, branch_name),
+            Some(tier),
+            "resuming must journal the tier the preview reported for {branch_name}"
+        );
+    }
     assert_no_restack_residue(&scenario);
 }
 

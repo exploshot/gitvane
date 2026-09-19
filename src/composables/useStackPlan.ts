@@ -14,8 +14,10 @@ import type {
   StackNodePreviewVerdict,
   StackOperation,
   StackOperationState,
+  StackOperationStep,
   StackPreview,
   StackProvenance,
+  StackResolutionTier,
   StackRestoredRef,
 } from '@/types/generated/bindings'
 
@@ -99,10 +101,32 @@ function isStackOperationStateKind(value: unknown): value is StackOperationState
   return STACK_OPERATION_STATE_KINDS.some((kind) => kind === value)
 }
 
+const STACK_RESOLUTION_TIERS: readonly StackResolutionTier[] = ['cherryPick', 'syntheticAnchor']
+
+export function isStackResolutionTier(value: unknown): value is StackResolutionTier {
+  return STACK_RESOLUTION_TIERS.some((tier) => tier === value)
+}
+
+function isStackOperationStep(value: unknown): value is StackOperationStep {
+  return record(value) && typeof value.ordinal === 'number' && typeof value.branchName === 'string' &&
+    record(value.action) && typeof value.state === 'string' &&
+    (value.resolution === null || isStackResolutionTier(value.resolution))
+}
+
 export function isStackOperation(value: unknown): value is StackOperation {
   return record(value) && typeof value.id === 'string' && typeof value.stackId === 'string' &&
     record(value.state) && isStackOperationStateKind(value.state.kind) &&
-    Array.isArray(value.steps)
+    Array.isArray(value.steps) && value.steps.every(isStackOperationStep)
+}
+
+// see NGG-403: the journal carries the tier the restack actually used, so a
+// resumed operation still tells a synthetic-anchor node from a cherry-pick.
+export function resolutionTierForBranch(operation: StackOperation, branchName: string): StackResolutionTier | null {
+  const journalled = operation.steps
+    .filter((step) => step.branchName === branchName)
+    .map((step) => step.resolution)
+    .filter(isStackResolutionTier)
+  return journalled.at(-1) ?? null
 }
 
 export function isStackOperationList(value: unknown): value is StackOperation[] {

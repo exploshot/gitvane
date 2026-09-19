@@ -1618,6 +1618,7 @@ async fn restore_stack_backup_refuses_an_operation_whose_step_never_settled() {
                     backup_ref: format!("refs/ngg/stack-backup/{}/{BRANCH_B}", stalled_id.as_str()),
                 },
                 state: store::StoredStackStepState::Pending,
+                resolution: None,
             }],
             created_at_unix_ms: 0,
             updated_at_unix_ms: 0,

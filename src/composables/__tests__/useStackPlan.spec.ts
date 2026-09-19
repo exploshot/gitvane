@@ -18,6 +18,7 @@ import {
   isStackPreview,
   mergeBaseCollapseForBranch,
   orderStackNodes,
+  resolutionTierForBranch,
   stackPreviewHasConflicts,
   stackPreviewMovingRefCount,
   stackRefToBranchName,
@@ -78,6 +79,25 @@ describe('useStackPlan type guards', () => {
     expect(isStackOperation({ id: 'x' })).toBe(false)
     expect(isStackOperationList([stackOperationFixture()])).toBe(true)
     expect(isStackOperationList([stackOperationFixture(), { id: 'x' }])).toBe(false)
+  })
+
+  it('reads back the resolution tier the journal recorded for each branch', () => {
+    const operation = stackOperationFixture()
+    const journalled = operation.steps.filter((step) => step.resolution !== null)
+    expect(journalled.length).toBeGreaterThan(1)
+    expect(new Set(journalled.map((step) => step.resolution)).size).toBeGreaterThan(1)
+    journalled.forEach((step) => {
+      expect(resolutionTierForBranch(operation, step.branchName)).toBe(step.resolution)
+    })
+    expect(resolutionTierForBranch(operation, 'feature/never-journalled')).toBeNull()
+  })
+
+  it('rejects an operation step whose resolution tier is not a modelled variant', () => {
+    const operation = stackOperationFixture()
+    expect(operation.steps.length).toBeGreaterThan(0)
+    const [first] = operation.steps
+    expect(isStackOperation({ ...operation, steps: [{ ...first, resolution: 'handResolved' }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...first, resolution: null }] })).toBe(true)
   })
 
   it('validates a node preview whose merge base collapse is present, absent or malformed', () => {

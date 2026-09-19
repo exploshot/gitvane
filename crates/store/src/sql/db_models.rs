@@ -30,7 +30,7 @@ use crate::sql::types::{
     PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
     StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
     StoredStackOperationKind, StoredStackOperationStateTag, StoredStackProvenanceTag,
-    StoredStackStepState, WorktreePresence,
+    StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
 };
 
 const MISSING_DISCOVERED_PROVIDER: &str = "discovered stack row is missing its provider column";
@@ -1192,6 +1192,7 @@ pub(crate) struct DbStackOperationStep {
     pub(crate) branch_name: String,
     pub(crate) action_json: String,
     pub(crate) state: StoredStackStepState,
+    pub(crate) resolution: Option<StoredStackResolutionTier>,
 }
 
 #[derive(Debug, Insertable)]
@@ -1203,6 +1204,7 @@ pub(crate) struct DbNewStackOperationStep {
     pub(crate) branch_name: String,
     pub(crate) action_json: String,
     pub(crate) state: StoredStackStepState,
+    pub(crate) resolution: Option<StoredStackResolutionTier>,
 }
 
 impl DbStackOperationStep {
@@ -1213,6 +1215,7 @@ impl DbStackOperationStep {
             branch_name: self.branch_name,
             action,
             state: self.state,
+            resolution: self.resolution,
         })
     }
 }
@@ -1228,6 +1231,7 @@ impl DbNewStackOperationStep {
             branch_name: record.branch_name.clone(),
             action_json: serialize_step_action(&record.action)?,
             state: record.state,
+            resolution: record.resolution,
         })
     }
 }

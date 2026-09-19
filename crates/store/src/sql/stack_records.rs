@@ -8,7 +8,8 @@ use crate::sql::limits::{
 use crate::sql::records::MAX_TEXT_FIELD_BYTES;
 use crate::sql::types::{
     CommitOid, RecordId, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
-    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackStepState,
+    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackResolutionTier,
+    StoredStackStepState,
 };
 
 const EMPTY_FIELD: &str = "field must not be empty";
@@ -408,6 +409,7 @@ pub struct StackOperationStepRecord {
     pub branch_name: String,
     pub action: StoredStackStepAction,
     pub state: StoredStackStepState,
+    pub resolution: Option<StoredStackResolutionTier>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

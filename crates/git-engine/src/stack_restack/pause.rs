@@ -8,7 +8,7 @@ use git2::{
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, StackRejection};
-use shared_types::StackOperationId;
+use shared_types::{StackOperationId, StackResolutionTier};
 
 use super::refs::{
     base_ref, branch_ref, delete_ref, pick_ref, ref_tip, secondary_ref, write_pause_site,
@@ -68,7 +68,7 @@ pub(super) struct Materialized {
 }
 
 pub(super) enum Resolution {
-    Resolved(Oid),
+    Resolved { tip: Oid, tier: StackResolutionTier },
     Paused { conflicted_paths: Vec<String>, cause: HaltCause },
 }
 
@@ -206,7 +206,7 @@ pub(super) fn resolve(
         resolved,
         secondary_tip,
     )? {
-        Replay::Clean(tip) | Replay::CleanViaSyntheticAnchor(tip) => Ok(Resolution::Resolved(tip)),
+        Replay::Replayed { tip, tier } => Ok(Resolution::Resolved { tip, tier }),
         Replay::Halted(halt) => {
             isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
             isolated.set_head_detached(halt.base).map_err(|err| git_err(OPERATION, err))?;

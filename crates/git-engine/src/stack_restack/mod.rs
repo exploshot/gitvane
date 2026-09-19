@@ -12,7 +12,7 @@ use shared_types::{
     StackAffectedRef, StackBackupRestore, StackId, StackMergeBaseCollapse, StackNodePreview,
     StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
     StackOperationState, StackOperationStep, StackPause, StackPauseReason, StackPreview,
-    StackPreviewEdge, StackRestoredRef, StackStepAction, StackStepState,
+    StackPreviewEdge, StackResolutionTier, StackRestoredRef, StackStepAction, StackStepState,
 };
 
 use crate::repository::{git_err, open_repository};
@@ -92,7 +92,7 @@ pub struct StackRestackContext<'a> {
 }
 
 enum Target {
-    Resolved(Oid),
+    Resolved { tip: Oid, tier: StackResolutionTier },
     Repaused { conflicted_paths: Vec<String>, cause: HaltCause },
     Skipped,
     Replay,
@@ -167,7 +167,13 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
         .collect();
     let halts = halted_lines(&outcomes);
 
-    let steps = ref_update_steps(operation_id, &moves, 0, StackStepState::Pending)?;
+    let steps = ref_update_steps(
+        operation_id,
+        &moves,
+        0,
+        StackStepState::Pending,
+        &resolution_tiers(&outcomes),
+    )?;
     let operation = StackOperation {
         id: operation_id.clone(),
         stack_id: validated.stack().id.clone(),
@@ -233,7 +239,7 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
         &session.lines,
         &line,
     )? {
-        Resolution::Resolved(tip) => Target::Resolved(tip),
+        Resolution::Resolved { tip, tier } => Target::Resolved { tip, tier },
         Resolution::Paused { conflicted_paths, cause } => {
             Target::Repaused { conflicted_paths, cause }
         }
@@ -510,7 +516,9 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         for line in &self.lines {
             let seed = if line.branch_name == target_line.branch_name {
                 match &target {
-                    Target::Resolved(tip) => Seed::Fixed(Outcome::Rewritten(*tip)),
+                    Target::Resolved { tip, tier } => {
+                        Seed::Fixed(Outcome::Rewritten { tip: *tip, tier: *tier })
+                    }
                     Target::Repaused { .. } => Seed::Fixed(Outcome::Held),
                     Target::Skipped => Seed::Fixed(Outcome::Skipped(line.original_tip)),
                     Target::Replay => Seed::Replay,
@@ -540,6 +548,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let checkouts = checked_out_branches(self.context.repo_path, &move_names(&moves))?;
         require_clean_checkouts(&checkouts)?;
         let halts = halted_lines(&outcomes);
+        let tiers = resolution_tiers(&outcomes);
 
         let mut pauses: Vec<StackPause> = Vec::with_capacity(previous_pauses.len());
         for mut pause in previous_pauses {
@@ -566,7 +575,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 None
             }
             Target::Replay => None,
-            Target::Resolved(_) => Some(target_line.branch_name.clone()),
+            Target::Resolved { .. } => Some(target_line.branch_name.clone()),
             Target::Skipped => {
                 let skipped = BranchMove {
                     branch_name: target_line.branch_name.clone(),
@@ -578,6 +587,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                     std::slice::from_ref(&skipped),
                     self.next_ordinal()?,
                     StackStepState::Skipped,
+                    &BTreeMap::new(),
                 )?;
                 self.append_steps(steps)?;
                 Some(target_line.branch_name.clone())
@@ -588,6 +598,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             &moves,
             self.next_ordinal()?,
             StackStepState::Pending,
+            &tiers,
         )?;
         self.append_steps(steps)?;
         let fresh = self.materialize_pauses(&halts, &stops)?;
@@ -1026,8 +1037,13 @@ fn build_preview(
     for entry in outcomes {
         let verdict = match &entry.outcome {
             Outcome::Unchanged(_) | Outcome::Skipped(_) => StackNodePreviewVerdict::Unchanged,
-            Outcome::Rewritten(_) | Outcome::Settled(_) => StackNodePreviewVerdict::Clean,
-            Outcome::RewrittenViaSyntheticAnchor(_) => StackNodePreviewVerdict::AutoResolved,
+            Outcome::Settled(_)
+            | Outcome::Rewritten { tier: StackResolutionTier::CherryPick, .. } => {
+                StackNodePreviewVerdict::Clean
+            }
+            Outcome::Rewritten { tier: StackResolutionTier::SyntheticAnchor, .. } => {
+                StackNodePreviewVerdict::AutoResolved
+            }
             Outcome::Halted(halt) => match halt.cause {
                 HaltCause::Conflict => StackNodePreviewVerdict::NeedsResolution,
                 HaltCause::JoinTreeDiverged { .. } => StackNodePreviewVerdict::JoinTreeDiverged,
@@ -1041,9 +1057,7 @@ fn build_preview(
         );
         if affected {
             let proposed_oid = match &entry.outcome {
-                Outcome::Rewritten(proposed) | Outcome::RewrittenViaSyntheticAnchor(proposed) => {
-                    Some(proposed.to_string())
-                }
+                Outcome::Rewritten { tip, .. } => Some(tip.to_string()),
                 _ => None,
             };
             affected_refs.push(StackAffectedRef {
@@ -1100,13 +1114,11 @@ fn rewritten_moves(outcomes: &[LineOutcome<'_>]) -> Vec<BranchMove> {
     outcomes
         .iter()
         .filter_map(|entry| match entry.outcome {
-            Outcome::Rewritten(tip) | Outcome::RewrittenViaSyntheticAnchor(tip) => {
-                Some(BranchMove {
-                    branch_name: entry.line.branch_name.clone(),
-                    expected: entry.line.original_tip,
-                    target: tip,
-                })
-            }
+            Outcome::Rewritten { tip, .. } => Some(BranchMove {
+                branch_name: entry.line.branch_name.clone(),
+                expected: entry.line.original_tip,
+                target: tip,
+            }),
             _ => None,
         })
         .collect()
@@ -1130,11 +1142,22 @@ fn move_names(moves: &[BranchMove]) -> BTreeSet<&str> {
     moves.iter().map(|branch_move| branch_move.branch_name.as_str()).collect()
 }
 
+fn resolution_tiers(outcomes: &[LineOutcome<'_>]) -> BTreeMap<String, StackResolutionTier> {
+    outcomes
+        .iter()
+        .filter_map(|entry| match entry.outcome {
+            Outcome::Rewritten { tier, .. } => Some((entry.line.branch_name.clone(), tier)),
+            _ => None,
+        })
+        .collect()
+}
+
 fn ref_update_steps(
     operation_id: &StackOperationId,
     moves: &[BranchMove],
     first_ordinal: u32,
     state: StackStepState,
+    tiers: &BTreeMap<String, StackResolutionTier>,
 ) -> Result<Vec<StackOperationStep>, Error> {
     moves
         .iter()
@@ -1154,6 +1177,7 @@ fn ref_update_steps(
                     backup_ref: backup_ref(operation_id, &branch_move.branch_name),
                 },
                 state,
+                resolution: tiers.get(&branch_move.branch_name).copied(),
             })
         })
         .collect()

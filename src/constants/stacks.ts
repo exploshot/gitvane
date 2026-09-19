@@ -5,6 +5,7 @@ import type {
   StackMembershipKeep,
   StackNodePreviewVerdict,
   StackOperationState,
+  StackResolutionTier,
   StackUnimportableReason,
 } from '@/types/generated/bindings'
 
@@ -27,6 +28,21 @@ export const STACK_NODE_VERDICT_TONES = {
   joinTreeDiverged: 'running',
   blockedByUpstreamConflict: 'failed',
 } as const satisfies Record<StackNodePreviewVerdict, StackTone>
+
+export const STACK_RESOLUTION_TIER_LABELS = {
+  cherryPick: 'Replayed',
+  syntheticAnchor: 'Auto-resolved',
+} as const satisfies Record<StackResolutionTier, string>
+
+export const STACK_RESOLUTION_TIER_TONES = {
+  cherryPick: 'neutral',
+  syntheticAnchor: 'passed',
+} as const satisfies Record<StackResolutionTier, StackTone>
+
+export const STACK_RESOLUTION_TIER_EXPLAINERS = {
+  cherryPick: 'GitVane replayed this branch commit by commit onto its new base.',
+  syntheticAnchor: 'The parent was rewritten, so GitVane replayed this branch against the recovered content-equivalent commit instead of the graph merge base.',
+} as const satisfies Record<StackResolutionTier, string>
 
 export const STACK_OPERATION_STATE_LABELS = {
   planned: 'Restack planned',

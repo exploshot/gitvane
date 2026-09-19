@@ -13,8 +13,8 @@ use store::{
     StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
     StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord, StackRecord,
     StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredStackOperationKind,
-    StoredStackStepAction, StoredStackStepState, WorktreePresence, WorktreeRecord,
-    RECORD_ID_LENGTH, SHORT_OID_LENGTH,
+    StoredStackResolutionTier, StoredStackStepAction, StoredStackStepState, WorktreePresence,
+    WorktreeRecord, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
 };
 use tempfile::TempDir;
 
@@ -379,6 +379,19 @@ pub fn stack_step(
             backup_ref: format!("refs/stack-backup/{branch_name}"),
         },
         state,
+        resolution: None,
+    }
+}
+
+pub fn stack_step_resolved(
+    ordinal: i32,
+    branch_name: &str,
+    state: StoredStackStepState,
+    resolution: StoredStackResolutionTier,
+) -> StackOperationStepRecord {
+    StackOperationStepRecord {
+        resolution: Some(resolution),
+        ..stack_step(ordinal, branch_name, state)
     }
 }
 

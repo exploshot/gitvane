@@ -2,8 +2,19 @@
 import { computed } from 'vue'
 
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
-import { STACK_COPY, STACK_NODE_VERDICT_LABELS, STACK_NODE_VERDICT_TONES } from '@/constants/stacks'
-import type { StackMergeBaseCollapse, StackNodePreviewVerdict } from '@/types/generated/bindings'
+import {
+  STACK_COPY,
+  STACK_NODE_VERDICT_LABELS,
+  STACK_NODE_VERDICT_TONES,
+  STACK_RESOLUTION_TIER_EXPLAINERS,
+  STACK_RESOLUTION_TIER_LABELS,
+  STACK_RESOLUTION_TIER_TONES,
+} from '@/constants/stacks'
+import type {
+  StackMergeBaseCollapse,
+  StackNodePreviewVerdict,
+  StackResolutionTier,
+} from '@/types/generated/bindings'
 
 const props = defineProps<{
   branchName: string
@@ -11,6 +22,7 @@ const props = defineProps<{
   paused?: boolean
   trailingOid?: string
   mergeBaseCollapse?: StackMergeBaseCollapse | null
+  resolutionTier?: StackResolutionTier | null
 }>()
 
 const collapseExplanation = computed(() => {
@@ -35,6 +47,12 @@ const collapseExplanation = computed(() => {
       v-if="collapseExplanation !== null"
       :data-stack-merge-base-collapse="branchName" tone="running"
       :label="STACK_COPY.mergeBaseCollapseBadge" :title="collapseExplanation"
+    />
+    <GcStatusPill
+      v-if="resolutionTier !== null && resolutionTier !== undefined"
+      :data-stack-resolution-tier="branchName" :tone="STACK_RESOLUTION_TIER_TONES[resolutionTier]"
+      :label="STACK_RESOLUTION_TIER_LABELS[resolutionTier]"
+      :title="STACK_RESOLUTION_TIER_EXPLAINERS[resolutionTier]"
     />
     <GcStatusPill :tone="STACK_NODE_VERDICT_TONES[verdict]" :label="STACK_NODE_VERDICT_LABELS[verdict]" />
   </li>

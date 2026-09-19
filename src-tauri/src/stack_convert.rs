@@ -6,7 +6,8 @@ use shared_types::{
     ForeignStackTool, StackEdge, StackForeignSnapshot, StackId,
     StackImportRecord as DtoImportRecord, StackNativeChainOverride, StackNode, StackOperation,
     StackOperationId, StackOperationKind, StackOperationState, StackOperationStep, StackPause,
-    StackPauseReason, StackProvenance, StackProviderBinding, StackStepAction, StackStepState,
+    StackPauseReason, StackProvenance, StackProviderBinding, StackResolutionTier, StackStepAction,
+    StackStepState,
 };
 
 const CHANGE_REQUEST_NUMBER_OUT_OF_RANGE: &str = "change request number does not fit its store";
@@ -107,6 +108,24 @@ pub fn stored_stack_step_state_to_dto(state: store::StoredStackStepState) -> Sta
     }
 }
 
+pub fn stack_resolution_tier_to_stored(
+    tier: StackResolutionTier,
+) -> store::StoredStackResolutionTier {
+    match tier {
+        StackResolutionTier::CherryPick => store::StoredStackResolutionTier::CherryPick,
+        StackResolutionTier::SyntheticAnchor => store::StoredStackResolutionTier::SyntheticAnchor,
+    }
+}
+
+pub fn stored_stack_resolution_tier_to_dto(
+    tier: store::StoredStackResolutionTier,
+) -> StackResolutionTier {
+    match tier {
+        store::StoredStackResolutionTier::CherryPick => StackResolutionTier::CherryPick,
+        store::StoredStackResolutionTier::SyntheticAnchor => StackResolutionTier::SyntheticAnchor,
+    }
+}
+
 fn change_request_number_to_stored(value: u64) -> Result<i64> {
     i64::try_from(value)
         .map_err(|_| Error::Validation { reason: CHANGE_REQUEST_NUMBER_OUT_OF_RANGE.to_string() })
@@ -182,6 +201,7 @@ pub fn stack_operation_step_to_stored(
         branch_name: step.branch_name.clone(),
         action: stack_step_action_to_stored(&step.action)?,
         state: stack_step_state_to_stored(step.state),
+        resolution: step.resolution.map(stack_resolution_tier_to_stored),
     })
 }
 
@@ -194,6 +214,7 @@ pub fn stored_stack_operation_step_to_dto(
         branch_name: step.branch_name,
         action: stored_stack_step_action_to_dto(step.action)?,
         state: stored_stack_step_state_to_dto(step.state),
+        resolution: step.resolution.map(stored_stack_resolution_tier_to_dto),
     })
 }
 

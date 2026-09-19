@@ -164,9 +164,10 @@ pub use types::{
     PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
     StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
     StoredStackOperationKind, StoredStackOperationStateTag, StoredStackProvenanceTag,
-    StoredStackStepState, WorktreePresence, CREDENTIAL_REFERENCE_MAX_BYTES,
-    CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES, CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH,
-    MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES, RECORD_ID_BYTES, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
+    StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
+    CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
+    CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH, MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES,
+    RECORD_ID_BYTES, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
 };
 pub use worker::{
     contain_job_panic, open_app_sql_store, SqlStore, CONNECTION_CLOSED, SQL_WORKER_QUEUE_CAPACITY,

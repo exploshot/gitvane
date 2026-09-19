@@ -15,6 +15,7 @@ import type { ProviderKind, ProviderReviewAction, ProviderReviewDetail, Provider
 
 const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
+  draftNotice?: string;
   section?: 'files' | 'comments' | 'checks'; selectedPath?: string | null }>()
 const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; refresh: []; back: []; section: [value: 'files' | 'comments' | 'checks']; selectedPath: [value: string | null] }>()
 
@@ -102,6 +103,7 @@ function updateAction(event: Event): void {
         <GcButton :disabled="submitting" @click="emit('back')">{{ copy.back }}</GcButton>
         <GcButton :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcButton>
         <GcButton v-if="hasDraftRecord" variant="primary" :disabled="busy || isUnconfirmed" @click="openFinishReview">{{ draftCopy.finishReview }}<template v-if="drafts.pendingCount(id) > 0"> ({{ drafts.pendingCount(id) }})</template></GcButton>
+        <GcButton v-else variant="primary" :disabled="busy || submitting" @click="focusReview">{{ copy.review }}</GcButton>
         <GcButton v-if="hasDraftRecord && drafts.records[id]?.draft" :disabled="busy || isUnconfirmed" @click="requestDiscardReview">{{ draftCopy.discardReview }}</GcButton>
         <a :href="detail.request.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
       </div>
@@ -124,8 +126,14 @@ function updateAction(event: Event): void {
       <p class="review-meta">{{ detail.request.author }} · {{ detail.request.sourceBranch }} → {{ detail.request.targetBranch }}
         <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>
       </p>
-      <p class="review-head">{{ copy.head }} <code>{{ detail.request.headOid }}</code></p>
-      <p v-if="detail.request.body" class="review-description"><GcIssueText :text="detail.request.body" /></p>
+      <div class="review-supporting-meta">
+        <span>{{ copy.head }} <code>{{ detail.request.headOid }}</code></span>
+        <span v-if="draftNotice" role="note">{{ draftNotice }}</span>
+      </div>
+      <details v-if="detail.request.body" class="review-description">
+        <summary>{{ copy.description }}</summary>
+        <div class="review-description-body"><GcIssueText :text="detail.request.body" /></div>
+      </details>
     </header>
     <div v-if="detail.diagnostics.length" class="review-diagnostics" role="status">
       <p>{{ copy.partial }}</p><ul><li v-for="diagnostic in detail.diagnostics" :key="diagnostic">{{ diagnostic }}</li></ul>
@@ -176,26 +184,30 @@ function updateAction(event: Event): void {
 </template>
 
 <style scoped>
-.provider-review { min-width: 0; }
-.review-header { padding: 20px 24px; }
-.review-toolbar { display: flex; align-items: center; gap: 10px; margin-bottom: 18px; }
+.provider-review { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
+.review-header { flex: none; padding: var(--gc-size-10) var(--gc-size-14); }
+.review-toolbar { display: flex; align-items: center; gap: var(--gc-size-8); margin-bottom: var(--gc-size-8); }
 .discard-review-confirm { display: grid; gap: 8px; margin-top: 10px; padding: 12px; border: 1px solid var(--gc-bd); border-radius: 8px; font-size: 12px; }
 .discard-review-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
 a { color: var(--gc-ac); font-size: 12px; }
 .review-toolbar a { margin-left: auto; }
-h2 { font-size: 19px; line-height: 1.5; font-weight: 650; }
-.review-number, .review-meta, .review-head { color: var(--gc-tx3); }
-.review-meta, .review-head { font-size: 12px; margin-top: 7px; overflow-wrap: anywhere; }
-.review-description { margin-top: 16px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-16); line-height: 1.35; font-weight: 650; }
+.review-number, .review-meta, .review-supporting-meta { color: var(--gc-tx3); }
+.review-meta { margin-top: var(--gc-size-4); font-size: var(--gc-size-11_5); overflow-wrap: anywhere; }
+.review-supporting-meta { display: flex; flex-wrap: wrap; gap: var(--gc-size-6) var(--gc-size-16); margin-top: var(--gc-size-4); font-size: var(--gc-size-10_5); }
+.review-supporting-meta code { font-family: var(--gc-font-mono); }
+.review-description { margin-top: var(--gc-size-8); color: var(--gc-tx2); font-size: var(--gc-size-12); }
+.review-description summary { cursor: pointer; color: var(--gc-tx3); }
+.review-description-body { max-height: var(--gc-size-150); margin-top: var(--gc-size-8); overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .review-diagnostics { padding: 12px 24px; background: var(--gc-panel); font-size: 12px; }
 .review-diagnostics ul { margin-top: 6px; display: grid; gap: 4px; }
-.review-tabs { display: flex; gap: 20px; padding: 0 24px; border-block: 1px solid var(--gc-bd); }
-.review-tabs button { padding: 12px 0; color: var(--gc-tx3); font-size: 12px; border-bottom: 2px solid transparent; }
+.review-tabs { display: flex; flex: none; gap: var(--gc-size-18); padding: 0 var(--gc-size-14); border-block: var(--gc-size-1) solid var(--gc-bd); }
+.review-tabs button { padding: var(--gc-size-8) 0; color: var(--gc-tx3); font-size: var(--gc-size-12); border-bottom: var(--gc-size-2) solid transparent; }
 .review-tabs button.active { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
-.review-files { gap: var(--gc-island-gap); padding: var(--gc-island-gap); display: flex; flex-direction: column; min-height: 280px; max-height: 600px; }
+.review-files { gap: var(--gc-size-8); padding: var(--gc-size-8); display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
 .review-files-more { align-self: flex-start; }
 .review-empty { padding: 28px; color: var(--gc-tx3); font-size: 13px; }
-.review-comments, .review-checks { display: grid; gap: 12px; padding: 20px 24px; }
+.review-comments, .review-checks { display: grid; min-height: 0; flex: 1; align-content: start; gap: 12px; overflow: auto; padding: 20px 24px; }
 .review-comments article { padding: 14px; border: 1px solid var(--gc-bd); border-radius: 8px; }
 .review-comments header, .review-checks article { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 12px; }
 .review-comments header span, .review-comments code { color: var(--gc-tx3); font-size: 11px; }
@@ -210,5 +222,9 @@ textarea:focus, select:focus { outline: 2px solid var(--gc-ac); outline-offset: 
 .review-submit-actions { display: flex; gap: 10px; justify-content: flex-end; }
 .review-submit > p { font-size: 12px; }
 .review-uncertain { color: var(--gc-ac); }
-@media (max-width: 700px) { .review-files { max-height: none; } }
+@media (max-width: 700px) {
+  .review-toolbar { flex-wrap: wrap; }
+  .review-toolbar a { margin-left: 0; }
+  .review-header { padding-inline: var(--gc-size-10); }
+}
 </style>

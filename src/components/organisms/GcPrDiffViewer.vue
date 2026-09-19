@@ -231,8 +231,8 @@ function downloadPatch(): void {
 </script>
 
 <template>
-  <section :aria-label="REVIEW_DIFF_COPY.files" class="flex min-h-0 min-w-0 flex-1 flex-col gap-gc-12 text-tx">
-    <div class="flex flex-wrap items-center gap-gc-8 border-b border-bd pb-gc-8">
+  <section :aria-label="REVIEW_DIFF_COPY.files" class="diff-viewer">
+    <div class="diff-toolbar">
       <GcSettingsSegmented :label="REVIEW_DIFF_COPY.viewMode" :model-value="mode" :options="REVIEW_DIFF_MODE_OPTIONS" @update:model-value="preferences.setMode($event)" />
       <div class="flex items-center gap-gc-4">
         <GcButton :disabled="files.length === 0" @click="stepFile(-1)">{{ REVIEW_DIFF_COPY.previousFile }}</GcButton>
@@ -249,8 +249,8 @@ function downloadPatch(): void {
         <GcButton :disabled="selectedFile === null || selectedFile.patch === null" @click="downloadPatch">{{ REVIEW_DIFF_COPY.downloadPatch }}</GcButton>
       </div>
     </div>
-    <div class="grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(160px,28%)_minmax(0,1fr)] gap-gc-12">
-      <GcIsland role="listbox" :aria-label="REVIEW_DIFF_COPY.files" class="flex min-h-0 flex-col gap-gc-2 overflow-y-auto p-gc-8" tabindex="0" @keydown="onFileListKeydown">
+    <div class="diff-layout">
+      <GcIsland role="listbox" :aria-label="REVIEW_DIFF_COPY.files" class="diff-file-list" tabindex="0" @keydown="onFileListKeydown">
         <button v-for="(item, index) in files" :key="item.path" :ref="instance => setFileButtonRef(instance, index)" type="button" role="option" :aria-selected="index === resolvedIndex" :tabindex="index === resolvedIndex ? 0 : -1"
           class="flex min-w-0 items-center justify-between gap-gc-8 rounded-gc-6 p-gc-8 text-left text-gc-12" :class="index === resolvedIndex ? 'bg-elev2 text-ac' : 'text-tx2'" @click="selectPath(item.path)">
           <span class="min-w-0 break-words">{{ item.path }}</span>
@@ -258,7 +258,7 @@ function downloadPatch(): void {
         </button>
         <p v-if="files.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ REVIEW_DIFF_COPY.noFiles }}</p>
       </GcIsland>
-      <GcIsland data-ui="pr-diff-pane" class="flex min-h-0 min-w-0 flex-col overflow-y-auto" @keydown="onDiffPaneKeydown">
+      <GcIsland data-ui="pr-diff-pane" class="diff-pane" @keydown="onDiffPaneKeydown">
         <template v-if="selectedFile">
           <header class="flex flex-wrap items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12">
             <span class="min-w-0 break-words font-mono">
@@ -326,6 +326,11 @@ function downloadPatch(): void {
 </template>
 
 <style scoped>
+.diff-viewer { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; gap: var(--gc-size-8); color: var(--gc-tx); }
+.diff-toolbar { display: flex; flex: none; flex-wrap: wrap; align-items: center; gap: var(--gc-size-6); min-height: var(--gc-size-34); border-bottom: var(--gc-size-1) solid var(--gc-bd); padding-bottom: var(--gc-size-6); }
+.diff-layout { display: grid; min-width: 0; min-height: 0; flex: 1; grid-template-columns: minmax(var(--gc-size-180), 24%) minmax(0, 1fr); gap: var(--gc-size-8); }
+.diff-file-list { display: flex; min-height: 0; flex-direction: column; gap: var(--gc-size-2); overflow-y: auto; padding: var(--gc-size-6); }
+.diff-pane { display: flex; min-width: 0; min-height: 0; flex-direction: column; overflow-y: auto; }
 .rv-line-actions { position: relative; font-size: 12px; }
 .rv-line-actions--expanded { display: grid; gap: 4px; padding: 4px 0 6px var(--gc-size-44); }
 .rv-line-actions:not(.rv-line-actions--expanded) .rv-line-add { position: absolute; top: 0; left: var(--gc-size-44); }
@@ -338,4 +343,8 @@ function downloadPatch(): void {
 .rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rv-line-comments button { text-decoration: underline; }
 .rv-line-error { color: var(--gc-red); }
+@media (max-width: 760px) {
+  .diff-layout { grid-template-columns: 1fr; grid-template-rows: minmax(var(--gc-size-96), 25%) minmax(0, 1fr); }
+  .diff-toolbar > div:last-child { width: 100%; margin-left: 0; }
+}
 </style>

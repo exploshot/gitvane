@@ -40,6 +40,6 @@ const groups = computed(() => state.value?.navigation ? [
   </nav>
 </template>
 <style scoped>
-.stack-review { display: flex; flex-direction: column; gap: 8px; padding: 8px 0; }
-.stack-review > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.stack-review { display: flex; align-items: center; align-self: flex-start; flex-wrap: wrap; gap: var(--gc-size-8); padding: var(--gc-size-6) 0; }
+.stack-review > div { display: flex; align-items: center; gap: var(--gc-size-8); flex-wrap: wrap; }
 </style>

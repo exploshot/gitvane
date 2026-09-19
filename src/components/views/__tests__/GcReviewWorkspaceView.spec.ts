@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
-import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
@@ -44,19 +43,19 @@ beforeEach(() => {
 })
 
 describe('GcReviewWorkspaceView', () => {
-  it('mounts the shared toolbar island and shows the branch comparison badge once the review loads', async () => {
+  it('shows the branch comparison once the review loads', async () => {
     openReviewWorkspace()
     const pinia = getActivePinia()
     if (!pinia) throw new Error('Pinia fixture missing')
     const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     await flushPromises()
-    const toolbar = wrapper.getComponent(GcWorkspaceToolbar)
-    expect(toolbar.classes()).toContain('gc-island')
-    expect(wrapper.get('.branches').text()).toBe('topic → main')
+    expect(wrapper.findAll('h1')).toHaveLength(1)
+    expect(wrapper.get('h1').text()).toBe('#7 Review 7')
+    expect(wrapper.get('.review-meta').text()).toContain('topic → main')
     wrapper.unmount()
   })
 
-  it('renders the toolbar and files-section islands, and drops the file/diff islands outside that section', async () => {
+  it('renders the file workspace only while the files section is active', async () => {
     const id = openReviewWorkspace()
     const reviews = useReviewTabsStore()
     const pinia = getActivePinia()
@@ -64,14 +63,14 @@ describe('GcReviewWorkspaceView', () => {
     const wrapper = mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
     await flushPromises()
     expect(reviews.records[id]?.section).toBe('files')
-    const filesIslands = wrapper.findAllComponents(GcIsland)
-    expect(filesIslands.length).toBeGreaterThan(0)
-    expect(filesIslands).toHaveLength(3)
+    expect(wrapper.findAllComponents(GcIsland)).toHaveLength(2)
+    expect(wrapper.find('[data-ui="pr-diff-pane"]').exists()).toBe(true)
 
     wrapper.getComponent(GcProviderReview).vm.showSection('comments')
     await flushPromises()
     expect(reviews.records[id]?.section).toBe('comments')
-    expect(wrapper.findAllComponents(GcIsland)).toHaveLength(1)
+    expect(wrapper.findAllComponents(GcIsland)).toHaveLength(0)
+    expect(wrapper.find('[data-ui="pr-diff-pane"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

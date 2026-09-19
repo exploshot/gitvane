@@ -709,7 +709,7 @@ export class Ci {
       .withExec(['pnpm', 'build'])
     const overlay = JSON.stringify({ build: {
       beforeBuildCommand: '',
-      runner: { cmd: 'cargo', args: ['zigbuild'], cwd: '/src' },
+      runner: { cmd: '/src/tools/ci/tauri-zigbuild.sh', cwd: '/src' },
     } })
     const args = [
       'node', '/src/node_modules/@tauri-apps/cli/tauri.js', 'build', '--no-bundle',
@@ -743,6 +743,7 @@ export class Ci {
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
       .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))
       .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
+      .withExec(['chmod', '+x', '/src/tools/ci/tauri-zigbuild.sh'])
       .withExec(args)
       .withExec(['sh', '-ec', `file target/${TAURI_MACOS_EXPERIMENTAL_TARGET}/${profile}/ngg | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
       .withExec(['install', '-D', `target/${TAURI_MACOS_EXPERIMENTAL_TARGET}/${profile}/ngg`, TAURI_MACOS_EXPERIMENTAL_OUTPUT])

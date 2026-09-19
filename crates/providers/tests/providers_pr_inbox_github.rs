@@ -483,7 +483,7 @@ async fn graphql_errors_with_data_are_a_provider_error() {
     };
     assert_eq!(
         detail,
-        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=1; categories=unknown; paths=unknown"
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=1; categories=unknown; paths=unknown; signals=type:absent;code:absent;path:absent;message:present"
     );
     transport.assert_exhausted(1);
 }

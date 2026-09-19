@@ -764,7 +764,7 @@ async fn inbox_graphql_errors_are_provider_errors() {
     };
     assert_eq!(
         detail,
-        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=1; categories=forbidden; paths=search.nodes.repository"
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=1; categories=forbidden; paths=search.nodes.repository; signals=none"
     );
     assert!(!detail.contains("token=never-report"));
     transport.assert_exhausted(1);
@@ -797,7 +797,139 @@ async fn inbox_graphql_error_diagnostics_are_bounded_and_allowlisted() {
     };
     assert_eq!(
         detail,
-        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=3+; categories=forbidden|not_found|invalid; paths=search|unknown|search.nodes.labels"
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=3+; categories=forbidden|not_found|invalid; paths=search|unknown|search.nodes.labels; signals=type:absent;code:present;path:present;message:absent"
     );
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn inbox_graphql_path_inspection_bounds_untrusted_segments() {
+    let scope = github_scope("1");
+    let body = json!({
+        "data": { "search": Value::Null },
+        "errors": [{
+            "type": "FORBIDDEN",
+            "path": [0, 1, 2, 3, 4, "search"]
+        }]
+    });
+    let transport = ScriptedTransport::new(vec![reply(
+        StatusCode::OK,
+        &serde_json::to_string(&body).unwrap(),
+        &[],
+    )]);
+    let client = client(&scope, transport.clone());
+    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+
+    let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
+
+    let Err(Error::Provider { detail, .. }) = result else {
+        panic!("expected GraphQL provider failure");
+    };
+    assert_eq!(
+        detail,
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=1; categories=forbidden; paths=unknown; signals=type:present;code:absent;path:present;message:absent"
+    );
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn inbox_graphql_error_messages_and_nested_paths_are_classified_without_echoing_them() {
+    let scope = github_scope("1");
+    let transport = ScriptedTransport::new(vec![reply(
+        StatusCode::OK,
+        r#"{"data":{"search":null},"errors":[{"message":"Resource not accessible by integration token=https://example.invalid/secret","path":["search","nodes",0,"reviewRequests","nodes",0,"requestedReviewer"]}]}"#,
+        &[],
+    )]);
+    let client = client(&scope, transport.clone());
+    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+
+    let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
+
+    let Err(Error::Provider { detail, .. }) = result else {
+        panic!("expected GraphQL provider failure");
+    };
+    assert_eq!(
+        detail,
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=1; categories=resource_access; paths=search.nodes.reviewRequests; signals=none"
+    );
+    assert!(!detail.contains("https://example.invalid"));
+    assert!(!detail.contains("token="));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn inbox_graphql_error_message_classes_remain_bounded_and_private() {
+    let scope = github_scope("1");
+    let transport = ScriptedTransport::new(vec![reply(
+        StatusCode::OK,
+        r#"{"data":{"search":null},"errors":[{"message":"Cannot query field `hiddenToken` on type `PullRequest`: https://example.invalid/validation","path":["search","nodes",0,"labels",0,"name"]},{"message":"Query complexity limit exceeded: token=complexity-secret","path":["search","nodes",0,"latestReviews",0,"author"]},{"message":"Internal server error request=https://example.invalid/internal"}]}"#,
+        &[],
+    )]);
+    let client = client(&scope, transport.clone());
+    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+
+    let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
+
+    let Err(Error::Provider { detail, .. }) = result else {
+        panic!("expected GraphQL provider failure");
+    };
+    assert_eq!(
+        detail,
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=3; categories=invalid|complexity|internal; paths=search.nodes.labels|search.nodes.latestReviews|unknown; signals=type:absent;code:absent;path:absent;message:present"
+    );
+    assert!(!detail.contains("hiddenToken"));
+    assert!(!detail.contains("https://example.invalid"));
+    assert!(!detail.contains("token="));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn inbox_graphql_auth_and_rate_messages_are_classified_without_echoing_them() {
+    let scope = github_scope("1");
+    let transport = ScriptedTransport::new(vec![reply(
+        StatusCode::OK,
+        r#"{"data":{"search":null},"errors":[{"message":"Requires authentication token=auth-secret","path":["search"]},{"message":"Rate limit exceeded: https://example.invalid/rate","path":["search","nodes",0,"reviewRequests","nodes",0]}]}"#,
+        &[],
+    )]);
+    let client = client(&scope, transport.clone());
+    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+
+    let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
+
+    let Err(Error::Provider { detail, .. }) = result else {
+        panic!("expected GraphQL provider failure");
+    };
+    assert_eq!(
+        detail,
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=2; categories=forbidden|rate_limited; paths=search|search.nodes.reviewRequests; signals=none"
+    );
+    assert!(!detail.contains("auth-secret"));
+    assert!(!detail.contains("https://example.invalid"));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn inbox_graphql_required_scopes_message_is_classified_without_echoing_it() {
+    let scope = github_scope("1");
+    let transport = ScriptedTransport::new(vec![reply(
+        StatusCode::OK,
+        r#"{"data":{"search":null},"errors":[{"message":"The token has not been granted required scopes: repo, read:org; token=scope-secret https://example.invalid/scopes","path":["search","nodes",0,"reviewRequests"]}]}"#,
+        &[],
+    )]);
+    let client = client(&scope, transport.clone());
+    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+
+    let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
+
+    let Err(Error::Provider { detail, .. }) = result else {
+        panic!("expected GraphQL provider failure");
+    };
+    assert_eq!(
+        detail,
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=1; categories=insufficient_scopes; paths=search.nodes.reviewRequests; signals=none"
+    );
+    assert!(!detail.contains("repo, read:org"));
+    assert!(!detail.contains("scope-secret"));
+    assert!(!detail.contains("https://example.invalid"));
     transport.assert_exhausted(1);
 }

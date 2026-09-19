@@ -83,6 +83,24 @@ const GRAPHQL_ERROR_FORBIDDEN: &str = "forbidden";
 const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
 const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
 const GRAPHQL_ERROR_INVALID: &str = "invalid";
+const GRAPHQL_ERROR_INSUFFICIENT_SCOPES: &str = "insufficient_scopes";
+const GRAPHQL_ERROR_RESOURCE_ACCESS: &str = "resource_access";
+const GRAPHQL_ERROR_COMPLEXITY: &str = "complexity";
+const GRAPHQL_ERROR_INTERNAL: &str = "internal";
+const GRAPHQL_ERROR_BAD_CREDENTIALS_MESSAGE: &str = "bad credentials";
+const GRAPHQL_ERROR_REQUIRED_SCOPES_MESSAGE: &str = "required scopes";
+const GRAPHQL_ERROR_REQUIRES_AUTHENTICATION_MESSAGE: &str = "requires authentication";
+const GRAPHQL_ERROR_MUST_BE_AUTHENTICATED_MESSAGE: &str = "must be authenticated";
+const GRAPHQL_ERROR_NOT_AUTHORIZED_MESSAGE: &str = "not authorized";
+const GRAPHQL_ERROR_RESOURCE_ACCESS_MESSAGE: &str = "resource not accessible";
+const GRAPHQL_ERROR_VALIDATION_MESSAGE: &str = "validation";
+const GRAPHQL_ERROR_UNDEFINED_FIELD_MESSAGE: &str = "cannot query field";
+const GRAPHQL_ERROR_COMPLEXITY_MESSAGE: &str = "complexity";
+const GRAPHQL_ERROR_NODE_LIMIT_MESSAGE: &str = "node limit";
+const GRAPHQL_ERROR_RESOURCE_LIMIT_MESSAGE: &str = "resource limit";
+const GRAPHQL_ERROR_RATE_LIMIT_MESSAGE: &str = "rate limit";
+const GRAPHQL_ERROR_INTERNAL_MESSAGE: &str = "internal server error";
+const GRAPHQL_ERROR_EXECUTION_MESSAGE: &str = "something went wrong while executing";
 const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
 const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
 const GRAPHQL_INBOX_SEARCH_PATH: &str = "search";
@@ -1322,18 +1340,31 @@ fn graphql_error_detail(operation: &'static str, errors: &[Value]) -> String {
     let suffix = if errors.len() > GRAPHQL_ERROR_DIAGNOSTICS_LIMIT { "+" } else { "" };
     let mut categories = Vec::new();
     let mut paths = Vec::new();
+    let mut signals = Vec::new();
     for error in errors.iter().take(GRAPHQL_ERROR_DIAGNOSTICS_LIMIT) {
-        insert_graphql_diagnostic(&mut categories, graphql_error_category(error));
-        insert_graphql_diagnostic(&mut paths, graphql_error_path(operation, error));
+        let category = graphql_error_category(error);
+        let path = graphql_error_path(operation, error);
+        insert_graphql_diagnostic(&mut categories, category);
+        insert_graphql_diagnostic(&mut paths, path);
+        if category == GRAPHQL_ERROR_UNKNOWN || path == GRAPHQL_ERROR_UNKNOWN {
+            insert_graphql_signal(&mut signals, graphql_error_signals(error));
+        }
     }
     format!(
-        "{GRAPHQL_ERRORS}; operation={operation}; errors={count}{suffix}; categories={}; paths={}",
+        "{GRAPHQL_ERRORS}; operation={operation}; errors={count}{suffix}; categories={}; paths={}; signals={}",
         categories.join("|"),
-        paths.join("|")
+        paths.join("|"),
+        if signals.is_empty() { "none".to_owned() } else { signals.join("|") }
     )
 }
 
 fn insert_graphql_diagnostic(values: &mut Vec<&'static str>, value: &'static str) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+fn insert_graphql_signal(values: &mut Vec<String>, value: String) {
     if !values.contains(&value) {
         values.push(value);
     }
@@ -1352,10 +1383,67 @@ fn graphql_error_category(error: &Value) -> &'static str {
             "NOT_FOUND" => return GRAPHQL_ERROR_NOT_FOUND,
             "RATE_LIMITED" => return GRAPHQL_ERROR_RATE_LIMITED,
             "INVALID" => return GRAPHQL_ERROR_INVALID,
+            "RESOURCE_NOT_ACCESSIBLE" => return GRAPHQL_ERROR_RESOURCE_ACCESS,
+            "MAX_COMPLEXITY" | "MAX_NODE_LIMIT_EXCEEDED" => return GRAPHQL_ERROR_COMPLEXITY,
+            "INTERNAL" | "INTERNAL_SERVER_ERROR" => return GRAPHQL_ERROR_INTERNAL,
             _ => {}
         }
     }
+    let Some(message) = error.get("message").and_then(Value::as_str) else {
+        return GRAPHQL_ERROR_UNKNOWN;
+    };
+    let message = message.to_ascii_lowercase();
+    if message.contains(GRAPHQL_ERROR_REQUIRED_SCOPES_MESSAGE) {
+        return GRAPHQL_ERROR_INSUFFICIENT_SCOPES;
+    }
+    if message.contains(GRAPHQL_ERROR_BAD_CREDENTIALS_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_REQUIRES_AUTHENTICATION_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_MUST_BE_AUTHENTICATED_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_NOT_AUTHORIZED_MESSAGE)
+    {
+        return GRAPHQL_ERROR_FORBIDDEN;
+    }
+    if message.contains(GRAPHQL_ERROR_RESOURCE_ACCESS_MESSAGE) {
+        return GRAPHQL_ERROR_RESOURCE_ACCESS;
+    }
+    if message.contains(GRAPHQL_ERROR_VALIDATION_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_UNDEFINED_FIELD_MESSAGE)
+    {
+        return GRAPHQL_ERROR_INVALID;
+    }
+    if message.contains(GRAPHQL_ERROR_RATE_LIMIT_MESSAGE) {
+        return GRAPHQL_ERROR_RATE_LIMITED;
+    }
+    if message.contains(GRAPHQL_ERROR_COMPLEXITY_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_NODE_LIMIT_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_RESOURCE_LIMIT_MESSAGE)
+    {
+        return GRAPHQL_ERROR_COMPLEXITY;
+    }
+    if message.contains(GRAPHQL_ERROR_INTERNAL_MESSAGE)
+        || message.contains(GRAPHQL_ERROR_EXECUTION_MESSAGE)
+    {
+        return GRAPHQL_ERROR_INTERNAL;
+    }
     GRAPHQL_ERROR_UNKNOWN
+}
+
+fn graphql_error_signals(error: &Value) -> String {
+    let type_present = error.get("type").is_some_and(Value::is_string);
+    let code_present = error
+        .get("extensions")
+        .and_then(Value::as_object)
+        .and_then(|extensions| extensions.get("code"))
+        .is_some_and(Value::is_string);
+    let path_present = error.get("path").is_some_and(Value::is_array);
+    let message_present = error.get("message").is_some_and(Value::is_string);
+    format!(
+        "type:{};code:{};path:{};message:{}",
+        if type_present { "present" } else { "absent" },
+        if code_present { "present" } else { "absent" },
+        if path_present { "present" } else { "absent" },
+        if message_present { "present" } else { "absent" }
+    )
 }
 
 fn graphql_error_path(operation: &'static str, error: &Value) -> &'static str {
@@ -1363,31 +1451,45 @@ fn graphql_error_path(operation: &'static str, error: &Value) -> &'static str {
         return GRAPHQL_ERROR_UNKNOWN;
     };
     let fields: Vec<_> =
-        path.iter().filter_map(Value::as_str).take(GRAPHQL_ERROR_PATH_SEGMENTS_LIMIT).collect();
+        path.iter().take(GRAPHQL_ERROR_PATH_SEGMENTS_LIMIT).filter_map(Value::as_str).collect();
     if operation == GRAPHQL_INBOX_OPERATION {
-        return match fields.as_slice() {
-            ["search"] => GRAPHQL_INBOX_SEARCH_PATH,
-            ["search", "nodes", "author"] => GRAPHQL_INBOX_AUTHOR_PATH,
-            ["search", "nodes", "repository"] => GRAPHQL_INBOX_REPOSITORY_PATH,
-            ["search", "nodes", "labels"] => GRAPHQL_INBOX_LABELS_PATH,
-            ["search", "nodes", "reviewRequests"] => GRAPHQL_INBOX_REVIEW_REQUESTS_PATH,
-            ["search", "nodes", "latestReviews"] => GRAPHQL_INBOX_LATEST_REVIEWS_PATH,
-            _ => GRAPHQL_ERROR_UNKNOWN,
-        };
+        if fields.starts_with(&["search", "nodes", "author"]) {
+            return GRAPHQL_INBOX_AUTHOR_PATH;
+        }
+        if fields.starts_with(&["search", "nodes", "repository"]) {
+            return GRAPHQL_INBOX_REPOSITORY_PATH;
+        }
+        if fields.starts_with(&["search", "nodes", "labels"]) {
+            return GRAPHQL_INBOX_LABELS_PATH;
+        }
+        if fields.starts_with(&["search", "nodes", "reviewRequests"]) {
+            return GRAPHQL_INBOX_REVIEW_REQUESTS_PATH;
+        }
+        if fields.starts_with(&["search", "nodes", "latestReviews"]) {
+            return GRAPHQL_INBOX_LATEST_REVIEWS_PATH;
+        }
+        if fields.starts_with(&["search"]) {
+            return GRAPHQL_INBOX_SEARCH_PATH;
+        }
+        return GRAPHQL_ERROR_UNKNOWN;
     }
     if operation == GRAPHQL_SYNC_OPERATION {
-        return match fields.as_slice() {
-            ["repository"] => GRAPHQL_SYNC_REPOSITORY_PATH,
-            ["repository", "pullRequests", "nodes", "author"] => GRAPHQL_SYNC_AUTHOR_PATH,
-            ["repository", "pullRequests", "nodes", "labels"] => GRAPHQL_SYNC_LABELS_PATH,
-            ["repository", "pullRequests", "nodes", "reviewRequests"] => {
-                GRAPHQL_SYNC_REVIEW_REQUESTS_PATH
-            }
-            ["repository", "pullRequests", "nodes", "latestReviews"] => {
-                GRAPHQL_SYNC_LATEST_REVIEWS_PATH
-            }
-            _ => GRAPHQL_ERROR_UNKNOWN,
-        };
+        if fields.starts_with(&["repository", "pullRequests", "nodes", "author"]) {
+            return GRAPHQL_SYNC_AUTHOR_PATH;
+        }
+        if fields.starts_with(&["repository", "pullRequests", "nodes", "labels"]) {
+            return GRAPHQL_SYNC_LABELS_PATH;
+        }
+        if fields.starts_with(&["repository", "pullRequests", "nodes", "reviewRequests"]) {
+            return GRAPHQL_SYNC_REVIEW_REQUESTS_PATH;
+        }
+        if fields.starts_with(&["repository", "pullRequests", "nodes", "latestReviews"]) {
+            return GRAPHQL_SYNC_LATEST_REVIEWS_PATH;
+        }
+        if fields.starts_with(&["repository"]) {
+            return GRAPHQL_SYNC_REPOSITORY_PATH;
+        }
+        return GRAPHQL_ERROR_UNKNOWN;
     }
     GRAPHQL_ERROR_UNKNOWN
 }

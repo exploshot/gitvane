@@ -1,9 +1,8 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
 
-use crate::sql_support::{open_in, revert_through, scratch, seeded_id};
+use crate::sql_support::{open_before_durable, revert_through, scratch, seeded_id};
 
 const LOGIN_CASE_VERSION: &str = "00000000000016";
 const FIRST_PULL_REQUEST_SEED: &str = "a7";
@@ -97,7 +96,7 @@ fn fetch_raw_account_login(connection: &mut SqliteConnection) -> Option<String> 
 #[test]
 fn upgrading_past_the_login_case_migration_lowercases_and_deduplicates_reviewers() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, LOGIN_CASE_VERSION);
     insert_legacy_chain(&mut connection);
@@ -133,7 +132,7 @@ fn upgrading_past_the_login_case_migration_lowercases_and_deduplicates_reviewers
     )
     .expect("insert B lower");
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     let first_raw = fetch_raw_reviewers(&mut connection, FIRST_PULL_REQUEST_SEED);
     assert_eq!(first_raw.len(), 1);

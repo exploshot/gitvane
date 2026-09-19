@@ -219,7 +219,7 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
         connection_id: connection.connection_id.clone(),
         prefixes: vec!["NGG".to_owned()],
     };
-    let binding_key = format!("{}\u{1f}{}", repository_identity.as_str(), connection.connection_id);
+    let binding_key = format!("{}|{}", repository_identity.as_str(), connection.connection_id);
     let authorized = store::AuthorizedRepositoryGrant {
         identity: AUTHORIZED_IDENTITY.to_owned(),
         canonical_path: "/tmp".to_owned(),

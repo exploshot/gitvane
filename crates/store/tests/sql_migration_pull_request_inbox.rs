@@ -2,10 +2,9 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_in, revert_after, revert_through, scratch,
+    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through, scratch,
     seed_chain, seeded_id, seeded_oid, user_table_names, PROVIDER_ACCOUNT_ID_SEED,
     PULL_REQUEST_ID_SEED,
 };
@@ -59,7 +58,7 @@ fn insert_validator(
 #[test]
 fn upgrading_past_the_inbox_migration_adds_its_tables_to_a_populated_database() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, INBOX_VERSION);
     let before_tables = user_table_names(&mut connection);
@@ -93,7 +92,7 @@ fn upgrading_past_the_inbox_migration_adds_its_tables_to_a_populated_database() 
         .iter()
         .any(|name| name == INBOX_ENTRY_INDEX));
     assert_eq!(pull_request_ids(&mut connection), before);
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     let listing = store::list_pull_request_inbox(
         &mut connection,
@@ -110,7 +109,7 @@ fn upgrading_past_the_inbox_migration_adds_its_tables_to_a_populated_database() 
 #[test]
 fn the_validator_table_requires_at_least_one_validator() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     assert_eq!(
         insert_validator(&mut connection, REQUEST_KEY, Some("\"etag\""), None).expect("etag row"),
@@ -138,7 +137,7 @@ fn the_validator_table_requires_at_least_one_validator() {
 #[test]
 fn reverting_the_inbox_migration_drops_its_tables_and_index_and_keeps_every_pull_request() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
     seed_chain(&mut connection, &seeded_oid(HEAD_SEED));
     insert_validator(&mut connection, REQUEST_KEY, Some("\"etag\""), None).expect("validator row");
     revert_after(&mut connection, INBOX_VERSION);

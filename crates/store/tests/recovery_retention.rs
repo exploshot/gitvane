@@ -279,6 +279,12 @@ fn migration_preserves_durable_tables_while_discarding_cache() {
     }
     transaction.commit().unwrap();
     drop(database);
+    let durable = store::open_for_durable_migration(&path).unwrap();
+    let sql = store::open_app_sql_store(directory.path()).unwrap();
+    store::migrate_legacy_durable_state(&durable, &sql, &path).unwrap();
+    drop(sql);
+    drop(durable);
+
     let database = store::open_or_create(&path).unwrap();
     let transaction = database.begin_read().unwrap();
     let durable = transaction.open_table(DURABLE).unwrap();

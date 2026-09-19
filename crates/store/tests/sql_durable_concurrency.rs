@@ -90,8 +90,8 @@ fn second_process_shares_durable_sql_writes_while_parent_holds_cache_redb() {
     let sql = open_app_sql_store(root.path()).unwrap();
     let _cache_owner = store::open_app_store(root.path()).unwrap();
     let child = Command::new(std::env::current_exe().unwrap())
-        .arg("--exact")
         .arg("second_process_shares_durable_sql_writes_while_parent_holds_cache_redb")
+        .arg("--exact")
         .arg("--nocapture")
         .env(CHILD_ROOT, root.path())
         .stdin(Stdio::piped())

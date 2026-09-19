@@ -2,14 +2,13 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
 use store::{
     StackOperationRecord, StackOperationStateRecord, StoredStackMergeBaseCollapse,
     StoredStackStepState, StoredStackSyntheticAnchorVerdict,
 };
 
 use crate::sql_support::{
-    open_in, revert_through, scratch, seeded_id, stack, stack_edge, stack_node, stack_operation,
+    open_before_durable, revert_through, scratch, seeded_id, stack, stack_edge, stack_node, stack_operation,
     stack_step, STACK_REPOSITORY_IDENTITY,
 };
 
@@ -122,7 +121,7 @@ fn collapse_of(branch_name: &str) -> StoredStackMergeBaseCollapse {
 #[test]
 fn upgrading_past_the_collapse_migration_leaves_every_legacy_operation_without_one() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, COLLAPSE_VERSION);
     assert!(
@@ -134,7 +133,7 @@ fn upgrading_past_the_collapse_migration_leaves_every_legacy_operation_without_o
     let before = branches_in_order(&mut connection);
     assert_eq!(before.len(), LEGACY_STEPS, "the migration must have legacy steps to carry forward");
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     assert!(collapse_column_present(&mut connection), "the migration must add the column");
     let after = collapses_in_order(&mut connection);
@@ -146,7 +145,7 @@ fn upgrading_past_the_collapse_migration_leaves_every_legacy_operation_without_o
 #[test]
 fn reverting_the_collapse_migration_drops_the_column_and_keeps_every_operation() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
     seed_stack(&mut connection);
 
     let operation = StackOperationRecord {
@@ -193,7 +192,7 @@ fn reverting_the_collapse_migration_drops_the_column_and_keeps_every_operation()
 #[test]
 fn a_collapse_journalled_before_the_anchor_verdict_reads_back_as_unrecorded() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
     seed_stack(&mut connection);
 
     let operation = StackOperationRecord {

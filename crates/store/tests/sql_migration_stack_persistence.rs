@@ -7,7 +7,7 @@ use diesel_migrations::MigrationHarness;
 use store::{StackProviderBindingDetails, StoredProviderKind, StoredProviderRequestState};
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_in, revert_after, revert_through, scratch,
+    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through, scratch,
     seeded_oid, stack, stack_edge, stack_import_record, stack_node, stack_operation,
     user_table_names, STACK_REPOSITORY_IDENTITY,
 };
@@ -92,7 +92,7 @@ fn seeded_oid_hex() -> String {
 #[test]
 fn upgrading_adds_the_eight_stack_tables_and_supporting_indexes() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, STACK_VERSION);
     let before = user_table_names(&mut connection);
@@ -119,7 +119,7 @@ fn upgrading_adds_the_eight_stack_tables_and_supporting_indexes() {
 #[test]
 fn the_stack_table_rejects_an_empty_id_and_a_provenance_discovered_provider_mismatch() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     assert!(insert_stack_row(&mut connection, "", "native", None).is_err());
     assert!(insert_stack_row(&mut connection, "stack-a", "native", Some("github")).is_err());
@@ -138,7 +138,7 @@ fn the_stack_table_rejects_an_empty_id_and_a_provenance_discovered_provider_mism
 #[test]
 fn the_stack_edge_table_rejects_a_self_referential_edge_and_a_second_primary_parent() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
     let record = stack(
         "stack-edges",
         STACK_REPOSITORY_IDENTITY,
@@ -181,7 +181,7 @@ fn cascade_binding() -> StackProviderBindingDetails {
 fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_reverting_drops_tables(
 ) {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
     let mut feature = stack_node("feature", "02");
     feature.provider_binding = Some(cascade_binding());
     let mut record = stack(

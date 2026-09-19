@@ -1,10 +1,9 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
 use store::{CredentialReference, PullRequestCacheRegistration};
 
-use crate::sql_support::{open_in, provider_account, revert_through, scratch, seeded_id};
+use crate::sql_support::{open_before_durable, provider_account, revert_through, scratch, seeded_id};
 
 const LOGIN_VERSION: &str = "00000000000015";
 const FIRST_ACCOUNT_SEED: &str = "c3";
@@ -77,7 +76,7 @@ fn registration_with_login(login: Option<String>) -> PullRequestCacheRegistratio
 #[test]
 fn upgrading_past_the_login_migration_leaves_every_legacy_login_absent() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, LOGIN_VERSION);
     assert!(
@@ -90,7 +89,7 @@ fn upgrading_past_the_login_migration_leaves_every_legacy_login_absent() {
     let before = remote_ids_in_order(&mut connection);
     assert_eq!(before.len(), LEGACY_ROWS, "the migration must have legacy rows to carry forward");
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     assert!(login_column_present(&mut connection), "the migration must add the column");
     let after = logins_in_order(&mut connection);
@@ -104,7 +103,7 @@ fn upgrading_past_the_login_migration_leaves_every_legacy_login_absent() {
 #[test]
 fn a_login_less_account_defers_preset_seeding_until_a_registration_stores_the_login() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     let mut account = provider_account();
     account.login = None;
@@ -153,7 +152,7 @@ fn a_login_less_account_defers_preset_seeding_until_a_registration_stores_the_lo
 #[test]
 fn reverting_the_login_migration_drops_the_column_and_keeps_every_row() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     let account = provider_account();
     store::upsert_provider_account(&mut connection, &account).expect("account written");

@@ -6,6 +6,7 @@ import type { CloneFailure } from '@/types/generated/bindings'
 export const LOCAL_CLONE_COPY = {
   destinationInvalid: 'Enter an absolute destination path on this machine.',
   notificationsUnavailable: 'Local clone progress notifications unavailable.',
+  jobInsertMissing: 'Local clone job was not readable immediately after insertion.',
 } as const
 
 export const LOCAL_CLONE_FAILURE_COPY: Record<CloneFailure, string> = {

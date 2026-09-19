@@ -8,6 +8,8 @@ import * as ts from 'typescript'
 const STORES_DIR = dirname(dirname(fileURLToPath(import.meta.url)))
 const STORE_FILE_COUNT_FLOOR = 15
 const KEYED_ACCESSOR_CANDIDATE_FLOOR = 2
+// see NGG-450
+const MUTATION_AFTER_INSERT_CANDIDATE_FLOOR = 8
 
 interface ContainerWrite {
   containerText: string
@@ -30,6 +32,18 @@ interface Offender {
 interface Candidate {
   file: string
   method: string
+}
+
+interface MutationWrite {
+  containerText: string
+  keyText: string
+  identText: string
+  pos: number
+}
+
+interface IdentifierUse {
+  identText: string
+  pos: number
 }
 
 function storeSourceFiles(): string[] {
@@ -76,6 +90,36 @@ function collect(node: ts.Node, writes: ContainerWrite[], returns: ReturnSite[])
   }
   ts.forEachChild(node, (child) => {
     if (!isFunctionLikeNode(child)) collect(child, writes, returns)
+  })
+}
+
+function collectMutationSignals(node: ts.Node, writes: MutationWrite[], uses: IdentifierUse[]): void {
+  if (
+    ts.isExpressionStatement(node)
+    && ts.isBinaryExpression(node.expression)
+    && node.expression.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  ) {
+    const left = node.expression.left
+    const right = node.expression.right
+    if (ts.isElementAccessExpression(left) && ts.isIdentifier(right)) {
+      writes.push({
+        containerText: left.expression.getText(),
+        keyText: left.argumentExpression.getText(),
+        identText: right.text,
+        pos: node.getStart(),
+      })
+    }
+    if (ts.isPropertyAccessExpression(left) && ts.isIdentifier(left.expression)) {
+      uses.push({ identText: left.expression.text, pos: node.getStart() })
+    }
+  }
+  if (ts.isCallExpression(node)) {
+    for (const argument of node.arguments) {
+      if (ts.isIdentifier(argument)) uses.push({ identText: argument.text, pos: argument.getStart() })
+    }
+  }
+  ts.forEachChild(node, (child) => {
+    if (!isFunctionLikeNode(child)) collectMutationSignals(child, writes, uses)
   })
 }
 
@@ -127,6 +171,45 @@ function auditFile(fileName: string): { candidates: Candidate[]; offenders: Offe
   return { candidates, offenders }
 }
 
+function auditFileForMutationAfterInsert(fileName: string): { candidates: Candidate[]; offenders: Offender[] } {
+  const filePath = join(STORES_DIR, fileName)
+  const text = readFileSync(filePath, 'utf8')
+  const source = ts.createSourceFile(filePath, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
+
+  const candidates: Candidate[] = []
+  const offenders: Offender[] = []
+
+  function visit(node: ts.Node): void {
+    if (ts.isMethodDeclaration(node) && node.body !== undefined) {
+      const body = node.body
+      const writes: MutationWrite[] = []
+      const uses: IdentifierUse[] = []
+      collectMutationSignals(body, writes, uses)
+
+      if (writes.length > 0) {
+        const methodName = node.name.getText()
+        candidates.push({ file: fileName, method: methodName })
+
+        for (const write of writes) {
+          const laterUse = uses.find((use) => use.identText === write.identText && use.pos > write.pos)
+          if (laterUse !== undefined) {
+            offenders.push({
+              file: fileName,
+              method: methodName,
+              detail: `mutates local '${write.identText}' after inserting it into ${write.containerText}[${write.keyText}] `
+                + 'instead of reading the reactive reference back from the container',
+            })
+          }
+        }
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+
+  visit(source)
+  return { candidates, offenders }
+}
+
 describe('Pinia store keyed-container accessors', () => {
   it('discovers a real, non-trivial population of store source files to audit', () => {
     const files = storeSourceFiles()
@@ -145,6 +228,30 @@ describe('Pinia store keyed-container accessors', () => {
     }
 
     expect(candidates.length).toBeGreaterThanOrEqual(KEYED_ACCESSOR_CANDIDATE_FLOOR)
+    expect(offenders).toEqual([])
+  })
+})
+
+describe('Pinia store mutate-after-insert accessors', () => {
+  it('discovers a real, non-trivial population of mutate-after-insert candidates to audit', () => {
+    const files = storeSourceFiles()
+    const candidates: Candidate[] = []
+
+    for (const file of files) {
+      candidates.push(...auditFileForMutationAfterInsert(file).candidates)
+    }
+
+    expect(candidates.length).toBeGreaterThanOrEqual(MUTATION_AFTER_INSERT_CANDIDATE_FLOOR)
+  })
+
+  it('never mutates a freshly inserted local instead of reading the reactive reference back from the container', () => {
+    const files = storeSourceFiles()
+    const offenders: Offender[] = []
+
+    for (const file of files) {
+      offenders.push(...auditFileForMutationAfterInsert(file).offenders)
+    }
+
     expect(offenders).toEqual([])
   })
 })

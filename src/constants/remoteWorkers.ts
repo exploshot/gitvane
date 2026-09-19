@@ -15,6 +15,7 @@ export const WORKER_COPY = {
   truncated: 'Earlier output was truncated.', interrupted: 'The connection ended; worker status is unknown.',
   capacity: 'The worker output limit was reached.', inputInvalid: 'Enter a task within the permitted size.',
   awaitingRelease: 'Waiting for the authoritative lease state before restoring worktree controls.',
+  earlyRunInsertMissing: 'The early worker run was not readable immediately after insertion.',
 } as const
 
 export function workerOutcomeLabel(outcome: import('@/types/generated/bindings').RemoteWorkerOutcome): string {

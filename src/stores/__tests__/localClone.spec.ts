@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { effectScope, nextTick, watchEffect } from 'vue'
 
 import type { LocalCloneProgressEvent } from '@/types/generated/bindings'
 
@@ -55,6 +56,42 @@ describe('useLocalCloneStore startClone', () => {
     const jobId = await store.startClone(DRAFT)
     expect(jobId).toBeNull()
     expect(store.startError).toEqual({ code: 'ipc', message: 'ipc channel closed' })
+  })
+
+  it('applies a buffered event through the reference read back from the reactive container, so a watcher observes it', async () => {
+    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    const store = useLocalCloneStore()
+    store.applyProgressEvent(event({
+      update: { kind: 'finished', value: { type: 'failed', failure: 'destinationConflict', detail: 'buffered before start resolved' } },
+    }))
+
+    const observed: string[] = []
+    const scope = effectScope()
+    scope.run(() => {
+      watchEffect(() => { observed.push(store.jobFor(JOB)?.status ?? 'absent') })
+    })
+    await nextTick()
+    expect(observed).toEqual(['absent'])
+
+    await store.startClone(DRAFT)
+    await nextTick()
+
+    expect(observed.at(-1)).toBe('failed')
+    scope.stop()
+
+    const held = store.jobFor(JOB)
+    expect(held).not.toBeNull()
+    if (held === null) return
+    const laterObserved: string[] = []
+    const laterScope = effectScope()
+    laterScope.run(() => {
+      watchEffect(() => { laterObserved.push(store.jobFor(JOB)?.stage ?? 'unset') })
+    })
+    await nextTick()
+    held.stage = 'checkingOut'
+    await nextTick()
+    expect(laterObserved.at(-1)).toBe('checkingOut')
+    laterScope.stop()
   })
 
   it('applies a failure event that arrives before the start promise resolves', async () => {

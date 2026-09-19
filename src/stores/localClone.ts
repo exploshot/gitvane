@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { LOCAL_CLONE_COPY } from '@/constants/localClone'
 import {
   REMOTE_CLONE_DEFAULT_CREDENTIAL_MODE, REMOTE_CLONE_DEFAULT_DEPTH_MODE, REMOTE_CLONE_SCHEMA_VERSION,
 } from '@/constants/remoteClone'
@@ -89,12 +90,14 @@ export const useLocalCloneStore = defineStore('localClone', {
           headOid: null, failure: null, failureDetail: null,
         }
         this.jobs[jobId] = job
+        const insertedJob = this.jobs[jobId]
+        if (insertedJob === undefined) throw new Error(LOCAL_CLONE_COPY.jobInsertMissing)
         const buffered = this.pendingEvents[jobId]
         if (buffered !== undefined) {
           delete this.pendingEvents[jobId]
           for (const bufferedEvent of buffered) {
-            if (TERMINAL_STATUSES.includes(job.status)) break
-            applyEventToJob(job, bufferedEvent)
+            if (TERMINAL_STATUSES.includes(insertedJob.status)) break
+            applyEventToJob(insertedJob, bufferedEvent)
           }
         }
         return jobId

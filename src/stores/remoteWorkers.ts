@@ -99,23 +99,26 @@ export const useRemoteWorkersStore = defineStore('remoteWorkers', {
       const connection = connected(payload.origin.endpoint)
       if (connection === null || connection.sessionId !== payload.origin.sessionId || connection.incarnation !== payload.origin.incarnation) return false
       const endpoint = payload.origin.endpoint
-      let run = this.runs[endpoint]
-      if (run === undefined || run.leaseId !== payload.leaseId) {
+      let resolvedRun = this.runs[endpoint]
+      if (resolvedRun === undefined || resolvedRun.leaseId !== payload.leaseId) {
         const pending = this.pending[endpoint]
         if (pending === undefined || pending.generation !== this.generation
           || pending.sessionId !== payload.origin.sessionId || pending.incarnation !== payload.origin.incarnation) return false
-        run = pending.early[payload.leaseId]
-        if (run === undefined) {
+        resolvedRun = pending.early[payload.leaseId]
+        if (resolvedRun === undefined) {
           if (Object.keys(pending.early).length >= WORKER_LIMITS.earlyLeases) {
             this.launchErrors[endpoint] = WORKER_COPY.capacity
             return false
           }
-          run = runFor(payload)
-          pending.early[payload.leaseId] = run
+          const constructedRun = runFor(payload)
+          pending.early[payload.leaseId] = constructedRun
+          const insertedRun = pending.early[payload.leaseId]
+          if (insertedRun === undefined) throw new Error(WORKER_COPY.earlyRunInsertMissing)
+          resolvedRun = insertedRun
         }
       }
-      if (!sameWorkerOrigin(run.origin, payload.origin)) return false
-      const accepted = apply(run, payload)
+      if (!sameWorkerOrigin(resolvedRun.origin, payload.origin)) return false
+      const accepted = apply(resolvedRun, payload)
       if (accepted && payload.update.kind === 'finished') this.refreshLeases(endpoint)
       return accepted
     },

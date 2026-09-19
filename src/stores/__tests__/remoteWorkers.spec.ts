@@ -1,5 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { effectScope, nextTick, watchEffect } from 'vue'
 import { flushPromises } from '@vue/test-utils'
 import { useRemoteWorkersStore } from '@/stores/remoteWorkers'
 import { WORKER_LIMITS } from '@/constants/remoteWorkers'
@@ -47,6 +48,33 @@ it('retains earliest chunk and terminal before launch response without reopening
   expect(store.runs[origin.endpoint]?.outcome).toEqual({ kind: 'exited', code: 0 })
   expect(store.receive(chunk(3))).toBe(false)
   expect(fixture.leases.mock.calls.length).toBeGreaterThan(1)
+})
+
+it('applies the earliest chunk through the reference read back from the reactive container, so a watcher observes it', async () => {
+  const store = useRemoteWorkersStore()
+  store.subscriptionReady()
+  await store.loadProfiles(origin.endpoint)
+  let complete!: (value: unknown) => void
+  fixture.launch.mockImplementation(() => new Promise(resolve => { complete = resolve }))
+  const launching = store.launch(origin.endpoint, '/host/repo', 'test-worker', 'task')
+  await flushPromises()
+
+  const observed: number[] = []
+  const scope = effectScope()
+  scope.run(() => {
+    watchEffect(() => { observed.push(store.pending[origin.endpoint]?.early[leaseId]?.logs.length ?? -1) })
+  })
+  await nextTick()
+  expect(observed).toEqual([-1])
+
+  expect(store.receive(chunk(1))).toBe(true)
+  await nextTick()
+  expect(observed.at(-1)).toBe(1)
+  scope.stop()
+
+  const taskId = fixture.launch.mock.calls[0]![2]
+  complete({ status: 'ok', data: { origin, leaseId, taskId, profileId: 'test-worker' } })
+  expect(await launching).toBe(true)
 })
 
 it('retirement fences pending invocation and clears retained text', async () => {

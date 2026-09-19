@@ -23,6 +23,7 @@ rusqlite = { workspace = true }
 rustix = { workspace = true, features = ["process"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+git2 = { workspace = true, features = ["vendored-openssl"] }
 libc = { workspace = true }
 
 [dev-dependencies]

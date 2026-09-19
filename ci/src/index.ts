@@ -441,6 +441,15 @@ export class Ci {
   }
 
   @func()
+  async restackRenameMeasurement(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string): Promise<string> {
+    if (runId.length === 0) throw new Error('Restack rename measurement run ID is required')
+    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'stack_restack_renames', '--', '--test-threads=1'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'stack_restack_renames', 'measure_rename_detection_cost', '--', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
+      .stdout()
+  }
+
+  @func()
   async historyIndexRangeBenchmark(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string, revisionLabel: string): Promise<string> {
     if (runId.length === 0 || revisionLabel.length === 0) throw new Error('Benchmark run ID and revision label are required')
     return this.rustToolchainContainer(source)

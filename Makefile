@@ -140,6 +140,11 @@ test-runtime-ownership: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) runtime-ownership-tests --source=. --run-id="$(LANE_RUN_ID)"
 
+.PHONY: measure-restack-renames
+measure-restack-renames: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) restack-rename-measurement --source=. --run-id="$$(python3 -c 'import uuid; print(uuid.uuid4())')"
+
 .PHONY: test-owned-worker
 test-owned-worker: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \

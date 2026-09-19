@@ -4,11 +4,11 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewInventoryFile,
-    ReviewAnchor, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
-    ReviewInventoryCompleteness, ReviewLineUnavailableReason, ReviewNodeId, ReviewPriority,
-    ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackTree, ReviewTree,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewAnchor,
+    ReviewChangeKind, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
+    ReviewInventoryFile, ReviewLineUnavailableReason, ReviewNodeId, ReviewPriority, ReviewSection,
+    ReviewSectionTree, ReviewStack, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 use store::{
     advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,

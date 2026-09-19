@@ -643,9 +643,9 @@ fn read_metadata_revision(
     if tree.len() != 1 {
         return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidTreeShape));
     }
-    let entry = tree.get_name(MANIFEST_NAME).ok_or(ReadFailure::Corrupt(
-        LocalPullRequestCorruption::InvalidTreeShape,
-    ))?;
+    let entry = tree
+        .get_name(MANIFEST_NAME)
+        .ok_or(ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidTreeShape))?;
     if entry.filemode() != MANIFEST_MODE || entry.kind() != Some(ObjectType::Blob) {
         return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidTreeShape));
     }
@@ -699,9 +699,9 @@ fn read_metadata_revision(
             return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::BrokenParentLayout));
         }
     } else {
-        let predecessor_oid = *parents.first().ok_or(ReadFailure::Corrupt(
-            LocalPullRequestCorruption::BrokenParentLayout,
-        ))?;
+        let predecessor_oid = *parents
+            .first()
+            .ok_or(ReadFailure::Corrupt(LocalPullRequestCorruption::BrokenParentLayout))?;
         if parents != unique_oids(&[predecessor_oid, base_oid, head_oid]) {
             return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::BrokenParentLayout));
         }
@@ -723,9 +723,10 @@ fn read_metadata_revision(
         if validate_predecessor {
             let predecessor =
                 read_metadata_revision(repository, predecessor_oid, expected_id, false)?;
-            let expected_revision = predecessor.manifest.revision.checked_add(1).ok_or(
-                ReadFailure::Corrupt(LocalPullRequestCorruption::InconsistentPredecessor),
-            )?;
+            let expected_revision =
+                predecessor.manifest.revision.checked_add(1).ok_or(ReadFailure::Corrupt(
+                    LocalPullRequestCorruption::InconsistentPredecessor,
+                ))?;
             if expected_revision != manifest.revision
                 || predecessor.manifest.base_oid != manifest.base_oid
                 || predecessor.manifest.title != manifest.title

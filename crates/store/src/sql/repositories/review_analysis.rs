@@ -4,8 +4,8 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewInventoryFile,
-    ReviewDensity, ReviewInventoryCompleteness, ReviewNodeId, SetReviewDensityRequest,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
+    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewNodeId, SetReviewDensityRequest,
     SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_JSON_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 

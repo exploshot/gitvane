@@ -180,7 +180,7 @@ describe('GcNavigationRail', () => {
       if (destination.view === 'pullRequests') {
         const pullRequests = wrapper.getComponent(GcPullRequestsView)
         expect(pullRequests.get('h1').text()).toBe(PROVIDER_COPY.title)
-        expect(pullRequests.get('.provider-content').exists()).toBe(true)
+        expect(pullRequests.find('.provider-content').exists()).toBe(true)
         expect(wrapper.get('main').classes()).not.toContain('shell-scroll')
       } else if (destination.view !== 'agents') {
         expect(wrapper.findAll('[data-ui="workspace.toolbar"]')).toHaveLength(1)

@@ -12,6 +12,7 @@ use crate::sql::records::{
     PullRequestReviewer, MAX_TEXT_FIELD_BYTES,
 };
 use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
+use crate::sql::repositories::review_analysis;
 use crate::sql::repositories::pull_request_reviewer::{
     PullRequestReviewerRepository, ReviewerReplacement,
 };
@@ -355,6 +356,19 @@ pub(crate) fn ingest_page(
             &record.head_oid,
             page.observed_at,
         )?;
+        review_analysis::invalidate_review_comparison_for_head_change(
+            conn,
+            &record.id,
+            &record.head_oid,
+            page.observed_at,
+        )?;
+        if record.state != PullRequestState::Open {
+            review_analysis::invalidate_review_comparison_for_closed_pull_request(
+                conn,
+                &record.id,
+                page.observed_at,
+            )?;
+        }
 
         if let Some(reviewers) = &item.reviewers {
             let replacement = PullRequestReviewerRepository::replace_for_pull_request(

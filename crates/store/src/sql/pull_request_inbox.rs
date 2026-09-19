@@ -19,6 +19,7 @@ use crate::sql::pull_request_sync::PullRequestObservation;
 use crate::sql::records::{validate_text_field, PullRequestRecord, MAX_TEXT_FIELD_BYTES};
 use crate::sql::repositories::pr_query::{translate, FilterPredicate};
 use crate::sql::repositories::pull_request::PullRequestRepository;
+use crate::sql::repositories::review_analysis;
 use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
 use crate::sql::schema::provider_repository::dsl as repository_dsl;
 use crate::sql::schema::pull_request::dsl as pull_request_dsl;
@@ -543,6 +544,19 @@ fn apply_item(
         };
         PullRequestRepository::upsert_metadata(conn, &record)?;
         PullRequestRepository::reconcile_head(conn, &record.id, &record.head_oid, observed_at)?;
+        review_analysis::invalidate_review_comparison_for_head_change(
+            conn,
+            &record.id,
+            &record.head_oid,
+            observed_at,
+        )?;
+        if record.state != PullRequestState::Open {
+            review_analysis::invalidate_review_comparison_for_closed_pull_request(
+                conn,
+                &record.id,
+                observed_at,
+            )?;
+        }
         if let Some(reviewers) = &observation.reviewers {
             PullRequestReviewerRepository::replace_for_pull_request(conn, &record.id, reviewers)?;
         }

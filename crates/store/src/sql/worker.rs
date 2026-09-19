@@ -8,7 +8,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
-use shared_types::{ConditionalValidatorRecord, PrInboxFilter, PrQuery, ViewerTeams};
+use shared_types::{
+    ConditionalValidatorRecord, PrInboxFilter, PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
+    ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    ViewerTeams,
+};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::secure_fs::create_private_directory;
@@ -43,6 +47,7 @@ use crate::sql::records::{
 };
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
+use crate::sql::repositories::review_analysis::ReviewComparisonCapture;
 use crate::sql::stack;
 use crate::sql::stack::StackImportApplication;
 use crate::sql::stack_operation;
@@ -227,6 +232,80 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
 }
 
 impl SqlStore {
+    pub async fn replace_current_review_comparison(
+        &self,
+        scope: ReviewAnalysisScope,
+        capture: ReviewComparisonCapture,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::replace_current_review_comparison(connection, &scope, &capture)
+        })
+        .await
+    }
+
+    pub async fn save_review_analysis(
+        &self,
+        analysis: ReviewAnalysis,
+        inventory: ReviewAnalysisInventory,
+        capture: ReviewComparisonCapture,
+        saved_at: i64,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::save_review_analysis(connection, &analysis, &inventory, &capture, saved_at)
+        })
+        .await
+    }
+
+    pub async fn get_review_analysis(
+        &self,
+        scope: ReviewAnalysisScope,
+    ) -> Result<Option<ReviewAnalysis>> {
+        self.call(move |connection| store::get_review_analysis(connection, &scope)).await
+    }
+
+    pub async fn load_review_node_expansions(
+        &self,
+        scope: ReviewAnalysisScope,
+    ) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
+        self.call(move |connection| store::load_review_node_expansions(connection, &scope)).await
+    }
+
+    pub async fn set_review_density(&self, request: SetReviewDensityRequest) -> Result<()> {
+        self.call(move |connection| store::set_review_density(connection, &request)).await
+    }
+
+    pub async fn review_density(&self, provider_account_id: String) -> Result<Option<ReviewDensity>> {
+        self.call(move |connection| store::review_density(connection, &provider_account_id)).await
+    }
+
+    pub async fn replace_configured_review_teammates(
+        &self,
+        provider_account_id: String,
+        logins: Vec<String>,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::replace_configured_review_teammates(connection, &provider_account_id, &logins)
+        })
+        .await
+    }
+
+    pub async fn list_configured_review_teammates(
+        &self,
+        provider_account_id: String,
+    ) -> Result<Vec<String>> {
+        self.call(move |connection| {
+            store::list_configured_review_teammates(connection, &provider_account_id)
+        })
+        .await
+    }
+
+    pub async fn set_review_node_expanded(
+        &self,
+        request: SetReviewNodeExpandedRequest,
+    ) -> Result<()> {
+        self.call(move |connection| store::set_review_node_expanded(connection, &request)).await
+    }
+
     pub async fn upsert_repository(&self, record: RepositoryRecord) -> Result<()> {
         self.call(move |connection| store::upsert_repository(connection, &record)).await
     }

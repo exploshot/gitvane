@@ -45,6 +45,29 @@ pub fn granted_repository_identities() -> shared_errors::Result<Vec<String>> {
     repository_scope().granted_repository_identities()
 }
 
+pub(crate) fn admitted_worktree_for_common_directory(
+    common_directory: &Path,
+) -> shared_errors::Result<PathBuf> {
+    let scope = repository_scope();
+    let mut entries = scope.list()?;
+    entries.sort_by(|(_, left), (_, right)| left.canonical.cmp(&right.canonical));
+    for (_, entry) in entries {
+        let admission = match scope.admit(&entry.canonical) {
+            Ok(admission) => admission,
+            Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+            Err(error) => return Err(error),
+        };
+        if admission.common() == common_directory {
+            match scope.validate_repository_admission(&admission) {
+                Ok(()) => return Ok(admission.local().to_path_buf()),
+                Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+                Err(error) => return Err(error),
+            }
+        }
+    }
+    Err(shared_errors::Error::RepositoryNotInSession { path: Some(common_directory.to_path_buf()) })
+}
+
 fn log_scope_result<T>(path: &Path, result: shared_errors::Result<T>) -> shared_errors::Result<T> {
     #[cfg(debug_assertions)]
     if matches!(&result, Err(shared_errors::Error::RepositoryNotInSession { .. })) {

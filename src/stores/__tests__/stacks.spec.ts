@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ForeignStackDetection, StackForeignStackSource } from '@/composables/useStackPlan'
 import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
-import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
+import { stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
@@ -14,6 +14,7 @@ import {
   GRAPHITE_TOOL,
   linearStackFixture,
   mergedDetectionFixture,
+  NODE_A_SHA,
   partiallyMergedDetectionFixture,
   pausedStackOperationFixture,
   stackEdge,
@@ -89,6 +90,19 @@ const RESTORED_BRANCHES = ['feature/b', 'feature/c']
 function liveTips(stacks: readonly Stack[], overrides: Readonly<Record<string, string>> = {}): ReadonlyMap<string, string> {
   const recorded = Object.fromEntries(stacks.flatMap((stack) => stack.nodes.map((node) => [node.branchName, node.tipOid])))
   return branchTipsFixture({ ...recorded, ...overrides })
+}
+
+const DELETED_PARENT_BRANCH = 'feature/a'
+
+function deletedParentTips(stack: Stack): ReadonlyMap<string, string> {
+  return new Map([...liveTips([stack])].filter(([branchName]) => branchName !== DELETED_PARENT_BRANCH))
+}
+
+function reparentRefused(reason: 'reparentParentBranchGoneUnmerged') {
+  return {
+    status: 'error' as const,
+    error: { code: 'stack' as const, message: reason, refusal: { kind: 'stack' as const, reason } } as IpcError,
+  }
 }
 
 const MUTATING_COMMANDS = [
@@ -324,6 +338,89 @@ describe('useStacksStore', () => {
     const banner = store.stateFor(repoPath).upstreamMergeBanner
     expect(banner?.detection).toEqual(detection)
     expect(store.stateFor(repoPath).upstreamMergeError).toBeNull()
+    expect(upstreamMergeReparentOffered(banner)).toBe(false)
+    expect(await store.reparentOntoMergedUpstream(repoPath)).toBe(false)
+    expect(mockCommands.reparentStackOntoMergedUpstream).not.toHaveBeenCalled()
+    expect(mutatingCalls()).toBe(0)
+  })
+
+  it('reparents onto the merged upstream with the tip recorded before the parent branch was deleted', async () => {
+    const stack = diamondStackFixture()
+    const tips = deletedParentTips(stack)
+    expect(tips.has(DELETED_PARENT_BRANCH)).toBe(false)
+    expect([...tips.values()]).not.toContain(NODE_A_SHA)
+
+    const probes = stackUpstreamMergeProbes(stack, tips)
+    expect(probes.length).toBeGreaterThan(0)
+    const probe = probes[0]
+    expect(probe.edge.parentBranch).toBe(DELETED_PARENT_BRANCH)
+    expect(probe.parentTipOid).toBe(NODE_A_SHA)
+
+    const reparented = stackEdge(probe.edge.childBranch, probe.upstreamBranch, probe.edge.forkOid)
+    const persisted = { ...stack, edges: stack.edges.map((edge) => edge === probe.edge ? reparented : edge) }
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
+    mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok(reparented))
+    mockCommands.updateStack.mockResolvedValue(ok(persisted))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, tips)
+    expect(upstreamMergeReparentOffered(store.stateFor(repoPath).upstreamMergeBanner)).toBe(true)
+
+    expect(await store.reparentOntoMergedUpstream(repoPath)).toBe(true)
+
+    expect(mockCommands.reparentStackOntoMergedUpstream).toHaveBeenCalledTimes(1)
+    expect(mockCommands.reparentStackOntoMergedUpstream).toHaveBeenCalledWith(
+      repoPath, probe.edge, probe.upstreamBranch, NODE_A_SHA, mergedDetectionFixture(),
+    )
+    expect(mockCommands.updateStack).toHaveBeenCalledTimes(1)
+    const written = mockCommands.updateStack.mock.calls[0][1] as Stack
+    expect(written.edges).toHaveLength(stack.edges.length)
+    expect(written.edges).toContainEqual(reparented)
+    expect(written.edges).not.toContainEqual(probe.edge)
+    expect(store.stateFor(repoPath).upstreamMergeBanner).toBeNull()
+    expect(store.stateFor(repoPath).upstreamMergeReparentedEdge).toEqual(reparented)
+    expect(store.stateFor(repoPath).upstreamMergeReparentError).toBeNull()
+  })
+
+  it('persists nothing when the engine refuses the reparent and keeps the banner standing', async () => {
+    const stack = diamondStackFixture()
+    const tips = deletedParentTips(stack)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
+    mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(reparentRefused('reparentParentBranchGoneUnmerged'))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, tips)
+
+    expect(await store.reparentOntoMergedUpstream(repoPath)).toBe(false)
+
+    expect(mockCommands.updateStack).not.toHaveBeenCalled()
+    expect(store.stateFor(repoPath).upstreamMergeBanner).not.toBeNull()
+    expect(store.stateFor(repoPath).upstreamMergeReparentedEdge).toBeNull()
+    const error = store.stateFor(repoPath).upstreamMergeReparentError
+    expect(error).not.toBeNull()
+    expect(stackRefusalMessage(error as IpcError)).toBe(STACK_REFUSAL_COPY.reparentParentBranchGoneUnmerged)
+  })
+
+  it('refuses an edge the engine did not reparent onto the announced new base', async () => {
+    const stack = diamondStackFixture()
+    const tips = deletedParentTips(stack)
+    const probe = stackUpstreamMergeProbes(stack, tips)[0]
+    const wrongBase = stackEdge(probe.edge.childBranch, probe.edge.parentBranch, probe.edge.forkOid)
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
+    mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok(wrongBase))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    await store.checkUpstreamMerges(repoPath, tips)
+
+    expect(await store.reparentOntoMergedUpstream(repoPath)).toBe(false)
+    expect(mockCommands.updateStack).not.toHaveBeenCalled()
+    expect(store.stateFor(repoPath).upstreamMergeReparentError?.code).toBe('validation')
   })
 
   it('rejects an unmodelled merge verdict instead of raising a banner from it', async () => {

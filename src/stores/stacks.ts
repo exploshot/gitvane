@@ -3,7 +3,9 @@ import { defineStore } from 'pinia'
 import {
   FOREIGN_STACK_TOOLS,
   foreignDetectionDigest,
+  isStack,
   isStackBackupRestore,
+  isStackEdge,
   isStackImportPreview,
   isStackList,
   isStackMergeDetection,
@@ -53,10 +55,13 @@ export type StackLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
 const DEFAULT_MERGE_PROVIDER_HINT: StackMergeProviderHint = 'unknown'
 
-interface UpstreamMergeBanner {
+// see NGG-458: parentTipOid is the tip the probe recorded, not a fresh ref
+// read — it is the only value that survives the parent branch being deleted.
+export interface UpstreamMergeBanner {
   stackId: string
   edge: StackEdge
   newBaseBranch: string
+  parentTipOid: string
   detection: StackMergeDetection
 }
 
@@ -94,6 +99,9 @@ interface StackRepoState {
   upstreamMergeError: IpcError | null
   upstreamMergeChecked: Set<string>
   upstreamMergeScanIncomplete: boolean
+  upstreamMergeReparentBusy: boolean
+  upstreamMergeReparentError: IpcError | null
+  upstreamMergeReparentedEdge: StackEdge | null
 
   importDetection: ForeignStackDetection
   importDismissed: boolean
@@ -116,6 +124,7 @@ function initialRepoState(): StackRepoState {
     joinNavigation: {}, joinNavigationError: null,
     upstreamMergeBanner: null, upstreamMergeError: null, upstreamMergeChecked: new Set<string>(),
     upstreamMergeScanIncomplete: false,
+    upstreamMergeReparentBusy: false, upstreamMergeReparentError: null, upstreamMergeReparentedEdge: null,
     importDetection: { kind: 'none' }, importDismissed: false, dismissedImportDigest: null,
     importReoffered: false, importBusy: false, importError: null,
     showHandoffNotice: false, handoffTool: null,
@@ -138,6 +147,16 @@ export function stackRefusalMessage(error: IpcError): string {
 
 function isRestackPreviewStaleRefusal(error: IpcError): boolean {
   return error.refusal?.kind === 'stack' && error.refusal.reason === 'restackPreviewStale'
+}
+
+function sameStackEdge(candidate: StackEdge, target: StackEdge): boolean {
+  return candidate.childBranch === target.childBranch &&
+    candidate.parentBranch === target.parentBranch &&
+    candidate.primary === target.primary
+}
+
+export function upstreamMergeReparentOffered(banner: UpstreamMergeBanner | null): boolean {
+  return banner !== null && banner.detection.kind === 'merged'
 }
 
 function newJobId(prefix: string): JobId {
@@ -439,6 +458,7 @@ export const useStacksStore = defineStore('stacks', {
             stackId,
             edge: probe.edge,
             newBaseBranch: probe.upstreamBranch,
+            parentTipOid: probe.parentTipOid,
             detection: result.data,
           }
         }
@@ -509,6 +529,58 @@ export const useStacksStore = defineStore('stacks', {
       if (stack === null) return false
       this.selectStack(repoPath, stackId)
       return this.previewRestack(repoPath, stack)
+    },
+    // see NGG-458: the engine re-reads the merge and refuses a stale or forged
+    // claim, so the only mutation here is the updateStack that persists the
+    // edge it returned. A refused reparent writes nothing.
+    async reparentOntoMergedUpstream(repoPath: string): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      const banner = state.upstreamMergeBanner
+      if (state.upstreamMergeReparentBusy || !upstreamMergeReparentOffered(banner) || banner === null) return false
+      const stack = state.stacks.find((candidate) => candidate.id === banner.stackId) ?? null
+      if (stack === null) return false
+      if (stack.edges.filter((edge) => sameStackEdge(edge, banner.edge)).length !== 1) {
+        state.upstreamMergeReparentError = malformedPayloadError()
+        return false
+      }
+      state.upstreamMergeReparentBusy = true
+      state.upstreamMergeReparentError = null
+      state.upstreamMergeReparentedEdge = null
+      try {
+        const result = await commands.reparentStackOntoMergedUpstream(
+          repoPath, banner.edge, banner.newBaseBranch, banner.parentTipOid, banner.detection,
+        )
+        if (result.status === 'error') {
+          state.upstreamMergeReparentError = result.error
+          return false
+        }
+        if (!isStackEdge(result.data) || result.data.childBranch !== banner.edge.childBranch
+          || result.data.parentBranch !== banner.newBaseBranch) {
+          state.upstreamMergeReparentError = malformedPayloadError()
+          return false
+        }
+        const reparented = result.data
+        const edges = stack.edges.map((edge) => sameStackEdge(edge, banner.edge) ? reparented : edge)
+        const persisted = await commands.updateStack(repoPath, { ...stack, edges })
+        if (persisted.status === 'error') {
+          state.upstreamMergeReparentError = persisted.error
+          return false
+        }
+        if (!isStack(persisted.data)) {
+          state.upstreamMergeReparentError = malformedPayloadError()
+          return false
+        }
+        state.upstreamMergeBanner = null
+        state.upstreamMergeReparentedEdge = reparented
+        await this.load(repoPath)
+        await this.afterMutation(repoPath)
+        return true
+      } catch (reason: unknown) {
+        state.upstreamMergeReparentError = rejectedIpcError(reason)
+        return false
+      } finally {
+        state.upstreamMergeReparentBusy = false
+      }
     },
     async detectImportable(repoPath: string, source: StackForeignStackSource = ipcForeignStackSource): Promise<void> {
       const state = this.repoState(repoPath)

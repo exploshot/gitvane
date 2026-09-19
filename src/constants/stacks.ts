@@ -114,6 +114,8 @@ export const STACK_MEMBERSHIP_KEEP_OPTIONS = ['existing', 'imported'] as const s
 
 export type StackRestoreRefusal = Extract<IpcStackRefusal, `restackRestore${string}`>
 
+export type StackReparentRefusal = Extract<IpcStackRefusal, `reparent${string}`>
+
 export const STACK_RESTORE_REFUSAL_COPY = {
   restackRestoreOperationUnfinished: 'This restack never completed, so it kept no restore point to undo from.',
   restackRestorePointMissing: 'A branch in this restack has no restore point, so the undo was refused.',
@@ -159,6 +161,11 @@ export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
   reparentDetectionMismatch: 'The repository no longer matches the merge this panel shows. GitVane re-read it and refused the reparent. Refresh the stack and check again.',
   reparentRecordedParentTipUnverifiable: 'The parent branch is gone and GitVane cannot find the commit it last recorded for it, so it cannot confirm the merge. Fetch the repository and try again.',
   reparentParentBranchGoneUnmerged: 'The parent branch is gone, but its work is not on the branch you are reparenting onto. GitVane refused rather than move the child onto a base that never took the parent.',
+  reparentRequiresMergedDetection: 'GitVane re-read the repository and the parent branch is not fully merged into the new base after all, so nothing moved.',
+  reparentSelfLoop: 'That reparent would put this branch on itself, so GitVane refused it.',
+  reparentTargetBranchEmpty: 'This reparent named no branch to move onto, so GitVane refused it.',
+  reparentTargetBranchInvalid: 'The branch this reparent would move onto is not a valid branch name, so GitVane refused it.',
+  reparentTargetBranchNotFound: 'The branch this reparent would move onto no longer exists in this repository. Fetch it and try again.',
   restackSyntheticAnchorBoundExceeded: `A branch in this stack needs a rebuilt anchor, but the history search passed ${STACK_RESTACK_MAX_REPLAY_COMMITS} commits without finding one. GitVane stopped rather than restack against the wrong base.`,
 } as const
 
@@ -237,6 +244,10 @@ export const STACK_COPY = {
     `Part of ${mergedBranch} was merged into ${newBaseBranch}, but ${unmatched} ${unmatched === 1 ? 'commit' : 'commits'} did not land. Review the restack preview before anything changes; ${childBranch} may still need a new base.`,
   upstreamMergeBannerAction: 'Review restack preview',
   upstreamMergeBannerDismiss: 'Dismiss',
+  upstreamMergeReparentAction: (childBranch: string, newBaseBranch: string) => `Move ${childBranch} onto ${newBaseBranch}`,
+  upstreamMergeReparenting: 'Moving the branch…',
+  upstreamMergeReparentFailed: 'The reparent was refused.',
+  upstreamMergeReparented: (childBranch: string, newBaseBranch: string) => `${childBranch} now sits on ${newBaseBranch} in this stack. Preview a restack to move its commits.`,
   upstreamMergeCheckFailed: 'Could not check whether an upstream branch was merged.',
   upstreamMergeCheckRetry: 'Check again',
   upstreamMergeScanIncomplete: 'Some stacked branches have not been checked for a merged upstream yet.',

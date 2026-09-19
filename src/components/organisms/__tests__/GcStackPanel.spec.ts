@@ -22,7 +22,7 @@ import {
   STACK_SHORT_OID_LENGTH,
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
-import type { StackRestoreRefusal } from '@/constants/stacks'
+import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
 import { useStacksStore } from '@/stores/stacks'
 import {
@@ -83,6 +83,7 @@ enableAutoUnmount(afterEach)
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
 const RAW_IPC_MESSAGE = 'restack preview generation 41 is stale'
+const REPARENT_REFUSAL_PREFIX = 'reparent'
 const staleRefusal = () => ({
   status: 'error' as const,
   error: {
@@ -111,8 +112,31 @@ function restoreRefusal(reason: StackRestoreRefusal): { status: 'error'; error: 
   }
 }
 
+function isStackReparentRefusal(value: string): value is StackReparentRefusal {
+  return value.startsWith(REPARENT_REFUSAL_PREFIX) && value in STACK_REFUSAL_COPY
+}
+
+function reparentRefusalReasons(): StackReparentRefusal[] {
+  return Object.keys(STACK_REFUSAL_COPY).filter(isStackReparentRefusal)
+}
+
+function reparentRefusal(reason: StackReparentRefusal): { status: 'error'; error: IpcError } {
+  return {
+    status: 'error',
+    error: {
+      code: 'stack',
+      message: RAW_IPC_MESSAGE,
+      refusal: { kind: 'stack', reason },
+    },
+  }
+}
+
 const repoPath = '/qa/gitvane'
 const EXPECTED_RESTORE_REFUSAL_COUNT = 7
+const EXPECTED_REPARENT_REFUSAL_COUNT = 8
+const DELETED_PARENT_BRANCH = 'feature/a'
+const REPARENTED_CHILD_BRANCH = 'feature/b'
+const TRUNK_BRANCH = 'main'
 const FAILURE_DETAIL = 'the restack engine stopped on feature/c'
 const MOVED_UNDO_BRANCHES = ['feature/b', 'feature/c']
 const UNMOVED_UNDO_BRANCHES = ['feature/a']
@@ -189,6 +213,20 @@ beforeEach(() => {
 function liveTips(stacks: readonly Stack[] = [], overrides: Readonly<Record<string, string>> = {}): ReadonlyMap<string, string> {
   const recorded = Object.fromEntries(stacks.flatMap((stack) => stack.nodes.map((node) => [node.branchName, node.tipOid])))
   return branchTipsFixture({ ...recorded, ...overrides })
+}
+
+function deletedParentStack(): Stack {
+  return diamondStackFixture({
+    nodes: [stackNode(DELETED_PARENT_BRANCH, NODE_A_SHA), stackNode(REPARENTED_CHILD_BRANCH, NODE_B_SHA)],
+    edges: [
+      stackEdge(DELETED_PARENT_BRANCH, TRUNK_BRANCH, TRUNK_SHA),
+      stackEdge(REPARENTED_CHILD_BRANCH, DELETED_PARENT_BRANCH, NODE_A_SHA),
+    ],
+  })
+}
+
+function deletedParentTips(stack: Stack): ReadonlyMap<string, string> {
+  return new Map([...liveTips([stack])].filter(([branchName]) => branchName !== DELETED_PARENT_BRANCH))
 }
 
 function seedBranches(pinia: Pinia, tips: ReadonlyMap<string, string>): void {
@@ -769,7 +807,79 @@ describe('GcStackPanel', () => {
     expect(banner.get('[data-stack-upstream-merge-kind]').text()).toBe(STACK_COPY.upstreamMergePartialHeading)
     expect(banner.get(`[data-stack-upstream-merge-child="${probes[0].edge.childBranch}"]`).text())
       .toBe(STACK_COPY.upstreamMergePartialBody(probes[0].edge.parentBranch, probes[0].upstreamBranch, probes[0].edge.childBranch, unmatched))
+    expect(banner.find('[data-stack-reparent-upstream-merge]').exists()).toBe(false)
     expect(mutatingCalls()).toBe(0)
+  })
+
+  it('reparents onto the merged upstream from the banner, with the tip recorded before the parent branch was deleted', async () => {
+    const stack = deletedParentStack()
+    const tips = deletedParentTips(stack)
+    expect(tips.has(DELETED_PARENT_BRANCH)).toBe(false)
+    expect([...tips.values()]).not.toContain(NODE_A_SHA)
+
+    const probes = stackUpstreamMergeProbes(stack, tips)
+    expect(probes.length).toBeGreaterThan(0)
+    const probe = probes[0]
+    expect(probe.edge.parentBranch).toBe(DELETED_PARENT_BRANCH)
+    expect(probe.parentTipOid).toBe(NODE_A_SHA)
+
+    const reparented = stackEdge(probe.edge.childBranch, probe.upstreamBranch, probe.edge.forkOid)
+    const persisted = { ...stack, edges: stack.edges.map((edge) => edge === probe.edge ? reparented : edge) }
+    expect(stackUpstreamMergeProbes(persisted, tips)).toHaveLength(0)
+    mockCommands.listStacksForRepository.mockResolvedValueOnce(ok([stack]))
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([persisted]))
+    mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
+    mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok(reparented))
+    mockCommands.updateStack.mockResolvedValue(ok(persisted))
+
+    const { wrapper } = panel(tips)
+    await flushPromises()
+
+    const action = wrapper.get('[data-ui="stacks.upstream-merge-banner"]').get('[data-stack-reparent-upstream-merge]')
+    expect(action.text()).toBe(STACK_COPY.upstreamMergeReparentAction(probe.edge.childBranch, probe.upstreamBranch))
+
+    await action.trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.reparentStackOntoMergedUpstream).toHaveBeenCalledWith(
+      repoPath, probe.edge, probe.upstreamBranch, NODE_A_SHA, mergedDetectionFixture(),
+    )
+    expect(mockCommands.updateStack).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-reparent-upstream-merge-done]').text())
+      .toBe(STACK_COPY.upstreamMergeReparented(reparented.childBranch, reparented.parentBranch))
+    expect(wrapper.find('[data-stack-reparent-upstream-merge-error]').exists()).toBe(false)
+  })
+
+  it('renders each reparent refusal in its own copy instead of the raw IPC message', async () => {
+    const reasons = reparentRefusalReasons()
+    expect(reasons.length).toBeGreaterThanOrEqual(EXPECTED_REPARENT_REFUSAL_COUNT)
+    const rendered = new Set<string>()
+
+    for (const reason of reasons) {
+      const stack = deletedParentStack()
+      const tips = deletedParentTips(stack)
+      mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+      mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
+      mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(reparentRefusal(reason))
+      mockCommands.updateStack.mockReset()
+
+      const { wrapper } = panel(tips)
+      await flushPromises()
+      await wrapper.get('[data-stack-reparent-upstream-merge]').trigger('click')
+      await flushPromises()
+
+      const message = wrapper.get('[data-stack-reparent-upstream-merge-error]').text()
+      expect(message).toContain(STACK_COPY.upstreamMergeReparentFailed)
+      expect(message).toContain(STACK_REFUSAL_COPY[reason])
+      expect(message).not.toContain(RAW_IPC_MESSAGE)
+      expect(mockCommands.updateStack).not.toHaveBeenCalled()
+      expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(true)
+      rendered.add(message)
+      wrapper.unmount()
+    }
+
+    expect(rendered.size).toBe(reasons.length)
   })
 
   it('resumes the merge scan after the banner is dismissed instead of leaving the rest unchecked', async () => {

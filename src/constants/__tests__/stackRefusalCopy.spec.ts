@@ -13,8 +13,10 @@ const COMMANDS_PATH = 'src-tauri/src/stack_commands.rs'
 const REFUSAL_ENUM = 'IpcStackRefusal'
 const REPLAY_BOUND_CONST = 'STACK_RESTACK_MAX_REPLAY_COMMITS'
 const ANCHOR_BOUND_REFUSAL = 'restackSyntheticAnchorBoundExceeded'
-const EXPECTED_REFUSAL_COPY_COUNT = 36
+const EXPECTED_REFUSAL_COPY_COUNT = 41
 const WIRED_BOUND_SITES = 4
+const REPARENT_PREFIX = 'reparent'
+const EXPECTED_REPARENT_REFUSAL_COUNT = 8
 
 const read = (path: string): string => readFileSync(resolve(ROOT, path), 'utf8')
 
@@ -37,6 +39,18 @@ describe('STACK_REFUSAL_COPY', () => {
     for (const refusal of covered) expect(declared).toContain(refusal)
     expect(declared).toContain(ANCHOR_BOUND_REFUSAL)
     expect(covered).toContain(ANCHOR_BOUND_REFUSAL)
+  })
+
+  // see NGG-458: the reparent action is the only caller of these refusals, so
+  // an uncovered one reaches the user as the raw IPC message.
+  it('gives every reparent refusal the Rust enum declares its own distinct copy', () => {
+    const declared = camelCasedRustEnumVariants(read(REFUSAL_PATH), REFUSAL_ENUM)
+    const declaredReparent = declared.filter((variant) => variant.startsWith(REPARENT_PREFIX))
+    expect(declaredReparent).toHaveLength(EXPECTED_REPARENT_REFUSAL_COUNT)
+
+    const covered = Object.entries(STACK_REFUSAL_COPY).filter(([refusal]) => refusal.startsWith(REPARENT_PREFIX))
+    expect(covered.map(([refusal]) => refusal).sort()).toEqual([...declaredReparent].sort())
+    expect(new Set(covered.map(([, message]) => message)).size).toBe(EXPECTED_REPARENT_REFUSAL_COUNT)
   })
 
   // see NGG-409: stackRefusalMessage discards the Rust message, so the bound

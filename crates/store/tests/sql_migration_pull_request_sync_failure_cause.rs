@@ -1,10 +1,9 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
 
 use crate::sql_support::{
-    open_in, provider_account, provider_repository, revert_through, scratch, BASE_TIMESTAMP,
+    open_before_durable, provider_account, provider_repository, revert_through, scratch, BASE_TIMESTAMP,
 };
 
 const MIGRATION_VERSION: &str = "00000000000022";
@@ -33,7 +32,7 @@ fn causes(connection: &mut SqliteConnection, table: &str) -> Vec<CauseRow> {
 #[test]
 fn migration_backfills_provider_causes_in_both_sync_state_tables() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
     revert_through(&mut connection, MIGRATION_VERSION);
 
     let account = provider_account();
@@ -60,7 +59,7 @@ fn migration_backfills_provider_causes_in_both_sync_state_tables() {
     .execute(&mut connection)
     .expect("legacy inbox sync failure");
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("cause migration");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     let repository_causes = causes(&mut connection, "pull_request_sync_state");
     assert_eq!(repository_causes.len(), EXPECTED_ROWS_PER_TABLE);

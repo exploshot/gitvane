@@ -1,9 +1,8 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
 
-use crate::sql_support::{open_in, revert_through, scratch, seeded_id};
+use crate::sql_support::{open_before_durable, revert_through, scratch, seeded_id};
 
 const FULL_PATH_VERSION: &str = "00000000000012";
 const ACCOUNT_SEED: &str = "c3";
@@ -77,7 +76,7 @@ fn full_path_column_present(connection: &mut SqliteConnection) -> bool {
 #[test]
 fn upgrading_past_the_full_path_migration_backfills_from_display_name() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, FULL_PATH_VERSION);
     assert!(
@@ -101,7 +100,7 @@ fn upgrading_past_the_full_path_migration_backfills_from_display_name() {
     let before = display_names_in_order(&mut connection);
     assert_eq!(before.len(), LEGACY_ROWS, "the migration must have legacy rows to backfill");
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     let after = full_paths_in_order(&mut connection);
     assert_eq!(after.len(), LEGACY_ROWS);
@@ -133,7 +132,7 @@ fn upgrading_past_the_full_path_migration_backfills_from_display_name() {
 #[test]
 fn upgrading_past_the_full_path_migration_disambiguates_duplicate_display_names() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, FULL_PATH_VERSION);
     insert_legacy_account(&mut connection);
@@ -153,7 +152,7 @@ fn upgrading_past_the_full_path_migration_disambiguates_duplicate_display_names(
     assert_eq!(before.len(), LEGACY_ROWS, "the migration must have duplicate rows to separate");
     assert_eq!(before[0], before[1], "both legacy rows must share one display_name");
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     let after = full_paths_in_order(&mut connection);
     assert_eq!(after.len(), LEGACY_ROWS);
@@ -169,7 +168,7 @@ fn upgrading_past_the_full_path_migration_disambiguates_duplicate_display_names(
 #[test]
 fn reverting_the_full_path_migration_drops_the_column_and_keeps_every_row() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, FULL_PATH_VERSION);
     insert_legacy_account(&mut connection);
@@ -179,7 +178,7 @@ fn reverting_the_full_path_migration_drops_the_column_and_keeps_every_row() {
         FIRST_REMOTE_ID,
         FIRST_DISPLAY_NAME,
     );
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
     assert!(full_path_column_present(&mut connection), "the migration must add the column");
     assert_eq!(full_paths_in_order(&mut connection), vec![FIRST_DISPLAY_NAME.to_string()]);
 

@@ -2,10 +2,9 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_in, revert_after, revert_through, scratch,
+    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through, scratch,
     seeded_id, user_table_names,
 };
 
@@ -108,7 +107,7 @@ fn catalog_names(connection: &mut SqliteConnection, object_type: &str) -> Vec<St
 #[test]
 fn upgrading_past_the_reviewer_migration_adds_the_table_to_a_populated_database() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, REVIEWER_VERSION);
     let before_tables = user_table_names(&mut connection);
@@ -139,7 +138,7 @@ fn upgrading_past_the_reviewer_migration_adds_the_table_to_a_populated_database(
         .iter()
         .any(|name| name == REVIEWER_LOGIN_INDEX));
     assert_eq!(pull_request_numbers(&mut connection), before);
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     let existing =
         store::list_pull_request_reviewers(&mut connection, &seeded_id(FIRST_PULL_REQUEST_SEED))
@@ -158,11 +157,11 @@ fn upgrading_past_the_reviewer_migration_adds_the_table_to_a_populated_database(
 #[test]
 fn the_reviewer_table_rejects_a_state_or_a_kind_outside_its_closed_set() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, REVIEWER_VERSION);
     insert_legacy_chain(&mut connection);
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     let accepted = insert_reviewer(
         &mut connection,
@@ -206,11 +205,11 @@ fn deleting_a_pull_request_deletes_its_reviewer_rows() {
     use store::sql_schema::pull_request::dsl as pull_request_dsl;
 
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, REVIEWER_VERSION);
     insert_legacy_chain(&mut connection);
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
     insert_reviewer(&mut connection, FIRST_PULL_REQUEST_SEED, "user", REVIEWER_LOGIN, "requested")
         .expect("reviewer inserted");
     insert_reviewer(&mut connection, SECOND_PULL_REQUEST_SEED, "team", REVIEWER_LOGIN, "requested")
@@ -245,11 +244,11 @@ fn deleting_a_pull_request_deletes_its_reviewer_rows() {
 #[test]
 fn reverting_the_reviewer_migration_drops_the_table_and_index_and_keeps_every_pull_request() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, REVIEWER_VERSION);
     insert_legacy_chain(&mut connection);
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
     insert_reviewer(&mut connection, FIRST_PULL_REQUEST_SEED, "user", REVIEWER_LOGIN, "requested")
         .expect("reviewer inserted");
     revert_after(&mut connection, REVIEWER_VERSION);

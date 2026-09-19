@@ -17,7 +17,8 @@ use store::{
 
 use crate::sql_support::{
     created_table_names, draft_comment, insert_provider_account_before_login,
-    insert_provider_repository_before_full_path, open_in, provider_account, provider_repository,
+    insert_provider_repository_before_full_path, open_before_durable, open_in, provider_account,
+    provider_repository,
     repository, revert_through, review_draft, scratch, seed_chain, seeded_id, seeded_oid,
     user_table_names, worktree, BASE_TIMESTAMP, DRAFT_COMMENT_ID_SEED, PROVIDER_ACCOUNT_ID_SEED,
     PROVIDER_REPOSITORY_ID_SEED, PULL_REQUEST_ID_SEED, REVIEW_DRAFT_ID_SEED,
@@ -62,10 +63,16 @@ fn sorted_expected_tables<'a>(sources: impl IntoIterator<Item = &'a str>) -> Vec
     expected
 }
 
-fn migrated_table_names() -> Vec<String> {
-    let mut expected: Vec<String> = SQL_TABLE_NAMES.iter().map(|name| name.to_string()).collect();
+fn latest_migrated_table_names() -> Vec<String> {
+    let mut expected: Vec<String> = SQL_TABLE_NAMES.iter().map(|name| (*name).to_owned()).collect();
     expected.sort();
     expected
+}
+
+fn historical_migrated_table_names() -> Vec<String> {
+    let directory = scratch();
+    let mut connection = open_before_durable(directory.path());
+    user_table_names(&mut connection)
 }
 
 fn primary_sync_scope() -> PullRequestSyncScope {
@@ -1110,7 +1117,7 @@ fn old_populated_schema_migration_preserving_drafts_and_comments() {
     assert!(!pre_tables.iter().any(|name| name == PULL_REQUEST_SYNC_STATE_TABLE));
     drop(connection);
 
-    let expected_post_tables = migrated_table_names();
+    let expected_post_tables = latest_migrated_table_names();
     assert!(expected_post_tables.len() > expected_pre_tables.len());
     let mut upgraded = open_migrated(&path).expect("migrated to latest schema");
     let post_tables = user_table_names(&mut upgraded);
@@ -1367,9 +1374,9 @@ fn migration3_upgrade_populated_schema1_and_2_preserving_ids_and_down_preserves_
     assert_eq!(sorted_table_names(&pre_tables), expected_pre_tables);
     drop(connection);
 
-    let expected_post_tables = migrated_table_names();
+    let expected_post_tables = historical_migrated_table_names();
     assert!(expected_post_tables.len() >= expected_pre_tables.len());
-    let mut upgraded = open_migrated(&path).expect("migrated to the latest schema");
+    let mut upgraded = open_before_durable(directory.path());
     let post_tables = user_table_names(&mut upgraded);
     assert_eq!(sorted_table_names(&post_tables), expected_post_tables);
 

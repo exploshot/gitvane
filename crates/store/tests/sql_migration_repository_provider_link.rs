@@ -1,10 +1,9 @@
 mod sql_support;
 
-use diesel_migrations::MigrationHarness;
 use store::{RecordId, RepositoryProviderLinkOutcome};
 
 use crate::sql_support::{
-    insert_provider_account_before_login, insert_provider_repository_before_full_path, open_in,
+    insert_provider_account_before_login, insert_provider_repository_before_full_path, open_before_durable,
     provider_account, provider_repository, repository, revert_through, scratch, seeded_id,
     user_table_names, BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
     REPOSITORY_ID_SEED,
@@ -16,7 +15,7 @@ const REPOSITORY_PROVIDER_LINK_TABLE: &str = "repository_provider_link";
 #[test]
 fn upgrading_past_the_repository_provider_link_migration_keeps_prior_rows() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, REPOSITORY_PROVIDER_LINK_VERSION);
 
@@ -32,7 +31,7 @@ fn upgrading_past_the_repository_provider_link_migration_keeps_prior_rows() {
     insert_provider_repository_before_full_path(&mut connection, &provider_repository())
         .expect("seeded provider repository");
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     let post_upgrade_tables = user_table_names(&mut connection);
     assert!(

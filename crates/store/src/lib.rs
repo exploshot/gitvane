@@ -15,6 +15,7 @@ mod db;
 mod durable;
 mod provider_profiles;
 mod recovery;
+mod redb_sqlite_migration;
 mod remote_consent;
 mod repository_configuration;
 mod schema;
@@ -24,9 +25,9 @@ mod view_state;
 
 pub use authorized_repository::{
     load_authorized_repositories, record_authorized_repository, remove_authorized_repository,
-    AuthorizedRepositoryGrant, AuthorizedRepositoryLoad, AUTHORIZED_REPOSITORY_ENCODING_VERSION,
-    AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES, AUTHORIZED_REPOSITORY_MAX_PATH_BYTES,
-    AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
+    AuthorizedRepositoryGrant, AuthorizedRepositoryLoad, DurableGrantee,
+    AUTHORIZED_REPOSITORY_ENCODING_VERSION, AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES,
+    AUTHORIZED_REPOSITORY_MAX_PATH_BYTES, AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
 };
 pub use commit_graph::{
     get_commit_graph, put_commit_graph, GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES,
@@ -34,13 +35,19 @@ pub use commit_graph::{
 pub use commit_nodes::{
     get_cached_commit_nodes, get_repository_cached_commit_nodes, put_cached_commit_nodes,
 };
-pub use db::{open_app_store, open_in_memory, open_or_create, StoreHandle};
+pub use db::{
+    open_app_store, open_for_durable_migration, open_in_memory, open_or_create, StoreHandle,
+};
 pub use durable::{
     get_app_settings, get_workspace_session, put_app_settings, put_workspace_session,
     store_identity, DURABLE_RECORD_BUDGET_BYTES, DURABLE_RECORD_ENCODING_VERSION,
 };
 pub use recovery::{
     get_or_compute_commit_graph, get_or_compute_commit_graph_report, CommitGraphRead,
+};
+pub use redb_sqlite_migration::{
+    initialize_fresh_durable_state, migrate_legacy_durable_state, LegacyDurableMigration,
+    FRESH_DURABLE_MIGRATION_ID, LEGACY_DURABLE_MIGRATION_ID, LEGACY_DURABLE_TABLE_COUNT,
 };
 pub use schema::{
     commit_graph_cache_key, durable_table_registry, worktree_view_state_key,

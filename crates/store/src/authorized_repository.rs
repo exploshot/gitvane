@@ -1,16 +1,32 @@
 use std::fmt::Display;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use redb::{Database, ReadableTable, TableHandle};
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 
-use crate::schema::AUTHORIZED_REPOSITORY_TABLE;
+use crate::sql::durable_records;
+use crate::sql::tables::DURABLE_AUTHORIZED_REPOSITORIES_TABLE;
+use crate::SqlStore;
 
 pub const AUTHORIZED_REPOSITORY_ENCODING_VERSION: u8 = 1;
 pub const AUTHORIZED_REPOSITORY_MAX_PATH_BYTES: usize = 4096;
 pub const AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES: usize = 1024;
 pub const AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES: usize = 8 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DurableGrantee {
+    Gui,
+    Cli,
+}
+
+impl DurableGrantee {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::Gui => "gui",
+            Self::Cli => "cli",
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AuthorizedRepositoryGrant {
@@ -20,7 +36,8 @@ pub struct AuthorizedRepositoryGrant {
 }
 
 pub fn record_authorized_repository(
-    database: &Database,
+    store: &SqlStore,
+    grantee: DurableGrantee,
     identity: &str,
     canonical_path: &str,
 ) -> Result<()> {
@@ -33,14 +50,16 @@ pub fn record_authorized_repository(
         granted_at_unix_seconds,
     };
     let value = encode_grant(&grant)?;
-    let transaction = database.begin_write().map_err(grant_error("begin_write"))?;
-    {
-        let mut table = transaction
-            .open_table(AUTHORIZED_REPOSITORY_TABLE)
-            .map_err(grant_error("open_table"))?;
-        table.insert(identity, value.as_slice()).map_err(grant_error("insert"))?;
-    }
-    transaction.commit().map_err(grant_error("commit"))
+    let identity = identity.to_owned();
+    store.call_blocking(move |connection| {
+        durable_records::security_put(
+            connection,
+            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            grantee.as_str(),
+            &identity,
+            &value,
+        )
+    })
 }
 
 #[derive(Debug)]
@@ -49,30 +68,42 @@ pub struct AuthorizedRepositoryLoad {
     pub recoveries: Vec<Error>,
 }
 
-pub fn load_authorized_repositories(database: &Database) -> Result<AuthorizedRepositoryLoad> {
-    let transaction = database.begin_read().map_err(grant_error("begin_read"))?;
-    let table =
-        transaction.open_table(AUTHORIZED_REPOSITORY_TABLE).map_err(grant_error("open_table"))?;
-    let mut load = AuthorizedRepositoryLoad { grants: Vec::new(), recoveries: Vec::new() };
-    for entry in table.iter().map_err(grant_error("iter"))? {
-        let (key, value) = entry.map_err(grant_error("read"))?;
-        match decode_grant(key.value(), value.value()) {
-            Ok(grant) => load.grants.push(grant),
-            Err(recovery) => load.recoveries.push(recovery),
+pub fn load_authorized_repositories(
+    store: &SqlStore,
+    grantee: DurableGrantee,
+) -> Result<AuthorizedRepositoryLoad> {
+    store.call_blocking(move |connection| {
+        let rows = durable_records::security_list(
+            connection,
+            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            grantee.as_str(),
+        )?;
+        let mut load = AuthorizedRepositoryLoad { grants: Vec::new(), recoveries: Vec::new() };
+        for row in rows {
+            match decode_grant(&row.record_key, &row.payload) {
+                Ok(grant) => load.grants.push(grant),
+                Err(recovery) => load.recoveries.push(recovery),
+            }
         }
-    }
-    Ok(load)
+        Ok(load)
+    })
 }
 
-pub fn remove_authorized_repository(database: &Database, identity: &str) -> Result<bool> {
+pub fn remove_authorized_repository(
+    store: &SqlStore,
+    grantee: DurableGrantee,
+    identity: &str,
+) -> Result<bool> {
     validate_identity(identity)?;
-    let transaction = database.begin_write().map_err(grant_error("begin_write"))?;
-    let mut table =
-        transaction.open_table(AUTHORIZED_REPOSITORY_TABLE).map_err(grant_error("open_table"))?;
-    let removed = table.remove(identity).map_err(grant_error("remove"))?.is_some();
-    drop(table);
-    transaction.commit().map_err(grant_error("commit"))?;
-    Ok(removed)
+    let identity = identity.to_owned();
+    store.call_blocking(move |connection| {
+        durable_records::security_remove(
+            connection,
+            DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+            grantee.as_str(),
+            &identity,
+        )
+    })
 }
 
 fn encode_grant(grant: &AuthorizedRepositoryGrant) -> Result<Vec<u8>> {
@@ -85,7 +116,7 @@ fn encode_grant(grant: &AuthorizedRepositoryGrant) -> Result<Vec<u8>> {
     Ok(value)
 }
 
-fn decode_grant(identity: &str, value: &[u8]) -> Result<AuthorizedRepositoryGrant> {
+pub(crate) fn decode_grant(identity: &str, value: &[u8]) -> Result<AuthorizedRepositoryGrant> {
     validate_identity(identity)?;
     if value.len() > AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES
         || value.first() != Some(&AUTHORIZED_REPOSITORY_ENCODING_VERSION)
@@ -126,13 +157,13 @@ fn current_unix_seconds() -> Result<i64> {
         .duration_since(UNIX_EPOCH)
         .map_err(|error| Error::Store {
             operation: "current_unix_seconds",
-            table: AUTHORIZED_REPOSITORY_TABLE.name().to_owned(),
+            table: DURABLE_AUTHORIZED_REPOSITORIES_TABLE.to_owned(),
             detail: error.to_string(),
         })?
         .as_secs();
     i64::try_from(elapsed).map_err(|error| Error::Store {
         operation: "current_unix_seconds",
-        table: AUTHORIZED_REPOSITORY_TABLE.name().to_owned(),
+        table: DURABLE_AUTHORIZED_REPOSITORIES_TABLE.to_owned(),
         detail: error.to_string(),
     })
 }
@@ -140,7 +171,7 @@ fn current_unix_seconds() -> Result<i64> {
 fn invalid(detail: &str) -> Error {
     Error::Store {
         operation: "authorized_repository_validation",
-        table: AUTHORIZED_REPOSITORY_TABLE.name().to_owned(),
+        table: DURABLE_AUTHORIZED_REPOSITORIES_TABLE.to_owned(),
         detail: detail.to_owned(),
     }
 }
@@ -148,7 +179,7 @@ fn invalid(detail: &str) -> Error {
 fn grant_error<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
     move |error| Error::Store {
         operation,
-        table: AUTHORIZED_REPOSITORY_TABLE.name().to_owned(),
+        table: DURABLE_AUTHORIZED_REPOSITORIES_TABLE.to_owned(),
         detail: error.to_string(),
     }
 }

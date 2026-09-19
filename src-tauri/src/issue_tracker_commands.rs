@@ -63,14 +63,14 @@ pub fn persist_connected_tracker(
 }
 
 pub struct TrackerService {
-    store: Arc<store::StoreHandle>,
+    store: Arc<store::SqlStore>,
     edits: Mutex<()>,
     cache: PreviewCache,
     assets: Arc<TrackerAssets>,
 }
 
 impl TrackerService {
-    pub fn new(store: Arc<store::StoreHandle>) -> Self {
+    pub fn new(store: Arc<store::SqlStore>) -> Self {
         Self {
             store,
             edits: Mutex::new(()),
@@ -91,7 +91,7 @@ impl TrackerService {
             .transpose()?)
     }
 
-    fn connection_for_prefix(
+    async fn connection_for_prefix(
         &self,
         bindings: &[RepositoryTrackerBinding],
         connection_id: &str,
@@ -103,13 +103,25 @@ impl TrackerService {
         }) {
             return Err(invalid("issue prefix is not configured for this repository").into());
         }
-        store::get_tracker_connection(&self.store, connection_id)?
+        let store = Arc::clone(&self.store);
+        let connection_id = connection_id.to_owned();
+        blocking_store(move || store::get_tracker_connection(&store, &connection_id))
+            .await?
             .ok_or_else(|| invalid("issue tracker connection is not configured").into())
     }
 }
 
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
+}
+
+async fn blocking_store<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, Error> + Send + 'static,
+) -> Result<T, IpcError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| Error::Ipc { detail: "issue tracker storage task failed".to_owned() })?
+        .map_err(IpcError::from)
 }
 
 fn issue_prefix(issue_id: &str) -> Result<&str, IpcError> {
@@ -124,7 +136,8 @@ pub async fn list_issue_tracker_connections(
     service: State<'_, Arc<TrackerService>>,
 ) -> Result<Vec<TrackerConnection>, IpcError> {
     let _edit = service.edits.lock().await;
-    Ok(store::list_tracker_connections(&service.store)?)
+    let store = Arc::clone(&service.store);
+    blocking_store(move || store::list_tracker_connections(&store)).await
 }
 
 #[tauri::command]
@@ -137,19 +150,36 @@ pub async fn connect_issue_tracker(
     let _edit = service.edits.lock().await;
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
     store::validate_tracker_connection(&canonical)?;
-    let previous = store::get_tracker_connection(&service.store, &canonical.connection_id)?;
+    let store = Arc::clone(&service.store);
+    let connection_id = canonical.connection_id.clone();
+    let previous =
+        blocking_store(move || store::get_tracker_connection(&store, &connection_id)).await?;
     if previous.as_ref().is_some_and(|old| old.base_url != canonical.base_url) {
         return Err(invalid("remove the connection before changing its base URL").into());
     }
     service.invalidate_connection(&canonical.connection_id)?;
     let token = ApiToken::from_secret(access_token.into_bytes())?;
     issue_tracker::connect(&canonical, token).await?;
-    persist_connected_tracker(
-        canonical.clone(),
-        previous.is_some(),
-        || store::put_tracker_connection(&service.store, &canonical),
-        || issue_tracker::disconnect(&canonical),
-    )
+    let store = Arc::clone(&service.store);
+    let saved = canonical.clone();
+    match blocking_store(move || store::put_tracker_connection(&store, &saved)).await {
+        Ok(()) => Ok(TrackerConnectOutcome::Connected { connection: canonical }),
+        Err(metadata_error) if previous.is_some() => Ok(TrackerConnectOutcome::Partial {
+            connection: canonical,
+            credentials: TrackerCredentialState::Saved,
+            metadata_error,
+            cleanup_error: None,
+        }),
+        Err(metadata_error) => match issue_tracker::disconnect(&canonical) {
+            Ok(()) => Err(metadata_error),
+            Err(cleanup_error) => Ok(TrackerConnectOutcome::Partial {
+                connection: canonical,
+                credentials: TrackerCredentialState::CleanupUncertain,
+                metadata_error,
+                cleanup_error: Some(cleanup_error.into()),
+            }),
+        },
+    }
 }
 
 #[tauri::command]
@@ -160,14 +190,19 @@ pub async fn disconnect_issue_tracker(
 ) -> Result<(), IpcError> {
     let _edit = service.edits.lock().await;
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
-    let previous = store::get_tracker_connection(&service.store, &canonical.connection_id)?;
+    let store = Arc::clone(&service.store);
+    let connection_id = canonical.connection_id.clone();
+    let previous =
+        blocking_store(move || store::get_tracker_connection(&store, &connection_id)).await?;
     if previous.as_ref().is_some_and(|old| old.base_url != canonical.base_url) {
         return Err(invalid("issue tracker connection origin does not match").into());
     }
     service.invalidate_connection(&canonical.connection_id)?;
     issue_tracker::disconnect(&canonical)?;
     if previous.is_some() {
-        store::remove_tracker_connection(&service.store, &canonical.connection_id)?;
+        let store = Arc::clone(&service.store);
+        let connection_id = canonical.connection_id.clone();
+        blocking_store(move || store::remove_tracker_connection(&store, &connection_id)).await?;
     }
     Ok(())
 }
@@ -233,7 +268,7 @@ pub async fn get_issue_tracker_preview(
                 store::get_repository_tracker_bindings(&store, Path::new(&repo_path))
             })
             .await?;
-        let connection = service.connection_for_prefix(&bindings, &connection_id, prefix)?;
+        let connection = service.connection_for_prefix(&bindings, &connection_id, prefix).await?;
         (service.client(&connection)?, service.cache.snapshot(&connection_id)?)
     };
     match client {
@@ -261,7 +296,7 @@ pub async fn open_issue_tracker_issue(
         store::get_repository_tracker_bindings(&store, Path::new(&repo_path))
     })
     .await?;
-    let connection = service.connection_for_prefix(&bindings, &connection_id, prefix)?;
+    let connection = service.connection_for_prefix(&bindings, &connection_id, prefix).await?;
     let url = ValidatedTrackerConnection::new(&connection)?.issue_url(&issue_id)?;
     tauri_plugin_opener::open_url(url, None::<&str>).map_err(|_| Error::Ipc {
         detail: "could not open the issue in your browser".to_owned(),
@@ -287,7 +322,7 @@ pub async fn get_issue_tracker_asset(
                 store::get_repository_tracker_bindings(&store, Path::new(&repo_path))
             })
             .await?;
-        let connection = service.connection_for_prefix(&bindings, &connection_id, prefix)?;
+        let connection = service.connection_for_prefix(&bindings, &connection_id, prefix).await?;
         service.client(&connection)?.ok_or_else(|| Error::Provider {
             provider: "YouTrack".to_owned(),
             detail: "sign in to view issue images".to_owned(),

@@ -1,13 +1,15 @@
 use std::fmt::Display;
 
-use redb::{Database, ReadableTable, ReadableTableMetadata, TableHandle};
 use shared_errors::{Error, Result};
 use shared_types::provider::{
     ProviderDeployment, ProviderKind, ProviderOAuthGrant, ProviderProfile, ProviderTokenKind,
 };
 use url::Url;
 
-use crate::schema::PROVIDER_PROFILES_TABLE;
+use crate::sql::durable_records;
+use crate::sql::error::write_transaction;
+use crate::sql::tables::DURABLE_PROVIDER_PROFILES_TABLE;
+use crate::SqlStore;
 
 pub const PROVIDER_PROFILE_ENCODING_VERSION: u8 = 2;
 pub const PROVIDER_PROFILE_LEGACY_ENCODING_VERSION: u8 = 1;
@@ -19,6 +21,7 @@ const MAX_IDENTITY_BYTES: usize = 1024;
 const MAX_LABEL_BYTES: usize = 255;
 const CERT_BEGIN: &str = "-----BEGIN CERTIFICATE-----";
 const CERT_END: &str = "-----END CERTIFICATE-----";
+const PUT_OPERATION: &str = "put_provider_profile";
 
 pub struct ProviderProfileFailure {
     pub connection_id: String,
@@ -187,87 +190,84 @@ fn encode_profile(profile: &ProviderProfile) -> Result<Vec<u8>> {
     Ok(value)
 }
 
-pub fn preflight_provider_profile(database: &Database, profile: &ProviderProfile) -> Result<()> {
+pub fn preflight_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Result<()> {
     let _encoded = encode_profile(profile)?;
-    let transaction = database.begin_read().map_err(profile_error("begin_read"))?;
-    let table =
-        transaction.open_table(PROVIDER_PROFILES_TABLE).map_err(profile_error("open_table"))?;
-    if table.get(profile.account.connection_id.as_str()).map_err(profile_error("get"))?.is_none()
-        && table.len().map_err(profile_error("len"))? >= PROVIDER_PROFILE_LIMIT
-    {
-        return Err(invalid("provider profile limit reached"));
-    }
-    Ok(())
-}
-
-pub fn put_provider_profile(database: &Database, profile: &ProviderProfile) -> Result<()> {
-    let value = encode_profile(profile)?;
-    let transaction = database.begin_write().map_err(profile_error("begin_write"))?;
-    {
-        let mut table =
-            transaction.open_table(PROVIDER_PROFILES_TABLE).map_err(profile_error("open_table"))?;
-        if table
-            .get(profile.account.connection_id.as_str())
-            .map_err(profile_error("get"))?
-            .is_none()
-            && table.len().map_err(profile_error("len"))? >= PROVIDER_PROFILE_LIMIT
-        {
+    let id = profile.account.connection_id.clone();
+    store.call_blocking(move |connection| {
+        let exists =
+            durable_records::get(connection, DURABLE_PROVIDER_PROFILES_TABLE, &id)?.is_some();
+        let population = durable_records::count(connection, DURABLE_PROVIDER_PROFILES_TABLE)?;
+        if !exists && population >= PROVIDER_PROFILE_LIMIT {
             return Err(invalid("provider profile limit reached"));
         }
-        table
-            .insert(profile.account.connection_id.as_str(), value.as_slice())
-            .map_err(profile_error("insert"))?;
-    }
-    transaction.commit().map_err(profile_error("commit"))
+        Ok(())
+    })
 }
 
-pub fn get_provider_profile(database: &Database, id: &str) -> Result<Option<ProviderProfile>> {
+pub fn put_provider_profile(store: &SqlStore, profile: &ProviderProfile) -> Result<()> {
+    let value = encode_profile(profile)?;
+    let id = profile.account.connection_id.clone();
+    store.call_blocking(move |connection| {
+        write_transaction(
+            connection,
+            PUT_OPERATION,
+            DURABLE_PROVIDER_PROFILES_TABLE,
+            |connection| {
+                let exists =
+                    durable_records::get(connection, DURABLE_PROVIDER_PROFILES_TABLE, &id)?
+                        .is_some();
+                let population =
+                    durable_records::count(connection, DURABLE_PROVIDER_PROFILES_TABLE)?;
+                if !exists && population >= PROVIDER_PROFILE_LIMIT {
+                    return Err(invalid("provider profile limit reached"));
+                }
+                durable_records::put(connection, DURABLE_PROVIDER_PROFILES_TABLE, &id, &value)
+            },
+        )
+    })
+}
+
+pub fn get_provider_profile(store: &SqlStore, id: &str) -> Result<Option<ProviderProfile>> {
     validate_key(id)?;
-    let transaction = database.begin_read().map_err(profile_error("begin_read"))?;
-    let table =
-        transaction.open_table(PROVIDER_PROFILES_TABLE).map_err(profile_error("open_table"))?;
-    let profile = table
-        .get(id)
-        .map_err(profile_error("get"))?
-        .map(|value| decode_profile(id, value.value()))
-        .transpose();
-    profile
+    let id = id.to_owned();
+    let value = store.call_blocking({
+        let id = id.clone();
+        move |connection| durable_records::get(connection, DURABLE_PROVIDER_PROFILES_TABLE, &id)
+    })?;
+    value.map(|value| decode_profile(&id, &value)).transpose()
 }
 
-pub fn list_provider_profiles(database: &Database) -> Result<ProviderProfileLoad> {
-    let transaction = database.begin_read().map_err(profile_error("begin_read"))?;
-    let table =
-        transaction.open_table(PROVIDER_PROFILES_TABLE).map_err(profile_error("open_table"))?;
-    if table.len().map_err(profile_error("len"))? > PROVIDER_PROFILE_LIMIT {
+pub fn list_provider_profiles(store: &SqlStore) -> Result<ProviderProfileLoad> {
+    let rows = store.call_blocking(|connection| {
+        durable_records::list(connection, DURABLE_PROVIDER_PROFILES_TABLE)
+    })?;
+    if rows.len() as u64 > PROVIDER_PROFILE_LIMIT {
         return Err(invalid("provider profile table exceeds its row limit"));
     }
     let mut result = ProviderProfileLoad { profiles: Vec::new(), unavailable: Vec::new() };
-    for entry in table.iter().map_err(profile_error("iter"))? {
-        let (id, value) = entry.map_err(profile_error("read"))?;
-        match decode_profile(id.value(), value.value()) {
+    for row in rows {
+        match decode_profile(&row.record_key, &row.payload) {
             Ok(profile) => result.profiles.push(profile),
             Err(error) => result
                 .unavailable
-                .push(ProviderProfileFailure { connection_id: id.value().to_owned(), error }),
+                .push(ProviderProfileFailure { connection_id: row.record_key, error }),
         }
     }
     Ok(result)
 }
 
-pub fn remove_provider_profile(database: &Database, id: &str) -> Result<()> {
+pub fn remove_provider_profile(store: &SqlStore, id: &str) -> Result<()> {
     validate_key(id)?;
-    let transaction = database.begin_write().map_err(profile_error("begin_write"))?;
-    {
-        let mut table =
-            transaction.open_table(PROVIDER_PROFILES_TABLE).map_err(profile_error("open_table"))?;
-        if table.remove(id).map_err(profile_error("remove"))?.is_none() {
+    let id = id.to_owned();
+    store.call_blocking(move |connection| {
+        if !durable_records::remove(connection, DURABLE_PROVIDER_PROFILES_TABLE, &id)? {
             return Err(invalid("provider profile does not exist"));
         }
-    }
-    transaction.commit().map_err(profile_error("commit"))
+        Ok(())
+    })
 }
 
-fn decode_profile(id: &str, value: &[u8]) -> Result<ProviderProfile> {
+pub(crate) fn decode_profile(id: &str, value: &[u8]) -> Result<ProviderProfile> {
     validate_key(id)?;
     let supported = matches!(
         value.first(),
@@ -298,7 +298,7 @@ fn validate_key(id: &str) -> Result<()> {
 fn invalid(detail: &str) -> Error {
     Error::Store {
         operation: "provider_profile_validation",
-        table: PROVIDER_PROFILES_TABLE.name().to_owned(),
+        table: DURABLE_PROVIDER_PROFILES_TABLE.to_owned(),
         detail: detail.to_owned(),
     }
 }
@@ -306,7 +306,7 @@ fn invalid(detail: &str) -> Error {
 fn profile_error<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
     move |error| Error::Store {
         operation,
-        table: PROVIDER_PROFILES_TABLE.name().to_owned(),
+        table: DURABLE_PROVIDER_PROFILES_TABLE.to_owned(),
         detail: error.to_string(),
     }
 }

@@ -1,17 +1,21 @@
 use std::fmt::Display;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use redb::{Database, ReadableTable, ReadableTableMetadata, TableHandle};
 use shared_errors::{Error, Result};
 use shared_types::remote_consent::{
     RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest, MAX_REMOTE_CONSENT_KEY_BYTES,
 };
 
-use crate::schema::REMOTE_DEPLOYMENT_CONSENT_TABLE;
+use crate::authorized_repository::DurableGrantee;
+use crate::sql::durable_records;
+use crate::sql::error::write_transaction;
+use crate::sql::tables::DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE;
+use crate::SqlStore;
 
 pub const REMOTE_DEPLOYMENT_CONSENT_ENCODING_VERSION: u8 = 1;
 pub const REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES: usize = 8 * 1024;
 pub const REMOTE_DEPLOYMENT_CONSENT_LIMIT: u64 = 64;
+const PUT_OPERATION: &str = "put_remote_deployment_consent";
 
 #[derive(Debug)]
 pub struct RemoteDeploymentConsentLoad {
@@ -20,83 +24,115 @@ pub struct RemoteDeploymentConsentLoad {
 }
 
 pub fn record_remote_deployment_consent(
-    database: &Database,
+    store: &SqlStore,
+    grantee: DurableGrantee,
     request: &RemoteDeploymentConsentRequest,
 ) -> Result<RemoteDeploymentConsentGrant> {
     let grant =
         RemoteDeploymentConsentGrant::approve(request, current_unix_seconds()?).map_err(refusal)?;
-    put_remote_deployment_consent(database, &grant)?;
+    put_remote_deployment_consent(store, grantee, &grant)?;
     Ok(grant)
 }
 
 pub fn put_remote_deployment_consent(
-    database: &Database,
+    store: &SqlStore,
+    grantee: DurableGrantee,
     grant: &RemoteDeploymentConsentGrant,
 ) -> Result<()> {
     let key = grant.consent_key();
     validate_key(&key)?;
     let value = encode_grant(grant)?;
-    let transaction = database.begin_write().map_err(consent_error("begin_write"))?;
-    {
-        let mut table = transaction
-            .open_table(REMOTE_DEPLOYMENT_CONSENT_TABLE)
-            .map_err(consent_error("open_table"))?;
-        if table.get(key.as_str()).map_err(consent_error("get"))?.is_none()
-            && table.len().map_err(consent_error("len"))? >= REMOTE_DEPLOYMENT_CONSENT_LIMIT
-        {
-            return Err(invalid("remote deployment consent limit reached"));
-        }
-        table.insert(key.as_str(), value.as_slice()).map_err(consent_error("insert"))?;
-    }
-    transaction.commit().map_err(consent_error("commit"))
+    store.call_blocking(move |connection| {
+        write_transaction(
+            connection,
+            PUT_OPERATION,
+            DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+            |connection| {
+                let existing = durable_records::security_get(
+                    connection,
+                    DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+                    grantee.as_str(),
+                    &key,
+                )?;
+                let population = durable_records::security_list(
+                    connection,
+                    DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+                    grantee.as_str(),
+                )?
+                .len() as u64;
+                if existing.is_none() && population >= REMOTE_DEPLOYMENT_CONSENT_LIMIT {
+                    return Err(invalid("remote deployment consent limit reached"));
+                }
+                durable_records::security_put(
+                    connection,
+                    DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+                    grantee.as_str(),
+                    &key,
+                    &value,
+                )
+            },
+        )
+    })
 }
 
 pub fn get_remote_deployment_consent(
-    database: &Database,
+    store: &SqlStore,
+    grantee: DurableGrantee,
     key: &str,
 ) -> Result<Option<RemoteDeploymentConsentGrant>> {
     validate_key(key)?;
-    let transaction = database.begin_read().map_err(consent_error("begin_read"))?;
-    let table = transaction
-        .open_table(REMOTE_DEPLOYMENT_CONSENT_TABLE)
-        .map_err(consent_error("open_table"))?;
-    let grant = table
-        .get(key)
-        .map_err(consent_error("get"))?
-        .map(|value| decode_grant(key, value.value()))
-        .transpose();
-    grant
+    let key = key.to_owned();
+    store.call_blocking(move |connection| {
+        durable_records::security_get(
+            connection,
+            DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+            grantee.as_str(),
+            &key,
+        )?
+        .map(|value| decode_grant(&key, &value))
+        .transpose()
+    })
 }
 
-pub fn list_remote_deployment_consent(database: &Database) -> Result<RemoteDeploymentConsentLoad> {
-    let transaction = database.begin_read().map_err(consent_error("begin_read"))?;
-    let table = transaction
-        .open_table(REMOTE_DEPLOYMENT_CONSENT_TABLE)
-        .map_err(consent_error("open_table"))?;
-    if table.len().map_err(consent_error("len"))? > REMOTE_DEPLOYMENT_CONSENT_LIMIT {
-        return Err(invalid("remote deployment consent table exceeds its row limit"));
-    }
-    let mut load = RemoteDeploymentConsentLoad { grants: Vec::new(), recoveries: Vec::new() };
-    for entry in table.iter().map_err(consent_error("iter"))? {
-        let (key, value) = entry.map_err(consent_error("read"))?;
-        match decode_grant(key.value(), value.value()) {
-            Ok(grant) => load.grants.push(grant),
-            Err(recovery) => load.recoveries.push(recovery),
+pub fn list_remote_deployment_consent(
+    store: &SqlStore,
+    grantee: DurableGrantee,
+) -> Result<RemoteDeploymentConsentLoad> {
+    store.call_blocking(move |connection| {
+        let rows = durable_records::security_list(
+            connection,
+            DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+            grantee.as_str(),
+        )?;
+        if rows.len() as u64 > REMOTE_DEPLOYMENT_CONSENT_LIMIT {
+            return Err(invalid("remote deployment consent table exceeds its row limit"));
         }
-    }
-    Ok(load)
+        let mut load = RemoteDeploymentConsentLoad { grants: Vec::new(), recoveries: Vec::new() };
+        for row in rows {
+            match decode_grant(&row.record_key, &row.payload) {
+                Ok(grant) => load.grants.push(grant),
+                Err(recovery) => load.recoveries.push(recovery),
+            }
+        }
+        Ok(load)
+    })
 }
 
-pub fn remove_remote_deployment_consent(database: &Database, key: &str) -> Result<bool> {
+pub fn remove_remote_deployment_consent(
+    store: &SqlStore,
+    grantee: DurableGrantee,
+    key: &str,
+) -> Result<bool> {
     validate_key(key)?;
-    let transaction = database.begin_write().map_err(consent_error("begin_write"))?;
-    let mut table = transaction
-        .open_table(REMOTE_DEPLOYMENT_CONSENT_TABLE)
-        .map_err(consent_error("open_table"))?;
-    let removed = table.remove(key).map_err(consent_error("remove"))?.is_some();
-    drop(table);
-    transaction.commit().map_err(consent_error("commit"))?;
-    Ok(removed)
+    let key = key.to_owned();
+    store.call_blocking(move |connection| {
+        durable_records::security_remove(
+            connection,
+            DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+            grantee.as_str(),
+            &key,
+        )
+    })
 }
 
 fn encode_grant(grant: &RemoteDeploymentConsentGrant) -> Result<Vec<u8>> {
@@ -110,7 +146,7 @@ fn encode_grant(grant: &RemoteDeploymentConsentGrant) -> Result<Vec<u8>> {
     Ok(value)
 }
 
-fn decode_grant(key: &str, value: &[u8]) -> Result<RemoteDeploymentConsentGrant> {
+pub(crate) fn decode_grant(key: &str, value: &[u8]) -> Result<RemoteDeploymentConsentGrant> {
     validate_key(key)?;
     if value.len() > REMOTE_DEPLOYMENT_CONSENT_RECORD_BUDGET_BYTES
         || value.first() != Some(&REMOTE_DEPLOYMENT_CONSENT_ENCODING_VERSION)
@@ -151,7 +187,7 @@ fn refusal(error: shared_errors::RemoteConnectError) -> Error {
 fn invalid(detail: &str) -> Error {
     Error::Store {
         operation: "remote_deployment_consent_validation",
-        table: REMOTE_DEPLOYMENT_CONSENT_TABLE.name().to_owned(),
+        table: DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE.to_owned(),
         detail: detail.to_owned(),
     }
 }
@@ -159,7 +195,7 @@ fn invalid(detail: &str) -> Error {
 fn consent_error<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
     move |error| Error::Store {
         operation,
-        table: REMOTE_DEPLOYMENT_CONSENT_TABLE.name().to_owned(),
+        table: DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE.to_owned(),
         detail: error.to_string(),
     }
 }

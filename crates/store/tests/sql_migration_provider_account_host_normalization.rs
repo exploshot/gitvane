@@ -1,13 +1,12 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
 use shared_errors::Error;
 use store::{
     CredentialReference, ProviderAccountRecord, ProviderHost, StoredDeployment, StoredProviderKind,
 };
 
-use crate::sql_support::{open_in, revert_through, scratch, seeded_id};
+use crate::sql_support::{open_before_durable, revert_through, scratch, seeded_id};
 
 const HOST_NORMALIZATION_VERSION: &str = "00000000000013";
 const CREDENTIAL: &str = "keychain:github.com/ngg";
@@ -68,7 +67,7 @@ fn account_record(seed: &str, remote: &str, host: &str) -> ProviderAccountRecord
 #[test]
 fn upgrading_past_the_host_normalization_migration_normalizes_every_stored_host() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, HOST_NORMALIZATION_VERSION);
     for (seed, remote, stored, _) in LEGACY_HOST_CASES {
@@ -89,7 +88,7 @@ fn upgrading_past_the_host_normalization_migration_normalizes_every_stored_host(
         "no seeded row may already be normalized, or the migration proves nothing"
     );
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     let after = hosts_in_order(&mut connection);
     let expected: Vec<String> =
@@ -114,7 +113,7 @@ fn upgrading_past_the_host_normalization_migration_normalizes_every_stored_host(
 #[test]
 fn a_stored_host_the_normalization_cannot_represent_refuses_the_open_and_names_the_row() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, HOST_NORMALIZATION_VERSION);
     insert_legacy_account(
@@ -149,13 +148,13 @@ fn a_stored_host_the_normalization_cannot_represent_refuses_the_open_and_names_t
 #[test]
 fn reverting_the_host_normalization_migration_keeps_every_row() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, HOST_NORMALIZATION_VERSION);
     for (seed, remote, stored, _) in LEGACY_HOST_CASES {
         insert_legacy_account(&mut connection, seed, stored, remote);
     }
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
     let normalized = hosts_in_order(&mut connection);
     assert_eq!(normalized.len(), LEGACY_HOST_CASES.len());
 
@@ -173,7 +172,7 @@ fn reverting_the_host_normalization_migration_keeps_every_row() {
 #[test]
 fn listing_every_provider_account_survives_an_address_literal_host() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     let mut written = 0usize;
     for (seed, remote, host) in WHOLE_TABLE_HOSTS {
@@ -184,7 +183,7 @@ fn listing_every_provider_account_survives_an_address_literal_host() {
     assert_eq!(written, WHOLE_TABLE_HOSTS.len());
     assert!(WHOLE_TABLE_HOSTS.iter().any(|(_, _, host)| host.starts_with('[')));
 
-    let mut reopened = open_in(directory.path());
+    let mut reopened = open_before_durable(directory.path());
     let listed = store::list_provider_accounts(&mut reopened).expect("provider account listing");
     assert_eq!(listed.len(), WHOLE_TABLE_HOSTS.len(), "listed accounts: {listed:?}");
     for (seed, _, host) in WHOLE_TABLE_HOSTS {

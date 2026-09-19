@@ -2,6 +2,88 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    durable_account_registry (record_key) {
+        record_key -> Text,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
+    durable_app_settings (record_key) {
+        record_key -> Text,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
+    durable_authorized_repositories (grantee, record_key) {
+        grantee -> Text,
+        record_key -> Text,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
+    durable_import_completion (singleton) {
+        singleton -> Integer,
+        migration_id -> Text,
+        source_path -> Text,
+        source_version -> Integer,
+        imported_counts -> Text,
+    }
+}
+
+diesel::table! {
+    durable_provider_profiles (record_key) {
+        record_key -> Text,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
+    durable_remote_deployment_consent (grantee, record_key) {
+        grantee -> Text,
+        record_key -> Text,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
+    durable_repository_configuration (record_key) {
+        record_key -> Text,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
+    durable_tracker_bindings (record_key) {
+        record_key -> Text,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
+    durable_tracker_connections (record_key) {
+        record_key -> Text,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
+    durable_workspace_session (record_key) {
+        record_key -> Text,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
+    durable_worktree_view_state (record_key) {
+        record_key -> Text,
+        payload -> Binary,
+    }
+}
+
+diesel::table! {
     conditional_request_validator (account_scope, request_key) {
         account_scope -> Text,
         request_key -> Text,
@@ -332,6 +414,17 @@ diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    durable_account_registry,
+    durable_app_settings,
+    durable_authorized_repositories,
+    durable_import_completion,
+    durable_provider_profiles,
+    durable_remote_deployment_consent,
+    durable_repository_configuration,
+    durable_tracker_bindings,
+    durable_tracker_connections,
+    durable_workspace_session,
+    durable_worktree_view_state,
     conditional_request_validator,
     draft_comment,
     pr_inbox_last_used_filter,

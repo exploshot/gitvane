@@ -1,10 +1,12 @@
 use std::fmt::Display;
 
-use redb::{Database, ReadableTable, ReadableTableMetadata, TableHandle};
 use shared_errors::{AccountRegistryRejection as Rejection, Error, Result};
 use shared_types::account_registry::{AccountRegistry, MAX_ENCODED_REGISTRY_BYTES};
 
-use crate::schema::ACCOUNT_REGISTRY_TABLE;
+use crate::sql::durable_records;
+use crate::sql::error::write_transaction;
+use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;
+use crate::SqlStore;
 
 pub const ACCOUNT_REGISTRY_ENCODING_VERSION: u8 = 1;
 const ACCOUNT_REGISTRY_ENVELOPE_BYTES: usize = 1;
@@ -20,48 +22,58 @@ const UNSUPPORTED_ENCODING: &str = "account registry record has an unsupported e
 const RECORD_TOO_LARGE: &str = "account registry record exceeds its size limit";
 const TABLE_OVER_LIMIT: &str = "account registry table exceeds its row limit";
 const VALIDATION_OPERATION: &str = "account_registry_validation";
+const PUT_OPERATION: &str = "put_account_registry";
 
-pub fn put_account_registry(database: &Database, registry: &AccountRegistry) -> Result<()> {
+pub fn put_account_registry(store: &SqlStore, registry: &AccountRegistry) -> Result<()> {
     let value = encode(registry)?;
-    let transaction = database.begin_write().map_err(registry_error("begin_write"))?;
-    {
-        let mut table =
-            transaction.open_table(ACCOUNT_REGISTRY_TABLE).map_err(registry_error("open_table"))?;
-        let occupied = table.len().map_err(registry_error("len"))?;
-        let replacing =
-            table.get(ACCOUNT_REGISTRY_CURRENT_KEY).map_err(registry_error("get"))?.is_some();
-        if !replacing && occupied >= ACCOUNT_REGISTRY_TABLE_LIMIT {
+    store.call_blocking(move |connection| {
+        write_transaction(connection, PUT_OPERATION, DURABLE_ACCOUNT_REGISTRY_TABLE, |connection| {
+            let occupied = durable_records::count(connection, DURABLE_ACCOUNT_REGISTRY_TABLE)?;
+            let replacing = durable_records::get(
+                connection,
+                DURABLE_ACCOUNT_REGISTRY_TABLE,
+                ACCOUNT_REGISTRY_CURRENT_KEY,
+            )?
+            .is_some();
+            if !replacing && occupied >= ACCOUNT_REGISTRY_TABLE_LIMIT {
+                return Err(invalid(TABLE_OVER_LIMIT));
+            }
+            durable_records::put(
+                connection,
+                DURABLE_ACCOUNT_REGISTRY_TABLE,
+                ACCOUNT_REGISTRY_CURRENT_KEY,
+                &value,
+            )
+        })
+    })
+}
+
+pub fn get_account_registry(store: &SqlStore) -> Result<Option<AccountRegistry>> {
+    store.call_blocking(|connection| {
+        if durable_records::count(connection, DURABLE_ACCOUNT_REGISTRY_TABLE)?
+            > ACCOUNT_REGISTRY_TABLE_LIMIT
+        {
             return Err(invalid(TABLE_OVER_LIMIT));
         }
-        table
-            .insert(ACCOUNT_REGISTRY_CURRENT_KEY, value.as_slice())
-            .map_err(registry_error("insert"))?;
-    }
-    transaction.commit().map_err(registry_error("commit"))
-}
-
-pub fn get_account_registry(database: &Database) -> Result<Option<AccountRegistry>> {
-    let transaction = database.begin_read().map_err(registry_error("begin_read"))?;
-    let table =
-        transaction.open_table(ACCOUNT_REGISTRY_TABLE).map_err(registry_error("open_table"))?;
-    if table.len().map_err(registry_error("len"))? > ACCOUNT_REGISTRY_TABLE_LIMIT {
-        return Err(invalid(TABLE_OVER_LIMIT));
-    }
-    table
-        .get(ACCOUNT_REGISTRY_CURRENT_KEY)
-        .map_err(registry_error("get"))?
-        .map(|value| decode(value.value()))
+        durable_records::get(
+            connection,
+            DURABLE_ACCOUNT_REGISTRY_TABLE,
+            ACCOUNT_REGISTRY_CURRENT_KEY,
+        )?
+        .map(|value| decode(&value))
         .transpose()
+    })
 }
 
-pub fn clear_account_registry(database: &Database) -> Result<()> {
-    let transaction = database.begin_write().map_err(registry_error("begin_write"))?;
-    {
-        let mut table =
-            transaction.open_table(ACCOUNT_REGISTRY_TABLE).map_err(registry_error("open_table"))?;
-        table.remove(ACCOUNT_REGISTRY_CURRENT_KEY).map_err(registry_error("remove"))?;
-    }
-    transaction.commit().map_err(registry_error("commit"))
+pub fn clear_account_registry(store: &SqlStore) -> Result<()> {
+    store.call_blocking(|connection| {
+        durable_records::remove(
+            connection,
+            DURABLE_ACCOUNT_REGISTRY_TABLE,
+            ACCOUNT_REGISTRY_CURRENT_KEY,
+        )
+        .map(drop)
+    })
 }
 
 fn encode(registry: &AccountRegistry) -> Result<Vec<u8>> {
@@ -75,7 +87,7 @@ fn encode(registry: &AccountRegistry) -> Result<Vec<u8>> {
     Ok(value)
 }
 
-fn decode(value: &[u8]) -> Result<AccountRegistry> {
+pub(crate) fn decode(value: &[u8]) -> Result<AccountRegistry> {
     if value.len() > ACCOUNT_REGISTRY_RECORD_BUDGET_BYTES
         || value.first() != Some(&ACCOUNT_REGISTRY_ENCODING_VERSION)
     {
@@ -94,7 +106,7 @@ fn refusal(reason: Rejection) -> Error {
 fn invalid(detail: &str) -> Error {
     Error::Store {
         operation: VALIDATION_OPERATION,
-        table: ACCOUNT_REGISTRY_TABLE.name().to_owned(),
+        table: DURABLE_ACCOUNT_REGISTRY_TABLE.to_owned(),
         detail: detail.to_owned(),
     }
 }
@@ -102,7 +114,7 @@ fn invalid(detail: &str) -> Error {
 fn registry_error<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
     move |error| Error::Store {
         operation,
-        table: ACCOUNT_REGISTRY_TABLE.name().to_owned(),
+        table: DURABLE_ACCOUNT_REGISTRY_TABLE.to_owned(),
         detail: error.to_string(),
     }
 }

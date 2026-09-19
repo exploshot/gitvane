@@ -40,14 +40,14 @@ impl HttpTransport for RefusingTransport {
 
 struct Fixture {
     _directory: tempfile::TempDir,
-    database: Arc<store::StoreHandle>,
+    database: Arc<store::SqlStore>,
     sql: Arc<store::SqlStore>,
 }
 
 fn fixture() -> Fixture {
     let directory = tempfile::tempdir().unwrap();
     let database =
-        Arc::new(store::open_or_create(&directory.path().join("profiles.redb")).unwrap());
+        Arc::new(store::open_app_sql_store(&directory.path().join("profiles-app")).unwrap());
     let sql = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
     Fixture { _directory: directory, database, sql }
 }

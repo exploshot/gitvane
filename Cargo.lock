@@ -3045,6 +3045,7 @@ dependencies = [
  "providers",
  "providers-remote",
  "reqwest",
+ "rusqlite",
  "serde",
  "serde_json",
  "sha2",

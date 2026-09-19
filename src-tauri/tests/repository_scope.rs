@@ -131,7 +131,7 @@ async fn a_persisted_workspace_session_does_not_authorise_its_repository() {
     let data = root.path().join("data");
     std::fs::create_dir(&data).unwrap();
     let repo = repository(root.path(), "session");
-    let store = store::open_app_store(&data).unwrap();
+    let sql_store = store::open_app_sql_store(&data).unwrap();
     let session = WorkspaceSession {
         tabs: vec![WorkspaceTab {
             id: "tab-1".to_owned(),
@@ -142,11 +142,14 @@ async fn a_persisted_workspace_session_does_not_authorise_its_repository() {
         }],
         active_tab_id: Some("tab-1".to_owned()),
     };
-    store::put_workspace_session(&store, &session).unwrap();
-    assert_eq!(store::get_workspace_session(&store).unwrap(), Some(session));
-    assert!(store::load_authorized_repositories(&store).unwrap().grants.is_empty());
+    store::put_workspace_session(&sql_store, &session).unwrap();
+    assert_eq!(store::get_workspace_session(&sql_store).unwrap(), Some(session));
+    assert!(store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
+        .unwrap()
+        .grants
+        .is_empty());
 
-    let seeded = seed_repository_scope(&store).unwrap();
+    let seeded = seed_repository_scope(&sql_store).unwrap();
     assert_eq!(seeded.restored, 0);
     assert_eq!(seeded.unavailable, 0);
     assert_eq!(seeded.mismatched, 0);
@@ -155,8 +158,14 @@ async fn a_persisted_workspace_session_does_not_authorise_its_repository() {
     assert_eq!(refused, opaque_refusal());
 
     let identity = repository_identity_from_directory(&repo).unwrap();
-    store::record_authorized_repository(&store, identity.as_str(), &text(&repo)).unwrap();
-    let seeded = seed_repository_scope(&store).unwrap();
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        identity.as_str(),
+        &text(&repo),
+    )
+    .unwrap();
+    let seeded = seed_repository_scope(&sql_store).unwrap();
     assert_eq!(seeded.restored, 1);
     assert_eq!(seeded.unavailable, 0);
     assert_eq!(seeded.mismatched, 0);
@@ -189,14 +198,26 @@ async fn revoking_a_grant_refuses_the_next_call() {
     let data = root.path().join("data");
     std::fs::create_dir(&data).unwrap();
     let repo = repository(root.path(), "revoked");
-    let store = store::open_app_store(&data).unwrap();
+    let sql_store = store::open_app_sql_store(&data).unwrap();
     let identity = enroll(&repo);
-    store::record_authorized_repository(&store, &identity, &text(&repo)).unwrap();
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        &identity,
+        &text(&repo),
+    )
+    .unwrap();
     assert!(!list_branches(text(&repo)).await.unwrap().is_empty());
 
-    assert!(store::remove_authorized_repository(&store, &identity).unwrap());
+    assert!(
+        store::remove_authorized_repository(&sql_store, store::DurableGrantee::Gui, &identity,)
+            .unwrap()
+    );
     assert!(remove_repository_grant(&identity).unwrap());
-    assert!(store::load_authorized_repositories(&store).unwrap().grants.is_empty());
+    assert!(store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
+        .unwrap()
+        .grants
+        .is_empty());
 
     let refused = list_branches(text(&repo)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
@@ -210,17 +231,24 @@ async fn a_recorded_identity_that_no_longer_matches_its_path_is_not_restored() {
     std::fs::create_dir(&data).unwrap();
     let recorded = repository(root.path(), "mismatch-recorded");
     let occupant = repository(root.path(), "mismatch-occupant");
-    let store = store::open_app_store(&data).unwrap();
+    let sql_store = store::open_app_sql_store(&data).unwrap();
 
     let stale_identity = repository_identity_from_directory(&recorded).unwrap();
     let occupant_identity = repository_identity_from_directory(&occupant).unwrap();
     assert_ne!(stale_identity.as_str(), occupant_identity.as_str());
-    store::record_authorized_repository(&store, stale_identity.as_str(), &text(&occupant)).unwrap();
-    let stored = store::load_authorized_repositories(&store).unwrap();
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        stale_identity.as_str(),
+        &text(&occupant),
+    )
+    .unwrap();
+    let stored =
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
     assert_eq!(stored.grants.len(), 1, "the fixture must record exactly one stale grant");
     assert!(stored.recoveries.is_empty());
 
-    let seeded = seed_repository_scope(&store).unwrap();
+    let seeded = seed_repository_scope(&sql_store).unwrap();
     assert_eq!(seeded.mismatched, 1);
     assert_eq!(seeded.restored, 0);
     assert_eq!(seeded.unavailable, 0);
@@ -228,7 +256,10 @@ async fn a_recorded_identity_that_no_longer_matches_its_path_is_not_restored() {
 
     let refused = list_branches(text(&occupant)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
-    assert!(store::load_authorized_repositories(&store).unwrap().grants.is_empty());
+    assert!(store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
+        .unwrap()
+        .grants
+        .is_empty());
 }
 
 #[tokio::test]
@@ -238,20 +269,35 @@ async fn revoking_a_mismatched_grant_reports_no_success_and_leaves_nothing_reach
     std::fs::create_dir(&data).unwrap();
     let recorded = repository(root.path(), "revoke-mismatch-recorded");
     let occupant = repository(root.path(), "revoke-mismatch-occupant");
-    let store = store::open_app_store(&data).unwrap();
+    let sql_store = store::open_app_sql_store(&data).unwrap();
 
     let stale_identity = repository_identity_from_directory(&recorded).unwrap();
-    store::record_authorized_repository(&store, stale_identity.as_str(), &text(&occupant)).unwrap();
-    assert_eq!(store::load_authorized_repositories(&store).unwrap().grants.len(), 1);
-    seed_repository_scope(&store).unwrap();
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        stale_identity.as_str(),
+        &text(&occupant),
+    )
+    .unwrap();
+    assert_eq!(
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
+            .unwrap()
+            .grants
+            .len(),
+        1
+    );
+    seed_repository_scope(&sql_store).unwrap();
 
     assert!(
-        !revoke_repository_scope(&store, stale_identity.as_str()).unwrap(),
+        !revoke_repository_scope(&sql_store, stale_identity.as_str()).unwrap(),
         "a grant that was never restored must not report a successful revocation"
     );
     let refused = list_branches(text(&occupant)).await.unwrap_err();
     assert_eq!(refused, opaque_refusal());
-    assert!(store::load_authorized_repositories(&store).unwrap().grants.is_empty());
+    assert!(store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
+        .unwrap()
+        .grants
+        .is_empty());
 }
 
 #[tokio::test]
@@ -260,30 +306,39 @@ async fn a_corrupt_grant_row_does_not_stop_the_remaining_grants_from_seeding() {
     let data = root.path().join("data");
     std::fs::create_dir(&data).unwrap();
     let repo = repository(root.path(), "seed-recovery");
-    let store = store::open_app_store(&data).unwrap();
+    let sql_store = store::open_app_sql_store(&data).unwrap();
 
     let identity = repository_identity_from_directory(&repo).unwrap();
-    store::record_authorized_repository(&store, identity.as_str(), &text(&repo)).unwrap();
-    let write = store.begin_write().unwrap();
-    {
-        let mut table = write.open_table(store::AUTHORIZED_REPOSITORY_TABLE).unwrap();
-        table.insert("directory:404:404", b"\x01 not a grant".as_slice()).unwrap();
-    }
-    write.commit().unwrap();
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        identity.as_str(),
+        &text(&repo),
+    )
+    .unwrap();
+    rusqlite::Connection::open(data.join("state.sqlite3"))
+        .unwrap()
+        .execute(
+            "INSERT INTO durable_authorized_repositories (grantee, record_key, payload) \
+             VALUES (?1, ?2, ?3)",
+            ("gui", "directory:404:404", vec![1_u8, b' ']),
+        )
+        .unwrap();
 
-    let load = store::load_authorized_repositories(&store).unwrap();
+    let load = store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
     assert_eq!(load.grants.len(), 1, "the fixture must hold one decodable grant");
     assert_eq!(load.recoveries.len(), 1, "the fixture must hold one undecodable grant");
 
-    let seeded = seed_repository_scope(&store).unwrap();
+    let seeded = seed_repository_scope(&sql_store).unwrap();
     assert_eq!(seeded.restored, 1);
     assert_eq!(seeded.unreadable, 1);
     assert_eq!(seeded.mismatched, 0);
-    let visible = ngg::ipc::repository_grant_list(&store).unwrap();
+    let visible = ngg::ipc::repository_grant_list(&sql_store).unwrap();
     assert_eq!(visible.grants.len(), load.grants.len());
     assert_eq!(visible.unreadable_count, load.recoveries.len());
     assert!(visible.grants[0].active);
-    let preserved = store::load_authorized_repositories(&store).unwrap();
+    let preserved =
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
     assert_eq!(preserved.recoveries.len(), load.recoveries.len());
     assert_eq!(preserved.grants.len(), load.grants.len());
     assert!(!list_branches(text(&repo)).await.unwrap().is_empty());

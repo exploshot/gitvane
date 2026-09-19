@@ -27,7 +27,29 @@ pub const STACK_IMPORT_TABLE: &str = "stack_import";
 pub const STACK_OPERATION_TABLE: &str = "stack_operation";
 pub const STACK_OPERATION_STEP_TABLE: &str = "stack_operation_step";
 pub const STACK_NATIVE_CHAIN_OVERRIDE_TABLE: &str = "stack_native_chain_override";
-pub const SQL_TABLE_NAMES: [&str; 27] = [
+pub const DURABLE_APP_SETTINGS_TABLE: &str = "durable_app_settings";
+pub const DURABLE_WORKSPACE_SESSION_TABLE: &str = "durable_workspace_session";
+pub const DURABLE_WORKTREE_VIEW_STATE_TABLE: &str = "durable_worktree_view_state";
+pub const DURABLE_PROVIDER_PROFILES_TABLE: &str = "durable_provider_profiles";
+pub const DURABLE_AUTHORIZED_REPOSITORIES_TABLE: &str = "durable_authorized_repositories";
+pub const DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE: &str = "durable_remote_deployment_consent";
+pub const DURABLE_REPOSITORY_CONFIGURATION_TABLE: &str = "durable_repository_configuration";
+pub const DURABLE_ACCOUNT_REGISTRY_TABLE: &str = "durable_account_registry";
+pub const DURABLE_TRACKER_CONNECTIONS_TABLE: &str = "durable_tracker_connections";
+pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
+pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
+pub const SQL_TABLE_NAMES: [&str; 38] = [
+    DURABLE_APP_SETTINGS_TABLE,
+    DURABLE_WORKSPACE_SESSION_TABLE,
+    DURABLE_WORKTREE_VIEW_STATE_TABLE,
+    DURABLE_PROVIDER_PROFILES_TABLE,
+    DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
+    DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE,
+    DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+    DURABLE_ACCOUNT_REGISTRY_TABLE,
+    DURABLE_TRACKER_CONNECTIONS_TABLE,
+    DURABLE_TRACKER_BINDINGS_TABLE,
+    DURABLE_IMPORT_COMPLETION_TABLE,
     REPOSITORY_TABLE,
     WORKTREE_TABLE,
     PROVIDER_ACCOUNT_TABLE,

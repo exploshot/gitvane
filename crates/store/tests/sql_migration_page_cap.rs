@@ -1,14 +1,12 @@
 // see NGG-319
 mod sql_support;
 
-use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
-use store::{sql_database_path, MIGRATIONS};
 
 use crate::sql_support::{
-    insert_provider_account_before_login, insert_provider_repository_before_full_path,
-    provider_account, provider_repository, repository, revert_through, scratch, seeded_id,
+    apply_next_migration, insert_provider_account_before_login,
+    insert_provider_repository_before_full_path, open_before_durable, provider_account,
+    provider_repository, repository, revert_through, scratch, seeded_id,
     worktree, BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
 };
 
@@ -23,7 +21,6 @@ const MIGRATION_PAGE_CAP_VERSION: &str = "00000000000006";
 const MIGRATION_2_UP: &str =
     include_str!("../migrations/00000000000002_pull_request_sync_state/up.sql");
 
-const PRAGMA_FOREIGN_KEYS_ON: &str = "PRAGMA foreign_keys = ON;";
 const PRAGMA_TABLE_INFO_QUERY: &str = "PRAGMA table_info(pull_request_sync_state)";
 const SQLITE_MASTER_QUERY: &str =
     "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'pull_request_sync_state'";
@@ -44,7 +41,6 @@ const CHECKPOINT_PAGE_CAP: &str = "checkpoint_page_cap";
 const CHECKPOINT_OFFLINE: &str = "checkpoint_offline";
 const NON_EXISTENT_REPO_ID: &str = "non_existent_provider_repository_id";
 const STRICT_TABLE_MODIFIER: &str = ") STRICT";
-const NON_UTF8_PATH_MESSAGE: &str = "valid database path required";
 const EXPECTED_MIGRATION_2_FK: &str = "REFERENCES provider_repository(id) ON DELETE RESTRICT";
 const EXPECTED_MIGRATION_2_CHECK_GENERATION: &str = "CHECK (generation > 0)";
 const EXPECTED_MIGRATION_2_CHECK_REVISION: &str = "CHECK (revision >= 0)";
@@ -107,13 +103,6 @@ struct ColumnInfo {
     pk: i32,
 }
 
-fn open_test_connection(directory_path: &std::path::Path) -> SqliteConnection {
-    let path = sql_database_path(directory_path);
-    let mut connection = SqliteConnection::establish(path.to_str().expect(NON_UTF8_PATH_MESSAGE))
-        .expect("connection established");
-    connection.batch_execute(PRAGMA_FOREIGN_KEYS_ON).expect("foreign keys enabled");
-    connection
-}
 
 fn seed_entities_without_provider_repository(connection: &mut SqliteConnection) {
     store::upsert_repository(connection, &repository()).expect("repository");
@@ -177,9 +166,8 @@ fn normalize_sql(sql: &str) -> String {
 #[test]
 fn the_page_cap_failure_label_is_accepted_by_the_upgraded_check_constraint() {
     let directory = scratch();
-    let mut connection = open_test_connection(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
-    connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
     seed_base_entities(&mut connection);
 
     let repo_id = seeded_id(PROVIDER_REPOSITORY_ID_SEED).as_str().to_owned();
@@ -267,9 +255,8 @@ fn the_page_cap_failure_label_is_accepted_by_the_upgraded_check_constraint() {
 #[test]
 fn the_upgraded_table_preserves_every_pre_existing_sync_state_row() {
     let directory = scratch();
-    let mut connection = open_test_connection(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
-    connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
     revert_to_migration_two_schema(&mut connection);
 
     seed_base_entities_before_full_path_and_login(&mut connection);
@@ -316,7 +303,7 @@ fn the_upgraded_table_preserves_every_pre_existing_sync_state_row() {
 
     assert_eq!(pre_rows.len(), EXPECTED_INITIAL_POPULATION);
 
-    connection.run_pending_migrations(MIGRATIONS).expect("harness upgrade migration 6");
+    assert_eq!(apply_next_migration(&mut connection), MIGRATION_PAGE_CAP_VERSION);
 
     let post_rows = diesel::sql_query(SELECT_SYNC_STATE_ORDERED)
         .load::<SyncStateRow>(&mut connection)
@@ -340,9 +327,8 @@ fn the_upgraded_table_preserves_every_pre_existing_sync_state_row() {
 #[test]
 fn the_upgrade_rewrites_the_retired_interrupted_label() {
     let directory = scratch();
-    let mut connection = open_test_connection(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
-    connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
     revert_to_migration_two_schema(&mut connection);
 
     seed_base_entities_before_full_path_and_login(&mut connection);
@@ -368,7 +354,7 @@ fn the_upgrade_rewrites_the_retired_interrupted_label() {
     assert_eq!(pre_rows.len(), EXPECTED_REWRITE_POPULATION);
     assert_eq!(pre_rows[0].failure.as_deref(), Some(FAILURE_INTERRUPTED));
 
-    connection.run_pending_migrations(MIGRATIONS).expect("harness upgrade migration 6");
+    assert_eq!(apply_next_migration(&mut connection), MIGRATION_PAGE_CAP_VERSION);
 
     let post_rows = diesel::sql_query(SELECT_SYNC_STATE_ORDERED)
         .load::<SyncStateRow>(&mut connection)
@@ -381,9 +367,8 @@ fn the_upgrade_rewrites_the_retired_interrupted_label() {
 #[test]
 fn the_downgrade_rewrites_the_page_cap_label_to_the_previous_variant() {
     let directory = scratch();
-    let mut connection = open_test_connection(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
-    connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
     seed_base_entities(&mut connection);
     seed_second_provider_repository(&mut connection);
 
@@ -456,9 +441,8 @@ fn the_downgrade_rewrites_the_page_cap_label_to_the_previous_variant() {
 #[test]
 fn the_downgraded_table_matches_the_migration_two_schema() {
     let directory = scratch();
-    let mut connection = open_test_connection(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
-    connection.run_pending_migrations(MIGRATIONS).expect("harness run pending migrations");
     revert_to_migration_two_schema(&mut connection);
 
     let columns = diesel::sql_query(PRAGMA_TABLE_INFO_QUERY)

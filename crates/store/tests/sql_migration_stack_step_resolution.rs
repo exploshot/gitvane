@@ -2,11 +2,10 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
 use store::{StackOperationStateRecord, StoredStackResolutionTier, StoredStackStepState};
 
 use crate::sql_support::{
-    open_in, revert_through, scratch, seeded_id, stack, stack_edge, stack_node, stack_operation,
+    open_before_durable, revert_through, scratch, seeded_id, stack, stack_edge, stack_node, stack_operation,
     stack_step_resolved, STACK_REPOSITORY_IDENTITY,
 };
 
@@ -86,7 +85,7 @@ fn seed_stack(connection: &mut SqliteConnection) {
 #[test]
 fn upgrading_past_the_resolution_migration_leaves_every_legacy_step_unresolved() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, RESOLUTION_VERSION);
     assert!(
@@ -98,7 +97,7 @@ fn upgrading_past_the_resolution_migration_leaves_every_legacy_step_unresolved()
     let before = branches_in_order(&mut connection);
     assert_eq!(before.len(), LEGACY_STEPS, "the migration must have legacy steps to carry forward");
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     assert!(resolution_column_present(&mut connection), "the migration must add the column");
     let after = resolutions_in_order(&mut connection);
@@ -110,7 +109,7 @@ fn upgrading_past_the_resolution_migration_leaves_every_legacy_step_unresolved()
 #[test]
 fn reverting_the_resolution_migration_drops_the_column_and_keeps_every_step() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
     seed_stack(&mut connection);
 
     let operation = stack_operation(

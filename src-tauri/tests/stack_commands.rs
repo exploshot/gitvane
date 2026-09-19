@@ -1551,15 +1551,16 @@ async fn apply_refuses_overlapping_stack_membership_without_persisting_the_other
 async fn startup_recovery_scan_skips_an_unavailable_repository_and_still_finds_a_later_paused_restack(
 ) {
     common::initialize_desktop_workers();
-    let data_directory = tempfile::tempdir().unwrap();
-    let redb_store = store::open_app_store(data_directory.path()).unwrap();
+    let sql_store_directory = tempfile::tempdir().unwrap();
+    let sql_store = sql_store_fixture(sql_store_directory.path()).await;
 
     let unavailable_directory = tempfile::tempdir().unwrap();
     let unavailable_identity =
         ngg::ipc::dispatch::repository_identity_from_directory(unavailable_directory.path())
             .unwrap();
     store::record_authorized_repository(
-        &redb_store,
+        &sql_store,
+        store::DurableGrantee::Gui,
         unavailable_identity.as_str(),
         unavailable_directory.path().to_str().unwrap(),
     )
@@ -1572,12 +1573,19 @@ async fn startup_recovery_scan_skips_an_unavailable_repository_and_still_finds_a
     let paused_identity =
         ngg::ipc::dispatch::repository_identity_from_directory(paused_path).unwrap();
     store::record_authorized_repository(
-        &redb_store,
+        &sql_store,
+        store::DurableGrantee::Gui,
         paused_identity.as_str(),
         paused_path.to_str().unwrap(),
     )
     .unwrap();
-    assert_eq!(store::load_authorized_repositories(&redb_store).unwrap().grants.len(), 2);
+    assert_eq!(
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui)
+            .unwrap()
+            .grants
+            .len(),
+        2
+    );
 
     let repo_path = paused_path.to_str().unwrap().to_string();
     advance_trunk(paused_path, "trunk moved\n", "trunk moves conflictingly");
@@ -1585,8 +1593,6 @@ async fn startup_recovery_scan_skips_an_unavailable_repository_and_still_finds_a
         .await
         .unwrap();
 
-    let sql_store_directory = tempfile::tempdir().unwrap();
-    let sql_store = sql_store_fixture(sql_store_directory.path()).await;
     let operation = ngg::stack_commands::apply_stack_restack_impl(
         None,
         sql_store.clone(),
@@ -1600,7 +1606,7 @@ async fn startup_recovery_scan_skips_an_unavailable_repository_and_still_finds_a
     .unwrap();
     assert!(matches!(operation.state, StackOperationState::Paused { .. }));
 
-    let seed = ngg::ipc::recover_stack_operations(&redb_store, &sql_store).await.unwrap();
+    let seed = ngg::ipc::recover_stack_operations(&sql_store).await.unwrap();
 
     assert_eq!(seed.repositories_scanned, 1);
     assert_eq!(seed.repositories_unavailable, 1);

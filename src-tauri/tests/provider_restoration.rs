@@ -79,13 +79,12 @@ fn profile(id: u64) -> ProviderProfile {
 #[tokio::test]
 async fn reopening_restores_exact_account_credentials_and_keeps_missing_profiles_visible() {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("store.redb");
-    let database = store::open_or_create(&path).unwrap();
+    let database = sql_store(&directory);
     for id in [1, 2] {
         store::put_provider_profile(&database, &profile(id)).unwrap();
     }
     drop(database);
-    let database = Arc::new(store::open_or_create(&path).unwrap());
+    let database = sql_store(&directory);
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
     let service = ProviderService::with_credentials(
@@ -116,17 +115,15 @@ async fn reopening_restores_exact_account_credentials_and_keeps_missing_profiles
 #[tokio::test]
 async fn corrupt_profile_does_not_hide_a_valid_restored_account_or_touch_its_credential() {
     let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let database = sql_store(&directory);
     store::put_provider_profile(&database, &profile(1)).unwrap();
-    let write = database.begin_write().unwrap();
-    {
-        write
-            .open_table(store::PROVIDER_PROFILES_TABLE)
-            .unwrap()
-            .insert("corrupt", &[99_u8][..])
-            .unwrap();
-    }
-    write.commit().unwrap();
+    rusqlite::Connection::open(directory.path().join(SQL_APP_DIRECTORY).join("state.sqlite3"))
+        .unwrap()
+        .execute(
+            "INSERT INTO durable_provider_profiles (record_key, payload) VALUES (?1, ?2)",
+            ("corrupt", vec![99_u8]),
+        )
+        .unwrap();
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
     let service =
@@ -143,7 +140,7 @@ async fn corrupt_profile_does_not_hide_a_valid_restored_account_or_touch_its_cre
 #[tokio::test]
 async fn disconnect_removes_profile_and_keychain_and_allows_already_missing_credentials() {
     let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let database = sql_store(&directory);
     for id in [1, 2] {
         store::put_provider_profile(&database, &profile(id)).unwrap();
     }
@@ -170,7 +167,7 @@ async fn disconnect_removes_profile_and_keychain_and_allows_already_missing_cred
 #[tokio::test]
 async fn failed_keychain_disconnect_keeps_profile_and_reports_an_unavailable_account() {
     let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let database = sql_store(&directory);
     store::put_provider_profile(&database, &profile(1)).unwrap();
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
@@ -197,7 +194,7 @@ async fn failed_keychain_disconnect_keeps_profile_and_reports_an_unavailable_acc
 #[tokio::test]
 async fn repeated_restore_reuses_live_connections_without_rereading_the_keychain() {
     let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let database = sql_store(&directory);
     for id in [1, 2] {
         store::put_provider_profile(&database, &profile(id)).unwrap();
     }
@@ -227,7 +224,7 @@ async fn repeated_restore_reuses_live_connections_without_rereading_the_keychain
 #[tokio::test]
 async fn restore_retries_missing_credentials_but_never_reloads_connected_ones() {
     let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let database = sql_store(&directory);
     for id in [1, 2] {
         store::put_provider_profile(&database, &profile(id)).unwrap();
     }
@@ -256,7 +253,7 @@ async fn restore_retries_missing_credentials_but_never_reloads_connected_ones() 
 #[tokio::test]
 async fn disconnect_drops_the_cached_connection_so_restore_cannot_resurrect_it() {
     let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let database = sql_store(&directory);
     store::put_provider_profile(&database, &profile(1)).unwrap();
     let credentials = Arc::new(Credentials::default());
     credentials.present.lock().unwrap().insert(profile(1).account.connection_id.clone());
@@ -281,7 +278,7 @@ async fn disconnect_drops_the_cached_connection_so_restore_cannot_resurrect_it()
 #[tokio::test]
 async fn restore_writes_the_provider_account_row_and_lists_its_id() {
     let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let database = sql_store(&directory);
     let mut mixed = profile(1);
     mixed.account.login = MIXED_CASE_LOGIN.to_string();
     store::put_provider_profile(&database, &mixed).unwrap();
@@ -318,7 +315,7 @@ async fn restore_writes_the_provider_account_row_and_lists_its_id() {
 #[tokio::test]
 async fn an_unregistrable_account_is_listed_unavailable_while_the_others_stay_connected() {
     let directory = tempfile::tempdir().unwrap();
-    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let database = sql_store(&directory);
     let credentials = Arc::new(Credentials::default());
     for id in [1, 2] {
         store::put_provider_profile(&database, &profile(id)).unwrap();

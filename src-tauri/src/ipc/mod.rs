@@ -46,6 +46,15 @@ const REPOSITORY_SELECTION_NOT_A_PATH: &str =
     "the directory chooser returned a location that is not a filesystem path";
 const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+
+async fn blocking_store<T: Send + 'static>(
+    work: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
+) -> Result<T, IpcError> {
+    tokio::task::spawn_blocking(work)
+        .await
+        .map_err(|_| shared_errors::Error::Ipc { detail: "durable store task failed".to_owned() })?
+        .map_err(IpcError::from)
+}
 const OPEN_WORKDIR_FILE_FAILED: &str =
     "the file could not be opened with the system default application";
 const REVEAL_WORKDIR_FILE_FAILED: &str =
@@ -1163,20 +1172,20 @@ pub struct WorktreeViewRead {
 #[specta::specta]
 pub async fn get_worktree_view_state(
     repo_path: String,
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<WorktreeViewRead, IpcError> {
-    let store = Arc::clone(store_handle.inner());
+    let sql_store = Arc::clone(sql_store.inner());
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        read_worktree_view_state(&repo_path, store.as_ref())
+        read_worktree_view_state(&repo_path, sql_store.as_ref())
     })
     .await
 }
 
 fn read_worktree_view_state(
     repo_path: &str,
-    store: &store::StoreHandle,
+    sql_store: &store::SqlStore,
 ) -> shared_errors::Result<WorktreeViewRead> {
-    let result = store::get_worktree_view_state(store, std::path::Path::new(repo_path))?;
+    let result = store::get_worktree_view_state(sql_store, std::path::Path::new(repo_path))?;
     // NGG-206: rebind the alias only after canonical store validation.
     let state = result.state.map(|mut state| {
         state.worktree_path = repo_path.to_owned();
@@ -1189,11 +1198,11 @@ fn read_worktree_view_state(
 #[specta::specta]
 pub async fn save_worktree_view_state(
     view: WorktreeViewState,
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
-    let store = Arc::clone(store_handle.inner());
+    let sql_store = Arc::clone(sql_store.inner());
     run_repository_operation(view.worktree_path.clone(), GitOperationKind::Read, move || {
-        store::put_worktree_view_state(store.as_ref(), &view)
+        store::put_worktree_view_state(sql_store.as_ref(), &view)
     })
     .await
 }
@@ -1209,21 +1218,21 @@ pub struct RepositoryConfigurationRead {
 #[specta::specta]
 pub async fn get_repository_configuration(
     repo_path: String,
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<RepositoryConfigurationRead, IpcError> {
-    let store = Arc::clone(store_handle.inner());
+    let sql_store = Arc::clone(sql_store.inner());
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        read_repository_configuration(&repo_path, store.as_ref())
+        read_repository_configuration(&repo_path, sql_store.as_ref())
     })
     .await
 }
 
 fn read_repository_configuration(
     repo_path: &str,
-    store: &store::StoreHandle,
+    sql_store: &store::SqlStore,
 ) -> shared_errors::Result<RepositoryConfigurationRead> {
     let identity = store::repository_configuration_identity(std::path::Path::new(repo_path))?;
-    let load = store::list_repository_configurations(store, &identity)?;
+    let load = store::list_repository_configurations(sql_store, &identity)?;
     Ok(RepositoryConfigurationRead { layers: load.layers, unreadable_count: load.recoveries.len() })
 }
 
@@ -1232,30 +1241,31 @@ fn read_repository_configuration(
 pub async fn put_repository_configuration(
     repo_path: String,
     configuration: RepositoryConfiguration,
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
-    let store = Arc::clone(store_handle.inner());
+    let sql_store = Arc::clone(sql_store.inner());
     run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
-        write_repository_configuration(&repo_path, store.as_ref(), &configuration)
+        write_repository_configuration(&repo_path, sql_store.as_ref(), &configuration)
     })
     .await
 }
 
 fn write_repository_configuration(
     repo_path: &str,
-    store: &store::StoreHandle,
+    sql_store: &store::SqlStore,
     configuration: &RepositoryConfiguration,
 ) -> shared_errors::Result<()> {
     let identity = store::repository_configuration_identity(std::path::Path::new(repo_path))?;
-    store::put_repository_configuration(store, &identity, configuration)
+    store::put_repository_configuration(sql_store, &identity, configuration)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_account_registry(
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<AccountRegistry, IpcError> {
-    match store::get_account_registry(store_handle.inner().as_ref())? {
+    let sql_store = Arc::clone(sql_store.inner());
+    match blocking_store(move || store::get_account_registry(sql_store.as_ref())).await? {
         Some(registry) => Ok(registry),
         None => Ok(AccountRegistry::empty()),
     }
@@ -1265,18 +1275,19 @@ pub async fn get_account_registry(
 #[specta::specta]
 pub async fn put_account_registry(
     registry: AccountRegistry,
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
-    store::put_account_registry(store_handle.inner().as_ref(), &registry)?;
-    Ok(())
+    let sql_store = Arc::clone(sql_store.inner());
+    blocking_store(move || store::put_account_registry(sql_store.as_ref(), &registry)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_app_settings(
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<AppSettings, IpcError> {
-    match store::get_app_settings(store_handle.inner().as_ref())? {
+    let sql_store = Arc::clone(sql_store.inner());
+    match blocking_store(move || store::get_app_settings(sql_store.as_ref())).await? {
         Some(settings) => Ok(settings),
         None => Ok(AppSettings::default()),
     }
@@ -1286,36 +1297,38 @@ pub async fn get_app_settings(
 #[specta::specta]
 pub async fn save_app_settings(
     settings: AppSettings,
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
-    store::put_app_settings(store_handle.inner().as_ref(), &settings)?;
-    Ok(())
+    let sql_store = Arc::clone(sql_store.inner());
+    blocking_store(move || store::put_app_settings(sql_store.as_ref(), &settings)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_workspace_session(
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Option<WorkspaceSession>, IpcError> {
-    Ok(store::get_workspace_session(store_handle.inner().as_ref())?)
+    let sql_store = Arc::clone(sql_store.inner());
+    blocking_store(move || store::get_workspace_session(sql_store.as_ref())).await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn save_workspace_session(
     session: WorkspaceSession,
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
-    store::put_workspace_session(store_handle.inner().as_ref(), &session)?;
-    Ok(())
+    let sql_store = Arc::clone(sql_store.inner());
+    blocking_store(move || store::put_workspace_session(sql_store.as_ref(), &session)).await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_store_identity(
     store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<StoreIdentity, IpcError> {
-    Ok(store::store_identity(store_handle.inner().as_ref())?)
+    Ok(store::store_identity(store_handle.inner().as_ref(), sql_store.inner().as_ref())?)
 }
 
 #[tauri::command]
@@ -1781,10 +1794,9 @@ pub struct StackRecoverySeed {
 // (Paused, Failed); surfacing crash-orphaned Planned/Running for abort is
 // tracked on NGG-392.
 pub async fn recover_stack_operations(
-    store: &store::StoreHandle,
     sql_store: &store::SqlStore,
 ) -> shared_errors::Result<StackRecoverySeed> {
-    let load = store::load_authorized_repositories(store)?;
+    let load = store::load_authorized_repositories(sql_store, store::DurableGrantee::Gui)?;
     let mut seed = StackRecoverySeed::default();
     for grant in &load.grants {
         let admission =
@@ -1825,9 +1837,9 @@ pub async fn recover_stack_operations(
 }
 
 pub fn seed_repository_scope(
-    store: &store::StoreHandle,
+    sql_store: &store::SqlStore,
 ) -> shared_errors::Result<RepositoryScopeSeed> {
-    let load = store::load_authorized_repositories(store)?;
+    let load = store::load_authorized_repositories(sql_store, store::DurableGrantee::Gui)?;
     let mut seed = RepositoryScopeSeed {
         restored: 0,
         unavailable: 0,
@@ -1843,7 +1855,11 @@ pub fn seed_repository_scope(
             dispatch::RestoredGrant::Granted => seed.restored += 1,
             dispatch::RestoredGrant::Unavailable => seed.unavailable += 1,
             dispatch::RestoredGrant::IdentityMismatch => {
-                store::remove_authorized_repository(store, &grant.identity)?;
+                store::remove_authorized_repository(
+                    sql_store,
+                    store::DurableGrantee::Gui,
+                    &grant.identity,
+                )?;
                 seed.mismatched += 1;
             }
         }
@@ -1855,9 +1871,8 @@ pub fn seed_repository_scope(
 #[specta::specta]
 pub async fn open_repository(
     app: tauri::AppHandle,
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Option<RepositoryEndpoint>, IpcError> {
-    let store = Arc::clone(store_handle.inner());
     let (sender, receiver) = tokio::sync::oneshot::channel();
     app.dialog().file().set_title(REPOSITORY_PICKER_TITLE).pick_folder(move |selection| {
         let _ = sender.send(selection);
@@ -1881,7 +1896,18 @@ pub async fn open_repository(
         reason: REPOSITORY_PATH_NOT_UTF8.to_string(),
     })?;
     let identity = dispatch::repository_identity_from_directory(&canonical)?;
-    store::record_authorized_repository(store.as_ref(), identity.as_str(), canonical_text)?;
+    let sql_store = Arc::clone(sql_store.inner());
+    let identity_text = identity.as_str().to_owned();
+    let canonical_text = canonical_text.to_owned();
+    blocking_store(move || {
+        store::record_authorized_repository(
+            sql_store.as_ref(),
+            store::DurableGrantee::Gui,
+            &identity_text,
+            &canonical_text,
+        )
+    })
+    .await?;
     dispatch::grant_repository_identity(identity, &canonical, GrantSource::UserDialog)?;
     Ok(Some(RepositoryEndpoint::Local { path: canonical }))
 }
@@ -1889,16 +1915,17 @@ pub async fn open_repository(
 #[tauri::command]
 #[specta::specta]
 pub async fn list_repository_grants(
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<RepositoryGrantList, IpcError> {
-    Ok(repository_grant_list(store_handle.inner().as_ref())?)
+    let sql_store = Arc::clone(sql_store.inner());
+    blocking_store(move || repository_grant_list(sql_store.as_ref())).await
 }
 
 pub fn repository_grant_list(
-    store: &store::StoreHandle,
+    store: &store::SqlStore,
 ) -> shared_errors::Result<RepositoryGrantList> {
     let active = dispatch::granted_repository_identities()?;
-    let load = store::load_authorized_repositories(store)?;
+    let load = store::load_authorized_repositories(store, store::DurableGrantee::Gui)?;
     let grants = load
         .grants
         .into_iter()
@@ -1916,17 +1943,19 @@ pub fn repository_grant_list(
 #[specta::specta]
 pub async fn revoke_repository_grant(
     identity: String,
-    store_handle: State<'_, Arc<store::StoreHandle>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<bool, IpcError> {
-    Ok(revoke_repository_scope(store_handle.inner().as_ref(), &identity)?)
+    let sql_store = Arc::clone(sql_store.inner());
+    blocking_store(move || revoke_repository_scope(sql_store.as_ref(), &identity)).await
 }
 
 pub fn revoke_repository_scope(
-    store: &store::StoreHandle,
+    store: &store::SqlStore,
     identity: &str,
 ) -> shared_errors::Result<bool> {
     let scoped = dispatch::remove_repository_grant(identity)?;
-    let recorded = store::remove_authorized_repository(store, identity)?;
+    let recorded =
+        store::remove_authorized_repository(store, store::DurableGrantee::Gui, identity)?;
     Ok(scoped || recorded)
 }
 

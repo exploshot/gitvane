@@ -1,10 +1,9 @@
 mod sql_support;
 
 use diesel::prelude::*;
-use diesel_migrations::MigrationHarness;
 use store::ProviderHost;
 
-use crate::sql_support::{open_in, revert_through, scratch, seeded_id};
+use crate::sql_support::{open_before_durable, revert_through, scratch, seeded_id};
 
 const GIT_HOST_VERSION: &str = "00000000000011";
 const API_HOST: &str = "api.github.com";
@@ -42,7 +41,7 @@ fn hosts_in_order(connection: &mut SqliteConnection) -> Vec<String> {
 #[test]
 fn upgrading_past_the_git_host_migration_rewrites_github_cloud_api_hosts() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, GIT_HOST_VERSION);
 
@@ -59,7 +58,7 @@ fn upgrading_past_the_git_host_migration_rewrites_github_cloud_api_hosts() {
         "the table must exercise the case-normalizing statement"
     );
 
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
 
     let after = hosts_in_order(&mut connection);
     assert_eq!(after.len(), LEGACY_ROWS);
@@ -76,11 +75,11 @@ fn upgrading_past_the_git_host_migration_rewrites_github_cloud_api_hosts() {
 #[test]
 fn reverting_the_git_host_migration_restores_the_api_host() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_durable(directory.path());
 
     revert_through(&mut connection, GIT_HOST_VERSION);
     insert_legacy_account(&mut connection, FIRST_ACCOUNT_SEED, GIT_HOST, "4711");
-    connection.run_pending_migrations(store::MIGRATIONS).expect("reapply pending migrations");
+    crate::sql_support::apply_remaining_historical_migrations(&mut connection);
     assert_eq!(hosts_in_order(&mut connection), vec![GIT_HOST.to_string()]);
 
     revert_through(&mut connection, GIT_HOST_VERSION);

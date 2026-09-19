@@ -153,13 +153,25 @@ fn main() {
             )));
             let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
             app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
-            let store_handle = Arc::new(store::open_app_store(&app_data_dir)?);
-            app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(
-                &store_handle,
-            ))));
+            let legacy_store_path = app_data_dir.join(store::STORE_FILE_NAME);
             let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
+            let store_handle = if legacy_store_path.exists() {
+                let database = store::open_for_durable_migration(&legacy_store_path)?;
+                store::migrate_legacy_durable_state(
+                    &database,
+                    sql_store.as_ref(),
+                    &legacy_store_path,
+                )?;
+                Arc::new(database)
+            } else {
+                store::initialize_fresh_durable_state(sql_store.as_ref(), &legacy_store_path)?;
+                Arc::new(store::open_app_store(&app_data_dir)?)
+            };
+            app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(
+                &sql_store,
+            ))));
             let providers = Arc::new(ngg::provider_commands::ProviderService::new(
-                Arc::clone(&store_handle),
+                Arc::clone(&sql_store),
                 Arc::clone(&sql_store),
             )?);
             let registry = ngg::oauth_commands::sign_in_registry(Arc::clone(&providers))?;
@@ -183,22 +195,16 @@ fn main() {
                     }
                 });
             }
-            let seed = ngg::ipc::seed_repository_scope(store_handle.as_ref())?;
+            let seed = ngg::ipc::seed_repository_scope(sql_store.as_ref())?;
             eprintln!(
                 "{REPOSITORY_SCOPE_SEED_PREFIX}: restored={} unavailable={} \
                  mismatched={} unreadable={}",
                 seed.restored, seed.unavailable, seed.mismatched, seed.unreadable
             );
             {
-                let store_handle = Arc::clone(&store_handle);
                 let sql_store = Arc::clone(&sql_store);
                 tauri::async_runtime::spawn(async move {
-                    match ngg::ipc::recover_stack_operations(
-                        store_handle.as_ref(),
-                        sql_store.as_ref(),
-                    )
-                    .await
-                    {
+                    match ngg::ipc::recover_stack_operations(sql_store.as_ref()).await {
                         Ok(seed) => eprintln!(
                             "{STACK_RECOVERY_SCAN_PREFIX}: scanned={} unavailable={} \
                              failed={} recoverable_repositories={} recoverable_operations={}",
@@ -246,7 +252,7 @@ fn main() {
                 daemon_artifact_base.display()
             );
             let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
-                Arc::clone(&store_handle),
+                Arc::clone(&sql_store),
                 daemon_artifacts.clone(),
             ));
             let consent_managed = app.manage(Arc::clone(&deployment_consent));

@@ -10,7 +10,7 @@ use ngg::pull_request_commands::{
 use ngg::pull_request_sync::{
     map_observation, map_pull_request_state, map_reviewer_kind, map_reviewer_state,
     partial_sync_in_progress, sync_pull_requests, PullRequestPageSource, MAX_SYNC_PAGE_COUNT,
-    PARTIAL_SYNC_STALL_BOUND_SECONDS,
+    PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE,
 };
 use ngg::pull_request_teams::TeamMembershipSource;
 use providers::contract::{
@@ -568,7 +568,14 @@ async fn a_provider_failure_marks_the_refresh_failed_not_partial() {
     let state = store.find_pull_request_sync_state(scope).await.unwrap().unwrap();
     assert_eq!(state.status, PullRequestSyncStatus::Failed);
     assert_ne!(state.status, PullRequestSyncStatus::Partial);
-    assert_eq!(state.failure, Some(PullRequestSyncFailure::Provider));
+    assert_eq!(
+        state.failure,
+        Some(PullRequestSyncFailure::provider(
+            PROVIDER_FAILURE_CODE,
+            None,
+            "provider 'github' request failed: provider endpoint unavailable",
+        ))
+    );
     assert_eq!(state.revision, 1);
 }
 

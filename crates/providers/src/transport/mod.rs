@@ -569,7 +569,11 @@ impl ApiClient {
             {
                 Ok(None)
             }
-            Some(failure) => Err(failure_error(self.scope().instance().kind().label(), failure)),
+            Some(failure) => Err(failure_error(
+                self.scope().instance().kind().label(),
+                response.status.as_u16(),
+                failure,
+            )),
         }
     }
 
@@ -1085,19 +1089,21 @@ impl ApiClient {
 
 fn status_error(provider: &str, response: &HttpResponse) -> Result<()> {
     match classify_response(response.status, &response.headers, &response.body) {
-        Some(failure) => Err(failure_error(provider, failure)),
+        Some(failure) => Err(failure_error(provider, response.status.as_u16(), failure)),
         None => Ok(()),
     }
 }
 
-fn failure_error(provider: &str, failure: ConnectionFailure) -> Error {
+fn failure_error(provider: &str, status_code: u16, failure: ConnectionFailure) -> Error {
     match failure {
         ConnectionFailure::RateLimited => {
             rate_limited_refusal(provider, ConnectionFailure::RateLimited.detail().to_string())
         }
-        failure => {
-            Error::Provider { provider: provider.to_string(), detail: failure.detail().to_string() }
-        }
+        failure => Error::ProviderResponse {
+            provider: provider.to_string(),
+            status_code,
+            detail: failure.detail().to_string(),
+        },
     }
 }
 

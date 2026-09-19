@@ -56,14 +56,22 @@ pub enum PrInboxAccountState {
     ReconnectRequired,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PrInboxProviderFailure {
+    pub code: String,
+    pub status_code: Option<u16>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum PrInboxStaleReason {
     RefreshStalled,
     Authentication,
     RateLimited,
     Offline,
-    Provider,
+    Provider(PrInboxProviderFailure),
     InvalidPage,
     PageCap,
 }

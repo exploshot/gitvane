@@ -3,7 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
-import { PR_INBOX_BUCKETS, PR_INBOX_COPY } from '@/constants/pullRequestInbox'
+import { PR_INBOX_BUCKETS, PR_INBOX_COPY, providerFailureCopy } from '@/constants/pullRequestInbox'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
@@ -91,6 +91,24 @@ describe('GcPullRequestInbox', () => {
       `github|restored: ${PR_INBOX_COPY.reconnect}`, `gitlab|restored: ${PR_INBOX_COPY.reconnect}`,
     ])
     expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+  })
+
+  it.each([
+    [503, 'provider error (HTTP 503): Provider temporarily unavailable'],
+    [null, 'provider error: Provider temporarily unavailable'],
+  ])('names the provider cause in the failure line when the status is %s', async (statusCode, expected) => {
+    const cause = { code: 'provider_response', statusCode, message: 'Provider temporarily unavailable' }
+    const providerFailure = {
+      connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored',
+      state: { kind: 'failed', reason: { provider: cause } }, lastCompleteAt: 1,
+    } as unknown as PrInboxAccountStatus
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, [providerFailure])))
+
+    const wrapper = await mountInbox()
+    const failures = wrapper.findAll('[data-ui="pr-inbox.failed"]')
+    expect(failures).toHaveLength(1)
+    expect(providerFailureCopy(cause)).toBe(expected)
+    expect(failures.at(0)?.text()).toBe(`github|account-1: ${PR_INBOX_COPY.failed(expected)}`)
   })
 
   it('reports an account with no stored sweep status as never synced', async () => {

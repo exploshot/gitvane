@@ -43,6 +43,12 @@ const MIGRATION_2_DOWN: &str =
 const MIGRATION_RICH_PROJECTION_VERSION: &str = "00000000000003";
 const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
 const SECONDARY_REPO_FULL_PATH: &str = "exploshot/secondary-repo";
+const PROVIDER_FAILURE_CODE: &str = "provider";
+const PROVIDER_FAILURE_MESSAGE: &str = "Provider request failed";
+
+fn provider_failure() -> PullRequestSyncFailure {
+    PullRequestSyncFailure::provider(PROVIDER_FAILURE_CODE, None, PROVIDER_FAILURE_MESSAGE)
+}
 
 fn sorted_table_names(names: &[String]) -> Vec<String> {
     let mut sorted = names.to_vec();
@@ -625,15 +631,9 @@ fn failure_and_reopen_offline_preserving_cached_rows_and_prior_success() {
     let t6 = t0 + TIME_STEP_SECONDS * 7;
     store::begin_pull_request_refresh(&mut reopened, &scope, t6).expect("gen3 begun");
     let t7 = t0 + TIME_STEP_SECONDS * 8;
-    let gen3_failed = store::fail_pull_request_refresh(
-        &mut reopened,
-        &scope,
-        3,
-        0,
-        PullRequestSyncFailure::Provider,
-        t7,
-    )
-    .expect("gen3 failed");
+    let gen3_failed =
+        store::fail_pull_request_refresh(&mut reopened, &scope, 3, 0, provider_failure(), t7)
+            .expect("gen3 failed");
     assert_eq!(gen3_failed.status, PullRequestSyncStatus::Failed);
     assert_eq!(gen3_failed.last_complete_at, Some(t5));
 }
@@ -1034,7 +1034,7 @@ fn bounds_duplicates_empty_terminal_and_finite_failure_codes() {
         PullRequestSyncFailure::Offline,
         PullRequestSyncFailure::Authentication,
         PullRequestSyncFailure::RateLimited,
-        PullRequestSyncFailure::Provider,
+        provider_failure(),
         PullRequestSyncFailure::InvalidPage,
         PullRequestSyncFailure::PageCap,
     ];
@@ -1046,7 +1046,7 @@ fn bounds_duplicates_empty_terminal_and_finite_failure_codes() {
             &scope,
             started.generation,
             0,
-            failure,
+            failure.clone(),
             BASE_TIMESTAMP,
         )
         .expect("persist finite failure");
@@ -2686,16 +2686,16 @@ fn every_sync_failure_variant_declares_its_resumability() {
     let extracted_count = extracted_labels.len();
     assert!(extracted_count >= MIN_FAILURE_VARIANTS_FLOOR);
 
-    const ALL_FAILURE_VARIANTS: [PullRequestSyncFailure; 6] = [
+    let all_failure_variants = [
         PullRequestSyncFailure::Offline,
         PullRequestSyncFailure::Authentication,
         PullRequestSyncFailure::RateLimited,
-        PullRequestSyncFailure::Provider,
+        provider_failure(),
         PullRequestSyncFailure::InvalidPage,
         PullRequestSyncFailure::PageCap,
     ];
-    assert_eq!(ALL_FAILURE_VARIANTS.len(), extracted_count);
-    for variant in ALL_FAILURE_VARIANTS {
+    assert_eq!(all_failure_variants.len(), extracted_count);
+    for variant in all_failure_variants {
         assert!(extracted_labels.iter().any(|l| l == variant.as_str()));
     }
 
@@ -2707,7 +2707,7 @@ fn every_sync_failure_variant_declares_its_resumability() {
         let variant =
             PullRequestSyncFailure::parse(label).expect("valid failure label from schema");
         assert_eq!(variant.as_str(), label.as_str());
-        parsed_variants.insert(variant);
+        parsed_variants.insert(variant.clone());
         if variant.is_resumable() {
             resumable.insert(variant);
         } else {

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use shared_types::pull_request_inbox::{
-    PrInboxChangedEvent, PrInboxStaleReason, PR_INBOX_CHANGED_EVENT,
+    PrInboxChangedEvent, PrInboxProviderFailure, PrInboxStaleReason, PR_INBOX_CHANGED_EVENT,
 };
 use shared_types::{
     ConditionalValidatorRecord, NormalizedPullRequest, PrInboxAccountState, PrInboxAccountStatus,
@@ -12,6 +12,9 @@ use shared_types::{
 
 const CONNECTION_ID: &str = "connection-1";
 const PROVIDER_ACCOUNT_ID: &str = "0123456789abcdef0123456789abcdef";
+const PROVIDER_FAILURE_CODE: &str = "provider_response";
+const PROVIDER_FAILURE_MESSAGE: &str = "Provider temporarily unavailable";
+const PROVIDER_FAILURE_STATUS: u16 = 503;
 
 fn sample_row(number: i32) -> PrInboxRow {
     PrInboxRow {
@@ -260,7 +263,11 @@ fn every_inbox_stale_reason_serializes_distinctly_including_offline() {
         PrInboxStaleReason::Authentication,
         PrInboxStaleReason::RateLimited,
         PrInboxStaleReason::Offline,
-        PrInboxStaleReason::Provider,
+        PrInboxStaleReason::Provider(PrInboxProviderFailure {
+            code: PROVIDER_FAILURE_CODE.to_string(),
+            status_code: Some(PROVIDER_FAILURE_STATUS),
+            message: PROVIDER_FAILURE_MESSAGE.to_string(),
+        }),
         PrInboxStaleReason::InvalidPage,
         PrInboxStaleReason::PageCap,
     ];

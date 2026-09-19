@@ -52,6 +52,12 @@ const OID_A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const ACCOUNT_LOGIN: &str = "octocat";
+const PROVIDER_FAILURE_CODE: &str = "provider";
+const PROVIDER_FAILURE_MESSAGE: &str = "Provider request failed";
+
+fn provider_failure() -> PullRequestSyncFailure {
+    PullRequestSyncFailure::provider(PROVIDER_FAILURE_CODE, None, PROVIDER_FAILURE_MESSAGE)
+}
 
 struct TestClock(AtomicI64);
 
@@ -773,7 +779,7 @@ async fn a_failed_refresh_reports_the_recorded_failure_as_the_stale_reason() {
         PullRequestSyncFailure::Offline,
         PullRequestSyncFailure::Authentication,
         PullRequestSyncFailure::RateLimited,
-        PullRequestSyncFailure::Provider,
+        provider_failure(),
         PullRequestSyncFailure::InvalidPage,
         PullRequestSyncFailure::PageCap,
     ];
@@ -785,7 +791,10 @@ async fn a_failed_refresh_reports_the_recorded_failure_as_the_stale_reason() {
         let clock = TestClock::new(BASE_TIMESTAMP);
         let failed_at = BASE_TIMESTAMP + 100 + index as i64;
         store.begin_pull_request_refresh(scope.clone(), BASE_TIMESTAMP).await.unwrap();
-        store.fail_pull_request_refresh(scope.clone(), 1, 0, failure, failed_at).await.unwrap();
+        store
+            .fail_pull_request_refresh(scope.clone(), 1, 0, failure.clone(), failed_at)
+            .await
+            .unwrap();
 
         let res =
             list_cached_pull_requests_for_scope(&store, scope, None, 0, 10, &clock).await.unwrap();
@@ -812,7 +821,7 @@ async fn a_failed_refresh_reports_the_recorded_failure_as_the_stale_reason() {
                     }
                 );
             }
-            PullRequestSyncFailure::Provider => {
+            PullRequestSyncFailure::Provider(_) => {
                 assert_eq!(
                     res.freshness,
                     PrCacheFreshness::Stale { fetched_at: None, reason: PrStaleReason::Provider }

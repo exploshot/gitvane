@@ -1,4 +1,4 @@
-import type { PrInboxBucket, PrInboxStaleReason } from '@/types/generated/bindings'
+import type { PrInboxBucket, PrInboxProviderFailure, PrInboxStaleReason } from '@/types/generated/bindings'
 
 export const PR_INBOX_LIST_LIMIT = 1000
 export const PR_INBOX_CHANGED_EVENT = 'pr-inbox-changed'
@@ -6,6 +6,11 @@ export const PR_INBOX_ROW_HEIGHT_PX = 44
 export const PR_INBOX_OVERSCAN_ROWS = 6
 export const PR_INBOX_FILTER_TEXT_MAX_LENGTH = 256
 export const PR_INBOX_FILTER_NAME_MAX_LENGTH = 120
+export const PR_INBOX_FAILURE_CODE_MAX_LENGTH = 64
+export const PR_INBOX_FAILURE_MESSAGE_MAX_LENGTH = 240
+export const PR_INBOX_HTTP_STATUS_MIN = 100
+export const PR_INBOX_HTTP_STATUS_MAX = 599
+export const PR_INBOX_FAILURE_CODE_PATTERN = /^[a-z0-9_]+$/
 export const PR_INBOX_SERVER_STAMPED_AT = 0
 export const PR_INBOX_FIRST_SORT_ORDER = 0
 export const PR_INBOX_SORT_ORDER_STEP = 1
@@ -25,14 +30,19 @@ export const PR_INBOX_BUCKET_COPY: Record<PrInboxBucket, string> = {
   reviewRequested: 'Needs My Review',
 }
 
-export const PR_INBOX_STALE_REASON_COPY: Record<PrInboxStaleReason, string> = {
+export const PR_INBOX_STALE_REASON_COPY: Record<Extract<PrInboxStaleReason, string>, string> = {
   refreshStalled: 'sync stalled, retry needed',
   authentication: 'sign in again to refresh',
   rateLimited: 'provider rate limit reached',
   offline: 'provider unreachable',
-  provider: 'provider error',
   invalidPage: 'provider returned an invalid page',
   pageCap: 'sync stopped at the page cap',
+}
+
+export function providerFailureCopy(failure: PrInboxProviderFailure): string {
+  return failure.statusCode === null
+    ? `provider error: ${failure.message}`
+    : `provider error (HTTP ${failure.statusCode}): ${failure.message}`
 }
 
 export const PR_INBOX_COPY = {

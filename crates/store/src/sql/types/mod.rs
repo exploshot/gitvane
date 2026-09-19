@@ -13,11 +13,13 @@ pub use host::{ProviderHost, MAX_PROVIDER_HOST_BYTES};
 pub use ids::{RecordId, RECORD_ID_BYTES, RECORD_ID_LENGTH};
 pub use labels::{
     AnchorState, DiffSide, PullRequestInboxBucket, PullRequestInboxStatus,
-    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
-    PullRequestSyncFailure, PullRequestSyncStatus, ReviewDraftState, ReviewDraftVerdict,
-    StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
-    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackProvenanceTag,
-    StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
+    PullRequestProviderFailure, PullRequestReviewDecision, PullRequestReviewerKind,
+    PullRequestReviewerState, PullRequestState, PullRequestSyncFailure, PullRequestSyncStatus,
+    ReviewDraftState, ReviewDraftVerdict, StoredDeployment, StoredForeignStackTool,
+    StoredProviderKind, StoredProviderRequestState, StoredStackOperationKind,
+    StoredStackOperationStateTag, StoredStackProvenanceTag, StoredStackResolutionTier,
+    StoredStackStepState, WorktreePresence, MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES,
+    MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
 };
 pub use oid::{CommitOid, LONG_OID_LENGTH, SHORT_OID_LENGTH};
 pub use paths::{LocalDirectoryPath, RepoRelativePath, MAX_PATH_BYTES};

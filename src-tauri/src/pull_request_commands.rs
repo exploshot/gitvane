@@ -222,7 +222,7 @@ pub fn derive_freshness(
             };
             Ok(PrCacheFreshness::Stale { fetched_at: state.last_page_at, reason })
         }
-        store::PullRequestSyncStatus::Failed => match state.failure {
+        store::PullRequestSyncStatus::Failed => match state.failure.as_ref() {
             Some(store::PullRequestSyncFailure::Offline) => Ok(PrCacheFreshness::Offline),
             Some(store::PullRequestSyncFailure::Authentication) => Ok(PrCacheFreshness::Stale {
                 fetched_at: state.last_complete_at,
@@ -232,7 +232,7 @@ pub fn derive_freshness(
                 fetched_at: state.last_complete_at,
                 reason: PrStaleReason::RateLimited,
             }),
-            Some(store::PullRequestSyncFailure::Provider) => Ok(PrCacheFreshness::Stale {
+            Some(store::PullRequestSyncFailure::Provider(_)) => Ok(PrCacheFreshness::Stale {
                 fetched_at: state.last_complete_at,
                 reason: PrStaleReason::Provider,
             }),

@@ -18,6 +18,7 @@ import {
   PR_INBOX_OVERSCAN_ROWS,
   PR_INBOX_ROW_HEIGHT_PX,
   PR_INBOX_STALE_REASON_COPY,
+  providerFailureCopy,
 } from '@/constants/pullRequestInbox'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
@@ -55,7 +56,11 @@ const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedR
 const editable = computed(() => filterFields.value !== null)
 
 function failureLine(status: PrInboxAccountStatus): string {
-  return status.state.kind === 'failed' ? copy.failed(PR_INBOX_STALE_REASON_COPY[status.state.reason]) : ''
+  if (status.state.kind !== 'failed') return ''
+  const reason = status.state.reason
+  return copy.failed(typeof reason === 'string'
+    ? PR_INBOX_STALE_REASON_COPY[reason]
+    : providerFailureCopy(reason.provider))
 }
 
 function updatedLabel(updatedAt: number): string {

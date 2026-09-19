@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::{DbNewPullRequestSyncState, DbPullRequestSyncState};
+use crate::sql::db_models::{failure_columns, DbNewPullRequestSyncState, DbPullRequestSyncState};
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::MAX_PULL_REQUEST_PAGE_SIZE;
 use crate::sql::records::{
@@ -214,7 +214,7 @@ pub(crate) fn begin(
                 .ok_or_else(|| Error::Validation { reason: GENERATION_OVERFLOW.to_string() })?;
             let cursor = match current.status {
                 PullRequestSyncStatus::Partial => current.next_cursor.clone(),
-                PullRequestSyncStatus::Failed => match current.failure {
+                PullRequestSyncStatus::Failed => match current.failure.as_ref() {
                     Some(failure) if failure.is_resumable() => current.next_cursor.clone(),
                     Some(_) | None => None,
                 },
@@ -236,6 +236,7 @@ pub(crate) fn begin(
         last_complete_at,
         failure: None,
     };
+    let (failure_code, failure_status, failure_message) = failure_columns(&new_state.failure);
 
     if existing.is_some() {
         diesel::update(sync_dsl::pull_request_sync_state.find(&scope.provider_repository_id))
@@ -247,7 +248,10 @@ pub(crate) fn begin(
                 sync_dsl::last_attempt_at.eq(new_state.last_attempt_at),
                 sync_dsl::last_page_at.eq(new_state.last_page_at),
                 sync_dsl::last_complete_at.eq(new_state.last_complete_at),
-                sync_dsl::failure.eq(new_state.failure),
+                sync_dsl::failure.eq(new_state.failure.clone()),
+                sync_dsl::failure_code.eq(failure_code),
+                sync_dsl::failure_status.eq(failure_status),
+                sync_dsl::failure_message.eq(failure_message),
             ))
             .execute(conn)
             .map_err(|error| {
@@ -392,6 +396,7 @@ pub(crate) fn ingest_page(
         last_complete_at: next_complete_at,
         failure: None,
     };
+    let (failure_code, failure_status, failure_message) = failure_columns(&new_state.failure);
 
     diesel::update(sync_dsl::pull_request_sync_state.find(&page.scope.provider_repository_id))
         .set((
@@ -402,7 +407,10 @@ pub(crate) fn ingest_page(
             sync_dsl::last_attempt_at.eq(new_state.last_attempt_at),
             sync_dsl::last_page_at.eq(new_state.last_page_at),
             sync_dsl::last_complete_at.eq(new_state.last_complete_at),
-            sync_dsl::failure.eq(new_state.failure),
+            sync_dsl::failure.eq(new_state.failure.clone()),
+            sync_dsl::failure_code.eq(failure_code),
+            sync_dsl::failure_status.eq(failure_status),
+            sync_dsl::failure_message.eq(failure_message),
         ))
         .execute(conn)
         .map_err(|error| {
@@ -489,12 +497,16 @@ pub(crate) fn fail(
         last_complete_at: current.last_complete_at,
         failure: Some(failure),
     };
+    let (failure_code, failure_status, failure_message) = failure_columns(&new_state.failure);
 
     diesel::update(sync_dsl::pull_request_sync_state.find(&scope.provider_repository_id))
         .set((
             sync_dsl::status.eq(new_state.status),
             sync_dsl::last_attempt_at.eq(new_state.last_attempt_at),
-            sync_dsl::failure.eq(new_state.failure),
+            sync_dsl::failure.eq(new_state.failure.clone()),
+            sync_dsl::failure_code.eq(failure_code),
+            sync_dsl::failure_status.eq(failure_status),
+            sync_dsl::failure_message.eq(failure_message),
         ))
         .execute(conn)
         .map_err(|error| {

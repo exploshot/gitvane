@@ -6,7 +6,10 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::{PrInboxBucket, PrInboxFilter, MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT};
 
-use crate::sql::db_models::{DbNewPullRequestInboxEntry, DbPullRequest, DbPullRequestInboxState};
+use crate::sql::db_models::{
+    failure_columns, failure_from_columns, DbNewPullRequestInboxEntry, DbPullRequest,
+    DbPullRequestInboxState,
+};
 use crate::sql::error::{
     bounded_value, map_backend_error, unwrap_transaction, SqlTransactionError,
 };
@@ -96,7 +99,7 @@ enum ItemDisposition {
     SkippedPathConflict,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PullRequestInboxSweepOutcome {
     Complete,
     Truncated,
@@ -149,24 +152,34 @@ impl PullRequestInboxObservation {
 
 impl DbPullRequestInboxState {
     fn into_record(self) -> PullRequestInboxState {
+        let failure = failure_from_columns(
+            self.failure,
+            self.failure_code,
+            self.failure_status,
+            self.failure_message,
+        );
         PullRequestInboxState {
             provider_account_id: self.provider_account_id,
             bucket: self.bucket,
             sweep_generation: self.sweep_generation,
             status: self.status,
-            failure: self.failure,
+            failure,
             last_attempt_at: self.last_attempt_at,
             last_complete_at: self.last_complete_at,
         }
     }
 
     fn from_record(state: &PullRequestInboxState) -> Self {
+        let (failure_code, failure_status, failure_message) = failure_columns(&state.failure);
         Self {
             provider_account_id: state.provider_account_id.clone(),
             bucket: state.bucket,
             sweep_generation: state.sweep_generation,
             status: state.status,
-            failure: state.failure,
+            failure: state.failure.clone(),
+            failure_code,
+            failure_status,
+            failure_message,
             last_attempt_at: state.last_attempt_at,
             last_complete_at: state.last_complete_at,
         }
@@ -347,6 +360,7 @@ fn write_state(
     operation: &'static str,
     state: &PullRequestInboxState,
 ) -> Result<()> {
+    let (failure_code, failure_status, failure_message) = failure_columns(&state.failure);
     let updated = diesel::update(
         state_dsl::pull_request_inbox_state
             .filter(state_dsl::provider_account_id.eq(&state.provider_account_id))
@@ -355,7 +369,10 @@ fn write_state(
     .set((
         state_dsl::sweep_generation.eq(state.sweep_generation),
         state_dsl::status.eq(state.status),
-        state_dsl::failure.eq(state.failure),
+        state_dsl::failure.eq(state.failure.clone()),
+        state_dsl::failure_code.eq(failure_code),
+        state_dsl::failure_status.eq(failure_status),
+        state_dsl::failure_message.eq(failure_message),
         state_dsl::last_attempt_at.eq(state.last_attempt_at),
         state_dsl::last_complete_at.eq(state.last_complete_at),
     ))
@@ -587,7 +604,7 @@ fn finish_sweep(
     finished_at: i64,
 ) -> Result<PullRequestInboxSweepFinish> {
     let current = fence(conn, FINISH_INBOX_SWEEP_OPERATION, sweep)?;
-    let (status, failure, last_complete_at) = match outcome {
+    let (status, failure, last_complete_at) = match &outcome {
         PullRequestInboxSweepOutcome::Complete => {
             (PullRequestInboxStatus::Complete, None, Some(finished_at))
         }
@@ -595,7 +612,7 @@ fn finish_sweep(
             (PullRequestInboxStatus::Truncated, None, current.last_complete_at)
         }
         PullRequestInboxSweepOutcome::Failed(reason) => {
-            (PullRequestInboxStatus::Failed, Some(reason), current.last_complete_at)
+            (PullRequestInboxStatus::Failed, Some(reason.clone()), current.last_complete_at)
         }
     };
 

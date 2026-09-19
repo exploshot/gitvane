@@ -39,6 +39,39 @@ const MISSING_PAUSED_JSON: &str = "paused stack operation row is missing its pau
 const MISSING_FAILURE_DETAIL: &str =
     "failed stack operation row is missing its failure_detail column";
 
+pub(crate) fn failure_columns(
+    failure: &Option<PullRequestSyncFailure>,
+) -> (Option<String>, Option<i32>, Option<String>) {
+    match failure.as_ref().and_then(PullRequestSyncFailure::provider_cause) {
+        Some(cause) => (
+            Some(cause.code().to_owned()),
+            cause.status_code().map(i32::from),
+            Some(cause.message().to_owned()),
+        ),
+        None => (None, None, None),
+    }
+}
+
+pub(crate) fn failure_from_columns(
+    failure: Option<PullRequestSyncFailure>,
+    code: Option<String>,
+    status: Option<i32>,
+    message: Option<String>,
+) -> Option<PullRequestSyncFailure> {
+    match (failure, code, message) {
+        (Some(PullRequestSyncFailure::Provider(_)), Some(code), Some(message)) => {
+            let status_code =
+                status.filter(|value| (100..=599).contains(value)).map(|value| value as u16);
+            Some(PullRequestSyncFailure::provider(&code, status_code, &message))
+        }
+        (Some(PullRequestSyncFailure::Provider(existing)), _, _) => {
+            Some(PullRequestSyncFailure::Provider(existing))
+        }
+        (Some(other), _, _) => Some(other),
+        (None, _, _) => None,
+    }
+}
+
 #[derive(Debug, Queryable, Selectable, Identifiable)]
 #[diesel(table_name = repository)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
@@ -320,6 +353,9 @@ pub(crate) struct DbPullRequestInboxState {
     pub(crate) failure: Option<PullRequestSyncFailure>,
     pub(crate) last_attempt_at: i64,
     pub(crate) last_complete_at: Option<i64>,
+    pub(crate) failure_code: Option<String>,
+    pub(crate) failure_status: Option<i32>,
+    pub(crate) failure_message: Option<String>,
 }
 
 #[derive(Debug, Queryable, Selectable, Insertable)]
@@ -388,6 +424,9 @@ pub(crate) struct DbPullRequestSyncState {
     pub(crate) last_page_at: Option<i64>,
     pub(crate) last_complete_at: Option<i64>,
     pub(crate) failure: Option<PullRequestSyncFailure>,
+    pub(crate) failure_code: Option<String>,
+    pub(crate) failure_status: Option<i32>,
+    pub(crate) failure_message: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -403,6 +442,9 @@ pub(crate) struct DbNewPullRequestSyncState {
     pub(crate) last_page_at: Option<i64>,
     pub(crate) last_complete_at: Option<i64>,
     pub(crate) failure: Option<PullRequestSyncFailure>,
+    pub(crate) failure_code: Option<String>,
+    pub(crate) failure_status: Option<i32>,
+    pub(crate) failure_message: Option<String>,
 }
 
 impl DbRepository {
@@ -707,6 +749,12 @@ impl DbNewSavedPrView {
 
 impl DbPullRequestSyncState {
     pub(crate) fn into_record(self) -> PullRequestSyncState {
+        let failure = failure_from_columns(
+            self.failure,
+            self.failure_code,
+            self.failure_status,
+            self.failure_message,
+        );
         PullRequestSyncState {
             provider_repository_id: self.provider_repository_id,
             generation: self.generation,
@@ -716,13 +764,14 @@ impl DbPullRequestSyncState {
             last_attempt_at: self.last_attempt_at,
             last_page_at: self.last_page_at,
             last_complete_at: self.last_complete_at,
-            failure: self.failure,
+            failure,
         }
     }
 }
 
 impl DbNewPullRequestSyncState {
     pub(crate) fn from_record(record: &PullRequestSyncState) -> Self {
+        let (failure_code, failure_status, failure_message) = failure_columns(&record.failure);
         Self {
             provider_repository_id: record.provider_repository_id.clone(),
             generation: record.generation,
@@ -732,7 +781,10 @@ impl DbNewPullRequestSyncState {
             last_attempt_at: record.last_attempt_at,
             last_page_at: record.last_page_at,
             last_complete_at: record.last_complete_at,
-            failure: record.failure,
+            failure: record.failure.clone(),
+            failure_code,
+            failure_status,
+            failure_message,
         }
     }
 }

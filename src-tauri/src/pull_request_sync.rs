@@ -24,6 +24,9 @@ const PULL_REQUEST_SYNC_FAIL_OPERATION: &str = "fail_pull_request_refresh";
 const PR_NUMBER_OUT_OF_RANGE: &str = "pull request number must be positive and within i32 bounds";
 const PAGE_LIMIT_EXCEEDED: &str = "pull request sync exceeded maximum page limit";
 const INVALID_NEXT_CURSOR: &str = "pull request sync next cursor is missing a checkpoint";
+pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
+pub const PROVIDER_FAILURE_CODE: &str = "provider";
+pub const UNCLASSIFIED_FAILURE_CODE: &str = "unclassified";
 
 // see NGG-322: a Partial row past this bound is resumable but no
 // longer counts as an active walk; the checkpoint is unaffected.
@@ -108,8 +111,16 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         Error::Transport { .. } => PullRequestSyncFailure::Offline,
         Error::Validation { .. } => PullRequestSyncFailure::InvalidPage,
         Error::RateLimited { .. } => PullRequestSyncFailure::RateLimited,
-        _ => PullRequestSyncFailure::Provider,
+        Error::ProviderResponse { status_code, .. } => {
+            provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(*status_code))
+        }
+        Error::Provider { .. } => provider_failure(err, PROVIDER_FAILURE_CODE, None),
+        _ => provider_failure(err, UNCLASSIFIED_FAILURE_CODE, None),
     }
+}
+
+fn provider_failure(err: &Error, code: &str, status_code: Option<u16>) -> PullRequestSyncFailure {
+    PullRequestSyncFailure::provider(code, status_code, &err.to_string())
 }
 
 async fn fail_refresh_or_compose(

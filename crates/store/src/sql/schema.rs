@@ -112,6 +112,9 @@ diesel::table! {
         failure -> Nullable<Text>,
         last_attempt_at -> BigInt,
         last_complete_at -> Nullable<BigInt>,
+        failure_code -> Nullable<Text>,
+        failure_status -> Nullable<Integer>,
+        failure_message -> Nullable<Text>,
     }
 }
 
@@ -135,6 +138,9 @@ diesel::table! {
         last_page_at -> Nullable<BigInt>,
         last_complete_at -> Nullable<BigInt>,
         failure -> Nullable<Text>,
+        failure_code -> Nullable<Text>,
+        failure_status -> Nullable<Integer>,
+        failure_message -> Nullable<Text>,
     }
 }
 

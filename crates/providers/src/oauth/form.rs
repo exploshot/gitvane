@@ -24,6 +24,7 @@ pub const GITLAB_OAUTH_HOST: &str = "gitlab.com";
 const REJECTED_ENDPOINT: &str = "provider OAuth endpoint is not an allowed https origin";
 const REJECTED_REQUEST: &str = "provider OAuth request could not be encoded";
 const REJECTED_RESPONSE: &str = "provider OAuth response could not be read";
+const UNAVAILABLE_RESPONSE: &str = "provider OAuth endpoint is unavailable";
 const OVERSIZED_RESPONSE: &str = "provider OAuth response exceeds its size limit";
 
 pub fn encode_form(pairs: &[(&str, &str)]) -> Result<String> {
@@ -86,9 +87,10 @@ pub async fn post_form(
         });
     }
     if response.status.is_server_error() {
-        return Err(Error::Provider {
+        return Err(Error::ProviderResponse {
             provider: provider.to_owned(),
-            detail: format!("provider OAuth endpoint returned status {}", response.status.as_u16()),
+            status_code: response.status.as_u16(),
+            detail: UNAVAILABLE_RESPONSE.to_owned(),
         });
     }
     let value: Value = serde_json::from_slice(&response.body).map_err(|_| Error::Provider {
@@ -100,8 +102,9 @@ pub async fn post_form(
             && super::grant::provider_error_code(&value).is_some()
             && value.get("access_token").is_none())
     {
-        return Err(Error::Provider {
+        return Err(Error::ProviderResponse {
             provider: provider.to_owned(),
+            status_code: response.status.as_u16(),
             detail: REJECTED_RESPONSE.to_owned(),
         });
     }

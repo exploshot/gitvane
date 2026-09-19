@@ -160,14 +160,15 @@ pub use tables::{
 };
 pub use types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
-    PullRequestInboxBucket, PullRequestInboxStatus, PullRequestReviewDecision,
-    PullRequestReviewerKind, PullRequestReviewerState, PullRequestState, PullRequestSyncFailure,
-    PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
-    StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
-    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackProvenanceTag,
-    StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
+    PullRequestInboxBucket, PullRequestInboxStatus, PullRequestProviderFailure,
+    PullRequestReviewDecision, PullRequestReviewerKind, PullRequestReviewerState, PullRequestState,
+    PullRequestSyncFailure, PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState,
+    ReviewDraftVerdict, StoredDeployment, StoredForeignStackTool, StoredProviderKind,
+    StoredProviderRequestState, StoredStackOperationKind, StoredStackOperationStateTag,
+    StoredStackProvenanceTag, StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
     CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
     CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH, MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES,
+    MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
     RECORD_ID_BYTES, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
 };
 pub use worker::{

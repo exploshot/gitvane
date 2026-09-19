@@ -15,10 +15,11 @@ use shared_errors::Error;
 use shared_types::pr_query::PrQuery;
 use shared_types::pull_request_inbox::{
     PrInboxAccountState, PrInboxAccountStatus, PrInboxBucket, PrInboxChangedEvent, PrInboxFilter,
-    PrInboxLastUsedFilter, PrInboxListRequest, PrInboxPage, PrInboxPollOutcome, PrInboxRow,
-    PrInboxStaleReason, PrInboxSyncSummary, SavedPrInboxFilterDto, SavedPrInboxFilterInput,
-    SavedPrInboxFilterPage, SavedPrInboxFilterRejectionDto, MAX_PR_INBOX_PAGES_PER_BUCKET,
-    MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_CHANGED_EVENT,
+    PrInboxLastUsedFilter, PrInboxListRequest, PrInboxPage, PrInboxPollOutcome,
+    PrInboxProviderFailure, PrInboxRow, PrInboxStaleReason, PrInboxSyncSummary,
+    SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
+    SavedPrInboxFilterRejectionDto, MAX_PR_INBOX_PAGES_PER_BUCKET, MIN_PR_INBOX_LIST_LIMIT,
+    PR_INBOX_CHANGED_EVENT,
 };
 use shared_types::saved_pr_view_ipc::SavedPrViewOrigin;
 use tauri::{AppHandle, Emitter, State};
@@ -44,6 +45,8 @@ const UNLISTED_INBOX_ACCOUNT: &str = "inbox row belongs to an account that was n
 const MISSING_NEXT_CHECKPOINT: &str = "pull request inbox next cursor carries no checkpoint";
 const POLL_INTERVAL_UNREPRESENTABLE: &str = "provider poll interval is unrepresentable as u32";
 const FILTER_LIMIT_UNREPRESENTABLE: &str = "saved inbox filter bound is unrepresentable as u32";
+const CAPABILITY_UNAVAILABLE_CODE: &str = "capability_unavailable";
+const CAPABILITY_UNAVAILABLE_MESSAGE: &str = "Provider inbox capability is unavailable";
 
 type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 
@@ -206,7 +209,11 @@ async fn walk_bucket<S: PullRequestInboxSource>(
             CapabilityOutcome::Available(page) => page,
             CapabilityOutcome::Unavailable { .. } => {
                 return Ok(store::PullRequestInboxSweepOutcome::Failed(
-                    store::PullRequestSyncFailure::Provider,
+                    store::PullRequestSyncFailure::provider(
+                        CAPABILITY_UNAVAILABLE_CODE,
+                        None,
+                        CAPABILITY_UNAVAILABLE_MESSAGE,
+                    ),
                 ))
             }
         };
@@ -283,7 +290,7 @@ async fn record_account_failure(
         store
             .finish_pull_request_inbox_sweep(
                 sweep,
-                store::PullRequestInboxSweepOutcome::Failed(failure),
+                store::PullRequestInboxSweepOutcome::Failed(failure.clone()),
                 clock.unix_seconds()?,
             )
             .await?;
@@ -310,14 +317,20 @@ fn provider_account_ids(accounts: &[InboxAccountId]) -> Vec<store::RecordId> {
     accounts.iter().map(|account| account.provider_account_id.clone()).collect()
 }
 
-fn stale_reason(failure: store::PullRequestSyncFailure) -> PrInboxStaleReason {
+fn stale_reason(failure: &store::PullRequestSyncFailure) -> PrInboxStaleReason {
     match failure {
         store::PullRequestSyncFailure::Authentication => PrInboxStaleReason::Authentication,
         store::PullRequestSyncFailure::RateLimited => PrInboxStaleReason::RateLimited,
         store::PullRequestSyncFailure::InvalidPage => PrInboxStaleReason::InvalidPage,
         store::PullRequestSyncFailure::PageCap => PrInboxStaleReason::PageCap,
         store::PullRequestSyncFailure::Offline => PrInboxStaleReason::Offline,
-        store::PullRequestSyncFailure::Provider => PrInboxStaleReason::Provider,
+        store::PullRequestSyncFailure::Provider(cause) => {
+            PrInboxStaleReason::Provider(PrInboxProviderFailure {
+                code: cause.code().to_owned(),
+                status_code: cause.status_code(),
+                message: cause.message().to_owned(),
+            })
+        }
     }
 }
 
@@ -335,7 +348,7 @@ fn account_state(
                 Ok(PrInboxAccountState::Failed { reason: PrInboxStaleReason::RefreshStalled })
             }
         }
-        store::PullRequestInboxStatus::Failed => match state.failure {
+        store::PullRequestInboxStatus::Failed => match state.failure.as_ref() {
             Some(failure) => Ok(PrInboxAccountState::Failed { reason: stale_reason(failure) }),
             None => Err(Error::Store {
                 operation: DERIVE_INBOX_STATE_OPERATION,

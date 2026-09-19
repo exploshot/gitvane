@@ -11,6 +11,7 @@ import type {
   PrInboxPage,
   PrInboxPollOutcome,
   PrInboxRow,
+  PrInboxStaleReason,
   PrInboxSyncSummary,
   PrQueryState,
   PrReviewDecision,
@@ -20,7 +21,16 @@ import type {
   SavedPrInboxFilterPage,
   SavedPrViewOrigin,
 } from '@/types/generated/bindings'
-import { PR_INBOX_BUCKET_COPY, PR_INBOX_COPY, PR_INBOX_STALE_REASON_COPY } from '@/constants/pullRequestInbox'
+import {
+  PR_INBOX_BUCKET_COPY,
+  PR_INBOX_COPY,
+  PR_INBOX_FAILURE_CODE_MAX_LENGTH,
+  PR_INBOX_FAILURE_CODE_PATTERN,
+  PR_INBOX_FAILURE_MESSAGE_MAX_LENGTH,
+  PR_INBOX_HTTP_STATUS_MAX,
+  PR_INBOX_HTTP_STATUS_MIN,
+  PR_INBOX_STALE_REASON_COPY,
+} from '@/constants/pullRequestInbox'
 
 // see NGG-329: single seam for inbox IPC; provider-sourced rows are
 // validated here before any store or component reads them.
@@ -90,9 +100,21 @@ function isAccountState(value: unknown): value is PrInboxAccountState {
   if (!fields(value)) return false
   switch (value.kind) {
     case 'neverSynced': case 'partial': case 'complete': case 'truncated': case 'reconnectRequired': return true
-    case 'failed': return member(PR_INBOX_STALE_REASON_COPY, value.reason)
+    case 'failed': return isStaleReason(value.reason)
     default: return false
   }
+}
+
+function isStaleReason(value: unknown): value is PrInboxStaleReason {
+  if (typeof value === 'string') return member(PR_INBOX_STALE_REASON_COPY, value)
+  if (!fields(value) || !fields(value.provider)) return false
+  const provider = value.provider
+  return text(provider.code) && provider.code.length <= PR_INBOX_FAILURE_CODE_MAX_LENGTH
+    && PR_INBOX_FAILURE_CODE_PATTERN.test(provider.code)
+    && (provider.statusCode === null
+      || (integer(provider.statusCode) && provider.statusCode >= PR_INBOX_HTTP_STATUS_MIN
+        && provider.statusCode <= PR_INBOX_HTTP_STATUS_MAX))
+    && text(provider.message) && provider.message.length <= PR_INBOX_FAILURE_MESSAGE_MAX_LENGTH
 }
 
 function isAccountStatus(value: unknown): value is PrInboxAccountStatus {

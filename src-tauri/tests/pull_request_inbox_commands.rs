@@ -37,11 +37,13 @@ use shared_types::pull_request_inbox::{
     ConditionalValidatorRecord, PrInboxAccountState, PrInboxBucket, PrInboxFilter,
     PrInboxLastUsedFilter, PrInboxListRequest, SavedPrInboxFilterInput,
 };
-use shared_types::pull_request_inbox::{PrInboxChangedEvent, PrInboxStaleReason};
+use shared_types::pull_request_inbox::{
+    PrInboxChangedEvent, PrInboxProviderFailure, PrInboxStaleReason,
+};
 use shared_types::saved_pr_view_ipc::SavedPrViewOrigin;
 use store::{
     open_app_sql_store, CredentialReference, ProviderAccountRecord, RecordId, SqlStore,
-    StoredDeployment, StoredProviderKind,
+    StoredDeployment, StoredProviderKind, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
 };
 use tempfile::TempDir;
 
@@ -55,6 +57,9 @@ const SIGNAL_REQUEST_KEY: &str = "https://api.github.com/notifications";
 const SIGNAL_ETAG: &str = "\"inbox-etag\"";
 const PROVIDER_POLL_SECONDS: u64 = 120;
 const BUCKET_COUNT: usize = 2;
+const PROVIDER_FAILURE_STATUS: u16 = 503;
+const PROVIDER_FAILURE_CODE: &str = "provider_response";
+const PROVIDER_FAILURE_DETAIL: &str = "provider 'github' returned HTTP 503: endpoint unavailable";
 
 struct TestClock(AtomicI64);
 
@@ -523,6 +528,53 @@ async fn failed_sweep_keeps_the_signal_validators_uncommitted() {
         authored.state,
         PrInboxAccountState::Failed { reason: PrInboxStaleReason::RateLimited }
     );
+}
+
+#[tokio::test]
+async fn provider_failure_cause_round_trips_verbatim_and_bounded() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let provider_account_id = register_account(&store, "3501").await;
+    let source = FakeSource::new("3501");
+    let detail = format!("{PROVIDER_FAILURE_DETAIL}\u{0007} {}", "x".repeat(400));
+    source.script_page(
+        PrInboxBucket::Authored,
+        Err(Error::ProviderResponse {
+            provider: "github".into(),
+            status_code: PROVIDER_FAILURE_STATUS,
+            detail,
+        }),
+    );
+    let accounts =
+        vec![InboxAccount { id: account_id("provider", &provider_account_id), source: Ok(source) }];
+
+    let summary =
+        sweep_pull_request_inbox_with(&store, &gate, &accounts, &[], &clock).await.unwrap();
+    let failures: Vec<_> = summary
+        .accounts
+        .iter()
+        .filter(|status| matches!(&status.state, PrInboxAccountState::Failed { .. }))
+        .collect();
+    const EXPECTED_FAILURE_COUNT: usize = 1;
+    assert_eq!(failures.len(), EXPECTED_FAILURE_COUNT);
+
+    let encoded = serde_json::to_string(&failures[0].state).unwrap();
+    let decoded: PrInboxAccountState = serde_json::from_str(&encoded).unwrap();
+    assert_eq!(decoded, failures[0].state);
+    let PrInboxAccountState::Failed {
+        reason: PrInboxStaleReason::Provider(PrInboxProviderFailure { code, status_code, message }),
+    } = decoded
+    else {
+        panic!("provider failure DTO expected");
+    };
+    assert_eq!(code, PROVIDER_FAILURE_CODE);
+    assert_eq!(status_code, Some(PROVIDER_FAILURE_STATUS));
+    assert!(message.starts_with(PROVIDER_FAILURE_DETAIL));
+    assert!(!message.contains('\u{0007}'));
+    assert_eq!(message.len(), MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES);
+    assert!(message.is_char_boundary(message.len()));
 }
 
 #[tokio::test]

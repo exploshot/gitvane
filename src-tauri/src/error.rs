@@ -46,6 +46,7 @@ pub enum IpcErrorCode {
     WorkingFile,
     ResetRefused,
     BranchRenameRefused,
+    BranchUpstreamRefused,
     TagExists,
     TagTargetInvalid,
     PatchRejected,
@@ -174,6 +175,9 @@ impl From<&shared_errors::Error> for IpcError {
             shared_errors::Error::WorkingFile { .. } => IpcErrorCode::WorkingFile,
             shared_errors::Error::ResetRefused { .. } => IpcErrorCode::ResetRefused,
             shared_errors::Error::BranchRenameRefused { .. } => IpcErrorCode::BranchRenameRefused,
+            shared_errors::Error::BranchUpstreamRefused { .. } => {
+                IpcErrorCode::BranchUpstreamRefused
+            }
             shared_errors::Error::TagExists { .. } => IpcErrorCode::TagExists,
             shared_errors::Error::TagTargetInvalid { .. } => IpcErrorCode::TagTargetInvalid,
             shared_errors::Error::PatchRejected { .. } => IpcErrorCode::PatchRejected,

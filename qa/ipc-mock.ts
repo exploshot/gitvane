@@ -557,6 +557,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   create_branch: (): null => null,
   delete_branch: (): null => null,
   rename_branch: (): null => null,
+  set_branch_upstream: (): null => null,
   create_tag: (): TagCreateOutcome => ({ tagName: '', tagOid: HEAD_SHA, targetOid: HEAD_SHA, annotated: false }),
   list_remotes: (): RemoteEntry[] => [],
   fetch_remote: (): FetchOutcome => ({ remoteName: '', updates: [] }),

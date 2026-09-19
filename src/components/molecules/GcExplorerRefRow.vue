@@ -68,7 +68,7 @@ function contextActions(): ContextMenuAction[] {
     ...(worktree === undefined ? [] : [menuItem('open-worktree', labels.openWorktree)]),
     disabledItem('pull', labels.pull, unavailable.pullFromMenu),
     disabledItem('push', labels.push, unavailable.pushFromMenu),
-    disabledItem('upstream', labels.setUpstream, unavailable.upstream),
+    actionItem(actions.upstreamReason.value, 'upstream', labels.setUpstream),
     menuItem('create-branch', labels.createBranchHere),
     ...resetActions(),
   ]
@@ -132,6 +132,7 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'edit-message') actions.openPrompt('reword')
   else if (action === 'rename') actions.openPrompt('rename')
   else if (action === 'tag') actions.openPrompt('tag')
+  else if (action === 'upstream') actions.openPrompt('upstream')
   else if (action === 'annotated-tag') actions.openPrompt('annotatedTag')
   else if (action === 'patch') actions.openPrompt('patch')
 }
@@ -185,8 +186,13 @@ async function chooseContextAction(action: string): Promise<void> {
       <form data-ui="branch-action.form" class="flex flex-col gap-gc-8" @submit.prevent="actions.submitPrompt()">
         <label class="flex flex-col gap-gc-4 text-gc-12 text-tx">
           {{ promptCopy.field }}
+          <select v-if="prompt.kind === 'upstream'" v-model="prompt.text" data-ui="branch-action.value"
+            class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx">
+            <option disabled value="">{{ branchCopy.chooseUpstream }}</option>
+            <option v-for="target in actions.upstreamTargets.value" :key="target.fullName" :value="target.fullName">{{ target.fullName }}</option>
+          </select>
           <textarea
-            v-if="promptCopy.multiline"
+            v-else-if="promptCopy.multiline"
             v-model="prompt.text"
             data-ui="branch-action.value"
             rows="6"
@@ -208,6 +214,9 @@ async function chooseContextAction(action: string): Promise<void> {
             class="rounded-gc-6 border border-bd bg-elev px-gc-8 py-gc-6 text-tx focus-visible:outline-ac"
           />
         </label>
+        <p v-if="prompt.kind === 'upstream' && prompt.text" data-ui="branch-action.confirmation">
+          {{ branchCopy.upstreamConfirmation(branch.fullName, prompt.text) }}
+        </p>
         <div class="flex gap-gc-8">
           <GcButton data-ui="branch-action.cancel" @click="actions.cancelPrompt()">{{ HISTORY_ACTION_COPY.cancel }}</GcButton>
           <GcButton type="submit" variant="primary" data-ui="branch-action.submit">{{ promptCopy.submit }}</GcButton>

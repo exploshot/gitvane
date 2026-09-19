@@ -3,8 +3,8 @@ use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
-    BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutOutcome,
-    CheckoutRequest, CommitOutcome, CommitRequest, HunkSelection, JobId,
+    BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, BranchUpstreamRequest,
+    CheckoutOutcome, CheckoutRequest, CommitOutcome, CommitRequest, HunkSelection, JobId,
 };
 use shared_types::{
     ConflictResolution, PatchApplyOutcome, PatchApplyRequest, RebasePause, RebasePlan,
@@ -66,6 +66,7 @@ pub enum MutationOperation {
     CreateBranch { request: BranchCreateRequest },
     DeleteBranch { request: BranchDeleteRequest },
     RenameBranch { request: BranchRenameRequest },
+    SetBranchUpstream { request: BranchUpstreamRequest },
 
     InitSubmodule { submodule_path: String },
     SyncSubmoduleUrl { submodule_path: String },
@@ -114,6 +115,7 @@ pub enum MutationResult {
     CreateBranch(()),
     DeleteBranch(()),
     RenameBranch(()),
+    SetBranchUpstream(()),
 
     InitSubmodule(()),
     SyncSubmoduleUrl(()),
@@ -165,6 +167,7 @@ impl MutationOperation {
             Self::CreateBranch { .. } => "create_branch",
             Self::DeleteBranch { .. } => "delete_branch",
             Self::RenameBranch { .. } => "rename_branch",
+            Self::SetBranchUpstream { .. } => "set_branch_upstream",
             Self::InitSubmodule { .. } => "init_submodule",
             Self::SyncSubmoduleUrl { .. } => "sync_submodule_url",
             Self::UpdateSubmoduleToRecordedCommit { .. } => "update_submodule_to_recorded_commit",
@@ -318,6 +321,7 @@ impl MutationResult {
                 | (Self::CreateBranch(_), MutationOperation::CreateBranch { .. })
                 | (Self::DeleteBranch(_), MutationOperation::DeleteBranch { .. })
                 | (Self::RenameBranch(_), MutationOperation::RenameBranch { .. })
+                | (Self::SetBranchUpstream(_), MutationOperation::SetBranchUpstream { .. })
                 | (Self::InitSubmodule(_), MutationOperation::InitSubmodule { .. })
                 | (Self::SyncSubmoduleUrl(_), MutationOperation::SyncSubmoduleUrl { .. })
                 | (
@@ -384,6 +388,12 @@ impl MutationResult {
     pub fn into_delete_branch(self) -> Result<(), Error> {
         match self {
             Self::DeleteBranch(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_set_branch_upstream(self) -> Result<(), Error> {
+        match self {
+            Self::SetBranchUpstream(value) => Ok(value),
             _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
         }
     }
@@ -662,6 +672,9 @@ fn dispatch_mutation(
         }
         MutationOperation::DeleteBranch { request } => {
             git_engine::delete_branch(path, &request, false).map(MutationResult::DeleteBranch)
+        }
+        MutationOperation::SetBranchUpstream { request } => {
+            git_engine::set_branch_upstream(path, &request).map(MutationResult::SetBranchUpstream)
         }
         MutationOperation::RenameBranch { request } => {
             git_engine::rename_branch(path, &request).map(MutationResult::RenameBranch)

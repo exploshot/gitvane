@@ -77,9 +77,14 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     if (commitGraph.value.every(entry => entry.sha !== branch.value.targetSha)) return history.refusals.commitNotLoaded
     return mainlineCandidates.value.length === 0 ? CONTEXT_MENU_COPY.unavailable.revertRootCommit : null
   })
+  const upstreamTargets = computed(() => repository.branches.filter(item => item.kind === 'remoteBranch'
+    && !item.fullName.endsWith('/HEAD')).sort((left, right) => left.fullName.localeCompare(right.fullName)))
+  const upstreamReason = computed(() => branch.value.kind !== 'localBranch' ? copy.unavailable.localBranchOnly
+    : busy.value ? busyReason.value : upstreamTargets.value.length === 0 ? copy.unavailable.noRemoteBranches : null)
+
   const mutationReason = computed(() => busy.value ? busyReason.value : null)
 
-  watch([repoPath, loadGeneration], () => {
+  watch([repoPath, loadGeneration, () => branch.value.fullName], () => {
     epoch += 1
     pending.value = false
     error.value = null
@@ -196,6 +201,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   }
 
   function openPrompt(kind: BranchActionPromptKind): void {
+    if (kind === 'upstream' && upstreamReason.value !== null) { error.value = upstreamReason.value; return }
     error.value = null
     notice.value = null
     prompt.value = emptyPrompt(kind)
@@ -222,6 +228,15 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     prompt.value = null
     const targetOid = branch.value.targetSha
     switch (opened.kind) {
+      case 'upstream': {
+        if (upstreamReason.value !== null || !upstreamTargets.value.some(target => target.fullName === value)) {
+          error.value = copy.invalidUpstream
+          return
+        }
+        const branchName = branch.value.name
+        return run(path => commands.setBranchUpstream(path, { branchName, upstreamRef: value }),
+          () => copy.upstreamSet(branchName, value))
+      }
       case 'rename':
         return run(path => commands.renameBranch(path, { currentName: branch.value.name, newName: value }), () => copy.renamed(value))
       case 'reword':
@@ -238,7 +253,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   return {
     pending, error, notice, prompt,
     confirmation,
-    resetReason, revertReason, mutationReason,
+    resetReason, revertReason, mutationReason, upstreamTargets, upstreamReason,
     resetTo, requestResetHard, requestDropCommit, requestRevertCommit, moveCommitDown,
     openPrompt, submitPrompt, cancelPrompt, dismissOutcome,
   }

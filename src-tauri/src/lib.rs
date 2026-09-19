@@ -102,6 +102,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::create_branch,
             ipc::delete_branch,
             ipc::rename_branch,
+            ipc::set_branch_upstream,
             ipc::create_tag,
             ipc::list_remotes,
             ipc::fetch_remote,

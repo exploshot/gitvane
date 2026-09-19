@@ -1,3 +1,5 @@
+mod branch_upstream;
+pub use branch_upstream::BranchUpstreamRejection;
 pub mod account_registry;
 pub mod branch_hygiene;
 pub mod branch_removal;
@@ -230,6 +232,13 @@ pub enum Error {
 
     #[error("reset of '{branch_name}' to {target_oid} refused: {detail}")]
     ResetRefused { branch_name: String, target_oid: String, detail: String },
+
+    #[error("upstream of '{branch_name}' to '{upstream_ref}' refused: {reason}")]
+    BranchUpstreamRefused {
+        branch_name: String,
+        upstream_ref: String,
+        reason: BranchUpstreamRejection,
+    },
 
     #[error("rename of branch '{branch_name}' refused: {detail}")]
     BranchRenameRefused { branch_name: String, detail: String },

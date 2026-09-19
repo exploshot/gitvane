@@ -1,5 +1,6 @@
 mod anchor_source;
 mod branch_rename;
+mod branch_upstream;
 mod branches;
 mod change_token;
 mod checkout;
@@ -37,6 +38,7 @@ mod working_file;
 mod worktrees;
 
 pub use branch_rename::rename_branch;
+pub use branch_upstream::set_branch_upstream;
 pub use branches::list_branches;
 pub use change_token::get_repository_change_token;
 pub use checkout::{checkout_branch, create_branch, delete_branch};

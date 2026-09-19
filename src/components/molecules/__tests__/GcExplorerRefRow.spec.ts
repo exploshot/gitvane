@@ -27,6 +27,7 @@ const commands = vi.hoisted(() => ({
   revertCommit: vi.fn(),
   applyHistoryEdit: vi.fn(),
   renameBranch: vi.fn(),
+  setBranchUpstream: vi.fn(),
   createTag: vi.fn(),
   applyPatch: vi.fn(),
   getCommitIdentity: vi.fn(),
@@ -115,6 +116,7 @@ beforeEach(() => {
   commands.resetBranch.mockResolvedValue({ status: 'ok', data: { commitOid: 'f00dbeef' } })
   commands.revertCommit.mockResolvedValue({ status: 'ok', data: { commitOid: 'f00dbeef' } })
   commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: COMPLETED_HISTORY_EDIT })
+  commands.setBranchUpstream.mockResolvedValue({ status: 'ok', data: null })
   commands.renameBranch.mockResolvedValue({ status: 'ok', data: null })
   commands.createTag.mockResolvedValue({ status: 'ok', data: { tagName: 'v1', tagOid: 't1', targetOid: 'a1b2c3', annotated: false } })
   commands.applyPatch.mockResolvedValue({ status: 'ok', data: { appliedPaths: ['a.txt'], conflictedPaths: [], skippedPaths: [] } })
@@ -445,5 +447,45 @@ describe('GcExplorerRefRow', () => {
     for (const label of MUTATION_ENTRY_LABELS) expect(itemFor(items, label).attributes('disabled')).toBeDefined()
     const reasons = wrapper.findAllComponents(GcTooltip).map((tooltip) => tooltip.props('text'))
     expect(reasons.filter((reason) => reason === BRANCH_ACTION_COPY.unavailable.busy)).toHaveLength(MUTATION_ENTRY_LABELS.length)
+  })
+})
+
+
+describe('Set Upstream', () => {
+  async function picker() {
+    const wrapper = mountRow(localBranch)
+    useRepositoryStore().branches.push(remoteBranch, { ...remoteBranch, name: 'other/topic', fullName: 'refs/remotes/other/topic' })
+    const items = await reopenMenu(wrapper)
+    await itemFor(items, labels.setUpstream).trigger('click')
+    await flushPromises()
+    return wrapper
+  }
+  it('requires explicit selection and confirmation and preserves cancellation', async () => {
+    const wrapper = await picker()
+    const options = wrapper.findAll('select option').filter(option => option.attributes('value') !== '')
+    expect(options.length).toBe(useRepositoryStore().branches.filter(branch => branch.kind === 'remoteBranch').length)
+    expect(options.length).toBeGreaterThan(1)
+    await wrapper.get('select').setValue('refs/remotes/other/topic')
+    expect(wrapper.get('[data-ui="branch-action.confirmation"]').text()).toContain(localBranch.fullName)
+    expect(wrapper.get('[data-ui="branch-action.confirmation"]').text()).toContain('refs/remotes/other/topic')
+    expect(commands.setBranchUpstream).not.toHaveBeenCalled()
+    await wrapper.get('[data-ui="branch-action.cancel"]').trigger('click')
+    expect(commands.setBranchUpstream).not.toHaveBeenCalled()
+  })
+  it('submits the exact remote ref and refreshes after success', async () => {
+    const wrapper = await picker()
+    const refresh = vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
+    await submitPrompt(wrapper, 'refs/remotes/other/topic')
+    expect(commands.setBranchUpstream).toHaveBeenCalledExactlyOnceWith(REPO_PATH, { branchName: 'topic', upstreamRef: 'refs/remotes/other/topic' })
+    expect(refresh).toHaveBeenCalledTimes(1)
+  })
+  it('shows a typed backend refusal without reporting success or refreshing', async () => {
+    const wrapper = await picker()
+    commands.setBranchUpstream.mockResolvedValueOnce({ status: 'error', error: { code: 'branch_upstream_refused', message: 'Target disappeared', refusal: { kind: 'branchUpstream', reason: 'targetMissing' } } })
+    const refresh = vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
+    await submitPrompt(wrapper, remoteBranch.fullName)
+    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe('Target disappeared')
+    expect(refresh).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
   })
 })

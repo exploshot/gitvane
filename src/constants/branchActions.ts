@@ -1,6 +1,6 @@
 import { HISTORY_PROMPT_COPY } from '@/constants/historyActions'
 
-export const BRANCH_ACTION_PROMPT_KINDS = ['rename', 'reword', 'tag', 'annotatedTag', 'patch'] as const
+export const BRANCH_ACTION_PROMPT_KINDS = ['upstream', 'rename', 'reword', 'tag', 'annotatedTag', 'patch'] as const
 export type BranchActionPromptKind = typeof BRANCH_ACTION_PROMPT_KINDS[number]
 
 export interface BranchActionPrompt {
@@ -15,9 +15,15 @@ function plural(count: number, singular: string, many: string): string {
 
 export const BRANCH_ACTION_COPY = {
   unavailable: {
+    noRemoteBranches: 'No remote-tracking branches are loaded. Fetch from the repository command bar first.',
+    localBranchOnly: 'Select a local branch to set its upstream.',
     busy: 'Wait for the current branch action to finish.',
   },
   prompts: {
+    upstream: {
+      title: 'Set Upstream', field: 'Remote-tracking reference', annotationField: null,
+      multiline: false, submit: 'Set Upstream',
+    },
     rename: {
       title: 'Rename branch', field: 'New branch name', annotationField: null,
       multiline: false, submit: 'Rename branch',
@@ -36,6 +42,10 @@ export const BRANCH_ACTION_COPY = {
   failed: 'The branch action failed.',
   refreshFailed: 'The action reached the engine but the repository view could not be refreshed.',
   unsupportedOperation: 'This confirmation does not belong to a branch action.',
+  chooseUpstream: 'Choose a remote-tracking reference',
+  invalidUpstream: 'The selected remote-tracking reference is no longer available.',
+  upstreamConfirmation: (branch: string, target: string) => `Set ${branch} to track ${target}?`,
+  upstreamSet: (branch: string, target: string) => `${branch} now tracks ${target}.`,
   renamed: (name: string) => `The branch is now ${name}.`,
   patchApplied: (count: number) => `${plural(count, 'path', 'paths')} applied`,
   patchConflicted: (count: number) => `${plural(count, 'path', 'paths')} conflicted`,

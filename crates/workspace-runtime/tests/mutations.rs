@@ -233,3 +233,37 @@ fn mutation_wire_refuses_unknown_parameters_and_wrong_result() {
         Err(Error::Validation { .. })
     ));
 }
+
+#[tokio::test]
+async fn upstream_mutation_requires_scope_and_preserves_config_on_missing_target() {
+    let (_root, path, scope, scheduler) = fixture();
+    let config_path = path.join(".git/config");
+    let before = std::fs::read(&config_path).unwrap();
+    assert!(!before.is_empty());
+    let operation = MutationOperation::SetBranchUpstream {
+        request: shared_types::BranchUpstreamRequest {
+            branch_name: "main".into(),
+            upstream_ref: "refs/remotes/origin/missing".into(),
+        },
+    };
+    let denied = execute_mutation(
+        Arc::new(RepositoryScope::default()),
+        &scheduler,
+        path.clone(),
+        operation.clone(),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(denied, Error::RepositoryNotInSession { .. }));
+    assert_eq!(std::fs::read(&config_path).unwrap(), before);
+    let missing = execute_mutation(scope, &scheduler, path, operation, None).await.unwrap_err();
+    assert!(matches!(
+        missing,
+        Error::BranchUpstreamRefused {
+            reason: shared_errors::BranchUpstreamRejection::TargetMissing,
+            ..
+        }
+    ));
+    assert_eq!(std::fs::read(config_path).unwrap(), before);
+}

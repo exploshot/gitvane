@@ -13,6 +13,37 @@ pub enum IpcRefusal {
     SavedPrView { reason: IpcSavedPrViewRefusal },
     Stack { reason: IpcStackRefusal },
     BranchHygiene { reason: IpcBranchHygieneRefusal },
+    BranchUpstream { reason: IpcBranchUpstreamRefusal },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcBranchUpstreamRefusal {
+    InvalidLocalBranch,
+    InvalidTarget,
+    LocalBranchMissing,
+    TargetMissing,
+    TargetNotCommit,
+    RemoteMappingInvalid,
+    OperationInProgress,
+}
+
+impl From<&shared_errors::BranchUpstreamRejection> for IpcBranchUpstreamRefusal {
+    fn from(reason: &shared_errors::BranchUpstreamRejection) -> Self {
+        match reason {
+            shared_errors::BranchUpstreamRejection::InvalidLocalBranch => Self::InvalidLocalBranch,
+            shared_errors::BranchUpstreamRejection::InvalidTarget => Self::InvalidTarget,
+            shared_errors::BranchUpstreamRejection::LocalBranchMissing => Self::LocalBranchMissing,
+            shared_errors::BranchUpstreamRejection::TargetMissing => Self::TargetMissing,
+            shared_errors::BranchUpstreamRejection::TargetNotCommit => Self::TargetNotCommit,
+            shared_errors::BranchUpstreamRejection::RemoteMappingInvalid => {
+                Self::RemoteMappingInvalid
+            }
+            shared_errors::BranchUpstreamRejection::OperationInProgress => {
+                Self::OperationInProgress
+            }
+        }
+    }
 }
 
 // see NGG-398: one variant per shared_errors::BranchHygieneRejection variant
@@ -553,6 +584,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
         shared_errors::Error::BranchHygiene { reason } => {
             Some(IpcRefusal::BranchHygiene { reason: reason.into() })
+        }
+        shared_errors::Error::BranchUpstreamRefused { reason, .. } => {
+            Some(IpcRefusal::BranchUpstream { reason: reason.into() })
         }
         _ => None,
     }

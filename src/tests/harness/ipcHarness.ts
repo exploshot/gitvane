@@ -135,6 +135,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   createBranch: notFixtured('createBranch'),
   deleteBranch: notFixtured('deleteBranch'),
   renameBranch: notFixtured('renameBranch'),
+  setBranchUpstream: async () => ({ status: 'ok', data: null }),
   createTag: notFixtured('createTag'),
   listRemotes: notFixtured('listRemotes'),
   fetchRemote: notFixtured('fetchRemote'),

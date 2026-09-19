@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -19,6 +20,10 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+        with (root / 'Makefile').open('a') as makefile:
+            makefile.write(
+                '\ngate-lock-acquire:\n\t@mkdir "$(GATE_LOCK)"\n'
+                'gate-lock-release:\n\t@rmdir "$(GATE_LOCK)"\n\t@touch gate-released\n')
         sdk = root / 'sdk'
         (sdk / 'usr/include').mkdir(parents=True)
         (sdk / 'usr/lib').mkdir()
@@ -79,6 +84,7 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
             text=True,
         )
         self.assertFalse(lock.exists(), result.stderr)
+        self.assertTrue((root / 'gate-released').is_file(), result.stderr)
         return result, json.loads(capture.read_text()) if capture.exists() else None, destination
 
     def test_exports_variant_and_commit_provenance_after_a_successful_dispatch(self):
@@ -129,7 +135,13 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
         self.assertEqual(
             (recovery / 'previous/source-revision.txt').read_text(), 'previous revision\n')
         self.assertEqual((recovery / 'bundle/ngg').read_bytes(), b'new Mach-O fixture')
-        self.assertIn(str(recovery / 'previous'), result.stderr)
+        reported = re.findall(
+            r'recovery artifact preserved at ([^;]+); restore it before retrying', result.stderr)
+        self.assertEqual(len(reported), 1, result.stderr)
+        reported_path = Path(reported[0])
+        if not reported_path.is_absolute():
+            reported_path = destination.parents[3] / reported_path
+        self.assertEqual(reported_path, recovery / 'previous')
 
     def test_incomplete_sdk_or_invalid_mode_never_dispatches(self):
         for qa, complete_sdk in [('false', False), ('invalid', True)]:

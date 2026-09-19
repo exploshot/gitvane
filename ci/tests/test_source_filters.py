@@ -17,6 +17,35 @@ REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py'
 
 
 class SourceFilters(unittest.TestCase):
+    def public_function_arguments(self, text):
+        arguments = []
+        marker = 0
+        while True:
+            marker = text.find('@func()', marker)
+            if marker < 0:
+                break
+            opening = text.find('(', marker + len('@func()'))
+            self.assertGreaterEqual(opening, 0)
+            depth = 1
+            closing = opening + 1
+            while depth > 0:
+                self.assertLess(closing, len(text))
+                if text[closing] == '(':
+                    depth += 1
+                elif text[closing] == ')':
+                    depth -= 1
+                closing += 1
+            arguments.append(text[opening + 1:closing - 1])
+            marker = closing
+        self.assertGreater(len(arguments), 0)
+        return arguments
+
+    def public_source_arguments(self, text):
+        return [
+            arguments for arguments in self.public_function_arguments(text)
+            if re.search(r'\bsource\s*:\s*Directory\b', arguments)
+        ]
+
     def read_array(self, text, pattern):
         matches = re.findall(pattern, text)
         self.assertEqual(len(matches), 1)
@@ -41,14 +70,27 @@ class SourceFilters(unittest.TestCase):
 
     def test_every_public_source_argument_uses_the_global_exclusions(self):
         text = CI_SOURCE.read_text()
-        arguments = re.findall(r'(?:@argument\([^\n]*?\)\s*)?source:\s*Directory', text)
-        decorated = [value for value in arguments if value.startswith('@argument')]
-        public = re.findall(r'@func\(\)\s+(?:async\s+)?\w+\(([^\n]*)', text)
-        public_source = [value for value in public if 'source: Directory' in value]
-        self.assertGreater(len(public_source), 0)
+        public_source = self.public_source_arguments(text)
+        decorated = [
+            arguments for arguments in public_source
+            if '@argument({ ignore: SOURCE_IGNORE }) source: Directory' in arguments
+        ]
+        self.assertEqual(len(public_source), 40)
         self.assertEqual(len(public_source), len(decorated))
         for argument in public_source:
             self.assertIn('@argument({ ignore: SOURCE_IGNORE }) source: Directory', argument)
+
+    def test_undecorated_public_source_argument_fails_the_global_exclusions_check(self):
+        text = CI_SOURCE.read_text()
+        missing_ignore = text.replace(
+            '@argument({ ignore: SOURCE_IGNORE }) source: Directory', 'source: Directory', 1)
+        public_source = self.public_source_arguments(missing_ignore)
+        decorated = [
+            arguments for arguments in public_source
+            if '@argument({ ignore: SOURCE_IGNORE }) source: Directory' in arguments
+        ]
+        self.assertEqual(len(public_source), 40)
+        self.assertEqual(len(decorated), 39)
 
     def test_eslint_mount_preserves_all_config_exclusions(self):
         ignores = self.read_array((ROOT / 'eslint.config.js').read_text(), r'ignores:\s*(\[[^\]]*\])')

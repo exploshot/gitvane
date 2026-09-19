@@ -751,7 +751,7 @@ async fn inbox_graphql_errors_are_provider_errors() {
     let scope = github_scope("1");
     let transport = ScriptedTransport::new(vec![reply(
         StatusCode::OK,
-        "{\"data\":{\"search\":null},\"errors\":[{\"message\":\"boom\"}]}",
+        "{\"data\":{\"search\":null},\"errors\":[{\"message\":\"token=never-report\",\"type\":\"FORBIDDEN\",\"path\":[\"search\",\"nodes\",0,\"repository\"]}]}",
         &[],
     )]);
     let client = client(&scope, transport.clone());
@@ -759,6 +759,45 @@ async fn inbox_graphql_errors_are_provider_errors() {
 
     let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
 
-    assert!(matches!(result, Err(Error::Provider { .. })));
+    let Err(Error::Provider { detail, .. }) = result else {
+        panic!("expected GraphQL provider failure");
+    };
+    assert_eq!(
+        detail,
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=1; categories=forbidden; paths=search.nodes.repository"
+    );
+    assert!(!detail.contains("token=never-report"));
+    transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn inbox_graphql_error_diagnostics_are_bounded_and_allowlisted() {
+    let scope = github_scope("1");
+    let body = json!({
+        "data": { "search": Value::Null },
+        "errors": [
+            { "type": "FORBIDDEN", "path": ["search"] },
+            { "extensions": { "code": "NOT_FOUND" }, "path": ["untrusted"] },
+            { "type": "INVALID", "path": ["search", "nodes", 0, "labels"] },
+            { "type": "FORBIDDEN", "path": ["search"] }
+        ]
+    });
+    let transport = ScriptedTransport::new(vec![reply(
+        StatusCode::OK,
+        &serde_json::to_string(&body).unwrap(),
+        &[],
+    )]);
+    let client = client(&scope, transport.clone());
+    let request = GitHubInboxRequest::new(PrInboxBucket::ReviewRequested, None).unwrap();
+
+    let result = client.execute_github_graphql(&GitHubGraphQlRequest::Inbox(request)).await;
+
+    let Err(Error::Provider { detail, .. }) = result else {
+        panic!("expected GraphQL provider failure");
+    };
+    assert_eq!(
+        detail,
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=3+; categories=forbidden|not_found|invalid; paths=search|unknown|search.nodes.labels"
+    );
     transport.assert_exhausted(1);
 }

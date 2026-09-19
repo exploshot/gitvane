@@ -478,7 +478,13 @@ async fn graphql_errors_with_data_are_a_provider_error() {
 
     let result = fetch_first(&adapter, PrInboxBucket::Authored).await;
 
-    assert!(matches!(result, Err(Error::Provider { .. })), "{result:?}");
+    let Err(Error::Provider { detail, .. }) = result else {
+        panic!("expected GraphQL provider failure: {result:?}");
+    };
+    assert_eq!(
+        detail,
+        "the provider returned GraphQL errors for the query; operation=PullRequestInboxPage; errors=1; categories=unknown; paths=unknown"
+    );
     transport.assert_exhausted(1);
 }
 

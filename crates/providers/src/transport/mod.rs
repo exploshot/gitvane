@@ -76,6 +76,26 @@ const GITHUB_JOB_LOG_REDIRECT_HOST_SUFFIX: &str = ".blob.core.windows.net";
 pub const CLOUD_GITHUB_API_ORIGIN: &str = "https://api.github.com:443";
 const MALFORMED_GRAPHQL_ENVELOPE: &str = "the provider GraphQL response envelope is malformed";
 const GRAPHQL_ERRORS: &str = "the provider returned GraphQL errors for the query";
+const GRAPHQL_ERROR_DIAGNOSTICS_LIMIT: usize = 3;
+const GRAPHQL_ERROR_PATH_SEGMENTS_LIMIT: usize = 5;
+const GRAPHQL_ERROR_UNKNOWN: &str = "unknown";
+const GRAPHQL_ERROR_FORBIDDEN: &str = "forbidden";
+const GRAPHQL_ERROR_NOT_FOUND: &str = "not_found";
+const GRAPHQL_ERROR_RATE_LIMITED: &str = "rate_limited";
+const GRAPHQL_ERROR_INVALID: &str = "invalid";
+const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
+const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
+const GRAPHQL_INBOX_SEARCH_PATH: &str = "search";
+const GRAPHQL_INBOX_AUTHOR_PATH: &str = "search.nodes.author";
+const GRAPHQL_INBOX_REPOSITORY_PATH: &str = "search.nodes.repository";
+const GRAPHQL_INBOX_LABELS_PATH: &str = "search.nodes.labels";
+const GRAPHQL_INBOX_REVIEW_REQUESTS_PATH: &str = "search.nodes.reviewRequests";
+const GRAPHQL_INBOX_LATEST_REVIEWS_PATH: &str = "search.nodes.latestReviews";
+const GRAPHQL_SYNC_REPOSITORY_PATH: &str = "repository";
+const GRAPHQL_SYNC_AUTHOR_PATH: &str = "repository.pullRequests.nodes.author";
+const GRAPHQL_SYNC_LABELS_PATH: &str = "repository.pullRequests.nodes.labels";
+const GRAPHQL_SYNC_REVIEW_REQUESTS_PATH: &str = "repository.pullRequests.nodes.reviewRequests";
+const GRAPHQL_SYNC_LATEST_REVIEWS_PATH: &str = "repository.pullRequests.nodes.latestReviews";
 const STALE_NOT_MODIFIED: &str =
     "the provider answered not-modified for a validator that is no longer cached";
 const AUTHORED_INBOX_SEARCH: &str = "is:pr is:open archived:false author:@me sort:created-desc";
@@ -174,6 +194,13 @@ pub enum GitHubGraphQlRequest {
 }
 
 impl GitHubGraphQlRequest {
+    fn operation(&self) -> &'static str {
+        match self {
+            Self::Sync(_) => GRAPHQL_SYNC_OPERATION,
+            Self::Inbox(_) => GRAPHQL_INBOX_OPERATION,
+        }
+    }
+
     fn payload(&self) -> Value {
         let page_size = crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE;
         let label_size = crate::contract::sync::MAX_SYNC_LABELS;
@@ -890,7 +917,7 @@ impl ApiClient {
                 self.check_status(&attempted.response)?;
                 let rate_limit = RateLimit::from_headers(&attempted.response.headers)?;
                 let value = decode_response(&attempted.response)?;
-                validate_graphql_envelope(&value)?;
+                validate_graphql_envelope(&value, request.operation())?;
                 Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
             }
         }
@@ -1270,7 +1297,7 @@ fn append_header_faults(detail: &mut String, faults: &[RateLimitHeaderFault]) {
     }
 }
 
-fn validate_graphql_envelope(value: &Value) -> Result<()> {
+fn validate_graphql_envelope(value: &Value, operation: &'static str) -> Result<()> {
     if !value.is_object() {
         return Err(invalid(MALFORMED_GRAPHQL_ENVELOPE));
     }
@@ -1279,7 +1306,7 @@ fn validate_graphql_envelope(value: &Value) -> Result<()> {
         if !errors_array.is_empty() {
             return Err(Error::Provider {
                 provider: ProviderKind::GitHub.label().to_string(),
-                detail: GRAPHQL_ERRORS.to_string(),
+                detail: graphql_error_detail(operation, errors_array),
             });
         }
     }
@@ -1288,4 +1315,79 @@ fn validate_graphql_envelope(value: &Value) -> Result<()> {
         return Err(invalid(MALFORMED_GRAPHQL_ENVELOPE));
     }
     Ok(())
+}
+
+fn graphql_error_detail(operation: &'static str, errors: &[Value]) -> String {
+    let count = errors.len().min(GRAPHQL_ERROR_DIAGNOSTICS_LIMIT);
+    let suffix = if errors.len() > GRAPHQL_ERROR_DIAGNOSTICS_LIMIT { "+" } else { "" };
+    let mut categories = Vec::new();
+    let mut paths = Vec::new();
+    for error in errors.iter().take(GRAPHQL_ERROR_DIAGNOSTICS_LIMIT) {
+        insert_graphql_diagnostic(&mut categories, graphql_error_category(error));
+        insert_graphql_diagnostic(&mut paths, graphql_error_path(operation, error));
+    }
+    format!(
+        "{GRAPHQL_ERRORS}; operation={operation}; errors={count}{suffix}; categories={}; paths={}",
+        categories.join("|"),
+        paths.join("|")
+    )
+}
+
+fn insert_graphql_diagnostic(values: &mut Vec<&'static str>, value: &'static str) {
+    if !values.contains(&value) {
+        values.push(value);
+    }
+}
+
+fn graphql_error_category(error: &Value) -> &'static str {
+    let error_type = error.get("type").and_then(Value::as_str);
+    let error_code = error
+        .get("extensions")
+        .and_then(Value::as_object)
+        .and_then(|extensions| extensions.get("code"))
+        .and_then(Value::as_str);
+    for value in [error_type, error_code].into_iter().flatten() {
+        match value {
+            "FORBIDDEN" => return GRAPHQL_ERROR_FORBIDDEN,
+            "NOT_FOUND" => return GRAPHQL_ERROR_NOT_FOUND,
+            "RATE_LIMITED" => return GRAPHQL_ERROR_RATE_LIMITED,
+            "INVALID" => return GRAPHQL_ERROR_INVALID,
+            _ => {}
+        }
+    }
+    GRAPHQL_ERROR_UNKNOWN
+}
+
+fn graphql_error_path(operation: &'static str, error: &Value) -> &'static str {
+    let Some(path) = error.get("path").and_then(Value::as_array) else {
+        return GRAPHQL_ERROR_UNKNOWN;
+    };
+    let fields: Vec<_> =
+        path.iter().filter_map(Value::as_str).take(GRAPHQL_ERROR_PATH_SEGMENTS_LIMIT).collect();
+    if operation == GRAPHQL_INBOX_OPERATION {
+        return match fields.as_slice() {
+            ["search"] => GRAPHQL_INBOX_SEARCH_PATH,
+            ["search", "nodes", "author"] => GRAPHQL_INBOX_AUTHOR_PATH,
+            ["search", "nodes", "repository"] => GRAPHQL_INBOX_REPOSITORY_PATH,
+            ["search", "nodes", "labels"] => GRAPHQL_INBOX_LABELS_PATH,
+            ["search", "nodes", "reviewRequests"] => GRAPHQL_INBOX_REVIEW_REQUESTS_PATH,
+            ["search", "nodes", "latestReviews"] => GRAPHQL_INBOX_LATEST_REVIEWS_PATH,
+            _ => GRAPHQL_ERROR_UNKNOWN,
+        };
+    }
+    if operation == GRAPHQL_SYNC_OPERATION {
+        return match fields.as_slice() {
+            ["repository"] => GRAPHQL_SYNC_REPOSITORY_PATH,
+            ["repository", "pullRequests", "nodes", "author"] => GRAPHQL_SYNC_AUTHOR_PATH,
+            ["repository", "pullRequests", "nodes", "labels"] => GRAPHQL_SYNC_LABELS_PATH,
+            ["repository", "pullRequests", "nodes", "reviewRequests"] => {
+                GRAPHQL_SYNC_REVIEW_REQUESTS_PATH
+            }
+            ["repository", "pullRequests", "nodes", "latestReviews"] => {
+                GRAPHQL_SYNC_LATEST_REVIEWS_PATH
+            }
+            _ => GRAPHQL_ERROR_UNKNOWN,
+        };
+    }
+    GRAPHQL_ERROR_UNKNOWN
 }

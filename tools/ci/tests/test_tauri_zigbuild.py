@@ -29,7 +29,7 @@ class TauriZigbuildRunnerTests(unittest.TestCase):
             capture = root / 'capture.json'
             yield root, runner, capture, binary
 
-    def test_runner_prefixes_zigbuild_and_preserves_tauri_cargo_arguments(self):
+    def test_runner_replaces_tauri_build_with_zigbuild_and_preserves_cargo_arguments(self):
         for root, runner, capture, binary in self.runner_fixture():
             arguments = ['build', '--target', 'aarch64-apple-darwin', '--locked',
                          '--manifest-path', '/src/src-tauri/Cargo.toml', '--features',
@@ -42,7 +42,7 @@ class TauriZigbuildRunnerTests(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stderr)
                 cwd, forwarded = json.loads(capture.read_text())
                 self.assertEqual(Path(cwd), root.resolve())
-                self.assertEqual(forwarded, ['zigbuild', *arguments])
+                self.assertEqual(forwarded, ['zigbuild', *arguments[1:]])
 
     def test_runner_rejects_non_build_commands_without_starting_cargo(self):
         for root, runner, capture, binary in self.runner_fixture():

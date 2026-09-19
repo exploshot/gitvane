@@ -354,7 +354,7 @@ impl StackOperationRepository {
             })?;
         let existing = usize::try_from(existing)
             .map_err(|_| Error::Validation { reason: STEP_COUNT_UNREPRESENTABLE.to_string() })?;
-        validate_steps_from(existing, steps)?;
+        validate_steps_from(current.kind, existing, steps)?;
         if steps.is_empty() {
             return Ok(());
         }

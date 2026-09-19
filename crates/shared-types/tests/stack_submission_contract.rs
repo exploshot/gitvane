@@ -6,8 +6,10 @@ use shared_types::{
     StackProjectedChain, StackProviderBinding, StackProviderProjection, StackSubmissionAction,
     StackSubmissionLayer, StackSubmissionOutcome, StackSubmissionPreview,
     StackSubmissionPreviewRequest, StackSubmissionReceipt, StackSubmissionRejection,
-    StackSubmissionRemoteTip, StackSubmissionUncertainDelivery,
+    StackSubmissionRemoteTip, StackSubmissionUncertainDelivery, StackStepAction,
 };
+
+const JOURNAL_ACTION_COUNT: usize = 5;
 
 fn binding(number: u64) -> StackProviderBinding {
     StackProviderBinding {
@@ -79,6 +81,38 @@ fn actions() -> Vec<StackSubmissionAction> {
             projected_chain: chain(),
         },
         StackSubmissionAction::CreateNativeStack {
+            projected_chain: chain(),
+            bindings: vec![binding(11), binding(12)],
+        },
+    ]
+}
+
+fn journal_actions() -> Vec<StackStepAction> {
+    vec![
+        StackStepAction::LeasePush {
+            remote_name: "origin".into(),
+            layer: layer(11),
+            lease_fence: StackSubmissionRemoteTip::AtOid { oid: "c".repeat(40) },
+        },
+        StackStepAction::SubmissionRetargetBase {
+            branch_name: "topic-11".into(),
+            binding: binding(11),
+            projected_base: StackProjectedBase {
+                branch_name: "topic-11".into(),
+                target_branch: "main".into(),
+            },
+        },
+        StackStepAction::UnstackPullRequest {
+            branch_name: "topic-11".into(),
+            binding: binding(11),
+            projected_chain: chain(),
+        },
+        StackStepAction::AddToNativeStack {
+            branch_name: "topic-12".into(),
+            binding: binding(12),
+            projected_chain: chain(),
+        },
+        StackStepAction::CreateNativeStack {
             projected_chain: chain(),
             bindings: vec![binding(11), binding(12)],
         },
@@ -264,6 +298,44 @@ fn submission_actions_name_every_uncertain_delivery_class() {
         layer: layer(11),
         lease_fence: StackSubmissionRemoteTip::AtOid { oid: "c".repeat(40) },
     });
+}
+
+#[test]
+fn journal_actions_preserve_each_submission_payload_and_lease_fence() {
+    let actions = journal_actions();
+    let encoded = serde_json::to_value(&actions).unwrap();
+    let kinds: Vec<&str> = encoded
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|action| action["kind"].as_str().unwrap())
+        .collect();
+
+    assert_eq!(actions.len(), JOURNAL_ACTION_COUNT);
+    assert_eq!(
+        kinds,
+        vec![
+            "leasePush",
+            "submissionRetargetBase",
+            "unstackPullRequest",
+            "addToNativeStack",
+            "createNativeStack"
+        ]
+    );
+    assert_eq!(encoded[0]["remoteName"], "origin");
+    assert_eq!(encoded[0]["layer"]["branchName"], "topic-11");
+    assert_eq!(encoded[0]["layer"]["tipOid"], "b".repeat(40));
+    assert_eq!(encoded[0]["leaseFence"], json!({ "kind": "atOid", "oid": "c".repeat(40) }));
+    assert_eq!(encoded[1]["binding"]["changeRequestNumber"], 11);
+    assert_eq!(encoded[1]["projectedBase"]["targetBranch"], "main");
+    assert_eq!(encoded[2]["projectedChain"]["bottomToTopBranches"], json!(["topic-11", "topic-12"]));
+    assert_eq!(encoded[3]["binding"]["changeRequestNumber"], 12);
+    assert_eq!(encoded[4]["bindings"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        serde_json::from_value::<Vec<StackStepAction>>(encoded).unwrap(),
+        actions
+    );
+    rejects_unknown_field(actions[0].clone());
 }
 
 #[test]

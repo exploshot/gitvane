@@ -122,6 +122,9 @@ const HISTORICAL_MIGRATIONS: [(&str, &str); 22] = [
 const MIGRATION_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)";
 const INSERT_MIGRATION_SQL: &str =
     "INSERT OR IGNORE INTO __diesel_schema_migrations (version) VALUES (?1)";
+const DURABLE_STATE_VERSION: &str = "00000000000023";
+const DURABLE_STATE_UP_SQL: &str =
+    include_str!("../../migrations/00000000000023_durable_state/up.sql");
 
 pub fn open_before_durable(directory: &Path) -> SqliteConnection {
     let path = sql_database_path(directory);
@@ -130,6 +133,22 @@ pub fn open_before_durable(directory: &Path) -> SqliteConnection {
     connection.batch_execute("PRAGMA foreign_keys = ON;").expect("historical foreign keys");
     connection.batch_execute(MIGRATION_TABLE_SQL).expect("historical migration table");
     apply_remaining_historical_migrations(&mut connection);
+    connection
+}
+
+pub fn open_before_stack_submission_actions(directory: &Path) -> SqliteConnection {
+    let mut connection = open_before_durable(directory);
+    connection
+        .transaction::<_, diesel::result::Error, _>(|connection| {
+            let inserted = diesel::sql_query(INSERT_MIGRATION_SQL)
+                .bind::<Text, _>(DURABLE_STATE_VERSION)
+                .execute(connection)?;
+            if inserted == 1 {
+                connection.batch_execute(DURABLE_STATE_UP_SQL)?;
+            }
+            Ok(())
+        })
+        .expect("durable migration before submission actions");
     connection
 }
 

@@ -127,7 +127,8 @@ pub use stack_records::{
     StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
     StackProvenanceRecord, StackProviderBindingDetails, StackRecord, StackWithImport,
     StoredStackMergeBaseCollapse, StoredStackPause, StoredStackPauseReason, StoredStackStepAction,
-    StoredStackSyntheticAnchorVerdict,
+    StoredStackSyntheticAnchorVerdict, LEGACY_STACK_STEP_ACTION_VERSION,
+    SUBMISSION_STACK_STEP_ACTION_VERSION,
 };
 pub use store::{
     advance_pull_request_head, append_draft_comment, begin_pull_request_refresh,

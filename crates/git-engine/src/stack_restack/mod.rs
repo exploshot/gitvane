@@ -976,7 +976,12 @@ fn ref_update(step: &StackOperationStep) -> Result<RefUpdate<'_>, Error> {
         }
         StackStepAction::Push { .. }
         | StackStepAction::RetargetBase { .. }
-        | StackStepAction::RecordImport { .. } => {
+        | StackStepAction::RecordImport { .. }
+        | StackStepAction::LeasePush { .. }
+        | StackStepAction::SubmissionRetargetBase { .. }
+        | StackStepAction::UnstackPullRequest { .. }
+        | StackStepAction::AddToNativeStack { .. }
+        | StackStepAction::CreateNativeStack { .. } => {
             Err(Error::Validation { reason: FOREIGN_STEP_ACTION.to_string() })
         }
     }

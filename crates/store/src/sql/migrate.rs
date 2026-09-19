@@ -33,12 +33,17 @@ pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> 
         ));
     }
 
+    let applied = applied_migration_count(connection)?;
+    let embedded = embedded_migration_count()?;
+    if applied > embedded {
+        return Err(Error::Migration { version_found: applied, version_expected: embedded });
+    }
+
     connection
         .run_pending_migrations(MIGRATIONS)
         .map_err(sql_err(MIGRATE_OPERATION, SQL_DATABASE_SUBJECT))?;
 
     let applied = applied_migration_count(connection)?;
-    let embedded = embedded_migration_count()?;
     if applied > embedded {
         return Err(Error::Migration { version_found: applied, version_expected: embedded });
     }

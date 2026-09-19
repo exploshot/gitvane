@@ -1253,6 +1253,7 @@ pub(crate) struct DbStackOperationStep {
     pub(crate) ordinal: i32,
     pub(crate) branch_name: String,
     pub(crate) action_json: String,
+    pub(crate) action_version: i32,
     pub(crate) state: StoredStackStepState,
     pub(crate) resolution: Option<StoredStackResolutionTier>,
 }
@@ -1265,13 +1266,14 @@ pub(crate) struct DbNewStackOperationStep {
     pub(crate) ordinal: i32,
     pub(crate) branch_name: String,
     pub(crate) action_json: String,
+    pub(crate) action_version: i32,
     pub(crate) state: StoredStackStepState,
     pub(crate) resolution: Option<StoredStackResolutionTier>,
 }
 
 impl DbStackOperationStep {
     pub(crate) fn into_record(self) -> Result<StackOperationStepRecord> {
-        let action = deserialize_step_action(&self.action_json)?;
+        let action = deserialize_step_action(self.action_version, &self.action_json)?;
         Ok(StackOperationStepRecord {
             ordinal: self.ordinal,
             branch_name: self.branch_name,
@@ -1287,11 +1289,13 @@ impl DbNewStackOperationStep {
         operation_id: &RecordId,
         record: &StackOperationStepRecord,
     ) -> Result<Self> {
+        let (action_version, action_json) = serialize_step_action(&record.action)?;
         Ok(Self {
             operation_id: operation_id.clone(),
             ordinal: record.ordinal,
             branch_name: record.branch_name.clone(),
-            action_json: serialize_step_action(&record.action)?,
+            action_json,
+            action_version,
             state: record.state,
             resolution: record.resolution,
         })

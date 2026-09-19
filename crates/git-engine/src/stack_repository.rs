@@ -6,15 +6,17 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
-    ObservedBranchTip, Stack, StackEdge, StackId, StackNode, StackProvenance, StackProviderBinding,
-    StackReconciliation, STACK_SCHEMA_VERSION,
+    ObservedBranchTip, Stack, StackEdge, StackId, StackNavigationView, StackNode, StackProvenance,
+    StackProviderBinding, StackReconciliation, STACK_SCHEMA_VERSION,
 };
 
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{
-    reconcile_stack, rejected, validate_stack, validated_branch_name, CommitAncestry,
-    ValidatedStack,
+    reconcile_stack, rejected, validate_stack, validated_branch_name, BlockedJoin, CommitAncestry,
+    JoinGateQuery, JoinMergeGate, ValidatedStack,
 };
+use crate::stack_merge_detection::{StackMergeDetector, STACK_MERGE_DETECTION_MAX_COMMITS};
+use crate::stack_navigation::stack_navigation_view;
 use crate::validation::validated_oid;
 
 pub const STACK_ANCESTRY_MAX_COMMITS: usize = 200_000;
@@ -53,6 +55,7 @@ pub struct StackDiscovery {
 
 pub struct StackRepository {
     repository: Repository,
+    repo_path: String,
     max_walk_commits: usize,
 }
 
@@ -87,12 +90,40 @@ impl CommitAncestry for StackRepository {
     }
 }
 
+impl JoinMergeGate for StackRepository {
+    fn blocked_joins(
+        &self,
+        queries: &[JoinGateQuery],
+        trunk_tip_oid: &str,
+    ) -> Result<Vec<BlockedJoin>, Error> {
+        if queries.is_empty() {
+            return Ok(Vec::new());
+        }
+        let detector =
+            StackMergeDetector::open(&self.repo_path, STACK_MERGE_DETECTION_MAX_COMMITS)?;
+        queries
+            .iter()
+            .map(|query| {
+                Ok(BlockedJoin {
+                    branch_name: query.branch_name.clone(),
+                    unmerged_secondary_parents: detector
+                        .unmerged_secondary_parents(&query.secondary_parents, trunk_tip_oid)?,
+                })
+            })
+            .collect()
+    }
+}
+
 impl StackRepository {
     pub fn open(repo_path: &str, max_walk_commits: usize) -> Result<Self, Error> {
         if !WALK_BOUND_RANGE.contains(&max_walk_commits) {
             return Err(Error::Validation { reason: WALK_BOUND_REASON.to_string() });
         }
-        Ok(Self { repository: open_repository(repo_path)?, max_walk_commits })
+        Ok(Self {
+            repository: open_repository(repo_path)?,
+            repo_path: repo_path.to_string(),
+            max_walk_commits,
+        })
     }
 
     pub(crate) fn git_repository(&self) -> &Repository {
@@ -124,7 +155,16 @@ impl StackRepository {
 
     pub fn reconcile(&self, validated: &ValidatedStack) -> Result<Vec<StackReconciliation>, Error> {
         let observed = self.observed_branch_tips(validated)?;
-        reconcile_stack(validated, &observed)
+        reconcile_stack(validated, &observed, self)
+    }
+
+    pub fn navigation_view(
+        &self,
+        validated: &ValidatedStack,
+        branch_name: &str,
+    ) -> Result<StackNavigationView, Error> {
+        let observed = self.observed_branch_tips(validated)?;
+        stack_navigation_view(validated, branch_name, &observed, self)
     }
 
     pub fn discover_local_stacks(

@@ -11,7 +11,7 @@ use shared_types::{
 };
 
 use crate::repository::{git_err, open_repository};
-use crate::stack_graph::ValidatedStack;
+use crate::stack_graph::{JoinSecondaryParent, ValidatedStack};
 use crate::validation::{local_branch_name_is_valid, validated_oid};
 
 pub const STACK_MERGE_DETECTION_MAX_COMMITS: usize = 20_000;
@@ -224,23 +224,22 @@ impl StackMergeDetector {
         Ok(StackMergeDetection::NotMerged)
     }
 
-    pub fn join_merge_gate(
+    pub fn unmerged_secondary_parents(
         &self,
-        branch_name: &str,
-        secondary_parents: &[(String, String)],
+        secondary_parents: &[JoinSecondaryParent],
         trunk_tip_oid: &str,
-    ) -> Result<(), Error> {
+    ) -> Result<Vec<String>, Error> {
         let trunk_tip = self.canonical_commit(trunk_tip_oid)?;
         let mut unmerged = Vec::new();
-        for (parent_branch, parent_tip_oid) in secondary_parents {
-            let parent_tip = self.canonical_commit(parent_tip_oid)?;
+        for parent in secondary_parents {
+            let parent_tip = self.canonical_commit(&parent.tip_oid)?;
             if self.is_merged_by_ancestry(parent_tip, trunk_tip)? {
                 continue;
             }
             let fork = match self.repository.merge_base(parent_tip, trunk_tip) {
                 Ok(fork) => fork,
                 Err(err) if err.code() == ErrorCode::NotFound => {
-                    unmerged.push(parent_branch.clone());
+                    unmerged.push(parent.branch_name.clone());
                     continue;
                 }
                 Err(err) => return Err(git_err(OPERATION, err)),
@@ -252,9 +251,19 @@ impl StackMergeDetector {
                 StackMergeProviderHint::Unknown,
             )?;
             if !matches!(detection, StackMergeDetection::Merged { .. }) {
-                unmerged.push(parent_branch.clone());
+                unmerged.push(parent.branch_name.clone());
             }
         }
+        Ok(unmerged)
+    }
+
+    pub fn join_merge_gate(
+        &self,
+        branch_name: &str,
+        secondary_parents: &[JoinSecondaryParent],
+        trunk_tip_oid: &str,
+    ) -> Result<(), Error> {
+        let unmerged = self.unmerged_secondary_parents(secondary_parents, trunk_tip_oid)?;
         if unmerged.is_empty() {
             return Ok(());
         }
@@ -666,9 +675,14 @@ pub fn evaluate_join_merge_gate(
         }
         Ok(observed)
     };
-    let secondary_parents: Vec<(String, String)> = secondary_edges
+    let secondary_parents: Vec<JoinSecondaryParent> = secondary_edges
         .iter()
-        .map(|edge| Ok((edge.parent_branch.clone(), tip_of(&edge.parent_branch)?)))
+        .map(|edge| {
+            Ok(JoinSecondaryParent {
+                branch_name: edge.parent_branch.clone(),
+                tip_oid: tip_of(&edge.parent_branch)?,
+            })
+        })
         .collect::<Result<Vec<_>, Error>>()?;
     let trunk_tip = tip_of(&stack.trunk_branch)?;
     let detector = StackMergeDetector::open(repo_path, STACK_MERGE_DETECTION_MAX_COMMITS)?;

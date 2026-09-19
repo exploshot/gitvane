@@ -16,6 +16,32 @@ pub trait CommitAncestry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinSecondaryParent {
+    pub branch_name: String,
+    pub tip_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JoinGateQuery {
+    pub branch_name: String,
+    pub secondary_parents: Vec<JoinSecondaryParent>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockedJoin {
+    pub branch_name: String,
+    pub unmerged_secondary_parents: Vec<String>,
+}
+
+pub trait JoinMergeGate {
+    fn blocked_joins(
+        &self,
+        queries: &[JoinGateQuery],
+        trunk_tip_oid: &str,
+    ) -> Result<Vec<BlockedJoin>, Error>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidatedStack {
     stack: Stack,
     ordered_nodes: Vec<StackNode>,
@@ -110,9 +136,10 @@ pub fn validate_stack_membership(stacks: &[Stack]) -> Result<(), Error> {
     Ok(())
 }
 
-pub fn reconcile_stack(
+pub fn reconcile_stack<G: JoinMergeGate + ?Sized>(
     validated: &ValidatedStack,
     observed: &[ObservedBranchTip],
+    join_gate: &G,
 ) -> Result<Vec<StackReconciliation>, Error> {
     let observed_by_name: BTreeMap<&str, &str> = observed
         .iter()
@@ -120,6 +147,7 @@ pub fn reconcile_stack(
         .collect();
     let mut edges: Vec<&StackEdge> = validated.stack.edges.iter().collect();
     edges.sort_by(|left, right| left.parent_branch.cmp(&right.parent_branch));
+    let mut blocked = unmerged_joins(validated, &observed_by_name, &edges, join_gate)?;
 
     let mut reconciliations = Vec::with_capacity(validated.ordered_nodes.len());
     for node in &validated.ordered_nodes {
@@ -130,11 +158,18 @@ pub fn reconcile_stack(
                 moved_parents.push(edge.parent_branch.clone());
             }
         }
-        let outcome = match (moved_parents.is_empty(), tip_moved) {
-            (true, false) => StackNodeOutcome::InSync,
-            (false, false) => StackNodeOutcome::ParentMoved { moved_parents },
-            (true, true) => StackNodeOutcome::TipMovedExternally,
-            (false, true) => StackNodeOutcome::ParentMovedAndTipMovedExternally { moved_parents },
+        let outcome = match blocked.remove(node.branch_name.as_str()) {
+            Some(unmerged_secondary_parents) => {
+                StackNodeOutcome::JoinBlocked { unmerged_secondary_parents }
+            }
+            None => match (moved_parents.is_empty(), tip_moved) {
+                (true, false) => StackNodeOutcome::InSync,
+                (false, false) => StackNodeOutcome::ParentMoved { moved_parents },
+                (true, true) => StackNodeOutcome::TipMovedExternally,
+                (false, true) => {
+                    StackNodeOutcome::ParentMovedAndTipMovedExternally { moved_parents }
+                }
+            },
         };
         reconciliations
             .push(StackReconciliation { branch_name: node.branch_name.clone(), outcome });
@@ -142,7 +177,54 @@ pub fn reconcile_stack(
     Ok(reconciliations)
 }
 
-fn observed_tip<'a>(
+pub(crate) fn join_gate_query(
+    branch_name: &str,
+    secondary_edges: &[&StackEdge],
+    observed_by_name: &BTreeMap<&str, &str>,
+) -> Result<JoinGateQuery, Error> {
+    let secondary_parents = secondary_edges
+        .iter()
+        .map(|edge| {
+            Ok(JoinSecondaryParent {
+                branch_name: edge.parent_branch.clone(),
+                tip_oid: observed_tip(observed_by_name, &edge.parent_branch)?.to_string(),
+            })
+        })
+        .collect::<Result<Vec<JoinSecondaryParent>, Error>>()?;
+    Ok(JoinGateQuery { branch_name: branch_name.to_string(), secondary_parents })
+}
+
+fn unmerged_joins<G: JoinMergeGate + ?Sized>(
+    validated: &ValidatedStack,
+    observed_by_name: &BTreeMap<&str, &str>,
+    edges: &[&StackEdge],
+    join_gate: &G,
+) -> Result<BTreeMap<String, Vec<String>>, Error> {
+    let mut queries: Vec<JoinGateQuery> = Vec::new();
+    for node in &validated.ordered_nodes {
+        let secondary_edges: Vec<&StackEdge> = edges
+            .iter()
+            .copied()
+            .filter(|edge| edge.child_branch == node.branch_name && !edge.primary)
+            .collect();
+        if secondary_edges.is_empty() {
+            continue;
+        }
+        queries.push(join_gate_query(&node.branch_name, &secondary_edges, observed_by_name)?);
+    }
+    if queries.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let trunk_tip = observed_tip(observed_by_name, &validated.stack.trunk_branch)?;
+    Ok(join_gate
+        .blocked_joins(&queries, trunk_tip)?
+        .into_iter()
+        .filter(|blocked| !blocked.unmerged_secondary_parents.is_empty())
+        .map(|blocked| (blocked.branch_name, blocked.unmerged_secondary_parents))
+        .collect())
+}
+
+pub(crate) fn observed_tip<'a>(
     observed_by_name: &BTreeMap<&str, &'a str>,
     branch_name: &str,
 ) -> Result<&'a str, Error> {

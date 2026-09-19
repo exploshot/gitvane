@@ -131,9 +131,13 @@ pub use review_anchor::{
 
 mod stack_graph;
 pub use stack_graph::{
-    reconcile_stack, validate_stack, validate_stack_membership, CommitAncestry, ValidatedStack,
-    STACK_MAX_EDGES, STACK_MAX_NODES,
+    reconcile_stack, validate_stack, validate_stack_membership, BlockedJoin, CommitAncestry,
+    JoinGateQuery, JoinMergeGate, JoinSecondaryParent, ValidatedStack, STACK_MAX_EDGES,
+    STACK_MAX_NODES,
 };
+
+mod stack_navigation;
+pub use stack_navigation::stack_navigation_view;
 
 mod stack_restack;
 pub use stack_restack::{

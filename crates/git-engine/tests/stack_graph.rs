@@ -1,15 +1,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use git_engine::{
-    reconcile_stack, validate_stack, validate_stack_membership, CommitAncestry, ValidatedStack,
-    STACK_MAX_EDGES, STACK_MAX_NODES,
+    reconcile_stack, stack_navigation_view, validate_stack, validate_stack_membership, BlockedJoin,
+    CommitAncestry, JoinGateQuery, JoinMergeGate, ValidatedStack, STACK_MAX_EDGES, STACK_MAX_NODES,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     ObservedBranchTip, Stack, StackEdge, StackId, StackMergeKind, StackMergedParent,
-    StackNativeChainOverride, StackNode, StackNodeOutcome, StackProvenance, StackProviderBinding,
-    STACK_SCHEMA_VERSION,
+    StackNativeChainOverride, StackNavigationLink, StackNode, StackNodeOutcome, StackProvenance,
+    StackProviderBinding, STACK_SCHEMA_VERSION,
 };
 use specta::{DataType, Generics, Type, TypeMap};
 
@@ -50,7 +50,7 @@ const FUTURE_SCHEMA_VERSION: u32 = 99;
 const BLANK_STACK_ID: &str = " ";
 
 const OID_HEX_LEN: usize = 40;
-const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 4;
+const DRIFT_OUTCOMES_REACHED_BY_ENGINE: usize = 5;
 const OBSERVED_ITEMS_FIXTURE: usize = 2_048;
 const OPERATION_ID_FIXTURE: &str = "operation-1";
 const WORKTREE_PATH_FIXTURE: &str = "/worktrees/stack-a";
@@ -258,6 +258,45 @@ fn outcome_of(
         .find(|reconciliation| reconciliation.branch_name == branch_name)
         .map(|reconciliation| reconciliation.outcome.clone())
         .expect("branch must be reconciled")
+}
+
+struct SecondaryParentsMergedIntoTrunk {
+    merged: BTreeSet<String>,
+}
+
+impl JoinMergeGate for SecondaryParentsMergedIntoTrunk {
+    fn blocked_joins(
+        &self,
+        queries: &[JoinGateQuery],
+        trunk_tip_oid: &str,
+    ) -> Result<Vec<BlockedJoin>, Error> {
+        assert_eq!(trunk_tip_oid.len(), OID_HEX_LEN, "the gate must receive the trunk tip");
+        Ok(queries
+            .iter()
+            .map(|query| BlockedJoin {
+                branch_name: query.branch_name.clone(),
+                unmerged_secondary_parents: query
+                    .secondary_parents
+                    .iter()
+                    .filter(|parent| !self.merged.contains(&parent.branch_name))
+                    .map(|parent| parent.branch_name.clone())
+                    .collect(),
+            })
+            .collect())
+    }
+}
+
+fn open_gate() -> SecondaryParentsMergedIntoTrunk {
+    SecondaryParentsMergedIntoTrunk {
+        merged: [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D]
+            .iter()
+            .map(|name| name.to_string())
+            .collect(),
+    }
+}
+
+fn closed_gate() -> SecondaryParentsMergedIntoTrunk {
+    SecondaryParentsMergedIntoTrunk { merged: BTreeSet::new() }
 }
 
 #[test]
@@ -495,7 +534,8 @@ fn in_sync_stack_reports_no_drift() {
         (BRANCH_C, C_SEED),
         (BRANCH_D, D_SEED),
     ]);
-    let outcomes = reconcile_stack(&validated, &tips).expect("reconciliation must succeed");
+    let outcomes =
+        reconcile_stack(&validated, &tips, &open_gate()).expect("reconciliation must succeed");
     assert!(!outcomes.is_empty(), "reconciliation must report every node");
     assert_eq!(outcomes.len(), validated.ordered_nodes().len());
     for reconciliation in outcomes {
@@ -513,7 +553,8 @@ fn drift_outcomes_name_only_the_moved_parents() {
         (BRANCH_C, C_SEED),
         (BRANCH_D, D_SEED),
     ]);
-    let outcomes = reconcile_stack(&validated, &tips).expect("reconciliation must succeed");
+    let outcomes =
+        reconcile_stack(&validated, &tips, &open_gate()).expect("reconciliation must succeed");
     assert_eq!(outcomes.len(), validated.ordered_nodes().len());
     let reached: Vec<StackNodeOutcome> = vec![
         outcome_of(&outcomes, BRANCH_D),
@@ -536,6 +577,88 @@ fn drift_outcomes_name_only_the_moved_parents() {
     );
 }
 
+fn diamond_tips() -> Vec<ObservedBranchTip> {
+    observed(&[
+        (TRUNK, TRUNK_SEED),
+        (BRANCH_A, A_SEED),
+        (BRANCH_B, B_SEED),
+        (BRANCH_C, C_SEED),
+        (BRANCH_D, D_SEED),
+    ])
+}
+
+fn link_to(branch_name: &str) -> StackNavigationLink {
+    StackNavigationLink { branch_name: branch_name.to_string(), change_request_number: None }
+}
+
+#[test]
+fn a_join_whose_secondary_parent_is_unmerged_reconciles_to_join_blocked() {
+    let validated = validated_diamond();
+    let secondary: Vec<&StackEdge> =
+        validated.stack().edges.iter().filter(|edge| !edge.primary).collect();
+    assert_eq!(secondary.len(), 1, "the diamond fixture must carry one secondary parent");
+    assert_eq!(secondary[0].child_branch, BRANCH_D);
+    let tips = diamond_tips();
+
+    let blocked =
+        reconcile_stack(&validated, &tips, &closed_gate()).expect("reconciliation must succeed");
+    assert_eq!(blocked.len(), validated.ordered_nodes().len());
+    assert_eq!(
+        outcome_of(&blocked, BRANCH_D),
+        StackNodeOutcome::JoinBlocked { unmerged_secondary_parents: vec![BRANCH_C.to_string()] }
+    );
+    for branch_name in [BRANCH_A, BRANCH_B, BRANCH_C] {
+        assert_eq!(outcome_of(&blocked, branch_name), StackNodeOutcome::InSync);
+    }
+
+    let opened =
+        reconcile_stack(&validated, &tips, &open_gate()).expect("reconciliation must succeed");
+    assert_eq!(opened.len(), validated.ordered_nodes().len());
+    assert_eq!(outcome_of(&opened, BRANCH_D), StackNodeOutcome::InSync);
+}
+
+#[test]
+fn navigation_derives_the_join_gate_instead_of_taking_it_from_the_caller() {
+    let validated = validated_diamond();
+    let tips = diamond_tips();
+    let node_count =
+        u32::try_from(validated.ordered_nodes().len()).expect("the fixture must fit the wire");
+    assert!(node_count > 1, "the diamond fixture must report every node");
+
+    let closed = stack_navigation_view(&validated, BRANCH_D, &tips, &closed_gate())
+        .expect("the join branch must have a navigation view");
+    let join = closed.join.expect("a join branch must carry join navigation");
+    assert!(!join.gate_open);
+    assert_eq!(join.secondary_parents, vec![link_to(BRANCH_C)]);
+    assert_eq!(closed.position.count, node_count);
+    assert_eq!(closed.position.index, node_count);
+    assert_eq!(closed.parents, vec![link_to(BRANCH_B)]);
+    assert!(closed.children.is_empty());
+
+    let opened = stack_navigation_view(&validated, BRANCH_D, &tips, &open_gate())
+        .expect("the join branch must have a navigation view");
+    assert!(opened.join.expect("a join branch must carry join navigation").gate_open);
+}
+
+#[test]
+fn navigation_of_a_trunk_rooted_branch_reports_no_parent_and_no_join() {
+    let validated = validated_diamond();
+    let tips = diamond_tips();
+    let view = stack_navigation_view(&validated, BRANCH_A, &tips, &closed_gate())
+        .expect("a stack base must have a navigation view");
+    assert_eq!(view.position.index, 1);
+    assert!(view.parents.is_empty());
+    assert_eq!(view.children, vec![link_to(BRANCH_B), link_to(BRANCH_C)]);
+    assert_eq!(view.join, None);
+
+    let unknown = stack_navigation_view(&validated, GHOST_BRANCH, &tips, &closed_gate())
+        .expect_err("a branch outside the stack must be rejected");
+    assert_eq!(
+        rejection(unknown),
+        StackRejection::JoinGateBranchUnknown { branch_name: GHOST_BRANCH.to_string() }
+    );
+}
+
 fn drift_kind(outcome: &StackNodeOutcome) -> &'static str {
     match outcome {
         StackNodeOutcome::InSync => "inSync",
@@ -544,6 +667,7 @@ fn drift_kind(outcome: &StackNodeOutcome) -> &'static str {
         StackNodeOutcome::ParentMovedAndTipMovedExternally { .. } => {
             "parentMovedAndTipMovedExternally"
         }
+        StackNodeOutcome::JoinBlocked { .. } => "joinBlocked",
         other => panic!("the drift engine must not produce {other:?}"),
     }
 }
@@ -562,6 +686,7 @@ fn every_engine_drift_outcome_is_reached_by_a_fixture() {
                 (BRANCH_C, C_SEED),
                 (BRANCH_D, D_SEED),
             ]),
+            open_gate(),
         ),
         (
             &diamond,
@@ -572,6 +697,7 @@ fn every_engine_drift_outcome_is_reached_by_a_fixture() {
                 (BRANCH_C, C_SEED),
                 (BRANCH_D, D_SEED),
             ]),
+            open_gate(),
         ),
         (
             &linear,
@@ -581,11 +707,24 @@ fn every_engine_drift_outcome_is_reached_by_a_fixture() {
                 (BRANCH_B, B_SEED),
                 (BRANCH_C, NEW_B_SEED),
             ]),
+            open_gate(),
+        ),
+        (
+            &diamond,
+            observed(&[
+                (TRUNK, TRUNK_SEED),
+                (BRANCH_A, A_SEED),
+                (BRANCH_B, B_SEED),
+                (BRANCH_C, C_SEED),
+                (BRANCH_D, D_SEED),
+            ]),
+            closed_gate(),
         ),
     ];
     let mut outcomes: Vec<StackNodeOutcome> = Vec::new();
-    for (validated, tips) in &fixtures {
-        let reconciled = reconcile_stack(validated, tips).expect("reconciliation must succeed");
+    for (validated, tips, gate) in &fixtures {
+        let reconciled =
+            reconcile_stack(validated, tips, gate).expect("reconciliation must succeed");
         assert_eq!(reconciled.len(), validated.ordered_nodes().len());
         outcomes.extend(reconciled.into_iter().map(|reconciliation| reconciliation.outcome));
     }
@@ -608,7 +747,6 @@ fn every_engine_drift_outcome_is_reached_by_a_fixture() {
         },
         StackNodeOutcome::Conflicted,
         StackNodeOutcome::Orphaned,
-        StackNodeOutcome::JoinBlocked { unmerged_secondary_parents: vec![BRANCH_C.to_string()] },
     ];
     assert_eq!(
         declared_variant_count::<StackNodeOutcome>("StackNodeOutcome"),
@@ -621,7 +759,8 @@ fn missing_observed_parent_tip_is_rejected_rather_than_defaulted() {
     let validated = validated_diamond();
     let tips =
         observed(&[(BRANCH_A, A_SEED), (BRANCH_B, B_SEED), (BRANCH_C, C_SEED), (BRANCH_D, D_SEED)]);
-    let error = reconcile_stack(&validated, &tips).expect_err("a missing trunk tip must fail");
+    let error = reconcile_stack(&validated, &tips, &open_gate())
+        .expect_err("a missing trunk tip must fail");
     assert_eq!(
         rejection(error),
         StackRejection::ObservedTipMissing { branch_name: TRUNK.to_string() }
@@ -1113,7 +1252,8 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         validate_stack_membership(&shared).expect_err("a shared branch must be rejected"),
     ));
     reasons.push(rejection(
-        reconcile_stack(&validated_diamond(), &[]).expect_err("missing tips must be rejected"),
+        reconcile_stack(&validated_diamond(), &[], &open_gate())
+            .expect_err("missing tips must be rejected"),
     ));
 
     let ordinals: BTreeSet<usize> = reasons.iter().map(rejection_ordinal).collect();

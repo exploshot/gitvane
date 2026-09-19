@@ -536,7 +536,7 @@ pub struct StackNavigationPosition {
     pub count: u32,
 }
 
-// see NGG-373: gate_open is caller-supplied until join reconciliation lands;
+// see NGG-413: gate_open is derived by git_engine::stack_navigation_view;
 // non-blocking per NGG-378 S11 (stacked-prs-plan.md section S11).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

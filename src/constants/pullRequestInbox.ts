@@ -53,6 +53,8 @@ export const PR_INBOX_COPY = {
   refresh: 'Refresh',
   empty: 'No open pull requests in this bucket.',
   emptyDetail: 'Pull requests from every connected account appear here.',
+  unavailable: 'Pull requests are unavailable for this bucket.',
+  unavailableDetail: 'Refresh to try loading pull requests again.',
   truncated: 'Only the most recent pull requests are shown. Narrow the filter to see others.',
   reconnect: 'Reconnect this account in Settings → Git host accounts to include its pull requests.',
   neverSynced: 'This account has not synced yet. Refresh to load its pull requests.',

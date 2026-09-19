@@ -54,6 +54,12 @@ const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedR
 )
 
 const editable = computed(() => filterFields.value !== null)
+const hasUnavailableResults = computed(() =>
+  failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
+
+function accountLabel(connectionId: string): string | undefined {
+  return accounts.value.find((account) => account.connectionId === connectionId)?.login
+}
 
 function failureLine(status: PrInboxAccountStatus): string {
   if (status.state.kind !== 'failed') return ''
@@ -132,16 +138,17 @@ async function saveFilter(): Promise<void> {
     <p v-if="error !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.error">{{ error }}</p>
     <p v-if="syncError !== null" role="alert" class="pr-inbox-note text-red" data-ui="pr-inbox.sync-error">{{ copy.syncFailed(syncError) }}</p>
     <ul v-if="reconnectAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.reconnect">
-      <li v-for="status in reconnectAccounts" :key="status.connectionId" data-ui="pr-inbox.reconnect-row">{{ status.connectionId }}: {{ copy.reconnect }}</li>
+      <li v-for="status in reconnectAccounts" :key="status.connectionId" data-ui="pr-inbox.reconnect-row"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ copy.reconnect }}</li>
     </ul>
     <ul v-if="neverSyncedAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.never-synced">
-      <li v-for="status in neverSyncedAccounts" :key="status.connectionId" data-ui="pr-inbox.never-synced-row">{{ status.connectionId }}: {{ copy.neverSynced }}</li>
+      <li v-for="status in neverSyncedAccounts" :key="status.connectionId" data-ui="pr-inbox.never-synced-row"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ copy.neverSynced }}</li>
     </ul>
-    <p v-for="status in failedAccounts" :key="`${status.connectionId}:${status.bucket}`" role="alert" class="pr-inbox-note" data-ui="pr-inbox.failed">{{ status.connectionId }}: {{ failureLine(status) }}</p>
+    <p v-for="status in failedAccounts" :key="`${status.connectionId}:${status.bucket}`" role="alert" class="pr-inbox-note" data-ui="pr-inbox.failed"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ failureLine(status) }}</p>
     <p v-if="accountTruncated" role="status" class="pr-inbox-note">{{ copy.accountTruncated }}</p>
     <p v-if="page?.truncated" role="status" class="pr-inbox-note" data-ui="pr-inbox.truncated">{{ copy.truncated }}</p>
 
     <GcEmptyState v-if="rows.length === 0 && loading" icon="spinner" :line="copy.loading" />
+    <GcEmptyState v-else-if="rows.length === 0 && hasUnavailableResults" icon="failed" :line="copy.unavailable" :detail="copy.unavailableDetail" data-ui="pr-inbox.unavailable" />
     <GcEmptyState v-else-if="rows.length === 0" icon="pullRequests" :line="copy.empty" :detail="copy.emptyDetail" />
     <div v-else ref="containerRef" data-ui="pr-inbox.scroll" class="relative flex-1 overflow-y-auto" @scroll="onScroll">
       <ul class="relative" :style="{ height: `${totalHeightPx}px` }">

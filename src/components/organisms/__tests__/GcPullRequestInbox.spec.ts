@@ -88,7 +88,7 @@ describe('GcPullRequestInbox', () => {
     const reconnect = wrapper.findAll('[data-ui="pr-inbox.reconnect-row"]')
     expect(reconnect).toHaveLength(2)
     expect(reconnect.map((row) => row.text())).toEqual([
-      `github|restored: ${PR_INBOX_COPY.reconnect}`, `gitlab|restored: ${PR_INBOX_COPY.reconnect}`,
+      PR_INBOX_COPY.reconnect, PR_INBOX_COPY.reconnect,
     ])
     expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
   })
@@ -108,14 +108,74 @@ describe('GcPullRequestInbox', () => {
     const failures = wrapper.findAll('[data-ui="pr-inbox.failed"]')
     expect(failures).toHaveLength(1)
     expect(providerFailureCopy(cause)).toBe(expected)
-    expect(failures.at(0)?.text()).toBe(`github|account-1: ${PR_INBOX_COPY.failed(expected)}`)
+    expect(failures.at(0)?.text()).toBe(`reviewer: ${PR_INBOX_COPY.failed(expected)}`)
   })
 
   it('reports an account with no stored sweep status as never synced', async () => {
     const wrapper = await mountInbox()
     const neverSynced = wrapper.findAll('[data-ui="pr-inbox.never-synced-row"]')
     expect(neverSynced).toHaveLength(1)
-    expect(neverSynced.at(0)?.text()).toBe(`github|unswept: ${PR_INBOX_COPY.neverSynced}`)
+    expect(neverSynced.at(0)?.text()).toBe(PR_INBOX_COPY.neverSynced)
+  })
+
+  it('shows an unavailable bucket instead of an empty result after a first refresh fails', async () => {
+    const failed: PrInboxAccountStatus = {
+      connectionId: account.connectionId, providerAccountId: account.providerAccountId, bucket: 'authored',
+      state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null,
+    }
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [failed])))
+
+    const wrapper = await mountInbox()
+
+    expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).toContain(PR_INBOX_COPY.unavailable)
+    expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).toContain(PR_INBOX_COPY.unavailableDetail)
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(PR_INBOX_COPY.empty)
+  })
+
+  it('does not treat an empty stale snapshot as a confirmed empty bucket', async () => {
+    const failed: PrInboxAccountStatus = {
+      connectionId: account.connectionId, providerAccountId: account.providerAccountId, bucket: 'authored',
+      state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: 1,
+    }
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [failed])))
+
+    const wrapper = await mountInbox()
+
+    expect(wrapper.get('[data-ui="pr-inbox.unavailable"]').text()).toContain(PR_INBOX_COPY.unavailable)
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(wrapper.text()).not.toContain(PR_INBOX_COPY.empty)
+  })
+
+  it('keeps a confirmed empty bucket distinct from a failure in the other bucket', async () => {
+    const completed: PrInboxAccountStatus = {
+      connectionId: account.connectionId, providerAccountId: account.providerAccountId, bucket: 'authored',
+      state: { kind: 'complete' }, lastCompleteAt: 1,
+    }
+    const failedElsewhere: PrInboxAccountStatus = {
+      ...completed, bucket: 'reviewRequested', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null,
+    }
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [completed, failedElsewhere])))
+
+    const wrapper = await mountInbox()
+
+    expect(wrapper.text()).toContain(PR_INBOX_COPY.empty)
+    expect(wrapper.find('[data-ui="pr-inbox.unavailable"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(0)
+  })
+
+  it('keeps cached pull requests visible while reporting a failed refresh', async () => {
+    const cachedFailure: PrInboxAccountStatus = {
+      connectionId: account.connectionId, providerAccountId: account.providerAccountId, bucket: 'authored',
+      state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: 1,
+    }
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [updatedRow], [cachedFailure])))
+
+    const wrapper = await mountInbox()
+
+    expect(wrapper.findAll('[data-ui="pr-inbox.row"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-ui="pr-inbox.failed"]')).toHaveLength(1)
+    expect(wrapper.find('[data-ui="pr-inbox.unavailable"]').exists()).toBe(false)
   })
 
   it('switches buckets from the tab list', async () => {

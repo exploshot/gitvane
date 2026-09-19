@@ -184,6 +184,23 @@ describe('pull request inbox store', () => {
     expect(store.failedAccounts).toHaveLength(1)
   })
 
+  it('keeps incomplete account status scoped to the selected bucket', async () => {
+    const accounts: PrInboxPage['accounts'] = [
+      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null },
+      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'reviewRequested', state: { kind: 'neverSynced' }, lastCompleteAt: null },
+    ]
+    mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
+      ok(inboxPage(request.bucket, [], accounts)))
+    const store = usePullRequestInboxStore()
+
+    await store.load()
+    expect(store.failedAccounts).toHaveLength(1)
+    expect(store.neverSyncedAccounts).toHaveLength(0)
+    await store.selectBucket('reviewRequested')
+    expect(store.failedAccounts).toHaveLength(0)
+    expect(store.neverSyncedAccounts).toHaveLength(1)
+  })
+
   it('saves the active filter and restores it as last used on the next launch', async () => {
     const store = usePullRequestInboxStore()
     await store.initialize()

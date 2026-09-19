@@ -166,7 +166,8 @@ fn await_ready(child: &mut ChildGuard) -> String {
     let (sender, receiver) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
-            if sender.send(line.unwrap()).is_err() {
+            let line = line.unwrap();
+            if line.starts_with("ready:") && sender.send(line).is_err() {
                 return;
             }
         }

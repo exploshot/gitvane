@@ -338,13 +338,13 @@ fn cleanup_quarantine(directory: &File, quarantine_name: &str) -> Result<Quarant
         .map_err(|error| failure("read_quarantine", CACHE_PATH_SUBJECT, error))?
     {
         let entry = entry.map_err(|error| failure("read_quarantine", CACHE_PATH_SUBJECT, error))?;
-        names.push(
-            entry
-                .file_name()
-                .to_str()
-                .map_err(|_| cache_error("read_quarantine", "cache filename is not UTF-8"))?
-                .to_owned(),
-        );
+        let name = entry
+            .file_name()
+            .to_str()
+            .map_err(|_| cache_error("read_quarantine", "cache filename is not UTF-8"))?;
+        if name != "." && name != ".." {
+            names.push(name.to_owned());
+        }
     }
     let [name] = names.as_slice() else {
         return Ok(QuarantineCleanup::Invalid);

@@ -21,6 +21,9 @@ mod remote_consent;
 mod repository_configuration;
 mod schema;
 mod secure_fs;
+#[cfg(test)]
+#[path = "../tests/unit/secure_fs.rs"]
+mod secure_fs_tests;
 mod sql;
 mod view_state;
 

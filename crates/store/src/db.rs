@@ -113,6 +113,9 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     write_txn
         .open_table(COMMIT_NODE_CACHE_TABLE)
         .map_err(store_err("open_table", COMMIT_NODE_CACHE_TABLE.name()))?;
+    write_txn
+        .open_table(CACHE_IDENTITY_TABLE)
+        .map_err(store_err("open_table", CACHE_IDENTITY_TABLE.name()))?;
     crate::cache_retention::initialize(&write_txn)?;
     write_txn.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(())

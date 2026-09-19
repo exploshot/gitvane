@@ -103,7 +103,10 @@ fn second_process_shares_durable_sql_writes_while_parent_holds_cache_redb() {
     let (lines, receiver) = std::sync::mpsc::channel();
     let reader = std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
-            lines.send(line.unwrap()).unwrap();
+            let line = line.unwrap();
+            if matches!(line.as_str(), "ready" | "committed") {
+                lines.send(line).unwrap();
+            }
         }
     });
     let ready = receiver.recv_timeout(Duration::from_secs(4));

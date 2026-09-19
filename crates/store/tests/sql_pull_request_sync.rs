@@ -72,7 +72,9 @@ fn latest_migrated_table_names() -> Vec<String> {
 fn historical_migrated_table_names() -> Vec<String> {
     let directory = scratch();
     let mut connection = open_before_durable(directory.path());
-    user_table_names(&mut connection)
+    let mut expected = user_table_names(&mut connection);
+    expected.sort();
+    expected
 }
 
 fn primary_sync_scope() -> PullRequestSyncScope {

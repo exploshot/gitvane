@@ -252,7 +252,15 @@ async fn github_rejected_credentials_are_an_error() {
 
     let result = adapter.poll_inbox_signal().await;
 
-    assert!(matches!(result, Err(Error::Provider { .. })), "{result:?}");
+    let Err(Error::ProviderResponse { provider, status_code, detail }) = result else {
+        panic!("expected a typed provider response error, got {result:?}");
+    };
+    assert_eq!(provider, "github");
+    assert_eq!(status_code, StatusCode::UNAUTHORIZED.as_u16());
+    assert_eq!(
+        detail,
+        providers::transport::diagnostics::ConnectionFailure::Authentication.detail()
+    );
     transport.assert_exhausted(1);
 }
 

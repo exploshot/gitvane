@@ -952,7 +952,17 @@ async fn expired_or_scope_denied_credentials_do_not_expose_response_bodies() {
             client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
         let error = client.get(&["user"]).await.unwrap_err();
         assert!(!error.to_string().contains(SECRET));
-        assert!(matches!(error, Error::Provider { .. }));
+        let Error::ProviderResponse { provider, status_code, detail } = error else {
+            panic!("expected a typed provider response error, got {error:?}");
+        };
+        assert_eq!(provider, "gitlab");
+        assert_eq!(status_code, status.as_u16());
+        let expected_failure = if status == StatusCode::UNAUTHORIZED {
+            ConnectionFailure::Authentication
+        } else {
+            ConnectionFailure::Authorization
+        };
+        assert_eq!(detail, expected_failure.detail());
         transport.assert_exhausted(1);
     }
 }

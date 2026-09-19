@@ -247,9 +247,11 @@ async fn a_304_to_an_unconditional_request_is_a_redirect_error() {
 
     let result = fetch(&client).await;
 
-    let Err(Error::Provider { detail, .. }) = result else {
+    let Err(Error::ProviderResponse { provider, status_code, detail }) = result else {
         panic!("expected a provider error, got {result:?}");
     };
+    assert_eq!(provider, "github");
+    assert_eq!(status_code, StatusCode::NOT_MODIFIED.as_u16());
     assert_eq!(detail, ConnectionFailure::Redirect.detail());
     assert_eq!(client.validator_records().unwrap().len(), 0);
     transport.assert_exhausted(1);

@@ -331,7 +331,15 @@ fn measure_project_histories() {
             )
             .unwrap();
             let apply_ns = start.elapsed().as_nanos();
-            assert!(!operation.steps.is_empty());
+            let rewritten =
+                preview.affected_refs.iter().filter(|entry| entry.proposed_oid.is_some()).count();
+            assert_eq!(operation.steps.len(), rewritten);
+            match history {
+                History::CompetingRename => assert_eq!(rewritten, 0),
+                History::RenameEdit | History::SyntheticAnchor => {
+                    assert!(rewritten > 0);
+                }
+            }
             assert_eq!(journal.operation.as_ref(), Some(&operation));
             match history {
                 History::RenameEdit => {

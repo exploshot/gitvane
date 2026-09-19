@@ -84,9 +84,9 @@ index creation. These are warm-after-preview/validation observations, not cold
 filesystem measurements. Release compilation is outside every timer.
 
 Every result checks exact expected trees or conflict paths, journal equality,
-nonempty operation steps and node population. Competing renames must pause
-without moving refs; anchor recovery must record SyntheticAnchor and leave its
-conflicting descendant paused. The off control intentionally loses rename
+operation steps matching rewritten refs and node population. Competing renames
+must pause without moving refs; anchor recovery must record SyntheticAnchor and
+leave its conflicting descendant paused. The off control intentionally loses rename
 semantics (rename/edit conflicts, competing renames become separate files).
 Default/on comparisons do not change the production engine's options.
 

@@ -108,8 +108,8 @@ pub use records::{
 };
 pub use repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 pub use repositories::pull_request::HeadReconciliation;
-pub use repositories::review_analysis::ReviewComparisonCapture;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
+pub use repositories::review_analysis::ReviewComparisonCapture;
 pub use stack::{
     apply_stack_import, delete_stack, import_stack, list_stacks_for_repository, load_stack,
     load_stack_with_import, write_stack, StackImportApplication, StackImportWrite,
@@ -141,21 +141,18 @@ pub use store::{
     find_pull_request, find_pull_request_sync_state, find_repository,
     find_repository_by_canonical_git_dir, find_repository_provider_link_by_provider_repository,
     find_review_draft, find_saved_pr_view, find_saved_pr_view_for_account, find_worktree,
-    get_review_analysis,
-    ingest_pull_request_page, list_draft_comments, list_provider_accounts,
-    list_provider_repositories, list_pull_request_reviewers, list_pull_requests,
-    list_pull_requests_matching_filter, list_pull_requests_matching_filter_for_accounts,
-    list_pull_requests_matching_saved_view, list_repositories, list_review_drafts_by_state,
-    list_configured_review_teammates, list_review_drafts_for_pull_request,
-    load_review_node_expansions, list_worktrees,
-    load_saved_pr_views,
+    get_review_analysis, ingest_pull_request_page, list_configured_review_teammates,
+    list_draft_comments, list_provider_accounts, list_provider_repositories,
+    list_pull_request_reviewers, list_pull_requests, list_pull_requests_matching_filter,
+    list_pull_requests_matching_filter_for_accounts, list_pull_requests_matching_saved_view,
+    list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
+    list_worktrees, load_review_node_expansions, load_saved_pr_views,
     load_saved_pr_views_for_account, load_saved_pr_views_owned_by_account,
     persist_repository_provider_link, relocate_draft_comment, reopen_unconfirmed_review_draft,
-    reorder_saved_pr_views, replace_configured_review_teammates,
-    replace_current_review_comparison, review_density, save_review_analysis, save_review_draft,
-    seed_default_presets, seed_default_presets_once, set_review_density,
-    set_review_node_expanded, transition_review_draft_state, upsert_provider_account,
-    upsert_provider_repository,
+    reorder_saved_pr_views, replace_configured_review_teammates, replace_current_review_comparison,
+    review_density, save_review_analysis, save_review_draft, seed_default_presets,
+    seed_default_presets_once, set_review_density, set_review_node_expanded,
+    transition_review_draft_state, upsert_provider_account, upsert_provider_repository,
     upsert_pull_request, upsert_repository, upsert_saved_pr_view, upsert_saved_pr_view_for_account,
     upsert_worktree,
 };
@@ -167,10 +164,9 @@ pub use tables::{
     PULL_REQUEST_REVIEW_COMPARISON_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
     REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
-    REVIEW_DRAFT_TABLE,
-    SAVED_PR_INBOX_FILTER_TABLE, SAVED_PR_VIEW_PRESET_SEED_TABLE, SAVED_PR_VIEW_TABLE,
-    SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES, STACK_EDGE_TABLE,
-    STACK_IMPORT_TABLE, STACK_NATIVE_CHAIN_OVERRIDE_TABLE, STACK_NODE_TABLE,
+    REVIEW_DRAFT_TABLE, SAVED_PR_INBOX_FILTER_TABLE, SAVED_PR_VIEW_PRESET_SEED_TABLE,
+    SAVED_PR_VIEW_TABLE, SQL_DATABASE_SUBJECT, SQL_RECORD_SUBJECT, SQL_TABLE_NAMES,
+    STACK_EDGE_TABLE, STACK_IMPORT_TABLE, STACK_NATIVE_CHAIN_OVERRIDE_TABLE, STACK_NODE_TABLE,
     STACK_OPERATION_STEP_TABLE, STACK_OPERATION_TABLE, STACK_PROVIDER_BINDING_TABLE, STACK_TABLE,
     WORKTREE_TABLE,
 };

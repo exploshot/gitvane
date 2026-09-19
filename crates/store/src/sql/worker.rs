@@ -274,7 +274,10 @@ impl SqlStore {
         self.call(move |connection| store::set_review_density(connection, &request)).await
     }
 
-    pub async fn review_density(&self, provider_account_id: String) -> Result<Option<ReviewDensity>> {
+    pub async fn review_density(
+        &self,
+        provider_account_id: String,
+    ) -> Result<Option<ReviewDensity>> {
         self.call(move |connection| store::review_density(connection, &provider_account_id)).await
     }
 

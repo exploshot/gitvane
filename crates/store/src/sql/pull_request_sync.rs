@@ -12,10 +12,10 @@ use crate::sql::records::{
     PullRequestReviewer, MAX_TEXT_FIELD_BYTES,
 };
 use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepository};
-use crate::sql::repositories::review_analysis;
 use crate::sql::repositories::pull_request_reviewer::{
     PullRequestReviewerRepository, ReviewerReplacement,
 };
+use crate::sql::repositories::review_analysis;
 use crate::sql::tables::{
     PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
 };

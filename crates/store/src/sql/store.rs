@@ -28,8 +28,8 @@ use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepo
 use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
 use crate::sql::repositories::repository::RepositoryRepository;
 use crate::sql::repositories::repository_provider_link::RepositoryProviderLinkRepository;
-use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::review_analysis::{self, ReviewComparisonCapture};
+use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
 use crate::sql::tables::{
@@ -98,11 +98,7 @@ pub fn save_review_analysis(
         REVIEW_ANALYSIS_TABLE,
         |connection| {
             review_analysis::save_review_analysis(
-                connection,
-                analysis,
-                inventory,
-                capture,
-                saved_at,
+                connection, analysis, inventory, capture, saved_at,
             )
         },
     )
@@ -151,7 +147,11 @@ pub fn replace_configured_review_teammates(
         REPLACE_REVIEW_TEAMMATES_OPERATION,
         REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
         |connection| {
-            review_analysis::replace_configured_review_teammates(connection, provider_account_id, logins)
+            review_analysis::replace_configured_review_teammates(
+                connection,
+                provider_account_id,
+                logins,
+            )
         },
     )
 }

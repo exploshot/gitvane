@@ -247,24 +247,20 @@ fn review_analysis_migration_adds_the_five_private_projection_tables() {
             .is_err(),
         "duplicate file nodes must be rejected"
     );
-    let populated_expansions = diesel::sql_query(
-        "SELECT COUNT(*) AS count FROM review_analysis_node_expansion",
-    )
-    .get_result::<Count>(&mut connection)
-    .expect("populated expansion count")
-    .count;
+    let populated_expansions =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis_node_expansion")
+            .get_result::<Count>(&mut connection)
+            .expect("populated expansion count")
+            .count;
     assert_eq!(populated_expansions, 2, "valid expansion rows must be present");
     connection
-        .batch_execute(&format!(
-            "DELETE FROM review_analysis WHERE id = '{analysis}'"
-        ))
+        .batch_execute(&format!("DELETE FROM review_analysis WHERE id = '{analysis}'"))
         .expect("analysis deletion");
-    let remaining_expansions = diesel::sql_query(
-        "SELECT COUNT(*) AS count FROM review_analysis_node_expansion",
-    )
-    .get_result::<Count>(&mut connection)
-    .expect("expansion count")
-    .count;
+    let remaining_expansions =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis_node_expansion")
+            .get_result::<Count>(&mut connection)
+            .expect("expansion count")
+            .count;
     assert_eq!(remaining_expansions, 0, "analysis deletion cascades expansions");
     drop(connection);
 
@@ -284,11 +280,9 @@ fn review_analysis_migration_adds_the_five_private_projection_tables() {
             .all(|table| !reverted_tables.iter().any(|existing| existing == table)),
         "migration 25 down must remove its tables"
     );
-    assert!(
-        store::find_pull_request(&mut reopened, &crate::sql_support::seeded_id("e5"))
-            .expect("pre-migration pull request survives down migration")
-            .is_some()
-    );
+    assert!(store::find_pull_request(&mut reopened, &crate::sql_support::seeded_id("e5"))
+        .expect("pre-migration pull request survives down migration")
+        .is_some());
     let migrated_again = apply_next_migration(&mut reopened);
     assert_eq!(migrated_again, REVIEW_ANALYSIS_VERSION);
     drop(reopened);

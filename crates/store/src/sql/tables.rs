@@ -13,8 +13,7 @@ pub const REVIEW_DRAFT_TABLE: &str = "review_draft";
 pub const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 pub const REVIEW_ANALYSIS_NODE_EXPANSION_TABLE: &str = "review_analysis_node_expansion";
 pub const REVIEW_ANALYSIS_SETTINGS_TABLE: &str = "review_analysis_settings";
-pub const REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE: &str =
-    "review_analysis_configured_teammate";
+pub const REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE: &str = "review_analysis_configured_teammate";
 pub const DRAFT_COMMENT_TABLE: &str = "draft_comment";
 pub const SAVED_PR_VIEW_TABLE: &str = "saved_pr_view";
 pub const SAVED_PR_VIEW_PRESET_SEED_TABLE: &str = "saved_pr_view_preset_seed";

@@ -2,13 +2,12 @@ use std::collections::BTreeSet;
 
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
-use shared_types::{
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisInventoryFile,
-    ReviewAnalysisScope, ReviewDensity, ReviewInventoryCompleteness,
-    ReviewNodeId, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
-    MAX_REVIEW_ANALYSIS_JSON_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
-};
 use shared_types::provider::ProviderKind;
+use shared_types::{
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisInventoryFile, ReviewAnalysisScope,
+    ReviewDensity, ReviewInventoryCompleteness, ReviewNodeId, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_JSON_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
+};
 
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::records::{fold_login, validate_login};
@@ -149,9 +148,7 @@ fn provider_kind(kind: ProviderKind) -> StoredProviderKind {
 
 fn validate_digest(value: &str) -> Result<()> {
     let valid = value.len() == 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase());
+        && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase());
     if !valid {
         return Err(invalid(format!("{INVALID_CAPTURE}: reconciliation digest")));
     }
@@ -162,16 +159,17 @@ fn validate_metadata(value: &str) -> Result<()> {
     if value.len() > MAX_CANDIDATE_METADATA_BYTES {
         return Err(invalid(format!("{INVALID_CAPTURE}: candidate metadata exceeds its limit")));
     }
-    let metadata: serde_json::Value = serde_json::from_str(value).map_err(|_| {
-        invalid(format!("{INVALID_CAPTURE}: candidate metadata is not JSON"))
-    })?;
+    let metadata: serde_json::Value = serde_json::from_str(value)
+        .map_err(|_| invalid(format!("{INVALID_CAPTURE}: candidate metadata is not JSON")))?;
     if !metadata.is_object() {
         return Err(invalid(format!("{INVALID_CAPTURE}: candidate metadata is not an object")));
     }
     Ok(())
 }
 
-fn capture_values(capture: &ReviewComparisonCapture) -> Result<(RecordId, CommitOid, CommitOid, CommitOid)> {
+fn capture_values(
+    capture: &ReviewComparisonCapture,
+) -> Result<(RecordId, CommitOid, CommitOid, CommitOid)> {
     if capture.target_ref.is_empty()
         || capture.target_ref.len() > 512
         || capture.target_ref.chars().any(char::is_control)
@@ -189,7 +187,10 @@ fn capture_values(capture: &ReviewComparisonCapture) -> Result<(RecordId, Commit
     ))
 }
 
-fn resolve_scope(connection: &mut SqliteConnection, scope: &ReviewAnalysisScope) -> Result<OwnedScope> {
+fn resolve_scope(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<OwnedScope> {
     let account_id = RecordId::parse(&scope.provider_account_id)?;
     let repository_id = RecordId::parse(&scope.provider_repository_id)?;
     let pull_request_id = RecordId::parse(&scope.pull_request_id)?;
@@ -208,13 +209,7 @@ fn resolve_scope(connection: &mut SqliteConnection, scope: &ReviewAnalysisScope)
     {
         return Err(invalid(UNKNOWN_OWNERSHIP));
     }
-    Ok(OwnedScope {
-        account_id,
-        repository_id,
-        pull_request_id,
-        base_oid,
-        head_oid,
-    })
+    Ok(OwnedScope { account_id, repository_id, pull_request_id, base_oid, head_oid })
 }
 
 fn verify_capture(
@@ -222,7 +217,8 @@ fn verify_capture(
     owned: &OwnedScope,
     capture: &ReviewComparisonCapture,
 ) -> Result<DbComparison> {
-    let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) = capture_values(capture)?;
+    let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) =
+        capture_values(capture)?;
     if head_oid != owned.head_oid || effective_base_oid != owned.base_oid {
         return Err(invalid(STALE_COMPARISON));
     }
@@ -236,7 +232,9 @@ fn verify_capture(
         .select(DbComparison::as_select())
         .first(connection)
         .optional()
-        .map_err(|error| map_backend_error(SAVE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error))?
+        .map_err(|error| {
+            map_backend_error(SAVE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error)
+        })?
         .ok_or_else(|| invalid(STALE_COMPARISON))?;
     let matches = current.pull_request_id == owned.pull_request_id
         && current.captured_at >= 0
@@ -255,8 +253,13 @@ fn verify_capture(
     Ok(current)
 }
 
-fn comparison_matches(existing: &DbComparison, owned: &OwnedScope, capture: &ReviewComparisonCapture) -> Result<bool> {
-    let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) = capture_values(capture)?;
+fn comparison_matches(
+    existing: &DbComparison,
+    owned: &OwnedScope,
+    capture: &ReviewComparisonCapture,
+) -> Result<bool> {
+    let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) =
+        capture_values(capture)?;
     Ok(existing.pull_request_id == owned.pull_request_id
         && existing.captured_at >= 0
         && existing.provider_account_id == owned.account_id
@@ -327,18 +330,15 @@ fn prune(connection: &mut SqliteConnection, pull_request_id: &RecordId, now: i64
         .checked_sub(INVALID_RETENTION_DAYS.saturating_mul(SECONDS_PER_DAY))
         .ok_or_else(|| invalid("review analysis retention timestamp underflowed"))?;
     diesel::delete(
-        review_analysis::table
-            .filter(review_analysis::pull_request_id.eq(pull_request_id))
-            .filter(
-                review_analysis::is_valid
-                    .eq(true)
-                    .and(review_analysis::saved_at.lt(valid_cutoff))
-                    .or(review_analysis::is_valid.eq(false).and(
-                        review_analysis::invalidated_at
-                            .is_not_null()
-                            .and(review_analysis::invalidated_at.lt(invalid_cutoff)),
-                    )),
+        review_analysis::table.filter(review_analysis::pull_request_id.eq(pull_request_id)).filter(
+            review_analysis::is_valid.eq(true).and(review_analysis::saved_at.lt(valid_cutoff)).or(
+                review_analysis::is_valid.eq(false).and(
+                    review_analysis::invalidated_at
+                        .is_not_null()
+                        .and(review_analysis::invalidated_at.lt(invalid_cutoff)),
+                ),
             ),
+        ),
     )
     .execute(connection)
     .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
@@ -351,11 +351,9 @@ fn prune(connection: &mut SqliteConnection, pull_request_id: &RecordId, now: i64
         .load(connection)
         .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
     if invalid_ids.len() > MAX_INVALID_HEADS_PER_PULL_REQUEST {
-        diesel::delete(
-            review_analysis::table.filter(review_analysis::id.eq_any(
-                invalid_ids.into_iter().skip(MAX_INVALID_HEADS_PER_PULL_REQUEST).collect::<Vec<_>>(),
-            )),
-        )
+        diesel::delete(review_analysis::table.filter(review_analysis::id.eq_any(
+            invalid_ids.into_iter().skip(MAX_INVALID_HEADS_PER_PULL_REQUEST).collect::<Vec<_>>(),
+        )))
         .execute(connection)
         .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
     }
@@ -368,7 +366,8 @@ pub(crate) fn replace_current_review_comparison(
     capture: &ReviewComparisonCapture,
 ) -> Result<()> {
     let owned = resolve_scope(connection, scope)?;
-    let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) = capture_values(capture)?;
+    let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) =
+        capture_values(capture)?;
     if head_oid != owned.head_oid || effective_base_oid != owned.base_oid {
         return Err(invalid(STALE_COMPARISON));
     }
@@ -382,8 +381,12 @@ pub(crate) fn replace_current_review_comparison(
         .select(DbComparison::as_select())
         .first(connection)
         .optional()
-        .map_err(|error| map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error))?;
-    if existing.as_ref().map(|row| comparison_matches(row, &owned, capture)).transpose()? != Some(true) {
+        .map_err(|error| {
+            map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error)
+        })?;
+    if existing.as_ref().map(|row| comparison_matches(row, &owned, capture)).transpose()?
+        != Some(true)
+    {
         invalidate_for_pull_request(connection, &owned.pull_request_id, capture.captured_at)?;
     }
     let new_row = DbNewComparison {
@@ -411,12 +414,15 @@ pub(crate) fn replace_current_review_comparison(
             pull_request_review_comparison::target_tip_oid.eq(&target_tip_oid),
             pull_request_review_comparison::head_oid.eq(&head_oid),
             pull_request_review_comparison::effective_base_oid.eq(&effective_base_oid),
-            pull_request_review_comparison::reconciliation_digest.eq(&capture.reconciliation_digest),
+            pull_request_review_comparison::reconciliation_digest
+                .eq(&capture.reconciliation_digest),
             pull_request_review_comparison::candidate_metadata.eq(&capture.candidate_metadata),
             pull_request_review_comparison::captured_at.eq(capture.captured_at),
         ))
         .execute(connection)
-        .map_err(|error| map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error))?;
+        .map_err(|error| {
+            map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error)
+        })?;
     prune(connection, &owned.pull_request_id, capture.captured_at)
 }
 
@@ -452,10 +458,7 @@ pub(crate) fn save_review_analysis(
                     .or(review_analysis::head_oid.ne(&owned.head_oid)),
             ),
     )
-    .set((
-        review_analysis::is_valid.eq(false),
-        review_analysis::invalidated_at.eq(Some(saved_at)),
-    ))
+    .set((review_analysis::is_valid.eq(false), review_analysis::invalidated_at.eq(Some(saved_at))))
     .execute(connection)
     .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
     let existing: Option<RecordId> = review_analysis::table
@@ -523,7 +526,9 @@ pub(crate) fn get_review_analysis(
         .select(DbComparison::as_select())
         .first(connection)
         .optional()
-        .map_err(|error| map_backend_error(GET_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error))?;
+        .map_err(|error| {
+            map_backend_error(GET_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error)
+        })?;
     let Some(comparison) = comparison else { return Ok(None) };
     if comparison.pull_request_id != owned.pull_request_id
         || comparison.captured_at < 0
@@ -621,7 +626,9 @@ pub(crate) fn load_review_node_expansions(
             review_analysis_node_expansion::section_id.asc(),
         ))
         .load(connection)
-        .map_err(|error| map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error))?;
+        .map_err(|error| {
+            map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error)
+        })?;
     rows.into_iter()
         .map(|(kind, file_id, section_id)| match (kind.as_str(), section_id) {
             ("file", None) => Ok(ReviewNodeId::File { file_id }),
@@ -648,7 +655,9 @@ pub(crate) fn set_review_density(
         .do_update()
         .set(review_analysis_settings::density.eq(density_label(request.density)))
         .execute(connection)
-        .map_err(|error| map_backend_error(SETTINGS_OPERATION, REVIEW_ANALYSIS_SETTINGS_TABLE, error))?;
+        .map_err(|error| {
+            map_backend_error(SETTINGS_OPERATION, REVIEW_ANALYSIS_SETTINGS_TABLE, error)
+        })?;
     Ok(())
 }
 
@@ -664,7 +673,9 @@ pub(crate) fn review_density(
         .select(review_analysis_settings::density)
         .first(connection)
         .optional()
-        .map_err(|error| map_backend_error(SETTINGS_OPERATION, REVIEW_ANALYSIS_SETTINGS_TABLE, error))?;
+        .map_err(|error| {
+            map_backend_error(SETTINGS_OPERATION, REVIEW_ANALYSIS_SETTINGS_TABLE, error)
+        })?;
     stored.map(|value| parse_density(&value)).transpose()
 }
 
@@ -689,7 +700,9 @@ pub(crate) fn replace_configured_review_teammates(
             .filter(review_analysis_configured_teammate::provider_account_id.eq(&account_id)),
     )
     .execute(connection)
-    .map_err(|error| map_backend_error(TEAMMATES_OPERATION, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, error))?;
+    .map_err(|error| {
+        map_backend_error(TEAMMATES_OPERATION, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, error)
+    })?;
     for login in normalized {
         diesel::insert_into(review_analysis_configured_teammate::table)
             .values((
@@ -697,7 +710,13 @@ pub(crate) fn replace_configured_review_teammates(
                 review_analysis_configured_teammate::login.eq(login),
             ))
             .execute(connection)
-            .map_err(|error| map_backend_error(TEAMMATES_OPERATION, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, error))?;
+            .map_err(|error| {
+                map_backend_error(
+                    TEAMMATES_OPERATION,
+                    REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+                    error,
+                )
+            })?;
     }
     Ok(())
 }
@@ -714,7 +733,9 @@ pub(crate) fn list_configured_review_teammates(
         .select(review_analysis_configured_teammate::login)
         .order(review_analysis_configured_teammate::login.asc())
         .load(connection)
-        .map_err(|error| map_backend_error(TEAMMATES_OPERATION, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, error))
+        .map_err(|error| {
+            map_backend_error(TEAMMATES_OPERATION, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, error)
+        })
 }
 
 pub(crate) fn set_review_node_expanded(
@@ -740,10 +761,9 @@ pub(crate) fn set_review_node_expanded(
     let node_exists = match section_id {
         Some(section_id) => stored.files.iter().any(|file| {
             file.id == file_id
-                && file
-                    .section_tree
-                    .as_ref()
-                    .is_some_and(|tree| tree.sections.iter().any(|section| section.id == section_id))
+                && file.section_tree.as_ref().is_some_and(|tree| {
+                    tree.sections.iter().any(|section| section.id == section_id)
+                })
         }),
         None => stored.files.iter().any(|file| file.id == file_id),
     };
@@ -760,7 +780,9 @@ pub(crate) fn set_review_node_expanded(
             ))
             .on_conflict_do_nothing()
             .execute(connection)
-            .map_err(|error| map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error))?;
+            .map_err(|error| {
+                map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error)
+            })?;
     } else {
         let mut target = review_analysis_node_expansion::table
             .filter(review_analysis_node_expansion::review_analysis_id.eq(&analysis_id))
@@ -768,12 +790,14 @@ pub(crate) fn set_review_node_expanded(
             .filter(review_analysis_node_expansion::file_id.eq(file_id))
             .into_boxed();
         target = match section_id {
-            Some(section_id) => target.filter(review_analysis_node_expansion::section_id.eq(section_id)),
+            Some(section_id) => {
+                target.filter(review_analysis_node_expansion::section_id.eq(section_id))
+            }
             None => target.filter(review_analysis_node_expansion::section_id.is_null()),
         };
-        diesel::delete(target)
-            .execute(connection)
-            .map_err(|error| map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error))?;
+        diesel::delete(target).execute(connection).map_err(|error| {
+            map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error)
+        })?;
     }
     Ok(())
 }

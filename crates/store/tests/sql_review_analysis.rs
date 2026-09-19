@@ -4,25 +4,25 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use shared_types::provider::ProviderKind;
 use shared_types::{
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisInventoryFile, ReviewAnalysisScope,
-    ReviewChangeKind, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
-    ReviewLineUnavailableReason, ReviewPriority, ReviewStack, ReviewStackTree, ReviewTree,
-    ReviewNodeId, ReviewSection, ReviewSectionTree, ReviewAnchor, DiffSide,
+    DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisInventoryFile,
+    ReviewAnalysisScope, ReviewAnchor, ReviewChangeKind, ReviewFile, ReviewFileLineCoverage,
+    ReviewInventoryCompleteness, ReviewLineUnavailableReason, ReviewNodeId, ReviewPriority,
+    ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackTree, ReviewTree,
     SetReviewDensityRequest, SetReviewNodeExpandedRequest, REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 use store::{
-    apply_pull_request_inbox_page, begin_pull_request_inbox_sweep, begin_pull_request_refresh,
-    ingest_pull_request_page,
-    get_review_analysis, load_review_node_expansions, replace_current_review_comparison,
-    save_review_analysis, set_review_node_expanded, PullRequestObservation, PullRequestPage,
-    PullRequestInboxBucket, PullRequestInboxObservation, PullRequestState, PullRequestSyncScope,
-    ReviewComparisonCapture, ProviderAccountRecord, ProviderRepositoryRecord, PullRequestRecord,
-    advance_pull_request_head, review_density, replace_configured_review_teammates,
-    list_configured_review_teammates, set_review_density,
+    advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
+    begin_pull_request_refresh, get_review_analysis, ingest_pull_request_page,
+    list_configured_review_teammates, load_review_node_expansions,
+    replace_configured_review_teammates, replace_current_review_comparison, review_density,
+    save_review_analysis, set_review_density, set_review_node_expanded, ProviderAccountRecord,
+    ProviderRepositoryRecord, PullRequestInboxBucket, PullRequestInboxObservation,
+    PullRequestObservation, PullRequestPage, PullRequestRecord, PullRequestState,
+    PullRequestSyncScope, ReviewComparisonCapture,
 };
 
 use crate::sql_support::{
-    open_in, provider_account, pull_request, provider_repository, scratch, seed_chain, seeded_oid,
+    open_in, provider_account, provider_repository, pull_request, scratch, seed_chain, seeded_oid,
     BASE_TIMESTAMP,
 };
 
@@ -191,7 +191,11 @@ fn capture(target_ref: &str) -> ReviewComparisonCapture {
     capture_for(&scope(), target_ref, BASE_TIMESTAMP)
 }
 
-fn capture_for(scope: &ReviewAnalysisScope, target_ref: &str, captured_at: i64) -> ReviewComparisonCapture {
+fn capture_for(
+    scope: &ReviewAnalysisScope,
+    target_ref: &str,
+    captured_at: i64,
+) -> ReviewComparisonCapture {
     ReviewComparisonCapture {
         target_provider_repository_id: scope.provider_repository_id.clone(),
         target_ref: target_ref.to_string(),
@@ -253,17 +257,12 @@ fn complete_unavailable_inventory_round_trips_and_same_head_retarget_stales_it()
         .expect("analysis decoded")
         .expect("analysis present");
     assert_eq!(loaded.files.len(), 1);
-    assert!(matches!(
-        loaded.files[0].line_coverage,
-        ReviewFileLineCoverage::Unavailable { .. }
-    ));
+    assert!(matches!(loaded.files[0].line_coverage, ReviewFileLineCoverage::Unavailable { .. }));
 
     replace_current_review_comparison(&mut connection, &scope(), &capture("release"))
         .expect("same-head retarget projection saved");
     assert!(
-        get_review_analysis(&mut connection, &scope())
-            .expect("retarget lookup succeeds")
-            .is_none(),
+        get_review_analysis(&mut connection, &scope()).expect("retarget lookup succeeds").is_none(),
         "same-head target ref changes must not serve the prior analysis"
     );
     assert!(
@@ -479,9 +478,8 @@ fn stale_capture_fields_refuse_save_without_replacing_current_analysis() {
         .select(PersistedReviewComparison::as_select())
         .first(&mut connection)
         .expect("persisted comparison before stale saves");
-    for (index, stale) in [stale_repository, stale_ref, stale_tip, stale_head, stale_base]
-        .into_iter()
-        .enumerate()
+    for (index, stale) in
+        [stale_repository, stale_ref, stale_tip, stale_head, stale_base].into_iter().enumerate()
     {
         let mut attempted = analysis();
         attempted.summary = format!("distinguishable stale attempt {index}");
@@ -548,8 +546,14 @@ fn unsupported_version_and_structurally_invalid_payload_are_errors() {
     seed_chain(&mut connection, &head);
     replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
         .expect("comparison projection saved");
-    save_review_analysis(&mut connection, &analysis(), &inventory(), &capture("main"), BASE_TIMESTAMP)
-        .expect("analysis saved");
+    save_review_analysis(
+        &mut connection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("analysis saved");
     connection
         .batch_execute("UPDATE review_analysis SET schema_version = 'unsupported'")
         .expect("unsupported version installed");
@@ -607,8 +611,9 @@ fn account_scopes_with_identical_remote_values_keep_every_a_review_artifact_unch
         .expect("account A expansions current");
     let a_density = review_density(&mut connection, &scope().provider_account_id)
         .expect("account A density read");
-    let a_teammates = list_configured_review_teammates(&mut connection, &scope().provider_account_id)
-        .expect("account A teammates read");
+    let a_teammates =
+        list_configured_review_teammates(&mut connection, &scope().provider_account_id)
+            .expect("account A teammates read");
     use store::sql_schema::{pull_request_review_comparison, review_analysis};
     let a_persisted_analysis = review_analysis::table
         .filter(review_analysis::pull_request_id.eq(&scope().pull_request_id))
@@ -820,8 +825,13 @@ fn file_and_section_expansions_reopen_delete_and_reject_stale_scope() {
             .len(),
         1
     );
-    advance_pull_request_head(&mut reopened, &crate::sql_support::seeded_id("e5"), &seeded_oid("c3"), BASE_TIMESTAMP + 1)
-        .expect("head advanced");
+    advance_pull_request_head(
+        &mut reopened,
+        &crate::sql_support::seeded_id("e5"),
+        &seeded_oid("c3"),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("head advanced");
     assert!(load_review_node_expansions(&mut reopened, &scope()).is_err());
 }
 
@@ -929,7 +939,9 @@ fn retention_keeps_three_newest_invalid_heads_and_expires_after_seven_days() {
     assert_eq!(retained_invalid_ids.len(), 3);
     assert_eq!(
         review_analysis_node_expansion::table
-            .filter(review_analysis_node_expansion::review_analysis_id.eq_any(&retained_invalid_ids))
+            .filter(
+                review_analysis_node_expansion::review_analysis_id.eq_any(&retained_invalid_ids)
+            )
             .count()
             .get_result::<i64>(&mut connection)
             .expect("retained invalid override count"),

@@ -47,6 +47,7 @@ const POLL_INTERVAL_UNREPRESENTABLE: &str = "provider poll interval is unreprese
 const FILTER_LIMIT_UNREPRESENTABLE: &str = "saved inbox filter bound is unrepresentable as u32";
 const CAPABILITY_UNAVAILABLE_CODE: &str = "capability_unavailable";
 const CAPABILITY_UNAVAILABLE_MESSAGE: &str = "Provider inbox capability is unavailable";
+const CAPABILITY_DETAIL_SEPARATOR: &str = ": ";
 
 type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
 
@@ -207,12 +208,15 @@ async fn walk_bucket<S: PullRequestInboxSource>(
         };
         let page = match fetched {
             CapabilityOutcome::Available(page) => page,
-            CapabilityOutcome::Unavailable { .. } => {
+            CapabilityOutcome::Unavailable { capability, detail } => {
                 return Ok(store::PullRequestInboxSweepOutcome::Failed(
                     store::PullRequestSyncFailure::provider(
                         CAPABILITY_UNAVAILABLE_CODE,
                         None,
-                        CAPABILITY_UNAVAILABLE_MESSAGE,
+                        &format!(
+                            "{CAPABILITY_UNAVAILABLE_MESSAGE}{CAPABILITY_DETAIL_SEPARATOR}{}{CAPABILITY_DETAIL_SEPARATOR}{detail}",
+                            capability.label(),
+                        ),
                     ),
                 ))
             }

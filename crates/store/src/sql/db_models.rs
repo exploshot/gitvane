@@ -38,6 +38,8 @@ const MISSING_DISCOVERED_PROVIDER: &str = "discovered stack row is missing its p
 const MISSING_PAUSED_JSON: &str = "paused stack operation row is missing its paused_json column";
 const MISSING_FAILURE_DETAIL: &str =
     "failed stack operation row is missing its failure_detail column";
+const MISSING_FAILURE_CAUSE: &str =
+    "provider sync failure row is missing its failure cause columns";
 
 pub(crate) fn failure_columns(
     failure: &Option<PullRequestSyncFailure>,
@@ -57,18 +59,17 @@ pub(crate) fn failure_from_columns(
     code: Option<String>,
     status: Option<i32>,
     message: Option<String>,
-) -> Option<PullRequestSyncFailure> {
+) -> Result<Option<PullRequestSyncFailure>> {
     match (failure, code, message) {
         (Some(PullRequestSyncFailure::Provider(_)), Some(code), Some(message)) => {
-            let status_code =
-                status.filter(|value| (100..=599).contains(value)).map(|value| value as u16);
-            Some(PullRequestSyncFailure::provider(&code, status_code, &message))
+            let status_code = status.and_then(|value| u16::try_from(value).ok());
+            Ok(Some(PullRequestSyncFailure::provider(&code, status_code, &message)))
         }
-        (Some(PullRequestSyncFailure::Provider(existing)), _, _) => {
-            Some(PullRequestSyncFailure::Provider(existing))
+        (Some(PullRequestSyncFailure::Provider(_)), _, _) => {
+            Err(Error::Validation { reason: MISSING_FAILURE_CAUSE.to_string() })
         }
-        (Some(other), _, _) => Some(other),
-        (None, _, _) => None,
+        (Some(other), _, _) => Ok(Some(other)),
+        (None, _, _) => Ok(None),
     }
 }
 
@@ -748,14 +749,14 @@ impl DbNewSavedPrView {
 }
 
 impl DbPullRequestSyncState {
-    pub(crate) fn into_record(self) -> PullRequestSyncState {
+    pub(crate) fn into_record(self) -> Result<PullRequestSyncState> {
         let failure = failure_from_columns(
             self.failure,
             self.failure_code,
             self.failure_status,
             self.failure_message,
-        );
-        PullRequestSyncState {
+        )?;
+        Ok(PullRequestSyncState {
             provider_repository_id: self.provider_repository_id,
             generation: self.generation,
             revision: self.revision,
@@ -765,7 +766,7 @@ impl DbPullRequestSyncState {
             last_page_at: self.last_page_at,
             last_complete_at: self.last_complete_at,
             failure,
-        }
+        })
     }
 }
 

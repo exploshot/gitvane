@@ -140,9 +140,10 @@ pub fn failure(code: ProviderSignInErrorCode) -> ProviderSignInFailure {
 pub fn classify(error: &Error) -> ProviderSignInFailure {
     let code = match error {
         Error::Transport { .. } => ProviderSignInErrorCode::Network,
-        Error::Provider { .. } | Error::Validation { .. } | Error::Authentication { .. } => {
-            ProviderSignInErrorCode::ProviderRejected
-        }
+        Error::Provider { .. }
+        | Error::ProviderResponse { .. }
+        | Error::Validation { .. }
+        | Error::Authentication { .. } => ProviderSignInErrorCode::ProviderRejected,
         _ => ProviderSignInErrorCode::Unknown,
     };
     failure(code)

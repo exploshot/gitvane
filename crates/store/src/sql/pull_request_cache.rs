@@ -370,7 +370,9 @@ pub fn read_pull_request_cache(
                 .select(DbPullRequestSyncState::as_select())
                 .first(conn)
                 .optional()?
-                .map(DbPullRequestSyncState::into_record);
+                .map(DbPullRequestSyncState::into_record)
+                .transpose()
+                .map_err(SqlTransactionError::Domain)?;
 
             let current_observed =
                 sync_state.as_ref().map(|state| (state.generation, state.revision));

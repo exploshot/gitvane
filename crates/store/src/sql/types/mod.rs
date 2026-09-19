@@ -24,7 +24,7 @@ pub use labels::{
 pub use oid::{CommitOid, LONG_OID_LENGTH, SHORT_OID_LENGTH};
 pub use paths::{LocalDirectoryPath, RepoRelativePath, MAX_PATH_BYTES};
 
-macro_rules! text_column {
+macro_rules! sql_text_column {
     ($name:ident) => {
         impl diesel::serialize::ToSql<diesel::sql_types::Text, diesel::sqlite::Sqlite> for $name {
             fn to_sql<'b>(
@@ -52,6 +52,18 @@ macro_rules! text_column {
             }
         }
 
+        impl std::fmt::Display for $name {
+            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str(self.as_str())
+            }
+        }
+    };
+}
+
+macro_rules! text_column {
+    ($name:ident) => {
+        sql_text_column!($name);
+
         impl serde::Serialize for $name {
             fn serialize<S: serde::Serializer>(
                 &self,
@@ -69,13 +81,7 @@ macro_rules! text_column {
                 Self::parse(&raw).map_err(serde::de::Error::custom)
             }
         }
-
-        impl std::fmt::Display for $name {
-            fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                formatter.write_str(self.as_str())
-            }
-        }
     };
 }
 
-pub(crate) use text_column;
+pub(crate) use {sql_text_column, text_column};

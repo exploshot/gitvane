@@ -151,14 +151,14 @@ impl PullRequestInboxObservation {
 }
 
 impl DbPullRequestInboxState {
-    fn into_record(self) -> PullRequestInboxState {
+    fn into_record(self) -> Result<PullRequestInboxState> {
         let failure = failure_from_columns(
             self.failure,
             self.failure_code,
             self.failure_status,
             self.failure_message,
-        );
-        PullRequestInboxState {
+        )?;
+        Ok(PullRequestInboxState {
             provider_account_id: self.provider_account_id,
             bucket: self.bucket,
             sweep_generation: self.sweep_generation,
@@ -166,7 +166,7 @@ impl DbPullRequestInboxState {
             failure,
             last_attempt_at: self.last_attempt_at,
             last_complete_at: self.last_complete_at,
-        }
+        })
     }
 
     fn from_record(state: &PullRequestInboxState) -> Self {
@@ -762,6 +762,9 @@ fn list_inbox(
         authored_count,
         review_requested_count,
         truncated,
-        states: states.into_iter().map(DbPullRequestInboxState::into_record).collect(),
+        states: states
+            .into_iter()
+            .map(DbPullRequestInboxState::into_record)
+            .collect::<Result<Vec<_>>>()?,
     })
 }

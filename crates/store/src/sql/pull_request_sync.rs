@@ -533,5 +533,5 @@ pub(crate) fn find_state(
             map_backend_error(FIND_SYNC_STATE_OPERATION, PULL_REQUEST_SYNC_STATE_TABLE, error)
         })?;
 
-    Ok(state.map(DbPullRequestSyncState::into_record))
+    state.map(DbPullRequestSyncState::into_record).transpose()
 }

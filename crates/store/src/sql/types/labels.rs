@@ -1,7 +1,7 @@
 use shared_errors::{Error, Result};
 
 use crate::sql::error::bounded_value;
-use crate::sql::types::text_column;
+use crate::sql::types::{sql_text_column, text_column};
 
 const INVALID_LABEL: &str = "stored column label is not a known variant";
 
@@ -86,6 +86,8 @@ labelled_enum!(PullRequestSyncStatus {
 
 pub const MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES: usize = 64;
 pub const MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES: usize = 240;
+pub const MIN_PULL_REQUEST_SYNC_FAILURE_STATUS: u16 = 100;
+pub const MAX_PULL_REQUEST_SYNC_FAILURE_STATUS: u16 = 599;
 
 const LEGACY_PROVIDER_FAILURE_CODE: &str = "legacy_provider";
 const LEGACY_PROVIDER_FAILURE_MESSAGE: &str =
@@ -104,7 +106,10 @@ impl PullRequestProviderFailure {
     pub fn new(code: &str, status_code: Option<u16>, message: &str) -> Self {
         Self {
             code: sanitized_failure_code(code),
-            status_code: status_code.filter(|status| (100..=599).contains(status)),
+            status_code: status_code.filter(|status| {
+                (MIN_PULL_REQUEST_SYNC_FAILURE_STATUS..=MAX_PULL_REQUEST_SYNC_FAILURE_STATUS)
+                    .contains(status)
+            }),
             message: sanitized_failure_message(message),
         }
     }
@@ -200,7 +205,7 @@ impl PullRequestSyncFailure {
     }
 }
 
-text_column!(PullRequestSyncFailure);
+sql_text_column!(PullRequestSyncFailure);
 
 fn sanitized_failure_code(raw: &str) -> String {
     let code: String = raw

@@ -61,7 +61,8 @@ const localBranch: BranchRef = {
 const MUTATION_ENTRY_LABELS = [
   labels.resetCurrentBranchSoft, labels.resetCurrentBranchMixed, labels.resetCurrentBranchHard,
   labels.editCommitMessage, labels.revertCommit, labels.dropCommit, labels.moveCommitDown,
-  labels.applyPatch, labels.renameRef(localBranch.name), labels.createTag, labels.createAnnotatedTag,
+  labels.applyPatch, labels.renameRef(localBranch.name), labels.setUpstream, labels.createTag,
+  labels.createAnnotatedTag,
 ]
 const headBranch: BranchRef = {
   name: 'main', fullName: 'refs/heads/main', kind: 'localBranch',

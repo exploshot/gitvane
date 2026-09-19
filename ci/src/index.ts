@@ -6,6 +6,9 @@ import { MAX_CONCURRENT_LANES, verifyLanes } from './verify-lanes.js'
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
 const RUST_IMAGE = 'rust:1.98-bookworm'
+const CLI_MACOS_TARGET = 'aarch64-apple-darwin'
+const CLI_ZIGBUILD_VERSION = '0.23.3'
+const CLI_ZIG_VERSION = '0.16.0'
 const NODE_IMAGE = 'node:22-bookworm'
 const AGENTQ_WEB_IMAGE = 'node:24-bookworm'
 const PNPM_CACHE_PATH = '/root/.local/share/pnpm/store'
@@ -606,6 +609,32 @@ export class Ci {
   @func()
   generateTypes(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Directory {
     return this.generatedTypes(source)
+  }
+
+  @func()
+  cliBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): File {
+    const builder = dag.container().from(RUST_IMAGE)
+      .withEnvVariable('CARGO_BUILD_JOBS', CARGO_BUILD_JOBS)
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
+      .withExec(['python3', '-m', 'venv', '/opt/zig'])
+      .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
+      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
+      .withExec(['rustup', 'target', 'add', CLI_MACOS_TARGET])
+      .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
+      .withEnvVariable('SDKROOT', '/opt/macos-sdk')
+      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', '11.0')
+      .withEnvVariable('OPENSSL_STATIC', '1')
+      .withEnvVariable('LIBZ_SYS_STATIC', '1')
+      .withMountedDirectory('/opt/macos-sdk', macosSdk)
+      .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withWorkdir('/src')
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+      .withExec(['cargo', 'zigbuild', '--locked', '-p', 'gitvane-cli', '--bin', 'gv', '--features', 'macos-cross', '--target', CLI_MACOS_TARGET])
+      .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/gv | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
+      .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/gv`, '/cli-output/gv'])
+    return builder.file('/cli-output/gv')
   }
 
   @func()

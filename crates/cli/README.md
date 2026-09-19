@@ -7,6 +7,32 @@ implemented syntax; `gv --version` prints the package version. Clap derive owns
 the typed command/option grammar, help, version, and validation; unsupported
 commands, duplicate options, and extra arguments are rejected.
 
+## Build for Apple Silicon with Dagger
+
+From the repository root on your Mac:
+
+```sh
+make build-cli
+./dist/cli/aarch64-apple-darwin/gv --help
+./dist/cli/aarch64-apple-darwin/gv worktree list --repo "$PWD" --json
+```
+
+The configured Dagger engine cross-compiles only `gv`, with one Cargo build job,
+then downloads the finished Mach-O executable to `dist/cli/aarch64-apple-darwin/gv`.
+No local Cargo build or GUI process runs. The command shares the gate lock and
+preserves the previous exported executable if building or exporting fails.
+
+The macOS SDK is supplied as a Dagger directory from `xcrun --sdk macosx
+--show-sdk-path`. To select another installed SDK, use
+`make build-cli MACOS_SDK=/absolute/path/to/MacOSX.sdk`. The SDK is uploaded to
+the configured engine; it is not downloaded from a third party. The builder uses
+Rust 1.98, cargo-zigbuild 0.23.3, Zig 0.16.0, and the CLI-only `macos-cross`
+feature for vendored OpenSSL. The deployment target is macOS 11.0.
+
+The export checks Mach-O ARM64 format. Native smoke testing of the exported
+binary is still required to establish SDK/toolchain compatibility and runtime
+linking; this development artifact is not signed distribution packaging.
+
 The explicit repository argument authorizes only an ephemeral, process-local
 repository scope. The command does not open GUI durable stores, restore GUI
 grants, contact providers, start watchers, or perform Git mutations.

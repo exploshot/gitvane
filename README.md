@@ -9,6 +9,14 @@ Desktop Git client; **NGG** is the repository name.
 [Current architecture and open decisions](CLAUDE.md#2-target-architecture-from-master-planmd) ·
 [Proposed maintained plan](docs/architecture-plan.md) (NGG-49).
 
+## Try the standalone CLI on Apple Silicon
+
+Run `make build-cli` to build in the configured Dagger engine and download
+`dist/cli/aarch64-apple-darwin/gv`. Then run
+`./dist/cli/aarch64-apple-darwin/gv worktree list --repo "$PWD" --json`.
+The build uses your installed macOS SDK and runs no local Cargo compilation.
+See the [CLI guide](crates/cli/README.md) for SDK selection and command scope.
+
 ## Generated IPC bindings (NGG-32)
 
 `src/types/generated/` stays out of Git. Rust commands registered in

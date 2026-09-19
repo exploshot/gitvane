@@ -8,7 +8,11 @@ license.workspace = true
 name = "gv"
 path = "src/main.rs"
 
+[features]
+macos-cross = ["dep:git2"]
+
 [dependencies]
+git2 = { workspace = true, optional = true, features = ["vendored-openssl"] }
 clap = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

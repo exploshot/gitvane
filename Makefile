@@ -38,6 +38,25 @@ TE_GATE_LOCK_WAIT ?= 0
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
 
+CLI_TARGET := aarch64-apple-darwin
+export MACOS_SDK
+.PHONY: build-cli
+build-cli: gate-lock-acquire
+	@set -eu; temporary=; \
+	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
+		if [ -n "$$temporary" ]; then rm -f "$$temporary" || status=1; fi; \
+		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	sdk="$${MACOS_SDK:-}"; \
+	if [ -z "$$sdk" ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path); fi; \
+	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-cli: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+	mkdir -p "dist/cli/$(CLI_TARGET)"; \
+	temporary=$$(mktemp "dist/cli/$(CLI_TARGET)/.gv.XXXXXX"); \
+	$(DAGGER_RUN) cli-build --source=. --macos-sdk="$$sdk" export --path="$$temporary"; \
+	test -s "$$temporary"; chmod +x "$$temporary"; \
+	mv "$$temporary" "dist/cli/$(CLI_TARGET)/gv"; \
+	echo "CLI exported to dist/cli/$(CLI_TARGET)/gv"
+
 lint:
 	$(DAGGER_RUN) fmt-check --source=.
 	$(DAGGER_RUN) clippy --source=.

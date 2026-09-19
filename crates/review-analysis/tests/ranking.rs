@@ -1,0 +1,132 @@
+use review_analysis::{
+    rank_pull_request_inbox, InboxCiUrgency, InboxRankingContext, InboxRankingInput,
+    InboxRankingWeights,
+};
+use shared_types::{InboxSignalValue, NormalizedPullRequest, PrInboxRow, PrQueryState};
+
+const EVALUATED_AT: i64 = 2_000_000;
+
+fn row(
+    id: &str,
+    account: &str,
+    updated_at: Option<i64>,
+    fetched_at: i64,
+    draft: bool,
+) -> PrInboxRow {
+    PrInboxRow {
+        pull_request: NormalizedPullRequest {
+            id: format!("internal-{id}"),
+            provider_repository_id: "provider-repository".to_string(),
+            remote_pull_request_id: id.to_string(),
+            number: 1,
+            title: format!("Pull request {id}"),
+            state: PrQueryState::Open,
+            head_oid: "1111111111111111111111111111111111111111".to_string(),
+            fetched_at,
+            base_oid: Some("0000000000000000000000000000000000000000".to_string()),
+            author: Some("author".to_string()),
+            labels: None,
+            review_decision: None,
+            provider_updated_at: updated_at,
+        },
+        is_draft: draft,
+        connection_id: format!("connection-{account}"),
+        provider_account_id: account.to_string(),
+        repository_remote_id: "repository".to_string(),
+        repository_full_path: "owner/repository".to_string(),
+    }
+}
+
+fn inputs(fetched_at: i64) -> Vec<InboxRankingInput> {
+    vec![
+        InboxRankingInput {
+            row: row("3", "account-b", Some(EVALUATED_AT - 86_400), fetched_at, false),
+            review_requested_from_me: Some(true),
+            mentioned_me: Some(false),
+            ci_urgency: Some(InboxCiUrgency::Failed),
+            additions: Some(500),
+            deletions: Some(1),
+            configured_teammate_author: Some(true),
+        },
+        InboxRankingInput {
+            row: row("1", "account-a", None, fetched_at, true),
+            review_requested_from_me: None,
+            mentioned_me: None,
+            ci_urgency: None,
+            additions: None,
+            deletions: None,
+            configured_teammate_author: None,
+        },
+        InboxRankingInput {
+            row: row("2", "account-a", Some(EVALUATED_AT), fetched_at, false),
+            review_requested_from_me: Some(false),
+            mentioned_me: Some(true),
+            ci_urgency: Some(InboxCiUrgency::Pending),
+            additions: Some(10),
+            deletions: Some(0),
+            configured_teammate_author: Some(false),
+        },
+    ]
+}
+
+fn context() -> InboxRankingContext {
+    InboxRankingContext {
+        evaluated_at: EVALUATED_AT,
+        weights: InboxRankingWeights::default(),
+        accounts: Vec::new(),
+        truncated: false,
+    }
+}
+
+#[test]
+fn ranking_breakdown_has_all_signals_and_checked_arithmetic() {
+    let ranking = rank_pull_request_inbox(&inputs(10), &context()).expect("rank inbox");
+    assert!(ranking.rows.len() >= 3);
+    for ranked in &ranking.rows {
+        assert_eq!(ranked.score_breakdown.len(), 7);
+        let available = ranked
+            .score_breakdown
+            .iter()
+            .filter(|component| matches!(component.value, InboxSignalValue::Available { .. }))
+            .count();
+        assert!(available >= 1);
+        let score =
+            ranked.score_breakdown.iter().map(|component| component.contribution).sum::<i64>();
+        assert_eq!(score, ranked.rank_score);
+    }
+    let unavailable = ranking
+        .rows
+        .iter()
+        .find(|ranked| ranked.row.pull_request.remote_pull_request_id == "1")
+        .expect("unknown-signal row exists");
+    assert!(unavailable
+        .score_breakdown
+        .iter()
+        .filter(|component| matches!(component.value, InboxSignalValue::Unavailable))
+        .all(|component| component.contribution == 0));
+}
+
+#[test]
+fn ranking_is_stable_across_input_order_and_fetch_time() {
+    let first = rank_pull_request_inbox(&inputs(10), &context()).expect("first ranking");
+    let mut shuffled = inputs(999);
+    shuffled.reverse();
+    let second = rank_pull_request_inbox(&shuffled, &context()).expect("second ranking");
+    assert!(first.rows.len() >= 3);
+    let first_ids = first
+        .rows
+        .iter()
+        .map(|ranked| ranked.row.pull_request.remote_pull_request_id.as_str())
+        .collect::<Vec<_>>();
+    let second_ids = second
+        .rows
+        .iter()
+        .map(|ranked| ranked.row.pull_request.remote_pull_request_id.as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(first_ids, second_ids);
+    let first_breakdowns =
+        first.rows.iter().map(|ranked| &ranked.score_breakdown).collect::<Vec<_>>();
+    let second_breakdowns =
+        second.rows.iter().map(|ranked| &ranked.score_breakdown).collect::<Vec<_>>();
+    assert_eq!(first_breakdowns, second_breakdowns);
+}

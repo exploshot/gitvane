@@ -6,6 +6,7 @@ members = [
     "crates/shared-errors",
     "crates/shared-types",
     "crates/git-engine",
+    "crates/review-analysis",
     "crates/store",
     "crates/workspace-runtime",
     "crates/agents",
@@ -35,6 +36,7 @@ notify = "=7.0.0"
 shared-errors = { path = "crates/shared-errors" }
 shared-types = { path = "crates/shared-types" }
 git-engine = { path = "crates/git-engine" }
+review-analysis = { path = "crates/review-analysis" }
 store = { path = "crates/store" }
 workspace-runtime = { path = "crates/workspace-runtime" }
 agents = { path = "crates/agents" }

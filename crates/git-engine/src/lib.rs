@@ -134,6 +134,9 @@ pub use index_lock_retry::{IndexLockWait, SystemIndexLockWait};
 pub use staging::{stage_file_with_retry, unstage_file_with_retry};
 pub use status::get_repository_status_with_retry;
 
+mod mode_evidence;
+pub use mode_evidence::is_mode_only_change;
+
 mod checkout_reservations;
 
 pub use anchor_source::{read_blob_text_at, MAX_BLOB_TEXT_BYTES};

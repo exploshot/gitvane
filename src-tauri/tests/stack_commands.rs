@@ -21,6 +21,8 @@ use shared_types::{
 const TEST_IDENTITY: &str = "ngg-374-test-identity";
 const TRUNK_BRANCH: &str = "main";
 const TRUNK_FILE: &str = "trunk.txt";
+// see NGG-428: a well-formed OID no object in the fixture repository carries.
+const UNKNOWN_COMMIT_OID: &str = "1234567890abcdef1234567890abcdef12345678";
 const BRANCH_A: &str = "stack/a";
 const BRANCH_B: &str = "stack/b";
 // see NGG-453: the secondary parent of the join at BRANCH_B.
@@ -1105,26 +1107,35 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
         fork_oid: "0".repeat(40),
         primary: true,
     };
+    let branch_a_tip = git(path, &["rev-parse", BRANCH_A]);
     let merged = StackMergeDetection::Merged {
         merge_kind: StackMergeKind::MergeCommit,
         matched: Vec::new(),
     };
 
-    let reparented = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+    // see NGG-428: BRANCH_A is not merged into the trunk here, so a caller that
+    // supplies a Merged detection is refused on the repository state, not on
+    // the strength of its own argument.
+    let forged = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
         repo_path.clone(),
         edge.clone(),
         TRUNK_BRANCH.to_string(),
-        merged,
+        branch_a_tip.clone(),
+        merged.clone(),
     )
     .await
-    .unwrap();
-    assert_eq!(reparented.parent_branch, TRUNK_BRANCH);
-    assert_eq!(reparented.child_branch, BRANCH_B);
+    .unwrap_err();
+    assert!(matches!(forged.code, IpcErrorCode::Stack));
+    assert_eq!(
+        forged.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentDetectionMismatch })
+    );
 
     let error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
         repo_path.clone(),
         edge.clone(),
         TRUNK_BRANCH.to_string(),
+        branch_a_tip.clone(),
         StackMergeDetection::NotMerged,
     )
     .await
@@ -1139,6 +1150,7 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
         repo_path.clone(),
         edge.clone(),
         "does-not-exist".to_string(),
+        branch_a_tip.clone(),
         StackMergeDetection::Merged {
             merge_kind: StackMergeKind::MergeCommit,
             matched: Vec::new(),
@@ -1156,6 +1168,7 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
         repo_path.clone(),
         edge.clone(),
         "refs/heads/broken".to_string(),
+        branch_a_tip.clone(),
         StackMergeDetection::Merged {
             merge_kind: StackMergeKind::MergeCommit,
             matched: Vec::new(),
@@ -1170,9 +1183,10 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     );
 
     let empty_branch_error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
-        repo_path,
-        edge,
+        repo_path.clone(),
+        edge.clone(),
         String::new(),
+        branch_a_tip.clone(),
         StackMergeDetection::Merged {
             merge_kind: StackMergeKind::MergeCommit,
             matched: Vec::new(),
@@ -1184,6 +1198,104 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     assert_eq!(
         empty_branch_error.refusal,
         Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentTargetBranchEmpty })
+    );
+
+    git(path, &["merge", "--no-ff", BRANCH_A, "-m", "merge a into the trunk"]);
+    let reparented = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        repo_path,
+        edge,
+        TRUNK_BRANCH.to_string(),
+        branch_a_tip,
+        merged,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reparented.parent_branch, TRUNK_BRANCH);
+    assert_eq!(reparented.child_branch, BRANCH_B);
+}
+
+fn reparent_edge() -> StackEdge {
+    StackEdge {
+        child_branch: BRANCH_B.to_string(),
+        parent_branch: BRANCH_A.to_string(),
+        fork_oid: "0".repeat(40),
+        primary: true,
+    }
+}
+
+// see NGG-428: GitHub and GitLab delete the branch once the merge lands, so
+// the recorded tip is the only parent state left and the reparent must stand.
+#[tokio::test]
+async fn reparent_stack_onto_merged_upstream_accepts_a_parent_deleted_after_its_merge() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let branch_a_tip = git(path, &["rev-parse", BRANCH_A]);
+    git(path, &["merge", "--no-ff", BRANCH_A, "-m", "merge a into the trunk"]);
+    git(path, &["branch", "-D", BRANCH_A]);
+
+    let reparented = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        repo_path,
+        reparent_edge(),
+        TRUNK_BRANCH.to_string(),
+        branch_a_tip,
+        StackMergeDetection::Merged {
+            merge_kind: StackMergeKind::MergeCommit,
+            matched: Vec::new(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(reparented.parent_branch, TRUNK_BRANCH);
+    assert_eq!(reparented.child_branch, BRANCH_B);
+}
+
+// see NGG-428: a gone parent whose work never reached the trunk is a refusal
+// of its own, told apart from a recorded tip the repository cannot read.
+#[tokio::test]
+async fn reparent_stack_onto_merged_upstream_refuses_a_deleted_parent_that_never_merged() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+    let branch_a_tip = git(path, &["rev-parse", BRANCH_A]);
+    git(path, &["branch", "-D", BRANCH_A]);
+    let merged = StackMergeDetection::Merged {
+        merge_kind: StackMergeKind::MergeCommit,
+        matched: Vec::new(),
+    };
+
+    let unmerged = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        repo_path.clone(),
+        reparent_edge(),
+        TRUNK_BRANCH.to_string(),
+        branch_a_tip,
+        merged.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(unmerged.code, IpcErrorCode::Stack);
+    assert_eq!(
+        unmerged.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentParentBranchGoneUnmerged })
+    );
+
+    let unverifiable = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        repo_path,
+        reparent_edge(),
+        TRUNK_BRANCH.to_string(),
+        UNKNOWN_COMMIT_OID.to_string(),
+        merged,
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(unverifiable.code, IpcErrorCode::Stack);
+    assert_eq!(
+        unverifiable.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentRecordedParentTipUnverifiable })
     );
 }
 

@@ -18,6 +18,9 @@ const EMPTY_OID: &str = "";
 const CHILD_BRANCH: &str = "stack/child";
 const PARENT_BRANCH: &str = "stack/parent";
 const REPARENTED_BRANCH: &str = "stack/reparented-upstream";
+const UPSTREAM_BRANCH: &str = "stack/upstream";
+const MERGED_UPSTREAM_BRANCH: &str = "stack/upstream-merged";
+const MISSING_BRANCH: &str = "stack/missing";
 const OTHER_AUTHOR_NAME: &str = "Other Contributor";
 const OTHER_AUTHOR_EMAIL: &str = "other@example.test";
 
@@ -156,6 +159,155 @@ fn merged_edge() -> StackEdge {
 
 fn merged_detection() -> StackMergeDetection {
     StackMergeDetection::Merged { merge_kind: StackMergeKind::Rebase, matched: Vec::new() }
+}
+
+fn gone_parent_edge() -> StackEdge {
+    StackEdge { parent_branch: MISSING_BRANCH.to_string(), ..merged_edge() }
+}
+
+fn merge_commit_detection() -> StackMergeDetection {
+    StackMergeDetection::Merged { merge_kind: StackMergeKind::MergeCommit, matched: Vec::new() }
+}
+
+// see NGG-428: the reparent gate must read the refs, so a caller's Merged
+// claim over an unmerged repository refuses instead of rewriting the edge.
+#[test]
+fn verified_reparent_detection_reads_the_refs_and_refuses_a_forged_claim() {
+    let scratch = init_repo("reparent-detection");
+    let repo = &scratch.repo;
+    let fork = root_commit(repo, "base.txt", "base");
+    let parent_tip = add_file_commit(repo, fork, "parent work", "parent.txt", "P");
+    repo.branch(PARENT_BRANCH, &repo.find_commit(parent_tip).unwrap(), false).unwrap();
+    repo.branch(UPSTREAM_BRANCH, &repo.find_commit(fork).unwrap(), false).unwrap();
+    let recorded_tip = parent_tip.to_string();
+
+    let unmerged = detector(&scratch);
+    assert_eq!(
+        unmerged
+            .verified_reparent_detection(
+                &merged_edge(),
+                UPSTREAM_BRANCH,
+                &recorded_tip,
+                &StackMergeDetection::NotMerged,
+            )
+            .unwrap(),
+        StackMergeDetection::NotMerged
+    );
+    let forged = unmerged
+        .verified_reparent_detection(
+            &merged_edge(),
+            UPSTREAM_BRANCH,
+            &recorded_tip,
+            &merged_detection(),
+        )
+        .expect_err("a Merged claim over an unmerged repository must refuse");
+    assert!(matches!(
+        forged,
+        Error::Stack { reason: StackRejection::ReparentDetectionMismatch { .. } }
+    ));
+
+    let live_ref_wins = unmerged
+        .verified_reparent_detection(
+            &merged_edge(),
+            UPSTREAM_BRANCH,
+            MISSING_COMMIT_OID,
+            &StackMergeDetection::NotMerged,
+        )
+        .expect("a live parent ref must outrank the recorded tip");
+    assert_eq!(live_ref_wins, StackMergeDetection::NotMerged);
+
+    let merge = merge_commit(repo, fork, parent_tip, "Merge parent");
+    repo.branch(MERGED_UPSTREAM_BRANCH, &repo.find_commit(merge).unwrap(), false).unwrap();
+    let merged = detector(&scratch)
+        .verified_reparent_detection(
+            &merged_edge(),
+            MERGED_UPSTREAM_BRANCH,
+            &recorded_tip,
+            &merged_detection(),
+        )
+        .unwrap();
+    assert_eq!(merged, merge_commit_detection());
+}
+
+// see NGG-428: deleting the parent branch once its merge landed is the default
+// on GitHub and GitLab, so the gate reparents on the recorded tip it can still
+// see rather than refusing on the missing ref.
+#[test]
+fn a_parent_branch_deleted_after_its_merge_reparents_on_its_recorded_tip() {
+    let scratch = init_repo("reparent-deleted-merged-parent");
+    let repo = &scratch.repo;
+    let fork = root_commit(repo, "base.txt", "base");
+    let parent_tip = add_file_commit(repo, fork, "parent work", "parent.txt", "P");
+    let merge = merge_commit(repo, fork, parent_tip, "Merge parent");
+    repo.branch(MERGED_UPSTREAM_BRANCH, &repo.find_commit(merge).unwrap(), false).unwrap();
+
+    let detected = detector(&scratch)
+        .verified_reparent_detection(
+            &gone_parent_edge(),
+            MERGED_UPSTREAM_BRANCH,
+            &parent_tip.to_string(),
+            &merged_detection(),
+        )
+        .expect("a parent deleted after its merge must reparent");
+    assert_eq!(detected, merge_commit_detection());
+    let reparented =
+        reparent_onto_merged_upstream(&gone_parent_edge(), MERGED_UPSTREAM_BRANCH, &detected)
+            .unwrap();
+    assert_eq!(reparented.parent_branch, MERGED_UPSTREAM_BRANCH);
+    assert_eq!(reparented.child_branch, CHILD_BRANCH);
+}
+
+// see NGG-428: a gone parent whose work never reached the upstream branch is
+// the real refusal, and it is not the same answer as an unreadable tip.
+#[test]
+fn a_deleted_parent_that_never_merged_refuses_apart_from_an_unverifiable_tip() {
+    let scratch = init_repo("reparent-deleted-unmerged-parent");
+    let repo = &scratch.repo;
+    let fork = root_commit(repo, "base.txt", "base");
+    let parent_tip = add_file_commit(repo, fork, "parent work", "parent.txt", "P");
+    let upstream_tip = add_file_commit(repo, fork, "upstream work", "upstream.txt", "U");
+    repo.branch(UPSTREAM_BRANCH, &repo.find_commit(upstream_tip).unwrap(), false).unwrap();
+
+    let gate = detector(&scratch);
+    let unmerged = gate
+        .verified_reparent_detection(
+            &gone_parent_edge(),
+            UPSTREAM_BRANCH,
+            &parent_tip.to_string(),
+            &merged_detection(),
+        )
+        .expect_err("a deleted parent whose work is not upstream must refuse");
+    assert!(matches!(
+        unmerged,
+        Error::Stack { reason: StackRejection::ReparentParentBranchGoneUnmerged { .. } }
+    ));
+
+    let uppercase_tip = MISSING_COMMIT_OID.to_uppercase();
+    let unverifiable_tips = [MISSING_COMMIT_OID, EMPTY_OID, uppercase_tip.as_str()];
+    let refusals: Vec<Error> = unverifiable_tips
+        .iter()
+        .map(|tip| {
+            gate.verified_reparent_detection(
+                &gone_parent_edge(),
+                UPSTREAM_BRANCH,
+                tip,
+                &merged_detection(),
+            )
+            .expect_err("a recorded tip this repository cannot read must refuse")
+        })
+        .collect();
+    assert_eq!(refusals.len(), unverifiable_tips.len());
+    for refusal in &refusals {
+        assert!(
+            matches!(
+                refusal,
+                Error::Stack {
+                    reason: StackRejection::ReparentRecordedParentTipUnverifiable { .. }
+                }
+            ),
+            "{refusal:?}"
+        );
+    }
 }
 
 #[test]

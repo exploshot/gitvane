@@ -859,6 +859,9 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::ForeignMembershipChoiceDuplicated { .. } => 71,
         StackRejection::ForeignMembershipChoiceUnanswered { .. } => 72,
         StackRejection::RestackExternalSecondaryUnresolved { .. } => 73,
+        StackRejection::ReparentDetectionMismatch { .. } => 74,
+        StackRejection::ReparentRecordedParentTipUnverifiable { .. } => 75,
+        StackRejection::ReparentParentBranchGoneUnmerged { .. } => 76,
     }
 }
 
@@ -1016,6 +1019,30 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
         (
             StackRejection::ReparentRequiresMergedDetection { child_branch: BRANCH_C.to_string() },
             BRANCH_C.to_string(),
+        ),
+        (
+            StackRejection::ReparentDetectionMismatch {
+                child_branch: BRANCH_C.to_string(),
+                parent_branch: BRANCH_B.to_string(),
+            },
+            BRANCH_B.to_string(),
+        ),
+        (
+            StackRejection::ReparentRecordedParentTipUnverifiable {
+                child_branch: BRANCH_C.to_string(),
+                parent_branch: BRANCH_B.to_string(),
+                recorded_tip_oid: oid(A_SEED),
+            },
+            oid(A_SEED),
+        ),
+        (
+            StackRejection::ReparentParentBranchGoneUnmerged {
+                child_branch: BRANCH_C.to_string(),
+                parent_branch: BRANCH_B.to_string(),
+                recorded_tip_oid: oid(A_SEED),
+                upstream_branch: TRUNK.to_string(),
+            },
+            TRUNK.to_string(),
         ),
         (
             StackRejection::ObservedProviderItemsExceeded {

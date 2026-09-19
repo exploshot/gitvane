@@ -13,7 +13,7 @@ const COMMANDS_PATH = 'src-tauri/src/stack_commands.rs'
 const REFUSAL_ENUM = 'IpcStackRefusal'
 const REPLAY_BOUND_CONST = 'STACK_RESTACK_MAX_REPLAY_COMMITS'
 const ANCHOR_BOUND_REFUSAL = 'restackSyntheticAnchorBoundExceeded'
-const EXPECTED_REFUSAL_COPY_COUNT = 33
+const EXPECTED_REFUSAL_COPY_COUNT = 36
 const WIRED_BOUND_SITES = 4
 
 const read = (path: string): string => readFileSync(resolve(ROOT, path), 'utf8')

@@ -23,6 +23,7 @@ const NON_CANONICAL_OID_REASON: &str = "commit OID must be a full lowercase hex 
 const NON_UTF8_PATH_REASON: &str = "a changed file path is not valid UTF-8 and cannot be reported";
 const MEMPACK_BACKEND_PRIORITY: i32 = 1_000;
 const COMMIT_INFO_CACHE_CAPACITY: usize = STACK_MERGE_DETECTION_MAX_COMMITS;
+const CANONICAL_OID_LENGTH: usize = 40;
 
 pub struct StackMergeDetector {
     repository: Repository,
@@ -81,6 +82,23 @@ enum BoundedBranchCommits {
 enum AncestryOutcome {
     Decided(StackMergeDetection),
     NeedsContent(Vec<Rc<BranchCommit>>),
+}
+
+enum ReparentParentTip {
+    Live(Oid),
+    Recorded(Oid),
+}
+
+impl ReparentParentTip {
+    fn oid(&self) -> Oid {
+        match self {
+            Self::Live(oid) | Self::Recorded(oid) => *oid,
+        }
+    }
+
+    fn is_recorded(&self) -> bool {
+        matches!(self, Self::Recorded(_))
+    }
 }
 
 struct BranchCommit {
@@ -307,6 +325,127 @@ impl StackMergeDetector {
             }),
             Err(err) => Err(git_err(OPERATION, err)),
         }
+    }
+
+    // see NGG-428: the caller's detection is data, not a verdict; the gate is
+    // this fresh read of the repository, and a disagreeing claim refuses.
+    pub fn verified_reparent_detection(
+        &self,
+        edge: &StackEdge,
+        upstream_branch: &str,
+        recorded_parent_tip_oid: &str,
+        claimed: &StackMergeDetection,
+    ) -> Result<StackMergeDetection, Error> {
+        let parent_tip = self.reparent_parent_tip(edge, recorded_parent_tip_oid)?;
+        let observed = self.observed_reparent_detection(parent_tip.oid(), upstream_branch)?;
+        if parent_tip.is_recorded() && !matches!(observed, StackMergeDetection::Merged { .. }) {
+            return Err(Error::Stack {
+                reason: StackRejection::ReparentParentBranchGoneUnmerged {
+                    child_branch: edge.child_branch.clone(),
+                    parent_branch: edge.parent_branch.clone(),
+                    recorded_tip_oid: recorded_parent_tip_oid.to_string(),
+                    upstream_branch: upstream_branch.to_string(),
+                },
+            });
+        }
+        if std::mem::discriminant(&observed) != std::mem::discriminant(claimed) {
+            return Err(Error::Stack {
+                reason: StackRejection::ReparentDetectionMismatch {
+                    child_branch: edge.child_branch.clone(),
+                    parent_branch: edge.parent_branch.clone(),
+                },
+            });
+        }
+        Ok(observed)
+    }
+
+    // see NGG-428: a live ref outranks the caller's recorded tip, which is
+    // consulted only once the branch is gone and only as far as this
+    // repository can confirm it.
+    fn reparent_parent_tip(
+        &self,
+        edge: &StackEdge,
+        recorded_parent_tip_oid: &str,
+    ) -> Result<ReparentParentTip, Error> {
+        match self.repository.find_branch(&edge.parent_branch, BranchType::Local) {
+            Ok(branch) => branch
+                .get()
+                .peel_to_commit()
+                .map(|commit| ReparentParentTip::Live(commit.id()))
+                .map_err(|err| git_err(OPERATION, err)),
+            Err(err) if err.code() == ErrorCode::NotFound => self
+                .verified_recorded_parent_tip(edge, recorded_parent_tip_oid)
+                .map(ReparentParentTip::Recorded),
+            Err(err) => Err(git_err(OPERATION, err)),
+        }
+    }
+
+    fn verified_recorded_parent_tip(
+        &self,
+        edge: &StackEdge,
+        recorded_parent_tip_oid: &str,
+    ) -> Result<Oid, Error> {
+        let unverifiable = || Error::Stack {
+            reason: StackRejection::ReparentRecordedParentTipUnverifiable {
+                child_branch: edge.child_branch.clone(),
+                parent_branch: edge.parent_branch.clone(),
+                recorded_tip_oid: recorded_parent_tip_oid.to_string(),
+            },
+        };
+        if !is_canonical_oid_text(recorded_parent_tip_oid) {
+            return Err(unverifiable());
+        }
+        let oid = Oid::from_str(recorded_parent_tip_oid).map_err(|err| git_err(OPERATION, err))?;
+        match self.repository.find_commit(oid) {
+            Ok(commit) => Ok(commit.id()),
+            Err(err) if err.code() == ErrorCode::NotFound => Err(unverifiable()),
+            Err(err) => Err(git_err(OPERATION, err)),
+        }
+    }
+
+    fn observed_reparent_detection(
+        &self,
+        parent_tip: Oid,
+        upstream_branch: &str,
+    ) -> Result<StackMergeDetection, Error> {
+        let upstream_tip = self.branch_tip(upstream_branch)?;
+        if self.is_merged_by_ancestry(parent_tip, upstream_tip)? {
+            return Ok(StackMergeDetection::Merged {
+                merge_kind: StackMergeKind::MergeCommit,
+                matched: Vec::new(),
+            });
+        }
+        let fork = match self.repository.merge_base(parent_tip, upstream_tip) {
+            Ok(fork) => fork,
+            Err(err) if err.code() == ErrorCode::NotFound => {
+                return Ok(StackMergeDetection::NotMerged)
+            }
+            Err(err) => return Err(git_err(OPERATION, err)),
+        };
+        self.detect(
+            &parent_tip.to_string(),
+            &fork.to_string(),
+            &upstream_tip.to_string(),
+            StackMergeProviderHint::Unknown,
+        )
+    }
+
+    fn branch_tip(&self, branch_name: &str) -> Result<Oid, Error> {
+        let branch = match self.repository.find_branch(branch_name, BranchType::Local) {
+            Ok(branch) => branch,
+            Err(err) if err.code() == ErrorCode::NotFound => {
+                return Err(Error::GitRefNotFound {
+                    operation: OPERATION,
+                    git_ref: branch_name.to_string(),
+                })
+            }
+            Err(err) => return Err(git_err(OPERATION, err)),
+        };
+        branch
+            .get()
+            .peel_to_commit()
+            .map(|commit| commit.id())
+            .map_err(|err| git_err(OPERATION, err))
     }
 
     fn detect_rebase(
@@ -747,6 +886,11 @@ fn conflicting_paths(index: &Index) -> Result<Vec<String>, Error> {
         }
     }
     Ok(paths.into_iter().collect())
+}
+
+fn is_canonical_oid_text(value: &str) -> bool {
+    value.len() == CANONICAL_OID_LENGTH
+        && value.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
 fn subject_line(message: &str) -> &str {

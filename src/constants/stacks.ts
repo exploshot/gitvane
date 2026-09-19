@@ -156,6 +156,9 @@ export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
   stackAlreadyExists: 'A stack with this identity already exists in this repository.',
   incompleteOperationsBlockWrite: 'An unfinished stack operation is still open. Finish or abort it first.',
   incompleteOperationsBlockDelete: 'An unfinished stack operation is still open. Finish or abort it first.',
+  reparentDetectionMismatch: 'The repository no longer matches the merge this panel shows. GitVane re-read it and refused the reparent. Refresh the stack and check again.',
+  reparentRecordedParentTipUnverifiable: 'The parent branch is gone and GitVane cannot find the commit it last recorded for it, so it cannot confirm the merge. Fetch the repository and try again.',
+  reparentParentBranchGoneUnmerged: 'The parent branch is gone, but its work is not on the branch you are reparenting onto. GitVane refused rather than move the child onto a base that never took the parent.',
   restackSyntheticAnchorBoundExceeded: `A branch in this stack needs a rebuilt anchor, but the history search passed ${STACK_RESTACK_MAX_REPLAY_COMMITS} commits without finding one. GitVane stopped rather than restack against the wrong base.`,
 } as const
 

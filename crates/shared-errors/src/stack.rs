@@ -187,4 +187,33 @@ pub enum StackRejection {
         descendant_oid: String,
         max_commits: usize,
     },
+    // see NGG-428: the caller's merge outcome is never the gate; the engine
+    // reads the repository and refuses when the two disagree.
+    #[error(
+        "the supplied merge outcome for '{child_branch}' does not match the observed state of \
+         '{parent_branch}'"
+    )]
+    ReparentDetectionMismatch { child_branch: String, parent_branch: String },
+    // see NGG-428: a parent deleted after its merge landed is the default on
+    // GitHub and GitLab, so its recorded tip stands in for the gone ref only
+    // once this repository can read that commit.
+    #[error(
+        "the recorded tip '{recorded_tip_oid}' of the missing parent '{parent_branch}' of \
+         '{child_branch}' is not a commit this repository holds"
+    )]
+    ReparentRecordedParentTipUnverifiable {
+        child_branch: String,
+        parent_branch: String,
+        recorded_tip_oid: String,
+    },
+    #[error(
+        "parent branch '{parent_branch}' of '{child_branch}' is gone and its recorded tip \
+         '{recorded_tip_oid}' is not merged into '{upstream_branch}'"
+    )]
+    ReparentParentBranchGoneUnmerged {
+        child_branch: String,
+        parent_branch: String,
+        recorded_tip_oid: String,
+        upstream_branch: String,
+    },
 }

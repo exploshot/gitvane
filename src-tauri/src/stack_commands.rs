@@ -1049,6 +1049,7 @@ pub async fn reparent_stack_onto_merged_upstream_impl(
     repo_path: String,
     edge: StackEdge,
     upstream_branch: String,
+    recorded_parent_tip_oid: String,
     detection: StackMergeDetection,
 ) -> Result<StackEdge, IpcError> {
     let target = repo_path.clone();
@@ -1061,7 +1062,13 @@ pub async fn reparent_stack_onto_merged_upstream_impl(
                 git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
             )?;
             detector.validate_reparent_target(&edge.child_branch, &upstream_branch)?;
-            git_engine::reparent_onto_merged_upstream(&edge, &upstream_branch, &detection)
+            let observed = detector.verified_reparent_detection(
+                &edge,
+                &upstream_branch,
+                &recorded_parent_tip_oid,
+                &detection,
+            )?;
+            git_engine::reparent_onto_merged_upstream(&edge, &upstream_branch, &observed)
         },
     )
     .await
@@ -1334,7 +1341,15 @@ pub async fn reparent_stack_onto_merged_upstream(
     repo_path: String,
     edge: StackEdge,
     upstream_branch: String,
+    recorded_parent_tip_oid: String,
     detection: StackMergeDetection,
 ) -> Result<StackEdge, IpcError> {
-    reparent_stack_onto_merged_upstream_impl(repo_path, edge, upstream_branch, detection).await
+    reparent_stack_onto_merged_upstream_impl(
+        repo_path,
+        edge,
+        upstream_branch,
+        recorded_parent_tip_oid,
+        detection,
+    )
+    .await
 }

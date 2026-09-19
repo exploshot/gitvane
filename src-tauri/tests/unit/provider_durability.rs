@@ -42,13 +42,13 @@ fn profile(id: u64) -> ProviderProfile {
 async fn unavailable_profiles_reserve_capacity_before_a_credential_is_written() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let database =
-        Arc::new(store::open_or_create(&directory.path().join("store.redb")).expect("database"));
+        Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("database"));
     for id in 1..=store::PROVIDER_PROFILE_LIMIT {
         store::put_provider_profile(&database, &profile(id)).expect("saved profile");
     }
     let service = ProviderService::with_credentials(
         Arc::clone(&database),
-        Arc::new(store::open_app_sql_store(&directory.path().join("app")).expect("sql store")),
+        Arc::clone(&database),
         Arc::new(Credentials),
     )
     .expect("restored service");

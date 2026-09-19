@@ -183,10 +183,8 @@ async fn service_with_connection(
     deployment: ProviderDeployment,
 ) -> (tempfile::TempDir, ProviderService) {
     let directory = tempfile::tempdir().unwrap();
-    let database =
-        Arc::new(store::open_or_create(&directory.path().join("provider.redb")).unwrap());
     let sql = Arc::new(store::open_app_sql_store(&directory.path().join("provider-app")).unwrap());
-    let service = ProviderService::new(database, sql).unwrap();
+    let service = ProviderService::new(Arc::clone(&sql), sql).unwrap();
     let account = ProviderAccount {
         connection_id: scope.id(),
         kind,

@@ -1,12 +1,14 @@
 use std::fmt::Display;
 
-use redb::{Database, ReadableTable, ReadableTableMetadata, TableHandle};
 use shared_errors::{Error, RepositoryConfigurationRejection as Rejection, Result};
 use shared_types::repository_configuration::{
     ConfigurationScope, RepositoryConfiguration, MAX_CONFIGURATION_LAYERS, SCOPE_KEY_SEPARATOR,
 };
 
-use crate::schema::REPOSITORY_CONFIGURATION_TABLE;
+use crate::sql::durable_records;
+use crate::sql::error::write_transaction;
+use crate::sql::tables::DURABLE_REPOSITORY_CONFIGURATION_TABLE;
+use crate::SqlStore;
 
 pub const REPOSITORY_CONFIGURATION_ENCODING_VERSION: u8 = 1;
 pub const REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES: usize = 640 * 1024;
@@ -21,6 +23,7 @@ const TABLE_OVER_LIMIT: &str = "repository configuration table exceeds its row l
 const LAYERS_OVER_LIMIT: &str = "repository configuration layer limit reached";
 const KEY_MISMATCH: &str = "repository configuration record key does not match its scope";
 const IDENTITY_INVALID: &str = "repository identity is not a valid store key";
+const PUT_OPERATION: &str = "put_repository_configuration";
 
 #[derive(Debug)]
 pub struct RepositoryConfigurationLoad {
@@ -53,86 +56,93 @@ fn record_prefix(repository_identity: &str) -> Result<String> {
 }
 
 pub fn put_repository_configuration(
-    database: &Database,
+    store: &SqlStore,
     repository_identity: &str,
     configuration: &RepositoryConfiguration,
 ) -> Result<()> {
     let key = record_key(repository_identity, configuration.scope())?;
     let value = encode(configuration)?;
     let prefix = record_prefix(repository_identity)?;
-    let transaction = database.begin_write().map_err(configuration_error("begin_write"))?;
-    {
-        let mut table = transaction
-            .open_table(REPOSITORY_CONFIGURATION_TABLE)
-            .map_err(configuration_error("open_table"))?;
-        let key_exists = table.get(key.as_str()).map_err(configuration_error("get"))?.is_some();
-        if !key_exists {
-            if table.len().map_err(configuration_error("len"))?
-                >= REPOSITORY_CONFIGURATION_TABLE_LIMIT
-            {
-                return Err(invalid(TABLE_OVER_LIMIT));
-            }
-            let mut existing = 0usize;
-            for entry in table.range(prefix.as_str()..).map_err(configuration_error("range"))? {
-                let (stored, _) = entry.map_err(configuration_error("read"))?;
-                if !stored.value().starts_with(prefix.as_str()) {
-                    break;
+    store.call_blocking(move |connection| {
+        write_transaction(
+            connection,
+            PUT_OPERATION,
+            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+            |connection| {
+                let key_exists =
+                    durable_records::get(connection, DURABLE_REPOSITORY_CONFIGURATION_TABLE, &key)?
+                        .is_some();
+                if !key_exists {
+                    if durable_records::count(connection, DURABLE_REPOSITORY_CONFIGURATION_TABLE)?
+                        >= REPOSITORY_CONFIGURATION_TABLE_LIMIT
+                    {
+                        return Err(invalid(TABLE_OVER_LIMIT));
+                    }
+                    if durable_records::list_prefix(
+                        connection,
+                        DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+                        &prefix,
+                    )?
+                    .len()
+                        >= REPOSITORY_CONFIGURATION_LAYER_LIMIT
+                    {
+                        return Err(invalid(LAYERS_OVER_LIMIT));
+                    }
                 }
-                existing += 1;
-            }
-            if existing >= REPOSITORY_CONFIGURATION_LAYER_LIMIT {
-                return Err(invalid(LAYERS_OVER_LIMIT));
-            }
-        }
-        table.insert(key.as_str(), value.as_slice()).map_err(configuration_error("insert"))?;
-    }
-    transaction.commit().map_err(configuration_error("commit"))
+                durable_records::put(
+                    connection,
+                    DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+                    &key,
+                    &value,
+                )
+            },
+        )
+    })
 }
 
 pub fn get_repository_configuration(
-    database: &Database,
+    store: &SqlStore,
     repository_identity: &str,
     scope: &ConfigurationScope,
 ) -> Result<Option<RepositoryConfiguration>> {
     let key = record_key(repository_identity, scope)?;
-    let transaction = database.begin_read().map_err(configuration_error("begin_read"))?;
-    let table = transaction
-        .open_table(REPOSITORY_CONFIGURATION_TABLE)
-        .map_err(configuration_error("open_table"))?;
-    table
-        .get(key.as_str())
-        .map_err(configuration_error("get"))?
-        .map(|value| decode(repository_identity, key.as_str(), value.value()))
-        .transpose()
+    let repository_identity = repository_identity.to_owned();
+    store.call_blocking(move |connection| {
+        durable_records::get(connection, DURABLE_REPOSITORY_CONFIGURATION_TABLE, &key)?
+            .map(|value| decode(&repository_identity, &key, &value))
+            .transpose()
+    })
 }
 
 pub fn list_repository_configurations(
-    database: &Database,
+    store: &SqlStore,
     repository_identity: &str,
 ) -> Result<RepositoryConfigurationLoad> {
     let prefix = record_prefix(repository_identity)?;
-    let transaction = database.begin_read().map_err(configuration_error("begin_read"))?;
-    let table = transaction
-        .open_table(REPOSITORY_CONFIGURATION_TABLE)
-        .map_err(configuration_error("open_table"))?;
-    if table.len().map_err(configuration_error("len"))? > REPOSITORY_CONFIGURATION_TABLE_LIMIT {
-        return Err(invalid(TABLE_OVER_LIMIT));
-    }
-    let mut load = RepositoryConfigurationLoad { layers: Vec::new(), recoveries: Vec::new() };
-    for entry in table.range(prefix.as_str()..).map_err(configuration_error("range"))? {
-        let (key, value) = entry.map_err(configuration_error("read"))?;
-        if !key.value().starts_with(prefix.as_str()) {
-            break;
+    let repository_identity = repository_identity.to_owned();
+    store.call_blocking(move |connection| {
+        if durable_records::count(connection, DURABLE_REPOSITORY_CONFIGURATION_TABLE)?
+            > REPOSITORY_CONFIGURATION_TABLE_LIMIT
+        {
+            return Err(invalid(TABLE_OVER_LIMIT));
         }
-        if load.layers.len() + load.recoveries.len() >= REPOSITORY_CONFIGURATION_LAYER_LIMIT {
+        let rows = durable_records::list_prefix(
+            connection,
+            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+            &prefix,
+        )?;
+        if rows.len() > REPOSITORY_CONFIGURATION_LAYER_LIMIT {
             return Err(invalid(LAYERS_OVER_LIMIT));
         }
-        match decode(repository_identity, key.value(), value.value()) {
-            Ok(layer) => load.layers.push(layer),
-            Err(recovery) => load.recoveries.push(recovery),
+        let mut load = RepositoryConfigurationLoad { layers: Vec::new(), recoveries: Vec::new() };
+        for row in rows {
+            match decode(&repository_identity, &row.record_key, &row.payload) {
+                Ok(layer) => load.layers.push(layer),
+                Err(recovery) => load.recoveries.push(recovery),
+            }
         }
-    }
-    Ok(load)
+        Ok(load)
+    })
 }
 
 fn encode(configuration: &RepositoryConfiguration) -> Result<Vec<u8>> {
@@ -146,7 +156,11 @@ fn encode(configuration: &RepositoryConfiguration) -> Result<Vec<u8>> {
     Ok(value)
 }
 
-fn decode(repository_identity: &str, key: &str, value: &[u8]) -> Result<RepositoryConfiguration> {
+pub(crate) fn decode(
+    repository_identity: &str,
+    key: &str,
+    value: &[u8],
+) -> Result<RepositoryConfiguration> {
     if value.len() > REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES
         || value.first() != Some(&REPOSITORY_CONFIGURATION_ENCODING_VERSION)
     {
@@ -168,7 +182,7 @@ fn refusal(reason: Rejection) -> Error {
 fn invalid(detail: &str) -> Error {
     Error::Store {
         operation: "repository_configuration_validation",
-        table: REPOSITORY_CONFIGURATION_TABLE.name().to_owned(),
+        table: DURABLE_REPOSITORY_CONFIGURATION_TABLE.to_owned(),
         detail: detail.to_owned(),
     }
 }
@@ -176,7 +190,7 @@ fn invalid(detail: &str) -> Error {
 fn configuration_error<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
     move |error| Error::Store {
         operation,
-        table: REPOSITORY_CONFIGURATION_TABLE.name().to_owned(),
+        table: DURABLE_REPOSITORY_CONFIGURATION_TABLE.to_owned(),
         detail: error.to_string(),
     }
 }

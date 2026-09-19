@@ -2,7 +2,8 @@ mod backup;
 pub mod conditional_validators;
 mod connection;
 mod db_models;
-mod error;
+pub(crate) mod durable_records;
+pub(crate) mod error;
 mod filter;
 mod limits;
 mod migrate;
@@ -21,9 +22,13 @@ pub mod stack;
 pub mod stack_operation;
 mod stack_records;
 mod store;
-mod tables;
+pub(crate) mod tables;
 mod types;
 mod worker;
+
+#[cfg(test)]
+#[path = "../../tests/unit/sql_error.rs"]
+mod sql_error_tests;
 
 pub use conditional_validators::{
     delete_conditional_validator, delete_conditional_validators_for_scope,

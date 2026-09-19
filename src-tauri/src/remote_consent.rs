@@ -13,13 +13,13 @@ use tauri::State;
 use crate::error::IpcError;
 
 pub struct DeploymentConsentService {
-    database: Arc<store::StoreHandle>,
+    database: Arc<store::SqlStore>,
     artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
 }
 
 impl DeploymentConsentService {
     pub fn new(
-        database: Arc<store::StoreHandle>,
+        database: Arc<store::SqlStore>,
         artifacts: Vec<Arc<VerifiedDaemonArtifact>>,
     ) -> Self {
         Self { database, artifacts }
@@ -41,25 +41,39 @@ impl DeploymentConsentService {
         target: RemoteDeploymentTarget,
     ) -> shared_errors::Result<RemoteDeploymentConsentGrant> {
         let request = self.request(target)?;
-        store::record_remote_deployment_consent(self.database.as_ref(), &request)
+        store::record_remote_deployment_consent(
+            self.database.as_ref(),
+            store::DurableGrantee::Gui,
+            &request,
+        )
     }
 
     pub fn revoke(&self, target: &RemoteDeploymentTarget) -> shared_errors::Result<bool> {
-        store::remove_remote_deployment_consent(self.database.as_ref(), &target.consent_key())
+        store::remove_remote_deployment_consent(
+            self.database.as_ref(),
+            store::DurableGrantee::Gui,
+            &target.consent_key(),
+        )
     }
 
     pub fn list(&self) -> shared_errors::Result<RemoteDeploymentConsentList> {
-        let load = store::list_remote_deployment_consent(self.database.as_ref())?;
+        let load = store::list_remote_deployment_consent(
+            self.database.as_ref(),
+            store::DurableGrantee::Gui,
+        )?;
         Ok(RemoteDeploymentConsentList::new(load.grants, load.recoveries.len()))
     }
 }
 
 impl DaemonDeploymentConsent for DeploymentConsentService {
     fn evaluate(&self, request: &RemoteDeploymentConsentRequest) -> Result<(), RemoteConnectError> {
-        let grant =
-            store::get_remote_deployment_consent(self.database.as_ref(), &request.consent_key())
-                .map_err(|_| RemoteConnectError::ConsentUnreadable)?
-                .ok_or(RemoteConnectError::ConsentMissing)?;
+        let grant = store::get_remote_deployment_consent(
+            self.database.as_ref(),
+            store::DurableGrantee::Gui,
+            &request.consent_key(),
+        )
+        .map_err(|_| RemoteConnectError::ConsentUnreadable)?
+        .ok_or(RemoteConnectError::ConsentMissing)?;
         if !grant.authorizes(request) {
             return Err(RemoteConnectError::ConsentArtifactUnapproved);
         }
@@ -82,7 +96,13 @@ pub async fn grant_remote_deployment_consent(
     target: RemoteDeploymentTarget,
     consent: State<'_, Arc<DeploymentConsentService>>,
 ) -> Result<RemoteDeploymentConsentGrant, IpcError> {
-    Ok(consent.inner().grant(target)?)
+    let consent = Arc::clone(consent.inner());
+    tokio::task::spawn_blocking(move || consent.grant(target))
+        .await
+        .map_err(|_| shared_errors::Error::Ipc {
+            detail: "remote deployment consent task failed".to_owned(),
+        })?
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -91,7 +111,13 @@ pub async fn revoke_remote_deployment_consent(
     target: RemoteDeploymentTarget,
     consent: State<'_, Arc<DeploymentConsentService>>,
 ) -> Result<bool, IpcError> {
-    Ok(consent.inner().revoke(&target)?)
+    let consent = Arc::clone(consent.inner());
+    tokio::task::spawn_blocking(move || consent.revoke(&target))
+        .await
+        .map_err(|_| shared_errors::Error::Ipc {
+            detail: "remote deployment consent task failed".to_owned(),
+        })?
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -99,5 +125,11 @@ pub async fn revoke_remote_deployment_consent(
 pub async fn list_remote_deployment_consent(
     consent: State<'_, Arc<DeploymentConsentService>>,
 ) -> Result<RemoteDeploymentConsentList, IpcError> {
-    Ok(consent.inner().list()?)
+    let consent = Arc::clone(consent.inner());
+    tokio::task::spawn_blocking(move || consent.list())
+        .await
+        .map_err(|_| shared_errors::Error::Ipc {
+            detail: "remote deployment consent task failed".to_owned(),
+        })?
+        .map_err(IpcError::from)
 }

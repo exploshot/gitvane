@@ -935,7 +935,8 @@ impl ApiCredentialStore for Credentials {
 
 async fn setup_provider(temp_dir: &tempfile::TempDir, connection_id: &str) -> ProviderService {
     let app_data_dir = temp_dir.path().join("app_data");
-    let database = Arc::new(store::open_app_store(&app_data_dir).expect("redb"));
+    let database =
+        Arc::new(open_app_sql_store(&app_data_dir).expect("provider durable store opened"));
     let credentials = Arc::new(Credentials::default());
     credentials
         .present
@@ -967,7 +968,7 @@ async fn setup_provider(temp_dir: &tempfile::TempDir, connection_id: &str) -> Pr
         trusted_root_pem: None,
         oauth: None,
     };
-    store::put_provider_profile(&database, &profile).expect("provider profile inserted");
+    store::put_provider_profile(database.as_ref(), &profile).expect("provider profile inserted");
 
     let service = ProviderService::with_credentials(
         database,

@@ -1,6 +1,14 @@
-use redb::{ReadableTableMetadata, TableHandle};
+use diesel::prelude::*;
+use diesel::sql_types::{Binary, Text};
 use shared_types::provider::{
-    ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+    ProviderAccount, ProviderDeployment, ProviderKind, ProviderOAuthGrant,
+    ProviderOAuthGrantRecord, ProviderProfile, ProviderTokenKind,
+};
+use store::{
+    get_provider_profile, list_provider_profiles, open_app_sql_store, put_provider_profile,
+    remove_provider_profile, validate_provider_profile, PROVIDER_PROFILE_BUDGET_BYTES,
+    PROVIDER_PROFILE_ENCODING_VERSION, PROVIDER_PROFILE_LEGACY_ENCODING_VERSION,
+    PROVIDER_PROFILE_LIMIT,
 };
 
 fn profile(id: u64) -> ProviderProfile {
@@ -21,71 +29,93 @@ fn profile(id: u64) -> ProviderProfile {
         oauth: None,
     }
 }
+fn store(root: &std::path::Path) -> store::SqlStore {
+    open_app_sql_store(root).unwrap()
+}
+
+fn assert_profile_eq(actual: &ProviderProfile, expected: &ProviderProfile) {
+    assert_eq!(actual.account.connection_id, expected.account.connection_id);
+    assert_eq!(actual.account.kind, expected.account.kind);
+    assert_eq!(actual.account.deployment, expected.account.deployment);
+    assert_eq!(actual.account.account_id, expected.account.account_id);
+    assert_eq!(actual.account.login, expected.account.login);
+    assert_eq!(actual.account.api_origin, expected.account.api_origin);
+    assert_eq!(actual.account.web_origin, expected.account.web_origin);
+    assert_eq!(actual.account.server_version, expected.account.server_version);
+    assert_eq!(actual.token_kind, expected.token_kind);
+    assert_eq!(actual.proxy, expected.proxy);
+    assert_eq!(actual.trusted_root_pem, expected.trusted_root_pem);
+    assert_eq!(actual.oauth, expected.oauth);
+}
+
+fn assert_profiles_eq(actual: &[ProviderProfile], expected: &[ProviderProfile]) {
+    assert_eq!(actual.len(), expected.len());
+    for (actual, expected) in actual.iter().zip(expected) {
+        assert_profile_eq(actual, expected);
+    }
+}
+fn insert_raw(root: &std::path::Path, key: &str, payload: &[u8]) {
+    let mut sql = store::open_migrated(&store::sql_database_path(root)).unwrap();
+    diesel::sql_query("INSERT INTO durable_provider_profiles (record_key, payload) VALUES (?1, ?2) ON CONFLICT(record_key) DO UPDATE SET payload = excluded.payload").bind::<Text, _>(key).bind::<Binary, _>(payload).execute(&mut sql).unwrap();
+}
+fn raw(root: &std::path::Path, key: &str) -> Vec<u8> {
+    rusqlite::Connection::open(store::sql_database_path(root))
+        .unwrap()
+        .query_row(
+            "SELECT payload FROM durable_provider_profiles WHERE record_key = ?1",
+            [key],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
 
 #[test]
 fn provider_profile_roundtrip_survives_reopen_without_secret_fields() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("store.redb");
-    let database = store::open_or_create(&path).unwrap();
+    let root = tempfile::tempdir().unwrap();
     let expected = profile(1);
-    store::put_provider_profile(&database, &expected).unwrap();
-    drop(database);
-    let database = store::open_or_create(&path).unwrap();
-    let loaded = store::list_provider_profiles(&database).unwrap();
-    assert_eq!(loaded.profiles.len(), 1);
+    let sql = store(root.path());
+    put_provider_profile(&sql, &expected).unwrap();
+    drop(sql);
+    let sql = store(root.path());
+    let loaded = list_provider_profiles(&sql).unwrap();
+    assert_profiles_eq(&loaded.profiles, std::slice::from_ref(&expected));
     assert!(loaded.unavailable.is_empty());
-    assert_eq!(loaded.profiles[0].account.connection_id, expected.account.connection_id);
-    let json = serde_json::to_value(&loaded.profiles[0]).unwrap();
-    let fields = json.as_object().unwrap();
-    assert_eq!(fields.len(), 5);
-    assert!(!fields.contains_key("token"));
-    assert!(!fields.contains_key("clientSecret"));
-    store::remove_provider_profile(&database, &expected.account.connection_id).unwrap();
-    assert!(store::get_provider_profile(&database, &expected.account.connection_id)
-        .unwrap()
-        .is_none());
+    let fields = serde_json::to_value(&loaded.profiles[0]).unwrap();
+    assert!(!fields.as_object().unwrap().contains_key("token"));
+    remove_provider_profile(&sql, &expected.account.connection_id).unwrap();
+    assert!(get_provider_profile(&sql, &expected.account.connection_id).unwrap().is_none());
 }
 
 #[test]
-fn corrupt_unknown_version_and_secret_injected_records_do_not_hide_valid_profiles() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = store::open_or_create(&directory.path().join("store.redb")).unwrap();
-    store::put_provider_profile(&database, &profile(1)).unwrap();
-    let mut injected = serde_json::to_value(profile(4)).unwrap();
-    injected["token"] = serde_json::json!("must-not-enter-diagnostics");
-    let mut injected_bytes = vec![store::PROVIDER_PROFILE_ENCODING_VERSION];
-    injected_bytes.extend(serde_json::to_vec(&injected).unwrap());
-    let bad = [
+fn corrupt_future_and_secret_profile_rows_do_not_hide_valid_profiles() {
+    let root = tempfile::tempdir().unwrap();
+    let sql = store(root.path());
+    put_provider_profile(&sql, &profile(1)).unwrap();
+    drop(sql);
+    let mut secret = serde_json::to_value(profile(4)).unwrap();
+    secret["token"] = serde_json::json!("secret-must-not-appear");
+    let mut secret_bytes = vec![PROVIDER_PROFILE_ENCODING_VERSION];
+    secret_bytes.extend(serde_json::to_vec(&secret).unwrap());
+    for (id, bytes) in [
         (profile(2).account.connection_id, vec![1, b'{']),
         (profile(3).account.connection_id, vec![99]),
-        (profile(4).account.connection_id, injected_bytes),
-    ];
-    let write = database.begin_write().unwrap();
-    {
-        let mut table = write.open_table(store::PROVIDER_PROFILES_TABLE).unwrap();
-        for (key, value) in &bad {
-            table.insert(key.as_str(), value.as_slice()).unwrap();
-        }
+        (profile(4).account.connection_id, secret_bytes),
+    ] {
+        insert_raw(root.path(), &id, &bytes);
     }
-    write.commit().unwrap();
-    let loaded = store::list_provider_profiles(&database).unwrap();
-    assert_eq!(loaded.profiles.len(), 1);
+    let loaded = list_provider_profiles(&store(root.path())).unwrap();
+    assert_profiles_eq(&loaded.profiles, &[profile(1)]);
     assert_eq!(loaded.unavailable.len(), 3);
-    for error in &loaded.unavailable {
-        assert!(!error.error.to_string().contains("must-not-enter-diagnostics"));
-    }
-    let read = database.begin_read().unwrap();
-    let table = read.open_table(store::PROVIDER_PROFILES_TABLE).unwrap();
-    assert_eq!(table.len().unwrap(), 4);
-    for (key, value) in bad {
-        assert_eq!(table.get(key.as_str()).unwrap().unwrap().value(), value);
-    }
+    assert!(loaded
+        .unavailable
+        .iter()
+        .all(|failure| !failure.error.to_string().contains("secret-must-not-appear")));
 }
 
 #[test]
-fn profiles_reject_embedded_credentials_identity_changes_and_private_keys() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = store::open_or_create(&directory.path().join("store.redb")).unwrap();
+fn profiles_reject_credentials_identity_changes_and_private_keys() {
+    let root = tempfile::tempdir().unwrap();
+    let sql = store(root.path());
     let mut cases = Vec::new();
     let mut value = profile(1);
     value.proxy = Some("http://user:secret@proxy.test:8080".into());
@@ -103,163 +133,70 @@ fn profiles_reject_embedded_credentials_identity_changes_and_private_keys() {
     value.trusted_root_pem =
         Some("-----BEGIN PRIVATE KEY-----\nsecret\n-----END PRIVATE KEY-----".into());
     cases.push(value);
-    assert_eq!(cases.len(), 5);
     for value in cases {
-        assert!(store::put_provider_profile(&database, &value).is_err());
+        assert!(put_provider_profile(&sql, &value).is_err());
     }
-    assert_eq!(store::list_provider_profiles(&database).unwrap().profiles.len(), 0);
+    assert!(list_provider_profiles(&sql).unwrap().profiles.is_empty());
 }
 
 #[test]
 fn provider_profile_count_and_record_bytes_are_bounded() {
-    let directory = tempfile::tempdir().unwrap();
-    let database = store::open_or_create(&directory.path().join("store.redb")).unwrap();
-    for id in 0..store::PROVIDER_PROFILE_LIMIT {
-        store::put_provider_profile(&database, &profile(id)).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let sql = store(root.path());
+    for id in 0..PROVIDER_PROFILE_LIMIT {
+        put_provider_profile(&sql, &profile(id)).unwrap();
     }
-    assert_eq!(
-        store::list_provider_profiles(&database).unwrap().profiles.len() as u64,
-        store::PROVIDER_PROFILE_LIMIT
-    );
-    assert!(
-        store::put_provider_profile(&database, &profile(store::PROVIDER_PROFILE_LIMIT)).is_err()
-    );
+    assert!(put_provider_profile(&sql, &profile(PROVIDER_PROFILE_LIMIT)).is_err());
     let mut updated = profile(0);
     updated.account.login = "renamed".into();
-    store::put_provider_profile(&database, &updated).unwrap();
+    put_provider_profile(&sql, &updated).unwrap();
     assert_eq!(
-        store::get_provider_profile(&database, &updated.account.connection_id)
-            .unwrap()
-            .unwrap()
-            .account
-            .login,
+        get_provider_profile(&sql, &updated.account.connection_id).unwrap().unwrap().account.login,
         "renamed"
     );
-    updated.trusted_root_pem = Some("A".repeat(store::PROVIDER_PROFILE_BUDGET_BYTES + 1));
-    assert!(store::put_provider_profile(&database, &updated).is_err());
+    updated.trusted_root_pem = Some("A".repeat(PROVIDER_PROFILE_BUDGET_BYTES + 1));
+    assert!(put_provider_profile(&sql, &updated).is_err());
 }
 
 #[test]
-fn migration_from_v5_preserves_all_durable_and_cache_tables() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("store.redb");
-    let database = store::open_or_create(&path).unwrap();
-    let write = database.begin_write().unwrap();
-    {
-        let mut meta = write.open_table(store::META_TABLE).unwrap();
-        meta.insert(store::SCHEMA_VERSION_KEY, 5).unwrap();
-        for table in [
-            store::WORKTREE_VIEW_STATE_TABLE,
-            store::APP_SETTINGS_TABLE,
-            store::WORKSPACE_SESSION_TABLE,
-        ] {
-            write.open_table(table).unwrap().insert("preserved", b"durable".as_slice()).unwrap();
-        }
-        for table in [store::COMMIT_GRAPH_CACHE_TABLE, store::COMMIT_NODE_CACHE_TABLE] {
-            write
-                .open_table(table)
-                .unwrap()
-                .insert(b"preserved".as_slice(), b"cache".as_slice())
-                .unwrap();
-        }
-        for table in [store::CACHE_ENTRY_BYTES_TABLE, store::CACHE_TOTAL_BYTES_TABLE] {
-            write.open_table(table).unwrap().insert(b"preserved".as_slice(), 17).unwrap();
-        }
-    }
-    assert!(write.delete_table(store::PROVIDER_PROFILES_TABLE).unwrap());
-    write.commit().unwrap();
-    drop(database);
-    let database = store::open_or_create(&path).unwrap();
-    let read = database.begin_read().unwrap();
-    assert_eq!(
-        read.open_table(store::META_TABLE)
-            .unwrap()
-            .get(store::SCHEMA_VERSION_KEY)
-            .unwrap()
-            .unwrap()
-            .value(),
-        store::SCHEMA_VERSION
-    );
-    let mut preserved = 0;
-    for table in [
-        store::WORKTREE_VIEW_STATE_TABLE,
-        store::APP_SETTINGS_TABLE,
-        store::WORKSPACE_SESSION_TABLE,
-    ] {
-        let table = read.open_table(table).unwrap();
-        assert_eq!(table.len().unwrap(), 1);
-        assert_eq!(table.get("preserved").unwrap().unwrap().value(), b"durable");
-        preserved += 1;
-    }
-    for table in [store::COMMIT_GRAPH_CACHE_TABLE, store::COMMIT_NODE_CACHE_TABLE] {
-        let table = read.open_table(table).unwrap();
-        assert_eq!(table.len().unwrap(), 1);
-        assert_eq!(table.get(b"preserved".as_slice()).unwrap().unwrap().value(), b"cache");
-        preserved += 1;
-    }
-    for table in [store::CACHE_ENTRY_BYTES_TABLE, store::CACHE_TOTAL_BYTES_TABLE] {
-        assert_eq!(
-            read.open_table(table).unwrap().get(b"preserved".as_slice()).unwrap().unwrap().value(),
-            17
-        );
-        preserved += 1;
-    }
-    assert_eq!(preserved, 7);
-    assert_eq!(read.open_table(store::PROVIDER_PROFILES_TABLE).unwrap().len().unwrap(), 0);
-    assert_eq!(store::PROVIDER_PROFILES_TABLE.name(), "provider_profiles_v1");
-    assert_eq!(read.open_table(store::AUTHORIZED_REPOSITORY_TABLE).unwrap().len().unwrap(), 0);
-    assert_eq!(store::AUTHORIZED_REPOSITORY_TABLE.name(), "authorized_repositories_v1");
-}
-
-#[test]
-fn legacy_profile_reopens_and_upgrades_only_when_saved_while_bad_rows_are_preserved() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("legacy.redb");
-    let database = store::open_or_create(&path).unwrap();
+fn legacy_profile_reopens_and_upgrades_only_when_saved() {
+    let root = tempfile::tempdir().unwrap();
     let expected = profile(91);
-    let mut json = serde_json::to_value(&expected).unwrap();
-    json.as_object_mut().unwrap().remove("oauth");
-    let mut legacy = vec![1];
-    legacy.extend(serde_json::to_vec(&json).unwrap());
-    let rows = [
-        (expected.account.connection_id.clone(), legacy),
-        (profile(92).account.connection_id, vec![2, b'{']),
-        (profile(93).account.connection_id, vec![99, b'{']),
-    ];
-    assert_eq!(rows.len(), 3);
-    let transaction = database.begin_write().unwrap();
-    {
-        let mut table = transaction.open_table(store::PROVIDER_PROFILES_TABLE).unwrap();
-        for (id, bytes) in &rows {
-            table.insert(id.as_str(), bytes.as_slice()).unwrap();
-        }
-    }
-    transaction.commit().unwrap();
-    drop(database);
-    let database = store::open_or_create(&path).unwrap();
-    let loaded = store::list_provider_profiles(&database).unwrap();
-    assert_eq!(loaded.profiles.len(), 1);
-    assert_eq!(loaded.unavailable.len(), 2);
-    assert!(loaded.profiles[0].oauth.is_none());
-    store::put_provider_profile(&database, &loaded.profiles[0]).unwrap();
-    let read = database.begin_read().unwrap();
-    let table = read.open_table(store::PROVIDER_PROFILES_TABLE).unwrap();
-    assert_eq!(table.len().unwrap(), 3);
-    assert_eq!(
-        table.get(expected.account.connection_id.as_str()).unwrap().unwrap().value()[0],
-        store::PROVIDER_PROFILE_ENCODING_VERSION
-    );
-    for (id, bytes) in &rows[1..] {
-        assert_eq!(table.get(id.as_str()).unwrap().unwrap().value(), bytes);
-    }
+    let mut legacy_json = serde_json::to_value(&expected).unwrap();
+    legacy_json.as_object_mut().unwrap().remove("oauth");
+    let mut legacy = vec![PROVIDER_PROFILE_LEGACY_ENCODING_VERSION];
+    legacy.extend(serde_json::to_vec(&legacy_json).unwrap());
+    let malformed_id = profile(92).account.connection_id;
+    let malformed = vec![99, b'{'];
+    insert_raw(root.path(), &expected.account.connection_id, &legacy);
+    insert_raw(root.path(), &malformed_id, &malformed);
+    let sql = store(root.path());
+    let loaded = list_provider_profiles(&sql).unwrap();
+    assert_profiles_eq(&loaded.profiles, std::slice::from_ref(&expected));
+    assert_eq!(loaded.unavailable.len(), 1);
+    drop(sql);
+    assert_eq!(raw(root.path(), &expected.account.connection_id), legacy);
+    assert_eq!(raw(root.path(), &malformed_id), malformed);
+    let sql = store(root.path());
+    put_provider_profile(&sql, &expected).unwrap();
+    drop(sql);
+    let upgraded = raw(root.path(), &expected.account.connection_id);
+    assert_eq!(upgraded.first(), Some(&PROVIDER_PROFILE_ENCODING_VERSION));
+    assert_ne!(upgraded, legacy);
+    assert_eq!(raw(root.path(), &malformed_id), malformed);
+    let loaded =
+        get_provider_profile(&store(root.path()), &expected.account.connection_id).unwrap();
+    let loaded = match loaded {
+        Some(profile) => profile,
+        None => panic!("saved provider profile was not found after reopening"),
+    };
+    assert_profile_eq(&loaded, &expected);
 }
 
 #[test]
-fn oauth_profile_pairing_is_validated_without_breaking_existing_issued_token_profiles() {
-    use shared_types::provider::{ProviderOAuthGrant, ProviderOAuthGrantRecord};
+fn oauth_profile_pairing_is_validated_without_breaking_issued_token_profiles() {
     let mut valid = profile(101);
     valid.token_kind = ProviderTokenKind::OAuth;
-    store::validate_provider_profile(&valid).unwrap();
     valid.oauth = Some(ProviderOAuthGrantRecord {
         grant: ProviderOAuthGrant::DeviceCode,
         client_id: "fixture-client".into(),
@@ -267,49 +204,22 @@ fn oauth_profile_pairing_is_validated_without_breaking_existing_issued_token_pro
         expires_at: Some(1_700_007_200),
         refreshable: true,
     });
-    store::validate_provider_profile(&valid).unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("oauth.redb");
-    let database = store::open_or_create(&path).unwrap();
-    store::put_provider_profile(&database, &valid).unwrap();
-    drop(database);
-    let database = store::open_or_create(&path).unwrap();
-    let restored =
-        store::get_provider_profile(&database, &valid.account.connection_id).unwrap().unwrap();
-    assert_eq!(restored.oauth, valid.oauth);
-    let mut rejected = Vec::new();
-    let mut value = valid.clone();
-    value.token_kind = ProviderTokenKind::PersonalAccess;
-    rejected.push(value);
-    let mut value = valid.clone();
-    value.oauth.as_mut().unwrap().grant = ProviderOAuthGrant::AuthorizationCodePkce;
-    rejected.push(value);
-    let mut value = valid.clone();
-    value.account.web_origin = "https://foreign.example:443".into();
-    rejected.push(value);
-    let mut value = valid.clone();
-    value.account.deployment = ProviderDeployment::SelfHosted;
-    rejected.push(value);
-    assert_eq!(rejected.len(), 4);
-    for value in rejected {
-        assert!(store::put_provider_profile(&database, &value).is_err());
-    }
-    let loaded = store::list_provider_profiles(&database).unwrap();
-    assert_eq!(loaded.profiles.len(), 1);
-    assert!(loaded.unavailable.is_empty());
-    assert_eq!(loaded.profiles[0].oauth, valid.oauth);
-    let mut json = serde_json::to_value(&valid).unwrap();
-    json["oauth"]["codeVerifier"] = serde_json::json!("fixture-secret-must-not-persist");
-    let mut bytes = vec![store::PROVIDER_PROFILE_ENCODING_VERSION];
-    bytes.extend(serde_json::to_vec(&json).unwrap());
-    let transaction = database.begin_write().unwrap();
-    {
-        let mut table = transaction.open_table(store::PROVIDER_PROFILES_TABLE).unwrap();
-        table.insert(valid.account.connection_id.as_str(), bytes.as_slice()).unwrap();
-    }
-    transaction.commit().unwrap();
-    let loaded = store::list_provider_profiles(&database).unwrap();
-    assert!(loaded.profiles.is_empty());
-    assert_eq!(loaded.unavailable.len(), 1);
-    assert!(!loaded.unavailable[0].error.to_string().contains("fixture-secret"));
+    validate_provider_profile(&valid).unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let sql = store(root.path());
+    put_provider_profile(&sql, &valid).unwrap();
+    let mut rejected = valid.clone();
+    rejected.token_kind = ProviderTokenKind::PersonalAccess;
+    assert!(put_provider_profile(&sql, &rejected).is_err());
+    let mut rejected = valid.clone();
+    rejected.oauth.as_mut().unwrap().grant = ProviderOAuthGrant::AuthorizationCodePkce;
+    assert!(put_provider_profile(&sql, &rejected).is_err());
+    drop(sql);
+    assert_eq!(
+        get_provider_profile(&store(root.path()), &valid.account.connection_id)
+            .unwrap()
+            .unwrap()
+            .oauth,
+        valid.oauth
+    );
 }

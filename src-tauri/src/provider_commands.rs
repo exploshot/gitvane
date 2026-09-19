@@ -425,7 +425,7 @@ fn record_failed_save(
 }
 
 pub struct ProfileMetadataSink {
-    database: Arc<store::StoreHandle>,
+    database: Arc<store::SqlStore>,
 }
 
 impl OAuthMetadataSink for ProfileMetadataSink {
@@ -466,7 +466,7 @@ fn oauth_refresh_limiter(clock: Arc<dyn Clock>) -> Result<Arc<RefreshLimiter>, E
 }
 
 pub struct ProviderService {
-    database: Arc<store::StoreHandle>,
+    database: Arc<store::SqlStore>,
     sql: Arc<store::SqlStore>,
     credentials: Arc<dyn ApiCredentialStore>,
     sessions: Arc<SessionDependencies>,
@@ -474,15 +474,12 @@ pub struct ProviderService {
 }
 
 impl ProviderService {
-    pub fn new(
-        database: Arc<store::StoreHandle>,
-        sql: Arc<store::SqlStore>,
-    ) -> Result<Self, Error> {
+    pub fn new(database: Arc<store::SqlStore>, sql: Arc<store::SqlStore>) -> Result<Self, Error> {
         Self::deferred_with_credentials(database, sql, Arc::new(OsApiCredentialStore))
     }
 
     fn deferred_with_credentials(
-        database: Arc<store::StoreHandle>,
+        database: Arc<store::SqlStore>,
         sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Result<Self, Error> {
@@ -507,7 +504,7 @@ impl ProviderService {
     }
 
     pub fn with_credentials(
-        database: Arc<store::StoreHandle>,
+        database: Arc<store::SqlStore>,
         sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
     ) -> Result<Self, Error> {
@@ -515,7 +512,7 @@ impl ProviderService {
     }
 
     pub fn with_stores(
-        database: Arc<store::StoreHandle>,
+        database: Arc<store::SqlStore>,
         sql: Arc<store::SqlStore>,
         credentials: Arc<dyn ApiCredentialStore>,
         oauth_credentials: Arc<dyn OAuthCredentialStore>,
@@ -963,7 +960,7 @@ impl ProviderService {
 }
 
 fn persist_pat_profile_with_credential(
-    database: &store::StoreHandle,
+    database: &store::SqlStore,
     profile: &ProviderProfile,
     oauth_credentials: &dyn OAuthCredentialStore,
     save_credential: impl FnOnce() -> Result<(), Error>,
@@ -987,7 +984,7 @@ fn persist_pat_profile_with_credential(
 }
 
 fn persist_profile_with_credential(
-    database: &store::StoreHandle,
+    database: &store::SqlStore,
     profile: &ProviderProfile,
     save_credential: impl FnOnce() -> Result<(), Error>,
 ) -> Result<(), Error> {

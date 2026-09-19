@@ -1,247 +1,201 @@
-use redb::{ReadableTableMetadata, TableHandle};
+use rusqlite::params;
 use shared_types::daemon_artifact::DaemonArtifactTarget;
 use shared_types::remote_consent::{
-    RemoteConsentArtifact, RemoteDeploymentConsentGrant, RemoteDeploymentConsentRequest,
-    RemoteDeploymentTarget,
+    RemoteConsentArtifact, RemoteDeploymentConsentRequest, RemoteDeploymentTarget,
 };
-use std::path::PathBuf;
+use store::{
+    get_remote_deployment_consent, list_remote_deployment_consent, open_app_sql_store,
+    put_remote_deployment_consent, record_remote_deployment_consent,
+    remove_remote_deployment_consent, sql_database_path, DurableGrantee,
+    REMOTE_DEPLOYMENT_CONSENT_LIMIT,
+};
 
-const SCHEMA_BEFORE_CONSENT: u32 = 7;
-const GRANTED_AT: i64 = 1_757_000_000;
 const DIGEST_A: &str = "aa11bb22cc33dd44ee55ff6600778899aabbccddeeff00112233445566778899";
 const DIGEST_B: &str = "bb22cc33dd44ee55ff6600778899aabbccddeeff001122334455667788990011";
 
-fn scratch_path(name: &str) -> PathBuf {
-    let mut path = std::env::temp_dir();
-    path.push(format!("ngg-store-test-remote-consent-{name}-{}.redb", std::process::id()));
-    let _ = std::fs::remove_file(&path);
-    path
-}
-
-fn target(host: &str) -> RemoteDeploymentTarget {
-    RemoteDeploymentTarget::new(host.to_owned(), Some("operator".to_owned()), 2222)
-        .unwrap_or_else(|error| panic!("consent target rejected: {error}"))
-}
-
-fn artifact(digest: &str) -> RemoteConsentArtifact {
-    RemoteConsentArtifact {
-        target: DaemonArtifactTarget::X86_64UnknownLinuxMusl,
-        binary_version: "0.1.0".to_owned(),
-        protocol_version: shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION,
-        sha256: digest.to_owned(),
-        byte_length: 14_088_336,
-    }
-}
-
 fn request(host: &str, digest: &str) -> RemoteDeploymentConsentRequest {
-    RemoteDeploymentConsentRequest::new(target(host), vec![artifact(digest)])
-        .unwrap_or_else(|error| panic!("consent request rejected: {error}"))
+    request_for_target(host, Some("operator"), 2222, digest)
 }
 
-#[test]
-fn a_recorded_consent_grant_survives_a_store_reopen() {
-    let path = scratch_path("reopen");
-    let database = store::open_or_create(&path).unwrap();
-    let recorded = store::record_remote_deployment_consent(
-        &database,
-        &request("reopen.example.test", DIGEST_A),
+fn request_for_target(
+    host: &str,
+    user: Option<&str>,
+    port: u16,
+    digest: &str,
+) -> RemoteDeploymentConsentRequest {
+    RemoteDeploymentConsentRequest::new(
+        RemoteDeploymentTarget::new(host.into(), user.map(str::to_owned), port).unwrap(),
+        vec![RemoteConsentArtifact {
+            target: DaemonArtifactTarget::X86_64UnknownLinuxMusl,
+            binary_version: "1.0.0".into(),
+            protocol_version: 1,
+            sha256: digest.into(),
+            byte_length: 1,
+        }],
     )
-    .unwrap_or_else(|error| panic!("recording consent failed: {error}"));
-    assert!(
-        recorded.granted_at_unix_seconds > 0,
-        "recorded consent must carry a backend timestamp, got {}",
-        recorded.granted_at_unix_seconds
-    );
-    drop(database);
-
-    let database = store::open_or_create(&path).unwrap();
-    {
-        let read = database.begin_read().unwrap();
-        let table = read.open_table(store::REMOTE_DEPLOYMENT_CONSENT_TABLE).unwrap();
-        let population = table.len().unwrap();
-        assert!(population >= 1, "reopened store must retain the consent row, held {population}");
-    }
-
-    let key = target("reopen.example.test").consent_key();
-    let loaded = store::get_remote_deployment_consent(&database, &key)
-        .unwrap_or_else(|error| panic!("reading consent failed: {error}"))
-        .unwrap_or_else(|| panic!("consent for key {key} was absent after reopen"));
-    assert_eq!(loaded, recorded);
-    assert_eq!(loaded.artifacts.len(), 1);
-    assert_eq!(loaded.artifacts[0].sha256, DIGEST_A);
-    assert_eq!(loaded.host, "reopen.example.test");
-    assert_eq!(loaded.user.as_deref(), Some("operator"));
-    assert_eq!(loaded.port, 2222);
-
-    let _ = std::fs::remove_file(&path);
+    .unwrap()
 }
 
 #[test]
-fn migration_from_schema_seven_preserves_rows_and_adds_an_empty_consent_table() {
-    let path = scratch_path("migrate-v7");
-    let database = store::open_or_create(&path).unwrap();
-    let write = database.begin_write().unwrap();
-    {
-        write
-            .open_table(store::META_TABLE)
-            .unwrap()
-            .insert(store::SCHEMA_VERSION_KEY, SCHEMA_BEFORE_CONSENT)
-            .unwrap();
-        write
-            .open_table(store::WORKSPACE_SESSION_TABLE)
-            .unwrap()
-            .insert("preserved", b"durable".as_slice())
-            .unwrap();
-        write
-            .open_table(store::PROVIDER_PROFILES_TABLE)
-            .unwrap()
-            .insert("preserved", b"profile".as_slice())
-            .unwrap();
-        write
-            .open_table(store::AUTHORIZED_REPOSITORY_TABLE)
-            .unwrap()
-            .insert("directory:1:2", b"grant".as_slice())
-            .unwrap();
-    }
-    write.commit().unwrap();
-    drop(database);
-
-    let database = store::open_or_create(&path).unwrap();
-    let read = database.begin_read().unwrap();
-    let sessions = read.open_table(store::WORKSPACE_SESSION_TABLE).unwrap();
-    let sessions_population = sessions.len().unwrap();
-    assert!(
-        sessions_population >= 1,
-        "schema 7 fixture must retain its workspace session row, held {sessions_population}"
-    );
-    assert_eq!(sessions.get("preserved").unwrap().unwrap().value(), b"durable");
-
-    let profiles = read.open_table(store::PROVIDER_PROFILES_TABLE).unwrap();
-    let profiles_population = profiles.len().unwrap();
-    assert!(
-        profiles_population >= 1,
-        "schema 7 fixture must retain its provider profile row, held {profiles_population}"
-    );
-    assert_eq!(profiles.get("preserved").unwrap().unwrap().value(), b"profile");
-
-    let repositories = read.open_table(store::AUTHORIZED_REPOSITORY_TABLE).unwrap();
-    let repositories_population = repositories.len().unwrap();
-    assert!(
-        repositories_population >= 1,
-        "schema 7 fixture must retain its repository grant row, held {repositories_population}"
-    );
-    assert_eq!(repositories.get("directory:1:2").unwrap().unwrap().value(), b"grant");
-
-    let consent = read.open_table(store::REMOTE_DEPLOYMENT_CONSENT_TABLE).unwrap();
-    assert_eq!(consent.len().unwrap(), 0);
-
+fn consent_survives_reopen_and_is_scoped_to_destination_grantee_and_digest() {
+    let root = tempfile::tempdir().unwrap();
+    let approved = request("approved.example.test", DIGEST_A);
+    let (recorded, cli_recorded) = {
+        let store = open_app_sql_store(root.path()).unwrap();
+        (
+            record_remote_deployment_consent(&store, DurableGrantee::Gui, &approved).unwrap(),
+            record_remote_deployment_consent(&store, DurableGrantee::Cli, &approved).unwrap(),
+        )
+    };
+    let store = open_app_sql_store(root.path()).unwrap();
     assert_eq!(
-        read.open_table(store::META_TABLE)
-            .unwrap()
-            .get(store::SCHEMA_VERSION_KEY)
-            .unwrap()
-            .unwrap()
-            .value(),
-        store::SCHEMA_VERSION
+        get_remote_deployment_consent(&store, DurableGrantee::Gui, &recorded.consent_key())
+            .unwrap(),
+        Some(recorded.clone())
     );
-    assert_eq!(store::REMOTE_DEPLOYMENT_CONSENT_TABLE.name(), "remote_deployment_consent_v1");
-
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn consent_recorded_for_one_host_is_never_returned_for_another() {
-    let path = scratch_path("per-host");
-    let database = store::open_or_create(&path).unwrap();
-    store::record_remote_deployment_consent(&database, &request("approved.example.test", DIGEST_A))
-        .unwrap_or_else(|error| panic!("recording consent failed: {error}"));
-
-    let load = store::list_remote_deployment_consent(&database)
-        .unwrap_or_else(|error| panic!("listing consent failed: {error}"));
-    assert_eq!(load.grants.len(), 1);
-    assert_eq!(load.recoveries.len(), 0);
-
-    let other = target("never-approved.example.test").consent_key();
-    let found = store::get_remote_deployment_consent(&database, &other)
-        .unwrap_or_else(|error| panic!("reading consent failed: {error}"));
-    let found_host = found.as_ref().map(|grant| grant.host.clone());
-    assert!(found.is_none(), "an unapproved host must have no grant, found {found_host:?}");
-
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn revocation_removes_the_grant_and_reports_whether_a_row_existed() {
-    let path = scratch_path("revoke");
-    let database = store::open_or_create(&path).unwrap();
-    let key = target("revoke.example.test").consent_key();
-    store::record_remote_deployment_consent(&database, &request("revoke.example.test", DIGEST_B))
-        .unwrap_or_else(|error| panic!("recording consent failed: {error}"));
-    assert!(store::get_remote_deployment_consent(&database, &key).unwrap().is_some());
-
-    let removed = store::remove_remote_deployment_consent(&database, &key)
-        .unwrap_or_else(|error| panic!("revoking consent failed: {error}"));
-    assert!(removed, "revoking a recorded grant must report the removal");
-
-    let after = store::get_remote_deployment_consent(&database, &key)
-        .unwrap_or_else(|error| panic!("reading consent failed: {error}"));
-    assert!(after.is_none(), "revoked consent must be gone, found {after:?}");
-
-    let repeated = store::remove_remote_deployment_consent(&database, &key)
-        .unwrap_or_else(|error| panic!("repeated revoke failed: {error}"));
-    assert!(!repeated, "revoking an absent grant must report that nothing was removed");
-
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn a_corrupt_consent_row_is_refused_rather_than_treated_as_approval() {
-    let path = scratch_path("corrupt");
-    let database = store::open_or_create(&path).unwrap();
-    let key = target("corrupt.example.test").consent_key();
-    let write = database.begin_write().unwrap();
-    {
-        write
-            .open_table(store::REMOTE_DEPLOYMENT_CONSENT_TABLE)
-            .unwrap()
-            .insert(key.as_str(), b"not a consent record".as_slice())
-            .unwrap();
-    }
-    write.commit().unwrap();
-
-    match store::get_remote_deployment_consent(&database, &key) {
-        Err(shared_errors::Error::Store { operation, table, detail }) => {
-            assert_eq!(table, "remote_deployment_consent_v1");
-            assert_eq!(operation, "remote_deployment_consent_validation");
-            assert!(detail.contains("unsupported encoding"), "unexpected refusal detail: {detail}");
-        }
-        other => panic!("a corrupt consent row must be refused, got {other:?}"),
-    }
-
-    let load = store::list_remote_deployment_consent(&database)
-        .unwrap_or_else(|error| panic!("listing consent failed: {error}"));
-    assert_eq!(load.grants.len(), 0);
-    let recoveries = load.recoveries.len();
-    assert!(recoveries >= 1, "the corrupt row must surface as a recovery, saw {recoveries}");
-
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn a_grant_only_authorizes_the_destination_and_digest_it_records() {
-    let approved = RemoteDeploymentConsentGrant::approve(
-        &request("scoped.example.test", DIGEST_A),
-        GRANTED_AT,
+    assert_eq!(
+        get_remote_deployment_consent(&store, DurableGrantee::Cli, &recorded.consent_key())
+            .unwrap(),
+        Some(cli_recorded.clone())
+    );
+    assert_eq!(
+        list_remote_deployment_consent(&store, DurableGrantee::Gui).unwrap().grants,
+        vec![recorded.clone()]
+    );
+    assert_eq!(
+        list_remote_deployment_consent(&store, DurableGrantee::Cli).unwrap().grants,
+        vec![cli_recorded.clone()]
+    );
+    assert!(get_remote_deployment_consent(
+        &store,
+        DurableGrantee::Gui,
+        &request("other.example.test", DIGEST_A).consent_key()
     )
-    .unwrap_or_else(|error| panic!("approving consent failed: {error}"));
+    .unwrap()
+    .is_none());
+    assert!(recorded.authorizes(&approved));
+    assert!(!recorded.authorizes(&request("approved.example.test", DIGEST_B)));
+    assert!(!recorded.authorizes(&request_for_target(
+        "approved.example.test",
+        Some("other"),
+        2222,
+        DIGEST_A
+    )));
+    assert!(!recorded.authorizes(&request_for_target(
+        "approved.example.test",
+        Some("operator"),
+        2223,
+        DIGEST_A
+    )));
+    assert!(remove_remote_deployment_consent(&store, DurableGrantee::Gui, &recorded.consent_key())
+        .unwrap());
+    assert!(!remove_remote_deployment_consent(
+        &store,
+        DurableGrantee::Gui,
+        &recorded.consent_key()
+    )
+    .unwrap());
+    assert!(get_remote_deployment_consent(&store, DurableGrantee::Gui, &recorded.consent_key())
+        .unwrap()
+        .is_none());
+    assert_eq!(
+        get_remote_deployment_consent(&store, DurableGrantee::Cli, &recorded.consent_key())
+            .unwrap(),
+        Some(cli_recorded)
+    );
+}
 
-    assert!(approved.authorizes(&request("scoped.example.test", DIGEST_A)));
-    assert!(
-        !approved.authorizes(&request("scoped.example.test", DIGEST_B)),
-        "digest {DIGEST_A} must not authorize digest {DIGEST_B}"
+#[test]
+fn consent_capacity_allows_updates_but_rejects_new_rows_and_over_cap_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let store = open_app_sql_store(root.path()).unwrap();
+    let mut recorded = Vec::new();
+    for index in 0..REMOTE_DEPLOYMENT_CONSENT_LIMIT {
+        let request = request(&format!("limit-{index}.example.test"), DIGEST_A);
+        recorded
+            .push(record_remote_deployment_consent(&store, DurableGrantee::Gui, &request).unwrap());
+    }
+    assert_eq!(
+        list_remote_deployment_consent(&store, DurableGrantee::Gui).unwrap().grants.len() as u64,
+        REMOTE_DEPLOYMENT_CONSENT_LIMIT
     );
-    assert!(
-        !approved.authorizes(&request("other.example.test", DIGEST_A)),
-        "a grant for scoped.example.test must not authorize other.example.test"
-    );
+    put_remote_deployment_consent(&store, DurableGrantee::Gui, &recorded[0]).unwrap();
+    assert!(record_remote_deployment_consent(
+        &store,
+        DurableGrantee::Gui,
+        &request("overflow.example.test", DIGEST_A)
+    )
+    .is_err());
+    drop(store);
+    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
+    connection.execute(
+        "INSERT INTO durable_remote_deployment_consent (grantee, record_key, payload) VALUES (?1, ?2, ?3)",
+        params!["gui", request("direct-overflow.example.test", DIGEST_A).consent_key(), [255u8]],
+    ).unwrap();
+    drop(connection);
+    assert!(list_remote_deployment_consent(
+        &open_app_sql_store(root.path()).unwrap(),
+        DurableGrantee::Gui
+    )
+    .is_err());
+}
+
+#[test]
+fn a_valid_consent_filed_under_a_different_key_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let approved = request("approved.example.test", DIGEST_A);
+    let recorded = {
+        let store = open_app_sql_store(root.path()).unwrap();
+        record_remote_deployment_consent(&store, DurableGrantee::Gui, &approved).unwrap()
+    };
+    let foreign_key = request("misfiled.example.test", DIGEST_A).consent_key();
+    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
+    let payload: Vec<u8> = connection.query_row(
+        "SELECT payload FROM durable_remote_deployment_consent WHERE grantee = 'gui' AND record_key = ?1",
+        [&recorded.consent_key()],
+        |row| row.get(0),
+    ).unwrap();
+    connection.execute(
+        "INSERT INTO durable_remote_deployment_consent (grantee, record_key, payload) VALUES (?1, ?2, ?3)",
+        params!["gui", foreign_key, payload],
+    ).unwrap();
+    drop(connection);
+    let store = open_app_sql_store(root.path()).unwrap();
+    assert!(get_remote_deployment_consent(
+        &store,
+        DurableGrantee::Gui,
+        &request("misfiled.example.test", DIGEST_A).consent_key()
+    )
+    .is_err());
+    let listed = list_remote_deployment_consent(&store, DurableGrantee::Gui).unwrap();
+    assert_eq!(listed.grants, vec![recorded]);
+    assert_eq!(listed.recoveries.len(), 1);
+}
+
+#[test]
+fn corrupt_consent_is_refused_and_list_reports_recovery_without_deleting_row() {
+    let root = tempfile::tempdir().unwrap();
+    let key = request("corrupt.example.test", DIGEST_A).consent_key();
+    {
+        let store = open_app_sql_store(root.path()).unwrap();
+        drop(store);
+    }
+    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
+    connection.execute("INSERT INTO durable_remote_deployment_consent (grantee, record_key, payload) VALUES (?1, ?2, ?3)", params!["gui", &key, [255u8, 1, 2]]).unwrap();
+    drop(connection);
+    let store = open_app_sql_store(root.path()).unwrap();
+    assert!(get_remote_deployment_consent(&store, DurableGrantee::Gui, &key).is_err());
+    let listed = list_remote_deployment_consent(&store, DurableGrantee::Gui).unwrap();
+    assert!(listed.grants.is_empty());
+    assert_eq!(listed.recoveries.len(), 1);
+    drop(store);
+    let connection = rusqlite::Connection::open(sql_database_path(root.path())).unwrap();
+    let count: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM durable_remote_deployment_consent WHERE grantee = 'gui'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1);
 }

@@ -52,7 +52,7 @@ impl ApiCredentialStore for NoLegacyCredential {
 }
 struct Fixture {
     _directory: tempfile::TempDir,
-    database: Arc<store::StoreHandle>,
+    database: Arc<store::SqlStore>,
     credentials: Arc<Credentials>,
     service: ProviderService,
     id: String,
@@ -61,7 +61,7 @@ impl Fixture {
     fn new(kind: ProviderKind, read_only: bool) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let database =
-            Arc::new(store::open_or_create(&directory.path().join("profiles.redb")).unwrap());
+            Arc::new(store::open_app_sql_store(&directory.path().join("profiles-app")).unwrap());
         let (api, web, prefix, grant, scopes) = match kind {
             ProviderKind::GitHub => (
                 "https://api.github.com:443",

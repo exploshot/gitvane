@@ -700,7 +700,7 @@ async fn saved_filters_round_trip_and_last_used_filter_is_restored() {
 #[tokio::test]
 async fn restored_account_without_credentials_is_reported_as_reconnect_required() {
     let directory = TempDir::new().unwrap();
-    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let database = sql_store(&directory);
     for id in [7, 8, 9] {
         store::put_provider_profile(&database, &profile(id)).unwrap();
     }
@@ -742,7 +742,7 @@ async fn restored_account_without_credentials_is_reported_as_reconnect_required(
 #[tokio::test]
 async fn disconnecting_an_account_deletes_only_its_validators() {
     let directory = TempDir::new().unwrap();
-    let database = Arc::new(store::open_or_create(&directory.path().join("store.redb")).unwrap());
+    let database = sql_store(&directory);
     for id in [1, 2] {
         store::put_provider_profile(&database, &profile(id)).unwrap();
     }

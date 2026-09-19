@@ -1,6 +1,7 @@
 use std::fmt::Display;
 
 use diesel::result::DatabaseErrorKind;
+use diesel::{Connection, SqliteConnection};
 use shared_errors::Error;
 
 pub const REJECTED_VALUE_PREFIX_CHARS: usize = 32;
@@ -99,4 +100,34 @@ pub(crate) fn unwrap_transaction<T>(
             Err(map_backend_error(operation, subject, error))
         }
     }
+}
+
+pub(crate) fn transaction<T>(
+    connection: &mut SqliteConnection,
+    operation: &'static str,
+    subject: &'static str,
+    work: impl FnOnce(&mut SqliteConnection) -> shared_errors::Result<T>,
+) -> shared_errors::Result<T> {
+    unwrap_transaction(
+        operation,
+        subject,
+        connection.transaction::<T, SqlTransactionError, _>(|connection| {
+            work(connection).map_err(SqlTransactionError::Domain)
+        }),
+    )
+}
+
+pub(crate) fn write_transaction<T>(
+    connection: &mut SqliteConnection,
+    operation: &'static str,
+    subject: &'static str,
+    work: impl FnOnce(&mut SqliteConnection) -> shared_errors::Result<T>,
+) -> shared_errors::Result<T> {
+    unwrap_transaction(
+        operation,
+        subject,
+        connection.immediate_transaction::<T, SqlTransactionError, _>(|connection| {
+            work(connection).map_err(SqlTransactionError::Domain)
+        }),
+    )
 }

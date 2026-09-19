@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -125,6 +126,10 @@ impl WorkerState {
     }
 }
 
+thread_local! {
+    static ON_SQL_WORKER: Cell<bool> = const { Cell::new(false) };
+}
+
 pub struct SqlStore {
     sender: mpsc::Sender<Job>,
     queued: Arc<AtomicU32>,
@@ -212,6 +217,7 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
     std::thread::Builder::new()
         .name(SQL_WORKER_THREAD_NAME.to_string())
         .spawn(move || {
+            ON_SQL_WORKER.set(true);
             while let Some(job) = receiver.blocking_recv() {
                 job(&mut state);
             }
@@ -1140,6 +1146,30 @@ impl SqlStore {
             stack_operation::prune_stack_operation_retention(connection, &repository_identity)
         })
         .await
+    }
+
+    pub(crate) fn call_blocking<T, F>(&self, work: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut SqliteConnection) -> Result<T> + Send + 'static,
+    {
+        if ON_SQL_WORKER.get() {
+            return Err(sql_failure(
+                DISPATCH_OPERATION,
+                SQL_DATABASE_SUBJECT,
+                "synchronous SQL worker reentry is forbidden".to_owned(),
+            ));
+        }
+        let (responder, response) = std::sync::mpsc::sync_channel(1);
+        let slot = QueueSlot::acquire(&self.queued);
+        self.dispatch(Box::new(move |state| {
+            let outcome = contain_job_panic(|| work(state.connection()?));
+            drop(slot);
+            drop(responder.send(outcome));
+        }))?;
+        response.recv().map_err(|_| {
+            sql_failure(DISPATCH_OPERATION, SQL_DATABASE_SUBJECT, RESPONSE_LOST.to_owned())
+        })?
     }
 
     async fn call<T, F>(&self, work: F) -> Result<T>

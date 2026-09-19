@@ -20,7 +20,7 @@ impl ApiCredentialStore for Credentials {
 async fn startup_never_opens_the_keychain_before_explicit_account_restoration() {
     let directory = tempfile::tempdir().unwrap();
     let database =
-        Arc::new(store::open_or_create(&directory.path().join("profiles.redb")).unwrap());
+        Arc::new(store::open_app_sql_store(&directory.path().join("profiles-app")).unwrap());
     let profile: ProviderProfile = serde_json::from_value(serde_json::json!({
         "account": { "connectionId": "github|https://api.github.com:443|1", "kind": "gitHub",
             "deployment": "cloud", "accountId": "1", "login": "fixture-user",

@@ -2,11 +2,15 @@ use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use redb::{Database, ReadableTable, ReadableTableMetadata, Table, TableHandle};
+use redb::TableHandle;
 use shared_errors::Error;
 use shared_types::WorktreeViewState;
 
 use crate::schema::{worktree_view_state_key, WORKTREE_VIEW_STATE_TABLE};
+use crate::sql::durable_records;
+use crate::sql::error::write_transaction;
+use crate::sql::tables::DURABLE_WORKTREE_VIEW_STATE_TABLE;
+use crate::SqlStore;
 
 const VIEW_STATE_ENCODING_VERSION: u8 = 1;
 const LAST_PERSISTED_NANOS_BYTES: usize = 8;
@@ -18,15 +22,12 @@ pub const WORKTREE_VIEW_STATE_ROW_LIMIT: usize = 64;
 const CLOCK_OPERATION: &str = "view_state_clock";
 const ENCODE_OPERATION: &str = "view_state_encode";
 const OVERSIZED_OPERATION: &str = "view_state_oversized";
-const LOAD_ITER_OPERATION: &str = "view_state_load_iter";
-const LOAD_ENTRY_OPERATION: &str = "view_state_load_entry";
-const RECOVERY_REMOVE_OPERATION: &str = "view_state_recovery_remove";
 const EVICTION_LEN_OPERATION: &str = "view_state_eviction_len";
-const EVICTION_ITER_OPERATION: &str = "view_state_eviction_iter";
-const EVICTION_ENTRY_OPERATION: &str = "view_state_eviction_entry";
-const EVICTION_REMOVE_OPERATION: &str = "view_state_eviction_remove";
 const EMPTY_VALUE_DETAIL: &str = "empty worktree view state value";
 const TRUNCATED_FRAMING_DETAIL: &str = "worktree view state value framing is truncated";
+const PUT_OPERATION: &str = "put_worktree_view_state";
+const GET_OPERATION: &str = "get_worktree_view_state";
+const LOAD_OPERATION: &str = "load_worktree_view_states";
 
 #[derive(Debug)]
 pub struct WorktreeViewStateRead {
@@ -45,10 +46,7 @@ enum DecodedViewState {
     Unavailable(Error),
 }
 
-pub fn put_worktree_view_state(
-    database: &Database,
-    state: &WorktreeViewState,
-) -> Result<(), Error> {
+pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> Result<(), Error> {
     let key = worktree_view_state_key(Path::new(&state.worktree_path))?;
     let mut canonical = state.clone();
     canonical.worktree_path = std::fs::canonicalize(&state.worktree_path)
@@ -59,115 +57,135 @@ pub fn put_worktree_view_state(
             reason: "worktree path is not valid UTF-8".to_string(),
         })?;
 
-    let write_txn = database.begin_write().map_err(view_state_err("begin_write"))?;
-    {
-        let mut table = write_txn
-            .open_table(WORKTREE_VIEW_STATE_TABLE)
-            .map_err(view_state_err("open_table"))?;
-        let stamp = next_persisted_nanos(&table)?;
-        let encoded = encode_view_state(stamp, &key, &canonical)?;
-        table.insert(key.as_str(), encoded.as_slice()).map_err(view_state_err("insert"))?;
-        evict_beyond_row_limit(&mut table)?;
-    }
-    write_txn.commit().map_err(view_state_err("commit"))?;
-    Ok(())
+    store.call_blocking(move |connection| {
+        write_transaction(
+            connection,
+            PUT_OPERATION,
+            DURABLE_WORKTREE_VIEW_STATE_TABLE,
+            |connection| {
+                let records = durable_records::list(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE)?;
+                let stamp =
+                    next_persisted_nanos(records.iter().map(|record| record.payload.as_slice()))?;
+                let encoded = encode_view_state(stamp, &key, &canonical)?;
+                durable_records::put(
+                    connection,
+                    DURABLE_WORKTREE_VIEW_STATE_TABLE,
+                    &key,
+                    &encoded,
+                )?;
+                evict_beyond_row_limit(connection)
+            },
+        )
+    })
 }
 
 pub fn get_worktree_view_state(
-    database: &Database,
+    store: &SqlStore,
     worktree_path: &Path,
 ) -> Result<WorktreeViewStateRead, Error> {
     let key = worktree_view_state_key(worktree_path)?;
     let requested_path =
         std::fs::canonicalize(worktree_path).map_err(view_state_err("canonicalize"))?;
-    let write_txn = database.begin_write().map_err(view_state_err("begin_write"))?;
-    let read = {
-        let mut table = write_txn
-            .open_table(WORKTREE_VIEW_STATE_TABLE)
-            .map_err(view_state_err("open_table"))?;
-        let decoded = table.get(key.as_str()).map_err(view_state_err("get"))?.map(|guard| {
-            let state = decode_view_state(&key, guard.value()).map_err(|error| {
-                Error::ViewStateRecovery {
-                    worktree_path: requested_path.clone(),
-                    detail: error.to_string(),
-                }
-            })?;
-            let DecodedViewState::Available(ref available) = state else {
-                return Ok(state);
-            };
-            if Path::new(&available.worktree_path) != requested_path {
-                return Err(Error::ViewStateRecovery {
-                    worktree_path: requested_path.clone(),
-                    detail: "saved view belongs to a different worktree path".to_string(),
-                });
-            }
-            Ok(state)
-        });
-        match decoded {
-            None => WorktreeViewStateRead { state: None, recovery: None },
-            Some(Ok(DecodedViewState::Available(state))) => {
-                WorktreeViewStateRead { state: Some(*state), recovery: None }
-            }
-            Some(Ok(DecodedViewState::Unavailable(recovery))) => {
-                WorktreeViewStateRead { state: None, recovery: Some(recovery) }
-            }
-            Some(Err(recovery)) => {
-                table.remove(key.as_str()).map_err(view_state_err(RECOVERY_REMOVE_OPERATION))?;
-                WorktreeViewStateRead { state: None, recovery: Some(recovery) }
-            }
-        }
-    };
-    write_txn.commit().map_err(view_state_err("commit"))?;
-    Ok(read)
+    store.call_blocking(move |connection| {
+        write_transaction(
+            connection,
+            GET_OPERATION,
+            DURABLE_WORKTREE_VIEW_STATE_TABLE,
+            |connection| {
+                let decoded =
+                    durable_records::get(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE, &key)?.map(
+                        |bytes| {
+                            let state = decode_view_state(&key, &bytes).map_err(|error| {
+                                Error::ViewStateRecovery {
+                                    worktree_path: requested_path.clone(),
+                                    detail: error.to_string(),
+                                }
+                            })?;
+                            let DecodedViewState::Available(ref available) = state else {
+                                return Ok(state);
+                            };
+                            if Path::new(&available.worktree_path) != requested_path {
+                                return Err(Error::ViewStateRecovery {
+                                    worktree_path: requested_path.clone(),
+                                    detail: "saved view belongs to a different worktree path"
+                                        .to_string(),
+                                });
+                            }
+                            Ok(state)
+                        },
+                    );
+                let read = match decoded {
+                    None => WorktreeViewStateRead { state: None, recovery: None },
+                    Some(Ok(DecodedViewState::Available(state))) => {
+                        WorktreeViewStateRead { state: Some(*state), recovery: None }
+                    }
+                    Some(Ok(DecodedViewState::Unavailable(recovery))) => {
+                        WorktreeViewStateRead { state: None, recovery: Some(recovery) }
+                    }
+                    Some(Err(recovery)) => {
+                        durable_records::remove(
+                            connection,
+                            DURABLE_WORKTREE_VIEW_STATE_TABLE,
+                            &key,
+                        )?;
+                        WorktreeViewStateRead { state: None, recovery: Some(recovery) }
+                    }
+                };
+                Ok(read)
+            },
+        )
+    })
 }
 
-pub fn load_worktree_view_states(database: &Database) -> Result<WorktreeViewStateLoad, Error> {
-    let write_txn = database.begin_write().map_err(view_state_err("begin_write"))?;
-    let mut states = Vec::new();
-    let mut recoveries = Vec::new();
-    {
-        let mut table = write_txn
-            .open_table(WORKTREE_VIEW_STATE_TABLE)
-            .map_err(view_state_err("open_table"))?;
-        let mut unreadable = Vec::new();
-        for entry in table.iter().map_err(view_state_err(LOAD_ITER_OPERATION))? {
-            let (key, value) = entry.map_err(view_state_err(LOAD_ENTRY_OPERATION))?;
-            let key = key.value().to_string();
-            match decode_view_state(&key, value.value()) {
-                Ok(DecodedViewState::Available(state)) => states.push(*state),
-                Ok(DecodedViewState::Unavailable(recovery)) => recoveries.push(recovery),
-                Err(recovery) => {
-                    recoveries.push(recovery);
-                    unreadable.push(key);
+pub fn load_worktree_view_states(store: &SqlStore) -> Result<WorktreeViewStateLoad, Error> {
+    store.call_blocking(|connection| {
+        write_transaction(
+            connection,
+            LOAD_OPERATION,
+            DURABLE_WORKTREE_VIEW_STATE_TABLE,
+            |connection| {
+                let mut states = Vec::new();
+                let mut recoveries = Vec::new();
+                let mut unreadable = Vec::new();
+                for record in durable_records::list(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE)?
+                {
+                    let key = record.record_key;
+                    match decode_view_state(&key, &record.payload) {
+                        Ok(DecodedViewState::Available(state)) => states.push(*state),
+                        Ok(DecodedViewState::Unavailable(recovery)) => recoveries.push(recovery),
+                        Err(recovery) => {
+                            recoveries.push(recovery);
+                            unreadable.push(key);
+                        }
+                    }
                 }
-            }
-        }
-        for key in &unreadable {
-            table.remove(key.as_str()).map_err(view_state_err(RECOVERY_REMOVE_OPERATION))?;
-        }
-    }
-    write_txn.commit().map_err(view_state_err("commit"))?;
-    Ok(WorktreeViewStateLoad { states, recoveries })
+                for key in &unreadable {
+                    durable_records::remove(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE, key)?;
+                }
+                Ok(WorktreeViewStateLoad { states, recoveries })
+            },
+        )
+    })
 }
 
-fn evict_beyond_row_limit(table: &mut Table<'_, &'static str, &'static [u8]>) -> Result<(), Error> {
-    let population = table.len().map_err(view_state_err(EVICTION_LEN_OPERATION))?;
+fn evict_beyond_row_limit(connection: &mut diesel::sqlite::SqliteConnection) -> Result<(), Error> {
+    let records = durable_records::list(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE)?;
+    let population = records.len();
     let limit = WORKTREE_VIEW_STATE_ROW_LIMIT as u64;
-    if population <= limit {
+    if population <= usize::try_from(limit).map_err(view_state_err(EVICTION_LEN_OPERATION))? {
         return Ok(());
     }
 
     let mut ordered = Vec::new();
-    for entry in table.iter().map_err(view_state_err(EVICTION_ITER_OPERATION))? {
-        let (key, value) = entry.map_err(view_state_err(EVICTION_ENTRY_OPERATION))?;
-        ordered.push((last_persisted_nanos(value.value()), key.value().to_string()));
+    for record in records {
+        ordered.push((last_persisted_nanos(&record.payload), record.record_key));
     }
     ordered.sort_unstable();
 
     let surplus =
-        usize::try_from(population - limit).map_err(view_state_err(EVICTION_LEN_OPERATION))?;
+        population - usize::try_from(limit).map_err(view_state_err(EVICTION_LEN_OPERATION))?;
     for (_, key) in ordered.into_iter().take(surplus) {
-        table.remove(key.as_str()).map_err(view_state_err(EVICTION_REMOVE_OPERATION))?;
+        durable_records::remove(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE, &key)?;
     }
     Ok(())
 }
@@ -237,6 +255,10 @@ fn decode_view_state(worktree_path: &str, bytes: &[u8]) -> Result<DecodedViewSta
     Ok(DecodedViewState::Available(Box::new(state)))
 }
 
+pub(crate) fn validate_legacy_view_state(key: &str, bytes: &[u8]) -> Result<(), Error> {
+    decode_view_state(key, bytes).map(drop)
+}
+
 fn last_persisted_nanos(bytes: &[u8]) -> Option<u64> {
     let (version, framed) = bytes.split_first()?;
     if *version != VIEW_STATE_ENCODING_VERSION {
@@ -246,11 +268,10 @@ fn last_persisted_nanos(bytes: &[u8]) -> Option<u64> {
     Some(stamp.iter().fold(0, |nanos, byte| (nanos << 8) | u64::from(*byte)))
 }
 
-fn next_persisted_nanos(table: &Table<'_, &'static str, &'static [u8]>) -> Result<u64, Error> {
+fn next_persisted_nanos<'a>(values: impl Iterator<Item = &'a [u8]>) -> Result<u64, Error> {
     let mut stamp = now_nanos()?;
-    for entry in table.iter().map_err(view_state_err(EVICTION_ITER_OPERATION))? {
-        let (_, value) = entry.map_err(view_state_err(EVICTION_ENTRY_OPERATION))?;
-        if let Some(previous) = last_persisted_nanos(value.value()) {
+    for value in values {
+        if let Some(previous) = last_persisted_nanos(value) {
             let next = previous.checked_add(1).ok_or_else(|| Error::Store {
                 operation: CLOCK_OPERATION,
                 table: WORKTREE_VIEW_STATE_TABLE.name().to_string(),

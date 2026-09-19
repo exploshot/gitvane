@@ -68,7 +68,7 @@ fn harness() -> Harness {
         digest_b.manifest().sha256(),
         "the harness must offer two distinct artifact digests"
     );
-    let database = Arc::new(store::open_in_memory().unwrap());
+    let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
     let service = Arc::new(DeploymentConsentService::new(database, vec![Arc::clone(&digest_a)]));
     Harness { _root: root, service, digest_a, digest_b }
 }
@@ -199,7 +199,8 @@ fn the_modal_request_states_the_destination_the_digest_and_the_remote_path() {
 
 #[test]
 fn a_build_that_ships_no_artifact_cannot_produce_a_consent_request() {
-    let database = Arc::new(store::open_in_memory().unwrap());
+    let root = tempfile::tempdir().unwrap();
+    let database = Arc::new(store::open_app_sql_store(root.path()).unwrap());
     let service = DeploymentConsentService::new(database, Vec::new());
     match service.request(target(HOST)) {
         Err(shared_errors::Error::RemoteDaemonArtifactUnavailable) => {}

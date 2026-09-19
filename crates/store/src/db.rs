@@ -50,6 +50,10 @@ pub fn open_or_create(path: &Path) -> Result<StoreHandle, Error> {
     Ok(database)
 }
 
+pub fn open_for_durable_migration(path: &Path) -> Result<StoreHandle, Error> {
+    Database::create(path).map_err(store_err("create", META_TABLE.name()))
+}
+
 fn ensure_schema_version(database: &Database) -> Result<(), Error> {
     let write_txn = database.begin_write().map_err(store_err("begin_write", META_TABLE.name()))?;
 
@@ -89,34 +93,8 @@ fn ensure_schema_version(database: &Database) -> Result<(), Error> {
         .open_table(COMMIT_GRAPH_CACHE_TABLE)
         .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
     write_txn
-        .open_table(WORKTREE_VIEW_STATE_TABLE)
-        .map_err(store_err("open_table", WORKTREE_VIEW_STATE_TABLE.name()))?;
-    write_txn
-        .open_table(APP_SETTINGS_TABLE)
-        .map_err(store_err("open_table", APP_SETTINGS_TABLE.name()))?;
-    write_txn
-        .open_table(WORKSPACE_SESSION_TABLE)
-        .map_err(store_err("open_table", WORKSPACE_SESSION_TABLE.name()))?;
-
-    write_txn
         .open_table(COMMIT_NODE_CACHE_TABLE)
         .map_err(store_err("open_table", COMMIT_NODE_CACHE_TABLE.name()))?;
-    write_txn
-        .open_table(PROVIDER_PROFILES_TABLE)
-        .map_err(store_err("open_table", PROVIDER_PROFILES_TABLE.name()))?;
-    write_txn
-        .open_table(AUTHORIZED_REPOSITORY_TABLE)
-        .map_err(store_err("open_table", AUTHORIZED_REPOSITORY_TABLE.name()))?;
-    write_txn
-        .open_table(REMOTE_DEPLOYMENT_CONSENT_TABLE)
-        .map_err(store_err("open_table", REMOTE_DEPLOYMENT_CONSENT_TABLE.name()))?;
-    write_txn
-        .open_table(REPOSITORY_CONFIGURATION_TABLE)
-        .map_err(store_err("open_table", REPOSITORY_CONFIGURATION_TABLE.name()))?;
-    write_txn
-        .open_table(ACCOUNT_REGISTRY_TABLE)
-        .map_err(store_err("open_table", ACCOUNT_REGISTRY_TABLE.name()))?;
-    create_tracker_tables(&write_txn)?;
     crate::cache_retention::initialize(&write_txn)?;
     write_txn.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(())
@@ -143,6 +121,9 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
                 create_tracker_tables(write_txn)?;
                 SCHEMA_VERSION_ISSUE_TRACKERS
             }
+            SCHEMA_VERSION_ISSUE_TRACKERS => {
+                return Err(Error::Migration { version_found: from, version_expected: to });
+            }
             _ => return Err(Error::Migration { version_found: from, version_expected: to }),
         };
     }
@@ -150,6 +131,26 @@ fn migrate(write_txn: &WriteTransaction, from: u32, to: u32) -> Result<(), Error
         return Err(Error::Migration { version_found: from, version_expected: to });
     }
     set_schema_version(write_txn, to)
+}
+
+pub(crate) fn prepare_legacy_durable_schema(
+    write_txn: &WriteTransaction,
+    from: u32,
+) -> Result<(), Error> {
+    if from > SCHEMA_VERSION_ISSUE_TRACKERS {
+        return Err(Error::Migration { version_found: from, version_expected: SCHEMA_VERSION });
+    }
+    if from < SCHEMA_VERSION_ISSUE_TRACKERS {
+        migrate(write_txn, from, SCHEMA_VERSION_ISSUE_TRACKERS)?;
+    }
+    write_txn
+        .open_table(COMMIT_GRAPH_CACHE_TABLE)
+        .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    write_txn
+        .open_table(COMMIT_NODE_CACHE_TABLE)
+        .map_err(store_err("open_table", COMMIT_NODE_CACHE_TABLE.name()))?;
+    crate::cache_retention::initialize(write_txn)?;
+    Ok(())
 }
 
 fn migrate_to_cache_key_rebuild(write_txn: &WriteTransaction) -> Result<u32, Error> {

@@ -9,6 +9,7 @@ node_modules
 src/types/generated
 .gate.log
 .gate.sha
+.gate.yt-poll/
 dist
 .direnv
 ci/node_modules

@@ -23,4 +23,5 @@ store = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true }
+redb = { workspace = true }
 tempfile = { workspace = true }

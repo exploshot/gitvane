@@ -1,6 +1,7 @@
 #![cfg(unix)]
 use daemon_binding::{RepositoryOperation, RepositoryResult};
 use providers_remote::{AuthSecret, ClientWorkerOutput, RemoteClient, TransportLimits};
+use redb::ReadableTable;
 use shared_types::remote_leases::{LeaseControlOperation, LeaseControlResult, RemoteLeaseId};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, RemoteGrantId, RpcFailure, RpcFailureCode,
@@ -207,6 +208,38 @@ impl Fixture {
             b"immutable sibling artifact"
         );
     }
+    fn standalone_artifacts(&self) {
+        let mut names: Vec<String> = fs::read_dir(&self.runtime)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        let cache_names: Vec<&String> = names
+            .iter()
+            .filter(|name| name.starts_with("cache-daemon-") && name.ends_with(".redb"))
+            .collect();
+        assert_eq!(cache_names.len(), 1);
+        let cache_name = cache_names[0];
+        assert_eq!(names, [cache_name.as_str(), "config.json", "token"]);
+        let identifier =
+            cache_name.strip_prefix("cache-daemon-").unwrap().strip_suffix(".redb").unwrap();
+        assert_eq!(identifier.len(), 32);
+        assert!(identifier
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f')));
+        let cache_path = self.runtime.join(cache_name);
+        let metadata = fs::symlink_metadata(&cache_path).unwrap();
+        assert!(metadata.file_type().is_file());
+        assert_eq!(metadata.uid(), rustix::process::geteuid().as_raw());
+        assert_eq!(metadata.mode() & 0o7777, 0o600);
+        let database = redb::Database::open(cache_path).unwrap();
+        let read = database.begin_read().unwrap();
+        let identity = read.open_table(store::CACHE_IDENTITY_TABLE).unwrap();
+        let role = identity.get("role").unwrap().unwrap();
+        let instance = identity.get("instance").unwrap().unwrap();
+        assert_eq!(role.value(), "daemon");
+        assert_eq!(instance.value(), identifier);
+    }
 }
 fn signal(child: &Running, signal: rustix::process::Signal) {
     rustix::process::kill_process(
@@ -320,7 +353,7 @@ async fn exclusive_token_claim_covers_owned_and_standalone_launches() {
         if first_owned {
             assert!(!fixture.runtime.exists());
         } else {
-            assert_eq!(fs::read_dir(&fixture.runtime).unwrap().count(), 2);
+            fixture.standalone_artifacts();
             assert_eq!(fs::read(fixture.runtime.join("token")).unwrap(), TOKEN);
             assert_eq!(fs::read(fixture.runtime.join("config.json")).unwrap(), fixture.config);
         }

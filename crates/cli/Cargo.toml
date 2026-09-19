@@ -1,0 +1,21 @@
+[package]
+name = "gitvane-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "gv"
+path = "src/main.rs"
+
+[dependencies]
+clap = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+shared-errors = { workspace = true }
+tokio = { workspace = true }
+workspace-runtime = { workspace = true }
+
+[dev-dependencies]
+git2 = { workspace = true }
+tempfile = { workspace = true }

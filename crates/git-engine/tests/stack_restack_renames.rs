@@ -189,7 +189,8 @@ fn history_fixture(fixture: &Fixture, width: usize) -> ([Oid; 3], Oid) {
     }
     let mut walk = fixture.repository.revwalk().expect("history walk");
     walk.push(parent.expect("history tip")).expect("walk start");
-    let population = walk.map(|oid| oid.expect("history commit")).count();
+    let population =
+        walk.try_fold(0usize, |count, oid| oid.map(|_| count + 1)).expect("history commit");
     assert_eq!(population, HISTORY_COMMITS);
     assert!(population > 0);
     let mut ours = Files::new();

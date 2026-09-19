@@ -13,6 +13,7 @@ export const PROVIDER_COPY = {
   noAccountsSettings: 'Connect a GitHub or GitLab account in Settings → Git host accounts to load pull requests and merge requests.',
   refresh: 'Refresh', back: 'Back to requests', loading: 'Loading…', more: 'Load more',
   files: 'Files changed', comments: 'Review comments', checks: 'Checks',
+  description: 'Description',
   noComments: 'No review comments.', noChecks: 'No checks reported for this head.',
   draft: 'Draft', fork: 'From a fork', resolved: 'Resolved', outdated: 'Outdated',
   review: 'Submit a review', reviewBody: 'Review comment', comment: 'Comment', approve: 'Approve', requestChanges: 'Request changes',

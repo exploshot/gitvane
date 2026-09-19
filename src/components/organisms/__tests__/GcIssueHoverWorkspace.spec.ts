@@ -59,6 +59,9 @@ describe('workspace issue integration', () => {
     workspace.activeTabId = 'review1'
     const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
     await flushPromises(); expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
+    const workspaceRoot = wrapper.get('.issue-workspace')
+    expect(wrapper.get('.issue-repository').element.parentElement).toBe(workspaceRoot.element)
+    expect(wrapper.get('.issue-workspace-content').element.parentElement).toBe(workspaceRoot.element)
     await wrapper.get('select').setValue('/one'); await flushPromises()
     expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
     workspace.activeTabId = 'review2'; await flushPromises()

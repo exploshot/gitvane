@@ -2,7 +2,7 @@ import type { PrInboxBucket, PrInboxProviderFailure, PrInboxStaleReason } from '
 
 export const PR_INBOX_LIST_LIMIT = 1000
 export const PR_INBOX_CHANGED_EVENT = 'pr-inbox-changed'
-export const PR_INBOX_ROW_HEIGHT_PX = 44
+export const PR_INBOX_ROW_HEIGHT_PX = 56
 export const PR_INBOX_OVERSCAN_ROWS = 6
 export const PR_INBOX_FILTER_TEXT_MAX_LENGTH = 256
 export const PR_INBOX_FILTER_NAME_MAX_LENGTH = 120
@@ -51,6 +51,7 @@ export const PR_INBOX_COPY = {
   loading: 'Loading pull requests…',
   syncing: 'Syncing pull requests…',
   refresh: 'Refresh',
+  filters: 'Filters',
   empty: 'No open pull requests in this bucket.',
   emptyDetail: 'Pull requests from every connected account appear here.',
   unavailable: 'Pull requests are unavailable for this bucket.',

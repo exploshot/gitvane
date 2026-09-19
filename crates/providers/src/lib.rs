@@ -14,6 +14,7 @@ mod gitlab_sync;
 pub mod issue_tracker;
 pub mod oauth;
 mod provider_link;
+pub mod review_capture;
 pub mod stack_markers;
 pub mod transport;
 mod wire;

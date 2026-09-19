@@ -685,6 +685,17 @@ impl ApiClient {
         decode_response(&response)
     }
 
+    pub(crate) async fn get_with_query(
+        &self,
+        segments: &[&str],
+        query: &[(&str, String)],
+    ) -> Result<Value> {
+        let url = self.credential.origin().resolve(segments, query)?;
+        let response = self.request(Method::GET, url, None).await?;
+        self.check_status(&response)?;
+        decode_response(&response)
+    }
+
     pub async fn get_capability(
         &self,
         segments: &[&str],

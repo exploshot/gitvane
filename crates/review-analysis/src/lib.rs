@@ -1,0 +1,1183 @@
+use std::cmp::Ordering;
+use std::collections::{BTreeMap, BTreeSet};
+
+use git_engine::{
+    build_anchor, get_diff, is_mode_only_change, read_blob_text_at, AnchorRequest, RevisionText,
+};
+use shared_errors::{Error, Result};
+use shared_types::{
+    DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffSide, InboxRanking, InboxRankingSignal,
+    InboxScoreComponent, InboxSignalValue, PrInboxAccountStatus, PrInboxRow, RankedInboxRow,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewBranch, ReviewChangeKind,
+    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewNoTextualChangeReason, ReviewNodeId,
+    ReviewPriority, ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackTree, ReviewTree,
+    INBOX_RANKING_POLICY_VERSION, MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANCHOR_SPAN_LINES,
+    PR_INBOX_LIST_LIMIT, REVIEW_ANALYSIS_SCHEMA_VERSION,
+};
+
+const SECONDS_PER_DAY: i64 = 86_400;
+const MAX_AGE_DAYS: i64 = 14;
+const DIFF_BUCKET_LINES: u64 = 250;
+const MAX_DIFF_BUCKET: i64 = 10;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewDensityProjection {
+    pub visible_nodes: Vec<ReviewNodeId>,
+    pub expanded_nodes: Vec<ReviewNodeId>,
+    pub folded_nodes: Vec<ReviewNodeId>,
+    pub folded_group_count: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboxCiUrgency {
+    SuccessOrUnknown,
+    Pending,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxRankingInput {
+    pub row: PrInboxRow,
+    pub review_requested_from_me: Option<bool>,
+    pub mentioned_me: Option<bool>,
+    pub ci_urgency: Option<InboxCiUrgency>,
+    pub additions: Option<u32>,
+    pub deletions: Option<u32>,
+    pub configured_teammate_author: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InboxRankingWeights {
+    pub review_requested_from_me: i64,
+    pub mentioned_me: i64,
+    pub ci_urgency: i64,
+    pub draft: i64,
+    pub age_days: i64,
+    pub diff_size_bucket: i64,
+    pub configured_teammate_author: i64,
+}
+
+impl Default for InboxRankingWeights {
+    fn default() -> Self {
+        Self {
+            review_requested_from_me: 10,
+            mentioned_me: 6,
+            ci_urgency: 4,
+            draft: -10,
+            age_days: 1,
+            diff_size_bucket: -1,
+            configured_teammate_author: 7,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxRankingContext {
+    pub evaluated_at: i64,
+    pub weights: InboxRankingWeights,
+    pub accounts: Vec<PrInboxAccountStatus>,
+    pub truncated: bool,
+}
+
+fn invalid(reason: impl Into<String>) -> Error {
+    Error::Validation { reason: reason.into() }
+}
+
+fn current_path(file: &DiffFile) -> Result<&str> {
+    match file.status {
+        DiffFileStatus::Deleted => file.old_path.as_deref(),
+        _ => file.new_path.as_deref().or(file.old_path.as_deref()),
+    }
+    .ok_or_else(|| invalid("review diff file has no repository path"))
+}
+
+fn validate_inventory_fence(inventory: &ReviewAnalysisInventory) -> Result<()> {
+    if inventory.completeness != shared_types::ReviewInventoryCompleteness::Complete {
+        return Err(invalid("review analysis inventory is truncated"));
+    }
+    if inventory.files.is_empty() || inventory.files.len() > MAX_REVIEW_ANALYSIS_FILES {
+        return Err(invalid("review analysis inventory file count is invalid"));
+    }
+    Ok(())
+}
+
+fn previous_path(file: &DiffFile) -> Option<&str> {
+    match (&file.old_path, &file.new_path) {
+        (Some(old_path), Some(new_path)) if old_path != new_path => Some(old_path),
+        _ => None,
+    }
+}
+
+fn authoritative_diff(
+    repo_path: &str,
+    inventory: &ReviewAnalysisInventory,
+) -> Result<BTreeMap<String, DiffFile>> {
+    validate_inventory_fence(inventory)?;
+    let target = shared_types::DiffTarget::TreeToTree {
+        old_sha: inventory.scope.base_oid.clone(),
+        new_sha: inventory.scope.head_oid.clone(),
+    };
+    let diff = get_diff(repo_path, &target)?;
+    if diff.len() != inventory.files.len() {
+        return Err(invalid("review analysis inventory does not match the complete diff"));
+    }
+    let expected =
+        inventory.files.iter().map(|file| (file.path.as_str(), file)).collect::<BTreeMap<_, _>>();
+    if expected.len() != inventory.files.len() {
+        return Err(invalid("review analysis inventory repeats a path"));
+    }
+    let mut files = BTreeMap::new();
+    for file in diff {
+        let path = current_path(&file)?.to_string();
+        let inventory_file = expected
+            .get(path.as_str())
+            .ok_or_else(|| invalid("review analysis inventory omits a changed file"))?;
+        if inventory_file.previous_path.as_deref() != previous_path(&file)
+            || files.insert(path, file).is_some()
+        {
+            return Err(invalid("review analysis inventory path mapping is invalid"));
+        }
+    }
+    Ok(files)
+}
+
+fn path_kind(path: &str) -> Option<ReviewChangeKind> {
+    let lower = path.to_ascii_lowercase();
+    let name = lower.rsplit('/').next().map(str::to_string);
+    if lower.contains("/generated/")
+        || lower.starts_with("generated/")
+        || lower.contains(".generated.")
+        || lower.ends_with(".gen.rs")
+        || lower.ends_with(".gen.ts")
+    {
+        return Some(ReviewChangeKind::Generated);
+    }
+    if lower.contains("/__snapshots__/") || lower.ends_with(".snap") {
+        return Some(ReviewChangeKind::Snapshot);
+    }
+    if lower.contains(".stories.") || lower.contains("/storybook/") {
+        return Some(ReviewChangeKind::Storybook);
+    }
+    if lower.contains("/tests/")
+        || lower.starts_with("tests/")
+        || lower.contains("/__tests__/")
+        || lower.contains(".test.")
+        || lower.contains(".spec.")
+    {
+        return Some(ReviewChangeKind::Test);
+    }
+    if name.as_deref().is_some_and(|value| {
+        matches!(
+            value,
+            "cargo.toml"
+                | "cargo.lock"
+                | "package.json"
+                | "package-lock.json"
+                | "pnpm-lock.yaml"
+                | "yarn.lock"
+                | "go.mod"
+                | "go.sum"
+                | "requirements.txt"
+                | "poetry.lock"
+        )
+    }) {
+        return Some(ReviewChangeKind::Dependency);
+    }
+    if lower.starts_with("docs/")
+        || lower.contains("/docs/")
+        || lower.ends_with(".md")
+        || lower.ends_with(".mdx")
+        || lower.ends_with(".rst")
+    {
+        return Some(ReviewChangeKind::Docs);
+    }
+    if name.as_deref().is_some_and(|value| {
+        value.starts_with('.')
+            || value.ends_with("rc")
+            || value.contains("config.")
+            || matches!(value, "makefile" | "dockerfile" | "justfile")
+    }) || lower.starts_with(".github/")
+        || lower.ends_with(".toml")
+        || lower.ends_with(".yaml")
+        || lower.ends_with(".yml")
+    {
+        return Some(ReviewChangeKind::Config);
+    }
+    if lower.ends_with(".d.ts")
+        || lower.contains("/types/")
+        || lower.starts_with("types/")
+        || lower.ends_with(".graphql")
+        || lower.ends_with(".proto")
+    {
+        return Some(ReviewChangeKind::Type);
+    }
+    None
+}
+
+fn changed_text(hunk: &DiffHunk) -> Vec<&str> {
+    hunk.lines
+        .iter()
+        .filter(|line| line.origin != DiffLineOrigin::Context)
+        .map(|line| line.content.as_str())
+        .collect()
+}
+
+fn import_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    trimmed.starts_with("import ")
+        || trimmed.starts_with("export ")
+        || trimmed.starts_with("use ")
+        || trimmed.starts_with("pub use ")
+        || trimmed.starts_with("require(")
+        || trimmed.starts_with("#include ")
+        || trimmed.starts_with("from ")
+}
+
+fn compact_line(line: &str) -> (Vec<char>, BTreeSet<usize>) {
+    let mut characters = Vec::new();
+    let mut whitespace_boundaries = BTreeSet::new();
+    for character in line.chars() {
+        if character.is_whitespace() {
+            whitespace_boundaries.insert(characters.len());
+        } else {
+            characters.push(character);
+        }
+    }
+    (characters, whitespace_boundaries)
+}
+
+fn token_character(character: char) -> bool {
+    character.is_ascii_alphanumeric() || matches!(character, '_' | '$')
+}
+
+fn literal_character(character: char) -> bool {
+    matches!(character, '\'' | '"' | '`')
+}
+
+fn safe_whitespace_boundary(characters: &[char], boundary: usize) -> bool {
+    let Some(before) = boundary.checked_sub(1).and_then(|index| characters.get(index)) else {
+        return true;
+    };
+    let Some(after) = characters.get(boundary) else {
+        return true;
+    };
+    if token_character(*before) && token_character(*after) {
+        return false;
+    }
+    if !token_character(*before) && !token_character(*after) {
+        return false;
+    }
+    !((*before).is_ascii_digit() && *after == '.' || *before == '.' && (*after).is_ascii_digit())
+}
+
+fn formatting_line(old: &str, new: &str) -> bool {
+    if old.chars().any(literal_character) || new.chars().any(literal_character) {
+        return false;
+    }
+    let (old_characters, old_boundaries) = compact_line(old);
+    let (new_characters, new_boundaries) = compact_line(new);
+    if old_characters != new_characters {
+        return false;
+    }
+    old_boundaries
+        .symmetric_difference(&new_boundaries)
+        .all(|boundary| safe_whitespace_boundary(&old_characters, *boundary))
+}
+
+fn formatting_hunk(hunk: &DiffHunk) -> bool {
+    let old_lines = hunk
+        .lines
+        .iter()
+        .filter(|line| line.origin == DiffLineOrigin::Deletion)
+        .map(|line| line.content.as_str())
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>();
+    let new_lines = hunk
+        .lines
+        .iter()
+        .filter(|line| line.origin == DiffLineOrigin::Addition)
+        .map(|line| line.content.as_str())
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>();
+    old_lines.len() == new_lines.len()
+        && old_lines.iter().zip(new_lines).all(|(old, new)| formatting_line(old, new))
+}
+
+fn classify_hunk(path: &str, hunk: &DiffHunk) -> ReviewChangeKind {
+    if let Some(kind) = path_kind(path) {
+        return kind;
+    }
+    let changed = changed_text(hunk);
+    let import_only = changed.iter().any(|line| import_line(line))
+        && changed.iter().all(|line| line.trim().is_empty() || import_line(line));
+    if import_only {
+        return ReviewChangeKind::Imports;
+    }
+    if !changed.is_empty() && formatting_hunk(hunk) {
+        return ReviewChangeKind::Formatting;
+    }
+    ReviewChangeKind::Runtime
+}
+
+fn priority(kind: ReviewChangeKind) -> ReviewPriority {
+    match kind {
+        ReviewChangeKind::Runtime
+        | ReviewChangeKind::Type
+        | ReviewChangeKind::Config
+        | ReviewChangeKind::Dependency => ReviewPriority::Primary,
+        ReviewChangeKind::Test | ReviewChangeKind::Storybook => ReviewPriority::Secondary,
+        ReviewChangeKind::Snapshot
+        | ReviewChangeKind::Generated
+        | ReviewChangeKind::Formatting
+        | ReviewChangeKind::Imports
+        | ReviewChangeKind::Docs => ReviewPriority::Skim,
+    }
+}
+
+fn priority_order(value: ReviewPriority) -> u8 {
+    match value {
+        ReviewPriority::Primary => 0,
+        ReviewPriority::Secondary => 1,
+        ReviewPriority::Skim => 2,
+    }
+}
+
+fn kind_order(value: ReviewChangeKind) -> u8 {
+    match value {
+        ReviewChangeKind::Runtime => 0,
+        ReviewChangeKind::Type => 1,
+        ReviewChangeKind::Config => 2,
+        ReviewChangeKind::Dependency => 3,
+        ReviewChangeKind::Test => 4,
+        ReviewChangeKind::Storybook => 5,
+        ReviewChangeKind::Docs => 6,
+        ReviewChangeKind::Imports => 7,
+        ReviewChangeKind::Formatting => 8,
+        ReviewChangeKind::Snapshot => 9,
+        ReviewChangeKind::Generated => 10,
+    }
+}
+
+fn kind_name(kind: ReviewChangeKind) -> &'static str {
+    match kind {
+        ReviewChangeKind::Runtime => "runtime behavior",
+        ReviewChangeKind::Test => "test coverage",
+        ReviewChangeKind::Storybook => "component examples",
+        ReviewChangeKind::Snapshot => "snapshot output",
+        ReviewChangeKind::Type => "type contracts",
+        ReviewChangeKind::Docs => "documentation",
+        ReviewChangeKind::Config => "configuration",
+        ReviewChangeKind::Dependency => "dependencies",
+        ReviewChangeKind::Generated => "generated output",
+        ReviewChangeKind::Formatting => "formatting",
+        ReviewChangeKind::Imports => "imports",
+    }
+}
+
+fn source_text(repo_path: &str, oid: &str, path: &str, side: &'static str) -> Result<RevisionText> {
+    let text = read_blob_text_at(repo_path, oid, path)?
+        .ok_or_else(|| invalid(format!("review analysis {side} revision text is unavailable")))?;
+    RevisionText::from_text(&text)
+}
+
+fn validate_no_textual_change_provenance(
+    repo_path: &str,
+    scope: &ReviewAnalysisScope,
+    file: &DiffFile,
+    reason: ReviewNoTextualChangeReason,
+) -> Result<()> {
+    if !file.hunks.is_empty() {
+        return Err(invalid("no-text review coverage contains textual hunks"));
+    }
+    match reason {
+        ReviewNoTextualChangeReason::Binary if file.binary => Ok(()),
+        ReviewNoTextualChangeReason::RenameOnly
+            if !file.binary
+                && file.status == DiffFileStatus::Renamed
+                && previous_path(file).is_some() =>
+        {
+            Ok(())
+        }
+        ReviewNoTextualChangeReason::ModeOnly if !file.binary => {
+            let path = current_path(file)?;
+            if is_mode_only_change(repo_path, &scope.base_oid, &scope.head_oid, path)? {
+                Ok(())
+            } else {
+                Err(invalid("mode-only review coverage contradicts local tree evidence"))
+            }
+        }
+        ReviewNoTextualChangeReason::Empty if !file.binary => {
+            let (oid, path, side) = match file.status {
+                DiffFileStatus::Added => (
+                    scope.head_oid.as_str(),
+                    file.new_path
+                        .as_deref()
+                        .ok_or_else(|| invalid("empty added file path is unavailable"))?,
+                    "head",
+                ),
+                DiffFileStatus::Deleted => (
+                    scope.base_oid.as_str(),
+                    file.old_path
+                        .as_deref()
+                        .ok_or_else(|| invalid("empty deleted file path is unavailable"))?,
+                    "base",
+                ),
+                _ => return Err(invalid("empty review coverage has an invalid local diff status")),
+            };
+            if source_text(repo_path, oid, path, side)?.line_count() == 0 {
+                Ok(())
+            } else {
+                Err(invalid("empty review coverage contains revision text"))
+            }
+        }
+        _ => Err(invalid("no-text review coverage contradicts local diff provenance")),
+    }
+}
+
+fn ranges_for_hunk(
+    repo_path: &str,
+    scope: &ReviewAnalysisScope,
+    file: &DiffFile,
+    hunk: &DiffHunk,
+) -> Result<Vec<shared_types::ReviewAnchor>> {
+    let path = current_path(file)?;
+    let old_path = file.old_path.as_deref().or(file.new_path.as_deref());
+    let new_path = file.new_path.as_deref().or(file.old_path.as_deref());
+    let old_revision = match old_path {
+        Some(old_path) if hunk.lines.iter().any(|line| line.origin == DiffLineOrigin::Deletion) => {
+            Some(source_text(repo_path, &scope.base_oid, old_path, "base")?)
+        }
+        _ => None,
+    };
+    let new_revision = match new_path {
+        Some(new_path) if hunk.lines.iter().any(|line| line.origin == DiffLineOrigin::Addition) => {
+            Some(source_text(repo_path, &scope.head_oid, new_path, "head")?)
+        }
+        _ => None,
+    };
+    let mut anchors = Vec::new();
+    for side in [DiffSide::Old, DiffSide::New] {
+        let mut numbers = hunk
+            .lines
+            .iter()
+            .filter_map(|line| match side {
+                DiffSide::Old if line.origin == DiffLineOrigin::Deletion => line.old_lineno,
+                DiffSide::New if line.origin == DiffLineOrigin::Addition => line.new_lineno,
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        numbers.sort_unstable();
+        let revision = match side {
+            DiffSide::Old => old_revision.as_ref(),
+            DiffSide::New => new_revision.as_ref(),
+        };
+        let anchor_path = match side {
+            DiffSide::Old => old_path,
+            DiffSide::New => new_path,
+        };
+        let mut start = None;
+        let mut end = 0u32;
+        for number in numbers {
+            let contiguous = end.checked_add(1) == Some(number);
+            let span_full =
+                start.is_some_and(|first| number - first >= MAX_REVIEW_ANCHOR_SPAN_LINES);
+            if start.is_some() && (!contiguous || span_full) {
+                anchors.push(build_anchor(
+                    &AnchorRequest {
+                        file_path: anchor_path
+                            .ok_or_else(|| invalid("review anchor path is unavailable"))?,
+                        side,
+                        line_start: start
+                            .ok_or_else(|| invalid("review anchor range is unavailable"))?,
+                        line_end: end,
+                        base_oid: &scope.base_oid,
+                        head_oid: &scope.head_oid,
+                    },
+                    revision.ok_or_else(|| invalid("review anchor revision is unavailable"))?,
+                )?);
+                start = None;
+            }
+            if start.is_none() {
+                start = Some(number);
+            }
+            end = number;
+        }
+        if let Some(line_start) = start {
+            anchors.push(build_anchor(
+                &AnchorRequest {
+                    file_path: anchor_path
+                        .ok_or_else(|| invalid("review anchor path is unavailable"))?,
+                    side,
+                    line_start,
+                    line_end: end,
+                    base_oid: &scope.base_oid,
+                    head_oid: &scope.head_oid,
+                },
+                revision.ok_or_else(|| invalid("review anchor revision is unavailable"))?,
+            )?);
+        }
+    }
+    if anchors.is_empty() {
+        return Err(invalid(format!("review hunk for {path} has no changed lines")));
+    }
+    Ok(anchors)
+}
+
+fn build_file(
+    repo_path: &str,
+    scope: &ReviewAnalysisScope,
+    inventory_file: &shared_types::ReviewInventoryFile,
+    diff_file: &DiffFile,
+) -> Result<ReviewFile> {
+    let section_tree = match inventory_file.line_coverage {
+        ReviewFileLineCoverage::Complete => {
+            if diff_file.binary || diff_file.hunks.is_empty() {
+                return Err(invalid("complete review coverage has no textual hunks"));
+            }
+            let mut sections = Vec::new();
+            for (index, hunk) in diff_file.hunks.iter().enumerate() {
+                let kind = classify_hunk(&inventory_file.path, hunk);
+                sections.push(ReviewSection {
+                    id: format!("section-{:04}", index + 1),
+                    title: format!("What changes in {}?", kind_name(kind)),
+                    review_priority: priority(kind),
+                    change_kind: kind,
+                    explanation: format!("Review the {} changes in this hunk.", kind_name(kind)),
+                    changed_line_ranges: ranges_for_hunk(repo_path, scope, diff_file, hunk)?,
+                });
+            }
+            let root = sections
+                .iter()
+                .enumerate()
+                .min_by_key(|(index, section)| {
+                    (
+                        priority_order(section.review_priority),
+                        kind_order(section.change_kind),
+                        *index,
+                    )
+                })
+                .map(|(_, section)| section.id.clone())
+                .ok_or_else(|| invalid("complete review coverage has no sections"))?;
+            let branches = sections
+                .iter()
+                .filter(|section| section.id != root)
+                .enumerate()
+                .map(|(order, section)| ReviewBranch {
+                    parent_id: root.clone(),
+                    child_id: section.id.clone(),
+                    order: u32::try_from(order)
+                        .map_err(|_| invalid("review section order overflowed"))?,
+                    explanation: "Review this hunk after the file's primary change.".to_string(),
+                })
+                .collect::<Result<Vec<_>>>()?;
+            Some(ReviewSectionTree { sections, branches })
+        }
+        ReviewFileLineCoverage::NoTextualChanges { reason } => {
+            validate_no_textual_change_provenance(repo_path, scope, diff_file, reason)?;
+            None
+        }
+        ReviewFileLineCoverage::Unavailable { .. } => None,
+    };
+    let (file_kind, file_priority) = match &section_tree {
+        Some(tree) => tree
+            .sections
+            .iter()
+            .min_by_key(|section| {
+                (priority_order(section.review_priority), kind_order(section.change_kind))
+            })
+            .map(|section| (section.change_kind, section.review_priority))
+            .ok_or_else(|| invalid("review file has no classified sections"))?,
+        None => {
+            let kind = match path_kind(&inventory_file.path) {
+                Some(kind) => kind,
+                None => ReviewChangeKind::Runtime,
+            };
+            (kind, priority(kind))
+        }
+    };
+    Ok(ReviewFile {
+        id: inventory_file.id.clone(),
+        path: inventory_file.path.clone(),
+        previous_path: inventory_file.previous_path.clone(),
+        review_priority: file_priority,
+        change_kind: file_kind,
+        explanation: format!("Review this file for {} changes.", kind_name(file_kind)),
+        line_coverage: inventory_file.line_coverage,
+        section_tree,
+    })
+}
+
+fn module_name(path: &str) -> &str {
+    match path.split_once('/') {
+        Some((module, _)) => module,
+        None => "root",
+    }
+}
+
+fn build_stacks(files: &[ReviewFile]) -> Result<(Vec<ReviewStack>, Vec<ReviewStackTree>)> {
+    let by_id = files.iter().map(|file| (file.id.as_str(), file)).collect::<BTreeMap<_, _>>();
+    let mut modules: BTreeMap<&str, Vec<&ReviewFile>> = BTreeMap::new();
+    for file in files {
+        modules.entry(module_name(&file.path)).or_default().push(file);
+    }
+    let mut stacks = Vec::new();
+    let mut trees = Vec::new();
+    for (stack_index, (module, mut module_files)) in modules.into_iter().enumerate() {
+        module_files.sort_by_key(|file| {
+            (priority_order(file.review_priority), kind_order(file.change_kind), file.path.as_str())
+        });
+        let file_ids = module_files.iter().map(|file| file.id.clone()).collect::<Vec<_>>();
+        let root = file_ids.first().ok_or_else(|| invalid("review stack has no root"))?.clone();
+        let stack_id = format!("stack-{:04}", stack_index + 1);
+        let branches = file_ids
+            .iter()
+            .skip(1)
+            .enumerate()
+            .map(|(order, child_id)| ReviewBranch {
+                parent_id: root.clone(),
+                child_id: child_id.clone(),
+                order: u32::try_from(order).map_err(|_| invalid("review file order overflowed"))?,
+                explanation: "Review this file after the module's primary change.".to_string(),
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if file_ids.iter().any(|id| !by_id.contains_key(id.as_str())) {
+            return Err(invalid("review stack references an unknown file"));
+        }
+        stacks.push(ReviewStack {
+            id: stack_id.clone(),
+            title: format!("How does {module} change?"),
+            explanation: format!("Review the related changes in the {module} module."),
+            file_ids,
+        });
+        trees.push(ReviewStackTree { stack_id, tree: ReviewTree { branches } });
+    }
+    Ok((stacks, trees))
+}
+
+pub fn analyze_pull_request(
+    repo_path: &str,
+    inventory: &ReviewAnalysisInventory,
+) -> Result<ReviewAnalysis> {
+    validate_inventory_fence(inventory)?;
+    let mut diff = authoritative_diff(repo_path, inventory)?;
+    let mut files = Vec::with_capacity(inventory.files.len());
+    for inventory_file in &inventory.files {
+        let diff_file = diff.remove(&inventory_file.path).ok_or_else(|| {
+            invalid("review inventory file is absent from the authoritative diff")
+        })?;
+        files.push(build_file(repo_path, &inventory.scope, inventory_file, &diff_file)?);
+    }
+    if !diff.is_empty() {
+        return Err(invalid("authoritative diff contains unconsumed files"));
+    }
+    files.sort_by(|left, right| left.path.cmp(&right.path));
+    let (stacks, file_tree) = build_stacks(&files)?;
+    let analysis = ReviewAnalysis {
+        schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
+        scope: inventory.scope.clone(),
+        intent: "Review the pull request by coherent module and changed hunk.".to_string(),
+        summary: format!("Review {} changed files across {} modules.", files.len(), stacks.len()),
+        confidence: None,
+        stacks,
+        files,
+        file_tree,
+    };
+    validate_review_analysis(repo_path, &analysis, inventory)?;
+    Ok(analysis)
+}
+
+fn side_key(side: DiffSide) -> u8 {
+    match side {
+        DiffSide::Old => 0,
+        DiffSide::New => 1,
+    }
+}
+
+fn tree_root<'a>(
+    node_ids: &BTreeSet<&'a str>,
+    branches: &[ReviewBranch],
+    field: &str,
+) -> Result<&'a str> {
+    let children = branches.iter().map(|branch| branch.child_id.as_str()).collect::<BTreeSet<_>>();
+    let roots =
+        node_ids.iter().copied().filter(|node_id| !children.contains(node_id)).collect::<Vec<_>>();
+    match roots.as_slice() {
+        [root] => Ok(*root),
+        _ => Err(invalid(format!("review {field} has no single root"))),
+    }
+}
+
+fn node_priority(kind: ReviewChangeKind, value: ReviewPriority) -> (u8, u8) {
+    (priority_order(value), kind_order(kind))
+}
+
+fn validate_tree_roots(analysis: &ReviewAnalysis) -> Result<()> {
+    let files =
+        analysis.files.iter().map(|file| (file.id.as_str(), file)).collect::<BTreeMap<_, _>>();
+    let trees = analysis
+        .file_tree
+        .iter()
+        .map(|tree| (tree.stack_id.as_str(), &tree.tree))
+        .collect::<BTreeMap<_, _>>();
+    for stack in &analysis.stacks {
+        let tree = trees
+            .get(stack.id.as_str())
+            .ok_or_else(|| invalid("review stack tree is unavailable"))?;
+        let node_ids = stack.file_ids.iter().map(String::as_str).collect::<BTreeSet<_>>();
+        let root_id = tree_root(&node_ids, &tree.branches, "file tree")?;
+        let root =
+            files.get(root_id).ok_or_else(|| invalid("review file tree root is unavailable"))?;
+        let mut best = None;
+        for file_id in &stack.file_ids {
+            let file = files
+                .get(file_id.as_str())
+                .ok_or_else(|| invalid("review stack references an unknown file"))?;
+            let candidate = node_priority(file.change_kind, file.review_priority);
+            best = Some(match best {
+                Some(current) => current.min(candidate),
+                None => candidate,
+            });
+        }
+        let best = best.ok_or_else(|| invalid("review stack has no files"))?;
+        if node_priority(root.change_kind, root.review_priority) != best {
+            return Err(invalid("review file tree root is outranked"));
+        }
+    }
+    for file in &analysis.files {
+        let Some(section_tree) = &file.section_tree else {
+            continue;
+        };
+        let node_ids = section_tree
+            .sections
+            .iter()
+            .map(|section| section.id.as_str())
+            .collect::<BTreeSet<_>>();
+        let root_id = tree_root(&node_ids, &section_tree.branches, "section tree")?;
+        let root = section_tree
+            .sections
+            .iter()
+            .find(|section| section.id == root_id)
+            .ok_or_else(|| invalid("review section tree root is unavailable"))?;
+        let best = section_tree
+            .sections
+            .iter()
+            .map(|section| node_priority(section.change_kind, section.review_priority))
+            .min()
+            .ok_or_else(|| invalid("review section tree has no sections"))?;
+        if node_priority(root.change_kind, root.review_priority) != best {
+            return Err(invalid("review section tree root is outranked"));
+        }
+    }
+    Ok(())
+}
+
+fn changed_lines(file: &DiffFile) -> Result<BTreeMap<(u8, u32), usize>> {
+    let mut lines = BTreeMap::new();
+    for (hunk_index, hunk) in file.hunks.iter().enumerate() {
+        for line in &hunk.lines {
+            match line.origin {
+                DiffLineOrigin::Deletion => {
+                    if let Some(line_number) = line.old_lineno {
+                        if lines
+                            .insert((side_key(DiffSide::Old), line_number), hunk_index)
+                            .is_some()
+                        {
+                            return Err(invalid("authoritative diff repeats an old changed line"));
+                        }
+                    }
+                }
+                DiffLineOrigin::Addition => {
+                    if let Some(line_number) = line.new_lineno {
+                        if lines
+                            .insert((side_key(DiffSide::New), line_number), hunk_index)
+                            .is_some()
+                        {
+                            return Err(invalid("authoritative diff repeats a new changed line"));
+                        }
+                    }
+                }
+                DiffLineOrigin::Context => {}
+            }
+        }
+    }
+    Ok(lines)
+}
+
+pub fn validate_review_analysis(
+    repo_path: &str,
+    analysis: &ReviewAnalysis,
+    inventory: &ReviewAnalysisInventory,
+) -> Result<()> {
+    analysis.validated_against(inventory)?;
+    validate_tree_roots(analysis)?;
+    let diff = authoritative_diff(repo_path, inventory)?;
+    for file in &analysis.files {
+        let diff_file = diff
+            .get(&file.path)
+            .ok_or_else(|| invalid("review analysis file is absent from the authoritative diff"))?;
+        match (&file.line_coverage, &file.section_tree) {
+            (ReviewFileLineCoverage::Complete, Some(section_tree)) => {
+                let expected = changed_lines(diff_file)?;
+                let mut actual = BTreeSet::new();
+                let old_path = diff_file.old_path.as_deref().or(diff_file.new_path.as_deref());
+                let new_path = diff_file.new_path.as_deref().or(diff_file.old_path.as_deref());
+                let old_revision =
+                    if expected.keys().any(|(side, _)| *side == side_key(DiffSide::Old)) {
+                        Some(source_text(
+                            repo_path,
+                            &analysis.scope.base_oid,
+                            old_path.ok_or_else(|| invalid("review base path is unavailable"))?,
+                            "base",
+                        )?)
+                    } else {
+                        None
+                    };
+                let new_revision =
+                    if expected.keys().any(|(side, _)| *side == side_key(DiffSide::New)) {
+                        Some(source_text(
+                            repo_path,
+                            &analysis.scope.head_oid,
+                            new_path.ok_or_else(|| invalid("review head path is unavailable"))?,
+                            "head",
+                        )?)
+                    } else {
+                        None
+                    };
+                for section in &section_tree.sections {
+                    for anchor in &section.changed_line_ranges {
+                        let revision = match anchor.side {
+                            DiffSide::Old => old_revision.as_ref(),
+                            DiffSide::New => new_revision.as_ref(),
+                        }
+                        .ok_or_else(|| invalid("review anchor revision is unavailable"))?;
+                        let rebuilt = build_anchor(
+                            &AnchorRequest {
+                                file_path: &anchor.file_path,
+                                side: anchor.side,
+                                line_start: anchor.line_start,
+                                line_end: anchor.line_end,
+                                base_oid: &anchor.base_oid,
+                                head_oid: &anchor.head_oid,
+                            },
+                            revision,
+                        )?;
+                        if rebuilt != *anchor {
+                            return Err(invalid("review anchor hashes do not match revision text"));
+                        }
+                        let mut hunk = None;
+                        for line_number in anchor.line_start..=anchor.line_end {
+                            let key = (side_key(anchor.side), line_number);
+                            let owner = expected.get(&key).ok_or_else(|| {
+                                invalid("review anchor includes an unchanged line")
+                            })?;
+                            if hunk.is_some_and(|value| value != *owner) || !actual.insert(key) {
+                                return Err(invalid(
+                                    "review anchor crosses a hunk or repeats a line",
+                                ));
+                            }
+                            hunk = Some(*owner);
+                        }
+                    }
+                }
+                let expected_keys = expected.keys().copied().collect::<BTreeSet<_>>();
+                if actual != expected_keys {
+                    return Err(invalid("review anchors do not partition every changed line"));
+                }
+            }
+            (ReviewFileLineCoverage::NoTextualChanges { reason }, None) => {
+                validate_no_textual_change_provenance(
+                    repo_path,
+                    &analysis.scope,
+                    diff_file,
+                    *reason,
+                )?;
+            }
+            (ReviewFileLineCoverage::Unavailable { .. }, None) => {}
+            _ => return Err(invalid("review line coverage contradicts the authoritative diff")),
+        }
+    }
+    Ok(())
+}
+
+fn fold_kind(kind: ReviewChangeKind) -> bool {
+    matches!(
+        kind,
+        ReviewChangeKind::Generated
+            | ReviewChangeKind::Formatting
+            | ReviewChangeKind::Imports
+            | ReviewChangeKind::Snapshot
+    )
+}
+
+fn override_matches(overrides: &BTreeSet<ReviewNodeId>, node: &ReviewNodeId) -> bool {
+    overrides.contains(node)
+}
+
+fn validate_density_overrides(
+    files: &BTreeMap<&str, &ReviewFile>,
+    expanded_overrides: &BTreeSet<ReviewNodeId>,
+) -> Result<()> {
+    for node in expanded_overrides {
+        match node {
+            ReviewNodeId::File { file_id } => {
+                if !files.contains_key(file_id.as_str()) {
+                    return Err(invalid("review density override references an unknown file"));
+                }
+            }
+            ReviewNodeId::Section { file_id, section_id } => {
+                let file = files
+                    .get(file_id.as_str())
+                    .ok_or_else(|| invalid("review density override references an unknown file"))?;
+                let section_tree = file.section_tree.as_ref().ok_or_else(|| {
+                    invalid("review density override references an unavailable file section")
+                })?;
+                if !section_tree.sections.iter().any(|section| section.id == section_id.as_str()) {
+                    return Err(invalid("review density override references an unknown section"));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn project_review_density(
+    analysis: &ReviewAnalysis,
+    density: ReviewDensity,
+    expanded_overrides: &BTreeSet<ReviewNodeId>,
+) -> Result<ReviewDensityProjection> {
+    let inventory = ReviewAnalysisInventory {
+        scope: analysis.scope.clone(),
+        completeness: shared_types::ReviewInventoryCompleteness::Complete,
+        files: analysis
+            .files
+            .iter()
+            .map(|file| shared_types::ReviewInventoryFile {
+                id: file.id.clone(),
+                path: file.path.clone(),
+                previous_path: file.previous_path.clone(),
+                line_coverage: file.line_coverage,
+            })
+            .collect(),
+    };
+    analysis.validated_against(&inventory)?;
+    validate_tree_roots(analysis)?;
+    let files =
+        analysis.files.iter().map(|file| (file.id.as_str(), file)).collect::<BTreeMap<_, _>>();
+    validate_density_overrides(&files, expanded_overrides)?;
+    let mut visible_nodes = Vec::new();
+    let mut expanded_nodes = Vec::new();
+    let mut folded_nodes = Vec::new();
+    for stack in &analysis.stacks {
+        for file_id in &stack.file_ids {
+            let file = files
+                .get(file_id.as_str())
+                .ok_or_else(|| invalid("review projection references an unknown file"))?;
+            let file_node = ReviewNodeId::File { file_id: file.id.clone() };
+            let section_override = expanded_overrides.iter().any(
+                |node| matches!(node, ReviewNodeId::Section { file_id, .. } if file_id == &file.id),
+            );
+            let file_override =
+                override_matches(expanded_overrides, &file_node) || section_override;
+            let file_visible = match density {
+                ReviewDensity::Ten | ReviewDensity::One => true,
+                ReviewDensity::PointOne => {
+                    file.review_priority == ReviewPriority::Primary || file_override
+                }
+            };
+            if !file_visible {
+                folded_nodes.push(file_node);
+                continue;
+            }
+            visible_nodes.push(file_node.clone());
+            let file_expanded = match density {
+                ReviewDensity::Ten => true,
+                ReviewDensity::One => !fold_kind(file.change_kind),
+                ReviewDensity::PointOne => file.review_priority == ReviewPriority::Primary,
+            } || file_override;
+            let Some(section_tree) = &file.section_tree else {
+                if file_expanded {
+                    expanded_nodes.push(file_node);
+                }
+                continue;
+            };
+            if !file_expanded {
+                folded_nodes.push(file_node);
+                continue;
+            }
+            expanded_nodes.push(file_node);
+            for section in &section_tree.sections {
+                let section_node = ReviewNodeId::Section {
+                    file_id: file.id.clone(),
+                    section_id: section.id.clone(),
+                };
+                let section_visible = match density {
+                    ReviewDensity::Ten => true,
+                    ReviewDensity::One => !fold_kind(section.change_kind),
+                    ReviewDensity::PointOne => section.review_priority == ReviewPriority::Primary,
+                } || override_matches(expanded_overrides, &section_node);
+                if section_visible {
+                    visible_nodes.push(section_node.clone());
+                    expanded_nodes.push(section_node);
+                } else {
+                    folded_nodes.push(section_node);
+                }
+            }
+        }
+    }
+    let folded_group_count = folded_nodes.len();
+    Ok(ReviewDensityProjection { visible_nodes, expanded_nodes, folded_nodes, folded_group_count })
+}
+
+fn available_bool(value: Option<bool>) -> InboxSignalValue {
+    match value {
+        Some(true) => InboxSignalValue::Available { raw_value: 1 },
+        Some(false) => InboxSignalValue::Available { raw_value: 0 },
+        None => InboxSignalValue::Unavailable,
+    }
+}
+
+fn component(
+    signal: InboxRankingSignal,
+    value: InboxSignalValue,
+    weight: i64,
+) -> Result<InboxScoreComponent> {
+    let contribution = match value {
+        InboxSignalValue::Available { raw_value } => raw_value
+            .checked_mul(weight)
+            .ok_or_else(|| invalid("inbox ranking contribution overflowed"))?,
+        InboxSignalValue::Unavailable => 0,
+    };
+    Ok(InboxScoreComponent { signal, value, weight, contribution })
+}
+
+fn ci_value(value: Option<InboxCiUrgency>) -> InboxSignalValue {
+    match value {
+        Some(InboxCiUrgency::SuccessOrUnknown) => InboxSignalValue::Available { raw_value: 0 },
+        Some(InboxCiUrgency::Pending) => InboxSignalValue::Available { raw_value: 1 },
+        Some(InboxCiUrgency::Failed) => InboxSignalValue::Available { raw_value: 2 },
+        None => InboxSignalValue::Unavailable,
+    }
+}
+
+fn age_value(evaluated_at: i64, updated_at: Option<i64>) -> Result<InboxSignalValue> {
+    match updated_at {
+        Some(updated_at) if updated_at >= 0 => {
+            let elapsed = evaluated_at.saturating_sub(updated_at);
+            Ok(InboxSignalValue::Available {
+                raw_value: (elapsed / SECONDS_PER_DAY).min(MAX_AGE_DAYS),
+            })
+        }
+        Some(_) => Err(invalid("inbox provider update time is invalid")),
+        None => Ok(InboxSignalValue::Unavailable),
+    }
+}
+
+fn diff_value(additions: Option<u32>, deletions: Option<u32>) -> Result<InboxSignalValue> {
+    match (additions, deletions) {
+        (Some(additions), Some(deletions)) => {
+            let total = u64::from(additions)
+                .checked_add(u64::from(deletions))
+                .ok_or_else(|| invalid("inbox diff size overflowed"))?;
+            let bucket = total
+                .checked_add(DIFF_BUCKET_LINES - 1)
+                .ok_or_else(|| invalid("inbox diff bucket overflowed"))?
+                / DIFF_BUCKET_LINES;
+            let raw_value = i64::try_from(bucket)
+                .map_err(|_| invalid("inbox diff bucket overflowed"))?
+                .min(MAX_DIFF_BUCKET);
+            Ok(InboxSignalValue::Available { raw_value })
+        }
+        (None, None) => Ok(InboxSignalValue::Unavailable),
+        _ => Err(invalid("inbox diff size inputs are incomplete")),
+    }
+}
+
+fn compare_ranked(left: &RankedInboxRow, right: &RankedInboxRow) -> Ordering {
+    right
+        .rank_score
+        .cmp(&left.rank_score)
+        .then_with(|| {
+            match (
+                left.row.pull_request.provider_updated_at,
+                right.row.pull_request.provider_updated_at,
+            ) {
+                (Some(left), Some(right)) => right.cmp(&left),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            }
+        })
+        .then_with(|| left.row.provider_account_id.cmp(&right.row.provider_account_id))
+        .then_with(|| left.row.repository_remote_id.cmp(&right.row.repository_remote_id))
+        .then_with(|| {
+            left.row
+                .pull_request
+                .remote_pull_request_id
+                .cmp(&right.row.pull_request.remote_pull_request_id)
+        })
+}
+
+pub fn rank_pull_request_inbox(
+    inputs: &[InboxRankingInput],
+    context: &InboxRankingContext,
+) -> Result<InboxRanking> {
+    if context.evaluated_at < 0 || inputs.len() > PR_INBOX_LIST_LIMIT as usize {
+        return Err(invalid("inbox ranking context or row count is invalid"));
+    }
+    if context.weights != InboxRankingWeights::default() {
+        return Err(invalid("inbox ranking weights do not match policy version 1"));
+    }
+    let mut rows = Vec::with_capacity(inputs.len());
+    for input in inputs {
+        let weights = context.weights;
+        let values = [
+            (
+                InboxRankingSignal::ReviewRequestedFromMe,
+                available_bool(input.review_requested_from_me),
+                weights.review_requested_from_me,
+            ),
+            (
+                InboxRankingSignal::MentionedMe,
+                available_bool(input.mentioned_me),
+                weights.mentioned_me,
+            ),
+            (InboxRankingSignal::CiUrgency, ci_value(input.ci_urgency), weights.ci_urgency),
+            (InboxRankingSignal::Draft, available_bool(Some(input.row.is_draft)), weights.draft),
+            (
+                InboxRankingSignal::AgeDays,
+                age_value(context.evaluated_at, input.row.pull_request.provider_updated_at)?,
+                weights.age_days,
+            ),
+            (
+                InboxRankingSignal::DiffSizeBucket,
+                diff_value(input.additions, input.deletions)?,
+                weights.diff_size_bucket,
+            ),
+            (
+                InboxRankingSignal::ConfiguredTeammateAuthor,
+                available_bool(input.configured_teammate_author),
+                weights.configured_teammate_author,
+            ),
+        ];
+        let score_breakdown = values
+            .into_iter()
+            .map(|(signal, value, weight)| component(signal, value, weight))
+            .collect::<Result<Vec<_>>>()?;
+        let rank_score = score_breakdown.iter().try_fold(0i64, |score, item| {
+            score
+                .checked_add(item.contribution)
+                .ok_or_else(|| invalid("inbox ranking score overflowed"))
+        })?;
+        rows.push(RankedInboxRow { row: input.row.clone(), rank_score, score_breakdown });
+    }
+    rows.sort_by(compare_ranked);
+    let ranking = InboxRanking {
+        policy_version: INBOX_RANKING_POLICY_VERSION,
+        evaluated_at: context.evaluated_at,
+        rows,
+        accounts: context.accounts.clone(),
+        truncated: context.truncated,
+    };
+    ranking.validated()?;
+    Ok(ranking)
+}

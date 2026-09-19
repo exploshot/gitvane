@@ -149,6 +149,16 @@ const TRUNK_REFINED_TAIL_MESSAGE: &str = "trunk refines e";
 const REBASE_UPSTREAM_IMAGE_CONTENT: &str = "a-pr2\nb\nc\nd\ne-upstream\n";
 const PARTIAL_REBASE_PR4_CONTENT: &str = "a-pr2\nb-pr4\nc\nd\ne-upstream\n";
 const MERGED_AND_UNMERGED_LAYERS: usize = 2;
+// NGG-404: a fully rebase-merged parent (both layers landed, patch-identical,
+// nothing left unmatched) must still decline the synthetic anchor.
+const REBASE_LANDING_MARKER_FILE: &str = "landing-marker.txt";
+const REBASE_LANDING_MARKER_CONTENT: &str = "external landing marker\n";
+const REBASE_LANDING_MARKER_MESSAGE: &str = "external merge commit marker";
+const FULL_REBASE_PR3_REVERT_CONTENT: &str = "a-pr2\nb\nc\nd\ne\n";
+const FULL_REBASE_TRUNK_TAIL_CONTENT: &str = "a-pr2\nb\nc\nd\ne-trunk\n";
+const FULL_REBASE_TRUNK_TAIL_MESSAGE: &str = "trunk further edits e";
+const FULL_REBASE_PR4_CONTENT: &str = "a-pr2\nb-pr4\nc\nd\ne\n";
+const FULLY_REBASED_STACK_ID: &str = "fully-rebased-anchor-fixture";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fault {
@@ -1026,6 +1036,102 @@ fn partially_merged_anchor_fixture(
 
     let stack = Stack {
         id: StackId::new(PARTIAL_STACK_ID.to_string()),
+        repository_identity: REPOSITORY_IDENTITY.to_string(),
+        trunk_branch: MAIN_BRANCH.to_string(),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![
+            StackNode {
+                branch_name: PR3_BRANCH.to_string(),
+                tip_oid: pr3_tip.to_string(),
+                provider_binding: None,
+            },
+            StackNode {
+                branch_name: PR4_BRANCH.to_string(),
+                tip_oid: pr4_tip.to_string(),
+                provider_binding: None,
+            },
+        ],
+        edges: vec![
+            StackEdge {
+                child_branch: PR3_BRANCH.to_string(),
+                parent_branch: MAIN_BRANCH.to_string(),
+                fork_oid: branch_head.to_string(),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: PR4_BRANCH.to_string(),
+                parent_branch: PR3_BRANCH.to_string(),
+                fork_oid: pr3_tip.to_string(),
+                primary: true,
+            },
+        ],
+        native_chain_overrides: Vec::new(),
+    };
+    let path = fixture.local.workdir().unwrap().to_str().unwrap();
+    let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let validated = validate_stack(&stack, &ancestry).unwrap();
+    let originals = vec![(PR3_BRANCH.to_string(), pr3_tip), (PR4_BRANCH.to_string(), pr4_tip)];
+    Scenario { fixture, validated, originals, trunk: trunk_tip }
+}
+
+// NGG-404: both of the branch's own layers land upstream (via independent
+// cherry-picks onto an unrelated landing commit, so OIDs differ from the
+// originals while each commit's patch_id/message/author still match), then
+// trunk keeps moving. detect_rebase() must report a full Merged{Rebase} here
+// (matched.len() == population, nothing unmatched) so this exercises the
+// gap the ticket names, not the already-covered PartiallyMerged{Rebase} path.
+fn fully_rebased_anchor_fixture(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let start = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let root = commit_file(&fixture.local, start, TRACKED_FILE, ROOT_CONTENT, ROOT_MESSAGE);
+    let first_layer = commit_file(
+        &fixture.local,
+        root,
+        TRACKED_FILE,
+        REBASE_FIRST_LAYER_CONTENT,
+        REBASE_PR1_MESSAGE,
+    );
+    let branch_head = commit_file(
+        &fixture.local,
+        first_layer,
+        TRACKED_FILE,
+        REBASE_BRANCH_HEAD_CONTENT,
+        REBASE_PR2_MESSAGE,
+    );
+
+    let landing_base = commit_file(
+        &fixture.local,
+        root,
+        REBASE_LANDING_MARKER_FILE,
+        REBASE_LANDING_MARKER_CONTENT,
+        REBASE_LANDING_MARKER_MESSAGE,
+    );
+    let landing_first_layer = expected_rewrite(&fixture.local, landing_base, first_layer);
+    let landing_branch_head = expected_rewrite(&fixture.local, landing_first_layer, branch_head);
+    let trunk_tip = commit_file(
+        &fixture.local,
+        landing_branch_head,
+        TRACKED_FILE,
+        FULL_REBASE_TRUNK_TAIL_CONTENT,
+        FULL_REBASE_TRUNK_TAIL_MESSAGE,
+    );
+    fixture.local.reference(MAIN_REF, trunk_tip, true, REF_LOG).unwrap();
+
+    let pr3_tip = commit_file(
+        &fixture.local,
+        branch_head,
+        TRACKED_FILE,
+        FULL_REBASE_PR3_REVERT_CONTENT,
+        PR3_MESSAGE,
+    );
+    fixture.local.reference(&format!("{REF_PREFIX}{PR3_BRANCH}"), pr3_tip, true, REF_LOG).unwrap();
+    let pr4_tip =
+        commit_file(&fixture.local, pr3_tip, TRACKED_FILE, FULL_REBASE_PR4_CONTENT, PR4_MESSAGE);
+    fixture.local.reference(&format!("{REF_PREFIX}{PR4_BRANCH}"), pr4_tip, true, REF_LOG).unwrap();
+
+    let stack = Stack {
+        id: StackId::new(FULLY_REBASED_STACK_ID.to_string()),
         repository_identity: REPOSITORY_IDENTITY.to_string(),
         trunk_branch: MAIN_BRANCH.to_string(),
         schema_version: STACK_SCHEMA_VERSION,
@@ -2671,6 +2777,41 @@ fn a_partially_rebased_upstream_declines_the_anchor_that_would_discard_the_repla
     };
     assert_eq!(file_at(repo, candidate, TRACKED_FILE), REBASE_UPSTREAM_IMAGE_CONTENT);
     assert_anchor_would_discard_the_replayed_commit(&scenario, candidate);
+
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let preview = scenario.preview();
+    assert_eq!(scenario.validated.ordered_nodes().len(), ANCHOR_BRANCHES.len());
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::NeedsResolution);
+    assert_eq!(verdict(&preview, PR4_BRANCH), StackNodePreviewVerdict::BlockedByUpstreamConflict);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    assert_eq!(paused_branches(&operation), vec![PR3_BRANCH]);
+    assert_eq!(pauses[0].reason, StackPauseReason::Conflict);
+    assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(pauses[0].blocked_descendants, vec![PR4_BRANCH.to_string()]);
+    scenario.assert_refs_at_originals();
+}
+
+#[test]
+fn a_fully_rebased_upstream_is_not_accepted_as_a_synthetic_anchor() {
+    let scenario = fully_rebased_anchor_fixture("restack-anchor-full-rebase");
+    let repo = scenario.repo();
+    let (fork, split, detection) = detection_synthetic_anchor_would_see(&scenario);
+    let population = branch_range_len(repo, fork, split, scenario.trunk);
+    assert!(population >= MERGED_AND_UNMERGED_LAYERS);
+    match &detection {
+        StackMergeDetection::Merged { merge_kind: StackMergeKind::Rebase, matched } => {
+            assert_eq!(matched.len(), population);
+            let candidate = anchor_candidate_paired_with_fork(matched, fork);
+            assert_eq!(file_at(repo, candidate, TRACKED_FILE), REBASE_BRANCH_HEAD_CONTENT);
+        }
+        other => panic!("expected a fully rebased upstream: {other:?}"),
+    }
 
     assert!(tier1_direct_merge_conflicts(&scenario));
     let preview = scenario.preview();

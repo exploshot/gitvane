@@ -8,6 +8,7 @@ pub(crate) mod pull_request_reviewer;
 pub(crate) mod repository;
 pub(crate) mod repository_provider_link;
 pub(crate) mod review_draft;
+pub(crate) mod review_analysis;
 pub(crate) mod saved_pr_view;
 pub(crate) mod stack;
 pub(crate) mod stack_operation;

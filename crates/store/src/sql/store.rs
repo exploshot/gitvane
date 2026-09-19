@@ -1,8 +1,11 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result, SavedPrViewRejection};
-use shared_types::PrQuery;
+use shared_types::{
+    PrQuery, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+};
 
-use crate::sql::error::{unwrap_transaction, SqlTransactionError};
+use crate::sql::error::{unwrap_transaction, write_transaction, SqlTransactionError};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::limits::SAVED_PR_VIEW_LIST_LIMIT;
 use crate::sql::presets;
@@ -26,16 +29,19 @@ use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerReposito
 use crate::sql::repositories::repository::RepositoryRepository;
 use crate::sql::repositories::repository_provider_link::RepositoryProviderLinkRepository;
 use crate::sql::repositories::review_draft::ReviewDraftRepository;
+use crate::sql::repositories::review_analysis::{self, ReviewComparisonCapture};
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
 use crate::sql::tables::{
     DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,
     PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
-    REPOSITORY_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
+    REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
+    REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
 };
 use crate::sql::types::{
-    AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
-    ReviewDraftState, StoredProviderKind,
+    AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestState,
+    PullRequestSyncFailure, RecordId, ReviewDraftState, StoredProviderKind,
 };
 
 const UPSERT_REPOSITORY_OPERATION: &str = "store_upsert_repository";
@@ -60,6 +66,114 @@ const DELETE_SAVED_PR_VIEW_OPERATION: &str = "store_delete_saved_pr_view";
 const REORDER_SAVED_PR_VIEWS_OPERATION: &str = "store_reorder_saved_pr_views";
 const SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE: &str =
     "saved view account limit is unrepresentable as usize";
+const REPLACE_REVIEW_COMPARISON_OPERATION: &str = "store_replace_review_comparison";
+const SAVE_REVIEW_ANALYSIS_OPERATION: &str = "store_save_review_analysis";
+const SET_REVIEW_DENSITY_OPERATION: &str = "store_set_review_density";
+const REPLACE_REVIEW_TEAMMATES_OPERATION: &str = "store_replace_review_teammates";
+const SET_REVIEW_NODE_EXPANDED_OPERATION: &str = "store_set_review_node_expanded";
+
+pub fn replace_current_review_comparison(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    capture: &ReviewComparisonCapture,
+) -> Result<()> {
+    write_transaction(
+        connection,
+        REPLACE_REVIEW_COMPARISON_OPERATION,
+        REVIEW_ANALYSIS_TABLE,
+        |connection| review_analysis::replace_current_review_comparison(connection, scope, capture),
+    )
+}
+
+pub fn save_review_analysis(
+    connection: &mut SqliteConnection,
+    analysis: &ReviewAnalysis,
+    inventory: &ReviewAnalysisInventory,
+    capture: &ReviewComparisonCapture,
+    saved_at: i64,
+) -> Result<()> {
+    write_transaction(
+        connection,
+        SAVE_REVIEW_ANALYSIS_OPERATION,
+        REVIEW_ANALYSIS_TABLE,
+        |connection| {
+            review_analysis::save_review_analysis(
+                connection,
+                analysis,
+                inventory,
+                capture,
+                saved_at,
+            )
+        },
+    )
+}
+
+pub fn get_review_analysis(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<ReviewAnalysis>> {
+    review_analysis::get_review_analysis(connection, scope)
+}
+
+pub fn load_review_node_expansions(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<Vec<shared_types::ReviewNodeId>>> {
+    review_analysis::load_review_node_expansions(connection, scope)
+}
+
+pub fn set_review_density(
+    connection: &mut SqliteConnection,
+    request: &SetReviewDensityRequest,
+) -> Result<()> {
+    write_transaction(
+        connection,
+        SET_REVIEW_DENSITY_OPERATION,
+        REVIEW_ANALYSIS_SETTINGS_TABLE,
+        |connection| review_analysis::set_review_density(connection, request),
+    )
+}
+
+pub fn review_density(
+    connection: &mut SqliteConnection,
+    provider_account_id: &str,
+) -> Result<Option<ReviewDensity>> {
+    review_analysis::review_density(connection, provider_account_id)
+}
+
+pub fn replace_configured_review_teammates(
+    connection: &mut SqliteConnection,
+    provider_account_id: &str,
+    logins: &[String],
+) -> Result<()> {
+    write_transaction(
+        connection,
+        REPLACE_REVIEW_TEAMMATES_OPERATION,
+        REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+        |connection| {
+            review_analysis::replace_configured_review_teammates(connection, provider_account_id, logins)
+        },
+    )
+}
+
+pub fn list_configured_review_teammates(
+    connection: &mut SqliteConnection,
+    provider_account_id: &str,
+) -> Result<Vec<String>> {
+    review_analysis::list_configured_review_teammates(connection, provider_account_id)
+}
+
+pub fn set_review_node_expanded(
+    connection: &mut SqliteConnection,
+    request: &SetReviewNodeExpandedRequest,
+) -> Result<()> {
+    write_transaction(
+        connection,
+        SET_REVIEW_NODE_EXPANDED_OPERATION,
+        REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
+        |connection| review_analysis::set_review_node_expanded(connection, request),
+    )
+}
 
 pub fn upsert_repository(
     connection: &mut SqliteConnection,
@@ -301,6 +415,19 @@ pub fn upsert_pull_request(
                 &record.head_oid,
                 record.fetched_at,
             )?;
+            review_analysis::invalidate_review_comparison_for_head_change(
+                connection,
+                &record.id,
+                &record.head_oid,
+                record.fetched_at,
+            )?;
+            if record.state != PullRequestState::Open {
+                review_analysis::invalidate_review_comparison_for_closed_pull_request(
+                    connection,
+                    &record.id,
+                    record.fetched_at,
+                )?;
+            }
             Ok(reconciliation)
         }),
     )
@@ -317,6 +444,12 @@ pub fn advance_pull_request_head(
         PULL_REQUEST_TABLE,
         connection.transaction::<HeadReconciliation, SqlTransactionError, _>(|connection| {
             let reconciliation = PullRequestRepository::reconcile_head(
+                connection,
+                pull_request_id,
+                head_oid,
+                observed_at,
+            )?;
+            review_analysis::invalidate_review_comparison_for_head_change(
                 connection,
                 pull_request_id,
                 head_oid,

@@ -152,6 +152,13 @@ pub fn open_before_stack_submission_actions(directory: &Path) -> SqliteConnectio
     connection
 }
 
+pub fn open_before_review_analysis(directory: &Path) -> SqliteConnection {
+    let mut connection = open_before_stack_submission_actions(directory);
+    let applied = apply_next_migration(&mut connection);
+    assert_eq!(applied, "00000000000024");
+    connection
+}
+
 pub fn apply_remaining_historical_migrations(connection: &mut SqliteConnection) {
     for (version, up_sql) in HISTORICAL_MIGRATIONS {
         connection

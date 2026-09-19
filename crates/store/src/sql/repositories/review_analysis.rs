@@ -1,0 +1,824 @@
+use std::collections::BTreeSet;
+
+use diesel::prelude::*;
+use shared_errors::{Error, Result};
+use shared_types::{
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisInventoryFile,
+    ReviewAnalysisScope, ReviewDensity, ReviewInventoryCompleteness,
+    ReviewNodeId, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    MAX_REVIEW_ANALYSIS_JSON_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
+};
+use shared_types::provider::ProviderKind;
+
+use crate::sql::error::{bounded_value, map_backend_error};
+use crate::sql::records::{fold_login, validate_login};
+use crate::sql::repositories::provider_account::ProviderAccountRepository;
+use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
+use crate::sql::repositories::pull_request::PullRequestRepository;
+use crate::sql::schema::{
+    pull_request_review_comparison, review_analysis, review_analysis_configured_teammate,
+    review_analysis_node_expansion, review_analysis_settings,
+};
+use crate::sql::tables::{
+    PULL_REQUEST_REVIEW_COMPARISON_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
+};
+use crate::sql::types::{CommitOid, RecordId, StoredProviderKind};
+
+const REPLACE_OPERATION: &str = "review_analysis_replace_comparison";
+const SAVE_OPERATION: &str = "review_analysis_save";
+const GET_OPERATION: &str = "review_analysis_get";
+const SETTINGS_OPERATION: &str = "review_analysis_settings";
+const TEAMMATES_OPERATION: &str = "review_analysis_configured_teammates";
+const EXPANSION_OPERATION: &str = "review_analysis_node_expansion";
+const STALE_COMPARISON: &str = "review analysis comparison capture is stale";
+const UNKNOWN_OWNERSHIP: &str = "review analysis scope does not name an owned pull request";
+const INVALID_CAPTURE: &str = "review analysis comparison capture is invalid";
+const INVALID_PROVENANCE: &str = "review analysis provenance is invalid";
+const RETENTION_DAYS: i64 = 90;
+const INVALID_RETENTION_DAYS: i64 = 7;
+const SECONDS_PER_DAY: i64 = 86_400;
+const MAX_INVALID_HEADS_PER_PULL_REQUEST: usize = 3;
+const MAX_CANDIDATE_METADATA_BYTES: usize = 65_536;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewComparisonCapture {
+    pub target_provider_repository_id: String,
+    pub target_ref: String,
+    pub target_tip_oid: String,
+    pub head_oid: String,
+    pub effective_base_oid: String,
+    pub reconciliation_digest: String,
+    pub candidate_metadata: String,
+    pub captured_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnedScope {
+    account_id: RecordId,
+    repository_id: RecordId,
+    pull_request_id: RecordId,
+    base_oid: CommitOid,
+    head_oid: CommitOid,
+}
+
+#[derive(Debug, Clone, Queryable, Selectable)]
+#[diesel(table_name = pull_request_review_comparison)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbComparison {
+    pull_request_id: RecordId,
+    provider_account_id: RecordId,
+    provider_repository_id: RecordId,
+    target_provider_repository_id: RecordId,
+    target_ref: String,
+    target_tip_oid: CommitOid,
+    head_oid: CommitOid,
+    effective_base_oid: CommitOid,
+    reconciliation_digest: String,
+    candidate_metadata: String,
+    captured_at: i64,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = pull_request_review_comparison)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbNewComparison<'a> {
+    pull_request_id: &'a RecordId,
+    provider_account_id: &'a RecordId,
+    provider_repository_id: &'a RecordId,
+    target_provider_repository_id: &'a RecordId,
+    target_ref: &'a str,
+    target_tip_oid: &'a CommitOid,
+    head_oid: &'a CommitOid,
+    effective_base_oid: &'a CommitOid,
+    reconciliation_digest: &'a str,
+    candidate_metadata: &'a str,
+    captured_at: i64,
+}
+
+#[derive(Debug, Clone, Queryable, Selectable)]
+#[diesel(table_name = review_analysis)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbReviewAnalysis {
+    id: RecordId,
+    provider_account_id: RecordId,
+    provider_repository_id: RecordId,
+    pull_request_id: RecordId,
+    effective_base_oid: CommitOid,
+    head_oid: CommitOid,
+    schema_version: String,
+    is_valid: bool,
+    payload: Vec<u8>,
+    payload_bytes: i32,
+    reconciliation_digest: String,
+    candidate_metadata: String,
+    saved_at: i64,
+    invalidated_at: Option<i64>,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = review_analysis)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbNewReviewAnalysis<'a> {
+    id: &'a RecordId,
+    provider_account_id: &'a RecordId,
+    provider_repository_id: &'a RecordId,
+    pull_request_id: &'a RecordId,
+    effective_base_oid: &'a CommitOid,
+    head_oid: &'a CommitOid,
+    schema_version: &'a str,
+    is_valid: bool,
+    payload: &'a [u8],
+    payload_bytes: i32,
+    reconciliation_digest: &'a str,
+    candidate_metadata: &'a str,
+    saved_at: i64,
+    invalidated_at: Option<i64>,
+}
+
+fn invalid(reason: impl Into<String>) -> Error {
+    Error::Validation { reason: reason.into() }
+}
+
+fn provider_kind(kind: ProviderKind) -> StoredProviderKind {
+    match kind {
+        ProviderKind::GitHub => StoredProviderKind::GitHub,
+        ProviderKind::GitLab => StoredProviderKind::GitLab,
+    }
+}
+
+fn validate_digest(value: &str) -> Result<()> {
+    let valid = value.len() == 64
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase());
+    if !valid {
+        return Err(invalid(format!("{INVALID_CAPTURE}: reconciliation digest")));
+    }
+    Ok(())
+}
+
+fn validate_metadata(value: &str) -> Result<()> {
+    if value.len() > MAX_CANDIDATE_METADATA_BYTES {
+        return Err(invalid(format!("{INVALID_CAPTURE}: candidate metadata exceeds its limit")));
+    }
+    let metadata: serde_json::Value = serde_json::from_str(value).map_err(|_| {
+        invalid(format!("{INVALID_CAPTURE}: candidate metadata is not JSON"))
+    })?;
+    if !metadata.is_object() {
+        return Err(invalid(format!("{INVALID_CAPTURE}: candidate metadata is not an object")));
+    }
+    Ok(())
+}
+
+fn capture_values(capture: &ReviewComparisonCapture) -> Result<(RecordId, CommitOid, CommitOid, CommitOid)> {
+    if capture.target_ref.is_empty()
+        || capture.target_ref.len() > 512
+        || capture.target_ref.chars().any(char::is_control)
+        || capture.captured_at < 0
+    {
+        return Err(invalid(format!("{INVALID_CAPTURE}: target ref or timestamp")));
+    }
+    validate_digest(&capture.reconciliation_digest)?;
+    validate_metadata(&capture.candidate_metadata)?;
+    Ok((
+        RecordId::parse(&capture.target_provider_repository_id)?,
+        CommitOid::parse(&capture.target_tip_oid)?,
+        CommitOid::parse(&capture.head_oid)?,
+        CommitOid::parse(&capture.effective_base_oid)?,
+    ))
+}
+
+fn resolve_scope(connection: &mut SqliteConnection, scope: &ReviewAnalysisScope) -> Result<OwnedScope> {
+    let account_id = RecordId::parse(&scope.provider_account_id)?;
+    let repository_id = RecordId::parse(&scope.provider_repository_id)?;
+    let pull_request_id = RecordId::parse(&scope.pull_request_id)?;
+    let base_oid = CommitOid::parse(&scope.base_oid)?;
+    let head_oid = CommitOid::parse(&scope.head_oid)?;
+    let account = ProviderAccountRepository::find(connection, &account_id)?
+        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    let repository = ProviderRepositoryRepository::find(connection, &repository_id)?
+        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    let pull_request = PullRequestRepository::find(connection, &pull_request_id)?
+        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    if repository.provider_account_id != account_id
+        || pull_request.provider_repository_id != repository_id
+        || account.provider_kind != provider_kind(scope.provider_kind)
+        || pull_request.head_oid != head_oid
+    {
+        return Err(invalid(UNKNOWN_OWNERSHIP));
+    }
+    Ok(OwnedScope {
+        account_id,
+        repository_id,
+        pull_request_id,
+        base_oid,
+        head_oid,
+    })
+}
+
+fn verify_capture(
+    connection: &mut SqliteConnection,
+    owned: &OwnedScope,
+    capture: &ReviewComparisonCapture,
+) -> Result<DbComparison> {
+    let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) = capture_values(capture)?;
+    if head_oid != owned.head_oid || effective_base_oid != owned.base_oid {
+        return Err(invalid(STALE_COMPARISON));
+    }
+    let target_repository = ProviderRepositoryRepository::find(connection, &target_repository_id)?
+        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    if target_repository.provider_account_id != owned.account_id {
+        return Err(invalid(UNKNOWN_OWNERSHIP));
+    }
+    let current = pull_request_review_comparison::table
+        .find(&owned.pull_request_id)
+        .select(DbComparison::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(SAVE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error))?
+        .ok_or_else(|| invalid(STALE_COMPARISON))?;
+    let matches = current.pull_request_id == owned.pull_request_id
+        && current.captured_at >= 0
+        && current.provider_account_id == owned.account_id
+        && current.provider_repository_id == owned.repository_id
+        && current.target_provider_repository_id == target_repository_id
+        && current.target_ref == capture.target_ref
+        && current.target_tip_oid == target_tip_oid
+        && current.head_oid == head_oid
+        && current.effective_base_oid == effective_base_oid
+        && current.reconciliation_digest == capture.reconciliation_digest
+        && current.candidate_metadata == capture.candidate_metadata;
+    if !matches {
+        return Err(invalid(STALE_COMPARISON));
+    }
+    Ok(current)
+}
+
+fn comparison_matches(existing: &DbComparison, owned: &OwnedScope, capture: &ReviewComparisonCapture) -> Result<bool> {
+    let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) = capture_values(capture)?;
+    Ok(existing.pull_request_id == owned.pull_request_id
+        && existing.captured_at >= 0
+        && existing.provider_account_id == owned.account_id
+        && existing.provider_repository_id == owned.repository_id
+        && existing.target_provider_repository_id == target_repository_id
+        && existing.target_ref == capture.target_ref
+        && existing.target_tip_oid == target_tip_oid
+        && existing.head_oid == head_oid
+        && existing.effective_base_oid == effective_base_oid
+        && existing.reconciliation_digest == capture.reconciliation_digest
+        && existing.candidate_metadata == capture.candidate_metadata)
+}
+
+fn invalidate_for_pull_request(
+    connection: &mut SqliteConnection,
+    pull_request_id: &RecordId,
+    invalidated_at: i64,
+) -> Result<()> {
+    diesel::update(
+        review_analysis::table
+            .filter(review_analysis::pull_request_id.eq(pull_request_id))
+            .filter(review_analysis::is_valid.eq(true)),
+    )
+    .set((
+        review_analysis::is_valid.eq(false),
+        review_analysis::invalidated_at.eq(Some(invalidated_at)),
+    ))
+    .execute(connection)
+    .map_err(|error| map_backend_error(REPLACE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    Ok(())
+}
+
+pub(crate) fn invalidate_review_comparison_for_head_change(
+    connection: &mut SqliteConnection,
+    pull_request_id: &RecordId,
+    head_oid: &CommitOid,
+    observed_at: i64,
+) -> Result<()> {
+    let current: Option<CommitOid> = pull_request_review_comparison::table
+        .find(pull_request_id)
+        .select(pull_request_review_comparison::head_oid)
+        .first(connection)
+        .optional()
+        .map_err(|error| {
+            map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error)
+        })?;
+    if current.is_some_and(|current| current != *head_oid) {
+        invalidate_for_pull_request(connection, pull_request_id, observed_at)?;
+        prune(connection, pull_request_id, observed_at)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn invalidate_review_comparison_for_closed_pull_request(
+    connection: &mut SqliteConnection,
+    pull_request_id: &RecordId,
+    observed_at: i64,
+) -> Result<()> {
+    invalidate_for_pull_request(connection, pull_request_id, observed_at)?;
+    prune(connection, pull_request_id, observed_at)
+}
+
+fn prune(connection: &mut SqliteConnection, pull_request_id: &RecordId, now: i64) -> Result<()> {
+    let valid_cutoff = now
+        .checked_sub(RETENTION_DAYS.saturating_mul(SECONDS_PER_DAY))
+        .ok_or_else(|| invalid("review analysis retention timestamp underflowed"))?;
+    let invalid_cutoff = now
+        .checked_sub(INVALID_RETENTION_DAYS.saturating_mul(SECONDS_PER_DAY))
+        .ok_or_else(|| invalid("review analysis retention timestamp underflowed"))?;
+    diesel::delete(
+        review_analysis::table
+            .filter(review_analysis::pull_request_id.eq(pull_request_id))
+            .filter(
+                review_analysis::is_valid
+                    .eq(true)
+                    .and(review_analysis::saved_at.lt(valid_cutoff))
+                    .or(review_analysis::is_valid.eq(false).and(
+                        review_analysis::invalidated_at
+                            .is_not_null()
+                            .and(review_analysis::invalidated_at.lt(invalid_cutoff)),
+                    )),
+            ),
+    )
+    .execute(connection)
+    .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+
+    let invalid_ids: Vec<RecordId> = review_analysis::table
+        .filter(review_analysis::pull_request_id.eq(pull_request_id))
+        .filter(review_analysis::is_valid.eq(false))
+        .order(review_analysis::invalidated_at.desc())
+        .select(review_analysis::id)
+        .load(connection)
+        .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    if invalid_ids.len() > MAX_INVALID_HEADS_PER_PULL_REQUEST {
+        diesel::delete(
+            review_analysis::table.filter(review_analysis::id.eq_any(
+                invalid_ids.into_iter().skip(MAX_INVALID_HEADS_PER_PULL_REQUEST).collect::<Vec<_>>(),
+            )),
+        )
+        .execute(connection)
+        .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn replace_current_review_comparison(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    capture: &ReviewComparisonCapture,
+) -> Result<()> {
+    let owned = resolve_scope(connection, scope)?;
+    let (target_repository_id, target_tip_oid, head_oid, effective_base_oid) = capture_values(capture)?;
+    if head_oid != owned.head_oid || effective_base_oid != owned.base_oid {
+        return Err(invalid(STALE_COMPARISON));
+    }
+    let target_repository = ProviderRepositoryRepository::find(connection, &target_repository_id)?
+        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    if target_repository.provider_account_id != owned.account_id {
+        return Err(invalid(UNKNOWN_OWNERSHIP));
+    }
+    let existing = pull_request_review_comparison::table
+        .find(&owned.pull_request_id)
+        .select(DbComparison::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error))?;
+    if existing.as_ref().map(|row| comparison_matches(row, &owned, capture)).transpose()? != Some(true) {
+        invalidate_for_pull_request(connection, &owned.pull_request_id, capture.captured_at)?;
+    }
+    let new_row = DbNewComparison {
+        pull_request_id: &owned.pull_request_id,
+        provider_account_id: &owned.account_id,
+        provider_repository_id: &owned.repository_id,
+        target_provider_repository_id: &target_repository_id,
+        target_ref: &capture.target_ref,
+        target_tip_oid: &target_tip_oid,
+        head_oid: &head_oid,
+        effective_base_oid: &effective_base_oid,
+        reconciliation_digest: &capture.reconciliation_digest,
+        candidate_metadata: &capture.candidate_metadata,
+        captured_at: capture.captured_at,
+    };
+    diesel::insert_into(pull_request_review_comparison::table)
+        .values(&new_row)
+        .on_conflict(pull_request_review_comparison::pull_request_id)
+        .do_update()
+        .set((
+            pull_request_review_comparison::provider_account_id.eq(&owned.account_id),
+            pull_request_review_comparison::provider_repository_id.eq(&owned.repository_id),
+            pull_request_review_comparison::target_provider_repository_id.eq(&target_repository_id),
+            pull_request_review_comparison::target_ref.eq(&capture.target_ref),
+            pull_request_review_comparison::target_tip_oid.eq(&target_tip_oid),
+            pull_request_review_comparison::head_oid.eq(&head_oid),
+            pull_request_review_comparison::effective_base_oid.eq(&effective_base_oid),
+            pull_request_review_comparison::reconciliation_digest.eq(&capture.reconciliation_digest),
+            pull_request_review_comparison::candidate_metadata.eq(&capture.candidate_metadata),
+            pull_request_review_comparison::captured_at.eq(capture.captured_at),
+        ))
+        .execute(connection)
+        .map_err(|error| map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error))?;
+    prune(connection, &owned.pull_request_id, capture.captured_at)
+}
+
+pub(crate) fn save_review_analysis(
+    connection: &mut SqliteConnection,
+    analysis: &ReviewAnalysis,
+    inventory: &ReviewAnalysisInventory,
+    capture: &ReviewComparisonCapture,
+    saved_at: i64,
+) -> Result<()> {
+    if saved_at < 0 {
+        return Err(invalid("review analysis saved timestamp is invalid"));
+    }
+    analysis.validated_against(inventory)?;
+    let owned = resolve_scope(connection, &analysis.scope)?;
+    if inventory.scope != analysis.scope {
+        return Err(invalid("review analysis inventory scope does not match analysis"));
+    }
+    verify_capture(connection, &owned, capture)?;
+    let payload = analysis.to_validated_json(inventory)?.into_bytes();
+    if payload.len() > MAX_REVIEW_ANALYSIS_JSON_BYTES {
+        return Err(invalid("review analysis JSON exceeds the byte limit"));
+    }
+    let payload_bytes = i32::try_from(payload.len())
+        .map_err(|_| invalid("review analysis JSON byte count is unrepresentable"))?;
+    diesel::update(
+        review_analysis::table
+            .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
+            .filter(review_analysis::is_valid.eq(true))
+            .filter(
+                review_analysis::effective_base_oid
+                    .ne(&owned.base_oid)
+                    .or(review_analysis::head_oid.ne(&owned.head_oid)),
+            ),
+    )
+    .set((
+        review_analysis::is_valid.eq(false),
+        review_analysis::invalidated_at.eq(Some(saved_at)),
+    ))
+    .execute(connection)
+    .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    let existing: Option<RecordId> = review_analysis::table
+        .filter(review_analysis::provider_account_id.eq(&owned.account_id))
+        .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
+        .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
+        .filter(review_analysis::effective_base_oid.eq(&owned.base_oid))
+        .filter(review_analysis::head_oid.eq(&owned.head_oid))
+        .select(review_analysis::id)
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    let id = match existing {
+        Some(existing) => existing,
+        None => RecordId::generate()?,
+    };
+    let row = DbNewReviewAnalysis {
+        id: &id,
+        provider_account_id: &owned.account_id,
+        provider_repository_id: &owned.repository_id,
+        pull_request_id: &owned.pull_request_id,
+        effective_base_oid: &owned.base_oid,
+        head_oid: &owned.head_oid,
+        schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION,
+        is_valid: true,
+        payload: &payload,
+        payload_bytes,
+        reconciliation_digest: &capture.reconciliation_digest,
+        candidate_metadata: &capture.candidate_metadata,
+        saved_at,
+        invalidated_at: None,
+    };
+    diesel::insert_into(review_analysis::table)
+        .values(&row)
+        .on_conflict((
+            review_analysis::provider_account_id,
+            review_analysis::provider_repository_id,
+            review_analysis::pull_request_id,
+            review_analysis::effective_base_oid,
+            review_analysis::head_oid,
+        ))
+        .do_update()
+        .set((
+            review_analysis::schema_version.eq(REVIEW_ANALYSIS_SCHEMA_VERSION),
+            review_analysis::is_valid.eq(true),
+            review_analysis::payload.eq(&payload),
+            review_analysis::payload_bytes.eq(payload_bytes),
+            review_analysis::reconciliation_digest.eq(&capture.reconciliation_digest),
+            review_analysis::candidate_metadata.eq(&capture.candidate_metadata),
+            review_analysis::saved_at.eq(saved_at),
+            review_analysis::invalidated_at.eq::<Option<i64>>(None),
+        ))
+        .execute(connection)
+        .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    prune(connection, &owned.pull_request_id, saved_at)
+}
+
+pub(crate) fn get_review_analysis(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<ReviewAnalysis>> {
+    let owned = resolve_scope(connection, scope)?;
+    let comparison: Option<DbComparison> = pull_request_review_comparison::table
+        .find(&owned.pull_request_id)
+        .select(DbComparison::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(GET_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error))?;
+    let Some(comparison) = comparison else { return Ok(None) };
+    if comparison.pull_request_id != owned.pull_request_id
+        || comparison.captured_at < 0
+        || comparison.provider_account_id != owned.account_id
+        || comparison.provider_repository_id != owned.repository_id
+        || comparison.head_oid != owned.head_oid
+        || comparison.effective_base_oid != owned.base_oid
+    {
+        return Ok(None);
+    }
+    let row: Option<DbReviewAnalysis> = review_analysis::table
+        .filter(review_analysis::provider_account_id.eq(&owned.account_id))
+        .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
+        .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
+        .filter(review_analysis::effective_base_oid.eq(&owned.base_oid))
+        .filter(review_analysis::head_oid.eq(&owned.head_oid))
+        .filter(review_analysis::is_valid.eq(true))
+        .select(DbReviewAnalysis::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(GET_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    let Some(row) = row else { return Ok(None) };
+    let payload_bytes = usize::try_from(row.payload_bytes)
+        .map_err(|_| invalid("review analysis payload byte count is invalid"))?;
+    if payload_bytes != row.payload.len() || payload_bytes > MAX_REVIEW_ANALYSIS_JSON_BYTES {
+        return Err(invalid("review analysis payload byte count is invalid"));
+    }
+    if row.id.as_str().is_empty()
+        || row.saved_at < 0
+        || row.schema_version != REVIEW_ANALYSIS_SCHEMA_VERSION
+        || row.invalidated_at.is_some()
+        || !row.is_valid
+        || row.provider_account_id != owned.account_id
+        || row.provider_repository_id != owned.repository_id
+        || row.pull_request_id != owned.pull_request_id
+        || row.effective_base_oid != owned.base_oid
+        || row.head_oid != owned.head_oid
+        || row.reconciliation_digest != comparison.reconciliation_digest
+        || row.candidate_metadata != comparison.candidate_metadata
+    {
+        return Err(invalid(INVALID_PROVENANCE));
+    }
+    let analysis = ReviewAnalysis::decode_json_slice(&row.payload)?;
+    if analysis.scope != *scope {
+        return Err(invalid(INVALID_PROVENANCE));
+    }
+    let inventory = ReviewAnalysisInventory {
+        scope: analysis.scope.clone(),
+        completeness: ReviewInventoryCompleteness::Complete,
+        files: analysis
+            .files
+            .iter()
+            .map(|file| ReviewAnalysisInventoryFile {
+                id: file.id.clone(),
+                path: file.path.clone(),
+                previous_path: file.previous_path.clone(),
+                line_coverage: file.line_coverage,
+            })
+            .collect(),
+    };
+    analysis.validated_against(&inventory)?;
+    Ok(Some(analysis))
+}
+
+pub(crate) fn load_review_node_expansions(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<Vec<ReviewNodeId>>> {
+    if get_review_analysis(connection, scope)?.is_none() {
+        return Ok(None);
+    }
+    let owned = resolve_scope(connection, scope)?;
+    let analysis_id: Option<RecordId> = review_analysis::table
+        .filter(review_analysis::provider_account_id.eq(&owned.account_id))
+        .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
+        .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
+        .filter(review_analysis::effective_base_oid.eq(&owned.base_oid))
+        .filter(review_analysis::head_oid.eq(&owned.head_oid))
+        .filter(review_analysis::is_valid.eq(true))
+        .select(review_analysis::id)
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    let analysis_id = analysis_id.ok_or_else(|| invalid(STALE_COMPARISON))?;
+    let rows: Vec<(String, String, Option<String>)> = review_analysis_node_expansion::table
+        .filter(review_analysis_node_expansion::review_analysis_id.eq(analysis_id))
+        .select((
+            review_analysis_node_expansion::node_kind,
+            review_analysis_node_expansion::file_id,
+            review_analysis_node_expansion::section_id,
+        ))
+        .order((
+            review_analysis_node_expansion::node_kind.asc(),
+            review_analysis_node_expansion::file_id.asc(),
+            review_analysis_node_expansion::section_id.asc(),
+        ))
+        .load(connection)
+        .map_err(|error| map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error))?;
+    rows.into_iter()
+        .map(|(kind, file_id, section_id)| match (kind.as_str(), section_id) {
+            ("file", None) => Ok(ReviewNodeId::File { file_id }),
+            ("section", Some(section_id)) => Ok(ReviewNodeId::Section { file_id, section_id }),
+            _ => Err(invalid("review analysis expansion row is invalid")),
+        })
+        .collect::<Result<Vec<_>>>()
+        .map(Some)
+}
+
+pub(crate) fn set_review_density(
+    connection: &mut SqliteConnection,
+    request: &SetReviewDensityRequest,
+) -> Result<()> {
+    let account_id = RecordId::parse(&request.provider_account_id)?;
+    ProviderAccountRepository::find(connection, &account_id)?
+        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    diesel::insert_into(review_analysis_settings::table)
+        .values((
+            review_analysis_settings::provider_account_id.eq(&account_id),
+            review_analysis_settings::density.eq(density_label(request.density)),
+        ))
+        .on_conflict(review_analysis_settings::provider_account_id)
+        .do_update()
+        .set(review_analysis_settings::density.eq(density_label(request.density)))
+        .execute(connection)
+        .map_err(|error| map_backend_error(SETTINGS_OPERATION, REVIEW_ANALYSIS_SETTINGS_TABLE, error))?;
+    Ok(())
+}
+
+pub(crate) fn review_density(
+    connection: &mut SqliteConnection,
+    provider_account_id: &str,
+) -> Result<Option<ReviewDensity>> {
+    let account_id = RecordId::parse(provider_account_id)?;
+    ProviderAccountRepository::find(connection, &account_id)?
+        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    let stored: Option<String> = review_analysis_settings::table
+        .find(&account_id)
+        .select(review_analysis_settings::density)
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(SETTINGS_OPERATION, REVIEW_ANALYSIS_SETTINGS_TABLE, error))?;
+    stored.map(|value| parse_density(&value)).transpose()
+}
+
+pub(crate) fn replace_configured_review_teammates(
+    connection: &mut SqliteConnection,
+    provider_account_id: &str,
+    logins: &[String],
+) -> Result<()> {
+    let account_id = RecordId::parse(provider_account_id)?;
+    ProviderAccountRepository::find(connection, &account_id)?
+        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    let mut normalized = BTreeSet::new();
+    for login in logins {
+        validate_login(login)?;
+        let folded = fold_login(login);
+        if folded.len() > 256 || !normalized.insert(folded) {
+            return Err(invalid("review analysis teammate set is invalid"));
+        }
+    }
+    diesel::delete(
+        review_analysis_configured_teammate::table
+            .filter(review_analysis_configured_teammate::provider_account_id.eq(&account_id)),
+    )
+    .execute(connection)
+    .map_err(|error| map_backend_error(TEAMMATES_OPERATION, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, error))?;
+    for login in normalized {
+        diesel::insert_into(review_analysis_configured_teammate::table)
+            .values((
+                review_analysis_configured_teammate::provider_account_id.eq(&account_id),
+                review_analysis_configured_teammate::login.eq(login),
+            ))
+            .execute(connection)
+            .map_err(|error| map_backend_error(TEAMMATES_OPERATION, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, error))?;
+    }
+    Ok(())
+}
+
+pub(crate) fn list_configured_review_teammates(
+    connection: &mut SqliteConnection,
+    provider_account_id: &str,
+) -> Result<Vec<String>> {
+    let account_id = RecordId::parse(provider_account_id)?;
+    ProviderAccountRepository::find(connection, &account_id)?
+        .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
+    review_analysis_configured_teammate::table
+        .filter(review_analysis_configured_teammate::provider_account_id.eq(account_id))
+        .select(review_analysis_configured_teammate::login)
+        .order(review_analysis_configured_teammate::login.asc())
+        .load(connection)
+        .map_err(|error| map_backend_error(TEAMMATES_OPERATION, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, error))
+}
+
+pub(crate) fn set_review_node_expanded(
+    connection: &mut SqliteConnection,
+    request: &SetReviewNodeExpandedRequest,
+) -> Result<()> {
+    let owned = resolve_scope(connection, &request.scope)?;
+    let stored = get_review_analysis(connection, &request.scope)?
+        .ok_or_else(|| invalid(STALE_COMPARISON))?;
+    let analysis_id: Option<RecordId> = review_analysis::table
+        .filter(review_analysis::provider_account_id.eq(&owned.account_id))
+        .filter(review_analysis::provider_repository_id.eq(&owned.repository_id))
+        .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
+        .filter(review_analysis::effective_base_oid.eq(&owned.base_oid))
+        .filter(review_analysis::head_oid.eq(&owned.head_oid))
+        .filter(review_analysis::is_valid.eq(true))
+        .select(review_analysis::id)
+        .first(connection)
+        .optional()
+        .map_err(|error| map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    let analysis_id = analysis_id.ok_or_else(|| invalid(STALE_COMPARISON))?;
+    let (node_kind, file_id, section_id) = node_parts(&request.node_id)?;
+    let node_exists = match section_id {
+        Some(section_id) => stored.files.iter().any(|file| {
+            file.id == file_id
+                && file
+                    .section_tree
+                    .as_ref()
+                    .is_some_and(|tree| tree.sections.iter().any(|section| section.id == section_id))
+        }),
+        None => stored.files.iter().any(|file| file.id == file_id),
+    };
+    if !node_exists {
+        return Err(invalid("review analysis node does not belong to the current analysis"));
+    }
+    if request.expanded {
+        diesel::insert_into(review_analysis_node_expansion::table)
+            .values((
+                review_analysis_node_expansion::review_analysis_id.eq(&analysis_id),
+                review_analysis_node_expansion::node_kind.eq(node_kind),
+                review_analysis_node_expansion::file_id.eq(file_id),
+                review_analysis_node_expansion::section_id.eq(section_id),
+            ))
+            .on_conflict_do_nothing()
+            .execute(connection)
+            .map_err(|error| map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error))?;
+    } else {
+        let mut target = review_analysis_node_expansion::table
+            .filter(review_analysis_node_expansion::review_analysis_id.eq(&analysis_id))
+            .filter(review_analysis_node_expansion::node_kind.eq(node_kind))
+            .filter(review_analysis_node_expansion::file_id.eq(file_id))
+            .into_boxed();
+        target = match section_id {
+            Some(section_id) => target.filter(review_analysis_node_expansion::section_id.eq(section_id)),
+            None => target.filter(review_analysis_node_expansion::section_id.is_null()),
+        };
+        diesel::delete(target)
+            .execute(connection)
+            .map_err(|error| map_backend_error(EXPANSION_OPERATION, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, error))?;
+    }
+    Ok(())
+}
+
+fn density_label(density: ReviewDensity) -> &'static str {
+    match density {
+        ReviewDensity::PointOne => "0.1x",
+        ReviewDensity::One => "1x",
+        ReviewDensity::Ten => "10x",
+    }
+}
+
+fn parse_density(value: &str) -> Result<ReviewDensity> {
+    match value {
+        "0.1x" => Ok(ReviewDensity::PointOne),
+        "1x" => Ok(ReviewDensity::One),
+        "10x" => Ok(ReviewDensity::Ten),
+        _ => Err(invalid(format!("review analysis density is invalid: {}", bounded_value(value)))),
+    }
+}
+
+fn node_parts(node_id: &ReviewNodeId) -> Result<(&'static str, &str, Option<&str>)> {
+    match node_id {
+        ReviewNodeId::File { file_id } => {
+            validate_node_id(file_id)?;
+            Ok(("file", file_id, None))
+        }
+        ReviewNodeId::Section { file_id, section_id } => {
+            validate_node_id(file_id)?;
+            validate_node_id(section_id)?;
+            Ok(("section", file_id, Some(section_id)))
+        }
+    }
+}
+
+fn validate_node_id(value: &str) -> Result<()> {
+    let valid = !value.is_empty()
+        && value.len() <= 64
+        && value.bytes().enumerate().all(|(index, byte)| {
+            byte.is_ascii_lowercase()
+                || byte.is_ascii_digit()
+                || (byte == b'-' && index > 0 && index + 1 < value.len())
+        });
+    if !valid {
+        return Err(invalid("review analysis node id is invalid"));
+    }
+    Ok(())
+}

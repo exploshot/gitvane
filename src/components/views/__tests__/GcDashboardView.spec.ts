@@ -32,6 +32,9 @@ describe('GcDashboardView', () => {
     const { wrapper } = mountDashboard()
 
     expect(wrapper.get('h1').text()).toBe(WORKSPACE_COPY.title)
+    const workspaceTitleOccurrences = wrapper.text().split(WORKSPACE_COPY.title).length - 1
+    expect(workspaceTitleOccurrences).toBeGreaterThan(0)
+    expect(workspaceTitleOccurrences).toBe(1)
     expect(wrapper.get('h1 + p').text()).toContain(new Intl.DateTimeFormat(undefined, DATE_FORMAT).format(now))
     expect(wrapper.findAll('h2').map((heading) => heading.text())).toEqual([
       WORKSPACE_COPY.recent, WORKSPACE_COPY.attention, WORKSPACE_COPY.connections,

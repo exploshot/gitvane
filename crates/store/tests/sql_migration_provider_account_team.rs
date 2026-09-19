@@ -6,8 +6,8 @@ use diesel_migrations::MigrationHarness;
 use shared_types::{ViewerTeam, ViewerTeams};
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_before_durable, provider_account, revert_after,
-    revert_through, scratch, seeded_id, user_table_names, PROVIDER_ACCOUNT_ID_SEED,
+    added_names, apply_next_migration, catalog, open_before_durable, provider_account,
+    revert_after, revert_through, scratch, seeded_id, user_table_names, PROVIDER_ACCOUNT_ID_SEED,
 };
 
 const TEAM_VERSION: &str = "00000000000018";

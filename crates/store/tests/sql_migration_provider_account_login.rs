@@ -3,7 +3,9 @@ mod sql_support;
 use diesel::prelude::*;
 use store::{CredentialReference, PullRequestCacheRegistration};
 
-use crate::sql_support::{open_before_durable, provider_account, revert_through, scratch, seeded_id};
+use crate::sql_support::{
+    open_before_durable, provider_account, revert_through, scratch, seeded_id,
+};
 
 const LOGIN_VERSION: &str = "00000000000015";
 const FIRST_ACCOUNT_SEED: &str = "c3";

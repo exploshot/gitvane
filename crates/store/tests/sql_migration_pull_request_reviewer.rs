@@ -4,8 +4,8 @@ mod sql_support;
 use diesel::prelude::*;
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through, scratch,
-    seeded_id, user_table_names,
+    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through,
+    scratch, seeded_id, user_table_names,
 };
 
 const REVIEWER_VERSION: &str = "00000000000014";

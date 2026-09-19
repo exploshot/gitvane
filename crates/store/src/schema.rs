@@ -10,7 +10,8 @@ pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
 pub const STORE_FILE_NAME: &str = "state.redb";
 
-pub const CACHE_IDENTITY_TABLE: TableDefinition<&str, &str> = TableDefinition::new("cache_identity_v1");
+pub const CACHE_IDENTITY_TABLE: TableDefinition<&str, &str> =
+    TableDefinition::new("cache_identity_v1");
 
 pub const META_TABLE: TableDefinition<&str, u32> = TableDefinition::new("meta");
 

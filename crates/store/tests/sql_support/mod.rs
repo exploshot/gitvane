@@ -42,31 +42,86 @@ pub fn open_in(directory: &Path) -> SqliteConnection {
 
 const HISTORICAL_MIGRATIONS: [(&str, &str); 22] = [
     ("00000000000001", include_str!("../../migrations/00000000000001_initial/up.sql")),
-    ("00000000000002", include_str!("../../migrations/00000000000002_pull_request_sync_state/up.sql")),
-    ("00000000000003", include_str!("../../migrations/00000000000003_pull_request_rich_projection/up.sql")),
-    ("00000000000004", include_str!("../../migrations/00000000000004_saved_pr_view_filter_indexes/up.sql")),
+    (
+        "00000000000002",
+        include_str!("../../migrations/00000000000002_pull_request_sync_state/up.sql"),
+    ),
+    (
+        "00000000000003",
+        include_str!("../../migrations/00000000000003_pull_request_rich_projection/up.sql"),
+    ),
+    (
+        "00000000000004",
+        include_str!("../../migrations/00000000000004_saved_pr_view_filter_indexes/up.sql"),
+    ),
     ("00000000000005", include_str!("../../migrations/00000000000005_saved_pr_view_scope/up.sql")),
-    ("00000000000006", include_str!("../../migrations/00000000000006_pull_request_sync_failure_page_cap/up.sql")),
-    ("00000000000007", include_str!("../../migrations/00000000000007_review_draft_discarded_state/up.sql")),
-    ("00000000000008", include_str!("../../migrations/00000000000008_saved_pr_view_preset_seed/up.sql")),
-    ("00000000000009", include_str!("../../migrations/00000000000009_review_draft_unconfirmed_state/up.sql")),
-    ("00000000000010", include_str!("../../migrations/00000000000010_repository_provider_link/up.sql")),
-    ("00000000000011", include_str!("../../migrations/00000000000011_provider_account_git_host/up.sql")),
-    ("00000000000012", include_str!("../../migrations/00000000000012_provider_repository_full_path/up.sql")),
-    ("00000000000013", include_str!("../../migrations/00000000000013_provider_account_host_normalization/up.sql")),
-    ("00000000000014", include_str!("../../migrations/00000000000014_pull_request_reviewer/up.sql")),
-    ("00000000000015", include_str!("../../migrations/00000000000015_provider_account_login/up.sql")),
-    ("00000000000016", include_str!("../../migrations/00000000000016_login_case_normalization/up.sql")),
+    (
+        "00000000000006",
+        include_str!("../../migrations/00000000000006_pull_request_sync_failure_page_cap/up.sql"),
+    ),
+    (
+        "00000000000007",
+        include_str!("../../migrations/00000000000007_review_draft_discarded_state/up.sql"),
+    ),
+    (
+        "00000000000008",
+        include_str!("../../migrations/00000000000008_saved_pr_view_preset_seed/up.sql"),
+    ),
+    (
+        "00000000000009",
+        include_str!("../../migrations/00000000000009_review_draft_unconfirmed_state/up.sql"),
+    ),
+    (
+        "00000000000010",
+        include_str!("../../migrations/00000000000010_repository_provider_link/up.sql"),
+    ),
+    (
+        "00000000000011",
+        include_str!("../../migrations/00000000000011_provider_account_git_host/up.sql"),
+    ),
+    (
+        "00000000000012",
+        include_str!("../../migrations/00000000000012_provider_repository_full_path/up.sql"),
+    ),
+    (
+        "00000000000013",
+        include_str!("../../migrations/00000000000013_provider_account_host_normalization/up.sql"),
+    ),
+    (
+        "00000000000014",
+        include_str!("../../migrations/00000000000014_pull_request_reviewer/up.sql"),
+    ),
+    (
+        "00000000000015",
+        include_str!("../../migrations/00000000000015_provider_account_login/up.sql"),
+    ),
+    (
+        "00000000000016",
+        include_str!("../../migrations/00000000000016_login_case_normalization/up.sql"),
+    ),
     ("00000000000017", include_str!("../../migrations/00000000000017_pull_request_inbox/up.sql")),
-    ("00000000000018", include_str!("../../migrations/00000000000018_provider_account_team/up.sql")),
+    (
+        "00000000000018",
+        include_str!("../../migrations/00000000000018_provider_account_team/up.sql"),
+    ),
     ("00000000000019", include_str!("../../migrations/00000000000019_stack_persistence/up.sql")),
-    ("00000000000020", include_str!("../../migrations/00000000000020_stack_step_resolution/up.sql")),
-    ("00000000000021", include_str!("../../migrations/00000000000021_stack_operation_merge_base_collapse/up.sql")),
-    ("00000000000022", include_str!("../../migrations/00000000000022_pull_request_sync_failure_cause/up.sql")),
+    (
+        "00000000000020",
+        include_str!("../../migrations/00000000000020_stack_step_resolution/up.sql"),
+    ),
+    (
+        "00000000000021",
+        include_str!("../../migrations/00000000000021_stack_operation_merge_base_collapse/up.sql"),
+    ),
+    (
+        "00000000000022",
+        include_str!("../../migrations/00000000000022_pull_request_sync_failure_cause/up.sql"),
+    ),
 ];
 
 const MIGRATION_TABLE_SQL: &str = "CREATE TABLE IF NOT EXISTS __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)";
-const INSERT_MIGRATION_SQL: &str = "INSERT OR IGNORE INTO __diesel_schema_migrations (version) VALUES (?1)";
+const INSERT_MIGRATION_SQL: &str =
+    "INSERT OR IGNORE INTO __diesel_schema_migrations (version) VALUES (?1)";
 
 pub fn open_before_durable(directory: &Path) -> SqliteConnection {
     let path = sql_database_path(directory);
@@ -93,7 +148,6 @@ pub fn apply_remaining_historical_migrations(connection: &mut SqliteConnection) 
             .expect("historical migration");
     }
 }
-
 
 pub fn seeded_id(seed: &str) -> RecordId {
     let repeated = seed.repeat(RECORD_ID_LENGTH / seed.len());

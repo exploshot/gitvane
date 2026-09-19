@@ -85,7 +85,8 @@ fn actions() -> Vec<StackSubmissionAction> {
 }
 
 fn rejects_unknown_field<T: Serialize + DeserializeOwned>(value: T) {
-    let mut fields: Map<String, Value> = serde_json::from_value(serde_json::to_value(value).unwrap()).unwrap();
+    let mut fields: Map<String, Value> =
+        serde_json::from_value(serde_json::to_value(value).unwrap()).unwrap();
     fields.insert("unexpectedField".into(), Value::Bool(true));
     assert!(serde_json::from_value::<T>(Value::Object(fields)).is_err());
 }
@@ -161,7 +162,13 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
             .iter()
             .map(|action| action["kind"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        vec!["leasePush", "retargetBase", "unstackPullRequest", "addToNativeStack", "createNativeStack"]
+        vec![
+            "leasePush",
+            "retargetBase",
+            "unstackPullRequest",
+            "addToNativeStack",
+            "createNativeStack"
+        ]
     );
     assert_eq!(
         serde_json::to_value(&preview).unwrap()["plannedActions"][0],
@@ -184,15 +191,22 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
         })
     );
     assert_eq!(
-        serde_json::from_value::<StackSubmissionPreviewRequest>(serde_json::to_value(&request).unwrap()).unwrap(),
+        serde_json::from_value::<StackSubmissionPreviewRequest>(
+            serde_json::to_value(&request).unwrap()
+        )
+        .unwrap(),
         request
     );
     assert_eq!(
-        serde_json::from_value::<StackSubmissionPreview>(serde_json::to_value(&preview).unwrap()).unwrap(),
+        serde_json::from_value::<StackSubmissionPreview>(serde_json::to_value(&preview).unwrap())
+            .unwrap(),
         preview
     );
     assert_eq!(
-        serde_json::from_value::<ConfirmStackSubmissionRequest>(serde_json::to_value(&confirmation).unwrap()).unwrap(),
+        serde_json::from_value::<ConfirmStackSubmissionRequest>(
+            serde_json::to_value(&confirmation).unwrap()
+        )
+        .unwrap(),
         confirmation
     );
 
@@ -208,14 +222,23 @@ fn submission_actions_name_every_uncertain_delivery_class() {
         .into_iter()
         .map(|action| {
             let encoded = serde_json::to_value(&action).unwrap();
-            assert_eq!(serde_json::from_value::<StackSubmissionAction>(encoded.clone()).unwrap(), action);
+            assert_eq!(
+                serde_json::from_value::<StackSubmissionAction>(encoded.clone()).unwrap(),
+                action
+            );
             encoded
         })
         .collect();
 
     assert_eq!(
         kinds.iter().map(|value| value["kind"].as_str().unwrap()).collect::<Vec<_>>(),
-        vec!["leasePush", "retargetBase", "unstackPullRequest", "addToNativeStack", "createNativeStack"]
+        vec![
+            "leasePush",
+            "retargetBase",
+            "unstackPullRequest",
+            "addToNativeStack",
+            "createNativeStack"
+        ]
     );
     assert_eq!(kinds[0]["leaseFence"], json!({ "kind": "absent" }));
     for action in actions() {
@@ -272,16 +295,22 @@ fn submission_receipt_retains_unattempted_and_uncertain_action_sequences() {
     assert_eq!(rejected_wire["outcome"]["kind"], "rejected");
     assert_eq!(rejected_wire["outcome"]["firstRejection"]["kind"], "leasePush");
     assert_eq!(rejected_wire["outcome"]["unattemptedActions"].as_array().unwrap().len(), 3);
-    assert_eq!(
-        serde_json::from_value::<StackSubmissionReceipt>(rejected_wire).unwrap(),
-        rejected
-    );
+    assert_eq!(serde_json::from_value::<StackSubmissionReceipt>(rejected_wire).unwrap(), rejected);
 
     let uncertain_wire = serde_json::to_value(&uncertain).unwrap();
     assert_eq!(uncertain_wire["outcome"]["kind"], "uncertain");
-    assert_eq!(uncertain_wire["outcome"]["delivery"]["confirmedActions"].as_array().unwrap().len(), 2);
-    assert_eq!(uncertain_wire["outcome"]["delivery"]["uncertainAction"]["kind"], "unstackPullRequest");
-    assert_eq!(uncertain_wire["outcome"]["delivery"]["unattemptedActions"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        uncertain_wire["outcome"]["delivery"]["confirmedActions"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(
+        uncertain_wire["outcome"]["delivery"]["uncertainAction"]["kind"],
+        "unstackPullRequest"
+    );
+    assert_eq!(
+        uncertain_wire["outcome"]["delivery"]["unattemptedActions"].as_array().unwrap().len(),
+        2
+    );
     assert_eq!(
         serde_json::from_value::<StackSubmissionReceipt>(uncertain_wire).unwrap(),
         uncertain

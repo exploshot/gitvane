@@ -107,11 +107,12 @@ fn run_child_if_requested() -> bool {
     let Some(root) = std::env::var_os(CHILD_ROOT) else {
         return false;
     };
-    let (database, cleanup) = store::open_cache_store(std::path::Path::new(&root), &child_instance())
-        .unwrap();
+    let (database, cleanup) =
+        store::open_cache_store(std::path::Path::new(&root), &child_instance()).unwrap();
     if std::env::var(CHILD_OPERATION).as_deref() == Ok("cold-warm") {
         let key = store::commit_graph_cache_key("cold-warm", &[]);
-        let cold = store::get_or_compute_commit_graph_report(&database, &key, || Ok(graph())).unwrap();
+        let cold =
+            store::get_or_compute_commit_graph_report(&database, &key, || Ok(graph())).unwrap();
         let (operation, table, detail) = cache_miss_signature(&cold.diagnostics);
         let receipt = ColdReceipt {
             nodes: cold.nodes,
@@ -208,9 +209,12 @@ fn cache_roles_are_process_scoped_and_cleanup_retains_live_owner() {
     let files = cache_files(root.path());
     assert_eq!(files.len(), 2, "two live roles must own distinct cache files");
     assert!(files.iter().all(|name| name != store::STORE_FILE_NAME));
-    assert!(store::get_commit_graph(&gui_database, &store::commit_graph_cache_key("cache-child", &[]))
-        .unwrap()
-        .is_none());
+    assert!(store::get_commit_graph(
+        &gui_database,
+        &store::commit_graph_cache_key("cache-child", &[])
+    )
+    .unwrap()
+    .is_none());
     finish_child(&mut daemon);
 
     let first = store::CacheInstance::cli().unwrap();
@@ -233,7 +237,8 @@ fn cold_rebuild_matches_warm_graph_and_removes_closed_instance() {
     let (database, _) = store::open_cache_store(root.path(), &first).unwrap();
     let key = store::commit_graph_cache_key("cold-warm", &[]);
     let expected = graph();
-    let warm = store::get_or_compute_commit_graph_report(&database, &key, || Ok(expected.clone())).unwrap();
+    let warm = store::get_or_compute_commit_graph_report(&database, &key, || Ok(expected.clone()))
+        .unwrap();
     assert_graph_matches(&warm.nodes, &expected);
     assert_eq!(warm.diagnostics.len(), 1, "cold reconstruction must report the cache miss");
     drop(database);
@@ -248,7 +253,8 @@ fn cold_rebuild_matches_warm_graph_and_removes_closed_instance() {
     let (database, cleanup) = store::open_cache_store(root.path(), &second).unwrap();
     assert_eq!(cleanup.removed_inactive, 1);
     assert_eq!(cleanup.retained_active, 0);
-    let cold = store::get_or_compute_commit_graph_report(&database, &key, || Ok(expected.clone())).unwrap();
+    let cold = store::get_or_compute_commit_graph_report(&database, &key, || Ok(expected.clone()))
+        .unwrap();
     assert_graph_matches(&cold.nodes, &expected);
     assert_eq!(cold.diagnostics.len(), 1, "a distinct cache file must reconstruct cold state");
     assert_eq!(store::CACHE_RETENTION_POLICY, "drop-inactive");
@@ -271,15 +277,14 @@ fn a_second_process_rebuilds_the_same_graph_with_the_full_warm_result() {
     let warm = store::get_or_compute_commit_graph_report(&database, &key, || Ok(graph())).unwrap();
     assert_graph_matches(&warm.nodes, &graph());
     assert_eq!(warm.diagnostics.len(), 1, "the first process rebuilds its cold cache");
-    let warm_hit = store::get_or_compute_commit_graph_report(&database, &key, || Ok(graph())).unwrap();
+    let warm_hit =
+        store::get_or_compute_commit_graph_report(&database, &key, || Ok(graph())).unwrap();
     assert_graph_matches(&warm_hit.nodes, &warm.nodes);
     assert!(warm_hit.diagnostics.is_empty(), "a warm cache must not rebuild");
 
     let child = run_cold_child(root.path());
-    let child = child
-        .lines()
-        .find_map(|line| line.strip_prefix("cold:"))
-        .expect("cold child output");
+    let child =
+        child.lines().find_map(|line| line.strip_prefix("cold:")).expect("cold child output");
     let child: ColdReceipt = serde_json::from_str(child).expect("cold receipt");
     assert_graph_matches(&child.nodes, &warm_hit.nodes);
     let (operation, table, detail) = cache_miss_signature(&warm.diagnostics);
@@ -397,10 +402,7 @@ fn gui_first_launch_and_marker_crash_seams_are_explicit() {
     store::initialize_fresh_durable_state(&sql, &source).unwrap();
     drop(store::open_or_create(&incomplete.path().join("cache-gui.redb")).unwrap());
     let error = store::open_gui_cache_store(incomplete.path(), &sql).unwrap_err();
-    assert!(matches!(
-        error,
-        shared_errors::Error::Store { operation: "cache_identity", .. }
-    ));
+    assert!(matches!(error, shared_errors::Error::Store { operation: "cache_identity", .. }));
     assert!(!source.exists());
     assert!(store::has_valid_legacy_durable_completion(&sql, &source).unwrap());
 }

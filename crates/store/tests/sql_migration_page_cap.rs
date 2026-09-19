@@ -6,8 +6,8 @@ use diesel::prelude::*;
 use crate::sql_support::{
     apply_next_migration, insert_provider_account_before_login,
     insert_provider_repository_before_full_path, open_before_durable, provider_account,
-    provider_repository, repository, revert_through, scratch, seeded_id,
-    worktree, BASE_TIMESTAMP, PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
+    provider_repository, repository, revert_through, scratch, seeded_id, worktree, BASE_TIMESTAMP,
+    PROVIDER_ACCOUNT_ID_SEED, PROVIDER_REPOSITORY_ID_SEED,
 };
 
 const SECOND_REPOSITORY_SEED: &str = "ee";
@@ -102,7 +102,6 @@ struct ColumnInfo {
     #[diesel(sql_type = diesel::sql_types::Integer)]
     pk: i32,
 }
-
 
 fn seed_entities_without_provider_repository(connection: &mut SqliteConnection) {
     store::upsert_repository(connection, &repository()).expect("repository");

@@ -4,8 +4,8 @@ mod sql_support;
 use diesel::prelude::*;
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through, scratch,
-    seed_chain, seeded_id, seeded_oid, user_table_names, PROVIDER_ACCOUNT_ID_SEED,
+    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through,
+    scratch, seed_chain, seeded_id, seeded_oid, user_table_names, PROVIDER_ACCOUNT_ID_SEED,
     PULL_REQUEST_ID_SEED,
 };
 

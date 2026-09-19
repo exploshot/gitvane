@@ -8,8 +8,8 @@ use store::{
 };
 
 use crate::sql_support::{
-    open_before_durable, revert_through, scratch, seeded_id, stack, stack_edge, stack_node, stack_operation,
-    stack_step, STACK_REPOSITORY_IDENTITY,
+    open_before_durable, revert_through, scratch, seeded_id, stack, stack_edge, stack_node,
+    stack_operation, stack_step, STACK_REPOSITORY_IDENTITY,
 };
 
 const COLLAPSE_VERSION: &str = "00000000000021";

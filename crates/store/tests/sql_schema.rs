@@ -6,13 +6,12 @@ use store::sql_schema::{
     durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
     durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
     durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
-    pr_inbox_last_used_filter, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_inbox_entry, pull_request_inbox_state, pull_request_reviewer,
-    pull_request_sync_state, repository, repository_provider_link, review_draft,
-    saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge,
-    stack_import, stack_native_chain_override, stack_node, stack_operation, stack_operation_step,
-    stack_provider_binding, worktree,
+    pr_inbox_last_used_filter, provider_account, provider_account_team,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_inbox_entry,
+    pull_request_inbox_state, pull_request_reviewer, pull_request_sync_state, repository,
+    repository_provider_link, review_draft, saved_pr_inbox_filter, saved_pr_view,
+    saved_pr_view_preset_seed, stack, stack_edge, stack_import, stack_native_chain_override,
+    stack_node, stack_operation, stack_operation_step, stack_provider_binding, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -41,14 +40,24 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(durable_app_settings_rows.is_empty());
     covered += 1;
     let durable_authorized_repositories_rows = durable_authorized_repositories::table
-        .select((durable_authorized_repositories::grantee, durable_authorized_repositories::record_key, durable_authorized_repositories::payload))
+        .select((
+            durable_authorized_repositories::grantee,
+            durable_authorized_repositories::record_key,
+            durable_authorized_repositories::payload,
+        ))
         .limit(ZERO_ROWS)
         .load::<(String, String, Vec<u8>)>(&mut connection)
         .expect("durable_authorized_repositories projection");
     assert!(durable_authorized_repositories_rows.is_empty());
     covered += 1;
     let durable_import_completion_rows = durable_import_completion::table
-        .select((durable_import_completion::singleton, durable_import_completion::migration_id, durable_import_completion::source_path, durable_import_completion::source_version, durable_import_completion::imported_counts))
+        .select((
+            durable_import_completion::singleton,
+            durable_import_completion::migration_id,
+            durable_import_completion::source_path,
+            durable_import_completion::source_version,
+            durable_import_completion::imported_counts,
+        ))
         .limit(ZERO_ROWS)
         .load::<(i32, String, String, i32, String)>(&mut connection)
         .expect("durable_import_completion projection");
@@ -62,14 +71,21 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(durable_provider_profiles_rows.is_empty());
     covered += 1;
     let durable_remote_deployment_consent_rows = durable_remote_deployment_consent::table
-        .select((durable_remote_deployment_consent::grantee, durable_remote_deployment_consent::record_key, durable_remote_deployment_consent::payload))
+        .select((
+            durable_remote_deployment_consent::grantee,
+            durable_remote_deployment_consent::record_key,
+            durable_remote_deployment_consent::payload,
+        ))
         .limit(ZERO_ROWS)
         .load::<(String, String, Vec<u8>)>(&mut connection)
         .expect("durable_remote_deployment_consent projection");
     assert!(durable_remote_deployment_consent_rows.is_empty());
     covered += 1;
     let durable_repository_configuration_rows = durable_repository_configuration::table
-        .select((durable_repository_configuration::record_key, durable_repository_configuration::payload))
+        .select((
+            durable_repository_configuration::record_key,
+            durable_repository_configuration::payload,
+        ))
         .limit(ZERO_ROWS)
         .load::<(String, Vec<u8>)>(&mut connection)
         .expect("durable_repository_configuration projection");

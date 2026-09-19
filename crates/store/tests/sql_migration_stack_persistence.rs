@@ -7,8 +7,8 @@ use diesel_migrations::MigrationHarness;
 use store::{StackProviderBindingDetails, StoredProviderKind, StoredProviderRequestState};
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through, scratch,
-    seeded_oid, stack, stack_edge, stack_import_record, stack_node, stack_operation,
+    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through,
+    scratch, seeded_oid, stack, stack_edge, stack_import_record, stack_node, stack_operation,
     user_table_names, STACK_REPOSITORY_IDENTITY,
 };
 

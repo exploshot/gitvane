@@ -296,7 +296,14 @@ fn write_graphite_metadata(path: &Path, future_migration: bool) -> Vec<PathBuf> 
         .unwrap();
     for (branch, parent, parent_revision, children, revision, validation) in [
         (TRUNK_BRANCH, None, None, r#"["stack/a"]"#, None, GRAPHITE_TRUNK_RESULT),
-        (BRANCH_A, Some(TRUNK_BRANCH), Some(main.as_str()), r#"["stack/b"]"#, Some(a.as_str()), GRAPHITE_VALID_RESULT),
+        (
+            BRANCH_A,
+            Some(TRUNK_BRANCH),
+            Some(main.as_str()),
+            r#"["stack/b"]"#,
+            Some(a.as_str()),
+            GRAPHITE_VALID_RESULT,
+        ),
         (BRANCH_B, Some(BRANCH_A), Some(a.as_str()), "[]", Some(b.as_str()), GRAPHITE_VALID_RESULT),
     ] {
         connection
@@ -371,9 +378,9 @@ fn busy_sidecar(path: &Path, tool: ForeignStackTool) -> PathBuf {
     match tool {
         ForeignStackTool::GhStack => panic!("gh-stack has no SQLite busy sidecar fixture"),
         ForeignStackTool::Graphite => git_directory(path).join(GRAPHITE_WAL_FILE),
-        ForeignStackTool::GitButler => git_directory(path)
-            .join(GITBUTLER_STORAGE_DIRECTORY)
-            .join(GITBUTLER_WAL_FILE),
+        ForeignStackTool::GitButler => {
+            git_directory(path).join(GITBUTLER_STORAGE_DIRECTORY).join(GITBUTLER_WAL_FILE)
+        }
     }
 }
 
@@ -961,11 +968,8 @@ async fn delete_stack_removes_a_persisted_stack_and_rejects_an_unknown_stack_id(
 
 #[tokio::test]
 async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_metadata() {
-    let tools = [
-        ForeignStackTool::GhStack,
-        ForeignStackTool::Graphite,
-        ForeignStackTool::GitButler,
-    ];
+    let tools =
+        [ForeignStackTool::GhStack, ForeignStackTool::Graphite, ForeignStackTool::GitButler];
     let mut confirmed = Vec::new();
     for tool in tools {
         let directory = tempfile::tempdir().unwrap();
@@ -988,14 +992,11 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
             .await
             .unwrap();
 
-        let preview = ngg::stack_commands::preview_stack_import_impl(
-            store.clone(),
-            repo_path.clone(),
-            tool,
-        )
-        .await
-        .unwrap()
-        .expect("foreign metadata is present and importable");
+        let preview =
+            ngg::stack_commands::preview_stack_import_impl(store.clone(), repo_path.clone(), tool)
+                .await
+                .unwrap()
+                .expect("foreign metadata is present and importable");
         assert_eq!(preview.stacks.len(), 1, "{}", tool_label(tool));
         assert_eq!(preview.membership_choices.len(), 1, "{}", tool_label(tool));
         let offered = preview.membership_choices[0].clone();
@@ -1030,7 +1031,8 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
         assert_eq!(unchanged.len(), 1, "{}", tool_label(tool));
         assert_eq!(unchanged[0].id, existing.id, "{}", tool_label(tool));
 
-        let keep_existing = StackMembershipChoice { keep: StackMembershipKeep::Existing, ..offered };
+        let keep_existing =
+            StackMembershipChoice { keep: StackMembershipKeep::Existing, ..offered };
         let outcome = ngg::stack_commands::confirm_stack_import_impl(
             store.clone(),
             repo_path.clone(),
@@ -1085,20 +1087,19 @@ async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_met
         let repo_path = unsupported_path.to_str().unwrap().to_string();
         let store_directory = tempfile::tempdir().unwrap();
         let store = sql_store_fixture(store_directory.path()).await;
-        let refusal = ngg::stack_commands::preview_stack_import_impl(store.clone(), repo_path.clone(), tool)
-            .await
-            .unwrap_err();
+        let refusal =
+            ngg::stack_commands::preview_stack_import_impl(store.clone(), repo_path.clone(), tool)
+                .await
+                .unwrap_err();
         assert!(matches!(refusal.code, IpcErrorCode::Stack));
         assert!(matches!(
             refusal.refusal,
             Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignSchemaUnsupported })
         ));
-        assert!(
-            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+            .await
+            .unwrap()
+            .is_empty());
         assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
         unsupported.push(tool);
 
@@ -1114,20 +1115,19 @@ async fn typed_ipc_import_refuses_unsupported_or_busy_graphite_and_gitbutler_met
         let repo_path = busy_path.to_str().unwrap().to_string();
         let store_directory = tempfile::tempdir().unwrap();
         let store = sql_store_fixture(store_directory.path()).await;
-        let refusal = ngg::stack_commands::preview_stack_import_impl(store.clone(), repo_path.clone(), tool)
-            .await
-            .unwrap_err();
+        let refusal =
+            ngg::stack_commands::preview_stack_import_impl(store.clone(), repo_path.clone(), tool)
+                .await
+                .unwrap_err();
         assert!(matches!(refusal.code, IpcErrorCode::Stack));
         assert!(matches!(
             refusal.refusal,
             Some(IpcRefusal::Stack { reason: IpcStackRefusal::ForeignToolBusy })
         ));
-        assert!(
-            ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
-                .await
-                .unwrap()
-                .is_empty()
-        );
+        assert!(ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path)
+            .await
+            .unwrap()
+            .is_empty());
         assert_metadata_bytes_unchanged(&metadata_paths, &metadata_before);
         busy.push(tool);
     }

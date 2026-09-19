@@ -162,6 +162,10 @@ function stackOperation(): StackOperation {
         backupRef: `refs/gitvane/stack-backup/${STACK_BRANCH}`,
       },
     }],
+    mergeBaseCollapses: [{
+      branchName: STACK_BRANCH,
+      collapse: { forkOid: ROOT_SHA, graphMergeBaseOid: ROOT_SHA, recoveredAnchorOid: HEAD_SHA },
+    }],
     createdAtUnixMs: STACK_TIMESTAMP_MS, updatedAtUnixMs: STACK_TIMESTAMP_MS,
   }
 }

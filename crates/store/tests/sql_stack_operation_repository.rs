@@ -33,6 +33,7 @@ fn operation_with_id(id: RecordId, state: StackOperationStateRecord) -> StackOpe
         kind: StoredStackOperationKind::Restack,
         state,
         steps: Vec::new(),
+        merge_base_collapses: Vec::new(),
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     }

@@ -298,6 +298,7 @@ fn write_import_and_delete_are_blocked_while_an_operation_is_incomplete() {
         kind: StoredStackOperationKind::Restack,
         state: StackOperationStateRecord::Running,
         steps: Vec::new(),
+        merge_base_collapses: Vec::new(),
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     };

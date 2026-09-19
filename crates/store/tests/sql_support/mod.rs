@@ -408,6 +408,7 @@ pub fn stack_operation(
         kind: StoredStackOperationKind::Restack,
         state,
         steps,
+        merge_base_collapses: Vec::new(),
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     }

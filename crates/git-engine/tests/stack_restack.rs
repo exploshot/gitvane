@@ -21,8 +21,8 @@ use git_engine::{
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    Stack, StackBackupRestore, StackEdge, StackId, StackMergeDetection, StackMergeKind,
-    StackMergePatchPairing, StackMergeProviderHint, StackNode, StackNodePreview,
+    Stack, StackBackupRestore, StackEdge, StackId, StackMergeBaseCollapse, StackMergeDetection,
+    StackMergeKind, StackMergePatchPairing, StackMergeProviderHint, StackNode, StackNodePreview,
     StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
     StackOperationState, StackOperationStep, StackPauseReason, StackPreview, StackPreviewEdge,
     StackProvenance, StackResolutionTier, StackStepAction, StackStepState, STACK_SCHEMA_VERSION,
@@ -500,6 +500,17 @@ fn tier_of(operation: &StackOperation, branch_name: &str) -> Option<StackResolut
         .find(|step| step.branch_name == branch_name)
         .expect("the journal must carry a step for this branch")
         .resolution
+}
+
+fn collapse_of<'o>(
+    operation: &'o StackOperation,
+    branch_name: &str,
+) -> Option<&'o StackMergeBaseCollapse> {
+    operation
+        .merge_base_collapses
+        .iter()
+        .find(|entry| entry.branch_name == branch_name)
+        .map(|entry| &entry.collapse)
 }
 
 fn tier_for_verdict(verdict: StackNodePreviewVerdict) -> Option<StackResolutionTier> {
@@ -2477,6 +2488,130 @@ fn preview_reports_no_merge_base_collapse_when_the_parent_was_never_rewritten() 
     assert_eq!(preview.nodes.len(), LINEAR_BRANCHES.len());
     assert!(!preview.nodes.is_empty(), "the preview must contain the stack's nodes");
     assert!(preview.nodes.iter().all(|node| node.merge_base_collapse.is_none()));
+}
+
+// NGG-449: the collapse diagnostic is only computable while the restack replays, so
+// the operation journal has to carry it across a continue on the node that paused.
+#[test]
+fn a_journalled_merge_base_collapse_survives_a_continue_on_the_node_that_carried_it() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-collapse-survives-continue",
+        TRUNK_TOUCHING_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused_branches(&operation), vec![PR3_BRANCH]);
+    assert!(
+        !operation.merge_base_collapses.is_empty(),
+        "the paused operation must journal the collapse its replay computed"
+    );
+    let before = collapse_of(&operation, PR3_BRANCH)
+        .expect("pr3 must journal its collapsed merge base")
+        .clone();
+
+    resolve_pause(&operation, PR3_BRANCH, ANCHOR_HAND_RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, PR3_BRANCH, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert!(
+        !completed.merge_base_collapses.is_empty(),
+        "the resumed operation must still journal the collapse"
+    );
+    assert_eq!(collapse_of(&completed, PR3_BRANCH), Some(&before));
+    assert_eq!(journal.operation.as_ref(), Some(&completed));
+}
+
+// NGG-449: skipping the paused node must not erase the diagnostic that explains why
+// its merge base was unusable in the first place.
+#[test]
+fn a_journalled_merge_base_collapse_survives_a_skip_on_the_node_that_carried_it() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-collapse-survives-skip",
+        TRUNK_TOUCHING_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused_branches(&operation), vec![PR3_BRANCH]);
+    let before = collapse_of(&operation, PR3_BRANCH)
+        .expect("pr3 must journal its collapsed merge base")
+        .clone();
+
+    let completed = run_skip(&scenario, &operation, PR3_BRANCH, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert!(
+        !completed.merge_base_collapses.is_empty(),
+        "a skipped node keeps the collapse the replay recorded for it"
+    );
+    assert_eq!(collapse_of(&completed, PR3_BRANCH), Some(&before));
+}
+
+// NGG-449: aborting appends no step, so a per-step journal could not carry the
+// diagnostic; the operation-level record must still describe the collapse.
+#[test]
+fn a_journalled_merge_base_collapse_survives_an_abort() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-collapse-survives-abort",
+        TRUNK_TOUCHING_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused_branches(&operation), vec![PR3_BRANCH]);
+    let before = collapse_of(&operation, PR3_BRANCH)
+        .expect("pr3 must journal its collapsed merge base")
+        .clone();
+
+    let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
+
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    assert!(
+        !aborted.merge_base_collapses.is_empty(),
+        "an aborted operation keeps the collapse the replay recorded"
+    );
+    assert_eq!(collapse_of(&aborted, PR3_BRANCH), Some(&before));
+}
+
+// NGG-449: the other direction. pr4 never reached the anchor machinery, and a linear
+// stack never collapses at all, so neither may acquire a diagnostic on a resume.
+#[test]
+fn a_node_without_a_collapsed_merge_base_never_acquires_one_on_a_continue() {
+    let scenario = synthetic_anchor_fixture(
+        "restack-collapse-not-fabricated",
+        TRUNK_TOUCHING_EDIT_CONTENT,
+        PR3_REVERT_CONTENT,
+    );
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert!(collapse_of(&operation, PR4_BRANCH).is_none());
+
+    resolve_pause(&operation, PR3_BRANCH, ANCHOR_HAND_RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, PR3_BRANCH, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert!(
+        !completed.merge_base_collapses.is_empty(),
+        "the journal must stay populated so the absence below is a real absence"
+    );
+    assert!(collapse_of(&completed, PR4_BRANCH).is_none());
+}
+
+// NGG-449: a stack whose parent was never rewritten journals no collapse at all.
+#[test]
+fn a_linear_restack_journals_no_merge_base_collapse() {
+    let scenario = linear_scenario("restack-collapse-absent-on-linear");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert!(!operation.steps.is_empty(), "the linear restack must journal its ref updates");
+    assert!(operation.merge_base_collapses.is_empty());
 }
 
 // NGG-372 M2: preserve clean replay across a trunk line insertion.

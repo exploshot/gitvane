@@ -228,6 +228,7 @@ async fn apply_stack_restack_rejects_a_stale_preview_without_writing_a_journal_e
             kind: store::StoredStackOperationKind::Restack,
             state: store::StackOperationStateRecord::Running,
             steps: Vec::new(),
+            merge_base_collapses: Vec::new(),
             created_at_unix_ms: 0,
             updated_at_unix_ms: 0,
         })
@@ -344,6 +345,7 @@ async fn cancelling_a_queued_apply_returns_cancelled_without_an_incomplete_opera
             kind: store::StoredStackOperationKind::Restack,
             state: store::StackOperationStateRecord::Running,
             steps: Vec::new(),
+            merge_base_collapses: Vec::new(),
             created_at_unix_ms: 0,
             updated_at_unix_ms: 0,
         })
@@ -568,6 +570,7 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
             kind: store::StoredStackOperationKind::Restack,
             state: store::StackOperationStateRecord::Running,
             steps: Vec::new(),
+            merge_base_collapses: Vec::new(),
             created_at_unix_ms: 0,
             updated_at_unix_ms: 0,
         })
@@ -1459,6 +1462,7 @@ async fn restore_stack_backup_refuses_an_operation_that_is_not_a_restack() {
             kind: store::StoredStackOperationKind::Submit,
             state: store::StackOperationStateRecord::Completed,
             steps: Vec::new(),
+            merge_base_collapses: Vec::new(),
             created_at_unix_ms: 0,
             updated_at_unix_ms: 0,
         })
@@ -1496,6 +1500,7 @@ async fn restore_stack_backup_refuses_while_another_operation_on_the_stack_is_in
             kind: store::StoredStackOperationKind::Restack,
             state: store::StackOperationStateRecord::Running,
             steps: Vec::new(),
+            merge_base_collapses: Vec::new(),
             created_at_unix_ms: 0,
             updated_at_unix_ms: 0,
         })
@@ -1620,6 +1625,7 @@ async fn restore_stack_backup_refuses_an_operation_whose_step_never_settled() {
                 state: store::StoredStackStepState::Pending,
                 resolution: None,
             }],
+            merge_base_collapses: Vec::new(),
             created_at_unix_ms: 0,
             updated_at_unix_ms: 0,
         })

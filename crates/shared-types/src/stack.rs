@@ -396,6 +396,7 @@ pub struct StackOperation {
     pub kind: StackOperationKind,
     pub state: StackOperationState,
     pub steps: Vec<StackOperationStep>,
+    pub merge_base_collapses: Vec<StackNodeMergeBaseCollapse>,
     pub created_at_unix_ms: i64,
     pub updated_at_unix_ms: i64,
 }
@@ -425,6 +426,13 @@ pub struct StackMergeBaseCollapse {
     pub fork_oid: String,
     pub graph_merge_base_oid: String,
     pub recovered_anchor_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackNodeMergeBaseCollapse {
+    pub branch_name: String,
+    pub collapse: StackMergeBaseCollapse,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

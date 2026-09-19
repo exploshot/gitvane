@@ -263,6 +263,7 @@ diesel::table! {
         failure_detail -> Nullable<Text>,
         created_at -> BigInt,
         updated_at -> BigInt,
+        merge_base_collapse_json -> Nullable<Text>,
     }
 }
 

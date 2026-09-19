@@ -18,10 +18,11 @@ use crate::sql::schema::{
     stack_provider_binding, worktree,
 };
 use crate::sql::stack_records::{
-    deserialize_pauses, deserialize_step_action, serialize_pauses, serialize_step_action,
-    StackEdgeRecord, StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord,
-    StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
-    StackProvenanceRecord, StackProviderBindingDetails, StackRecord,
+    deserialize_merge_base_collapses, deserialize_pauses, deserialize_step_action,
+    serialize_merge_base_collapses, serialize_pauses, serialize_step_action, StackEdgeRecord,
+    StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
+    StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord,
+    StackProviderBindingDetails, StackRecord,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, CredentialReference, DiffSide, LocalDirectoryPath, ProviderHost,
@@ -1078,6 +1079,7 @@ pub(crate) struct DbStackOperation {
     pub(crate) failure_detail: Option<String>,
     pub(crate) created_at: i64,
     pub(crate) updated_at: i64,
+    pub(crate) merge_base_collapse_json: Option<String>,
 }
 
 #[derive(Debug, Insertable)]
@@ -1093,6 +1095,7 @@ pub(crate) struct DbNewStackOperation {
     pub(crate) failure_detail: Option<String>,
     pub(crate) created_at: i64,
     pub(crate) updated_at: i64,
+    pub(crate) merge_base_collapse_json: Option<String>,
 }
 
 fn operation_state_from_columns(
@@ -1152,6 +1155,8 @@ impl DbStackOperation {
     ) -> Result<StackOperationRecord> {
         let state =
             operation_state_from_columns(self.state, self.paused_json, self.failure_detail)?;
+        let merge_base_collapses =
+            deserialize_merge_base_collapses(self.merge_base_collapse_json.as_deref())?;
         let record = StackOperationRecord {
             id: self.id,
             stack_id: self.stack_id,
@@ -1159,6 +1164,7 @@ impl DbStackOperation {
             kind: self.kind,
             state,
             steps,
+            merge_base_collapses,
             created_at_unix_ms: self.created_at,
             updated_at_unix_ms: self.updated_at,
         };
@@ -1170,6 +1176,8 @@ impl DbStackOperation {
 impl DbNewStackOperation {
     pub(crate) fn from_record(record: &StackOperationRecord) -> Result<Self> {
         let (state, paused_json, failure_detail) = operation_state_to_columns(&record.state)?;
+        let merge_base_collapse_json =
+            serialize_merge_base_collapses(&record.merge_base_collapses)?;
         Ok(Self {
             id: record.id.clone(),
             stack_id: record.stack_id.clone(),
@@ -1180,6 +1188,7 @@ impl DbNewStackOperation {
             failure_detail,
             created_at: record.created_at_unix_ms,
             updated_at: record.updated_at_unix_ms,
+            merge_base_collapse_json,
         })
     }
 }

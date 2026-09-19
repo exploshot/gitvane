@@ -4,10 +4,10 @@ use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::Stack as DtoStack;
 use shared_types::{
     ForeignStackTool, StackEdge, StackForeignSnapshot, StackId,
-    StackImportRecord as DtoImportRecord, StackNativeChainOverride, StackNode, StackOperation,
-    StackOperationId, StackOperationKind, StackOperationState, StackOperationStep, StackPause,
-    StackPauseReason, StackProvenance, StackProviderBinding, StackResolutionTier, StackStepAction,
-    StackStepState,
+    StackImportRecord as DtoImportRecord, StackMergeBaseCollapse, StackNativeChainOverride,
+    StackNode, StackNodeMergeBaseCollapse, StackOperation, StackOperationId, StackOperationKind,
+    StackOperationState, StackOperationStep, StackPause, StackPauseReason, StackProvenance,
+    StackProviderBinding, StackResolutionTier, StackStepAction, StackStepState,
 };
 
 const CHANGE_REQUEST_NUMBER_OUT_OF_RANGE: &str = "change request number does not fit its store";
@@ -218,6 +218,30 @@ pub fn stored_stack_operation_step_to_dto(
     })
 }
 
+fn stack_node_merge_base_collapse_to_stored(
+    collapse: &StackNodeMergeBaseCollapse,
+) -> store::StoredStackMergeBaseCollapse {
+    store::StoredStackMergeBaseCollapse {
+        branch_name: collapse.branch_name.clone(),
+        fork_oid: collapse.collapse.fork_oid.clone(),
+        graph_merge_base_oid: collapse.collapse.graph_merge_base_oid.clone(),
+        recovered_anchor_oid: collapse.collapse.recovered_anchor_oid.clone(),
+    }
+}
+
+fn stored_merge_base_collapse_to_dto(
+    collapse: store::StoredStackMergeBaseCollapse,
+) -> StackNodeMergeBaseCollapse {
+    StackNodeMergeBaseCollapse {
+        branch_name: collapse.branch_name,
+        collapse: StackMergeBaseCollapse {
+            fork_oid: collapse.fork_oid,
+            graph_merge_base_oid: collapse.graph_merge_base_oid,
+            recovered_anchor_oid: collapse.recovered_anchor_oid,
+        },
+    }
+}
+
 fn stack_pause_to_stored(pause: &StackPause) -> store::StoredStackPause {
     store::StoredStackPause {
         branch_name: pause.branch_name.clone(),
@@ -298,6 +322,11 @@ pub fn stack_operation_to_stored(
             .iter()
             .map(stack_operation_step_to_stored)
             .collect::<Result<Vec<_>>>()?,
+        merge_base_collapses: operation
+            .merge_base_collapses
+            .iter()
+            .map(stack_node_merge_base_collapse_to_stored)
+            .collect(),
         created_at_unix_ms: operation.created_at_unix_ms,
         updated_at_unix_ms: operation.updated_at_unix_ms,
     })
@@ -316,6 +345,11 @@ pub fn stored_stack_operation_to_dto(
         kind: stored_stack_operation_kind_to_dto(record.kind),
         state: stored_stack_operation_state_to_dto(record.state),
         steps,
+        merge_base_collapses: record
+            .merge_base_collapses
+            .into_iter()
+            .map(stored_merge_base_collapse_to_dto)
+            .collect(),
         created_at_unix_ms: record.created_at_unix_ms,
         updated_at_unix_ms: record.updated_at_unix_ms,
     })

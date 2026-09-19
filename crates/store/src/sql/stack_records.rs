@@ -1,9 +1,9 @@
 use shared_errors::{Error, Result};
 
 use crate::sql::limits::{
-    STACK_FAILURE_DETAIL_MAX_BYTES, STACK_MAX_BINDINGS, STACK_MAX_EDGES,
-    STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES, STACK_MAX_STEPS_PER_OPERATION,
-    STACK_PAUSES_MAX_JSON_BYTES, STACK_STEP_ACTION_MAX_JSON_BYTES,
+    STACK_COLLAPSES_MAX_JSON_BYTES, STACK_FAILURE_DETAIL_MAX_BYTES, STACK_MAX_BINDINGS,
+    STACK_MAX_EDGES, STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES,
+    STACK_MAX_STEPS_PER_OPERATION, STACK_PAUSES_MAX_JSON_BYTES, STACK_STEP_ACTION_MAX_JSON_BYTES,
 };
 use crate::sql::records::MAX_TEXT_FIELD_BYTES;
 use crate::sql::types::{
@@ -40,6 +40,11 @@ const MALFORMED_STEP_ACTION_JSON: &str = "serialized stack step action json is i
 const OVERSIZED_STEP_ACTION_JSON: &str = "serialized stack step action json exceeds byte limit";
 const MALFORMED_PAUSES_JSON: &str = "serialized stack pause json is invalid";
 const OVERSIZED_PAUSES_JSON: &str = "serialized stack pause json exceeds byte limit";
+const MALFORMED_COLLAPSE_JSON: &str = "serialized stack merge base collapse json is invalid";
+const OVERSIZED_COLLAPSE_JSON: &str =
+    "serialized stack merge base collapse json exceeds byte limit";
+const TOO_MANY_COLLAPSES: &str = "stack merge base collapse count exceeds limit";
+const DUPLICATE_COLLAPSE_BRANCH: &str = "stack merge base collapse branch name is duplicated";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackProvenanceRecord {
@@ -363,6 +368,74 @@ pub(crate) fn deserialize_pauses(raw: &str) -> Result<Vec<StoredStackPause>> {
         .map_err(|error| Error::Validation { reason: format!("{MALFORMED_PAUSES_JSON}: {error}") })
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct StoredStackMergeBaseCollapse {
+    pub branch_name: String,
+    pub fork_oid: String,
+    pub graph_merge_base_oid: String,
+    pub recovered_anchor_oid: Option<String>,
+}
+
+pub(crate) fn serialize_merge_base_collapses(
+    collapses: &[StoredStackMergeBaseCollapse],
+) -> Result<Option<String>> {
+    if collapses.is_empty() {
+        return Ok(None);
+    }
+    let serialized = serde_json::to_string(collapses).map_err(|error| Error::Validation {
+        reason: format!("{MALFORMED_COLLAPSE_JSON}: {error}"),
+    })?;
+    if serialized.len() > STACK_COLLAPSES_MAX_JSON_BYTES {
+        return Err(oversized_collapse_json(serialized.len()));
+    }
+    Ok(Some(serialized))
+}
+
+pub(crate) fn deserialize_merge_base_collapses(
+    raw: Option<&str>,
+) -> Result<Vec<StoredStackMergeBaseCollapse>> {
+    let Some(raw) = raw else {
+        return Ok(Vec::new());
+    };
+    if raw.len() > STACK_COLLAPSES_MAX_JSON_BYTES {
+        return Err(oversized_collapse_json(raw.len()));
+    }
+    serde_json::from_str(raw).map_err(|error| Error::Validation {
+        reason: format!("{MALFORMED_COLLAPSE_JSON}: {error}"),
+    })
+}
+
+fn oversized_collapse_json(len: usize) -> Error {
+    Error::Validation {
+        reason: format!(
+            "{OVERSIZED_COLLAPSE_JSON}: {len} exceeds {STACK_COLLAPSES_MAX_JSON_BYTES}"
+        ),
+    }
+}
+
+fn validate_merge_base_collapses(collapses: &[StoredStackMergeBaseCollapse]) -> Result<()> {
+    if collapses.len() > STACK_MAX_NODES {
+        return Err(Error::Validation {
+            reason: format!("{TOO_MANY_COLLAPSES}: {} exceeds {STACK_MAX_NODES}", collapses.len()),
+        });
+    }
+    let mut seen = std::collections::HashSet::with_capacity(collapses.len());
+    for collapse in collapses {
+        validate_text_field(&collapse.branch_name)?;
+        validate_text_field(&collapse.fork_oid)?;
+        validate_text_field(&collapse.graph_merge_base_oid)?;
+        if let Some(anchor) = &collapse.recovered_anchor_oid {
+            validate_text_field(anchor)?;
+        }
+        if !seen.insert(collapse.branch_name.as_str()) {
+            return Err(Error::Validation {
+                reason: format!("{DUPLICATE_COLLAPSE_BRANCH}: {}", collapse.branch_name),
+            });
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StackOperationStateRecord {
     Planned,
@@ -420,6 +493,7 @@ pub struct StackOperationRecord {
     pub kind: StoredStackOperationKind,
     pub state: StackOperationStateRecord,
     pub steps: Vec<StackOperationStepRecord>,
+    pub merge_base_collapses: Vec<StoredStackMergeBaseCollapse>,
     pub created_at_unix_ms: i64,
     pub updated_at_unix_ms: i64,
 }
@@ -431,6 +505,7 @@ impl StackOperationRecord {
         validate_non_negative_timestamp(self.created_at_unix_ms)?;
         validate_non_negative_timestamp(self.updated_at_unix_ms)?;
         self.state.validated()?;
+        validate_merge_base_collapses(&self.merge_base_collapses)?;
         validate_steps_from(0, &self.steps)
     }
 }

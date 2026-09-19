@@ -9,10 +9,11 @@ use std::path::Path;
 use git2::{Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    StackAffectedRef, StackBackupRestore, StackId, StackMergeBaseCollapse, StackNodePreview,
-    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
-    StackOperationState, StackOperationStep, StackPause, StackPauseReason, StackPreview,
-    StackPreviewEdge, StackResolutionTier, StackRestoredRef, StackStepAction, StackStepState,
+    StackAffectedRef, StackBackupRestore, StackId, StackMergeBaseCollapse,
+    StackNodeMergeBaseCollapse, StackNodePreview, StackNodePreviewVerdict, StackOperation,
+    StackOperationId, StackOperationKind, StackOperationState, StackOperationStep, StackPause,
+    StackPauseReason, StackPreview, StackPreviewEdge, StackResolutionTier, StackRestoredRef,
+    StackStepAction, StackStepState,
 };
 
 use crate::repository::{git_err, open_repository};
@@ -180,6 +181,7 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
         kind: StackOperationKind::Restack,
         state: StackOperationState::Planned,
         steps,
+        merge_base_collapses: node_merge_base_collapses(&outcomes, &collapses),
         created_at_unix_ms: context.now_unix_ms,
         updated_at_unix_ms: context.now_unix_ms,
     };
@@ -1140,6 +1142,21 @@ fn plan_names(plan: &[RestoreEntry]) -> BTreeSet<&str> {
 
 fn move_names(moves: &[BranchMove]) -> BTreeSet<&str> {
     moves.iter().map(|branch_move| branch_move.branch_name.as_str()).collect()
+}
+
+fn node_merge_base_collapses(
+    outcomes: &[LineOutcome<'_>],
+    collapses: &BTreeMap<String, StackMergeBaseCollapse>,
+) -> Vec<StackNodeMergeBaseCollapse> {
+    outcomes
+        .iter()
+        .filter_map(|entry| {
+            collapses.get(&entry.line.branch_name).map(|collapse| StackNodeMergeBaseCollapse {
+                branch_name: entry.line.branch_name.clone(),
+                collapse: collapse.clone(),
+            })
+        })
+        .collect()
 }
 
 fn resolution_tiers(outcomes: &[LineOutcome<'_>]) -> BTreeMap<String, StackResolutionTier> {

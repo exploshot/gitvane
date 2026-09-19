@@ -41,6 +41,7 @@ import {
   stackEdge,
   stackImportOutcomeFixture,
   stackNode,
+  stackNodeMergeBaseCollapseFixture,
   stackNodePreview,
   stackOperationFixture,
   stackPause,
@@ -429,6 +430,52 @@ describe('GcStackPanel', () => {
     expect(mockCommands.continueStackRestack).toHaveBeenCalledTimes(1)
     expect(mockCommands.continueStackRestack.mock.calls[0].slice(0, 3)).toEqual([repoPath, paused.id, pause.branchName])
     expect(store.stateFor(repoPath).operation?.state.kind).toBe('completed')
+  })
+
+  it('keeps the merge-base collapse badge after a continue clears the preview', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    const collapsedBranch = 'feature/c'
+    const collapse = preview.nodes.find((node) => node.branchName === collapsedBranch)?.mergeBaseCollapse
+    expect(collapse).toBeTruthy()
+    const expectedTitle = STACK_COPY.mergeBaseCollapseRecovered(
+      collapse?.graphMergeBaseOid ?? '',
+      collapse?.recoveredAnchorOid ?? '',
+    )
+    const journalled = [stackNodeMergeBaseCollapseFixture(collapsedBranch)]
+    const pause = stackPause(collapsedBranch)
+    const paused = stackOperationFixture({ state: { kind: 'paused', pauses: [pause] }, mergeBaseCollapses: journalled })
+    const continued = stackOperationFixture({ mergeBaseCollapses: journalled })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(paused))
+    mockCommands.continueStackRestack.mockResolvedValue(ok(continued))
+
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get(`[data-stack-merge-base-collapse="${collapsedBranch}"]`).attributes('title')).toBe(expectedTitle)
+
+    await wrapper.get('[data-stack-continue]').trigger('click')
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).preview).toBeNull()
+    expect(store.stateFor(repoPath).operation?.mergeBaseCollapses).toHaveLength(journalled.length)
+    expect(journalled.length).toBeGreaterThan(0)
+    const badge = wrapper.get(`[data-stack-merge-base-collapse="${collapsedBranch}"]`)
+    expect(badge.text()).toBe(STACK_COPY.mergeBaseCollapseBadge)
+    expect(badge.attributes('title')).toBe(expectedTitle)
+
+    const otherBranches = stackRows(wrapper)
+      .map((row) => row.props('branchName') as string)
+      .filter((branchName) => branchName !== collapsedBranch)
+    expect(otherBranches.length).toBeGreaterThan(0)
+    otherBranches.forEach((branchName) => {
+      expect(wrapper.find(`[data-stack-merge-base-collapse="${branchName}"]`).exists()).toBe(false)
+    })
   })
 
   it('offers abort for a running operation that has no pause to continue', async () => {

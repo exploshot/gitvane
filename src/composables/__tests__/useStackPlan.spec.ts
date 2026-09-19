@@ -17,6 +17,7 @@ import {
   isStackOperationList,
   isStackPreview,
   mergeBaseCollapseForBranch,
+  mergeBaseCollapseForOperation,
   orderStackNodes,
   resolutionTierForBranch,
   stackPreviewHasConflicts,
@@ -45,6 +46,7 @@ import {
   RESTACKED_B_SHA,
   stackBackupRestoreFixture,
   stackMergeBaseCollapseFixture,
+  stackNodeMergeBaseCollapseFixture,
   stackNodePreview,
   stackOperationFixture,
   stackPreviewFixture,
@@ -90,6 +92,27 @@ describe('useStackPlan type guards', () => {
       expect(resolutionTierForBranch(operation, step.branchName)).toBe(step.resolution)
     })
     expect(resolutionTierForBranch(operation, 'feature/never-journalled')).toBeNull()
+  })
+
+  it('reads back the merge base collapse the operation journalled for each branch', () => {
+    const journalled = [stackNodeMergeBaseCollapseFixture('feature/c')]
+    expect(journalled.length).toBeGreaterThan(0)
+    const operation = stackOperationFixture({ mergeBaseCollapses: journalled })
+    expect(isStackOperation(operation)).toBe(true)
+    journalled.forEach((entry) => {
+      expect(mergeBaseCollapseForOperation(operation, entry.branchName)).toEqual(entry.collapse)
+    })
+    expect(mergeBaseCollapseForOperation(operation, 'feature/never-collapsed')).toBeNull()
+    expect(mergeBaseCollapseForOperation(stackOperationFixture(), 'feature/c')).toBeNull()
+  })
+
+  it('rejects an operation whose journalled merge base collapse is malformed or missing', () => {
+    const operation = stackOperationFixture({ mergeBaseCollapses: [stackNodeMergeBaseCollapseFixture('feature/c')] })
+    const withoutCollapses: Record<string, unknown> = { ...operation }
+    delete withoutCollapses.mergeBaseCollapses
+    expect(isStackOperation(withoutCollapses)).toBe(false)
+    expect(isStackOperation({ ...operation, mergeBaseCollapses: [{ branchName: 'feature/c' }] })).toBe(false)
+    expect(isStackOperation({ ...operation, mergeBaseCollapses: [] })).toBe(true)
   })
 
   it('rejects an operation step whose resolution tier is not a modelled variant', () => {

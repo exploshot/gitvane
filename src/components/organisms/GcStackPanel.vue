@@ -12,7 +12,7 @@ import GcStackRecoveryBanner from '@/components/molecules/GcStackRecoveryBanner.
 import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.vue'
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
-import { computeStackNextSteps, mergeBaseCollapseForBranch, orderStackNodes, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
+import { computeStackNextSteps, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
 import {
   FOREIGN_STACK_TOOL_LABELS,
   STACK_ABORTABLE_OPERATION_STATES,
@@ -95,7 +95,10 @@ function nodeVerdict(branchName: string): StackNodePreviewVerdict {
 }
 
 function nodeMergeBaseCollapse(branchName: string): StackMergeBaseCollapse | null {
-  return state.value.preview === null ? null : mergeBaseCollapseForBranch(state.value.preview, branchName)
+  if (state.value.preview !== null) {
+    return mergeBaseCollapseForBranch(state.value.preview, branchName)
+  }
+  return operation.value === null ? null : mergeBaseCollapseForOperation(operation.value, branchName)
 }
 
 function nodeResolutionTier(branchName: string): StackResolutionTier | null {

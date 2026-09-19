@@ -117,14 +117,14 @@ pub use stack::{
     StackImportRecord, StackMembershipChoice, StackMembershipKeep, StackMergeBaseCollapse,
     StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint,
     StackMergedParent, StackNativeChainOverride, StackNavigationJoin, StackNavigationLink,
-    StackNavigationPosition, StackNavigationView, StackNode, StackNodeOutcome, StackNodePreview,
-    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
-    StackOperationState, StackOperationStep, StackOverrideRejectionReason, StackPause,
-    StackPauseReason, StackPreview, StackPreviewEdge, StackProjectedBase, StackProjectedChain,
-    StackProvenance, StackProviderBinding, StackProviderProjection, StackReconciliation,
-    StackRejectedOverride, StackResolutionTier, StackRestoredRef, StackStepAction, StackStepState,
-    StackUnimportableItem, StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason,
-    STACK_SCHEMA_VERSION,
+    StackNavigationPosition, StackNavigationView, StackNode, StackNodeMergeBaseCollapse,
+    StackNodeOutcome, StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
+    StackOperationKind, StackOperationState, StackOperationStep, StackOverrideRejectionReason,
+    StackPause, StackPauseReason, StackPreview, StackPreviewEdge, StackProjectedBase,
+    StackProjectedChain, StackProvenance, StackProviderBinding, StackProviderProjection,
+    StackReconciliation, StackRejectedOverride, StackResolutionTier, StackRestoredRef,
+    StackStepAction, StackStepState, StackUnimportableItem, StackUnimportableReason,
+    StackUnprojectedEdge, StackUnprojectedReason, STACK_SCHEMA_VERSION,
 };
 
 pub mod submodule;

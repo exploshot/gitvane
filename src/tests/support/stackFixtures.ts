@@ -9,6 +9,7 @@ import type {
   StackMergeBaseCollapse,
   StackMergeDetection,
   StackNode,
+  StackNodeMergeBaseCollapse,
   StackNodePreview,
   StackNodePreviewVerdict,
   StackOperation,
@@ -136,6 +137,13 @@ export function stackMergeBaseCollapseFixture(overrides: Partial<StackMergeBaseC
   }
 }
 
+export function stackNodeMergeBaseCollapseFixture(
+  branchName: string,
+  overrides: Partial<StackMergeBaseCollapse> = {},
+): StackNodeMergeBaseCollapse {
+  return { branchName, collapse: stackMergeBaseCollapseFixture(overrides) }
+}
+
 const DIAMOND_PREVIEW_EDGE_TOPOLOGY: ReadonlyArray<{ childBranch: string; parentBranch: string; primary: boolean }> = [
   { childBranch: 'feature/a', parentBranch: 'main', primary: true },
   { childBranch: 'feature/b', parentBranch: 'feature/a', primary: true },
@@ -244,6 +252,7 @@ export function stackOperationFixture(overrides: Partial<StackOperation> = {}): 
       refUpdateStep(0, 'feature/b', NODE_B_SHA, RESTACKED_B_SHA),
       refUpdateStep(1, 'feature/c', NODE_C_SHA, RESTACKED_C_SHA, 'applied', 'syntheticAnchor'),
     ],
+    mergeBaseCollapses: [],
     createdAtUnixMs: 1_788_512_400_000,
     updatedAtUnixMs: 1_788_512_400_000,
     ...overrides,

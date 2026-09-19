@@ -10,6 +10,7 @@ import type {
   StackMergeKind,
   StackMergePatchPairing,
   StackNode,
+  StackNodeMergeBaseCollapse,
   StackNodePreview,
   StackNodePreviewVerdict,
   StackOperation,
@@ -78,6 +79,10 @@ function isStackMergeBaseCollapse(value: unknown): value is StackMergeBaseCollap
     (value.recoveredAnchorOid === null || typeof value.recoveredAnchorOid === 'string')
 }
 
+function isStackNodeMergeBaseCollapse(value: unknown): value is StackNodeMergeBaseCollapse {
+  return record(value) && typeof value.branchName === 'string' && isStackMergeBaseCollapse(value.collapse)
+}
+
 function isStackNodePreview(value: unknown): value is StackNodePreview {
   return record(value) && typeof value.branchName === 'string' && isStackNodePreviewVerdict(value.verdict) &&
     (value.mergeBaseCollapse === null || isStackMergeBaseCollapse(value.mergeBaseCollapse))
@@ -128,7 +133,8 @@ function isStackOperationStep(value: unknown): value is StackOperationStep {
 export function isStackOperation(value: unknown): value is StackOperation {
   return record(value) && typeof value.id === 'string' && typeof value.stackId === 'string' &&
     record(value.state) && isStackOperationStateKind(value.state.kind) &&
-    Array.isArray(value.steps) && value.steps.every(isStackOperationStep)
+    Array.isArray(value.steps) && value.steps.every(isStackOperationStep) &&
+    Array.isArray(value.mergeBaseCollapses) && value.mergeBaseCollapses.every(isStackNodeMergeBaseCollapse)
 }
 
 // see NGG-403: the journal carries the tier the restack actually used, so a
@@ -139,6 +145,15 @@ export function resolutionTierForBranch(operation: StackOperation, branchName: s
     .map((step) => step.resolution)
     .filter(isStackResolutionTier)
   return journalled.at(-1) ?? null
+}
+
+// see NGG-449: the operation carries the collapse diagnostic computed at apply
+// time, so continue, skip and abort still describe a collapsed merge base.
+export function mergeBaseCollapseForOperation(
+  operation: StackOperation,
+  branchName: string,
+): StackMergeBaseCollapse | null {
+  return operation.mergeBaseCollapses.find((entry) => entry.branchName === branchName)?.collapse ?? null
 }
 
 export function isStackOperationList(value: unknown): value is StackOperation[] {

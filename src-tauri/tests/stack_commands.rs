@@ -1097,16 +1097,14 @@ async fn detect_stack_merge_reports_not_merged_and_rejects_a_fork_that_is_not_an
 async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unmerged_detections() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
-    build_linear_two_node_stack(path);
+    let stack = build_linear_two_node_stack(path);
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    store.write_stack(ngg::stack_convert::stack_to_stored(&stack, 1, 1).unwrap()).await.unwrap();
+    let edge = stack.edges.iter().find(|edge| edge.child_branch == BRANCH_B).unwrap().clone();
     enroll(path);
     let repo_path = path.to_str().unwrap().to_string();
 
-    let edge = StackEdge {
-        child_branch: BRANCH_B.to_string(),
-        parent_branch: BRANCH_A.to_string(),
-        fork_oid: "0".repeat(40),
-        primary: true,
-    };
     let branch_a_tip = git(path, &["rev-parse", BRANCH_A]);
     let merged = StackMergeDetection::Merged {
         merge_kind: StackMergeKind::MergeCommit,
@@ -1117,7 +1115,9 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     // supplies a Merged detection is refused on the repository state, not on
     // the strength of its own argument.
     let forged = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        store.clone(),
         repo_path.clone(),
+        stack.id.as_str().to_string(),
         edge.clone(),
         TRUNK_BRANCH.to_string(),
         branch_a_tip.clone(),
@@ -1132,7 +1132,9 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     );
 
     let error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        store.clone(),
         repo_path.clone(),
+        stack.id.as_str().to_string(),
         edge.clone(),
         TRUNK_BRANCH.to_string(),
         branch_a_tip.clone(),
@@ -1147,7 +1149,9 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     );
 
     let missing_branch_error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        store.clone(),
         repo_path.clone(),
+        stack.id.as_str().to_string(),
         edge.clone(),
         "does-not-exist".to_string(),
         branch_a_tip.clone(),
@@ -1165,7 +1169,9 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     );
 
     let invalid_branch_error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        store.clone(),
         repo_path.clone(),
+        stack.id.as_str().to_string(),
         edge.clone(),
         "refs/heads/broken".to_string(),
         branch_a_tip.clone(),
@@ -1183,7 +1189,9 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     );
 
     let empty_branch_error = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        store.clone(),
         repo_path.clone(),
+        stack.id.as_str().to_string(),
         edge.clone(),
         String::new(),
         branch_a_tip.clone(),
@@ -1200,9 +1208,41 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
         Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentTargetBranchEmpty })
     );
 
+    let unchanged = store
+        .load_stack(stack.id.as_str().to_string(), stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(unchanged, ngg::stack_convert::stack_to_stored(&stack, 1, 1).unwrap());
+    let mut stale_edge = edge.clone();
+    stale_edge.fork_oid = UNKNOWN_COMMIT_OID.to_string();
+    let stale = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        store.clone(),
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+        stale_edge,
+        TRUNK_BRANCH.to_string(),
+        branch_a_tip.clone(),
+        merged.clone(),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        stale.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::ReparentEdgeMismatch })
+    );
+    let after_stale = store
+        .load_stack(stack.id.as_str().to_string(), stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_stale, unchanged);
+
     git(path, &["merge", "--no-ff", BRANCH_A, "-m", "merge a into the trunk"]);
     let reparented = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
-        repo_path,
+        store.clone(),
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
         edge,
         TRUNK_BRANCH.to_string(),
         branch_a_tip,
@@ -1210,17 +1250,15 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     )
     .await
     .unwrap();
-    assert_eq!(reparented.parent_branch, TRUNK_BRANCH);
-    assert_eq!(reparented.child_branch, BRANCH_B);
-}
-
-fn reparent_edge() -> StackEdge {
-    StackEdge {
-        child_branch: BRANCH_B.to_string(),
-        parent_branch: BRANCH_A.to_string(),
-        fork_oid: "0".repeat(40),
-        primary: true,
-    }
+    let persisted =
+        ngg::stack_commands::get_stack_impl(&store, repo_path, stack.id.as_str().to_string())
+            .await
+            .unwrap();
+    assert_eq!(persisted, reparented);
+    assert_eq!(persisted.edges.len(), stack.edges.len());
+    let reparented_edge =
+        persisted.edges.iter().find(|edge| edge.child_branch == BRANCH_B).unwrap();
+    assert_eq!(reparented_edge.parent_branch, TRUNK_BRANCH);
 }
 
 // see NGG-428: GitHub and GitLab delete the branch once the merge lands, so
@@ -1229,7 +1267,11 @@ fn reparent_edge() -> StackEdge {
 async fn reparent_stack_onto_merged_upstream_accepts_a_parent_deleted_after_its_merge() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
-    build_linear_two_node_stack(path);
+    let stack = build_linear_two_node_stack(path);
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    store.write_stack(ngg::stack_convert::stack_to_stored(&stack, 1, 1).unwrap()).await.unwrap();
+    let edge = stack.edges.iter().find(|edge| edge.child_branch == BRANCH_B).unwrap().clone();
     enroll(path);
     let repo_path = path.to_str().unwrap().to_string();
     let branch_a_tip = git(path, &["rev-parse", BRANCH_A]);
@@ -1237,8 +1279,10 @@ async fn reparent_stack_onto_merged_upstream_accepts_a_parent_deleted_after_its_
     git(path, &["branch", "-D", BRANCH_A]);
 
     let reparented = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
-        repo_path,
-        reparent_edge(),
+        store.clone(),
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+        edge.clone(),
         TRUNK_BRANCH.to_string(),
         branch_a_tip,
         StackMergeDetection::Merged {
@@ -1248,8 +1292,15 @@ async fn reparent_stack_onto_merged_upstream_accepts_a_parent_deleted_after_its_
     )
     .await
     .unwrap();
-    assert_eq!(reparented.parent_branch, TRUNK_BRANCH);
-    assert_eq!(reparented.child_branch, BRANCH_B);
+    let persisted =
+        ngg::stack_commands::get_stack_impl(&store, repo_path, stack.id.as_str().to_string())
+            .await
+            .unwrap();
+    assert_eq!(persisted, reparented);
+    assert_eq!(persisted.edges.len(), stack.edges.len());
+    let reparented_edge =
+        persisted.edges.iter().find(|edge| edge.child_branch == BRANCH_B).unwrap();
+    assert_eq!(reparented_edge.parent_branch, TRUNK_BRANCH);
 }
 
 // see NGG-428: a gone parent whose work never reached the trunk is a refusal
@@ -1258,7 +1309,11 @@ async fn reparent_stack_onto_merged_upstream_accepts_a_parent_deleted_after_its_
 async fn reparent_stack_onto_merged_upstream_refuses_a_deleted_parent_that_never_merged() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
-    build_linear_two_node_stack(path);
+    let stack = build_linear_two_node_stack(path);
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    store.write_stack(ngg::stack_convert::stack_to_stored(&stack, 1, 1).unwrap()).await.unwrap();
+    let edge = stack.edges.iter().find(|edge| edge.child_branch == BRANCH_B).unwrap().clone();
     enroll(path);
     let repo_path = path.to_str().unwrap().to_string();
     let branch_a_tip = git(path, &["rev-parse", BRANCH_A]);
@@ -1269,8 +1324,10 @@ async fn reparent_stack_onto_merged_upstream_refuses_a_deleted_parent_that_never
     };
 
     let unmerged = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
+        store.clone(),
         repo_path.clone(),
-        reparent_edge(),
+        stack.id.as_str().to_string(),
+        edge.clone(),
         TRUNK_BRANCH.to_string(),
         branch_a_tip,
         merged.clone(),
@@ -1284,8 +1341,10 @@ async fn reparent_stack_onto_merged_upstream_refuses_a_deleted_parent_that_never
     );
 
     let unverifiable = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
-        repo_path,
-        reparent_edge(),
+        store.clone(),
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+        edge.clone(),
         TRUNK_BRANCH.to_string(),
         UNKNOWN_COMMIT_OID.to_string(),
         merged,

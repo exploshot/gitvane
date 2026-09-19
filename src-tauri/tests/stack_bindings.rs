@@ -1,5 +1,6 @@
-const STACK_CONTRACT_TYPES: [&str; 28] = [
+const STACK_CONTRACT_TYPES: [&str; 29] = [
     "Stack",
+    "IpcStackRefusal",
     "StackId",
     "StackForeignSnapshot",
     "StackMergedParent",
@@ -76,7 +77,8 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             .unwrap()
             .to_string()
     };
-    let expectations: [(&str, &[&str], &[&str]); 13] = [
+    let expectations: [(&str, &[&str], &[&str]); 14] = [
+        ("IpcStackRefusal", &["\"reparentEdgeMismatch\""], &[]),
         (
             "StackStepAction",
             &[

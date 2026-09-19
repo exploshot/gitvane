@@ -862,6 +862,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::ReparentDetectionMismatch { .. } => 74,
         StackRejection::ReparentRecordedParentTipUnverifiable { .. } => 75,
         StackRejection::ReparentParentBranchGoneUnmerged { .. } => 76,
+        StackRejection::ReparentEdgeMismatch { .. } => 80,
         StackRejection::CheckedOutBranchStale { .. } => 77,
         StackRejection::StackCheckoutRefreshMainWorktree { .. } => 78,
         StackRejection::StackCheckoutRefreshNothingStale { .. } => 79,
@@ -871,6 +872,13 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
 #[test]
 fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
     let contract_only = [
+        (
+            StackRejection::ReparentEdgeMismatch {
+                stack_id: "stale-stack".to_string(),
+                child_branch: BRANCH_A.to_string(),
+            },
+            BRANCH_A.to_string(),
+        ),
         (
             StackRejection::ExpectedTipMismatch {
                 branch_name: BRANCH_A.to_string(),

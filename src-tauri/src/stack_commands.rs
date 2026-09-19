@@ -44,6 +44,7 @@ const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the l
 const STACK_MUTATION_CANCELLED: &str = "cancelled before the stack mutation began writing";
 const CREATE_STACK_COMMAND: &str = "create_stack";
 const UPDATE_STACK_COMMAND: &str = "update_stack";
+const REPARENT_STACK_COMMAND: &str = "reparent_stack_onto_merged_upstream";
 const DELETE_STACK_COMMAND: &str = "delete_stack";
 const RECONCILE_STACK_COMMAND: &str = "reconcile_stack";
 const GET_STACK_PROVIDER_PROJECTION_COMMAND: &str = "get_stack_provider_projection";
@@ -1092,17 +1093,42 @@ pub async fn detect_stack_merge_impl(
 }
 
 pub async fn reparent_stack_onto_merged_upstream_impl(
+    store: Arc<store::SqlStore>,
     repo_path: String,
+    stack_id: String,
     edge: StackEdge,
     upstream_branch: String,
     recorded_parent_tip_oid: String,
     detection: StackMergeDetection,
-) -> Result<StackEdge, IpcError> {
+) -> Result<Stack, IpcError> {
     let target = repo_path.clone();
-    dispatch::run_repository_identity_operation(
+    dispatch::run_repository_stack_mutation(
+        None,
         repo_path,
-        GitOperationKind::Read,
-        move |_identity_path| -> shared_errors::Result<StackEdge> {
+        None,
+        move |canonical, _context| -> shared_errors::Result<Stack> {
+            let repository_identity = restack_workspace(&canonical)?.repository_identity;
+            let existing = block_on(
+                store.load_stack_with_import(stack_id.clone(), repository_identity.clone()),
+            )?
+            .ok_or_else(|| Error::RecordNotFound {
+                table: store::STACK_TABLE,
+                detail: format!("{REPARENT_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+            })?;
+            let created_at = existing.stack.created_at_unix_ms;
+            let mut stack = stack_with_import_to_dto(existing)?;
+            let mut matches = stack.edges.iter_mut().filter(|candidate| **candidate == edge);
+            let stored_edge = match (matches.next(), matches.next()) {
+                (Some(stored_edge), None) => stored_edge,
+                _ => {
+                    return Err(Error::Stack {
+                        reason: shared_errors::StackRejection::ReparentEdgeMismatch {
+                            stack_id,
+                            child_branch: edge.child_branch.clone(),
+                        },
+                    })
+                }
+            };
             let detector = git_engine::StackMergeDetector::open(
                 &target,
                 git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
@@ -1114,7 +1140,19 @@ pub async fn reparent_stack_onto_merged_upstream_impl(
                 &recorded_parent_tip_oid,
                 &detection,
             )?;
-            git_engine::reparent_onto_merged_upstream(&edge, &upstream_branch, &observed)
+            *stored_edge =
+                git_engine::reparent_onto_merged_upstream(&edge, &upstream_branch, &observed)?;
+            validated_stack(&target, &stack)?;
+            let mut siblings =
+                stacks_for_membership_check(&store, &repository_identity, &stack_id)?;
+            siblings.push(stack.clone());
+            git_engine::validate_stack_membership(&siblings)?;
+            let record = stack_to_stored(&stack, created_at, now_unix_ms()?)?;
+            match stack_import_record_for(&stack) {
+                Some(import) => block_on(store.import_stack(record, import))?,
+                None => block_on(store.write_stack(record))?,
+            }
+            Ok(stack)
         },
     )
     .await
@@ -1405,14 +1443,18 @@ pub async fn detect_stack_merge(
 #[tauri::command]
 #[specta::specta]
 pub async fn reparent_stack_onto_merged_upstream(
+    window: tauri::Window,
     repo_path: String,
+    stack_id: String,
     edge: StackEdge,
     upstream_branch: String,
     recorded_parent_tip_oid: String,
     detection: StackMergeDetection,
-) -> Result<StackEdge, IpcError> {
+) -> Result<Stack, IpcError> {
     reparent_stack_onto_merged_upstream_impl(
+        stack_store(&window)?,
         repo_path,
+        stack_id,
         edge,
         upstream_branch,
         recorded_parent_tip_oid,

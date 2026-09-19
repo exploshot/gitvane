@@ -366,22 +366,28 @@ describe('useStacksStore', () => {
     const persisted = { ...stack, edges: stack.edges.map((edge) => edge === probe.edge ? reparented : edge) }
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
     mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
-    mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok(reparented))
-    mockCommands.updateStack.mockResolvedValue(ok(persisted))
+    mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok(persisted))
     const store = useStacksStore()
 
     await store.load(repoPath)
     await store.checkUpstreamMerges(repoPath, tips)
     expect(upstreamMergeReparentOffered(store.stateFor(repoPath).upstreamMergeBanner)).toBe(true)
 
+    const callsBefore = Object.values(mockCommands).reduce((count, command) => count + command.mock.calls.length, 0)
+    expect(callsBefore).toBeGreaterThan(0)
     expect(await store.reparentOntoMergedUpstream(repoPath)).toBe(true)
+    const callsAfter = Object.values(mockCommands).reduce((count, command) => count + command.mock.calls.length, 0)
+    expect(callsAfter - callsBefore).toBe(1)
 
     expect(mockCommands.reparentStackOntoMergedUpstream).toHaveBeenCalledTimes(1)
     expect(mockCommands.reparentStackOntoMergedUpstream).toHaveBeenCalledWith(
-      repoPath, probe.edge, probe.upstreamBranch, NODE_A_SHA, mergedDetectionFixture(),
+      repoPath, stack.id, probe.edge, probe.upstreamBranch, NODE_A_SHA, mergedDetectionFixture(),
     )
-    expect(mockCommands.updateStack).toHaveBeenCalledTimes(1)
-    const written = mockCommands.updateStack.mock.calls[0][1] as Stack
+    expect(mockCommands.updateStack).not.toHaveBeenCalled()
+    expect(mutatingCalls()).toBe(1)
+    expect(mockCommands.listStacksForRepository).toHaveBeenCalledTimes(1)
+    const written = store.stateFor(repoPath).stacks.find((candidate) => candidate.id === stack.id) as Stack
+    expect(written).toEqual(persisted)
     expect(written.edges).toHaveLength(stack.edges.length)
     expect(written.edges).toContainEqual(reparented)
     expect(written.edges).not.toContainEqual(probe.edge)
@@ -418,7 +424,7 @@ describe('useStacksStore', () => {
     const wrongBase = stackEdge(probe.edge.childBranch, probe.edge.parentBranch, probe.edge.forkOid)
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
     mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
-    mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok(wrongBase))
+    mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok({ ...stack, edges: [wrongBase] }))
     const store = useStacksStore()
 
     await store.load(repoPath)

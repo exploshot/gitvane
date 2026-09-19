@@ -149,7 +149,7 @@ function reparentRefusal(reason: StackReparentRefusal): { status: 'error'; error
 
 const repoPath = '/qa/gitvane'
 const EXPECTED_RESTORE_REFUSAL_COUNT = 7
-const EXPECTED_REPARENT_REFUSAL_COUNT = 8
+const EXPECTED_REPARENT_REFUSAL_COUNT = 9
 const DELETED_PARENT_BRANCH = 'feature/a'
 const REPARENTED_CHILD_BRANCH = 'feature/b'
 const TRUNK_BRANCH = 'main'
@@ -968,8 +968,7 @@ describe('GcStackPanel', () => {
     mockCommands.listStacksForRepository.mockResolvedValueOnce(ok([stack]))
     mockCommands.listStacksForRepository.mockResolvedValue(ok([persisted]))
     mockCommands.detectStackMerge.mockResolvedValue(ok(mergedDetectionFixture()))
-    mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok(reparented))
-    mockCommands.updateStack.mockResolvedValue(ok(persisted))
+    mockCommands.reparentStackOntoMergedUpstream.mockResolvedValue(ok(persisted))
 
     const { wrapper } = panel(tips)
     await flushPromises()
@@ -981,9 +980,9 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(mockCommands.reparentStackOntoMergedUpstream).toHaveBeenCalledWith(
-      repoPath, probe.edge, probe.upstreamBranch, NODE_A_SHA, mergedDetectionFixture(),
+      repoPath, stack.id, probe.edge, probe.upstreamBranch, NODE_A_SHA, mergedDetectionFixture(),
     )
-    expect(mockCommands.updateStack).toHaveBeenCalledTimes(1)
+    expect(mockCommands.updateStack).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="stacks.upstream-merge-banner"]').exists()).toBe(false)
     expect(wrapper.get('[data-stack-reparent-upstream-merge-done]').text())
       .toBe(STACK_COPY.upstreamMergeReparented(reparented.childBranch, reparented.parentBranch))

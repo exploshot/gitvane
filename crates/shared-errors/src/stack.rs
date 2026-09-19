@@ -153,6 +153,10 @@ pub enum StackRejection {
     IncompleteOperationsBlockWrite { stack_id: String },
     #[error("stack '{stack_id}' has incomplete operations and cannot be deleted")]
     IncompleteOperationsBlockDelete { stack_id: String },
+    #[error(
+        "stack '{stack_id}' no longer contains exactly one requested edge for '{child_branch}'"
+    )]
+    ReparentEdgeMismatch { stack_id: String, child_branch: String },
     #[error("reparenting '{child_branch}' onto '{upstream_branch}' requires a valid branch name")]
     ReparentTargetBranchInvalid { child_branch: String, upstream_branch: String },
     #[error("reparenting '{child_branch}' onto '{upstream_branch}' requires an existing branch")]

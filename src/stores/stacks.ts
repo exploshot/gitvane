@@ -6,7 +6,6 @@ import {
   isStack,
   isStackBackupRestore,
   isStackCheckoutRefresh,
-  isStackEdge,
   isStackImportPreview,
   isStackList,
   isStackMergeDetection,
@@ -579,9 +578,7 @@ export const useStacksStore = defineStore('stacks', {
       this.selectStack(repoPath, stackId)
       return this.previewRestack(repoPath, stack)
     },
-    // see NGG-458: the engine re-reads the merge and refuses a stale or forged
-    // claim, so the only mutation here is the updateStack that persists the
-    // edge it returned. A refused reparent writes nothing.
+    // see NGG-458, NGG-459: the engine verifies and persists in one command.
     async reparentOntoMergedUpstream(repoPath: string): Promise<boolean> {
       const state = this.repoState(repoPath)
       const banner = state.upstreamMergeBanner
@@ -597,31 +594,27 @@ export const useStacksStore = defineStore('stacks', {
       state.upstreamMergeReparentedEdge = null
       try {
         const result = await commands.reparentStackOntoMergedUpstream(
-          repoPath, banner.edge, banner.newBaseBranch, banner.parentTipOid, banner.detection,
+          repoPath, stack.id, banner.edge, banner.newBaseBranch, banner.parentTipOid, banner.detection,
         )
         if (result.status === 'error') {
           state.upstreamMergeReparentError = result.error
           return false
         }
-        if (!isStackEdge(result.data) || result.data.childBranch !== banner.edge.childBranch
-          || result.data.parentBranch !== banner.newBaseBranch) {
+        if (!isStack(result.data) || result.data.id !== stack.id
+          || result.data.repositoryIdentity !== stack.repositoryIdentity) {
           state.upstreamMergeReparentError = malformedPayloadError()
           return false
         }
-        const reparented = result.data
-        const edges = stack.edges.map((edge) => sameStackEdge(edge, banner.edge) ? reparented : edge)
-        const persisted = await commands.updateStack(repoPath, { ...stack, edges })
-        if (persisted.status === 'error') {
-          state.upstreamMergeReparentError = persisted.error
-          return false
-        }
-        if (!isStack(persisted.data)) {
+        const reparentedEdges = result.data.edges.filter((edge) => edge.childBranch === banner.edge.childBranch
+          && edge.parentBranch === banner.newBaseBranch && edge.primary === banner.edge.primary)
+        if (reparentedEdges.length !== 1) {
           state.upstreamMergeReparentError = malformedPayloadError()
           return false
         }
+        const reparented = reparentedEdges[0]
+        state.stacks = state.stacks.map((candidate) => candidate.id === result.data.id ? result.data : candidate)
         state.upstreamMergeBanner = null
         state.upstreamMergeReparentedEdge = reparented
-        await this.load(repoPath)
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {

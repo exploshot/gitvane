@@ -130,6 +130,7 @@ pub enum IpcStackRefusal {
     RestackRestoreOperationMismatch,
     RestackRestoreBranchMissing,
     RestackSyntheticAnchorBoundExceeded,
+    ReparentEdgeMismatch,
     ReparentDetectionMismatch,
     ReparentRecordedParentTipUnverifiable,
     ReparentParentBranchGoneUnmerged,
@@ -316,6 +317,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::RestackSyntheticAnchorBoundExceeded { .. } => {
                 Self::RestackSyntheticAnchorBoundExceeded
+            }
+            shared_errors::StackRejection::ReparentEdgeMismatch { .. } => {
+                Self::ReparentEdgeMismatch
             }
             shared_errors::StackRejection::ReparentDetectionMismatch { .. } => {
                 Self::ReparentDetectionMismatch

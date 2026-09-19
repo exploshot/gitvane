@@ -59,7 +59,8 @@ const PROVIDER_POLL_SECONDS: u64 = 120;
 const BUCKET_COUNT: usize = 2;
 const PROVIDER_FAILURE_STATUS: u16 = 503;
 const PROVIDER_FAILURE_CODE: &str = "provider_response";
-const PROVIDER_FAILURE_DETAIL: &str = "provider 'github' returned HTTP 503: endpoint unavailable";
+const PROVIDER_FAILURE_DETAIL: &str = "endpoint unavailable";
+const PROVIDER_FAILURE_MESSAGE: &str = "provider 'github' returned HTTP 503: endpoint unavailable";
 
 struct TestClock(AtomicI64);
 
@@ -571,7 +572,7 @@ async fn provider_failure_cause_round_trips_verbatim_and_bounded() {
     };
     assert_eq!(code, PROVIDER_FAILURE_CODE);
     assert_eq!(status_code, Some(PROVIDER_FAILURE_STATUS));
-    assert!(message.starts_with(PROVIDER_FAILURE_DETAIL));
+    assert!(message.starts_with(PROVIDER_FAILURE_MESSAGE));
     assert!(!message.contains('\u{0007}'));
     assert_eq!(message.len(), MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES);
     assert!(message.is_char_boundary(message.len()));

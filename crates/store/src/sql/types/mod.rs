@@ -62,7 +62,7 @@ macro_rules! sql_text_column {
 
 macro_rules! text_column {
     ($name:ident) => {
-        sql_text_column!($name);
+        $crate::sql::types::sql_text_column!($name);
 
         impl serde::Serialize for $name {
             fn serialize<S: serde::Serializer>(

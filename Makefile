@@ -317,3 +317,40 @@ tauri-build: gate-lock-acquire
 	case "$$TAURI_QA_MCP" in true|false) ;; *) echo "TAURI_QA_MCP must be true or false" >&2; exit 2;; esac; \
 	variant=release; if [ "$$TAURI_QA_MCP" = true ]; then variant=qa-mcp; fi; \
 	$(DAGGER_RUN) tauri-build --source=. --target="$$TAURI_TARGET" --qa-mcp="$$TAURI_QA_MCP" export --path="dist/tauri/$$TAURI_TARGET/$$variant"
+
+TAURI_MACOS_EXPERIMENTAL_TARGET := aarch64-apple-darwin
+.PHONY: tauri-macos-experimental-build
+tauri-macos-experimental-build: gate-lock-acquire
+	@set -eu; temporary=; destination=; \
+	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
+		preserve=0; \
+		if [ -n "$$temporary" ] && { [ -e "$$temporary/previous" ] || [ -L "$$temporary/previous" ]; }; then \
+			if [ ! -e "$$destination" ] && [ ! -L "$$destination" ]; then \
+				if ! mv "$$temporary/previous" "$$destination"; then preserve=1; status=1; fi; \
+			elif [ "$$status" -ne 0 ]; then preserve=1; fi; \
+		fi; \
+		if [ -n "$$temporary" ]; then \
+			if [ "$$preserve" -eq 1 ]; then echo "tauri-macos-experimental-build: recovery artifact preserved at $$temporary/previous; restore it before retrying" >&2; \
+			else rm -rf "$$temporary" || status=1; fi; \
+		fi; \
+		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	case "$$TAURI_QA_MCP" in true|false) ;; *) echo "TAURI_QA_MCP must be true or false" >&2; exit 2;; esac; \
+	sdk="$${MACOS_SDK:-}"; \
+	if [ -z "$$sdk" ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path); fi; \
+	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'tauri-macos-experimental-build: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+	status=$$(git status --porcelain); test -z "$$status" || { echo 'tauri-macos-experimental-build: source tree must be clean for commit provenance' >&2; exit 1; }; \
+	revision=$$(git rev-parse HEAD); \
+	case "$$revision" in *[!0-9a-f]*|'') echo 'tauri-macos-experimental-build: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
+	test "$${#revision}" -eq 40 || { echo 'tauri-macos-experimental-build: HEAD must be a full commit ID' >&2; exit 1; }; \
+	variant=release; if [ "$$TAURI_QA_MCP" = true ]; then variant=qa-mcp; fi; \
+	destination="dist/tauri-experimental/$(TAURI_MACOS_EXPERIMENTAL_TARGET)/$$variant"; \
+	mkdir -p "$$(dirname "$$destination")"; \
+	temporary=$$(mktemp -d "$$(dirname "$$destination")/.export.XXXXXX"); \
+	$(DAGGER_RUN) tauri-macos-experimental-build --source=. --macos-sdk="$$sdk" --qa-mcp="$$TAURI_QA_MCP" --source-revision="$$revision" export --path="$$temporary/bundle"; \
+	test -s "$$temporary/bundle/ngg"; \
+	test -x "$$temporary/bundle/ngg"; \
+	test "$$(cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \
+	if [ -e "$$destination" ] || [ -L "$$destination" ]; then mv "$$destination" "$$temporary/previous"; fi; \
+	mv "$$temporary/bundle" "$$destination"; \
+	echo "Experimental macOS Tauri executable exported to $$destination/ngg"

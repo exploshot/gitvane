@@ -9,6 +9,10 @@ const RUST_IMAGE = 'rust:1.98-bookworm'
 const CLI_MACOS_TARGET = 'aarch64-apple-darwin'
 const CLI_ZIGBUILD_VERSION = '0.23.3'
 const CLI_ZIG_VERSION = '0.16.0'
+const MACOS_DEPLOYMENT_TARGET = '11.0'
+const TAURI_MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
+const TAURI_MACOS_EXPERIMENTAL_OUTPUT = '/tauri-macos-experimental-output/ngg'
+const TAURI_MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
 const NODE_IMAGE = 'node:22-bookworm'
 const AGENTQ_WEB_IMAGE = 'node:24-bookworm'
 const PNPM_CACHE_PATH = '/root/.local/share/pnpm/store'
@@ -689,6 +693,64 @@ export class Ci {
       .withExec(['install', '-D', `/src/target/${target}/${profile}/ngg`, '/tauri-output/ngg'])
     return dag.directory().withFile('ngg', builder.file('/tauri-output/ngg'))
   }
+
+  @func()
+  tauriMacosExperimentalBuild(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    macosSdk: Directory,
+    sourceRevision: string,
+    qaMcp: boolean = false,
+  ): Directory {
+    if (!/^[0-9a-f]{40}$/.test(sourceRevision)) {
+      throw new Error('source revision must be a 40-character lowercase Git commit ID')
+    }
+    const frontend = this.frontendContainer(source)
+      .withExec(['pnpm', 'install', '--frozen-lockfile'])
+      .withExec(['pnpm', 'build'])
+    const overlay = JSON.stringify({ build: {
+      beforeBuildCommand: '',
+      runner: { cmd: 'cargo', args: ['zigbuild'], cwd: '/src' },
+    } })
+    const args = [
+      'node', '/src/node_modules/@tauri-apps/cli/tauri.js', 'build', '--no-bundle',
+      '--target', TAURI_MACOS_EXPERIMENTAL_TARGET,
+    ]
+    if (qaMcp) args.push('--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json')
+    args.push('--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml')
+    const profile = qaMcp ? 'debug' : 'release'
+    const builder = dag.container().from(RUST_IMAGE)
+      .withEnvVariable('CARGO_BUILD_JOBS', CARGO_BUILD_JOBS)
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
+      .withExec(['python3', '-m', 'venv', '/opt/zig'])
+      .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
+      .withFile('/toolchain/rust-toolchain.toml', source.file('rust-toolchain.toml'))
+      .withWorkdir('/toolchain')
+      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${TAURI_MACOS_EXPERIMENTAL_TARGET}'], check=True)`])
+      .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
+      .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
+      .withEnvVariable('SDKROOT', '/opt/macos-sdk')
+      .withEnvVariable('MACOSX_DEPLOYMENT_TARGET', MACOS_DEPLOYMENT_TARGET)
+      .withEnvVariable('OPENSSL_STATIC', '1')
+      .withEnvVariable('LIBZ_SYS_STATIC', '1')
+      .withMountedDirectory('/opt/macos-sdk', macosSdk)
+      .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
+      .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withWorkdir('/src')
+      .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_TARGET_VOLUME))
+      .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
+      .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
+      .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))
+      .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
+      .withExec(args)
+      .withExec(['sh', '-ec', `file target/${TAURI_MACOS_EXPERIMENTAL_TARGET}/${profile}/ngg | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
+      .withExec(['install', '-D', `target/${TAURI_MACOS_EXPERIMENTAL_TARGET}/${profile}/ngg`, TAURI_MACOS_EXPERIMENTAL_OUTPUT])
+    return dag.directory()
+      .withFile('ngg', builder.file(TAURI_MACOS_EXPERIMENTAL_OUTPUT))
+      .withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+  }
+
   @func()
   async failureSessionProbe(runId: string): Promise<string> {
     return failureSessionProbe(runId)

@@ -179,18 +179,44 @@ async function assertHeldThenFreed(port, teardown) {
   assert.equal(await portIsFree(port, [loopbackHost]), true);
 }
 
-test('stale Vite detection follows ancestry beyond the immediate parent', () => {
-  const fixtureRepository = '/fixture/repository';
-  const holder = {
+const fixtureRepository = '/fixture/repository';
+
+function viteHolder(ppid, ancestors) {
+  return {
     pid: 300,
-    ppid: 200,
-    cmdline: ['/fixture/repository/node_modules/vite/bin/vite.js'],
+    ppid,
+    cmdline: [`${fixtureRepository}/node_modules/vite/bin/vite.js`],
     command: 'vite',
     cwd: fixtureRepository,
-    ancestors: [{ pid: 200, ppid: 1, cmdline: ['pnpm'], command: 'pnpm' }],
+    ancestors,
   };
-  assert.equal(holder.ancestors.length, 1, 'fixture must include an intermediate ancestor');
+}
+
+test('a reparented Vite of this repository is a stale orphan', () => {
+  const holder = viteHolder(1, [{ pid: 1, ppid: 0, cmdline: ['init'], command: 'init' }]);
+  assert.equal(holder.ancestors.length, 1, 'fixture ancestry must reach init');
   assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), true);
+});
+
+test('a live Vite launched from a terminal is not a stale orphan', () => {
+  const holder = viteHolder(200, [
+    { pid: 200, ppid: 150, cmdline: ['pnpm'], command: 'pnpm' },
+    { pid: 150, ppid: 90, cmdline: ['zsh'], command: 'zsh' },
+    { pid: 90, ppid: 1, cmdline: ['terminal'], command: 'terminal' },
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ]);
+  assert.equal(holder.ancestors.length, 4, 'fixture must model a full terminal ancestry');
+  assert.equal(
+    holder.ancestors.filter(ancestor => ancestor.ppid === 1).length,
+    1,
+    'a real ancestry always contains a child of init',
+  );
+  assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), false);
+});
+
+test('a reparented Vite of another repository is not a stale orphan', () => {
+  const holder = viteHolder(1, [{ pid: 1, ppid: 0, cmdline: ['init'], command: 'init' }]);
+  assert.equal(isStaleOrphanOfThisTool(holder, '/other/repository'), false);
 });
 
 for (const signal of ['SIGTERM', 'SIGINT']) {

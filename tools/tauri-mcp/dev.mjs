@@ -23,13 +23,35 @@ function wait(ms) {
   return new Promise(resolvePromise => setTimeout(resolvePromise, ms));
 }
 
+function inspectCommand() {
+  try {
+    return portHolderCommand(DEV_PORT);
+  } catch {
+    return null;
+  }
+}
+
+const supportedInspectCommand = inspectCommand();
+
 function describeHolder(holder) {
   return `Port ${DEV_PORT} is already in use by pid ${holder.pid} (${holder.command}), parent pid ${holder.ppid}.`;
 }
 
+function reportUnidentifiedHolder(error) {
+  console.error(`Port ${DEV_PORT} is in use but its owner could not be identified: ${error.message}`);
+  if (supportedInspectCommand !== null) console.error(`Inspect it with: ${supportedInspectCommand}`);
+  process.exit(1);
+}
+
 async function ensurePortFree() {
   if (await portIsFree(DEV_PORT, LOOPBACK_HOSTS)) return;
-  const holder = findPortHolder(DEV_PORT);
+  let holder;
+  try {
+    holder = findPortHolder(DEV_PORT);
+  } catch (error) {
+    reportUnidentifiedHolder(error);
+    return;
+  }
   console.error(describeHolder(holder));
   const staleOrphan = isStaleOrphanOfThisTool(holder, repositoryDirectory);
   if (staleOrphan && wantsForceClean()) {
@@ -52,13 +74,21 @@ async function ensurePortFree() {
     console.error(`or clear it yourself: kill ${holder.pid}`);
   } else {
     console.error(`Clear it with: kill ${holder.pid}   (kill -9 ${holder.pid} if it does not respond)`);
-    console.error(`Inspect it with: ${portHolderCommand(DEV_PORT)}`);
+    if (supportedInspectCommand !== null) console.error(`Inspect it with: ${supportedInspectCommand}`);
   }
   process.exit(1);
 }
 
+let launch = null;
+
+function abandonLaunch(error) {
+  if (launch !== null) launch.stop();
+  console.error(`The GitVane dev launch failed: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+}
+
 async function spawnDevServer() {
-  const supervision = superviseChild(
+  launch = superviseChild(
     'pnpm',
     ['exec', 'tauri', 'dev', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json'],
     {
@@ -68,9 +98,16 @@ async function spawnDevServer() {
       killGraceMs: KILL_GRACE_MS,
     },
   );
-  const result = await supervision.done;
+  const result = await launch.done;
   process.exitCode = result.code ?? (result.signal ? 1 : 0);
 }
 
+process.on('uncaughtException', abandonLaunch);
+process.on('unhandledRejection', abandonLaunch);
+
 await ensurePortFree();
-await spawnDevServer();
+try {
+  await spawnDevServer();
+} catch (error) {
+  abandonLaunch(error);
+}

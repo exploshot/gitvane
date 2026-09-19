@@ -190,8 +190,7 @@ export function isStaleOrphanOfThisTool(holder, repositoryDirectory) {
   const belongsToRepository = holder.cwd === repositoryDirectory
     || holder.cmdline.some(arg => arg.includes(repositoryDirectory));
   if (!belongsToRepository) return false;
-  return holder.ppid === initPid
-    || holder.ancestors.some(ancestor => ancestor.pid !== initPid && ancestor.ppid === initPid);
+  return holder.ppid === initPid;
 }
 
 function probeHost(port, host) {

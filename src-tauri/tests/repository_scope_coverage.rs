@@ -80,7 +80,9 @@ const SCOPED_COMMAND_FLOOR: usize = 61;
 const READ_REGISTRY_COMMANDS: usize = 28;
 const TYPED_READ_COMMANDS: usize = 24;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const MUTATION_REGISTRY_COMMANDS: usize = 37;
+const MUTATION_REGISTRY_COMMANDS: usize = 38;
+const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
+const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
 
 const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
 const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
@@ -1979,6 +1981,7 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
         MUTATION_REGISTRY_COMMANDS,
         "mutation registry must contain the reviewed mutation family"
     );
+    assert!(variants.contains(SET_BRANCH_UPSTREAM_OPERATION));
     assert!(matches!(functions["dispatch_mutation"].vis, syn::Visibility::Inherited));
     let mut execute = OrderedReadCalls::default();
     execute.visit_block(&functions["execute_mutation"].block);
@@ -2036,9 +2039,23 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
     );
     let command_names = registry_command_names(&file, "MutationOperation");
     assert_eq!(command_names.keys().cloned().collect::<BTreeSet<_>>(), variants);
+    assert_eq!(
+        command_names.get(SET_BRANCH_UPSTREAM_OPERATION).map(String::as_str),
+        Some(SET_BRANCH_UPSTREAM_COMMAND)
+    );
+    let universe = universe();
+    let (_, upstream_block) = universe
+        .commands
+        .get(SET_BRANCH_UPSTREAM_COMMAND)
+        .unwrap_or_else(|| panic!("{SET_BRANCH_UPSTREAM_COMMAND} must be registered"));
+    let mut upstream_calls = OrderedReadCalls::default();
+    upstream_calls.visit_block(upstream_block);
+    assert_eq!(upstream_calls.variants, BTreeSet::from([SET_BRANCH_UPSTREAM_OPERATION.to_owned()]));
+    assert!(upstream_calls.calls.iter().any(|call| call == "run_repository_mutation"));
+    assert!(upstream_calls.calls.iter().any(|call| call == "into_set_branch_upstream"));
     let mut covered = BTreeSet::new();
     let mut operations = BTreeSet::new();
-    for (name, (_, block)) in universe().commands {
+    for (name, (_, block)) in universe.commands {
         let mut calls = OrderedReadCalls::default();
         calls.visit_block(&block);
         if calls.calls.iter().any(|call| call == "run_repository_mutation") {

@@ -547,6 +547,14 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         BranchRenameRequest { current_name: "old-topic".into(), new_name: "new-topic".into() },
         ["currentName", "newName"]
     );
+    check!(
+        BranchUpstreamRequest,
+        BranchUpstreamRequest {
+            branch_name: "topic".into(),
+            upstream_ref: "refs/remotes/origin/topic".into()
+        },
+        ["branchName", "upstreamRef"]
+    );
     for direction in [CommitMoveDirection::Older, CommitMoveDirection::Newer] {
         check!(CommitMoveDirection, direction, []);
     }
@@ -844,6 +852,13 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     check_input!(
         BranchRenameRequest,
         BranchRenameRequest { current_name: "old-topic".into(), new_name: "new-topic".into() }
+    );
+    check_input!(
+        BranchUpstreamRequest,
+        BranchUpstreamRequest {
+            branch_name: "topic".into(),
+            upstream_ref: "refs/remotes/origin/topic".into()
+        }
     );
     check_input!(
         RevertRequest,

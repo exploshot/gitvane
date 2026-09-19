@@ -57,16 +57,20 @@ async function open(reference: IssueHoverReference): Promise<void> {
 }
 </script>
 <template>
-  <label v-if="reviewing && repositoryTabs.length" class="issue-repository">
-    {{ copy.reviewRepository }}
-    <select v-model="reviewRepository"><option value="">{{ copy.noAssociation }}</option><option v-for="tab in repositoryTabs" :key="tab.id" :value="tab.repoPath">{{ tab.label }}</option></select>
-  </label>
-  <slot />
-  <GcIssueHovercard v-if="hover.visible.value && hover.target.value" :id="hover.id" :target="hover.target.value"
-    :loading="hover.loading.value" :outcome="hover.outcome.value" @element="hover.card.value = $event"
-    @enter="hover.cardEnter" @leave="hover.leave" @dismiss="hover.dismiss" @close="hover.close" @open="open" />
+  <div class="issue-workspace">
+    <label v-if="reviewing && repositoryTabs.length" class="issue-repository">
+      {{ copy.reviewRepository }}
+      <select v-model="reviewRepository"><option value="">{{ copy.noAssociation }}</option><option v-for="tab in repositoryTabs" :key="tab.id" :value="tab.repoPath">{{ tab.label }}</option></select>
+    </label>
+    <div class="issue-workspace-content"><slot /></div>
+    <GcIssueHovercard v-if="hover.visible.value && hover.target.value" :id="hover.id" :target="hover.target.value"
+      :loading="hover.loading.value" :outcome="hover.outcome.value" @element="hover.card.value = $event"
+      @enter="hover.cardEnter" @leave="hover.leave" @dismiss="hover.dismiss" @close="hover.close" @open="open" />
+  </div>
 </template>
 <style scoped>
+.issue-workspace { display: flex; height: 100%; min-height: 0; flex-direction: column; }
+.issue-workspace-content { min-height: 0; flex: 1; overflow: auto; }
 .issue-repository { display: flex; align-items: center; gap: 8px; padding: 6px 12px; font-size: 12px; color: var(--gc-tx2); }
 select { max-width: 280px; background: var(--gc-bg); color: var(--gc-tx); border: 1px solid var(--gc-bd); border-radius: 4px; }
 </style>

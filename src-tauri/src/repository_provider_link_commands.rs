@@ -11,7 +11,9 @@ use shared_types::{
 use tauri::State;
 
 use crate::error::IpcError;
-use crate::ipc::dispatch::{run_repository_identity_operation, GitOperationKind};
+use crate::ipc::dispatch::{
+    admitted_worktree_for_common_directory, run_repository_identity_operation, GitOperationKind,
+};
 use crate::provider_commands::ProviderService;
 
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
@@ -376,9 +378,15 @@ pub async fn resolve_review_tab_repository_impl(
                 })
             },
         )?;
+    let repo_path =
+        admitted_worktree_for_common_directory(Path::new(repository.canonical_git_dir.as_str()))
+            .map_err(IpcError::from)?;
+    let repo_path = repo_path.to_str().ok_or_else(|| {
+        IpcError::from(Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
+    })?;
     Ok(ReviewTabRepositoryResolution {
         local_repository_id: local_repository_id.as_str().to_string(),
-        repo_path: repository.canonical_git_dir.as_str().to_string(),
+        repo_path: repo_path.to_string(),
     })
 }
 

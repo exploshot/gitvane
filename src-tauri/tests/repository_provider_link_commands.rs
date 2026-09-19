@@ -1,17 +1,25 @@
-use std::path::PathBuf;
+use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ngg::error::IpcErrorCode;
+use ngg::ipc::dispatch::{
+    grant_repository_identity, repository_identity_from_directory, GrantSource,
+};
 use ngg::pull_request_commands::account_git_host;
 use ngg::repository_provider_link_commands::{
     partition_remote_identities, resolve_forward_link, resolve_reverse_link,
     RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery,
 };
+use ngg::review_draft_commands::compute_anchor_context_hash_impl;
 use providers::contract::identity;
 use providers::oauth::config::{api_origin, web_origin};
 use providers::transport::origin::InstanceOrigin;
 use shared_errors::Error;
-use shared_types::ForwardRepositoryLinkResolution;
-use shared_types::ReverseRepositoryLinkResolution;
+use shared_types::{
+    AnchorContextHashRequest, DiffSide, ForwardRepositoryLinkResolution,
+    ReverseRepositoryLinkResolution,
+};
 use store::{
     open_app_sql_store, CredentialReference, LocalDirectoryPath, ProviderAccountRecord,
     ProviderHost, ProviderRepositoryRecord, RecordId, RepositoryRecord, SqlStore, StoredDeployment,
@@ -40,6 +48,7 @@ const OTHER_REPO_REMOTE_NUMBER: u64 = 4_243;
 const FIXTURE_AUTHOR: &str = "fixture";
 const FIXTURE_EMAIL: &str = "fixture@example.invalid";
 const FIXTURE_COMMIT_MESSAGE: &str = "fixture";
+const ANCHOR_DIGEST_LEN: usize = 64;
 
 fn reported(reason: &str) -> String {
     Error::Validation { reason: reason.to_string() }.to_string()
@@ -87,6 +96,22 @@ fn commit_empty_tree(repository: &git2::Repository) {
     repository
         .commit(Some("HEAD"), &signature, &signature, FIXTURE_COMMIT_MESSAGE, &tree, &[])
         .expect("initial commit");
+}
+
+fn commit_file(repository: &git2::Repository, worktree: &Path, name: &str) -> String {
+    std::fs::write(worktree.join(name), "alpha\nbeta\ngamma\n").expect("fixture file written");
+    let mut index = repository.index().expect("repository index");
+    index.add_path(Path::new(name)).expect("fixture file added");
+    index.write().expect("index written");
+    let tree_id = index.write_tree().expect("tree written");
+    let tree = repository.find_tree(tree_id).expect("tree");
+    let signature = git2::Signature::now(FIXTURE_AUTHOR, FIXTURE_EMAIL).expect("signature");
+    let parent_id = repository.head().expect("head").target().expect("head target");
+    let parent = repository.find_commit(parent_id).expect("parent commit");
+    repository
+        .commit(Some("HEAD"), &signature, &signature, FIXTURE_COMMIT_MESSAGE, &tree, &[&parent])
+        .expect("fixture commit")
+        .to_string()
 }
 
 fn local_clone(name: &str) -> LocalClone {
@@ -984,7 +1009,7 @@ async fn setup_provider(temp_dir: &tempfile::TempDir, connection_id: &str) -> Pr
 }
 
 #[tokio::test]
-async fn resolve_review_tab_repository_resolves_when_present() {
+async fn resolved_review_repository_computes_an_anchor_from_its_admitted_worktree() {
     let (root, store) = setup_store().await;
     let connection_id = github_cloud_scope(GITHUB_ACCOUNT_ID).id();
     let remote_id = "remote-123";
@@ -1014,10 +1039,20 @@ async fn resolve_review_tab_repository_resolves_when_present() {
         .await
         .expect("provider repository inserted");
 
+    let clone = local_clone(CLONE_NAME);
+    let repository = git2::Repository::open(&clone.worktree).expect("git repository reopened");
+    let head_oid = commit_file(&repository, &clone.worktree, "review.txt");
+    drop(repository);
+    let admitted_worktree = clone.worktree.canonicalize().expect("canonical worktree");
+    let identity =
+        repository_identity_from_directory(&admitted_worktree).expect("worktree identity");
+    grant_repository_identity(identity, &admitted_worktree, GrantSource::UserDialog)
+        .expect("worktree admitted");
+
     let local = RepositoryRecord {
         id: RecordId::generate().expect("record id"),
-        canonical_git_dir: LocalDirectoryPath::parse("/tmp/fake").expect("path"),
-        display_name: "fake".into(),
+        canonical_git_dir: LocalDirectoryPath::parse(&clone.canonical_git_dir).expect("path"),
+        display_name: clone.display_name.clone(),
         last_opened_at: 0,
         pinned_rank: None,
     };
@@ -1037,7 +1072,87 @@ async fn resolve_review_tab_repository_resolves_when_present() {
     .expect("resolution successful");
 
     assert_eq!(resolution.local_repository_id, local.id.as_str());
-    assert_eq!(resolution.repo_path, "/tmp/fake");
+    assert_eq!(resolution.repo_path, admitted_worktree.to_str().expect("utf-8 worktree"));
+    assert_ne!(resolution.repo_path, clone.canonical_git_dir);
+
+    let persisted = store
+        .find_repository(local.id.clone())
+        .await
+        .expect("repository lookup")
+        .expect("persisted repository");
+    assert_eq!(persisted.canonical_git_dir.as_str(), clone.canonical_git_dir);
+
+    let line = NonZeroU32::new(2).expect("non-zero line");
+    let digest = compute_anchor_context_hash_impl(AnchorContextHashRequest {
+        repo_path: resolution.repo_path,
+        file_path: "review.txt".into(),
+        side: DiffSide::New,
+        line_start: line,
+        line_end: line,
+        base_oid: head_oid.clone(),
+        head_oid,
+    })
+    .await
+    .expect("anchor hash");
+    assert_eq!(digest.len(), ANCHOR_DIGEST_LEN);
+}
+
+#[tokio::test]
+async fn linked_review_repository_without_a_live_grant_is_refused() {
+    let (root, store) = setup_store().await;
+    let connection_id = github_cloud_scope(GITHUB_ACCOUNT_ID).id();
+    let remote_id = "remote-unadmitted";
+    let provider = setup_provider(&root, &connection_id).await;
+
+    let account = ProviderAccountRecord {
+        id: RecordId::generate().expect("record id"),
+        provider_kind: StoredProviderKind::GitHub,
+        deployment: StoredDeployment::Cloud,
+        host: provider_host(GITHUB_HOST),
+        remote_account_id: GITHUB_ACCOUNT_ID.into(),
+        credential_reference: credential(GITHUB_ACCOUNT_ID),
+        login: Some(ACCOUNT_LOGIN.into()),
+    };
+    store.upsert_provider_account(account.clone()).await.expect("account inserted");
+
+    let provider_repository = ProviderRepositoryRecord {
+        id: RecordId::generate().expect("record id"),
+        provider_account_id: account.id,
+        remote_repository_id: remote_id.into(),
+        display_name: "gitvane".into(),
+        full_path: REPO_FULL_PATH.into(),
+    };
+    store
+        .upsert_provider_repository(provider_repository.clone())
+        .await
+        .expect("provider repository inserted");
+
+    let other = local_clone("admitted-other");
+    let other_worktree = other.worktree.canonicalize().expect("canonical worktree");
+    let other_identity =
+        repository_identity_from_directory(&other_worktree).expect("worktree identity");
+    grant_repository_identity(other_identity, &other_worktree, GrantSource::UserDialog)
+        .expect("other worktree admitted");
+
+    let clone = local_clone("unadmitted");
+    let local = RepositoryRecord {
+        id: RecordId::generate().expect("record id"),
+        canonical_git_dir: LocalDirectoryPath::parse(&clone.canonical_git_dir).expect("path"),
+        display_name: clone.display_name,
+        last_opened_at: 0,
+        pinned_rank: None,
+    };
+    store
+        .persist_repository_provider_link(local, provider_repository, BASE_TIMESTAMP)
+        .await
+        .expect("link inserted");
+
+    let error =
+        resolve_review_tab_repository_impl(&store, &provider, connection_id, remote_id.into())
+            .await
+            .expect_err("unadmitted repository refused");
+
+    assert_eq!(error.code, IpcErrorCode::Repo);
 }
 
 #[tokio::test]

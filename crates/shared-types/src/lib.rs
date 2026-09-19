@@ -92,8 +92,21 @@ pub use recovery::{
     RebaseRecoveryUnavailableReason,
 };
 
+pub mod review_analysis;
 pub mod review_anchor;
 
+pub use review_analysis::{
+    InboxRanking, InboxRankingSignal, InboxScoreComponent, InboxSignalValue, RankedInboxRow,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewBranch, ReviewChangeKind,
+    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
+    ReviewInventoryFile, ReviewInventoryTruncationReason, ReviewLineUnavailableReason,
+    ReviewNoTextualChangeReason, ReviewNodeId, ReviewPriority, ReviewSection, ReviewSectionTree,
+    ReviewStack, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, INBOX_RANKING_POLICY_VERSION, MAX_REVIEW_ANALYSIS_FILES,
+    MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_ANCHORS, MAX_REVIEW_ANCHOR_SPAN_LINES,
+    MAX_REVIEW_EXPLANATION_BYTES, MAX_REVIEW_ID_BYTES, MAX_REVIEW_PATH_BYTES, MAX_REVIEW_SECTIONS,
+    MAX_REVIEW_STACKS, MAX_REVIEW_TITLE_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
+};
 pub use review_anchor::{
     AnchorConfidence, AnchorOrphanReason, AnchorPathMapping, AnchorResolution, AnchorSnippet,
     DiffSide, HeadTransition, ReviewAnchor, ANCHOR_CONTEXT_LINES,

@@ -54,6 +54,11 @@ const { containerRef, visibleItems, range, totalHeightPx, onScroll } = useFixedR
 )
 
 const editable = computed(() => filterFields.value !== null)
+const activeFilterCount = computed(() => [
+  filterFields.value?.title,
+  filterFields.value?.repository,
+  filter.value.includeDrafts ? '' : copy.draft,
+].filter(value => value !== undefined && value.length > 0).length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
 
@@ -95,8 +100,9 @@ async function saveFilter(): Promise<void> {
 
 <template>
   <section class="pr-inbox" data-ui="pr-inbox">
-    <div class="flex flex-wrap items-center gap-gc-8">
-      <div role="tablist" :aria-label="copy.tabs" class="flex gap-gc-6">
+    <div class="pr-inbox-toolbar">
+      <span class="pr-inbox-title" aria-hidden="true">{{ copy.tabs }}</span>
+      <div role="tablist" :aria-label="copy.tabs" class="pr-inbox-tabs">
         <button
           v-for="entry in PR_INBOX_BUCKETS"
           :key="entry"
@@ -105,7 +111,7 @@ async function saveFilter(): Promise<void> {
           data-ui="pr-inbox.bucket"
           :data-bucket="entry"
           :aria-selected="entry === bucket"
-          class="rounded-gc-20 border border-bd px-gc-10 py-gc-5 text-gc-12 focus-visible:outline focus-visible:outline-ac"
+          class="pr-inbox-tab focus-visible:outline focus-visible:outline-ac"
           :class="entry === bucket ? 'bg-acbg' : ''"
           @click="store.selectBucket(entry)"
         >
@@ -113,25 +119,31 @@ async function saveFilter(): Promise<void> {
           <span v-if="counts[entry] !== null" data-ui="pr-inbox.count" class="text-tx3">{{ counts[entry] }}</span>
         </button>
       </div>
-      <GcButton class="ml-auto" data-ui="pr-inbox.refresh" :disabled="syncing" @click="store.sweep()">{{ syncing ? copy.syncing : copy.refresh }}</GcButton>
-    </div>
-
-    <form class="flex flex-wrap items-end gap-gc-8" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
-      <label class="pr-inbox-field">{{ copy.filterTitle }}<input v-model="titleText" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
-      <label class="pr-inbox-field">{{ copy.filterRepository }}<input v-model="repositoryText" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
-      <label class="flex items-center gap-gc-6 text-gc-12"><input v-model="includeDrafts" type="checkbox" data-ui="pr-inbox.filter-drafts">{{ copy.includeDrafts }}</label>
-      <GcButton data-ui="pr-inbox.filter-apply" @click="applyFilter">{{ copy.applyFilter }}</GcButton>
-      <GcButton data-ui="pr-inbox.filter-clear" @click="clearFilter">{{ copy.clearFilter }}</GcButton>
-      <label class="pr-inbox-field">{{ copy.savedFilters }}
+      <label class="pr-inbox-saved"><span>{{ copy.savedFilters }}</span>
         <select data-ui="pr-inbox.saved-filters" :value="savedFilterId ?? ''" @change="selectSaved">
           <option value="">{{ copy.noSavedFilter }}</option>
           <option v-for="saved in savedFilters" :key="saved.id" :value="saved.id">{{ saved.name }}</option>
         </select>
       </label>
-      <GcButton v-if="savedFilterId !== null" data-ui="pr-inbox.filter-delete" @click="store.deleteFilter(savedFilterId)">{{ copy.deleteFilter }}</GcButton>
-      <label class="pr-inbox-field">{{ copy.filterName }}<input v-model="filterName" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH"></label>
-      <GcButton data-ui="pr-inbox.filter-save" :disabled="filterName.trim().length === 0" @click="saveFilter">{{ copy.saveFilter }}</GcButton>
-    </form>
+      <details class="pr-inbox-filters">
+        <summary>{{ copy.filters }}<span v-if="activeFilterCount > 0" class="pr-inbox-filter-count">{{ activeFilterCount }}</span></summary>
+        <form class="pr-inbox-filter-panel" data-ui="pr-inbox.filter" @submit.prevent="applyFilter">
+          <label class="pr-inbox-field">{{ copy.filterTitle }}<input v-model="titleText" data-ui="pr-inbox.filter-title" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
+          <label class="pr-inbox-field">{{ copy.filterRepository }}<input v-model="repositoryText" data-ui="pr-inbox.filter-repository" :maxlength="PR_INBOX_FILTER_TEXT_MAX_LENGTH" spellcheck="false"></label>
+          <label class="pr-inbox-drafts"><input v-model="includeDrafts" type="checkbox" data-ui="pr-inbox.filter-drafts">{{ copy.includeDrafts }}</label>
+          <div class="pr-inbox-filter-actions">
+            <GcButton data-ui="pr-inbox.filter-apply" @click="applyFilter">{{ copy.applyFilter }}</GcButton>
+            <GcButton data-ui="pr-inbox.filter-clear" @click="clearFilter">{{ copy.clearFilter }}</GcButton>
+          </div>
+          <label class="pr-inbox-field">{{ copy.filterName }}<input v-model="filterName" data-ui="pr-inbox.filter-name" :maxlength="PR_INBOX_FILTER_NAME_MAX_LENGTH"></label>
+          <div class="pr-inbox-filter-actions">
+            <GcButton data-ui="pr-inbox.filter-save" :disabled="filterName.trim().length === 0" @click="saveFilter">{{ copy.saveFilter }}</GcButton>
+            <GcButton v-if="savedFilterId !== null" data-ui="pr-inbox.filter-delete" @click="store.deleteFilter(savedFilterId)">{{ copy.deleteFilter }}</GcButton>
+          </div>
+        </form>
+      </details>
+      <GcButton data-ui="pr-inbox.refresh" :disabled="syncing" @click="store.sweep()">{{ syncing ? copy.syncing : copy.refresh }}</GcButton>
+    </div>
 
     <p v-if="!editable" role="status" class="pr-inbox-note">{{ copy.unsupportedFilter }}</p>
     <p v-if="rejectedFilterCount > 0" role="status" class="pr-inbox-note">{{ copy.rejectedFilters(rejectedFilterCount) }}</p>
@@ -161,15 +173,19 @@ async function saveFilter(): Promise<void> {
           <button
             type="button"
             data-ui="pr-inbox.row"
-            class="flex h-full w-full items-center gap-gc-10 border-b border-bd px-gc-14 text-left hover:bg-elev focus-visible:outline focus-visible:outline-ac"
+            class="pr-inbox-row focus-visible:outline focus-visible:outline-ac"
             @click="store.openRow(row)"
           >
-            <span class="w-gc-56 shrink-0 font-mono text-gc-11_5 text-tx3">#{{ row.pullRequest.number }}</span>
+            <span class="pr-inbox-number">#{{ row.pullRequest.number }}</span>
+            <span class="pr-inbox-row-copy">
+              <span class="pr-inbox-row-title" :title="row.pullRequest.title">{{ row.pullRequest.title }}</span>
+              <span class="pr-inbox-row-meta">
+                <span data-ui="pr-inbox.repository">{{ row.repositoryFullPath }}</span>
+                <span>{{ row.pullRequest.author ?? copy.unknownAuthor }}</span>
+                <span v-if="row.pullRequest.providerUpdatedAt !== null" data-ui="pr-inbox.updated">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
+              </span>
+            </span>
             <GcStatusPill v-if="row.isDraft" class="shrink-0" tone="draft" :label="copy.draft" data-ui="pr-inbox.draft" />
-            <span class="min-w-0 flex-1 truncate text-gc-12" :title="row.pullRequest.title">{{ row.pullRequest.title }}</span>
-            <span class="shrink-0 truncate text-gc-11_5 text-tx2" data-ui="pr-inbox.repository">{{ row.repositoryFullPath }}</span>
-            <span class="shrink-0 text-gc-11_5 text-tx3">{{ row.pullRequest.author ?? copy.unknownAuthor }}</span>
-            <span v-if="row.pullRequest.providerUpdatedAt !== null" class="shrink-0 text-gc-11_5 text-tx3" data-ui="pr-inbox.updated">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
             <GcStatusPill
               v-if="row.pullRequest.reviewDecision !== null"
               class="shrink-0"
@@ -185,7 +201,33 @@ async function saveFilter(): Promise<void> {
 
 <style scoped>
 .pr-inbox { display: flex; flex-direction: column; gap: var(--gc-island-gap); min-height: 0; flex: 1; }
+.pr-inbox-toolbar { position: relative; display: flex; align-items: center; gap: var(--gc-size-8); min-width: 0; }
+.pr-inbox-title { flex: none; font-size: var(--gc-size-13); font-weight: 650; }
+.pr-inbox-tabs { display: flex; gap: var(--gc-size-4); }
+.pr-inbox-tab { display: flex; align-items: center; gap: var(--gc-size-6); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); padding: var(--gc-size-5) var(--gc-size-10); font-size: var(--gc-size-12); white-space: nowrap; }
+.pr-inbox-saved { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; margin-left: auto; color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
+.pr-inbox-saved select { max-width: var(--gc-size-150); }
+.pr-inbox-saved select, .pr-inbox-filters summary { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); }
+.pr-inbox-filters summary { cursor: pointer; list-style-position: inside; font-size: var(--gc-size-12); white-space: nowrap; }
+.pr-inbox-filter-count { margin-left: var(--gc-size-5); color: var(--gc-ac); }
+.pr-inbox-filter-panel { position: absolute; z-index: 10; right: 0; top: calc(100% + var(--gc-size-6)); display: grid; grid-template-columns: repeat(2, minmax(var(--gc-size-150), 1fr)); gap: var(--gc-size-10); width: min(var(--gc-size-392), calc(100vw - var(--gc-size-72))); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-island-background); box-shadow: var(--gc-island-shadow); padding: var(--gc-size-12); }
 .pr-inbox-field { display: grid; gap: var(--gc-size-6); font-size: var(--gc-size-12); min-width: var(--gc-size-150); }
 .pr-inbox-field input, .pr-inbox-field select { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); background: var(--gc-panel); color: var(--gc-tx); padding: var(--gc-size-6) var(--gc-size-8); min-width: 0; }
+.pr-inbox-drafts, .pr-inbox-filter-actions { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
+.pr-inbox-filter-actions { justify-content: flex-end; }
+.pr-inbox-row { display: flex; align-items: center; gap: var(--gc-size-10); width: 100%; height: 100%; border-bottom: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-7) var(--gc-size-14); text-align: left; }
+.pr-inbox-row:hover { background: var(--gc-elev); }
+.pr-inbox-number { width: var(--gc-size-44); flex: none; color: var(--gc-tx3); font-family: var(--gc-font-mono); font-size: var(--gc-size-11_5); }
+.pr-inbox-row-copy { display: grid; min-width: 0; flex: 1; gap: var(--gc-size-3); }
+.pr-inbox-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-12); font-weight: 550; }
+.pr-inbox-row-meta { display: flex; min-width: 0; gap: var(--gc-size-10); overflow: hidden; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
+.pr-inbox-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pr-inbox-note { color: var(--gc-tx2); font-size: var(--gc-size-12); overflow-wrap: anywhere; }
+@media (max-width: 760px) {
+  .pr-inbox-toolbar { flex-wrap: wrap; }
+  .pr-inbox-saved { order: 3; width: 100%; margin-left: 0; }
+  .pr-inbox-saved select { flex: 1; max-width: none; }
+  .pr-inbox-filter-panel { left: 0; right: auto; grid-template-columns: 1fr; }
+  .pr-inbox-row-meta span:nth-child(2) { display: none; }
+}
 </style>

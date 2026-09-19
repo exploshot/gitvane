@@ -1,10 +1,17 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, readdirSync, chmodSync, statSync, symlinkSync, writeFileSync, rmSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { tokenAtPath, serverEnvironment, repositoryDirectory, toolDirectory } from '../runtime.mjs';
+import { findPortHolder, isStaleOrphanOfThisTool, portIsFree } from '../port-guard.mjs';
+
+const supervisorFixture = resolve(toolDirectory, 'tests/supervised-port-fixture.mjs');
+const loopbackHost = '127.0.0.1';
+const teardownTimeoutMs = 5000;
+const recheckMs = 25;
 
 test('token is private, stable, and rejects malformed or exposed files and symlinks', () => {
   const directory = mkdtempSync(join(tmpdir(), 'gitvane-mcp-auth-'));
@@ -104,4 +111,107 @@ test('stdio initializes and exposes nonempty Tauri tools without contacting an a
     await new Promise(resolveExit => child.once('exit', resolveExit));
     rmSync(fixtureGit, { recursive: true, force: true });
   }
+});
+
+function reservePort() {
+  return new Promise((resolvePort, rejectPort) => {
+    const server = createServer();
+    server.once('error', rejectPort);
+    server.listen({ port: 0, host: loopbackHost }, () => {
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        server.close();
+        rejectPort(new Error('Fixture server did not receive an IP port'));
+        return;
+      }
+      server.close(error => error ? rejectPort(error) : resolvePort(address.port));
+    });
+  });
+}
+
+function waitForLine(stream, expected) {
+  return new Promise((resolveLine, rejectLine) => {
+    let output = '';
+    const timer = setTimeout(() => rejectLine(new Error(`Timed out waiting for ${expected}`)), teardownTimeoutMs);
+    stream.setEncoding('utf8');
+    stream.on('data', chunk => {
+      output += chunk;
+      if (!output.includes(expected)) return;
+      clearTimeout(timer);
+      resolveLine();
+    });
+  });
+}
+
+function waitForExit(child) {
+  return new Promise((resolveExit, rejectExit) => {
+    const timer = setTimeout(() => rejectExit(new Error('Timed out waiting for fixture exit')), teardownTimeoutMs);
+    child.once('exit', (code, signal) => {
+      clearTimeout(timer);
+      resolveExit({ code, signal });
+    });
+  });
+}
+
+async function waitForFreePort(port) {
+  const deadline = Date.now() + teardownTimeoutMs;
+  while (Date.now() < deadline) {
+    if (await portIsFree(port, [loopbackHost])) return;
+    await new Promise(resolveWait => setTimeout(resolveWait, recheckMs));
+  }
+  assert.fail(`Port ${port} remained occupied after teardown`);
+}
+
+async function launchFixture(port, watchedPid) {
+  const args = [supervisorFixture, String(port), loopbackHost];
+  if (watchedPid) args.push(String(watchedPid));
+  const child = spawn(process.execPath, args, { stdio: ['ignore', 'pipe', 'pipe'] });
+  await waitForLine(child.stdout, 'LISTENING');
+  return child;
+}
+
+async function assertHeldThenFreed(port, teardown) {
+  assert.equal(await portIsFree(port, [loopbackHost]), false, 'fixture must hold the port');
+  const holder = findPortHolder(port);
+  assert.equal(Number.isInteger(holder.pid), true, 'holder lookup must populate a pid');
+  await teardown();
+  await waitForFreePort(port);
+  assert.equal(await portIsFree(port, [loopbackHost]), true);
+}
+
+test('stale Vite detection follows ancestry beyond the immediate parent', () => {
+  const fixtureRepository = '/fixture/repository';
+  const holder = {
+    pid: 300,
+    ppid: 200,
+    cmdline: ['/fixture/repository/node_modules/vite/bin/vite.js'],
+    command: 'vite',
+    cwd: fixtureRepository,
+    ancestors: [{ pid: 200, ppid: 1, cmdline: ['pnpm'], command: 'pnpm' }],
+  };
+  assert.equal(holder.ancestors.length, 1, 'fixture must include an intermediate ancestor');
+  assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), true);
+});
+
+for (const signal of ['SIGTERM', 'SIGINT']) {
+  test(`supervised child frees its listening port after ${signal}`, async () => {
+    const port = await reservePort();
+    const fixture = await launchFixture(port);
+    const exited = waitForExit(fixture);
+    await assertHeldThenFreed(port, async () => {
+      fixture.kill(signal);
+      await exited;
+    });
+  });
+}
+
+test('supervised child frees its listening port when the watched parent exits', async () => {
+  const port = await reservePort();
+  const watched = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)']);
+  const fixture = await launchFixture(port, watched.pid);
+  const exited = waitForExit(fixture);
+  await assertHeldThenFreed(port, async () => {
+    watched.kill('SIGTERM');
+    await exited;
+  });
 });

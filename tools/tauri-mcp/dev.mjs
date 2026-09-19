@@ -1,6 +1,11 @@
-import { spawn } from 'node:child_process';
 import { privateToken, repositoryDirectory } from './runtime.mjs';
-import { findPortHolder, isStaleOrphanOfThisTool, portIsFree } from './port-guard.mjs';
+import {
+  findPortHolder,
+  isStaleOrphanOfThisTool,
+  portHolderCommand,
+  portIsFree,
+} from './port-guard.mjs';
+import { superviseChild } from './supervised-child.mjs';
 
 const DEV_PORT = 5173;
 const LOOPBACK_HOSTS = ['::1', '127.0.0.1'];
@@ -19,8 +24,7 @@ function wait(ms) {
 }
 
 function describeHolder(holder) {
-  if (!holder) return `Port ${DEV_PORT} is already in use, but the holding process could not be identified (no /proc access).`;
-  return `Port ${DEV_PORT} is already in use by pid ${holder.pid} (${holder.command || '?'}), parent pid ${holder.ppid ?? '?'}.`;
+  return `Port ${DEV_PORT} is already in use by pid ${holder.pid} (${holder.command}), parent pid ${holder.ppid}.`;
 }
 
 async function ensurePortFree() {
@@ -43,80 +47,30 @@ async function ensurePortFree() {
     process.exit(1);
   }
   if (staleOrphan) {
-    console.error(`This looks like an orphan of a previous dev.mjs run (parent pid 1, same vite binary and repo).`);
+    console.error('This looks like an orphan of a previous GitVane dev run.');
     console.error(`Re-run with ${FORCE_CLEAN_FLAG} (or ${FORCE_CLEAN_ENV}=1) to terminate it automatically,`);
-    console.error(`or clear it yourself: kill ${holder ? holder.pid : '<pid>'}`);
-  } else if (holder) {
-    console.error(`Clear it with: kill ${holder.pid}   (kill -9 ${holder.pid} if it does not respond)`);
+    console.error(`or clear it yourself: kill ${holder.pid}`);
   } else {
-    console.error(`Identify and clear it yourself, e.g.: ss -ltnp 'sport = :${DEV_PORT}'`);
+    console.error(`Clear it with: kill ${holder.pid}   (kill -9 ${holder.pid} if it does not respond)`);
+    console.error(`Inspect it with: ${portHolderCommand(DEV_PORT)}`);
   }
   process.exit(1);
 }
 
-function spawnDevServer() {
-  const child = spawn(
+async function spawnDevServer() {
+  const supervision = superviseChild(
     'pnpm',
     ['exec', 'tauri', 'dev', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json'],
     {
       cwd: repositoryDirectory,
       stdio: 'inherit',
-      detached: true,
       env: { ...process.env, GITVANE_MCP_ENABLED: '1', GITVANE_MCP_TOKEN: privateToken() },
+      killGraceMs: KILL_GRACE_MS,
     },
   );
-
-  let torndown = false;
-
-  function groupAlive() {
-    if (child.pid === undefined) return false;
-    try {
-      process.kill(-child.pid, 0);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
-  function killGroup(signal) {
-    if (child.pid === undefined) return;
-    try {
-      process.kill(-child.pid, signal);
-    } catch (error) {
-      if (error.code !== 'ESRCH') throw error;
-    }
-  }
-
-  function teardown(signal) {
-    if (torndown) return;
-    torndown = true;
-    killGroup(signal);
-    const escalate = setTimeout(() => {
-      if (groupAlive()) killGroup('SIGKILL');
-    }, KILL_GRACE_MS);
-    child.once('exit', () => {
-      if (!groupAlive()) clearTimeout(escalate);
-    });
-  }
-
-  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    process.on(signal, () => teardown(signal));
-  }
-  process.on('exit', () => teardown('SIGTERM'));
-  process.on('uncaughtException', error => {
-    console.error(error);
-    teardown('SIGTERM');
-    process.exitCode = 1;
-  });
-
-  child.on('error', error => {
-    console.error(error.message);
-    process.exitCode = 1;
-  });
-  child.on('exit', (code, signal) => {
-    process.exitCode = code ?? (signal ? 1 : 0);
-  });
+  const result = await supervision.done;
+  process.exitCode = result.code ?? (result.signal ? 1 : 0);
 }
 
 await ensurePortFree();
-spawnDevServer();
+await spawnDevServer();

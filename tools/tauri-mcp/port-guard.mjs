@@ -1,8 +1,12 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { createServer } from 'node:net';
 
 const listenState = '0A';
 const procRoot = '/proc';
+const initPid = 1;
+const maximumAncestryDepth = 64;
+const supportedPlatforms = new Set(['darwin', 'linux']);
 
 function hexPort(line) {
   const [, localAddress] = line.trim().split(/\s+/);
@@ -16,11 +20,15 @@ function isListening(line) {
 
 function inodesForPort(port) {
   const inodes = new Set();
+  let readableTables = 0;
+  const failures = [];
   for (const table of ['tcp', 'tcp6']) {
     let body;
     try {
       body = readFileSync(`${procRoot}/net/${table}`, 'utf8');
-    } catch {
+      readableTables += 1;
+    } catch (error) {
+      failures.push(error);
       continue;
     }
     for (const line of body.split('\n').slice(1)) {
@@ -28,17 +36,16 @@ function inodesForPort(port) {
       inodes.add(line.trim().split(/\s+/)[9]);
     }
   }
+  if (readableTables === 0) {
+    throw new AggregateError(failures, 'No Linux TCP socket table could be read');
+  }
   return inodes;
 }
 
 function pidsWithFdInodes() {
-  let entries;
-  try {
-    entries = readdirSync(procRoot, { withFileTypes: true });
-  } catch {
-    return [];
-  }
-  return entries.filter(entry => entry.isDirectory() && /^\d+$/.test(entry.name)).map(entry => entry.name);
+  return readdirSync(procRoot, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && /^\d+$/.test(entry.name))
+    .map(entry => entry.name);
 }
 
 function ownedInode(pid, inodes) {
@@ -61,44 +68,130 @@ function ownedInode(pid, inodes) {
   return false;
 }
 
-function processDetails(pid) {
-  let ppid = null;
-  try {
-    const stat = readFileSync(`${procRoot}/${pid}/stat`, 'utf8');
-    const afterComm = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
-    ppid = parseInt(afterComm[1], 10);
-  } catch {
-    ppid = null;
+function procProcessDetails(pid, includeCwd) {
+  const stat = readFileSync(`${procRoot}/${pid}/stat`, 'utf8');
+  const afterComm = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
+  const cmdline = readFileSync(`${procRoot}/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
+  const details = {
+    pid: parseInt(pid, 10),
+    ppid: parseInt(afterComm[1], 10),
+    cmdline,
+    command: cmdline.join(' '),
+  };
+  return includeCwd ? { ...details, cwd: readlinkSync(`${procRoot}/${pid}/cwd`) } : details;
+}
+
+function psProcessDetails(pid) {
+  const output = execFileSync('ps', ['-p', String(pid), '-o', 'ppid=', '-o', 'command='], {
+    encoding: 'utf8',
+  }).trim();
+  const match = /^(\d+)\s+(.+)$/.exec(output);
+  if (!match) throw new Error(`ps did not return process ${pid}`);
+  return {
+    pid: Number(pid),
+    ppid: Number(match[1]),
+    cmdline: [match[2]],
+    command: match[2],
+  };
+}
+
+function darwinCwd(pid) {
+  const output = execFileSync('lsof', ['-nP', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
+    encoding: 'utf8',
+  });
+  const cwd = output.split('\n').find(line => line.startsWith('n'))?.slice(1);
+  if (!cwd) throw new Error(`lsof did not return the cwd for process ${pid}`);
+  return cwd;
+}
+
+function processDetails(pid, includeCwd = false) {
+  if (process.platform === 'linux') return procProcessDetails(pid, includeCwd);
+  if (process.platform === 'darwin') {
+    const details = psProcessDetails(pid);
+    return includeCwd ? { ...details, cwd: darwinCwd(pid) } : details;
   }
-  let cmdline = [];
-  try {
-    cmdline = readFileSync(`${procRoot}/${pid}/cmdline`, 'utf8').split('\0').filter(Boolean);
-  } catch {
-    cmdline = [];
+  throw new Error(`Port holder lookup is unsupported on ${process.platform}`);
+}
+
+function withAncestry(holder) {
+  const ancestors = [];
+  const visited = new Set([holder.pid]);
+  let pid = holder.ppid;
+  for (let depth = 0; depth < maximumAncestryDepth; depth += 1) {
+    if (visited.has(pid)) throw new Error(`Process ancestry contains a cycle at pid ${pid}`);
+    visited.add(pid);
+    const ancestor = processDetails(pid);
+    ancestors.push(ancestor);
+    if (ancestor.pid === initPid) return { ...holder, ancestors };
+    pid = ancestor.ppid;
   }
-  let cwd = null;
-  try {
-    cwd = readlinkSync(`${procRoot}/${pid}/cwd`);
-  } catch {
-    cwd = null;
+  throw new Error(`Process ancestry for pid ${holder.pid} did not reach init`);
+}
+
+function linuxPortHolder(port) {
+  const inodes = inodesForPort(port);
+  if (inodes.size === 0) throw new Error(`No listening socket inode found for port ${port}`);
+  for (const pid of pidsWithFdInodes()) {
+    if (ownedInode(pid, inodes)) return withAncestry(procProcessDetails(pid, true));
   }
-  return { pid: parseInt(pid, 10), ppid, cmdline, cwd, command: cmdline.join(' ') };
+  throw new Error(`No process owns the listening socket for port ${port}`);
+}
+
+function lsofProcessesForPort(port) {
+  let output;
+  try {
+    output = execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-FpcR'], {
+      encoding: 'utf8',
+    });
+  } catch (error) {
+    throw new Error(`lsof could not identify the listener on port ${port}`, { cause: error });
+  }
+  const processes = [];
+  let current;
+  for (const line of output.split('\n')) {
+    if (line.startsWith('p')) {
+      current = { pid: Number(line.slice(1)) };
+      processes.push(current);
+    } else if (line.startsWith('R') && current) {
+      current.ppid = Number(line.slice(1));
+    } else if (line.startsWith('c') && current) {
+      current.name = line.slice(1);
+    }
+  }
+  return processes;
+}
+
+function darwinPortHolder(port) {
+  const holders = lsofProcessesForPort(port);
+  if (holders.length === 0) throw new Error(`lsof returned no listener on port ${port}`);
+  const holder = holders[0];
+  if (!Number.isInteger(holder.pid) || !Number.isInteger(holder.ppid) || !holder.name) {
+    throw new Error(`lsof returned incomplete process data for port ${port}`);
+  }
+  return withAncestry({ ...psProcessDetails(holder.pid), cwd: darwinCwd(holder.pid) });
 }
 
 export function findPortHolder(port) {
-  const inodes = inodesForPort(port);
-  if (inodes.size === 0) return null;
-  for (const pid of pidsWithFdInodes()) {
-    if (ownedInode(pid, inodes)) return processDetails(pid);
+  if (!supportedPlatforms.has(process.platform)) {
+    throw new Error(`Port holder lookup is unsupported on ${process.platform}`);
   }
-  return null;
+  return process.platform === 'linux' ? linuxPortHolder(port) : darwinPortHolder(port);
+}
+
+export function portHolderCommand(port) {
+  if (process.platform === 'darwin') return `lsof -nP -iTCP:${port} -sTCP:LISTEN`;
+  if (process.platform === 'linux') return `ss -ltnp 'sport = :${port}'`;
+  throw new Error(`No port holder command is configured for ${process.platform}`);
 }
 
 export function isStaleOrphanOfThisTool(holder, repositoryDirectory) {
-  if (!holder || holder.ppid !== 1) return false;
-  const runsVite = holder.cmdline.some(arg => /\/vite\/bin\/vite\.js$/.test(arg));
+  const runsVite = holder.cmdline.some(arg => arg.includes('/vite/bin/vite.js'));
   if (!runsVite) return false;
-  return holder.cwd === repositoryDirectory || holder.cmdline.some(arg => arg.includes(repositoryDirectory));
+  const belongsToRepository = holder.cwd === repositoryDirectory
+    || holder.cmdline.some(arg => arg.includes(repositoryDirectory));
+  if (!belongsToRepository) return false;
+  return holder.ppid === initPid
+    || holder.ancestors.some(ancestor => ancestor.pid !== initPid && ancestor.ppid === initPid);
 }
 
 function probeHost(port, host) {

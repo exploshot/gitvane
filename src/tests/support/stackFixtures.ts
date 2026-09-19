@@ -2,6 +2,7 @@ import type {
   ForeignStackTool,
   Stack,
   StackBackupRestore,
+  StackCheckoutRefresh,
   StackEdge,
   StackForeignSnapshot,
   StackImportOutcome,
@@ -37,6 +38,7 @@ const LINEAR_STACK_ID = 'stack-linear'
 const REPOSITORY_IDENTITY = '/qa/gitvane/.git'
 const STACK_SCHEMA_VERSION = 2
 const UNKNOWN_FIXTURE_BRANCH = 'unknown fixture branch: '
+const WORKTREE_ROOT_FIXTURE = '/qa/gitvane/.gitvane/worktrees'
 
 const CURRENT_OID_BY_BRANCH: Readonly<Record<string, string>> = {
   main: TRUNK_SHA,
@@ -299,6 +301,22 @@ export function stackBackupRestoreFixture(
     operationId,
     stackId: DIAMOND_STACK_ID,
     restoredRefs: [...movedBranches.map(movedRestoredRef), ...unmovedBranches.map(unmovedRestoredRef)],
+  }
+}
+
+export function stackCheckoutRefreshFixture(
+  operationId: string,
+  staleBranches: readonly string[],
+): StackCheckoutRefresh {
+  return {
+    operationId,
+    stackId: DIAMOND_STACK_ID,
+    refreshedCheckouts: staleBranches.map((branchName) => ({
+      branchName,
+      worktreePath: `${WORKTREE_ROOT_FIXTURE}/${branchName}`,
+      headOid: restoredOidFor(branchName),
+      staleOid: revertedOidFor(branchName),
+    })),
   }
 }
 

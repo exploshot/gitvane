@@ -862,6 +862,9 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::ReparentDetectionMismatch { .. } => 74,
         StackRejection::ReparentRecordedParentTipUnverifiable { .. } => 75,
         StackRejection::ReparentParentBranchGoneUnmerged { .. } => 76,
+        StackRejection::CheckedOutBranchStale { .. } => 77,
+        StackRejection::StackCheckoutRefreshMainWorktree { .. } => 78,
+        StackRejection::StackCheckoutRefreshNothingStale { .. } => 79,
     }
 }
 
@@ -960,6 +963,28 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 worktree_path: WORKTREE_PATH_FIXTURE.to_string(),
             },
             WORKTREE_PATH_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::CheckedOutBranchStale {
+                branch_name: BRANCH_A.to_string(),
+                worktree_path: WORKTREE_PATH_FIXTURE.to_string(),
+                head_oid: oid(A_SEED),
+                stale_oid: oid(NEW_A_SEED),
+            },
+            oid(NEW_A_SEED),
+        ),
+        (
+            StackRejection::StackCheckoutRefreshMainWorktree {
+                branch_name: BRANCH_A.to_string(),
+                worktree_path: WORKTREE_PATH_FIXTURE.to_string(),
+            },
+            WORKTREE_PATH_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::StackCheckoutRefreshNothingStale {
+                operation_id: OPERATION_ID_FIXTURE.to_string(),
+            },
+            OPERATION_ID_FIXTURE.to_string(),
         ),
         (
             StackRejection::RestackNodeNotPaused { branch_name: BRANCH_B.to_string() },

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use git2::build::CheckoutBuilder;
 use git2::{ErrorCode, Oid, Repository, Status, StatusOptions};
 use shared_errors::{Error, StackRejection};
-use shared_types::StackOperationId;
+use shared_types::{StackOperationId, StackRefreshedCheckout};
 
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
@@ -230,11 +230,92 @@ pub(super) fn refresh_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Er
     for checkout in checkouts {
         let repository =
             Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
-        let mut builder = CheckoutBuilder::new();
-        builder.force();
-        repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))?;
+        force_checkout_head(&repository)?;
     }
     Ok(())
+}
+
+// see NGG-426: a checkout whose ref a partly applied restore already moved
+// still holds the pre-restore tree; that is a refresh, not uncommitted work.
+pub(super) fn stale_checkouts(
+    checkouts: &[CheckedOutBranch],
+    stale_tips: &BTreeMap<&str, Oid>,
+) -> Result<Vec<StackRefreshedCheckout>, Error> {
+    let mut stale = Vec::new();
+    for checkout in checkouts {
+        let Some(stale_oid) = stale_tips.get(checkout.branch_name.as_str()) else {
+            continue;
+        };
+        let repository =
+            Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
+        if !holds_tree_of(&repository, *stale_oid)? {
+            continue;
+        }
+        stale.push(StackRefreshedCheckout {
+            branch_name: checkout.branch_name.clone(),
+            worktree_path: checkout.worktree_path.display().to_string(),
+            head_oid: head_commit(&repository)?.to_string(),
+            stale_oid: stale_oid.to_string(),
+        });
+    }
+    Ok(stale)
+}
+
+pub(super) fn require_no_stale_checkouts(
+    checkouts: &[CheckedOutBranch],
+    stale_tips: &BTreeMap<&str, Oid>,
+) -> Result<(), Error> {
+    match stale_checkouts(checkouts, stale_tips)?.into_iter().next() {
+        Some(stale) => Err(rejected(StackRejection::CheckedOutBranchStale {
+            branch_name: stale.branch_name,
+            worktree_path: stale.worktree_path,
+            head_oid: stale.head_oid,
+            stale_oid: stale.stale_oid,
+        })),
+        None => Ok(()),
+    }
+}
+
+// see NGG-426: discards the working tree, so every target is checked to be a
+// linked worktree before the first one is touched.
+pub(super) fn refresh_stale_checkouts(stale: &[StackRefreshedCheckout]) -> Result<(), Error> {
+    let mut repositories = Vec::with_capacity(stale.len());
+    for checkout in stale {
+        let repository =
+            Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
+        if !repository.is_worktree() {
+            return Err(rejected(StackRejection::StackCheckoutRefreshMainWorktree {
+                branch_name: checkout.branch_name.clone(),
+                worktree_path: checkout.worktree_path.clone(),
+            }));
+        }
+        repositories.push(repository);
+    }
+    for repository in &repositories {
+        force_checkout_head(repository)?;
+    }
+    Ok(())
+}
+
+fn force_checkout_head(repository: &Repository) -> Result<(), Error> {
+    let mut builder = CheckoutBuilder::new();
+    builder.force();
+    repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))
+}
+
+fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
+    let commit = repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?;
+    let tree = commit.tree().map_err(|err| git_err(OPERATION, err))?;
+    let diff = repository
+        .diff_tree_to_workdir_with_index(Some(&tree), None)
+        .map_err(|err| git_err(OPERATION, err))?;
+    Ok(diff.deltas().next().is_none())
+}
+
+fn head_commit(repository: &Repository) -> Result<Oid, Error> {
+    let head = repository.head().map_err(|err| git_err(OPERATION, err))?;
+    let commit = head.peel_to_commit().map_err(|err| git_err(OPERATION, err))?;
+    Ok(commit.id())
 }
 
 fn checked_ref_name(ref_name: String) -> Result<String, Error> {

@@ -66,6 +66,7 @@ import type {
   StoreIdentity,
   Stack,
   StackBackupRestore,
+  StackCheckoutRefresh,
   StackEdge,
   StackForeignSnapshot,
   StackImportOutcome,
@@ -372,6 +373,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   abort_stack_restack: (): StackOperation => ({ ...stackOperation(), state: { kind: 'aborted' } }),
   restore_stack_backup: (): StackBackupRestore => ({
     operationId: STACK_OPERATION_ID, stackId: STACK_ID, restoredRefs: [],
+  }),
+  refresh_stack_restore_checkouts: (): StackCheckoutRefresh => ({
+    operationId: STACK_OPERATION_ID, stackId: STACK_ID, refreshedCheckouts: [],
   }),
   get_stack_operation: stackOperation,
   list_incomplete_stack_operations: (): StackOperation[] => [],

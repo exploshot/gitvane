@@ -2,6 +2,7 @@ import type {
   ForeignStackTool,
   Stack,
   StackBackupRestore,
+  StackCheckoutRefresh,
   StackEdge,
   StackForeignSnapshot,
   StackImportPreview,
@@ -23,6 +24,7 @@ import type {
   StackPreview,
   StackPreviewEdge,
   StackProvenance,
+  StackRefreshedCheckout,
   StackResolutionTier,
   StackRestoredRef,
   StackSyntheticAnchorVerdict,
@@ -199,6 +201,16 @@ export function stackRestoreMovedRefCount(restore: StackBackupRestore): number {
 export function isStackBackupRestore(value: unknown): value is StackBackupRestore {
   return record(value) && typeof value.operationId === 'string' && typeof value.stackId === 'string' &&
     Array.isArray(value.restoredRefs) && value.restoredRefs.every(isStackRestoredRef)
+}
+
+function isStackRefreshedCheckout(value: unknown): value is StackRefreshedCheckout {
+  return record(value) && typeof value.branchName === 'string' && typeof value.worktreePath === 'string' &&
+    isOidString(value.headOid) && isOidString(value.staleOid)
+}
+
+export function isStackCheckoutRefresh(value: unknown): value is StackCheckoutRefresh {
+  return record(value) && typeof value.operationId === 'string' && typeof value.stackId === 'string' &&
+    Array.isArray(value.refreshedCheckouts) && value.refreshedCheckouts.every(isStackRefreshedCheckout)
 }
 
 export const FOREIGN_STACK_TOOLS: readonly ForeignStackTool[] = ['ghStack', 'graphite', 'gitButler']

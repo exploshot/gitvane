@@ -145,6 +145,9 @@ export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
   joinMergeGateClosed: 'A join in this stack has unmerged secondary parents. Resolve them before restacking through the join.',
   restackPreviewStale: 'The stack changed since this preview was built. Preview again before applying.',
   checkedOutBranchDirty: 'A branch in this stack is checked out with uncommitted changes. Commit or stash first.',
+  checkedOutBranchStale: 'A branch in this stack is checked out in a worktree that still holds the pre-undo files, so the undo stopped. Refresh that worktree below, then undo again.',
+  stackCheckoutRefreshMainWorktree: 'That branch is checked out in this repository itself, not in a worktree GitVane may discard. Reset or check out that branch yourself.',
+  stackCheckoutRefreshNothingStale: 'No worktree in this stack is holding stale files, so there was nothing to refresh.',
   restackNodeNotPaused: 'This node is not paused, so it cannot be continued, skipped or resumed.',
   restackResolutionUnfinished: 'Conflicts on this node are not fully resolved yet.',
   restackOperationFinished: 'This restack already finished and cannot be continued, skipped or aborted.',
@@ -170,6 +173,8 @@ export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
   reparentTargetBranchNotFound: 'The branch this reparent would move onto no longer exists in this repository. Fetch it and try again.',
   restackSyntheticAnchorBoundExceeded: `A branch in this stack needs a rebuilt anchor, but the history search passed ${STACK_RESTACK_MAX_REPLAY_COMMITS} commits without finding one. GitVane stopped rather than restack against the wrong base.`,
 } as const
+
+export const STACK_STALE_CHECKOUT_REFUSAL = 'checkedOutBranchStale' as const satisfies IpcStackRefusal
 
 export const STACK_JOB_RESTACK_PREFIX = 'stack-restack-'
 export const STACK_JOB_RESTORE_PREFIX = 'stack-restore-'
@@ -237,6 +242,14 @@ export const STACK_COPY = {
   undoFailed: 'The undo did not finish. Check the branch tips before retrying.',
   undoRestored: (count: number) => `${count} ${count === 1 ? 'branch' : 'branches'} moved back to the pre-restack commit.`,
   undoRestoredNone: 'Every branch was already at its pre-restack commit.',
+
+  refreshCheckout: 'Refresh the stale worktree',
+  refreshCheckoutConfirmQuestion: 'Discard the files in that worktree and put it back on its branch? Uncommitted work there is lost.',
+  refreshCheckoutConfirm: 'Discard and refresh',
+  refreshCheckoutCancel: 'Leave the worktree alone',
+  refreshingCheckout: 'Refreshing the worktree…',
+  refreshCheckoutFailed: 'The worktree was not refreshed.',
+  refreshCheckoutDone: (count: number) => `${count} ${count === 1 ? 'worktree' : 'worktrees'} put back on its branch.`,
 
   upstreamMergeBannerHeading: 'Upstream branch was merged',
   upstreamMergeBannerBody: (mergedBranch: string, newBaseBranch: string, childBranch: string) =>

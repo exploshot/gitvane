@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ForeignStackDetection, StackForeignStackSource } from '@/composables/useStackPlan'
 import { stackUpstreamMergeProbes } from '@/composables/useStackPlan'
 import { STACK_NODE_VERDICT_LABELS, STACK_REFUSAL_COPY, STACK_UPSTREAM_MERGE_SCAN_LIMIT } from '@/constants/stacks'
-import { stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
+import { isStaleCheckoutRefusal, stackRefusalMessage, upstreamMergeReparentOffered, useStacksStore } from '@/stores/stacks'
 import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
@@ -20,6 +20,7 @@ import {
   stackEdge,
   stackNode,
   stackBackupRestoreFixture,
+  stackCheckoutRefreshFixture,
   stackImportOutcomeFixture,
   stackOperationFixture,
   stackPause,
@@ -51,6 +52,7 @@ const mockCommands = vi.hoisted(() => ({
   skipStackRestackNode: vi.fn(),
   abortStackRestack: vi.fn(),
   restoreStackBackup: vi.fn(),
+  refreshStackRestoreCheckouts: vi.fn(),
   listIncompleteStackOperations: vi.fn(),
   listRecoverableStackOperations: vi.fn(),
   createStack: vi.fn(),
@@ -77,6 +79,8 @@ const refused = (
     | 'restackPreviewStale'
     | 'stackAlreadyExists'
     | 'restackRestorePointMissing'
+    | 'checkedOutBranchStale'
+    | 'stackCheckoutRefreshNothingStale'
     | 'foreignMembershipChoiceUnoffered',
 ) => ({
   status: 'error' as const,
@@ -86,6 +90,7 @@ const refused = (
 const repoPath = '/qa/gitvane'
 const FOREIGN_OPERATION_ID = '00000000-0000-4000-8000-0000000000ff'
 const RESTORED_BRANCHES = ['feature/b', 'feature/c']
+const STALE_CHECKOUT_BRANCHES = ['feature/c']
 
 function liveTips(stacks: readonly Stack[], overrides: Readonly<Record<string, string>> = {}): ReadonlyMap<string, string> {
   const recorded = Object.fromEntries(stacks.flatMap((stack) => stack.nodes.map((node) => [node.branchName, node.tipOid])))
@@ -111,6 +116,7 @@ const MUTATING_COMMANDS = [
   mockCommands.skipStackRestackNode,
   mockCommands.abortStackRestack,
   mockCommands.restoreStackBackup,
+  mockCommands.refreshStackRestoreCheckouts,
   mockCommands.createStack,
   mockCommands.updateStack,
   mockCommands.deleteStack,
@@ -754,6 +760,75 @@ describe('useStacksStore', () => {
     expect(await store.restoreBackup(repoPath, operation.id)).toBe(true)
     expect(store.stateFor(repoPath).restore?.restoredRefs).toHaveLength(RESTORED_BRANCHES.length)
     expect(store.stateFor(repoPath).restoreError).toBeNull()
+  })
+
+  // see NGG-426: the refresh is the way out of a half-applied restore, so it
+  // must correlate to the operation it claims and clear the stale refusal.
+  it('records a stale-checkout refresh and clears the refusal it answers', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    const operation = stackOperationFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(operation))
+    const store = useStacksStore()
+
+    expect(await store.applyRestack(repoPath, stack, preview)).toBe(true)
+
+    mockCommands.restoreStackBackup.mockResolvedValue(refused('checkedOutBranchStale'))
+    expect(await store.restoreBackup(repoPath, operation.id)).toBe(false)
+    expect(isStaleCheckoutRefusal(store.stateFor(repoPath).restoreError)).toBe(true)
+
+    const refresh = stackCheckoutRefreshFixture(operation.id, STALE_CHECKOUT_BRANCHES)
+    expect(refresh.refreshedCheckouts).toHaveLength(STALE_CHECKOUT_BRANCHES.length)
+    mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(refresh))
+    expect(await store.refreshStaleCheckouts(repoPath, operation.id)).toBe(true)
+
+    expect(store.stateFor(repoPath).checkoutRefresh?.refreshedCheckouts).toHaveLength(STALE_CHECKOUT_BRANCHES.length)
+    expect(store.stateFor(repoPath).checkoutRefreshError).toBeNull()
+    expect(store.stateFor(repoPath).restoreError).toBeNull()
+    expect(isStaleCheckoutRefusal(store.stateFor(repoPath).restoreError)).toBe(false)
+  })
+
+  it('rejects a refresh payload that does not belong to the operation it was asked to refresh', async () => {
+    const stack = diamondStackFixture()
+    const preview = diamondPreviewAllVerdicts()
+    const operation = stackOperationFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(preview))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(operation))
+    const store = useStacksStore()
+
+    expect(await store.applyRestack(repoPath, stack, preview)).toBe(true)
+
+    const foreignOperation = stackCheckoutRefreshFixture(FOREIGN_OPERATION_ID, STALE_CHECKOUT_BRANCHES)
+    expect(foreignOperation.operationId).not.toBe(operation.id)
+    mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(foreignOperation))
+    expect(await store.refreshStaleCheckouts(repoPath, operation.id)).toBe(false)
+    expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
+    expect(store.stateFor(repoPath).checkoutRefreshError).not.toBeNull()
+
+    const foreignStack = { ...stackCheckoutRefreshFixture(operation.id, STALE_CHECKOUT_BRANCHES), stackId: linearStackFixture().id }
+    expect(foreignStack.stackId).not.toBe(operation.stackId)
+    mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(foreignStack))
+    expect(await store.refreshStaleCheckouts(repoPath, operation.id)).toBe(false)
+    expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
+  })
+
+  it('surfaces a refresh refusal and keeps the refusal that asked for it', async () => {
+    const operationId = stackOperationFixture().id
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    mockCommands.restoreStackBackup.mockResolvedValue(refused('checkedOutBranchStale'))
+    mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(refused('stackCheckoutRefreshNothingStale'))
+    const store = useStacksStore()
+
+    await store.load(repoPath)
+    expect(await store.restoreBackup(repoPath, operationId)).toBe(false)
+    expect(await store.refreshStaleCheckouts(repoPath, operationId)).toBe(false)
+
+    expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
+    expect(store.stateFor(repoPath).checkoutRefreshError?.refusal?.reason).toBe('stackCheckoutRefreshNothingStale')
+    expect(isStaleCheckoutRefusal(store.stateFor(repoPath).restoreError)).toBe(true)
   })
 
   it('drops the restore result and its refusal when another stack is selected', async () => {

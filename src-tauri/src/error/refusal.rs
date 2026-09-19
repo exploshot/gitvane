@@ -133,6 +133,9 @@ pub enum IpcStackRefusal {
     ReparentDetectionMismatch,
     ReparentRecordedParentTipUnverifiable,
     ReparentParentBranchGoneUnmerged,
+    CheckedOutBranchStale,
+    StackCheckoutRefreshMainWorktree,
+    StackCheckoutRefreshNothingStale,
 }
 
 impl From<&shared_errors::StackRejection> for IpcStackRefusal {
@@ -322,6 +325,15 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::ReparentParentBranchGoneUnmerged { .. } => {
                 Self::ReparentParentBranchGoneUnmerged
+            }
+            shared_errors::StackRejection::CheckedOutBranchStale { .. } => {
+                Self::CheckedOutBranchStale
+            }
+            shared_errors::StackRejection::StackCheckoutRefreshMainWorktree { .. } => {
+                Self::StackCheckoutRefreshMainWorktree
+            }
+            shared_errors::StackRejection::StackCheckoutRefreshNothingStale { .. } => {
+                Self::StackCheckoutRefreshNothingStale
             }
         }
     }

@@ -5,6 +5,7 @@ import {
   foreignDetectionDigest,
   isStack,
   isStackBackupRestore,
+  isStackCheckoutRefresh,
   isStackEdge,
   isStackImportPreview,
   isStackList,
@@ -30,6 +31,7 @@ import {
   STACK_JOB_RESTORE_PREFIX,
   STACK_JOB_SEQUENCE_STEP,
   STACK_REFUSAL_COPY,
+  STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
@@ -40,6 +42,7 @@ import type {
   JobId,
   Stack,
   StackBackupRestore,
+  StackCheckoutRefresh,
   StackEdge,
   StackImportPreview,
   StackMembershipChoice,
@@ -87,6 +90,10 @@ interface StackRepoState {
   restoreError: IpcError | null
   restore: StackBackupRestore | null
 
+  checkoutRefreshBusy: boolean
+  checkoutRefreshError: IpcError | null
+  checkoutRefresh: StackCheckoutRefresh | null
+
   recoveryLoadState: StackLoadState
   recoveryError: IpcError | null
   incompleteOperations: StackOperation[]
@@ -120,6 +127,7 @@ function initialRepoState(): StackRepoState {
     applyBusy: false, applyError: null,
     operation: null, operationBusy: false, operationError: null, selectedPauseBranch: null,
     restoreBusy: false, restoreError: null, restore: null,
+    checkoutRefreshBusy: false, checkoutRefreshError: null, checkoutRefresh: null,
     recoveryLoadState: 'idle', recoveryError: null, incompleteOperations: [], recoverableOperations: [],
     joinNavigation: {}, joinNavigationError: null,
     upstreamMergeBanner: null, upstreamMergeError: null, upstreamMergeChecked: new Set<string>(),
@@ -147,6 +155,12 @@ export function stackRefusalMessage(error: IpcError): string {
 
 function isRestackPreviewStaleRefusal(error: IpcError): boolean {
   return error.refusal?.kind === 'stack' && error.refusal.reason === 'restackPreviewStale'
+}
+
+// see NGG-426: the one refusal the stack panel answers with an affordance
+// rather than only a message.
+export function isStaleCheckoutRefusal(error: IpcError | null): boolean {
+  return error !== null && error.refusal?.kind === 'stack' && error.refusal.reason === STACK_STALE_CHECKOUT_REFUSAL
 }
 
 function sameStackEdge(candidate: StackEdge, target: StackEdge): boolean {
@@ -229,6 +243,8 @@ export const useStacksStore = defineStore('stacks', {
       state.previewError = null
       state.restore = null
       state.restoreError = null
+      state.checkoutRefresh = null
+      state.checkoutRefreshError = null
       state.joinNavigation = {}
       state.joinNavigationError = null
       this.previewGenerations[repoPath] = (this.previewGenerations[repoPath] ?? 0) + 1
@@ -317,6 +333,8 @@ export const useStacksStore = defineStore('stacks', {
         state.previewState = 'idle'
         state.restore = null
         state.restoreError = null
+        state.checkoutRefresh = null
+        state.checkoutRefreshError = null
         await this.load(repoPath)
         await this.afterMutation(repoPath)
         return true
@@ -367,6 +385,37 @@ export const useStacksStore = defineStore('stacks', {
         return false
       } finally {
         state.restoreBusy = false
+      }
+    },
+    // see NGG-426: the explicit way out of a half-applied undo; it moves no ref
+    // and discards only the worktree the engine reports as stale.
+    async refreshStaleCheckouts(repoPath: string, operationId: string): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      if (state.checkoutRefreshBusy) return false
+      state.checkoutRefreshBusy = true
+      state.checkoutRefreshError = null
+      try {
+        const result = await commands.refreshStackRestoreCheckouts(repoPath, operationId, newJobId(STACK_JOB_RESTORE_PREFIX))
+        if (result.status === 'error') {
+          state.checkoutRefreshError = result.error
+          return false
+        }
+        if (!isStackCheckoutRefresh(result.data)) {
+          state.checkoutRefreshError = malformedPayloadError()
+          return false
+        }
+        if (result.data.operationId !== operationId || (state.operation !== null && result.data.stackId !== state.operation.stackId)) {
+          state.checkoutRefreshError = malformedPayloadError()
+          return false
+        }
+        state.checkoutRefresh = result.data
+        state.restoreError = null
+        return true
+      } catch (reason: unknown) {
+        state.checkoutRefreshError = rejectedIpcError(reason)
+        return false
+      } finally {
+        state.checkoutRefreshBusy = false
       }
     },
     async runOperationStep(repoPath: string, call: () => ReturnType<typeof commands.continueStackRestack>): Promise<boolean> {

@@ -584,3 +584,22 @@ pub struct StackBackupRestore {
     pub stack_id: StackId,
     pub restored_refs: Vec<StackRestoredRef>,
 }
+
+// see NGG-426: names one worktree left at the pre-restore tree by a partly
+// applied restore, and the tree it was refreshed to.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackRefreshedCheckout {
+    pub branch_name: String,
+    pub worktree_path: String,
+    pub head_oid: String,
+    pub stale_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackCheckoutRefresh {
+    pub operation_id: StackOperationId,
+    pub stack_id: StackId,
+    pub refreshed_checkouts: Vec<StackRefreshedCheckout>,
+}

@@ -21,6 +21,7 @@ import {
   STACK_RESOLUTION_TIER_LABELS,
   STACK_RESTORE_REFUSAL_COPY,
   STACK_SHORT_OID_LENGTH,
+  STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import type { StackReparentRefusal, StackRestoreRefusal } from '@/constants/stacks'
@@ -40,6 +41,7 @@ import {
   pausedStackOperationFixture,
   RESTACKED_B_SHA,
   stackBackupRestoreFixture,
+  stackCheckoutRefreshFixture,
   stackEdge,
   stackImportOutcomeFixture,
   stackMergeBaseCollapseFixture,
@@ -61,6 +63,7 @@ const mockCommands = vi.hoisted(() => ({
   skipStackRestackNode: vi.fn(),
   abortStackRestack: vi.fn(),
   restoreStackBackup: vi.fn(),
+  refreshStackRestoreCheckouts: vi.fn(),
   listIncompleteStackOperations: vi.fn(),
   listRecoverableStackOperations: vi.fn(),
   createStack: vi.fn(),
@@ -114,6 +117,17 @@ function restoreRefusal(reason: StackRestoreRefusal): { status: 'error'; error: 
   }
 }
 
+function staleCheckoutRefusal(): { status: 'error'; error: IpcError } {
+  return {
+    status: 'error',
+    error: {
+      code: 'stack',
+      message: RAW_IPC_MESSAGE,
+      refusal: { kind: 'stack', reason: STACK_STALE_CHECKOUT_REFUSAL },
+    },
+  }
+}
+
 function isStackReparentRefusal(value: string): value is StackReparentRefusal {
   return value.startsWith(REPARENT_REFUSAL_PREFIX) && value in STACK_REFUSAL_COPY
 }
@@ -141,6 +155,7 @@ const REPARENTED_CHILD_BRANCH = 'feature/b'
 const TRUNK_BRANCH = 'main'
 const FAILURE_DETAIL = 'the restack engine stopped on feature/c'
 const MOVED_UNDO_BRANCHES = ['feature/b', 'feature/c']
+const STALE_CHECKOUT_BRANCHES = ['feature/c']
 const UNMOVED_UNDO_BRANCHES = ['feature/a']
 
 const ipcFailure = () => ({ status: 'error' as const, error: { code: 'ipc' as const, message: RAW_IPC_MESSAGE } })
@@ -172,6 +187,7 @@ const MUTATING_COMMANDS = [
   mockCommands.skipStackRestackNode,
   mockCommands.abortStackRestack,
   mockCommands.restoreStackBackup,
+  mockCommands.refreshStackRestoreCheckouts,
   mockCommands.createStack,
   mockCommands.updateStack,
   mockCommands.deleteStack,
@@ -662,6 +678,64 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-undo-restored]').exists()).toBe(false)
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
     expect(mutatingCalls()).toBe(1)
+  })
+
+  // see NGG-426: a stale worktree refusal is the one undo failure the panel
+  // must answer with a way out, and it stays confirmed and explicit.
+  it('offers a confirmed worktree refresh when the undo is refused for a stale checkout', async () => {
+    const { wrapper, store, operation } = await appliedRestack()
+    mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())
+    const refresh = stackCheckoutRefreshFixture(operation.id, STALE_CHECKOUT_BRANCHES)
+    mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(refresh))
+
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+
+    const refusal = wrapper.get('[data-stack-undo-error]').text()
+    expect(refusal).toContain(STACK_REFUSAL_COPY[STACK_STALE_CHECKOUT_REFUSAL])
+    expect(refusal).not.toContain(RAW_IPC_MESSAGE)
+
+    await wrapper.get('[data-stack-refresh-checkout]').trigger('click')
+    expect(wrapper.find('[data-ui="stacks.refresh-checkout-confirm"]').exists()).toBe(true)
+    expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
+
+    await wrapper.get('[data-stack-refresh-checkout-confirm]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
+    expect(mockCommands.refreshStackRestoreCheckouts.mock.calls[0].slice(0, 2)).toEqual([repoPath, operation.id])
+    expect(store.stateFor(repoPath).checkoutRefresh?.refreshedCheckouts).toHaveLength(STALE_CHECKOUT_BRANCHES.length)
+    expect(wrapper.get('[data-stack-refresh-checkout-done]').text())
+      .toBe(STACK_COPY.refreshCheckoutDone(STALE_CHECKOUT_BRANCHES.length))
+    expect(wrapper.find('[data-stack-refresh-checkout-error]').exists()).toBe(false)
+  })
+
+  it('leaves the worktree alone when the refresh confirmation is declined', async () => {
+    const { wrapper } = await appliedRestack()
+    mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())
+
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-refresh-checkout]').trigger('click')
+    await wrapper.get('[data-stack-refresh-checkout-cancel]').trigger('click')
+
+    expect(wrapper.find('[data-ui="stacks.refresh-checkout-confirm"]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-refresh-checkout]').exists()).toBe(true)
+    expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
+  })
+
+  it('offers no worktree refresh for an undo refusal that is not a stale checkout', async () => {
+    const { wrapper } = await appliedRestack()
+    mockCommands.restoreStackBackup.mockResolvedValue(restoreRefusal('restackRestorePointMissing'))
+
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-stack-undo-error]').text()).toContain(STACK_REFUSAL_COPY.restackRestorePointMissing)
+    expect(wrapper.find('[data-stack-refresh-checkout]').exists()).toBe(false)
   })
 
   it('counts only the refs that moved back, not every node the restore plan carried', async () => {

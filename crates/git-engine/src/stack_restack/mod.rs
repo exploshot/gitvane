@@ -9,7 +9,7 @@ use std::path::Path;
 use git2::{Oid, Repository};
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    StackAffectedRef, StackBackupRestore, StackId, StackMergeBaseCollapse,
+    StackAffectedRef, StackBackupRestore, StackCheckoutRefresh, StackId, StackMergeBaseCollapse,
     StackNodeMergeBaseCollapse, StackNodePreview, StackNodePreviewVerdict, StackOperation,
     StackOperationId, StackOperationKind, StackOperationState, StackOperationStep, StackPause,
     StackPauseReason, StackPreview, StackPreviewEdge, StackResolutionTier, StackRestoredRef,
@@ -22,8 +22,9 @@ use crate::stack_graph::{rejected, ValidatedStack};
 use pause::{materialize, pause_path, resolve, Resolution};
 use refs::{
     backup_ref, branch_ref, branch_tip, checked_out_branches, delete_ref, delete_restore_scope,
-    move_branches, ref_tip, refresh_checkouts, require_clean_checkouts, require_tip, restore_point,
-    restore_point_operation_ids, restore_ref, tip_mismatch, validate_operation_id, write_backups,
+    move_branches, ref_tip, refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
+    require_no_stale_checkouts, require_tip, restore_point, restore_point_operation_ids,
+    restore_ref, stale_checkouts, tip_mismatch, validate_operation_id, write_backups,
     write_restore_point, BranchMove,
 };
 use replay::{
@@ -336,12 +337,11 @@ pub trait StackOperationsInFlight {
     fn in_flight_operation(&self, stack_id: &StackId) -> Result<Option<StackOperationId>, Error>;
 }
 
-pub fn restore_stack_backup(
-    repo_path: &str,
+fn require_consumable_restore_point(
     validated: &ValidatedStack,
     operation: &StackOperation,
     in_flight: &dyn StackOperationsInFlight,
-) -> Result<StackBackupRestore, Error> {
+) -> Result<(), Error> {
     validate_operation_id(&operation.id)?;
     if operation.stack_id != validated.stack().id || operation.kind != StackOperationKind::Restack {
         return Err(rejected(StackRejection::RestackRestoreOperationMismatch {
@@ -365,6 +365,16 @@ pub fn restore_stack_backup(
             operation_id: blocking.as_str().to_string(),
         }));
     }
+    Ok(())
+}
+
+pub fn restore_stack_backup(
+    repo_path: &str,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    in_flight: &dyn StackOperationsInFlight,
+) -> Result<StackBackupRestore, Error> {
+    require_consumable_restore_point(validated, operation, in_flight)?;
     let repository = open_repository(repo_path)?;
     let plan = restore_plan(&repository, validated, operation)?;
     let moves: Vec<BranchMove> = plan
@@ -376,10 +386,15 @@ pub fn restore_stack_backup(
             target: entry.restored,
         })
         .collect();
-    let checkouts = checked_out_branches(repo_path, &plan_names(&plan))?;
-    require_clean_checkouts(&checkouts)?;
+    // see NGG-426: only the branches this restore actually moves must be
+    // clean; a sibling node's local edits are none of its business.
+    let moving = checked_out_branches(repo_path, &move_names(&moves))?;
+    require_clean_checkouts(&moving)?;
+    let stale_tips = stale_restore_tips(&plan);
+    let settled = checked_out_branches(repo_path, &stale_tips.keys().copied().collect())?;
+    require_no_stale_checkouts(&settled, &stale_tips)?;
     move_branches(&repository, &moves)?;
-    refresh_checkouts(&checkouts)?;
+    refresh_checkouts(&moving)?;
     Ok(StackBackupRestore {
         operation_id: operation.id.clone(),
         stack_id: validated.stack().id.clone(),
@@ -392,6 +407,33 @@ pub fn restore_stack_backup(
                 reverted_oid: entry.reverted.to_string(),
             })
             .collect(),
+    })
+}
+
+// see NGG-426: the explicit, confirmed way out of a partly applied restore —
+// discards a linked worktree's stale tree and never the repository's own.
+pub fn refresh_stack_restore_checkouts(
+    repo_path: &str,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    in_flight: &dyn StackOperationsInFlight,
+) -> Result<StackCheckoutRefresh, Error> {
+    require_consumable_restore_point(validated, operation, in_flight)?;
+    let repository = open_repository(repo_path)?;
+    let plan = restore_plan(&repository, validated, operation)?;
+    let stale_tips = stale_restore_tips(&plan);
+    let checkouts = checked_out_branches(repo_path, &stale_tips.keys().copied().collect())?;
+    let stale = stale_checkouts(&checkouts, &stale_tips)?;
+    if stale.is_empty() {
+        return Err(rejected(StackRejection::StackCheckoutRefreshNothingStale {
+            operation_id: operation.id.as_str().to_string(),
+        }));
+    }
+    refresh_stale_checkouts(&stale)?;
+    Ok(StackCheckoutRefresh {
+        operation_id: operation.id.clone(),
+        stack_id: validated.stack().id.clone(),
+        refreshed_checkouts: stale,
     })
 }
 
@@ -842,6 +884,16 @@ struct RestoreEntry {
     branch_name: String,
     restored: Oid,
     reverted: Oid,
+    restacked: Oid,
+}
+
+// see NGG-426: a node whose ref a partly applied restore already returned to
+// its restore point, whose worktree may still hold the restacked tree.
+fn stale_restore_tips(plan: &[RestoreEntry]) -> BTreeMap<&str, Oid> {
+    plan.iter()
+        .filter(|entry| entry.reverted == entry.restored && entry.restacked != entry.restored)
+        .map(|entry| (entry.branch_name.as_str(), entry.restacked))
+        .collect()
 }
 
 fn restore_plan(
@@ -893,6 +945,7 @@ fn restore_plan(
             branch_name: node.branch_name.clone(),
             restored,
             reverted: observed,
+            restacked: expected,
         });
     }
     Ok(plan)
@@ -1156,10 +1209,6 @@ fn halted_lines(outcomes: &[LineOutcome<'_>]) -> Vec<(RestackLine, Halt)> {
             _ => None,
         })
         .collect()
-}
-
-fn plan_names(plan: &[RestoreEntry]) -> BTreeSet<&str> {
-    plan.iter().map(|entry| entry.branch_name.as_str()).collect()
 }
 
 fn move_names(moves: &[BranchMove]) -> BTreeSet<&str> {

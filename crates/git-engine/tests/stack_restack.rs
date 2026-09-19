@@ -12,20 +12,21 @@ use git2::{Oid, Repository, WorktreeAddOptions};
 use git_engine::{
     abort_restack, apply_restack, continue_restack, delete_restore_points,
     evaluate_join_merge_gate, list_restore_point_operations, list_worktrees, preview_restack,
-    reparent_onto_merged_upstream, restore_stack_backup, skip_restack_node, validate_stack,
-    StackMergeDetector, StackOperationJournal, StackOperationsInFlight, StackRepository,
-    StackRestackCancellation, StackRestackContext, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS,
-    STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
-    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
+    refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
+    skip_restack_node, validate_stack, StackMergeDetector, StackOperationJournal,
+    StackOperationsInFlight, StackRepository, StackRestackCancellation, StackRestackContext,
+    ValidatedStack, STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS,
+    STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
+    STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
     STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::{
-    Stack, StackBackupRestore, StackEdge, StackId, StackMergeBaseCollapse, StackMergeDetection,
-    StackMergeKind, StackMergePatchPairing, StackMergeProviderHint, StackNode, StackNodePreview,
-    StackNodePreviewVerdict, StackOperation, StackOperationId, StackOperationKind,
-    StackOperationState, StackOperationStep, StackPauseReason, StackPreview, StackPreviewEdge,
-    StackProvenance, StackResolutionTier, StackStepAction, StackStepState,
+    Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId, StackMergeBaseCollapse,
+    StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint, StackNode,
+    StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
+    StackOperationKind, StackOperationState, StackOperationStep, StackPauseReason, StackPreview,
+    StackPreviewEdge, StackProvenance, StackResolutionTier, StackStepAction, StackStepState,
     StackSyntheticAnchorVerdict, STACK_SCHEMA_VERSION,
 };
 
@@ -849,6 +850,31 @@ fn restore_with(
     in_flight: &dyn StackOperationsInFlight,
 ) -> Result<StackBackupRestore, Error> {
     restore_stack_backup(scenario.repo_path(), validated, operation, in_flight)
+}
+
+fn refresh(
+    scenario: &Scenario,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+) -> Result<StackCheckoutRefresh, Error> {
+    refresh_stack_restore_checkouts(
+        scenario.repo_path(),
+        validated,
+        operation,
+        &InFlight(Vec::new()),
+    )
+}
+
+fn revert_ref(scenario: &Scenario, branch_name: &str) {
+    scenario
+        .repo()
+        .reference(
+            &format!("{REF_PREFIX}{branch_name}"),
+            scenario.original(branch_name),
+            true,
+            REF_LOG,
+        )
+        .unwrap();
 }
 
 fn sibling_operation(
@@ -4449,29 +4475,116 @@ fn restore_finishes_a_partially_written_restore_instead_of_refusing_it() {
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
+// see NGG-426: a half-applied restore is a stale worktree, not uncommitted
+// work, and the refusal must say so or the retry never resolves.
 #[test]
-fn restore_refuses_a_retry_whose_checked_out_node_was_already_reverted() {
+fn restore_refuses_a_retry_whose_checked_out_node_was_already_reverted_as_stale() {
     let (scenario, operation, preview) = completed_linear_restack("restack-restore-retry");
     let linked = link_worktree(&scenario, BRANCH_C);
-    scenario
-        .repo()
-        .reference(&format!("{REF_PREFIX}{BRANCH_C}"), scenario.original(BRANCH_C), true, REF_LOG)
-        .unwrap();
+    revert_ref(&scenario, BRANCH_C);
     assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
 
     let refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
 
     match stack_rejection(refused) {
-        StackRejection::CheckedOutBranchDirty { branch_name, .. } => {
+        StackRejection::CheckedOutBranchStale { branch_name, head_oid, stale_oid, .. } => {
             assert_eq!(branch_name, BRANCH_C);
+            assert_eq!(head_oid, scenario.original(BRANCH_C).to_string());
+            assert_eq!(stale_oid, proposed(&preview, BRANCH_C).to_string());
         }
-        other => panic!("expected a dirty checkout rejection: {other:?}"),
+        other => panic!("expected a stale checkout rejection: {other:?}"),
     }
     assert_eq!(tip(scenario.repo(), BRANCH_A), proposed(&preview, BRANCH_A));
     assert_eq!(tip(scenario.repo(), BRANCH_B), proposed(&preview, BRANCH_B));
     assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
     drop(linked);
     unlink_worktree(&scenario);
+}
+
+// see NGG-426: a node whose ref this restore does not move must not be able to
+// refuse it, however dirty its worktree is.
+#[test]
+fn restore_ignores_a_dirty_checkout_whose_ref_does_not_move() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-sibling-dirty");
+    revert_ref(&scenario, BRANCH_C);
+    let linked = link_worktree(&scenario, BRANCH_C);
+    let untracked = linked.workdir().unwrap().join(UNTRACKED_FILE);
+    std::fs::write(&untracked, BRANCH_CONTENT).unwrap();
+    assert!(!linked.statuses(None).unwrap().is_empty());
+
+    let restored = restore(&scenario, &scenario.validated, &operation).unwrap();
+
+    assert_eq!(restored.restored_refs.len(), LINEAR_BRANCHES.len());
+    scenario.assert_refs_at_originals();
+    assert!(untracked.exists());
+    assert!(!linked.statuses(None).unwrap().is_empty());
+    drop(linked);
+    unlink_worktree(&scenario);
+}
+
+// see NGG-426: the stuck retry resolves through an explicit refresh, never by
+// the restore silently discarding the worktree itself.
+#[test]
+fn refreshing_a_stale_checkout_lets_the_half_applied_restore_finish() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-refresh");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    revert_ref(&scenario, BRANCH_C);
+    restore(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    let refreshed = refresh(&scenario, &scenario.validated, &operation).unwrap();
+
+    assert_eq!(refreshed.operation_id, operation.id);
+    assert_eq!(refreshed.stack_id, scenario.validated.stack().id);
+    assert_eq!(refreshed.refreshed_checkouts.len(), 1);
+    let entry = &refreshed.refreshed_checkouts[0];
+    assert_eq!(entry.branch_name, BRANCH_C);
+    assert_eq!(entry.head_oid, scenario.original(BRANCH_C).to_string());
+    assert_eq!(entry.stale_oid, proposed(&preview, BRANCH_C).to_string());
+    assert!(linked.statuses(None).unwrap().is_empty());
+
+    let restored = restore(&scenario, &scenario.validated, &operation).unwrap();
+
+    assert_eq!(restored.restored_refs.len(), LINEAR_BRANCHES.len());
+    scenario.assert_refs_at_originals();
+    drop(linked);
+    unlink_worktree(&scenario);
+}
+
+// see NGG-426: refreshing discards a working tree, so the user's own checkout
+// is never a target of the stack panel affordance.
+#[test]
+fn refresh_refuses_the_repository_own_checkout() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-refresh-main");
+    let repo = scenario.repo();
+    repo.set_head(&format!("{REF_PREFIX}{BRANCH_C}")).unwrap();
+    let mut builder = git2::build::CheckoutBuilder::new();
+    builder.force();
+    repo.checkout_head(Some(&mut builder)).unwrap();
+    revert_ref(&scenario, BRANCH_C);
+
+    let refused = refresh(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::StackCheckoutRefreshMainWorktree { branch_name, .. } => {
+            assert_eq!(branch_name, BRANCH_C);
+        }
+        other => panic!("expected a main checkout rejection: {other:?}"),
+    }
+    assert!(!repo.statuses(None).unwrap().is_empty());
+}
+
+#[test]
+fn refresh_refuses_when_no_checkout_is_stale() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-refresh-none");
+
+    let refused = refresh(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::StackCheckoutRefreshNothingStale { operation_id } => {
+            assert_eq!(operation_id, OPERATION_ID);
+        }
+        other => panic!("expected a nothing-stale rejection: {other:?}"),
+    }
 }
 
 #[test]

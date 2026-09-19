@@ -1,4 +1,4 @@
-const STACK_CONTRACT_TYPES: [&str; 26] = [
+const STACK_CONTRACT_TYPES: [&str; 28] = [
     "Stack",
     "StackId",
     "StackForeignSnapshot",
@@ -21,6 +21,8 @@ const STACK_CONTRACT_TYPES: [&str; 26] = [
     "StackProviderProjection",
     "StackBackupRestore",
     "StackRestoredRef",
+    "StackCheckoutRefresh",
+    "StackRefreshedCheckout",
     "StackNavigationView",
     "StackNavigationJoin",
     "StackNavigationLink",

@@ -6,10 +6,10 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::Error;
 use shared_types::{
-    ForeignStackTool, JobId, Stack, StackBackupRestore, StackEdge, StackId, StackImportOutcome,
-    StackImportPreview, StackMembershipChoice, StackMergeDetection, StackMergeProviderHint,
-    StackNavigationView, StackOperation, StackOperationId, StackPreview, StackProviderProjection,
-    StackReconciliation,
+    ForeignStackTool, JobId, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,
+    StackImportOutcome, StackImportPreview, StackMembershipChoice, StackMergeDetection,
+    StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId, StackPreview,
+    StackProviderProjection, StackReconciliation,
 };
 use tauri::{Manager, State};
 
@@ -37,6 +37,7 @@ const CONTINUE_STACK_RESTACK_COMMAND: &str = "continue_stack_restack";
 const SKIP_STACK_RESTACK_COMMAND: &str = "skip_stack_restack_node";
 const ABORT_STACK_RESTACK_COMMAND: &str = "abort_stack_restack";
 const RESTORE_STACK_BACKUP_COMMAND: &str = "restore_stack_backup";
+const REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND: &str = "refresh_stack_restore_checkouts";
 const STACK_NOT_FOUND: &str = "stack is not present in the local store";
 const STACK_RECORD_VANISHED: &str = "stack record vanished between list and import lookup";
 const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
@@ -643,6 +644,51 @@ pub async fn restore_stack_backup_impl(
     .await
 }
 
+// see NGG-426: the confirmed way out of a partly applied restore; it moves no
+// ref and only discards a linked worktree's stale tree.
+pub async fn refresh_stack_restore_checkouts_impl(
+    route: Option<RemoteRoute<'_>>,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    operation_id: String,
+    job: JobId,
+) -> Result<StackCheckoutRefresh, IpcError> {
+    let job_marker = job.clone();
+    dispatch::run_repository_stack_mutation(
+        route,
+        repo_path,
+        Some(job),
+        move |canonical, job_context| {
+            check_not_cancelled(&job_context, &job_marker)?;
+            let workspace = restack_workspace(&canonical)?;
+            let operation = load_stack_operation(
+                &store,
+                &workspace.repository_identity,
+                &operation_id,
+                REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND,
+            )?;
+            let stack = load_operation_stack(
+                &store,
+                &workspace.repository_identity,
+                &operation,
+                REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND,
+            )?;
+            let validated = validated_stack(&workspace.repo_path, &stack)?;
+            let in_flight = StoredOperationsInFlight {
+                store: store.as_ref(),
+                repository_identity: &workspace.repository_identity,
+            };
+            git_engine::refresh_stack_restore_checkouts(
+                &workspace.repo_path,
+                &validated,
+                &operation,
+                &in_flight,
+            )
+        },
+    )
+    .await
+}
+
 pub async fn get_stack_operation_impl(
     store: &store::SqlStore,
     repo_path: String,
@@ -1205,6 +1251,27 @@ pub async fn restore_stack_backup(
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<StackBackupRestore, IpcError> {
     restore_stack_backup_impl(
+        crate::ipc::route(&window, &remote, &windows),
+        store.inner().clone(),
+        repo_path,
+        operation_id,
+        job,
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn refresh_stack_restore_checkouts(
+    repo_path: String,
+    operation_id: String,
+    job: JobId,
+    store: State<'_, Arc<store::SqlStore>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<StackCheckoutRefresh, IpcError> {
+    refresh_stack_restore_checkouts_impl(
         crate::ipc::route(&window, &remote, &windows),
         store.inner().clone(),
         repo_path,

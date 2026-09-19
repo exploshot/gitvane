@@ -216,4 +216,25 @@ pub enum StackRejection {
         recorded_tip_oid: String,
         upstream_branch: String,
     },
+    // see NGG-426: a partly applied restore leaves a checked-out worktree at
+    // the pre-restore tree, which is a refresh, not uncommitted work.
+    #[error(
+        "branch '{branch_name}' is checked out in '{worktree_path}' at '{head_oid}' while its \
+         working tree still holds '{stale_oid}' from a partly applied restore"
+    )]
+    CheckedOutBranchStale {
+        branch_name: String,
+        worktree_path: String,
+        head_oid: String,
+        stale_oid: String,
+    },
+    // see NGG-426: refreshing discards the working tree, so the repository's
+    // own checkout is never a target.
+    #[error(
+        "'{worktree_path}' is this repository's own checkout, so branch '{branch_name}' is not \
+         refreshable from the stack panel"
+    )]
+    StackCheckoutRefreshMainWorktree { branch_name: String, worktree_path: String },
+    #[error("restack operation '{operation_id}' has no stale checkout to refresh")]
+    StackCheckoutRefreshNothingStale { operation_id: String },
 }

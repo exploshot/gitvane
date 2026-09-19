@@ -56,6 +56,8 @@ const FOREIGN_RESTORE_BRANCH: &str = "other/branch";
 const EARLIER_RESTORE_POINTS: usize = 2;
 const ONE_RESTORE_SCOPE: usize = 1;
 const SIBLING_OPERATION_ID: &str = "restack-op-2";
+const FIRST_RESTACK_OPERATION_ID: &str = "restack-op-first";
+const SECOND_RESTACK_OPERATION_ID: &str = "restack-op-second";
 const FOREIGN_OPERATION_ID: &str = "restack-op-3";
 const FOREIGN_STACK_ID: &str = "stack-two";
 const IGNORED_OPERATIONS: usize = 2;
@@ -470,12 +472,13 @@ fn all_ref_names(repo: &Repository) -> Vec<String> {
         .collect()
 }
 
-fn assert_no_restack_residue(scenario: &Scenario) {
+fn assert_no_restack_residue(scenario: &Scenario, restore_scopes: &[&str]) {
     let names = all_ref_names(scenario.repo());
     assert!(names.len() >= scenario.validated.ordered_nodes().len());
-    let residue: Vec<&String> = names
+    let (recorded, remaining): (Vec<String>, Vec<String>) =
+        names.into_iter().partition(|name| name.starts_with(STACK_RESTACK_RESTORE_REF_PREFIX));
+    let residue: Vec<&String> = remaining
         .iter()
-        .filter(|name| !name.starts_with(STACK_RESTACK_RESTORE_REF_PREFIX))
         .filter(|name| {
             name.starts_with(NGG_REF_PREFIX)
                 || name.starts_with(STACK_RESTACK_BACKUP_REF_PREFIX)
@@ -486,7 +489,7 @@ fn assert_no_restack_residue(scenario: &Scenario) {
         })
         .collect();
     assert!(residue.is_empty(), "restack refs must be removed: {residue:?}");
-    assert_restore_point_shape(scenario);
+    assert_restore_point_shape(scenario, &recorded, restore_scopes);
     let listed = list_worktrees(scenario.repo_path()).unwrap();
     assert!(!listed.is_empty(), "the main worktree must be listed");
     let registered = scenario.repo().worktrees().unwrap();
@@ -630,6 +633,26 @@ fn apply_conflicted(scenario: &Scenario, journal: &mut RecordingJournal) -> Stac
     apply_with(scenario, &(), journal).unwrap()
 }
 
+fn apply_under(
+    scenario: &Scenario,
+    operation_id: &StackOperationId,
+    validated: &ValidatedStack,
+    journal: &mut RecordingJournal,
+) -> StackOperation {
+    let preview =
+        preview_restack(scenario.repo_path(), validated, STACK_RESTACK_MAX_REPLAY_COMMITS).unwrap();
+    let root = scenario.pause_root();
+    apply_restack(
+        context(scenario.repo_path(), &root),
+        operation_id,
+        validated,
+        &preview,
+        &(),
+        journal,
+    )
+    .unwrap()
+}
+
 struct CancelAfter {
     boundaries: Cell<usize>,
 }
@@ -754,23 +777,31 @@ fn restack_backups(repo: &Repository) -> Vec<String> {
         .collect()
 }
 
-fn assert_restore_point_shape(scenario: &Scenario) {
-    let recorded = restore_points(scenario.repo());
+// see NGG-425: the expected set is derived from the nodes the stack holds and
+// the operations the test ran, so an empty restore namespace fails every site
+// that ran one to completion.
+fn assert_restore_point_shape(scenario: &Scenario, recorded: &[String], restore_scopes: &[&str]) {
     let members: BTreeSet<String> =
         scenario.validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect();
     assert!(!members.is_empty(), "the stack under test must hold nodes");
-    let mut scopes: BTreeSet<String> = BTreeSet::new();
-    let mut branches: BTreeSet<String> = BTreeSet::new();
-    for name in &recorded {
-        let trailing = name.strip_prefix(STACK_RESTACK_RESTORE_REF_PREFIX).unwrap();
-        let (operation_id, branch_name) = trailing.split_once('/').unwrap();
-        assert!(!operation_id.is_empty(), "a restore ref must name an operation: {name}");
-        assert!(members.contains(branch_name), "a restore ref must name a node: {name}");
-        scopes.insert(operation_id.to_string());
-        branches.insert(branch_name.to_string());
+    let mut expected: BTreeSet<String> = BTreeSet::new();
+    for operation_id in restore_scopes {
+        assert!(!operation_id.is_empty(), "a restore scope must name an operation");
+        for branch_name in &members {
+            expected
+                .insert(format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{operation_id}/{branch_name}"));
+        }
     }
-    assert!(scopes.len() <= ONE_RESTORE_SCOPE, "only one restore point may survive: {recorded:?}");
-    assert_eq!(branches.len(), recorded.len(), "restore refs must not repeat: {recorded:?}");
+    assert_eq!(
+        expected.len(),
+        restore_scopes.len() * members.len(),
+        "every named operation must expect one restore ref per node: {restore_scopes:?}"
+    );
+    let recorded: BTreeSet<String> = recorded.iter().cloned().collect();
+    assert_eq!(
+        recorded, expected,
+        "each completed operation keeps one restore ref per node and nothing else may survive"
+    );
 }
 
 fn assert_restore_point_covers(scenario: &Scenario, branch_names: &[&str]) {
@@ -779,7 +810,7 @@ fn assert_restore_point_covers(scenario: &Scenario, branch_names: &[&str]) {
         branch_names.iter().map(|branch_name| restore_name(branch_name)).collect();
     let recorded: BTreeSet<String> = restore_points(scenario.repo()).into_iter().collect();
     assert_eq!(recorded, expected);
-    assert_restore_point_shape(scenario);
+    assert_restore_point_shape(scenario, &restore_points(scenario.repo()), &[OPERATION_ID]);
 }
 
 struct InFlight(Vec<StackOperation>);
@@ -1841,7 +1872,7 @@ fn apply_moves_every_linear_ref_and_refreshes_a_clean_checkout() {
     assert!(linked.statuses(None).unwrap().is_empty());
     drop(linked);
     unlink_worktree(&scenario);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -1874,7 +1905,7 @@ fn apply_refuses_before_any_write_when_a_branch_moved_after_preview() {
     assert_eq!(tip(scenario.repo(), BRANCH_A), scenario.original(BRANCH_A));
     assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
     assert_eq!(tip(scenario.repo(), BRANCH_B), moved);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
 }
 
 #[test]
@@ -1906,7 +1937,7 @@ fn apply_refuses_a_dirty_checked_out_branch() {
     scenario.assert_refs_at_originals();
     drop(linked);
     unlink_worktree(&scenario);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
 }
 
 #[test]
@@ -2026,7 +2057,7 @@ fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
     let ordinals: Vec<u32> = completed.steps.iter().map(|step| step.ordinal).collect();
     let expected: Vec<u32> = (0..).take(completed.steps.len()).collect();
     assert_eq!(ordinals, expected);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2060,7 +2091,7 @@ fn skip_leaves_the_conflicted_subtree_in_place_and_completes() {
         }
         other => panic!("expected a ref update step: {other:?}"),
     }
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2093,7 +2124,7 @@ fn abort_restores_every_ref_and_removes_backups_and_pause_worktrees() {
     assert_eq!(aborted.steps.len(), applied);
     assert!(aborted.steps.iter().all(|step| step.state == StackStepState::RolledBack));
     scenario.assert_refs_at_originals();
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
 
     let finished = continue_restack(
         context(scenario.repo_path(), &root),
@@ -2135,7 +2166,7 @@ fn a_failed_journal_append_keeps_the_pause_and_refs_so_continue_can_retry() {
         parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_B)),
         tip(scenario.repo(), BRANCH_A)
     );
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2191,7 +2222,7 @@ fn a_failed_completion_write_happens_after_cleanup_and_records_failed() {
         recorded.contains(&restore_name(BRANCH_D)),
         "a failed completion keeps the restore point: {recorded:?}"
     );
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2271,7 +2302,7 @@ fn abort_refuses_a_missing_or_diverged_backup_before_restoring_any_ref() {
     let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
     assert_eq!(aborted.state, StackOperationState::Aborted);
     scenario.assert_refs_at_originals();
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
 }
 
 #[test]
@@ -2287,7 +2318,7 @@ fn a_pending_step_whose_ref_already_moved_is_rolled_back_by_abort() {
 
     assert_eq!(aborted.state, StackOperationState::Aborted);
     scenario.assert_refs_at_originals();
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
 }
 
 #[test]
@@ -2307,7 +2338,7 @@ fn a_pending_step_whose_ref_already_moved_is_settled_by_continue() {
     assert_eq!(tip(repo, BRANCH_A), restacked_a);
     assert_eq!(parent_of(repo, tip(repo, BRANCH_B)), restacked_a);
     assert_eq!(parent_of(repo, tip(repo, BRANCH_D)), tip(repo, BRANCH_B));
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2335,7 +2366,7 @@ fn abort_after_continue_restores_a_descendant_moved_while_a_sibling_stays_paused
     assert!(aborted.steps.len() >= TREE_BRANCHES.len() - 1);
     assert!(aborted.steps.iter().all(|step| step.state == StackStepState::RolledBack));
     scenario.assert_refs_at_originals();
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
 }
 
 #[test]
@@ -2371,7 +2402,7 @@ fn continue_re_pauses_on_a_later_commit_of_a_multi_commit_branch() {
     assert_eq!(file_at(repo, first, TRACKED_FILE), RESOLVED_CONTENT);
     assert_eq!(file_at(repo, b, TRACKED_FILE), SECOND_CONTENT);
     assert_eq!(parent_of(repo, tip(repo, BRANCH_D)), b);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2401,7 +2432,7 @@ fn a_descendant_conflict_after_continue_pauses_the_descendant() {
 
     assert_eq!(completed.state, StackOperationState::Completed);
     assert_eq!(tip(repo, BRANCH_D), scenario.original(BRANCH_D));
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 // NGG-372: keep one unchanged line between the trunk edit and the revert.
@@ -2438,7 +2469,7 @@ fn squash_and_revert_layers_restack_cleanly_when_only_a_nearby_edit_is_concurren
     assert_eq!(file_at(repo, pr4_tip, TRACKED_FILE), SYNTHETIC_ANCHOR_PR4_RESULT_CONTENT);
     assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
     assert_eq!(parent_of(repo, pr4_tip), pr3_tip);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
     assert_restore_point_covers(&scenario, &ANCHOR_BRANCHES);
     let mut expected_refs = refs_before;
     expected_refs.push(restore_name(PR3_BRANCH));
@@ -2547,7 +2578,7 @@ fn a_synthetic_anchor_tier_survives_a_continue_on_a_different_node() {
     assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), ANCHOR_LEAD_PR3_RESULT_CONTENT);
     assert_eq!(file_at(repo, pr4_tip, TRACKED_FILE), ANCHOR_LEAD_PR4_RESOLVED_CONTENT);
     assert_eq!(parent_of(repo, pr4_tip), pr3_tip);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2814,7 +2845,7 @@ fn squash_and_revert_layers_restack_cleanly_across_a_trunk_line_insertion() {
     let pr3_tip = tip(repo, PR3_BRANCH);
     assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), SYNTHETIC_ANCHOR_INSERTED_RESULT_CONTENT);
     assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 // NGG-372 B1: retain the picked revert's trailing whitespace byte-for-byte.
@@ -2845,7 +2876,7 @@ fn squash_and_revert_layers_preserve_picked_commit_whitespace_through_restack() 
     let repo = scenario.repo();
     let pr3_tip = tip(repo, PR3_BRANCH);
     assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), SYNTHETIC_ANCHOR_WHITESPACE_RESULT_CONTENT);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2912,7 +2943,7 @@ fn a_cancelled_restack_suspends_at_the_next_node_without_a_pause_worktree() {
     assert_eq!(resumed.state, StackOperationState::Completed);
     assert_eq!(trees_of(&scenario, &LINEAR_BRANCHES), expected);
     assert_eq!(parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_A)), scenario.trunk);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2940,7 +2971,7 @@ fn an_lca_anchored_merge_conflicts_where_the_repaired_fork_anchor_replays_the_ed
     let pr3_tip = tip(repo, PR3_BRANCH);
     assert_eq!(file_at(repo, pr3_tip, TRACKED_FILE), REPAIRED_ANCHOR_RESULT_CONTENT);
     assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2983,7 +3014,7 @@ fn continue_after_a_hand_resolution_on_a_synthetic_anchor_node_restacks_its_desc
             "a resumed node must journal the tier it resolved at: {branch_name}"
         );
     }
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3017,7 +3048,7 @@ fn skip_on_a_synthetic_anchor_node_leaves_it_and_its_descendant_at_their_origina
         }
         other => panic!("expected a ref update step: {other:?}"),
     }
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3042,7 +3073,7 @@ fn abort_on_a_synthetic_anchor_node_restores_every_ref_and_removes_its_backups()
     scenario.assert_refs_at_originals();
     assert!(restack_backups(scenario.repo()).is_empty());
     assert!(!pause_path.exists());
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
 
     let finished = run_continue(&scenario, &aborted, PR3_BRANCH, &mut journal).unwrap_err();
     assert_eq!(
@@ -3088,7 +3119,7 @@ fn a_descendant_asks_for_its_own_synthetic_anchor_and_pauses_because_it_repeats_
     let pr4_tip = tip(repo, PR4_BRANCH);
     assert_eq!(file_at(repo, pr4_tip, TRACKED_FILE), SYNTHETIC_ANCHOR_TAIL_RESOLVED_CONTENT);
     assert_eq!(parent_of(repo, pr4_tip), pr3_tip);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3119,7 +3150,7 @@ fn a_restack_edits_the_repeated_line_the_picked_commit_touched_and_keeps_the_tru
     assert_eq!(file_at(repo, pr4_tip, TRACKED_FILE), REPEATED_RESTACKED_PR4_CONTENT);
     assert_eq!(parent_of(repo, pr3_tip), scenario.trunk);
     assert_eq!(parent_of(repo, pr4_tip), pr3_tip);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3348,7 +3379,7 @@ fn a_cancelled_synthetic_anchor_node_resumes_through_the_tier_two_transport() {
             "resuming must journal the tier the preview reported for {branch_name}"
         );
     }
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3407,7 +3438,7 @@ fn a_cancelled_restack_on_a_forked_stack_owes_every_unreplayed_node_and_resumes_
     assert_eq!(resumed.state, StackOperationState::Completed);
     assert_eq!(trees_of(&scenario, &TREE_BRANCHES), expected);
     assert_eq!(parent_of(scenario.repo(), tip(scenario.repo(), BRANCH_A)), scenario.trunk);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3429,7 +3460,7 @@ fn aborting_a_cancelled_restack_restores_every_node_and_leaves_no_residue() {
 
     assert_eq!(aborted.state, StackOperationState::Aborted);
     scenario.assert_refs_at_originals();
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
 }
 
 #[test]
@@ -3452,7 +3483,7 @@ fn a_cancelled_restack_with_no_suspendable_node_completes_every_node_unchanged()
 
     assert_eq!(operation.state, StackOperationState::Completed);
     scenario.assert_refs_at_originals();
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3518,7 +3549,7 @@ fn diamond_apply_moves_every_ref_including_the_rebuilt_join() {
     assert_eq!(rebuilt_join_commit.parent_count(), 2);
     assert_eq!(rebuilt_join_commit.parent_id(0).unwrap(), new_b);
     assert_eq!(rebuilt_join_commit.parent_id(1).unwrap(), new_c);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3656,7 +3687,7 @@ fn a_join_from_a_non_stack_branch_that_included_its_content_replays_cleanly_with
     let rebuilt_join = parent_of(repo, new_b);
     let rebuilt_join_commit = repo.find_commit(rebuilt_join).unwrap();
     assert_eq!(rebuilt_join_commit.parent_count(), 2);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3702,7 +3733,7 @@ fn abort_after_join_conflict_restores_every_ref_exactly() {
     assert_eq!(aborted.steps.len(), applied);
     assert!(aborted.steps.iter().all(|step| step.state == StackStepState::RolledBack));
     scenario.assert_refs_at_originals();
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
 }
 
 #[test]
@@ -3762,7 +3793,7 @@ fn a_join_merge_preceded_by_its_own_commit_is_rebuilt_in_place() {
     assert_eq!(file_at(repo, rebuilt_lead, JOIN_FILE), BRANCH_CONTENT);
     assert_eq!(file_at(repo, tip(repo, BRANCH_D), &own_file(BRANCH_C)), BRANCH_C);
     assert_eq!(file_at(repo, tip(repo, BRANCH_D), &own_file(BRANCH_B)), BRANCH_B);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3799,7 +3830,7 @@ fn a_conflicted_secondary_parent_blocks_the_join_until_continue_rebuilds_it() {
     assert_eq!(rebuilt_join.parent_id(1).unwrap(), new_c);
     assert_eq!(file_at(repo, new_d, TRACKED_FILE), RESOLVED_CONTENT);
     assert_eq!(file_at(repo, new_d, &own_file(BRANCH_B)), BRANCH_B);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3893,7 +3924,7 @@ fn a_conflicted_join_parent_owes_only_its_join_and_leaves_the_sibling_subtree_re
             "{branch_name} must not be replayed a second time by the resume"
         );
     }
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3936,7 +3967,7 @@ fn continue_after_a_join_conflict_rebuilds_the_merge_from_the_hand_resolution() 
     let original_join = repo.find_commit(scenario.original(BRANCH_D)).unwrap();
     assert_eq!(rebuilt_join.message_raw(), original_join.message_raw());
     assert_eq!(rebuilt_join.author().when(), original_join.author().when());
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -3957,7 +3988,7 @@ fn skip_after_a_join_conflict_leaves_the_join_at_its_original_tip() {
         completed.steps.iter().filter(|step| step.state == StackStepState::Skipped).collect();
     assert_eq!(skipped.len(), 1);
     assert_eq!(skipped[0].branch_name, BRANCH_D);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -4003,7 +4034,7 @@ fn a_discovered_diamond_restacks_the_join_over_its_discovered_parents() {
     assert_eq!(rebuilt_join.parent_count(), 2);
     assert_eq!(rebuilt_join.parent_id(0).unwrap(), tip(repo, BRANCH_B));
     assert_eq!(rebuilt_join.parent_id(1).unwrap(), tip(repo, BRANCH_C));
-    assert_no_restack_residue(&discovered);
+    assert_no_restack_residue(&discovered, &[OPERATION_ID]);
 }
 
 #[test]
@@ -4076,7 +4107,7 @@ fn restore_returns_every_node_to_its_pre_restack_tip_and_replays_as_a_no_op() {
     }
     scenario.assert_refs_at_originals();
     assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 
     let replayed = restore(&scenario, &scenario.validated, &operation).unwrap();
 
@@ -4170,7 +4201,7 @@ fn restore_refuses_an_operation_that_never_completed() {
     let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
     assert_eq!(aborted.state, StackOperationState::Aborted);
     assert!(restore_points(scenario.repo()).is_empty());
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[]);
 }
 
 // see NGG-418: finish() writes the restore point and deletes backups before
@@ -4202,7 +4233,7 @@ fn restore_succeeds_for_a_failed_operation_whose_restore_point_survived_completi
     }
     scenario.assert_refs_at_originals();
     assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -4329,7 +4360,7 @@ fn restore_finishes_a_partially_written_restore_instead_of_refusing_it() {
     assert_eq!(replayed.reverted_oid, replayed.restored_oid);
     scenario.assert_refs_at_originals();
     assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -4387,7 +4418,7 @@ fn restore_refuses_a_dirty_checkout_and_refreshes_a_clean_one() {
     assert_restore_point_covers(&scenario, &LINEAR_BRANCHES);
     drop(linked);
     unlink_worktree(&scenario);
-    assert_no_restack_residue(&scenario);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 // see NGG-417: repeated restacks each write their own operation-scoped restore
@@ -4452,6 +4483,39 @@ fn repeated_restacks_accumulate_restore_scopes_until_pruned_to_a_bounded_count()
         assert!(!after.contains(operation_id.as_str()), "{} must be pruned", operation_id.as_str());
     }
     assert_eq!(restore_points(scenario.repo()).len(), RETENTION_KEEP * LINEAR_BRANCHES.len());
+}
+
+// see NGG-425: two operations over one stack each keep their own restore scope,
+// and the standard residue guard must accept that steady state.
+#[test]
+fn a_second_restack_of_one_stack_keeps_both_restore_scopes_and_leaves_no_residue() {
+    let scenario = linear_scenario("restack-restore-two-scopes");
+    let first_id = StackOperationId::new(FIRST_RESTACK_OPERATION_ID.to_string());
+    let second_id = StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string());
+    let mut first_journal = RecordingJournal::default();
+
+    let first = apply_under(&scenario, &first_id, &scenario.validated, &mut first_journal);
+
+    assert_eq!(first.state, StackOperationState::Completed);
+    advance_trunk(scenario.repo());
+    let rediscovered = discover(&scenario.fixture);
+    assert_eq!(rediscovered.ordered_nodes().len(), scenario.validated.ordered_nodes().len());
+    let mut second_journal = RecordingJournal::default();
+
+    let second = apply_under(&scenario, &second_id, &rediscovered, &mut second_journal);
+
+    assert_eq!(second.state, StackOperationState::Completed);
+    let ran = [FIRST_RESTACK_OPERATION_ID, SECOND_RESTACK_OPERATION_ID];
+    let scopes = list_restore_point_operations(scenario.repo_path()).unwrap();
+    assert_eq!(scopes.len(), ran.len(), "each operation keeps its own scope: {scopes:?}");
+    for operation_id in ran {
+        assert!(scopes.contains(operation_id), "{operation_id} must survive: {scopes:?}");
+    }
+    assert_eq!(
+        restore_points(scenario.repo()).len(),
+        ran.len() * scenario.validated.ordered_nodes().len()
+    );
+    assert_no_restack_residue(&scenario, &ran);
 }
 
 // see NGG-417: stack_operation rows are never FK'd to stack, so deleting a

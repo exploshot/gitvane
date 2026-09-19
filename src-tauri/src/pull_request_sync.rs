@@ -27,6 +27,7 @@ const INVALID_NEXT_CURSOR: &str = "pull request sync next cursor is missing a ch
 pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
 pub const PROVIDER_FAILURE_CODE: &str = "provider";
 pub const UNCLASSIFIED_FAILURE_CODE: &str = "unclassified";
+pub const UNCLASSIFIED_FAILURE_MESSAGE: &str = "pull request sync failed with an unclassified error";
 
 // see NGG-322: a Partial row past this bound is resumable but no
 // longer counts as an active walk; the checkpoint is unaffected.
@@ -115,7 +116,85 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
             provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(*status_code))
         }
         Error::Provider { .. } => provider_failure(err, PROVIDER_FAILURE_CODE, None),
-        _ => provider_failure(err, UNCLASSIFIED_FAILURE_CODE, None),
+        Error::WorktreeOccupiedByAgent { .. }
+        | Error::AgentLeaseNotFound { .. }
+        | Error::RemoteTransport { .. }
+        | Error::RemoteProtocol { .. }
+        | Error::RemoteClone { .. }
+        | Error::AccountRegistry { .. }
+        | Error::RemoteDaemonArtifactUnavailable
+        | Error::Repo { .. }
+        | Error::Git { .. }
+        | Error::Diff { .. }
+        | Error::Staging { .. }
+        | Error::Rebase { .. }
+        | Error::RebasePlanEmpty
+        | Error::RebasePlanCommitOutsideRange { .. }
+        | Error::RebasePlanDuplicateCommit { .. }
+        | Error::RebasePlanMissingCommit { .. }
+        | Error::RebasePlanIllegalReorder { .. }
+        | Error::RebaseConflict { .. }
+        | Error::Conflict { .. }
+        | Error::Worktree { .. }
+        | Error::WorktreeLockedByAgent { .. }
+        | Error::Store { .. }
+        | Error::RecordNotFound { .. }
+        | Error::Migration { .. }
+        | Error::Agent { .. }
+        | Error::Ipc { .. }
+        | Error::CheckoutRefused { .. }
+        | Error::Commit { .. }
+        | Error::PushNonFastForward { .. }
+        | Error::PushRejected { .. }
+        | Error::MissingCredential { .. }
+        | Error::RepositoryUriInvalid { .. }
+        | Error::RepositoryEndpointUnsupported { .. }
+        | Error::RepositoryNotInSession { .. }
+        | Error::GitDirectoryAccessRefused { .. }
+        | Error::NonRegularFileAccessRefused { .. }
+        | Error::ExecutableFileAccessRefused { .. }
+        | Error::WorkdirFileReplaced { .. }
+        | Error::GraphCursorRejected { .. }
+        | Error::JobCancelled { .. }
+        | Error::JobNotFound { .. }
+        | Error::SchedulerSaturated { .. }
+        | Error::ViewStateRecovery { .. }
+        | Error::WorkingFileStale { .. }
+        | Error::WorkingFileUnsupported { .. }
+        | Error::WorkingFilePublished { .. }
+        | Error::WorkingFile { .. }
+        | Error::ResetRefused { .. }
+        | Error::BranchUpstreamRefused { .. }
+        | Error::BranchRenameRefused { .. }
+        | Error::TagExists { .. }
+        | Error::TagTargetInvalid { .. }
+        | Error::PatchRejected { .. }
+        | Error::PatchPathRefused { .. }
+        | Error::PatchConflict { .. }
+        | Error::WorktreeLockRefused { .. }
+        | Error::RevertRefused { .. }
+        | Error::RevertConflict { .. }
+        | Error::RevertMainlineInvalid { .. }
+        | Error::HistoryEditRefused { .. }
+        | Error::WorktreeRemovalPartiallySucceeded { .. }
+        | Error::ReviewAnchor { .. }
+        | Error::Stack { .. }
+        | Error::BranchHygiene { .. }
+        | Error::BranchRemoval { .. }
+        | Error::SavedPrView { .. }
+        | Error::RepositoryConfiguration { .. }
+        | Error::SubmoduleUrlUnusable { .. }
+        | Error::SubtreeTrailerMalformed { .. }
+        | Error::SubtreeMutationRefused { .. }
+        | Error::SubtreeMergeConflict { .. }
+        | Error::GitRefNotFound { .. }
+        | Error::SubmoduleRemovalRefused { .. }
+        | Error::StashMutationRefused { .. }
+        | Error::SubtreeRollbackFailed { .. } => PullRequestSyncFailure::provider(
+            UNCLASSIFIED_FAILURE_CODE,
+            None,
+            UNCLASSIFIED_FAILURE_MESSAGE,
+        ),
     }
 }
 

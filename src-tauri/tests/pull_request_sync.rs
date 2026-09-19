@@ -8,9 +8,10 @@ use ngg::pull_request_commands::{
     list_cached_pull_requests_for_scope, sync_pull_requests_with_source,
 };
 use ngg::pull_request_sync::{
-    map_observation, map_pull_request_state, map_reviewer_kind, map_reviewer_state,
-    partial_sync_in_progress, sync_pull_requests, PullRequestPageSource, MAX_SYNC_PAGE_COUNT,
-    PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE,
+    classify_error_to_sync_failure, map_observation, map_pull_request_state, map_reviewer_kind,
+    map_reviewer_state, partial_sync_in_progress, sync_pull_requests, PullRequestPageSource,
+    MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE,
+    PROVIDER_RESPONSE_FAILURE_CODE, UNCLASSIFIED_FAILURE_CODE, UNCLASSIFIED_FAILURE_MESSAGE,
 };
 use ngg::pull_request_teams::TeamMembershipSource;
 use providers::contract::{
@@ -54,6 +55,73 @@ const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
+
+#[test]
+fn sync_failure_classification_preserves_meaningful_failures_and_redacts_unclassified_details() {
+    let authentication = Error::Authentication {
+        host: "github.com".to_owned(),
+        username: None,
+    };
+    assert_eq!(
+        classify_error_to_sync_failure(&authentication),
+        PullRequestSyncFailure::Authentication
+    );
+
+    let transport = Error::Transport { host: "github.com".to_owned(), username: None };
+    assert_eq!(classify_error_to_sync_failure(&transport), PullRequestSyncFailure::Offline);
+
+    let validation = Error::Validation { reason: "invalid cursor".to_owned() };
+    assert_eq!(classify_error_to_sync_failure(&validation), PullRequestSyncFailure::InvalidPage);
+
+    let rate_limited = Error::RateLimited {
+        provider: "github".to_owned(),
+        detail: "retry later".to_owned(),
+    };
+    assert_eq!(classify_error_to_sync_failure(&rate_limited), PullRequestSyncFailure::RateLimited);
+
+    let provider_response = Error::ProviderResponse {
+        provider: "github".to_owned(),
+        status_code: 503,
+        detail: "service unavailable".to_owned(),
+    };
+    assert_eq!(
+        classify_error_to_sync_failure(&provider_response),
+        PullRequestSyncFailure::provider(
+            PROVIDER_RESPONSE_FAILURE_CODE,
+            Some(503),
+            "provider 'github' returned HTTP 503: service unavailable",
+        )
+    );
+
+    let provider = Error::Provider {
+        provider: "github".to_owned(),
+        detail: "service unavailable".to_owned(),
+    };
+    assert_eq!(
+        classify_error_to_sync_failure(&provider),
+        PullRequestSyncFailure::provider(
+            PROVIDER_FAILURE_CODE,
+            None,
+            "provider 'github' request failed: service unavailable",
+        )
+    );
+
+    let sensitive_detail = "/private/repository/.git/config token=secret";
+    let unclassified = Error::Git {
+        operation: "fetch",
+        detail: sensitive_detail.to_owned(),
+    };
+    let failure = classify_error_to_sync_failure(&unclassified);
+    assert_eq!(
+        failure,
+        PullRequestSyncFailure::provider(
+            UNCLASSIFIED_FAILURE_CODE,
+            None,
+            UNCLASSIFIED_FAILURE_MESSAGE,
+        )
+    );
+    assert!(!failure.to_string().contains(sensitive_detail));
+}
 
 struct TestClock(AtomicI64);
 

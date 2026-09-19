@@ -241,3 +241,37 @@ test('supervised child frees its listening port when the watched parent exits', 
     await exited;
   });
 });
+
+for (const shutdown of ['SIGTERM', 'SIGINT', 'leader-exit']) {
+  test(`supervision removes a stubborn listening grandchild after ${shutdown}`, async () => {
+    const port = await reservePort();
+    const fixture = spawn(process.execPath, [
+      supervisorFixture, String(port), loopbackHost, '', 'tree',
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let holder;
+    let completed = false;
+    const exited = waitForExit(fixture);
+    try {
+      await waitForLine(fixture.stdout, 'LISTENING');
+      assert.equal(await portIsFree(port, [loopbackHost]), false);
+      holder = findPortHolder(port);
+      assert.ok(holder.pid > 1);
+      assert.ok(holder.ppid > 1);
+      assert.notEqual(holder.pid, fixture.pid);
+      assert.notEqual(holder.ppid, fixture.pid, 'listener must be a grandchild');
+      if (shutdown === 'leader-exit') process.kill(holder.ppid, 'SIGUSR1');
+      else fixture.kill(shutdown);
+      const result = await exited;
+      if (shutdown === 'leader-exit') assert.equal(result.code, 0);
+      await waitForFreePort(port);
+      assert.equal(await portIsFree(port, [loopbackHost]), true);
+      completed = true;
+    } finally {
+      if (!completed && holder) {
+        try { process.kill(-holder.ppid, 'SIGKILL'); }
+        catch (error) { if (error.code !== 'ESRCH') throw error; }
+      }
+      if (!completed) fixture.kill('SIGKILL');
+    }
+  });
+}

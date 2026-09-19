@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 
 const killGraceMs = 5000;
 const parentCheckMs = 250;
+const groupCheckMs = 25;
 
 function processExists(pid) {
   try {
@@ -20,8 +21,7 @@ export function superviseChild(command, args, options = {}) {
     stdio: options.stdio ?? 'inherit',
     detached: true,
   });
-  let stopping = false;
-  let escalation;
+  let cleanup;
   let parentCheck;
 
   function groupExists() {
@@ -45,34 +45,79 @@ export function superviseChild(command, args, options = {}) {
   }
 
   function stop(signal = 'SIGTERM') {
-    if (stopping) return;
-    stopping = true;
-    signalGroup(signal);
-    escalation = setTimeout(() => {
-      if (groupExists()) signalGroup('SIGKILL');
-    }, options.killGraceMs ?? killGraceMs);
+    if (cleanup) return cleanup;
+    cleanup = new Promise((resolveCleanup, rejectCleanup) => {
+      let poll;
+      let escalation;
+      const finish = error => {
+        clearInterval(poll);
+        clearTimeout(escalation);
+        if (error) rejectCleanup(error);
+        else resolveCleanup();
+      };
+      try {
+        signalGroup(signal);
+        if (!groupExists()) {
+          resolveCleanup();
+          return;
+        }
+        poll = setInterval(() => {
+          try {
+            if (!groupExists()) finish();
+          } catch (error) {
+            finish(error);
+          }
+        }, groupCheckMs);
+        escalation = setTimeout(() => {
+          try {
+            if (groupExists()) signalGroup('SIGKILL');
+            finish();
+          } catch (error) {
+            finish(error);
+          }
+        }, options.killGraceMs ?? killGraceMs);
+      } catch (error) {
+        finish(error);
+      }
+    });
+    return cleanup;
   }
+
+  let rejectSupervision;
+  const failed = new Promise((_, reject) => { rejectSupervision = reject; });
+  const requestStop = signal => { stop(signal).catch(rejectSupervision); };
 
   const signalHandlers = new Map();
   for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {
-    const handler = () => stop(signal);
+    const handler = () => requestStop(signal);
     signalHandlers.set(signal, handler);
     process.on(signal, handler);
   }
   if (options.watchedPid) {
     parentCheck = setInterval(() => {
-      if (!processExists(options.watchedPid)) stop('SIGTERM');
+      try {
+        if (!processExists(options.watchedPid)) requestStop('SIGTERM');
+      } catch (error) {
+        requestStop('SIGTERM');
+        rejectSupervision(error);
+      }
     }, options.parentCheckMs ?? parentCheckMs);
   }
 
-  const done = new Promise((resolveDone, rejectDone) => {
-    child.once('error', rejectDone);
-    child.once('exit', (code, signal) => resolveDone({ code, signal }));
+  const exited = new Promise((resolveExit, rejectExit) => {
+    child.once('error', rejectExit);
+    child.once('exit', (code, signal) => resolveExit({ code, signal }));
+  });
+  const done = Promise.race([exited, failed]).then(async result => {
+    await stop();
+    return result;
+  }, async error => {
+    await stop();
+    throw error;
   }).finally(() => {
-    if (escalation) clearTimeout(escalation);
     if (parentCheck) clearInterval(parentCheck);
     for (const [signal, handler] of signalHandlers) process.off(signal, handler);
   });
 
-  return { child, done, stop };
+  return { child, done, stop: requestStop };
 }

@@ -476,7 +476,8 @@ describe('Set Upstream', () => {
     const wrapper = await picker()
     const refresh = vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
     await submitPrompt(wrapper, 'refs/remotes/other/topic')
-    expect(commands.setBranchUpstream).toHaveBeenCalledExactlyOnceWith(REPO_PATH, { branchName: 'topic', upstreamRef: 'refs/remotes/other/topic' })
+    expect(commands.setBranchUpstream).toHaveBeenCalledTimes(1)
+    expect(commands.setBranchUpstream).toHaveBeenCalledWith(REPO_PATH, { branchName: 'topic', upstreamRef: 'refs/remotes/other/topic' })
     expect(refresh).toHaveBeenCalledTimes(1)
   })
   it('shows a typed backend refusal without reporting success or refreshing', async () => {

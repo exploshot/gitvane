@@ -16,6 +16,7 @@ mod diff_context;
 mod diff_stats;
 mod graph_pages;
 mod history_edit;
+mod local_pull_request;
 mod patch;
 mod pull;
 mod rebase;
@@ -68,6 +69,18 @@ pub use diff_context::get_diff_context;
 pub use diff_stats::get_diff_file_stats;
 pub use graph_pages::{GraphPageLimits, GraphPageSession, GraphPageStore};
 pub use history_edit::{apply_history_edit, preview_drop_commit};
+pub use local_pull_request::{
+    advance_local_pull_request_head, create_local_pull_request, list_local_pull_requests,
+    open_local_pull_request, AdvanceLocalPullRequestHeadOutcome,
+    AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestOutcome,
+    CreateLocalPullRequestRequest, ListLocalPullRequestsOutcome, LocalPullRequest,
+    LocalPullRequestAdvanceRefusal, LocalPullRequestCorruption, LocalPullRequestCreateRefusal,
+    LocalPullRequestId, LocalPullRequestReadRefusal, LocalPullRequestState,
+    OpenLocalPullRequestOutcome, LOCAL_PULL_REQUEST_REF_PREFIX, MAX_LOCAL_PR_MANIFEST_BYTES,
+    MAX_LOCAL_PR_METADATA_COMMIT_BYTES, MAX_LOCAL_PR_METADATA_PARENTS,
+    MAX_LOCAL_PR_METADATA_TREE_BYTES, MAX_LOCAL_PULL_REQUESTS, MAX_LOCAL_PULL_REQUEST_ID_BYTES,
+    MAX_LOCAL_PULL_REQUEST_TITLE_BYTES,
+};
 pub use patch::{apply_patch, MAX_PATCH_BYTES};
 pub use pull::pull_branch;
 pub use rebase::{

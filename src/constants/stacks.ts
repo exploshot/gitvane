@@ -111,6 +111,7 @@ export const STACK_REFUSAL_COPY: Partial<Record<IpcStackRefusal, string>> = {
   tooManyLocalBranches: 'This repository has more local branches than a single stack scan supports.',
   joinRestackUnsupported: 'Restacking through this join shape is not supported yet.',
   restackMergeCommitUnsupported: 'A merge commit in this range is not supported by restack yet.',
+  restackExternalSecondaryUnresolved: 'A merge in this branch brought in another branch that no longer exists locally. Restore it to continue.',
   branchInTwoStacks: 'A branch in this import already belongs to another GitVane stack.',
   stackAlreadyExists: 'A stack with this identity already exists in this repository.',
   incompleteOperationsBlockWrite: 'An unfinished stack operation is still open. Finish or abort it first.',

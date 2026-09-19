@@ -118,7 +118,7 @@ pub fn preview_restack(repo_path: &str, validated: &ValidatedStack) -> Result<St
     let scratch = odb
         .add_new_mempack_backend(PREVIEW_SCRATCH_ODB_PRIORITY)
         .map_err(|err| git_err(OPERATION, err))?;
-    let lines = restack_lines(validated, &recorded_tips(validated)?)?;
+    let lines = restack_lines(&repository, validated, &recorded_tips(validated)?)?;
     let (driven, collapses) = drive_from_trunk(&repository, repo_path, validated, &lines, &())?;
     let preview = build_preview(&repository, validated, &driven.outcomes, &collapses)?;
     scratch.reset().map_err(|err| git_err(OPERATION, err))?;
@@ -135,7 +135,7 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
 ) -> Result<StackOperation, Error> {
     validate_operation_id(operation_id)?;
     let repository = open_repository(context.repo_path)?;
-    let lines = restack_lines(validated, &recorded_tips(validated)?)?;
+    let lines = restack_lines(&repository, validated, &recorded_tips(validated)?)?;
     let (Driven { outcomes, stops, suspended }, collapses) =
         drive_from_trunk(&repository, context.repo_path, validated, &lines, cancellation)?;
     for entry in &outcomes {
@@ -417,7 +417,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 *tip = backup;
             }
         }
-        let lines = restack_lines(validated, &originals)?;
+        let lines = restack_lines(&repository, validated, &originals)?;
         Ok(Self { context, repository, validated, lines, operation: operation.clone(), journal })
     }
 
@@ -1069,13 +1069,13 @@ fn build_preview(
         if let Some(secondary) = &entry.line.secondary_parent {
             before_edges.push(StackPreviewEdge {
                 child_branch: entry.line.branch_name.clone(),
-                parent_branch: secondary.parent_branch.clone(),
+                parent_branch: secondary.ref_name().to_string(),
                 primary: false,
                 child_oid: before_oid.clone(),
             });
             after_edges.push(StackPreviewEdge {
                 child_branch: entry.line.branch_name.clone(),
-                parent_branch: secondary.parent_branch.clone(),
+                parent_branch: secondary.ref_name().to_string(),
                 primary: false,
                 child_oid: after_oid.clone(),
             });

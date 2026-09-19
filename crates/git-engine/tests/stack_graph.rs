@@ -719,6 +719,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::ForeignMembershipChoiceUnoffered { .. } => 70,
         StackRejection::ForeignMembershipChoiceDuplicated { .. } => 71,
         StackRejection::ForeignMembershipChoiceUnanswered { .. } => 72,
+        StackRejection::RestackExternalSecondaryUnresolved { .. } => 73,
     }
 }
 
@@ -795,8 +796,17 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
             StackRejection::RestackMergeCommitUnsupported {
                 branch_name: BRANCH_A.to_string(),
                 commit_oid: oid(JOIN_MERGE_SEED),
+                merged_branch: BRANCH_C.to_string(),
             },
-            oid(JOIN_MERGE_SEED),
+            BRANCH_C.to_string(),
+        ),
+        (
+            StackRejection::RestackExternalSecondaryUnresolved {
+                branch_name: BRANCH_A.to_string(),
+                commit_oid: oid(JOIN_MERGE_SEED),
+                secondary_oid: oid(C_SEED),
+            },
+            oid(C_SEED),
         ),
         (
             StackRejection::RestackPreviewStale { stack_id: STACK_ONE.to_string() },

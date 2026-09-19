@@ -15,6 +15,7 @@ const OPERATION: &str = "stack_restack_replay";
 pub(super) const SINGLE_PARENT: usize = 1;
 pub(super) const JOIN_PARENTS: usize = 2;
 pub(super) const FIRST_PARENT: usize = 0;
+const SECONDARY_PARENT: usize = 1;
 const FIRST_POSITION: usize = 0;
 const NON_MERGE_MAINLINE: u32 = 0;
 const NON_UTF8_MESSAGE: &str = "commit message is not valid UTF-8";
@@ -24,9 +25,18 @@ const LINE_MISSING: &str = "restack line is missing for a stack node";
 const BLOCKED_WITHOUT_CAUSE: &str = "restack line is blocked without a recorded cause";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct SecondaryParent {
-    pub parent_branch: String,
-    pub fork: Oid,
+pub(super) enum SecondaryParent {
+    StackNode { parent_branch: String, fork: Oid },
+    External { ref_name: String, tip: Oid },
+}
+
+impl SecondaryParent {
+    pub fn ref_name(&self) -> &str {
+        match self {
+            Self::StackNode { parent_branch, .. } => parent_branch.as_str(),
+            Self::External { ref_name, .. } => ref_name.as_str(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -168,6 +178,7 @@ pub(super) struct Driven<'a> {
 }
 
 pub(super) fn restack_lines(
+    repository: &Repository,
     validated: &ValidatedStack,
     original_tips: &BTreeMap<String, Oid>,
 ) -> Result<Vec<RestackLine>, Error> {
@@ -176,45 +187,123 @@ pub(super) fn restack_lines(
     for edge in &stack.edges {
         edges_by_child.entry(edge.child_branch.as_str()).or_default().push(edge);
     }
-    validated
-        .ordered_nodes()
-        .iter()
-        .map(|node| {
-            let edges: Vec<&StackEdge> = edges_by_child
-                .get(node.branch_name.as_str())
-                .into_iter()
-                .flatten()
-                .copied()
-                .collect();
-            let primary = edges.iter().find(|edge| edge.primary).ok_or_else(missing_line)?;
-            let secondary_edges: Vec<&StackEdge> =
-                edges.iter().filter(|edge| !edge.primary).copied().collect();
-            if secondary_edges.len() > 1 {
-                return Err(rejected(StackRejection::JoinRestackUnsupported {
-                    branch_name: node.branch_name.clone(),
-                }));
-            }
-            let secondary_parent = secondary_edges
-                .first()
-                .map(|edge| {
-                    Ok(SecondaryParent {
-                        parent_branch: edge.parent_branch.clone(),
-                        fork: Oid::from_str(&edge.fork_oid)
-                            .map_err(|err| git_err(OPERATION, err))?,
-                    })
-                })
-                .transpose()?;
-            let original_tip =
-                original_tips.get(&node.branch_name).copied().ok_or_else(missing_line)?;
-            Ok(RestackLine {
+    let mut lines: Vec<RestackLine> = Vec::with_capacity(validated.ordered_nodes().len());
+    for node in validated.ordered_nodes() {
+        let edges: Vec<&StackEdge> =
+            edges_by_child.get(node.branch_name.as_str()).into_iter().flatten().copied().collect();
+        let primary = edges.iter().find(|edge| edge.primary).ok_or_else(missing_line)?;
+        let secondary_edges: Vec<&StackEdge> =
+            edges.iter().filter(|edge| !edge.primary).copied().collect();
+        if secondary_edges.len() > 1 {
+            return Err(rejected(StackRejection::JoinRestackUnsupported {
                 branch_name: node.branch_name.clone(),
-                parent_branch: primary.parent_branch.clone(),
-                fork: Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?,
+            }));
+        }
+        let parent_branch = primary.parent_branch.clone();
+        let fork = Oid::from_str(&primary.fork_oid).map_err(|err| git_err(OPERATION, err))?;
+        let original_tip =
+            original_tips.get(&node.branch_name).copied().ok_or_else(missing_line)?;
+        let secondary_parent = match secondary_edges.first() {
+            Some(edge) => Some(SecondaryParent::StackNode {
+                parent_branch: edge.parent_branch.clone(),
+                fork: Oid::from_str(&edge.fork_oid).map_err(|err| git_err(OPERATION, err))?,
+            }),
+            None => detect_external_secondary(
+                repository,
+                &lines,
+                &node.branch_name,
+                fork,
+                &parent_branch,
                 original_tip,
-                secondary_parent,
-            })
-        })
-        .collect()
+            )?,
+        };
+        lines.push(RestackLine {
+            branch_name: node.branch_name.clone(),
+            parent_branch,
+            fork,
+            original_tip,
+            secondary_parent,
+        });
+    }
+    Ok(lines)
+}
+
+fn detect_external_secondary(
+    repository: &Repository,
+    lines: &[RestackLine],
+    branch_name: &str,
+    fork: Oid,
+    parent_branch: &str,
+    original_tip: Oid,
+) -> Result<Option<SecondaryParent>, Error> {
+    let mut hidden = vec![fork];
+    if let Some(parent) = lines.iter().find(|candidate| candidate.branch_name == parent_branch) {
+        hidden.push(parent.original_tip);
+    }
+    let mut walk = repository.revwalk().map_err(|err| git_err(OPERATION, err))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).map_err(|err| git_err(OPERATION, err))?;
+    walk.push(original_tip).map_err(|err| git_err(OPERATION, err))?;
+    for oid in hidden {
+        walk.hide(oid).map_err(|err| git_err(OPERATION, err))?;
+    }
+    let mut found: Option<(Oid, Oid)> = None;
+    for (visited, step) in walk.enumerate() {
+        if visited == STACK_RESTACK_MAX_REPLAY_COMMITS {
+            return Err(rejected(StackRejection::AncestryWalkBoundExceeded {
+                descendant_oid: original_tip.to_string(),
+                max_commits: STACK_RESTACK_MAX_REPLAY_COMMITS,
+            }));
+        }
+        let oid = step.map_err(|err| git_err(OPERATION, err))?;
+        let commit = repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?;
+        if commit.parent_count() > SINGLE_PARENT {
+            if found.is_some() {
+                return Ok(None);
+            }
+            let secondary_oid =
+                commit.parent_id(SECONDARY_PARENT).map_err(|err| git_err(OPERATION, err))?;
+            found = Some((oid, secondary_oid));
+        }
+    }
+    let Some((commit_oid, secondary_oid)) = found else {
+        return Ok(None);
+    };
+    match resolve_local_branch(repository, secondary_oid)? {
+        Some(ref_name) => Ok(Some(SecondaryParent::External { ref_name, tip: secondary_oid })),
+        None => Err(rejected(StackRejection::RestackExternalSecondaryUnresolved {
+            branch_name: branch_name.to_string(),
+            commit_oid: commit_oid.to_string(),
+            secondary_oid: secondary_oid.to_string(),
+        })),
+    }
+}
+
+fn resolve_local_branch(repository: &Repository, tip: Oid) -> Result<Option<String>, Error> {
+    let mut branches = repository
+        .branches(Some(git2::BranchType::Local))
+        .map_err(|err| git_err(OPERATION, err))?;
+    let mut scanned = 0usize;
+    loop {
+        if scanned == crate::STACK_DISCOVERY_MAX_BRANCHES {
+            return Err(rejected(StackRejection::TooManyLocalBranches {
+                max: crate::STACK_DISCOVERY_MAX_BRANCHES,
+            }));
+        }
+        let Some(next) = branches.next() else {
+            return Ok(None);
+        };
+        scanned += 1;
+        let (branch, _) = next.map_err(|err| git_err(OPERATION, err))?;
+        let Some(name) = branch.name().map_err(|err| git_err(OPERATION, err))? else {
+            continue;
+        };
+        let Some(target) = branch.get().target() else {
+            continue;
+        };
+        if target == tip {
+            return Ok(Some(name.to_string()));
+        }
+    }
 }
 
 pub(super) fn line_commits(
@@ -227,13 +316,17 @@ pub(super) fn line_commits(
     {
         hidden.push(parent.original_tip);
     }
-    if let Some(secondary) = &line.secondary_parent {
-        hidden.push(secondary.fork);
-        if let Some(parent) =
-            lines.iter().find(|candidate| candidate.branch_name == secondary.parent_branch)
-        {
-            hidden.push(parent.original_tip);
+    match &line.secondary_parent {
+        Some(SecondaryParent::StackNode { parent_branch, fork }) => {
+            hidden.push(*fork);
+            if let Some(parent) =
+                lines.iter().find(|candidate| candidate.branch_name == *parent_branch)
+            {
+                hidden.push(parent.original_tip);
+            }
         }
+        Some(SecondaryParent::External { tip, .. }) => hidden.push(*tip),
+        None => {}
     }
     let mut walk = repository.revwalk().map_err(|err| git_err(OPERATION, err))?;
     walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).map_err(|err| git_err(OPERATION, err))?;
@@ -254,9 +347,17 @@ pub(super) fn line_commits(
         let commit = repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?;
         if commit.parent_count() > SINGLE_PARENT {
             if join_merge_seen || !is_join_merge(line, &commit) {
+                let merged_branch = match commit.parent_id(SECONDARY_PARENT) {
+                    Ok(secondary_oid) => match resolve_local_branch(repository, secondary_oid)? {
+                        Some(name) => name,
+                        None => secondary_oid.to_string(),
+                    },
+                    Err(_) => oid.to_string(),
+                };
                 return Err(rejected(StackRejection::RestackMergeCommitUnsupported {
                     branch_name: line.branch_name.clone(),
                     commit_oid: oid.to_string(),
+                    merged_branch,
                 }));
             }
             join_merge_seen = true;
@@ -547,14 +648,14 @@ fn line_base(
         return Ok(LineBase::Blocked { cause: line.parent_branch.clone() });
     };
     let secondary_tip = match &line.secondary_parent {
-        Some(secondary) => {
-            let resolved =
-                resolved_tip(outcomes, trunk_branch, trunk_tip, &secondary.parent_branch)?;
+        Some(SecondaryParent::StackNode { parent_branch, .. }) => {
+            let resolved = resolved_tip(outcomes, trunk_branch, trunk_tip, parent_branch)?;
             let Some(tip) = resolved else {
-                return Ok(LineBase::Blocked { cause: secondary.parent_branch.clone() });
+                return Ok(LineBase::Blocked { cause: parent_branch.clone() });
             };
             Some(tip)
         }
+        Some(SecondaryParent::External { tip, .. }) => Some(*tip),
         None => None,
     };
     Ok(LineBase::Ready { parent_tip, secondary_tip })
@@ -580,7 +681,8 @@ fn resolved_tip(
 fn unchanged(line: &RestackLine, parent_tip: Oid, secondary_tip: Option<Oid>) -> bool {
     parent_tip == line.fork
         && match (&line.secondary_parent, secondary_tip) {
-            (Some(secondary), Some(tip)) => tip == secondary.fork,
+            (Some(SecondaryParent::StackNode { fork, .. }), Some(tip)) => tip == *fork,
+            (Some(SecondaryParent::External { .. }), Some(_)) => true,
             (None, None) => true,
             _ => false,
         }

@@ -83,6 +83,8 @@ const JOINED_SIBLING_BRANCHES: [&str; 6] =
 const DIAMOND_STACK_ID: &str = "diamond-join-fixture";
 const JOIN_FILE: &str = "join-target.txt";
 const JOIN_MESSAGE: &str = "stack/d join";
+const EXTERNAL_JOIN_STACK_ID: &str = "external-join-fixture";
+const BRANCH_SIDE: &str = "stack/side";
 const LEADING_MESSAGE: &str = "stack/d lead";
 const SQUASH_MESSAGE: &str = "squash stack/c";
 
@@ -1253,6 +1255,45 @@ fn diamond_scenario(
         (BRANCH_C.to_string(), c),
         (BRANCH_D.to_string(), d),
     ];
+    let trunk = advance_trunk(&fixture.local);
+    Scenario { fixture, validated, originals, trunk }
+}
+
+fn external_join_scenario(name: &str, join: fn(&Repository, Oid, Oid, &str) -> Oid) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let base = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let a = branch_commit(&fixture.local, BRANCH_A, base);
+    let side = branch_commit(&fixture.local, BRANCH_SIDE, base);
+    let joined = join(&fixture.local, a, side, JOIN_MESSAGE);
+    let b = branch_commit(&fixture.local, BRANCH_B, joined);
+    let stack = Stack {
+        id: StackId::new(EXTERNAL_JOIN_STACK_ID.to_string()),
+        repository_identity: REPOSITORY_IDENTITY.to_string(),
+        trunk_branch: MAIN_BRANCH.to_string(),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![
+            StackNode {
+                branch_name: BRANCH_A.to_string(),
+                tip_oid: a.to_string(),
+                provider_binding: None,
+            },
+            StackNode {
+                branch_name: BRANCH_B.to_string(),
+                tip_oid: b.to_string(),
+                provider_binding: None,
+            },
+        ],
+        edges: vec![
+            stack_edge(BRANCH_A, MAIN_BRANCH, base, true),
+            stack_edge(BRANCH_B, BRANCH_A, a, true),
+        ],
+        native_chain_overrides: Vec::new(),
+    };
+    let path = fixture.local.workdir().unwrap().to_str().unwrap();
+    let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let validated = validate_stack(&stack, &ancestry).unwrap();
+    let originals = vec![(BRANCH_A.to_string(), a), (BRANCH_B.to_string(), b)];
     let trunk = advance_trunk(&fixture.local);
     Scenario { fixture, validated, originals, trunk }
 }
@@ -3013,6 +3054,95 @@ fn a_join_that_excluded_its_secondary_pauses_instead_of_rebuilding_it_two_way() 
     assert_eq!(tip(repo, BRANCH_C), proposed(&preview, BRANCH_C));
     assert_eq!(tip(repo, BRANCH_D), scenario.original(BRANCH_D));
     assert!(path_absent(repo, tip(repo, BRANCH_D), &excluded));
+}
+
+#[test]
+fn a_join_from_a_non_stack_branch_that_excluded_its_content_pauses_instead_of_rebuilding_it_two_way(
+) {
+    let scenario = external_join_scenario("restack-external-join-ours-diverged", ours_join_commit);
+    let repo = scenario.repo();
+    let excluded = own_file(BRANCH_SIDE);
+    assert_eq!(file_at(repo, tip(repo, BRANCH_SIDE), &excluded), BRANCH_SIDE);
+    assert!(path_absent(repo, scenario.original(BRANCH_B), &excluded));
+
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, BRANCH_A), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_B), StackNodePreviewVerdict::JoinTreeDiverged);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    let pause = &pauses[0];
+    assert_eq!(pause.branch_name, BRANCH_B);
+    assert_eq!(pause.reason, StackPauseReason::JoinTreeDiverged);
+    assert_eq!(pause.diverged_paths, vec![excluded.clone()]);
+    assert!(pause.conflicted_paths.is_empty());
+    assert!(Path::new(&pause.worktree_path).starts_with(scenario.pause_root()));
+    assert!(Path::new(&pause.worktree_path).join(&excluded).exists());
+
+    assert_eq!(tip(repo, BRANCH_A), proposed(&preview, BRANCH_A));
+    assert_eq!(tip(repo, BRANCH_B), scenario.original(BRANCH_B));
+    assert!(path_absent(repo, tip(repo, BRANCH_B), &excluded));
+}
+
+#[test]
+fn a_join_from_a_non_stack_branch_that_included_its_content_replays_cleanly_without_a_pause() {
+    let scenario = external_join_scenario("restack-external-join-honest", join_commit);
+    let repo = scenario.repo();
+    let included = own_file(BRANCH_SIDE);
+    assert_eq!(file_at(repo, scenario.original(BRANCH_B), &included), BRANCH_SIDE);
+
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, BRANCH_A), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_B), StackNodePreviewVerdict::Clean);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert_eq!(
+        journal.transitions,
+        vec![StackOperationState::Running, StackOperationState::Completed]
+    );
+    let replayed: Vec<&str> = operation
+        .steps
+        .iter()
+        .filter(|step| step.state == StackStepState::Applied)
+        .map(|step| step.branch_name.as_str())
+        .collect();
+    assert_eq!(ordered_branches(&scenario), vec![BRANCH_A, BRANCH_B]);
+    assert_eq!(replayed, ordered_branches(&scenario));
+
+    let new_b = tip(repo, BRANCH_B);
+    assert_eq!(file_at(repo, new_b, &included), BRANCH_SIDE);
+    let rebuilt_join = parent_of(repo, new_b);
+    let rebuilt_join_commit = repo.find_commit(rebuilt_join).unwrap();
+    assert_eq!(rebuilt_join_commit.parent_count(), 2);
+    assert_no_restack_residue(&scenario);
+}
+
+#[test]
+fn a_join_whose_external_secondary_branch_was_deleted_refuses_by_name() {
+    let scenario = external_join_scenario("restack-external-join-ref-deleted", join_commit);
+    let repo = scenario.repo();
+    let side_tip = tip(repo, BRANCH_SIDE);
+    let join_oid = parent_of(repo, scenario.original(BRANCH_B));
+    repo.find_reference(&format!("{REF_PREFIX}{BRANCH_SIDE}")).unwrap().delete().unwrap();
+
+    let error = preview_restack(scenario.repo_path(), &scenario.validated).unwrap_err();
+    match stack_rejection(error) {
+        StackRejection::RestackExternalSecondaryUnresolved {
+            branch_name,
+            commit_oid,
+            secondary_oid,
+        } => {
+            assert_eq!(branch_name, BRANCH_B);
+            assert_eq!(commit_oid, join_oid.to_string());
+            assert_eq!(secondary_oid, side_tip.to_string());
+        }
+        other => panic!("expected RestackExternalSecondaryUnresolved, got {other:?}"),
+    }
 }
 
 #[test]

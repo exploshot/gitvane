@@ -89,6 +89,7 @@ pub enum IpcStackRefusal {
     TooManyLocalBranches,
     JoinRestackUnsupported,
     RestackMergeCommitUnsupported,
+    RestackExternalSecondaryUnresolved,
     RestackPreviewStale,
     CheckedOutBranchDirty,
     RestackNodeNotPaused,
@@ -194,6 +195,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::RestackMergeCommitUnsupported { .. } => {
                 Self::RestackMergeCommitUnsupported
+            }
+            shared_errors::StackRejection::RestackExternalSecondaryUnresolved { .. } => {
+                Self::RestackExternalSecondaryUnresolved
             }
             shared_errors::StackRejection::RestackPreviewStale { .. } => Self::RestackPreviewStale,
             shared_errors::StackRejection::CheckedOutBranchDirty { .. } => {

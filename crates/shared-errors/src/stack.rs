@@ -80,8 +80,20 @@ pub enum StackRejection {
         "branch '{branch_name}' has more than one secondary parent, which cannot be restacked"
     )]
     JoinRestackUnsupported { branch_name: String },
-    #[error("branch '{branch_name}' replays merge commit '{commit_oid}', which is unsupported")]
-    RestackMergeCommitUnsupported { branch_name: String, commit_oid: String },
+    #[error(
+        "branch '{branch_name}' replays merge commit '{commit_oid}', which merged \
+         '{merged_branch}'; this restack does not support it"
+    )]
+    RestackMergeCommitUnsupported { branch_name: String, commit_oid: String, merged_branch: String },
+    #[error(
+        "branch '{branch_name}' replays merge commit '{commit_oid}' whose secondary parent \
+         '{secondary_oid}' no longer matches any local branch"
+    )]
+    RestackExternalSecondaryUnresolved {
+        branch_name: String,
+        commit_oid: String,
+        secondary_oid: String,
+    },
     #[error("restack preview of stack '{stack_id}' no longer matches the repository")]
     RestackPreviewStale { stack_id: String },
     #[error("branch '{branch_name}' is checked out with uncommitted changes in '{worktree_path}'")]

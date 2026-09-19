@@ -403,6 +403,120 @@ pub struct StackOperation {
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackSubmissionPreviewRequest {
+    pub repo_path: String,
+    pub stack_id: StackId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackSubmissionLayer {
+    pub branch_name: String,
+    pub tip_oid: String,
+    pub provider_binding: Option<StackProviderBinding>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum StackSubmissionRemoteTip {
+    Absent,
+    AtOid {
+        oid: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum StackSubmissionAction {
+    LeasePush {
+        layer: StackSubmissionLayer,
+        lease_fence: StackSubmissionRemoteTip,
+    },
+    RetargetBase {
+        branch_name: String,
+        binding: StackProviderBinding,
+        projected_base: StackProjectedBase,
+    },
+    UnstackPullRequest {
+        branch_name: String,
+        binding: StackProviderBinding,
+        projected_chain: StackProjectedChain,
+    },
+    AddToNativeStack {
+        branch_name: String,
+        binding: StackProviderBinding,
+        projected_chain: StackProjectedChain,
+    },
+    CreateNativeStack {
+        projected_chain: StackProjectedChain,
+        bindings: Vec<StackProviderBinding>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackSubmissionPreview {
+    pub repository_identity: String,
+    pub stack_id: StackId,
+    pub stack_schema_version: u32,
+    pub trunk_branch: String,
+    pub remote_name: String,
+    pub layers_bottom_to_top: Vec<StackSubmissionLayer>,
+    pub planned_actions: Vec<StackSubmissionAction>,
+    pub provider_projection: StackProviderProjection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ConfirmStackSubmissionRequest {
+    pub repo_path: String,
+    pub preview: StackSubmissionPreview,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum StackSubmissionRejection {
+    LeasePush {
+        layer: StackSubmissionLayer,
+        lease_fence: StackSubmissionRemoteTip,
+        observed_remote_tip: StackSubmissionRemoteTip,
+    },
+    Provider {
+        action: StackSubmissionAction,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackSubmissionUncertainDelivery {
+    pub confirmed_actions: Vec<StackSubmissionAction>,
+    pub uncertain_action: StackSubmissionAction,
+    pub unattempted_actions: Vec<StackSubmissionAction>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind", deny_unknown_fields)]
+pub enum StackSubmissionOutcome {
+    Completed,
+    Rejected {
+        first_rejection: StackSubmissionRejection,
+        inconsistent_provider_bindings: Vec<StackProviderBinding>,
+        unattempted_actions: Vec<StackSubmissionAction>,
+    },
+    Uncertain {
+        delivery: StackSubmissionUncertainDelivery,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackSubmissionReceipt {
+    pub operation_id: StackOperationId,
+    pub outcome: StackSubmissionOutcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackAffectedRef {
     pub ref_name: String,
     pub current_oid: String,

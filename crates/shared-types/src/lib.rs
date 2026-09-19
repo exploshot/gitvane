@@ -124,7 +124,11 @@ pub use stack::{
     StackPauseReason, StackPreview, StackPreviewEdge, StackProjectedBase, StackProjectedChain,
     StackProvenance, StackProviderBinding, StackProviderProjection, StackReconciliation,
     StackRefreshedCheckout, StackRejectedOverride, StackResolutionTier, StackRestoredRef,
-    StackStepAction, StackStepState, StackSyntheticAnchorVerdict, StackUnimportableItem,
+    StackStepAction, StackStepState, ConfirmStackSubmissionRequest, StackSubmissionAction,
+    StackSubmissionLayer, StackSubmissionOutcome, StackSubmissionPreview,
+    StackSubmissionPreviewRequest, StackSubmissionReceipt, StackSubmissionRejection,
+    StackSubmissionRemoteTip, StackSubmissionUncertainDelivery, StackSyntheticAnchorVerdict,
+    StackUnimportableItem,
     StackUnimportableReason, StackUnprojectedEdge, StackUnprojectedReason, STACK_SCHEMA_VERSION,
 };
 

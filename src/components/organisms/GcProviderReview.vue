@@ -119,6 +119,7 @@ function updateAction(event: Event): void {
           <GcButton variant="primary" @click="confirmDiscardReview">{{ draftCopy.discardReviewConfirm }}</GcButton>
         </div>
       </div>
+      <slot name="stack-navigation" />
       <h2><span class="review-number">#{{ detail.request.number }}</span> {{ detail.request.title }}</h2>
       <p class="review-meta">{{ detail.request.author }} · {{ detail.request.sourceBranch }} → {{ detail.request.targetBranch }}
         <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>

@@ -1,0 +1,134 @@
+import { defineStore } from 'pinia'
+import { isStackList, isStackNavigationView } from '@/composables/useStackPlan'
+import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
+import { useProvidersStore } from '@/stores/providers'
+import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { commands } from '@/types/generated/bindings'
+import type { Stack, StackNavigationLink, StackNavigationView, StackNode, WorkspaceReview } from '@/types/generated/bindings'
+
+interface Association {
+  generation: number
+  busy: boolean
+  error: string | null
+  repoPath: string | null
+  choices: Stack[]
+  stack: Stack | null
+  navigation: StackNavigationView | null
+}
+function initial(generation: number): Association {
+  return { generation, busy: true, error: null, repoPath: null, choices: [], stack: null, navigation: null }
+}
+function matches(node: StackNode, context: WorkspaceReview): boolean {
+  const account = useProvidersStore().accounts.find(item => item.connectionId === context.connectionId)
+  const binding = node.providerBinding
+  return account !== undefined && binding !== null && binding.provider === account.kind
+    && binding.accountId === account.accountId && binding.remoteRepositoryId === context.remoteId
+}
+function currentNode(stack: Stack, id: string): StackNode | null {
+  const review = useReviewTabsStore().records[id]
+  if (!review?.detail || review.detail.request.number !== review.context.number) return null
+  const nodes = stack.nodes.filter(node => matches(node, review.context)
+    && node.providerBinding?.changeRequestNumber === review.context.number
+    && node.branchName === review.detail?.request.sourceBranch)
+  return nodes.length === 1 ? nodes[0] : null
+}
+export function stackReviewParents(view: StackNavigationView): StackNavigationLink[] {
+  const seen = new Set<string>()
+  return [...view.parents, ...(view.join?.secondaryParents ?? [])].filter(link => {
+    if (seen.has(link.branchName)) return false
+    seen.add(link.branchName)
+    return true
+  })
+}
+function failure(error: unknown): string {
+  return error instanceof Error ? error.message : copy.failed
+}
+export const useStackReviewStore = defineStore('stackReview', {
+  state: () => ({ records: {} as Record<string, Association>, sequence: 0 }),
+  actions: {
+    async discover(id: string): Promise<void> {
+      this.records[id] = initial(++this.sequence)
+      const state = this.records[id]
+      const review = useReviewTabsStore().records[id]
+      const current = () => this.records[id]?.generation === state.generation
+        && useReviewTabsStore().records[id] === review
+      try {
+        if (!review?.detail || !useReviewTabsStore().available(review)) throw new Error(copy.unavailable)
+        const resolution = await commands.resolveReviewTabRepository(review.context.connectionId, review.context.remoteId)
+        if (!current()) return
+        if (resolution.status === 'error') throw new Error(resolution.error.message)
+        const listing = await commands.listStacksForRepository(resolution.data.repoPath)
+        if (!current()) return
+        if (listing.status === 'error') throw new Error(listing.error.message)
+        if (!isStackList(listing.data)) throw new Error(copy.invalid)
+        state.repoPath = resolution.data.repoPath
+        state.choices = listing.data.filter(stack => currentNode(stack, id) !== null)
+      } catch (error) { if (current()) state.error = failure(error) }
+      finally { if (current()) state.busy = false }
+    },
+    async associate(id: string, stackId: string): Promise<void> {
+      const state = this.records[id]
+      const stack = state?.choices.find(item => item.id === stackId)
+      if (!state) return
+      const node = stack === undefined ? null : currentNode(stack, id)
+      if (!stack || !node || state.repoPath === null) { state.error = copy.invalid; return }
+      const generation = ++this.sequence
+      state.generation = generation
+      state.busy = true
+      state.error = null
+      state.navigation = null
+      state.stack = null
+      try {
+        const result = await commands.getStackNavigationView(state.repoPath, stack, node.branchName)
+        if (this.records[id]?.generation !== generation) return
+        if (result.status === 'error') throw new Error(result.error.message)
+        if (!isStackNavigationView(result.data) || result.data.stackId !== stack.id
+          || result.data.branchName !== node.branchName
+          || !Number.isInteger(result.data.position.index) || !Number.isInteger(result.data.position.count)
+          || result.data.position.index < 1 || result.data.position.index > result.data.position.count
+          || currentNode(stack, id) === null) throw new Error(copy.invalid)
+        state.stack = stack
+        state.navigation = result.data
+      } catch (error) { if (this.records[id]?.generation === generation) state.error = failure(error) }
+      finally { if (this.records[id]?.generation === generation) state.busy = false }
+    },
+    target(id: string, branch: string): StackNode | null {
+      const state = this.records[id]
+      const review = useReviewTabsStore().records[id]
+      if (!state?.stack || !state.navigation || !review || currentNode(state.stack, id) === null) return null
+      const link = [...stackReviewParents(state.navigation), ...state.navigation.children].find(item => item.branchName === branch)
+      const nodes = state.stack.nodes.filter(node => node.branchName === branch && matches(node, review.context)
+        && node.providerBinding?.changeRequestNumber === link?.changeRequestNumber)
+      return link && nodes.length === 1 ? nodes[0] : null
+    },
+    async navigate(id: string, branch: string): Promise<void> {
+      const state = this.records[id]
+      const review = useReviewTabsStore().records[id]
+      if (!state || !review) return
+      const node = this.target(id, branch)
+      if (state.busy || review.busy || review.submitting) return
+      if (!node?.providerBinding || !state.stack || state.repoPath === null) { state.error = copy.invalid; return }
+      const target = useWorkspaceStore().openReviewTab(
+        { ...review.context, number: node.providerBinding.changeRequestNumber },
+        `#${node.providerBinding.changeRequestNumber} ${node.branchName}`,
+      )
+      const reviews = useReviewTabsStore()
+      const sourceGeneration = state.generation
+      const targetAssociation = this.records[target]
+      const targetAssociationGeneration = targetAssociation?.generation
+      const targetReview = reviews.records[target]
+      const loading = reviews.load(target)
+      const loadGeneration = targetReview.generation
+      await loading
+      if (this.records[id] !== state || state.generation !== sourceGeneration
+        || this.records[target] !== targetAssociation
+        || this.records[target]?.generation !== targetAssociationGeneration
+        || reviews.records[target] !== targetReview || targetReview.generation !== loadGeneration
+        || targetReview.busy || targetReview.submitting || targetReview.error !== null || !targetReview.detail
+        || !reviews.available(targetReview)) return
+      this.records[target] = { ...initial(++this.sequence), busy: false, repoPath: state.repoPath, choices: [state.stack] }
+      await this.associate(target, state.stack.id)
+    },
+  },
+})

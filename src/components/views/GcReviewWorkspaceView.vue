@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
+import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigation.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore, REVIEW_TAB_COPY } from '@/stores/reviewTabs'
@@ -46,7 +47,9 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
         :section="record.section" :selected-path="record.selectedPath"
         @section="record.section = $event" @selected-path="record.selectedPath = $event"
         @draft="reviews.setDraft(tab.id, { body: $event })" @action="reviews.setDraft(tab.id, { action: $event })"
-        @more="reviews.more(tab.id, $event)" @submit="reviews.submit(tab.id)" @refresh="load" @back="back" />
+        @more="reviews.more(tab.id, $event)" @submit="reviews.submit(tab.id)" @refresh="load" @back="back">
+        <template #stack-navigation><GcStackReviewNavigation :id="tab.id" :disabled="record.busy || record.submitting" /></template>
+      </GcProviderReview>
     </div>
   </div>
   <GcCard v-else><GcButton @click="back">{{ PROVIDER_COPY.back }}</GcButton></GcCard>

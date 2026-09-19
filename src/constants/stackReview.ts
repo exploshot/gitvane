@@ -1,0 +1,16 @@
+export const STACK_REVIEW_COPY = {
+  title: 'Stack review',
+  discover: 'Choose local stack',
+  choose: 'Associate a stack',
+  empty: 'No local stack matches this pull request.',
+  unavailable: 'The review or provider account is unavailable.',
+  invalid: 'Stack navigation does not match this review. Refresh the stack association.',
+  failed: 'Could not load stack review navigation.',
+  parents: 'Parent layers',
+  children: 'Child layers',
+  unbound: 'No matching pull request',
+  gateOpen: 'Join secondary parents are merged',
+  gateClosed: 'Join secondary parents are not all merged',
+  loading: 'Loading stack navigation…',
+  layer: (index: number, count: number) => `Layer ${index} of ${count}`,
+}

@@ -231,9 +231,10 @@ async fn link_admitted_repository(
     let canonical = directory.canonicalize().unwrap();
     let identity = repository_identity_from_directory(&canonical).unwrap();
     grant_repository_identity(identity.clone(), &canonical, GrantSource::UserDialog).unwrap();
+    let common = git_engine::repository_identity(canonical.to_str().unwrap()).unwrap();
     let local = RepositoryRecord {
         id: RecordId::generate().unwrap(),
-        canonical_git_dir: LocalDirectoryPath::parse(identity.as_str()).unwrap(),
+        canonical_git_dir: LocalDirectoryPath::parse(common.to_str().unwrap()).unwrap(),
         display_name: "fixture".to_owned(),
         last_opened_at: 1,
         pinned_rank: None,

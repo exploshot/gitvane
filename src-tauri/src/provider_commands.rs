@@ -659,10 +659,11 @@ impl ProviderService {
         &self,
         provider_account_id: &str,
     ) -> Result<store::RecordId, Error> {
-        let requested = store::RecordId::parse(provider_account_id)?;
         let state = self.state.lock().await;
-        if state.account_ids.values().any(|stored| stored == provider_account_id) {
-            return Ok(requested);
+        if state.account_ids.iter().any(|(connection_id, stored)| {
+            stored == provider_account_id && state.connections.contains_key(connection_id)
+        }) {
+            return store::RecordId::parse(provider_account_id);
         }
         Err(invalid("Provider account is not connected"))
     }

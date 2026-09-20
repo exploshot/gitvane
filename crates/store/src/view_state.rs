@@ -250,7 +250,10 @@ fn decode_view_state(worktree_path: &str, bytes: &[u8]) -> Result<DecodedViewSta
         }
     };
     if current_key != stored_key {
-        return Err(recovery("saved worktree identity is no longer present".to_string()));
+        return Ok(DecodedViewState::Unavailable(Error::ViewStateRecovery {
+            worktree_path: PathBuf::from(&state.worktree_path),
+            detail: "saved worktree identity is no longer present".to_string(),
+        }));
     }
     Ok(DecodedViewState::Available(Box::new(state)))
 }

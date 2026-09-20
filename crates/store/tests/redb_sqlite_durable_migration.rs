@@ -287,6 +287,40 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
     (database, path)
 }
 
+fn legacy_view_row(worktree: &Path, stamp: u64) -> (String, Vec<u8>) {
+    let key = store::worktree_view_state_key(worktree).unwrap();
+    let mut value = vec![1];
+    value.extend(stamp.to_be_bytes());
+    value.extend(serde_json::to_vec(&(key.clone(), view_state(worktree))).unwrap());
+    (key, value)
+}
+
+fn add_legacy_view_state(
+    database: &redb::Database,
+    worktree: &Path,
+    stamp: u64,
+) -> (String, Vec<u8>) {
+    let row = legacy_view_row(worktree, stamp);
+    let write = database.begin_write().unwrap();
+    write_row(&write, store::WORKTREE_VIEW_STATE_TABLE, &row.0, &row.1);
+    write.commit().unwrap();
+    row
+}
+
+fn durable_view_rows(root: &Path) -> Vec<(String, Vec<u8>)> {
+    let connection = rusqlite::Connection::open(root.join("state.sqlite3")).unwrap();
+    sqlite_rows(&connection, "durable_worktree_view_state", false)
+}
+
+fn assert_unavailable_view_recovery(load: &store::WorktreeViewStateLoad, path: &Path) {
+    assert_eq!(load.recoveries.len(), 1);
+    assert!(matches!(
+        load.recoveries.as_slice(),
+        [shared_errors::Error::ViewStateRecovery { worktree_path, detail }]
+            if worktree_path == path && detail == "saved worktree identity is no longer present"
+    ));
+}
+
 #[test]
 fn malformed_legacy_rows_abort_before_any_sql_state_is_written() {
     let root = tempfile::tempdir().unwrap();
@@ -421,6 +455,79 @@ fn legacy_durable_state_adopts_to_gui_cache_and_reopens_without_replaying_sql_ro
             "reopen must not replay {sqlite_table} rows",
         );
     }
+}
+
+#[test]
+fn legacy_adoption_retains_a_deleted_worktree_view_and_reopens_healthy_views() {
+    let root = tempfile::tempdir().unwrap();
+    let (database, source) = legacy_database(root.path(), false);
+    let deleted = root.path().join("repository");
+    let deleted_row = legacy_view_row(&deleted, 1);
+    let healthy = root.path().join("healthy");
+    std::fs::create_dir(&healthy).unwrap();
+    let healthy_row = add_legacy_view_state(&database, &healthy, 2);
+    let mut expected_rows = vec![deleted_row.clone(), healthy_row.clone()];
+    expected_rows.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    std::fs::remove_dir(&deleted).unwrap();
+    drop(database);
+
+    let sql = store::open_app_sql_store(root.path()).unwrap();
+    let cache = store::open_gui_cache_store(root.path(), &sql).unwrap();
+    assert!(!source.exists());
+    let loaded = store::load_worktree_view_states(&sql).unwrap();
+    assert_eq!(loaded.states.len(), 1);
+    assert_eq!(loaded.states[0].worktree_path, healthy.to_string_lossy());
+    assert_unavailable_view_recovery(&loaded, &deleted);
+    assert_eq!(durable_view_rows(root.path()), expected_rows);
+
+    drop(cache);
+    let reopened = store::open_gui_cache_store(root.path(), &sql).unwrap();
+    let reloaded = store::load_worktree_view_states(&sql).unwrap();
+    assert_eq!(reloaded.states.len(), 1);
+    assert_eq!(reloaded.states[0].worktree_path, healthy.to_string_lossy());
+    assert_unavailable_view_recovery(&reloaded, &deleted);
+    assert_eq!(durable_view_rows(root.path()), expected_rows);
+    drop(reopened);
+}
+
+#[test]
+fn legacy_adoption_retains_a_replaced_worktree_view_and_reopens_healthy_views() {
+    let root = tempfile::tempdir().unwrap();
+    let (database, source) = legacy_database(root.path(), false);
+    let replaced = root.path().join("repository");
+    let replaced_row = legacy_view_row(&replaced, 1);
+    let healthy = root.path().join("healthy");
+    std::fs::create_dir(&healthy).unwrap();
+    let healthy_row = add_legacy_view_state(&database, &healthy, 2);
+    let mut expected_rows = vec![replaced_row.clone(), healthy_row.clone()];
+    expected_rows.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+    let retained = root.path().join("retained-original");
+    std::fs::rename(&replaced, &retained).unwrap();
+    std::fs::create_dir(&replaced).unwrap();
+    assert_ne!(
+        store::worktree_view_state_key(&replaced).unwrap(),
+        replaced_row.0,
+        "the fixture must preserve the old inode while replacing the path"
+    );
+    drop(database);
+
+    let sql = store::open_app_sql_store(root.path()).unwrap();
+    let cache = store::open_gui_cache_store(root.path(), &sql).unwrap();
+    assert!(!source.exists());
+    let loaded = store::load_worktree_view_states(&sql).unwrap();
+    assert_eq!(loaded.states.len(), 1);
+    assert_eq!(loaded.states[0].worktree_path, healthy.to_string_lossy());
+    assert_unavailable_view_recovery(&loaded, &replaced);
+    assert_eq!(durable_view_rows(root.path()), expected_rows);
+
+    drop(cache);
+    let reopened = store::open_gui_cache_store(root.path(), &sql).unwrap();
+    let reloaded = store::load_worktree_view_states(&sql).unwrap();
+    assert_eq!(reloaded.states.len(), 1);
+    assert_eq!(reloaded.states[0].worktree_path, healthy.to_string_lossy());
+    assert_unavailable_view_recovery(&reloaded, &replaced);
+    assert_eq!(durable_view_rows(root.path()), expected_rows);
+    drop(reopened);
 }
 
 #[test]

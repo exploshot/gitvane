@@ -268,6 +268,13 @@ fn github_pull_for_capture(head: &str, changed_files: u64) -> Value {
     })
 }
 
+fn github_repository_for_capture() -> Value {
+    json!({
+        "id":42,"full_name":"fixture/repository","fork":false,
+        "html_url":"https://github.com/fixture/repository"
+    })
+}
+
 fn github_changed_file() -> Value {
     json!({
         "filename":"src.rs", "status":"modified", "additions":1, "deletions":1,
@@ -404,6 +411,7 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
     let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
 
     let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
         response(github_pull_for_capture(&head, 2_001)),
         response(json!({"merge_base_commit":{"sha":head}})),
     ]);
@@ -446,9 +454,12 @@ async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
     let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
 
     let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
         response(github_pull_for_capture(TARGET_TIP_OID, 1)),
         response(json!({"merge_base_commit":{"sha":head}})),
+        response(github_repository_for_capture()),
         response(json!([github_changed_file()])),
+        response(github_repository_for_capture()),
         response(github_pull_for_capture(TARGET_TIP_OID, 1)),
     ]);
     let account_scope = scope();
@@ -490,9 +501,12 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
 
     let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
         response(github_pull_for_capture(&head, 1)),
         response(json!({"merge_base_commit":{"sha":base}})),
+        response(github_repository_for_capture()),
         response(json!([github_changed_file()])),
+        response(github_repository_for_capture()),
         response(github_pull_for_capture(&head, 1)),
     ]);
     let account_scope = scope();

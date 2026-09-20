@@ -13,6 +13,7 @@ const LOCAL_KEY_OWNED_ELSEWHERE: &str =
     "local repository is already linked to a different provider repository";
 const PROVIDER_KEY_OWNED_ELSEWHERE: &str =
     "provider repository is already linked to a different local repository";
+#[cfg(feature = "test-support")]
 const DELETE_OPERATION: &str = "repository_provider_link_test_delete";
 
 pub(crate) struct RepositoryProviderLinkRepository;

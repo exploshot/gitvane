@@ -21,6 +21,10 @@ const COMPLETE_PATCH: &[u8] = b"@@ -1 +1 @@\n-before\n+after\n";
 const ADDED_PATCH: &[u8] = b"@@ -0,0 +1 @@\n+value\n";
 const NO_NEWLINE_PATCH: &[u8] =
     b"@@ -1 +1 @@\n-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file\n";
+const OLD_NO_NEWLINE_PATCH: &[u8] = b"@@ -1 +1 @@\n-before\n\\ No newline at end of file\n+after\n";
+const NEW_NO_NEWLINE_PATCH: &[u8] = b"@@ -1 +1 @@\n-before\n+after\n\\ No newline at end of file\n";
+const MISPLACED_NO_NEWLINE_PATCH: &[u8] =
+    b"@@ -1 +1 @@\n-before\n+after\n\\ No newline at end of file\n";
 
 struct Fixture {
     directory: TempDir,
@@ -110,6 +114,40 @@ fn capture(fixture: &Fixture, files: Vec<ProviderReviewFile>) -> ProviderReviewC
     }
 }
 
+fn no_newline_capture(
+    base_content: &[u8],
+    head_content: &[u8],
+    patch: &[u8],
+) -> (TempDir, ProviderReviewCapture) {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    write(directory.path(), "src/lib.rs", base_content);
+    let base_oid = commit(&repository, "base");
+    write(directory.path(), "src/lib.rs", head_content);
+    let head_oid = commit(&repository, "head");
+    let file = ProviderReviewFile {
+        collector_id: "0:src/lib.rs".to_string(),
+        path: "src/lib.rs".to_string(),
+        previous_path: None,
+        status: ProviderReviewFileStatus::Modified,
+        patch: Some(patch.to_vec()),
+        coverage: ProviderPatchCoverage::Complete { hunk_count: 1, line_count: 2 },
+    };
+    let capture = ProviderReviewCapture {
+        scope: scope(base_oid.clone(), head_oid.clone()),
+        candidate_base_oid: base_oid.clone(),
+        candidate_source: ProviderReviewCandidateSource::GithubPinnedCompare,
+        before: fence(base_oid.clone(), head_oid.clone()),
+        after: fence(base_oid, head_oid),
+        complete_inventory: true,
+        expected_file_count: 1,
+        observed_file_count: 1,
+        terminal_page_observed: true,
+        files: vec![file],
+    };
+    (directory, capture)
+}
+
 #[test]
 fn reconciles_complete_raw_patch_against_candidate_tree() {
     let fixture = fixture();
@@ -147,32 +185,7 @@ fn refuses_patch_counter_and_raw_line_mismatches() {
 
 #[test]
 fn reconciles_raw_no_newline_markers() {
-    let directory = tempfile::tempdir().expect("create fixture directory");
-    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
-    write(directory.path(), "src/lib.rs", b"before");
-    let base_oid = commit(&repository, "base");
-    write(directory.path(), "src/lib.rs", b"after");
-    let head_oid = commit(&repository, "head");
-    let file = ProviderReviewFile {
-        collector_id: "0:src/lib.rs".to_string(),
-        path: "src/lib.rs".to_string(),
-        previous_path: None,
-        status: ProviderReviewFileStatus::Modified,
-        patch: Some(NO_NEWLINE_PATCH.to_vec()),
-        coverage: ProviderPatchCoverage::Complete { hunk_count: 1, line_count: 2 },
-    };
-    let capture = ProviderReviewCapture {
-        scope: scope(base_oid.clone(), head_oid.clone()),
-        candidate_base_oid: base_oid.clone(),
-        candidate_source: ProviderReviewCandidateSource::GithubPinnedCompare,
-        before: fence(base_oid.clone(), head_oid.clone()),
-        after: fence(base_oid.clone(), head_oid.clone()),
-        complete_inventory: true,
-        expected_file_count: 1,
-        observed_file_count: 1,
-        terminal_page_observed: true,
-        files: vec![file],
-    };
+    let (directory, capture) = no_newline_capture(b"before", b"after", NO_NEWLINE_PATCH);
 
     let reconciled =
         reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture)
@@ -184,6 +197,31 @@ fn reconciles_raw_no_newline_markers() {
     )
     .expect("analyze no-newline markers");
     assert!(analysis.files[0].section_tree.is_some());
+}
+
+#[test]
+fn reconciles_each_no_newline_transition() {
+    let transitions: [(&[u8], &[u8], &[u8]); 2] = [
+        (b"before", b"after\n", OLD_NO_NEWLINE_PATCH),
+        (b"before\n", b"after", NEW_NO_NEWLINE_PATCH),
+    ];
+    for (base_content, head_content, patch) in transitions {
+        let (directory, capture) = no_newline_capture(base_content, head_content, patch);
+        reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture)
+            .expect("reconcile no-newline transition");
+    }
+}
+
+#[test]
+fn refuses_no_newline_marker_attached_to_the_wrong_provider_line() {
+    let (directory, capture) = no_newline_capture(b"before", b"after", MISPLACED_NO_NEWLINE_PATCH);
+    let result =
+        reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture);
+    assert!(matches!(
+        result,
+        Err(Error::Validation { reason })
+            if reason == "provider patch no-newline marker does not match the local diff"
+    ));
 }
 
 #[test]

@@ -5,6 +5,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcInboxScoreChip from '@/components/molecules/GcInboxScoreChip.vue'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
 import { usePullRequestInboxAutoRefresh } from '@/composables/usePullRequestInboxAutoRefresh'
 import { relativeShort } from '@/composables/useRelativeTime'
@@ -20,7 +21,7 @@ import {
   PR_INBOX_STALE_REASON_COPY,
   providerFailureCopy,
 } from '@/constants/pullRequestInbox'
-import { REVIEW_ANALYSIS_COPY, REVIEW_INBOX_SIGNAL_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_ANALYSIS_COPY, REVIEW_SCORE_COPY } from '@/constants/reviewAnalysis'
 import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields, usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 import type { PrInboxAccountStatus, PrInboxRow } from '@/types/generated/bindings'
@@ -191,13 +192,21 @@ async function saveFilter(): Promise<void> {
                 <span>{{ row.pullRequest.author ?? copy.unknownAuthor }}</span>
                 <span v-if="row.pullRequest.providerUpdatedAt !== null" data-ui="pr-inbox.updated">{{ updatedLabel(row.pullRequest.providerUpdatedAt) }}</span>
               </span>
-              <details v-if="ranking(row) !== null" class="pr-inbox-ranking" @click.stop>
-                <summary>{{ ranking(row)?.rankScore }}</summary>
-                <span v-for="component in ranking(row)?.scoreBreakdown" :key="component.signal">
-                  {{ REVIEW_INBOX_SIGNAL_COPY[component.signal] }}: {{ component.value.kind === 'available' ? component.value.rawValue : REVIEW_ANALYSIS_COPY.rankingUnavailable }}
-                </span>
-              </details>
             </span>
+            <GcInboxScoreChip
+              v-if="ranking(row) !== null"
+              class="shrink-0"
+              :score="ranking(row)!.rankScore"
+              :components="ranking(row)!.scoreBreakdown"
+            />
+            <GcStatusPill
+              v-else-if="rankingError !== null"
+              class="shrink-0"
+              tone="neutral"
+              :label="REVIEW_SCORE_COPY.unranked"
+              :title="REVIEW_SCORE_COPY.unrankedDetail"
+              data-ui="pr-inbox.unranked"
+            />
             <GcStatusPill v-if="row.isDraft" class="shrink-0" tone="draft" :label="copy.draft" data-ui="pr-inbox.draft" />
             <GcStatusPill
               v-if="row.pullRequest.reviewDecision !== null"
@@ -235,9 +244,7 @@ async function saveFilter(): Promise<void> {
 .pr-inbox-row-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--gc-size-12); font-weight: 550; }
 .pr-inbox-row-meta { display: flex; min-width: 0; gap: var(--gc-size-10); overflow: hidden; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .pr-inbox-row-meta span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.pr-inbox-ranking { display: flex; flex-wrap: wrap; gap: var(--gc-size-5); color: var(--gc-tx3); font-size: var(--gc-size-10); }
-.pr-inbox-ranking summary { cursor: pointer; color: var(--gc-ac); }
-.pr-inbox-ranking span { white-space: nowrap; }
+.pr-inbox-row:focus-visible :deep(.score-popover) { display: grid; }
 .pr-inbox-note { color: var(--gc-tx2); font-size: var(--gc-size-12); overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .pr-inbox-toolbar { flex-wrap: wrap; }

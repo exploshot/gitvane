@@ -5,14 +5,14 @@ import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import { sessionSnapshot } from '@/composables/useSessionPersistence'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useProvidersStore } from '@/stores/providers'
-import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { REVIEW_TAB_COPY, useReviewTabsStore } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
-const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn() }))
+const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), syncPullRequests: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const HEAD = 'a'.repeat(40)
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
@@ -184,4 +184,96 @@ describe('independent provider review tabs', () => {
     wrapper.unmount()
   })
 
+  it('syncs the tab repository and reports a refused sync without clearing the tab', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    await reviews.load(id)
+    commands.syncPullRequests.mockResolvedValue({ status: 'ok', data: null })
+    await expect(reviews.sync(id)).resolves.toBe(true)
+    expect(commands.syncPullRequests).toHaveBeenCalledWith({
+      connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, webUrl: '', canWrite: false,
+    })
+    expect(reviews.records[id].busy).toBe(false)
+    expect(reviews.records[id].error).toBeNull()
+    commands.syncPullRequests.mockResolvedValue({ status: 'error', error: { code: 'provider', message: 'The provider refused the sync.' } })
+    await expect(reviews.sync(id)).resolves.toBe(false)
+    expect(reviews.records[id].error).toBe('The provider refused the sync.')
+    expect(reviews.records[id].detail?.request.number).toBe(7)
+    expect(reviews.records[id].busy).toBe(false)
+  })
+
+  it('refuses to sync a tab whose account is no longer connected', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open(7, 'missing')
+    await expect(reviews.sync(id)).resolves.toBe(false)
+    expect(commands.syncPullRequests).not.toHaveBeenCalled()
+    expect(reviews.records[id].error).toBe(REVIEW_TAB_COPY.unavailable)
+  })
+
+})
+
+function changedFile(path: string) {
+  return { path, previousPath: null, kind: 'modified' as const, additions: 1, deletions: 1, binary: false, patch: null }
+}
+describe('auto-paging the files section', () => {
+  it('loads every remaining files page automatically after the first page renders', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    await reviews.load(id)
+    expect(reviews.records[id].detail?.files.items).toHaveLength(1)
+    commands.loadProviderReviewPage
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('second.ts')], nextCursor: 'files-next-2' } } })
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('third.ts')], nextCursor: 'files-next-3' } } })
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('fourth.ts')], nextCursor: null } } })
+    await reviews.autoPageFiles(id)
+    expect(commands.loadProviderReviewPage).toHaveBeenCalledTimes(3)
+    const items = reviews.records[id].detail?.files.items ?? []
+    expect(items.length).toBeGreaterThanOrEqual(4)
+    expect(items.map(item => item.path)).toEqual(['first.ts', 'second.ts', 'third.ts', 'fourth.ts'])
+    expect(reviews.records[id].detail?.files.nextCursor).toBeNull()
+    expect(reviews.records[id].filesAutoPaging).toBe(false)
+    expect(reviews.records[id].filesPageError).toBeNull()
+  })
+
+  it('cancels in-flight auto-paging when the tab reloads with a new generation', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    await reviews.load(id)
+    const pending = deferred<unknown>()
+    commands.loadProviderReviewPage.mockReturnValueOnce(pending.promise)
+    const autoPaging = reviews.autoPageFiles(id)
+    await Promise.resolve()
+    expect(reviews.records[id].filesAutoPaging).toBe(true)
+    commands.getProviderReview.mockResolvedValueOnce({ status: 'ok', data: review() })
+    const reload = reviews.load(id)
+    pending.resolve({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('stale.ts')], nextCursor: null } } })
+    await Promise.all([autoPaging, reload])
+    const items = reviews.records[id].detail?.files.items ?? []
+    expect(items.length).toBeGreaterThanOrEqual(1)
+    expect(items.map(item => item.path)).toEqual(['first.ts'])
+    expect(reviews.records[id].filesAutoPaging).toBe(false)
+  })
+
+  it('stops on the first page error, keeps already-loaded files usable, and recovers via retry', async () => {
+    const reviews = useReviewTabsStore()
+    const id = open()
+    await reviews.load(id)
+    commands.loadProviderReviewPage
+      .mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('second.ts')], nextCursor: 'files-next-2' } } })
+      .mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'The provider timed out.' } })
+    await reviews.autoPageFiles(id)
+    const loaded = reviews.records[id].detail?.files.items ?? []
+    expect(loaded.length).toBeGreaterThanOrEqual(2)
+    expect(loaded.map(item => item.path)).toEqual(['first.ts', 'second.ts'])
+    expect(reviews.records[id].filesPageError).toBe('The provider timed out.')
+    expect(reviews.records[id].filesAutoPaging).toBe(false)
+    expect(reviews.records[id].error).toBeNull()
+    commands.loadProviderReviewPage.mockResolvedValueOnce({ status: 'ok', data: { kind: 'files', page: { items: [changedFile('third.ts')], nextCursor: null } } })
+    reviews.retryFilesAutoPage(id)
+    await flushPromises()
+    expect(reviews.records[id].filesPageError).toBeNull()
+    const retried = reviews.records[id].detail?.files.items ?? []
+    expect(retried.length).toBeGreaterThanOrEqual(3)
+    expect(retried.map(item => item.path)).toEqual(['first.ts', 'second.ts', 'third.ts'])
+  })
 })

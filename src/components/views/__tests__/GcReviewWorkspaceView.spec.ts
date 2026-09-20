@@ -5,12 +5,26 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
+import { REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
+import type {
+  ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail,
+  ReviewAnalysis, ReviewPriority,
+} from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn() }))
+const commands = vi.hoisted(() => ({
+  getProviderReview: vi.fn(),
+  loadProviderReviewPage: vi.fn(),
+  submitProviderReview: vi.fn(),
+  syncPullRequests: vi.fn(),
+  analyzePullRequest: vi.fn(),
+  getReviewAnalysis: vi.fn(),
+  getReviewDensity: vi.fn(),
+  getReviewNodeExpansions: vi.fn(),
+  getReviewFileDiff: vi.fn(),
+}))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const HEAD = 'a'.repeat(40)
@@ -28,6 +42,36 @@ function review(): ProviderReviewDetail {
     checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: ['comment', 'approve', 'requestChanges'], diagnostics: [] }
 }
 
+const baseOid = 'b'.repeat(40)
+const digest = 'c'.repeat(64)
+
+function range(filePath: string, lineStart: number, lineEnd: number) {
+  return { filePath, side: 'new' as const, lineStart, lineEnd, baseOid, headOid: HEAD, contextHash: digest, targetHash: digest }
+}
+
+function analysis(): ReviewAnalysis {
+  return {
+    schemaVersion: 'pr-review-analysis/v1',
+    scope: { providerKind: 'gitHub', providerAccountId: account.providerAccountId, providerRepositoryId: repository.remoteId, pullRequestId: '7', baseOid, headOid: HEAD },
+    intent: 'Confirm the request path before its documentation.',
+    summary: 'Runtime first, then the guide, then the bundle.',
+    confidence: 0.8,
+    stacks: [{ id: 'request-path', title: 'Request path', explanation: 'Runtime first.', fileIds: ['runtime', 'guide', 'bundle'] }],
+    files: [
+      { id: 'runtime', path: 'src/request.ts', previousPath: null, reviewPriority: 'primary', changeKind: 'runtime',
+        explanation: 'The request flow changes here.', lineCoverage: { kind: 'complete' },
+        sectionTree: { sections: [{ id: 'handler', title: 'Request handler', reviewPriority: 'primary', changeKind: 'runtime', explanation: 'Check the changed branch.', changedLineRanges: [range('src/request.ts', 14, 16)] }], branches: [] } },
+      { id: 'guide', path: 'docs/request.md', previousPath: 'docs/legacy.md', reviewPriority: 'secondary', changeKind: 'docs',
+        explanation: 'The guide follows the runtime change.', lineCoverage: { kind: 'complete' },
+        sectionTree: { sections: [{ id: 'guide-body', title: 'Guide', reviewPriority: 'secondary', changeKind: 'docs', explanation: 'Confirm the guide matches.', changedLineRanges: [range('docs/request.md', 3, 8)] }], branches: [] } },
+      { id: 'bundle', path: 'dist/request.js', previousPath: null, reviewPriority: 'skim', changeKind: 'generated',
+        explanation: 'The bundle is regenerated.', lineCoverage: { kind: 'complete' },
+        sectionTree: { sections: [{ id: 'output', title: 'Output', reviewPriority: 'skim', changeKind: 'generated', explanation: 'Regenerated output.', changedLineRanges: [range('dist/request.js', 1, 40)] }], branches: [] } },
+    ],
+    fileTree: [{ stackId: 'request-path', tree: { branches: [] } }],
+  }
+}
+
 function openReviewWorkspace(): string {
   return useWorkspaceStore().openReviewTab(
     { connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number: 7 },
@@ -40,7 +84,16 @@ beforeEach(() => {
   vi.resetAllMocks()
   useProvidersStore().accounts = [account]
   commands.getProviderReview.mockResolvedValue({ status: 'ok', data: review() })
+  commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: null })
+  commands.getReviewDensity.mockResolvedValue({ status: 'ok', data: '1x' })
+  commands.getReviewNodeExpansions.mockResolvedValue({ status: 'ok', data: [] })
 })
+
+function mountWorkspace() {
+  const pinia = getActivePinia()
+  if (!pinia) throw new Error('Pinia fixture missing')
+  return mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
+}
 
 describe('GcReviewWorkspaceView', () => {
   it('shows the branch comparison once the review loads', async () => {
@@ -71,6 +124,55 @@ describe('GcReviewWorkspaceView', () => {
     expect(reviews.records[id]?.section).toBe('comments')
     expect(wrapper.findAllComponents(GcIsland)).toHaveLength(0)
     expect(wrapper.find('[data-ui="pr-diff-pane"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('hands the diff viewer one review priority per analyzed path, old name included', async () => {
+    const plan = analysis()
+    const renamed = plan.files.filter((file) => file.previousPath !== null)
+    expect(plan.files.length).toBeGreaterThan(1)
+    expect(renamed.length).toBeGreaterThan(0)
+    expect(plan.files.some((file) => file.reviewPriority === 'skim')).toBe(true)
+    expect(plan.files.some((file) => file.reviewPriority !== 'skim' && file.reviewPriority !== 'primary')).toBe(true)
+    commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: plan })
+    openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+
+    const priorities = wrapper.getComponent(GcProviderReview).props('priorityByPath')
+    if (priorities === undefined) throw new Error('priorityByPath was left unbound')
+    const expected: Record<string, ReviewPriority> = {}
+    for (const file of plan.files) {
+      expected[file.path] = file.reviewPriority
+      if (file.previousPath !== null) expected[file.previousPath] = file.reviewPriority
+    }
+    expect(Object.keys(priorities)).toHaveLength(plan.files.length + renamed.length)
+    expect(priorities).toEqual(expected)
+
+    const hunks = REVIEW_OPEN_HUNK_LIMIT + 1
+    const opened = plan.files.map((file) => reviewOpenHunkCount(hunks, priorities[file.path] ?? null))
+    expect(opened.filter((count) => count === 0)).toHaveLength(plan.files.filter((file) => file.reviewPriority === 'skim').length)
+    expect(opened.filter((count) => count === REVIEW_OPEN_HUNK_LIMIT))
+      .toHaveLength(plan.files.filter((file) => file.reviewPriority === 'secondary').length)
+    wrapper.unmount()
+  })
+
+  it('swaps the analysis panel for the constellation when the header changes mode', async () => {
+    const id = openReviewWorkspace()
+    const reviews = useReviewTabsStore()
+    commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    expect(reviews.records[id]?.section).toBe('files')
+    expect(wrapper.findAll('.review-analysis-panel')).toHaveLength(1)
+    expect(wrapper.find('.review-constellation-host').exists()).toBe(false)
+
+    await wrapper.get('[data-review-mode="constellation"]').trigger('click')
+    await flushPromises()
+    expect(reviews.records[id]?.section).toBe('constellation')
+    expect(wrapper.findAll('.review-constellation-host')).toHaveLength(1)
+    expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
+    expect(wrapper.get('[data-review-mode="constellation"]').attributes('aria-selected')).toBe('true')
     wrapper.unmount()
   })
 })

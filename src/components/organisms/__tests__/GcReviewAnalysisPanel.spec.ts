@@ -2,6 +2,11 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
+import {
+  REVIEW_ANALYSIS_COPY,
+  REVIEW_DENSITY_OPTIONS,
+  REVIEW_FOLDED_CHANGE_KINDS,
+} from '@/constants/reviewAnalysis'
 import type { ReviewAnalysis, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
@@ -29,6 +34,18 @@ function analysis(): ReviewAnalysis {
   }
 }
 
+function twoStackAnalysis(): ReviewAnalysis {
+  const current = analysis()
+  return {
+    ...current,
+    stacks: [
+      { id: 'request-path', title: 'Request path', explanation: 'The runtime path establishes the expected behavior.', fileIds: ['runtime'] },
+      { id: 'asset-path', title: 'Asset path', explanation: 'The asset follows the request path.', fileIds: ['asset'] },
+    ],
+    fileTree: [],
+  }
+}
+
 function noTextualChangesAnalysis(): ReviewAnalysis {
   const current = analysis()
   return {
@@ -39,16 +56,30 @@ function noTextualChangesAnalysis(): ReviewAnalysis {
   }
 }
 
-function panel(density: ReviewDensity = '1x', expandedNodes: readonly ReviewNodeId[] = []) {
+function panel(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNodeId[] = []) {
   return mount(GcReviewAnalysisPanel, { props: { analysis: analysis(), density, expandedNodes } })
+}
+
+function densityButton(wrapper: ReturnType<typeof panel>, density: ReviewDensity) {
+  const label = REVIEW_DENSITY_OPTIONS.find((option) => option.value === density)?.label
+  const match = wrapper.findAll(`[aria-label="${REVIEW_ANALYSIS_COPY.density}"] button`)
+    .find((button) => button.text() === label)
+  if (match === undefined) throw new Error(`no density control for ${density}`)
+  return match
 }
 
 describe('GcReviewAnalysisPanel', () => {
   it.each(densityCases)('uses the frozen density request for %s to %s', async (current, selected) => {
     const wrapper = panel(current)
-    await wrapper.get(`[data-review-density="${selected}"]`).trigger('click')
+    await densityButton(wrapper, selected).trigger('click')
     if (current === selected) expect(wrapper.emitted('setDensity')).toBeUndefined()
     else expect(wrapper.emitted('setDensity')?.[0]).toEqual([{ providerAccountId: 'account-1', density: selected }])
+  })
+
+  it('offers one control per declared density', () => {
+    const controls = panel().findAll(`[aria-label="${REVIEW_ANALYSIS_COPY.density}"] button`)
+    expect(REVIEW_DENSITY_OPTIONS.length).toBeGreaterThanOrEqual(3)
+    expect(controls).toHaveLength(REVIEW_DENSITY_OPTIONS.length)
   })
 
   it('selects a stack', async () => {
@@ -58,7 +89,7 @@ describe('GcReviewAnalysisPanel', () => {
   })
 
   it('emits exact expansion and anchor DTOs without offering anchors for unavailable evidence', async () => {
-    const wrapper = panel('1x', [{ kind: 'file', fileId: 'runtime' }, { kind: 'section', fileId: 'runtime', sectionId: 'handler' }])
+    const wrapper = panel('10x', [{ kind: 'file', fileId: 'runtime' }, { kind: 'section', fileId: 'runtime', sectionId: 'handler' }])
     expect(wrapper.get('[data-review-analysis-file="assets/logo.png"]').attributes('style')).toContain('margin-left: 12px')
     expect(wrapper.get('[data-review-file-transition="asset"]').text()).toBe('Inspect the asset after the request path.')
     expect(wrapper.get('[data-review-section-transition="validation"]').text()).toBe('Review validation after the request handler.')
@@ -75,17 +106,69 @@ describe('GcReviewAnalysisPanel', () => {
   })
 
   it('states no-textual-change evidence without a section tree or anchor controls', () => {
-    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: noTextualChangesAnalysis(), density: '1x' } })
+    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: noTextualChangesAnalysis(), density: '10x' } })
     const asset = wrapper.get('[data-review-analysis-file="assets/logo.png"]')
     expect(asset.text()).toContain('This file has no textual changes to inspect. This change only renames the file.')
     expect(asset.find('[aria-label^="Go to line"]').exists()).toBe(false)
     expect(asset.find('.review-analysis-sections').exists()).toBe(false)
   })
 
-  it('makes no plan and failed plan states explicit', async () => {
+  it('folds a noise file at the balanced density and unfolds every node behind the card', async () => {
+    const foldable = analysis().files.filter((file) => REVIEW_FOLDED_CHANGE_KINDS.includes(file.changeKind))
+    expect(foldable.length).toBeGreaterThanOrEqual(1)
+    const wrapper = panel('1x')
+    expect(wrapper.find('[data-review-analysis-file="assets/logo.png"]').exists()).toBe(false)
+    const card = wrapper.get('[data-review-fold="request-path:skim:generated"]')
+    expect(card.text()).toContain('Generated')
+    await card.trigger('click')
+    expect(wrapper.emitted('setNodeExpanded')).toEqual(foldable.map((file) => [
+      { scope: analysis().scope, nodeId: { kind: 'file', fileId: file.id }, expanded: true },
+    ]))
+  })
+
+  it('keeps a per-node unfold visible above its density rule', () => {
+    const wrapper = panel('1x', [{ kind: 'file', fileId: 'asset' }])
+    expect(wrapper.find('[data-review-analysis-file="assets/logo.png"]').exists()).toBe(true)
+    expect(wrapper.find('[data-review-fold="request-path:skim:generated"]').exists()).toBe(false)
+  })
+
+  it('announces the visible and folded node counts', () => {
+    const detailed = panel('10x').get('[aria-live="polite"]').text()
+    const balanced = panel('1x').get('[aria-live="polite"]').text()
+    expect(detailed).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('10×', 4, 0))
+    expect(balanced).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('1×', 3, 1))
+  })
+
+  it('shows only the selected stack', () => {
+    const every = mount(GcReviewAnalysisPanel, { props: { analysis: twoStackAnalysis(), density: '10x' } })
+    expect(every.findAll('[data-review-analysis-file]')).toHaveLength(2)
+    const one = mount(GcReviewAnalysisPanel, { props: { analysis: twoStackAnalysis(), density: '10x', selectedStackId: 'asset-path' } })
+    const files = one.findAll('[data-review-analysis-file]')
+    expect(files).toHaveLength(1)
+    expect(files[0]?.attributes('data-review-analysis-file')).toBe('assets/logo.png')
+  })
+
+  it('makes no plan and failed plan states recoverable', async () => {
     const empty = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x' } })
-    expect(empty.text()).toContain('No review plan yet')
+    expect(empty.text()).toContain(REVIEW_ANALYSIS_COPY.noPlanTitle)
+    expect(empty.text()).toContain(REVIEW_ANALYSIS_COPY.analyze)
     const unavailable = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
     expect(unavailable.get('[role="alert"]').text()).toBe('The saved analysis is stale.')
+    const retry = unavailable.findAll('button').find((button) => button.text() === REVIEW_ANALYSIS_COPY.retry)
+    expect(retry).toBeDefined()
+    await retry?.trigger('click')
+    expect(unavailable.emitted('analyze')).toHaveLength(1)
+  })
+
+  it('offers re-analysis beside a loaded plan', () => {
+    const labels = panel().findAll('button').map((button) => button.text())
+    expect(labels).toContain(REVIEW_ANALYSIS_COPY.reanalyze)
+  })
+
+  it('shows progress while a plan is being prepared', () => {
+    const wrapper = mount(GcReviewAnalysisPanel, { props: { analysis: null, density: '1x', analyzing: true } })
+    expect(wrapper.get('[role="status"]').text()).toContain(REVIEW_ANALYSIS_COPY.analyzing)
+    expect(wrapper.find('progress').exists()).toBe(true)
+    expect(wrapper.find('.gc-skeleton').exists()).toBe(true)
   })
 })

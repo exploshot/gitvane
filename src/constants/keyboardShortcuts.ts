@@ -1,6 +1,6 @@
 export type KeyboardShortcutModifier = 'Mod' | 'Alt'
 
-export type KeyboardShortcutGroup = 'Workspace' | 'Repo actions' | 'Navigation' | 'Graph' | 'Diff'
+export type KeyboardShortcutGroup = 'Workspace' | 'Repo actions' | 'Navigation' | 'Graph' | 'Diff' | 'Review'
 
 export interface KeyboardShortcut {
   readonly id: string
@@ -55,6 +55,36 @@ export const DIFF_NEXT_HUNK_SHORTCUT: KeyboardShortcut = {
   modifiers: [], keys: [']'],
 }
 
+export const REVIEW_MODE_FILES_SHORTCUT: KeyboardShortcut = {
+  id: 'review-mode-files', group: 'Review', label: 'Show the review files',
+  modifiers: ['Mod'], keys: ['1'],
+}
+
+export const REVIEW_MODE_CONSTELLATION_SHORTCUT: KeyboardShortcut = {
+  id: 'review-mode-constellation', group: 'Review', label: 'Show the review constellation',
+  modifiers: ['Mod'], keys: ['2'],
+}
+
+export const REVIEW_NEXT_STEP_SHORTCUT: KeyboardShortcut = {
+  id: 'review-next-step', group: 'Review', label: 'Go to the next review step',
+  modifiers: [], keys: ['j'],
+}
+
+export const REVIEW_PREVIOUS_STEP_SHORTCUT: KeyboardShortcut = {
+  id: 'review-previous-step', group: 'Review', label: 'Go to the previous review step',
+  modifiers: [], keys: ['k'],
+}
+
+export const REVIEW_NEXT_FILE_SHORTCUT: KeyboardShortcut = {
+  id: 'review-next-file', group: 'Review', label: 'Go to the next reviewed file',
+  modifiers: ['Alt'], keys: ['ArrowDown'],
+}
+
+export const REVIEW_PREVIOUS_FILE_SHORTCUT: KeyboardShortcut = {
+  id: 'review-previous-file', group: 'Review', label: 'Go to the previous reviewed file',
+  modifiers: ['Alt'], keys: ['ArrowUp'],
+}
+
 export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcut[] = [
   OPEN_SETTINGS_SHORTCUT,
   OPEN_SHORTCUTS_MODAL_SHORTCUT,
@@ -65,10 +95,16 @@ export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcut[] = [
   MOVE_TAB_RIGHT_SHORTCUT,
   DIFF_PREVIOUS_HUNK_SHORTCUT,
   DIFF_NEXT_HUNK_SHORTCUT,
+  REVIEW_MODE_FILES_SHORTCUT,
+  REVIEW_MODE_CONSTELLATION_SHORTCUT,
+  REVIEW_PREVIOUS_STEP_SHORTCUT,
+  REVIEW_NEXT_STEP_SHORTCUT,
+  REVIEW_PREVIOUS_FILE_SHORTCUT,
+  REVIEW_NEXT_FILE_SHORTCUT,
 ]
 
 export const KEYBOARD_SHORTCUT_GROUP_ORDER: readonly KeyboardShortcutGroup[] = [
-  'Workspace', 'Repo actions', 'Navigation', 'Graph', 'Diff',
+  'Workspace', 'Repo actions', 'Navigation', 'Graph', 'Diff', 'Review',
 ]
 
 function hasRequiredModifier(event: KeyboardEvent, modifier: KeyboardShortcutModifier): boolean {

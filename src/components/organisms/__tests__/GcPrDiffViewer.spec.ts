@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
-import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS } from '@/constants/reviewDiff'
+import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX, REVIEW_OPEN_HUNK_LIMIT } from '@/constants/reviewDiff'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -155,6 +155,81 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('opens no hunk for a skim file and caps a secondary file at the open-hunk limit', async () => {
+    const hunkCount = REVIEW_OPEN_HUNK_LIMIT + 3
+    const patch = Array.from({ length: hunkCount }, (_, index) => `@@ -${index * 10 + 1},1 +${index * 10 + 1},1 @@\n-old ${index}\n+new ${index}\n`).join('')
+    const manyHunks: ProviderChangedFile[] = [
+      { path: 'src/many.ts', previousPath: null, kind: 'modified', additions: hunkCount, deletions: hunkCount, binary: false, patch },
+    ]
+
+    const skim = mount(GcPrDiffViewer, { props: { files: manyHunks, selectedPath: 'src/many.ts', priorityByPath: { 'src/many.ts': 'skim' } } })
+    await flushPromises()
+    expect(skim.findAll('details')).toHaveLength(hunkCount)
+    expect(hunkCount).toBeGreaterThan(REVIEW_OPEN_HUNK_LIMIT)
+    expect(skim.findAllComponents(GcDiffHunk)).toHaveLength(0)
+    skim.unmount()
+
+    const secondary = mount(GcPrDiffViewer, { props: { files: manyHunks, selectedPath: 'src/many.ts', priorityByPath: { 'src/many.ts': 'secondary' } } })
+    await flushPromises()
+    expect(secondary.findAllComponents(GcDiffHunk)).toHaveLength(REVIEW_OPEN_HUNK_LIMIT)
+    secondary.unmount()
+
+    const primary = mount(GcPrDiffViewer, { props: { files: manyHunks, selectedPath: 'src/many.ts', priorityByPath: { 'src/many.ts': 'primary' } } })
+    await flushPromises()
+    expect(primary.findAllComponents(GcDiffHunk)).toHaveLength(hunkCount)
+    primary.unmount()
+  })
+
+  it('shows exactly one header per hunk and stacks the file and hunk sticky layers at distinct offsets', async () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/b.ts' } })
+    await flushPromises()
+    const summaries = wrapper.findAll('.diff-hunk-summary')
+    expect(summaries.length).toBeGreaterThan(1)
+    expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(summaries.length)
+    expect(wrapper.findAll('[data-diff-sticky]')).toHaveLength(0)
+    const headers = wrapper.findAll('.hunk-header h3')
+    expect(headers).toHaveLength(summaries.length)
+    expect(summaries.map((summary) => summary.text())).toEqual(
+      summaries.map((_summary, index) => REVIEW_DIFF_COPY.hunkSummary(index + 1, summaries.length)),
+    )
+    const pane = wrapper.get('[data-ui="pr-diff-pane"]')
+    expect(pane.attributes('style')).toContain(`--diff-file-header-height: ${REVIEW_DIFF_STICKY_PX.fileHeader}px`)
+    expect(pane.attributes('style')).toContain(`--diff-hunk-summary-height: ${REVIEW_DIFF_STICKY_PX.hunkSummary}px`)
+    expect(REVIEW_DIFF_STICKY_PX.fileHeader).toBeGreaterThan(0)
+    expect(wrapper.findAll('details.overflow-hidden')).toHaveLength(0)
+    wrapper.unmount()
+  })
+
+  it('renders each hunk range once, in the header, never duplicated in the summary', async () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/b.ts' } })
+    await flushPromises()
+    const headers = wrapper.findAll('.hunk-header h3')
+    expect(headers.length).toBeGreaterThan(0)
+    for (const header of headers) {
+      expect(wrapper.text().split(header.text())).toHaveLength(2)
+    }
+    for (const summary of wrapper.findAll('.diff-hunk-summary')) {
+      expect(summary.text()).not.toContain('@@')
+    }
+    wrapper.unmount()
+  })
+
+  it('expands and collapses every hunk from the file header bulk control', async () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/b.ts' } })
+    await flushPromises()
+    const total = wrapper.findAll('details').length
+    expect(total).toBeGreaterThan(1)
+    expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(total)
+    const bulk = wrapper.get('.diff-hunk-bulk')
+    expect(bulk.text()).toBe(REVIEW_DIFF_COPY.collapseAllHunks)
+    await bulk.trigger('click')
+    expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(0)
+    expect(wrapper.get('.diff-hunk-bulk').text()).toBe(REVIEW_DIFF_COPY.collapsedHunks(total))
+    await wrapper.get('.diff-hunk-bulk').trigger('click')
+    expect(wrapper.findAllComponents(GcDiffHunk)).toHaveLength(total)
+    wrapper.unmount()
+  })
+
   it('never interprets provider-supplied patch content or file paths as HTML', () => {
     const hostile: ProviderChangedFile[] = [
       { path: '<script>document.title="owned"</script>.ts', previousPath: null, kind: 'modified', additions: 1, deletions: 0, binary: false,
@@ -173,12 +248,59 @@ describe('GcPrDiffViewer', () => {
     expect(wrapper.text()).toContain(REVIEW_DIFF_COPY.selectFile)
   })
 
+  it('shows a retry affordance for a files page error instead of a load-more control', async () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesPageError: 'The page limit was reached.' } })
+
+    expect(wrapper.findAll('button').some(button => button.text() === 'Load more')).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain('The page limit was reached.')
+    const retry = wrapper.findAll('button').find(button => button.text() === REVIEW_DIFF_COPY.retryFiles)!
+    await retry.trigger('click')
+
+    expect(wrapper.emitted('retryFiles')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('shows a subtle loading indicator while auto-paging without a load-more control', () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts', filesAutoPaging: true } })
+
+    expect(wrapper.get('[role="status"]').text()).toBe(REVIEW_DIFF_COPY.loadingFiles)
+    expect(wrapper.findAll('button').some(button => button.text() === 'Load more')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('windows a large file list to a bounded number of DOM rows instead of mounting every file', () => {
+    const manyFiles: ProviderChangedFile[] = Array.from({ length: 625 }, (_, index) => (
+      { path: `src/generated/file_${index}.ts`, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false, patch: null }
+    ))
+    expect(manyFiles.length).toBeGreaterThanOrEqual(625)
+    const wrapper = mount(GcPrDiffViewer, { props: { files: manyFiles, selectedPath: manyFiles[0]!.path } })
+
+    const rendered = wrapper.findAll('[data-file-index]')
+    expect(rendered.length).toBeGreaterThan(0)
+    expect(rendered.length).toBeLessThan(100)
+    wrapper.unmount()
+  })
+
+  it('middle-truncates a long file path in the list while keeping the full path in the title attribute', () => {
+    const longPath = 'src/very/deeply/nested/package/module/tests/fixtures/test_guard_hooks.py'
+    const longFile: ProviderChangedFile[] = [
+      { path: longPath, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false, patch: null },
+    ]
+    const wrapper = mount(GcPrDiffViewer, { props: { files: longFile, selectedPath: longPath } })
+
+    const row = wrapper.get('[data-file-index="0"]')
+    expect(row.attributes('title')).toBe(longPath)
+    expect(row.text()).not.toBe(longPath)
+    expect(row.text().length).toBeLessThan(longPath.length)
+    wrapper.unmount()
+  })
+
   it('adds a new line comment via the composer and stores it as a pending draft comment', async () => {
     seedDraftRecord('tab-1')
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    const trigger = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.addComment)!
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('nice catch')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
@@ -194,12 +316,67 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
+  it('opens the split old-side gutter affordance with keyboard focus and preserves its anchor', async () => {
+    seedDraftRecord('tab-1')
+    useReviewDiffPreferencesStore().setMode('split')
+    const wrapper = mount(GcPrDiffViewer, {
+      attachTo: document.body,
+      props: { files, selectedPath: 'src/a.ts', reviewTabId: 'tab-1', baseOid: anchorBaseOid, headOid: anchorHeadOid },
+    })
+    await flushPromises()
+    const affordances = wrapper.findAll('.line-comment-affordance')
+    expect(affordances).toHaveLength(2)
+    const oldSide = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('old', 1)}"]`)
+    const oldSideElement = oldSide.element as HTMLElement
+    oldSideElement.focus()
+    expect(document.activeElement).toBe(oldSideElement)
+    await oldSide.trigger('click')
+    await wrapper.get('textarea').setValue('old side note')
+    const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
+    await save.trigger('click')
+    await flushPromises()
+
+    const comment = useReviewDraftsStore().records['tab-1']?.draft?.comments[0]
+    expect(comment).toMatchObject({ path: 'src/a.ts', side: 'old', lineStart: 1, lineEnd: 1, body: 'old side note' })
+    await useReviewDraftsStore().close('tab-1')
+    wrapper.unmount()
+  })
+
+  it('expands the active hunk for an inline composer and restores its trigger focus on cancel', async () => {
+    seedDraftRecord('tab-1')
+    const wrapper = mount(GcPrDiffViewer, {
+      attachTo: document.body,
+      props: { files, selectedPath: 'src/a.ts', reviewTabId: 'tab-1', baseOid: anchorBaseOid, headOid: anchorHeadOid },
+    })
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
+    const triggerElement = trigger.element as HTMLElement
+    triggerElement.focus()
+    await trigger.trigger('click')
+    await flushPromises()
+
+    const composer = wrapper.get('textarea')
+    const viewport = composer.element.closest('.diff-viewport')
+    expect(viewport?.classList.contains('bounded')).toBe(false)
+    expect(document.activeElement).toBe(composer.element as HTMLTextAreaElement)
+    await wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.cancel)!.trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(triggerElement)
+
+    await trigger.trigger('click')
+    await wrapper.get('textarea').setValue('keep this note')
+    await wrapper.setProps({ selectedPath: 'src/b.ts' })
+    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('keep this note')
+    expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull()
+    await useReviewDraftsStore().close('tab-1')
+    wrapper.unmount()
+  })
+
   it('removes a pending draft comment without calling the delete IPC command before it is synced', async () => {
     seedDraftRecord('tab-1')
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    const trigger = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.addComment)!
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('temporary note')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
@@ -253,7 +430,7 @@ describe('GcPrDiffViewer', () => {
     })
     await flushPromises()
     expect(wrapper.text()).toContain(MOCK_RESOLUTION_ERROR)
-    const addButton = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.addComment)!
+    const addButton = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
     expect(addButton.attributes('disabled')).toBeDefined()
     await addButton.trigger('click')
     expect(wrapper.find('textarea').exists()).toBe(false)
@@ -279,7 +456,7 @@ describe('GcPrDiffViewer', () => {
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    const trigger = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.addComment)!
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('nice catch')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
@@ -312,7 +489,7 @@ describe('GcPrDiffViewer', () => {
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    const trigger = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.addComment)!
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('nice catch')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!
@@ -332,7 +509,7 @@ describe('GcPrDiffViewer', () => {
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
-    const trigger = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.addComment)!
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('first draft')
     const save = wrapper.findAll('button').filter(button => button.text() === REVIEW_DRAFT_COPY.addComment).at(-1)!

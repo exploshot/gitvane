@@ -5,6 +5,7 @@ import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
 import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import { DIFF_COPY } from '@/constants/diff'
+import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import { diffFile, mixedHunk } from './diffFixtures'
 
 describe('diff molecules', () => {
@@ -31,6 +32,24 @@ describe('diff molecules', () => {
     expect(content.classes()).toContain('whitespace-pre-wrap')
     expect(wrapper.get('section').classes()).toContain('overflow-x-auto')
     expect(wrapper.get('section').attributes('tabindex')).toBe('0')
+  })
+
+  it('bounds its viewport by default and releases the bound when the caller asks', async () => {
+    const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk } })
+    expect(wrapper.get('.diff-viewport').classes()).toContain('bounded')
+    await wrapper.setProps({ bounded: false })
+    expect(wrapper.get('.diff-viewport').classes()).not.toContain('bounded')
+  })
+
+  it('renders one header for its single hunk and pins no duplicate over it', async () => {
+    const wrapper = mount(GcDiffHunk, { props: { hunk: mixedHunk } })
+    expect(wrapper.findAll('h3')).toHaveLength(1)
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+    const viewport = wrapper.get('.diff-viewport')
+    viewport.element.scrollTop = DIFF_VIEWPORT.rowHeight * mixedHunk.lines.length
+    await viewport.trigger('scroll')
+    expect(wrapper.findAll('h3')).toHaveLength(1)
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
   })
 
   it.each(['renamed', 'copied'] as const)('shows both paths and the %s status', (status) => {

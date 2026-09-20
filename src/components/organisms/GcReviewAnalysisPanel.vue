@@ -1,9 +1,22 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
-import GcReviewAnalysisFileTree from '@/components/molecules/GcReviewAnalysisFileTree.vue'
 import GcButton from '@/components/atoms/GcButton.vue'
-import { REVIEW_ANALYSIS_COPY as copy, REVIEW_DENSITY_OPTIONS } from '@/constants/reviewAnalysis'
+import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
+import GcReviewAnalysisFileTree from '@/components/molecules/GcReviewAnalysisFileTree.vue'
+import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
+import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
+import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
+import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
+import { useReviewDensity } from '@/composables/useReviewDensity'
+import {
+  REVIEW_ANALYSIS_COPY as copy,
+  REVIEW_ANALYSIS_ICONS,
+  REVIEW_DENSITY_OPTIONS,
+  REVIEW_SKELETON_LINES,
+  REVIEW_TREE_INDENT_PX,
+} from '@/constants/reviewAnalysis'
 import type {
   ReviewAnalysis,
   ReviewAnchor,
@@ -11,6 +24,7 @@ import type {
   ReviewDensity,
   ReviewFile,
   ReviewNodeId,
+  ReviewSection,
   ReviewStack,
   ReviewStackTree,
   SetReviewDensityRequest,
@@ -21,10 +35,19 @@ const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   density: ReviewDensity
   expandedNodes?: readonly ReviewNodeId[]
+  selectedStackId?: string | null
+  selectedAnchor?: ReviewAnchor | null
   error?: string | null
   loading?: boolean
   analyzing?: boolean
-}>(), { expandedNodes: () => [], error: null, loading: false, analyzing: false })
+}>(), {
+  expandedNodes: () => [],
+  selectedStackId: null,
+  selectedAnchor: null,
+  error: null,
+  loading: false,
+  analyzing: false,
+})
 
 const emit = defineEmits<{
   selectAnchor: [anchor: ReviewAnchor]
@@ -33,11 +56,6 @@ const emit = defineEmits<{
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
   analyze: []
 }>()
-
-const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
-  ? null
-  : `${Math.round(props.analysis.confidence * 100)}%`)
-const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
 
 interface OrderedFile {
   file: ReviewFile
@@ -48,105 +66,208 @@ interface OrderedFile {
 interface StackFileGroup {
   stack: ReviewStack
   files: readonly OrderedFile[]
+  foldGroups: readonly ReviewFoldGroup[]
 }
 
-function orderedFiles(stack: ReviewStack, tree: ReviewStackTree | undefined, files: readonly ReviewFile[]): readonly OrderedFile[] {
-  const filesById = new Map(files.map((file) => [file.id, file]))
-  const branches = tree?.tree.branches ?? []
-  const children = new Map<string, typeof branches>()
+const view = useReviewDensity(
+  () => props.analysis,
+  () => props.density,
+  () => props.expandedNodes,
+)
+
+const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
+  ? null
+  : `${Math.round(props.analysis.confidence * 100)}%`)
+const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
+const busy = computed(() => props.loading || props.analyzing)
+const actionLabel = computed(() => {
+  if (props.error !== null) return copy.retry
+  return props.analysis === null ? copy.analyze : copy.reanalyze
+})
+const densityLabel = computed(() => REVIEW_DENSITY_OPTIONS.find((option) => option.value === props.density)?.label ?? props.density)
+const announcement = computed(() => copy.densityAnnouncement(densityLabel.value, view.visibleCount.value, view.foldedCount.value))
+
+function groupsByParent(kind: ReviewNodeId['kind']): ReadonlyMap<string, readonly ReviewFoldGroup[]> {
+  const grouped = new Map<string, ReviewFoldGroup[]>()
+  for (const group of view.foldGroups.value) {
+    if (group.nodeIds[0]?.kind !== kind) continue
+    const bucket = grouped.get(group.parentId) ?? []
+    bucket.push(group)
+    grouped.set(group.parentId, bucket)
+  }
+  return grouped
+}
+
+const stackFoldGroups = computed(() => groupsByParent('file'))
+const fileFoldGroups = computed(() => groupsByParent('section'))
+
+function orderedFiles(
+  stack: ReviewStack,
+  tree: ReviewStackTree | undefined,
+  filesById: ReadonlyMap<string, ReviewFile>,
+): readonly OrderedFile[] {
+  const branches = (tree?.tree.branches ?? []).filter((branch) => filesById.has(branch.parentId) && filesById.has(branch.childId))
+  const children = new Map<string, ReviewBranch[]>()
+  const parentOf = new Map<string, ReviewBranch>()
   for (const branch of branches) {
     const current = children.get(branch.parentId) ?? []
     current.push(branch)
     children.set(branch.parentId, current)
+    parentOf.set(branch.childId, branch)
   }
   for (const siblings of children.values()) siblings.sort((left, right) => left.order - right.order)
-  const childrenIds = new Set(branches.map((branch) => branch.childId))
-  const roots = stack.fileIds.filter((fileId) => !childrenIds.has(fileId))
   const result: OrderedFile[] = []
   const visit = (fileId: string, level: number, branch: ReviewBranch | null): void => {
     const file = filesById.get(fileId)
     if (file === undefined) return
     result.push({ file, level, branch })
-    for (const branch of children.get(fileId) ?? []) visit(branch.childId, level + 1, branch)
+    for (const child of children.get(fileId) ?? []) visit(child.childId, level + 1, child)
   }
-  roots.forEach((fileId) => visit(fileId, 0, null))
+  for (const fileId of stack.fileIds) {
+    if (!filesById.has(fileId) || parentOf.has(fileId)) continue
+    visit(fileId, 0, null)
+  }
   return result
 }
 
 const stackFileGroups = computed<readonly StackFileGroup[]>(() => {
   const analysis = props.analysis
   if (analysis === null) return []
+  const filesById = new Map(view.visibleFiles.value.map((file) => [file.id, file]))
   const treeByStackId = new Map(analysis.fileTree.map((tree) => [tree.stackId, tree]))
-  return analysis.stacks.map((stack) => ({
-    stack,
-    files: orderedFiles(stack, treeByStackId.get(stack.id), analysis.files),
-  }))
+  const selected = props.selectedStackId
+  return analysis.stacks
+    .filter((stack) => selected === null || stack.id === selected)
+    .map((stack) => ({
+      stack,
+      files: orderedFiles(stack, treeByStackId.get(stack.id), filesById),
+      foldGroups: stackFoldGroups.value.get(stack.id) ?? [],
+    }))
 })
+
+const selectedStack = computed<ReviewStack | null>(() => {
+  const selected = props.selectedStackId
+  if (selected === null) return null
+  return props.analysis?.stacks.find((stack) => stack.id === selected) ?? null
+})
+
+const allFolded = computed(() => props.analysis !== null
+  && view.visibleCount.value === 0
+  && view.foldedCount.value > 0)
+
+function sectionsOf(file: ReviewFile): readonly ReviewSection[] {
+  return view.visibleSections.value.get(file.id) ?? []
+}
 
 function chooseDensity(density: ReviewDensity): void {
   if (props.analysis === null || density === props.density) return
   emit('setDensity', { providerAccountId: props.analysis.scope.providerAccountId, density })
 }
+
+function unfold(group: ReviewFoldGroup): void {
+  const analysis = props.analysis
+  if (analysis === null) return
+  for (const nodeId of group.nodeIds) {
+    emit('setNodeExpanded', { scope: analysis.scope, nodeId, expanded: true })
+  }
+}
 </script>
 
 <template>
-  <aside class="review-analysis-panel" aria-label="Review plan">
+  <aside class="review-analysis-panel" :aria-label="copy.title">
     <header class="review-analysis-header">
-      <div>
+      <div class="review-analysis-identity">
         <p class="review-analysis-kicker">{{ copy.title }}</p>
         <h2>{{ panelTitle }}</h2>
       </div>
-      <div class="review-analysis-density" role="group" :aria-label="copy.density">
-        <button
-          v-for="option in REVIEW_DENSITY_OPTIONS"
-          :key="option.value"
-          type="button"
-          :data-review-density="option.value"
-          :aria-pressed="density === option.value"
-          :title="option.detail"
-          :class="density === option.value ? 'active' : ''"
-          @click="chooseDensity(option.value)"
-        >{{ option.label }}</button>
-      </div>
+      <GcSettingsSegmented
+        :label="copy.density"
+        :model-value="density"
+        :options="REVIEW_DENSITY_OPTIONS"
+        :disabled="analysis === null"
+        @update:model-value="chooseDensity"
+      />
     </header>
+    <div class="review-analysis-actions">
+      <GcButton
+        :variant="error === null ? 'ghost' : 'primary'"
+        :disabled="busy"
+        @click="emit('analyze')"
+      >{{ actionLabel }}</GcButton>
+      <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null ? '' : announcement }}</p>
+    </div>
     <p v-if="error" class="review-analysis-error" role="alert">{{ error }}</p>
-    <div v-else-if="loading || analyzing" class="review-analysis-empty" role="status">
-      <p>{{ analyzing ? copy.analyzing : copy.loading }}</p>
+    <div v-if="busy" class="review-analysis-busy" role="status" :aria-label="analyzing ? copy.analyzing : copy.loading">
+      <p class="review-analysis-busy-line">{{ analyzing ? copy.analyzing : copy.loading }}</p>
+      <progress class="review-analysis-progress" />
+      <GcSkeleton :lines="REVIEW_SKELETON_LINES.panel" />
     </div>
-    <div v-else-if="analysis === null" class="review-analysis-empty">
-      <p>{{ copy.noPlanBody }}</p>
-      <GcButton variant="primary" @click="emit('analyze')">{{ copy.analyze }}</GcButton>
-    </div>
-    <template v-else>
+    <GcEmptyState
+      v-else-if="analysis === null && error === null"
+      :icon="REVIEW_ANALYSIS_ICONS.noPlan"
+      :line="copy.noPlanTitle"
+      :detail="copy.noPlanBody"
+    />
+    <template v-if="!busy && analysis !== null">
       <section class="review-analysis-intent">
         <p class="review-analysis-label">{{ copy.intent }}</p>
         <p>{{ analysis.summary }}</p>
         <p v-if="confidence !== null" class="review-analysis-confidence">{{ copy.confidence }}: {{ confidence }}</p>
       </section>
-      <section class="review-analysis-files" :aria-label="copy.files">
-        <p class="review-analysis-label">{{ copy.stacks }}</p>
-        <div v-for="group in stackFileGroups" :key="group.stack.id" class="review-analysis-stack-group">
+      <section class="review-analysis-route" :aria-label="copy.stacks">
+        <div class="review-analysis-route-header">
+          <p class="review-analysis-label">{{ copy.stacks }}</p>
           <button
+            v-if="selectedStack !== null"
             type="button"
-            :data-review-stack="group.stack.id"
-            class="review-analysis-stack"
-            @click="emit('selectStack', group.stack)"
-          >
-            <span>{{ group.stack.title }}</span>
-            <small>{{ group.stack.explanation }}</small>
-          </button>
+            class="review-analysis-clear-stack"
+            @click="emit('selectStack', selectedStack)"
+          >{{ copy.clearStack }}</button>
+        </div>
+        <GcReviewStackRail
+          :analysis="analysis"
+          :selected-stack-id="selectedStackId"
+          @select="emit('selectStack', $event)"
+        />
+      </section>
+      <section class="review-analysis-files" :aria-label="copy.files">
+        <GcEmptyState
+          v-if="allFolded"
+          :icon="REVIEW_ANALYSIS_ICONS.allFolded"
+          :line="copy.allFoldedTitle"
+          :detail="copy.allFoldedBody"
+        />
+        <div v-for="group in stackFileGroups" :key="group.stack.id" class="review-analysis-stack-group">
+          <p class="review-analysis-stack-name">{{ group.stack.title }}</p>
           <div class="review-analysis-stack-files">
             <template v-for="entry in group.files" :key="entry.file.id">
-              <p v-if="entry.branch !== null" :data-review-file-transition="entry.file.id" :style="{ marginLeft: `${entry.level * 12}px` }" class="review-analysis-transition">{{ entry.branch.explanation }}</p>
+              <p
+                v-if="entry.branch !== null"
+                :data-review-file-transition="entry.file.id"
+                :style="{ marginLeft: `${entry.level * REVIEW_TREE_INDENT_PX}px` }"
+                class="review-analysis-transition"
+              >{{ entry.branch.explanation }}</p>
               <GcReviewAnalysisFileTree
                 :file="entry.file"
                 :scope="analysis.scope"
+                :sections="sectionsOf(entry.file)"
+                :fold-groups="fileFoldGroups.get(entry.file.id) ?? []"
                 :expanded-nodes="expandedNodes"
-                :style="{ marginLeft: `${entry.level * 12}px` }"
+                :selected-anchor="selectedAnchor"
+                :style="{ marginLeft: `${entry.level * REVIEW_TREE_INDENT_PX}px` }"
                 @select-anchor="emit('selectAnchor', $event)"
                 @set-node-expanded="emit('setNodeExpanded', $event)"
+                @unfold="unfold"
               />
             </template>
+            <div v-if="group.foldGroups.length" class="review-analysis-stack-folds">
+              <GcReviewFoldCard
+                v-for="folded in group.foldGroups"
+                :key="folded.id"
+                :group="folded"
+                @unfold="unfold"
+              />
+            </div>
           </div>
         </div>
       </section>
@@ -155,28 +276,106 @@ function chooseDensity(density: ReviewDensity): void {
 </template>
 
 <style scoped>
-.review-analysis-panel { display: flex; min-width: var(--gc-size-260); max-width: var(--gc-size-392); flex-direction: column; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); background: var(--gc-bg); color: var(--gc-tx); overflow: hidden; }
-.review-analysis-header { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--gc-size-10); padding: var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd); background: linear-gradient(120deg, var(--gc-panel), var(--gc-elev)); }
-.review-analysis-kicker, .review-analysis-label { color: var(--gc-tx3); font-size: var(--gc-size-10); font-weight: 600; letter-spacing: var(--gc-section-tracking); text-transform: uppercase; }
+.review-analysis-panel {
+  display: flex;
+  min-width: var(--gc-size-260);
+  max-width: var(--gc-review-aside-width);
+  flex-direction: column;
+  overflow: hidden;
+  border: var(--gc-size-1) solid var(--gc-bd);
+  border-radius: var(--gc-size-8);
+  background: var(--gc-bg);
+  color: var(--gc-tx);
+}
+.review-analysis-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--gc-size-10);
+  border-bottom: var(--gc-size-1) solid var(--gc-bd);
+  background: linear-gradient(120deg, var(--gc-panel), var(--gc-elev));
+  padding: var(--gc-size-12);
+}
+.review-analysis-identity { min-width: 0; }
+.review-analysis-kicker, .review-analysis-label {
+  color: var(--gc-tx3);
+  font-size: var(--gc-size-10);
+  font-weight: 600;
+  letter-spacing: var(--gc-section-tracking);
+  text-transform: uppercase;
+}
 h2 { margin-top: var(--gc-size-4); font-size: var(--gc-size-14); font-weight: 650; line-height: var(--gc-line-identity); }
-.review-analysis-density { display: flex; flex: none; overflow: hidden; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-5); }
-.review-analysis-density button { min-width: var(--gc-size-30); border-right: var(--gc-size-1) solid var(--gc-bd); padding: var(--gc-size-4) var(--gc-size-5); color: var(--gc-tx3); font-size: var(--gc-size-10); }
-.review-analysis-density button:last-child { border-right: 0; }
-.review-analysis-density button.active { background: var(--gc-acbg); color: var(--gc-ac2); }
-.review-analysis-density button:focus-visible, .review-analysis-stack:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(var(--gc-size-1) * -1); }
-.review-analysis-intent, .review-analysis-files { padding: var(--gc-size-10) var(--gc-size-12); border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
-.review-analysis-intent > p:not(.review-analysis-label) { margin-top: var(--gc-size-5); color: var(--gc-tx2); font-size: var(--gc-size-11); line-height: var(--gc-line-body); }
+.review-analysis-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gc-size-8);
+  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
+  padding: var(--gc-size-8) var(--gc-size-12);
+}
+.review-analysis-announcement { color: var(--gc-tx3); font-size: var(--gc-size-10_5); text-align: right; }
+.review-analysis-error {
+  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
+  border-left: var(--gc-size-2) solid var(--gc-red);
+  background: var(--gc-elev);
+  padding: var(--gc-size-10) var(--gc-size-12);
+  color: var(--gc-red);
+  font-size: var(--gc-size-11);
+  line-height: var(--gc-line-body);
+}
+.review-analysis-busy { display: grid; gap: var(--gc-size-8); padding: var(--gc-size-12); }
+.review-analysis-busy-line { color: var(--gc-tx2); font-size: var(--gc-size-11); }
+.review-analysis-progress {
+  overflow: hidden;
+  width: 100%;
+  height: var(--gc-size-3);
+  border: 0;
+  border-radius: var(--gc-size-2);
+  background: var(--gc-elev2);
+  appearance: none;
+}
+.review-analysis-progress::-webkit-progress-bar { background: var(--gc-elev2); }
+.review-analysis-progress::-webkit-progress-value { background: var(--gc-ac); }
+.review-analysis-intent { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) var(--gc-size-12); }
+.review-analysis-intent > p:not(.review-analysis-label) {
+  margin-top: var(--gc-size-5);
+  color: var(--gc-tx2);
+  font-size: var(--gc-size-11);
+  line-height: var(--gc-line-body);
+}
 .review-analysis-confidence { color: var(--gc-tx3) !important; }
-.review-analysis-stack-group { margin-top: var(--gc-size-7); }
-.review-analysis-stack { display: grid; gap: var(--gc-size-3); width: 100%; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-5); background: var(--gc-panel); padding: var(--gc-size-7) var(--gc-size-8); text-align: left; }
-.review-analysis-stack:hover { border-color: var(--gc-ac); background: var(--gc-acbg); }
-.review-analysis-stack span { color: var(--gc-tx); font-size: var(--gc-size-11_5); font-weight: 600; }
-.review-analysis-stack small { color: var(--gc-tx3); font-size: var(--gc-size-10_5); line-height: var(--gc-line-body); }
-.review-analysis-files { padding: var(--gc-size-10) 0 0; border-bottom: 0; }
-.review-analysis-files > .review-analysis-label, .review-analysis-stack-group { display: block; margin-right: var(--gc-size-12); margin-left: var(--gc-size-12); }
-.review-analysis-stack-files { margin-top: var(--gc-size-5); overflow: hidden; border: var(--gc-size-1) solid var(--gc-bd2); border-radius: var(--gc-size-5); }
-.review-analysis-transition { padding: var(--gc-size-6) var(--gc-size-8) var(--gc-size-2); color: var(--gc-tx3); font-size: var(--gc-size-10_5); line-height: var(--gc-line-body); }
-.review-analysis-empty, .review-analysis-error { padding: var(--gc-size-12); color: var(--gc-tx2); font-size: var(--gc-size-11); line-height: var(--gc-line-body); }
-.review-analysis-error { color: var(--gc-red); }
+.review-analysis-route { border-bottom: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) 0 0; }
+.review-analysis-route-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--gc-size-8);
+  padding: 0 var(--gc-size-12) var(--gc-size-6);
+}
+.review-analysis-clear-stack { color: var(--gc-ac2); font-size: var(--gc-size-10_5); }
+.review-analysis-clear-stack:hover { text-decoration: underline; }
+.review-analysis-files { overflow-y: auto; padding: var(--gc-size-10) 0 var(--gc-size-12); }
+.review-analysis-stack-group { margin: var(--gc-size-7) var(--gc-size-12) 0; }
+.review-analysis-stack-name {
+  color: var(--gc-tx3);
+  font-size: var(--gc-size-10);
+  font-weight: 600;
+  letter-spacing: var(--gc-section-tracking);
+  text-transform: uppercase;
+}
+.review-analysis-stack-files {
+  margin-top: var(--gc-size-5);
+  overflow: hidden;
+  border: var(--gc-size-1) solid var(--gc-bd2);
+  border-radius: var(--gc-size-5);
+}
+.review-analysis-stack-folds { display: grid; gap: var(--gc-size-5); padding: var(--gc-size-8); }
+.review-analysis-transition {
+  padding: var(--gc-size-6) var(--gc-size-8) var(--gc-size-2);
+  color: var(--gc-tx3);
+  font-size: var(--gc-size-10_5);
+  line-height: var(--gc-line-body);
+}
+.review-analysis-clear-stack:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 @media (max-width: 760px) { .review-analysis-panel { min-width: 0; max-width: none; width: 100%; } }
 </style>

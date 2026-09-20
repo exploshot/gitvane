@@ -16,11 +16,12 @@ import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorConte
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import type { DiffHunk, DiffLine, HunkSelection, ReviewAnchor } from '@/types/generated/bindings'
 
-const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean; selectedAnchor?: ReviewAnchor | null }>(), { mode: 'unified', bounded: false, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false, selectedAnchor: null })
+const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean; selectedAnchor?: ReviewAnchor | null; activeLine?: DiffLine | null }>(), { mode: 'unified', bounded: false, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false, selectedAnchor: null, activeLine: null })
 const emit = defineEmits<{ expandContext: [id: number, direction: 'up' | 'down']; lessContext: [id: number] }>()
 defineSlots<{
   actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown
   'line-actions'?(props: { hunk: DiffHunk; line: DiffLine | null; oldIndex: number | null }): unknown
+  'line-affordance'?(props: { line: DiffLine }): unknown
 }>()
 const lineSelection = useDiffLineSelection(toRef(props, 'hunks'), toRef(props, 'contextKey'))
 watch(() => props.selectionDisabled, disabled => { if (disabled) lineSelection.clearAll() }, { flush: 'sync' })
@@ -33,6 +34,7 @@ const measurementRevision = ref(0)
 let observer: ResizeObserver | null = null
 let rowObserver: ResizeObserver | null = null
 let viewportWidth = 0
+let expandedRevealPending = false
 const observed = new Set<Element>()
 const rows = computed(() => {
   void measurementRevision.value
@@ -42,6 +44,20 @@ const rows = computed(() => {
   )
 })
 const contentHeight = computed(() => { void measurementRevision.value; return sizes.value.offset(rowCount.value) })
+const pinnedHeader = computed<string | null>(() => {
+  void measurementRevision.value
+  if (props.hunks.length < DIFF_VIEWPORT.stickyMinimumHunks) return null
+  const topIndex = sizes.value.indexAt(scrollTop.value)
+  let pinned: string | null = null
+  let pinnedHeaderIndex = -1
+  for (const row of rows.value) {
+    if (row.index > topIndex) break
+    pinned = row.hunk.header
+    if (row.kind === 'header') pinnedHeaderIndex = row.index
+  }
+  if (pinnedHeaderIndex === topIndex && sizes.value.offset(topIndex) >= scrollTop.value) return null
+  return pinned
+})
 function rowTop(index: number): string { return `${sizes.value.offset(index)}px` }
 function setScroll(top: number): void {
   scrollTop.value = Math.max(0, Math.min(top, Math.max(0, contentHeight.value - height.value)))
@@ -70,7 +86,13 @@ function measureElements(elements: readonly Element[]): void {
       const units = (element.hasAttribute('data-diff-hunk') || element.hasAttribute('data-context-gap')) ? DIFF_VIEWPORT.headerRows : 1
       changed = sizes.value.measure(index, element.getBoundingClientRect().height, units) || changed
     }
-    if (changed) measurementRevision.value += 1
+    if (changed) {
+      measurementRevision.value += 1
+      if (expandedRevealPending) {
+        expandedRevealPending = false
+        void nextTick(revealExpandedLine)
+      }
+    }
   })
 }
 function measureRows(): void {
@@ -119,6 +141,21 @@ watch(viewport, (element) => {
 watch(rows, measureRows, { flush: 'post' })
 onBeforeUnmount(() => { observer?.disconnect(); rowObserver?.disconnect(); observed.clear() })
 function onScroll(event: Event): void { scrollTop.value = (event.target as HTMLElement).scrollTop }
+function matchesExpandedLine(line: DiffLine | null): boolean {
+  const active = props.activeLine
+  if (active === null || line === null) return false
+  return resolveDiffSide(active) === resolveDiffSide(line)
+    && resolveLineNumber(active) === resolveLineNumber(line)
+}
+function revealExpandedLine(): void {
+  const element = viewport.value?.querySelector('[data-expanded-line]') as HTMLElement | null
+  if (element === null || viewport.value === null) return
+  const viewportBottom = scrollTop.value + height.value
+  const elementBottom = element.offsetTop + element.offsetHeight
+  if (element.offsetTop < scrollTop.value || elementBottom > viewportBottom) {
+    setScroll(elementBottom - height.value + DIFF_VIEWPORT.rowHeight)
+  }
+}
 function matchesAnchor(line: DiffLine | null): boolean {
   const anchor = props.selectedAnchor
   const number = line === null ? null : resolveLineNumber(line)
@@ -131,6 +168,10 @@ function revealAnchor(): void {
   if (target !== undefined) setScroll(sizes.value.offset(target.index))
 }
 watch([spans, () => props.selectedAnchor], () => { void nextTick(revealAnchor) }, { flush: 'post', immediate: true })
+watch(() => props.activeLine, (line) => {
+  expandedRevealPending = line !== null
+  if (line !== null) void nextTick(revealExpandedLine)
+}, { flush: 'post' })
 </script>
 
 <template>
@@ -138,6 +179,7 @@ watch([spans, () => props.selectedAnchor], () => { void nextTick(revealAnchor) }
     :style="{ '--diff-row-height': `${DIFF_VIEWPORT.rowHeight}px`, '--diff-header-height': `${DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight}px`, '--diff-initial-height': `${DIFF_VIEWPORT.initialHeight}px`, ...(bounded ? { height: `${Math.min(DIFF_VIEWPORT.initialHeight, preparing ? DIFF_VIEWPORT.initialHeight : contentHeight)}px` } : {}) }"
     @scroll="onScroll">
     <p v-if="preparing" role="status" class="diff-preparing p-gc-12 text-tx3" :style="{ top: `${scrollTop}px` }">{{ DIFF_VIEWPORT_COPY.preparing }}</p>
+    <div v-if="!preparing && pinnedHeader !== null" class="diff-sticky" aria-hidden="true" data-diff-sticky :style="{ top: `${scrollTop}px` }">{{ pinnedHeader }}</div>
     <div class="diff-content" :style="{ height: `${contentHeight}px` }">
       <template v-for="row in rows" :key="row.index">
         <div v-if="row.kind === 'header'" class="hunk-header" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" data-diff-hunk>
@@ -156,18 +198,21 @@ watch([spans, () => props.selectedAnchor], () => { void nextTick(revealAnchor) }
           <button v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</button>
           <span v-if="row.gap.error" role="alert" class="context-error">{{ row.gap.error }}</span>
         </div>
-        <div v-else-if="row.kind === 'unified' && row.line" class="diff-line" :class="{ 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.line) }" :style="{ top: rowTop(row.index) }" :data-row-index="row.index">
+        <div v-else-if="row.kind === 'unified' && row.line" class="diff-line" :class="{ 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.line), 'active-line': matchesExpandedLine(row.line) }" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-expanded-line="matchesExpandedLine(row.line) ? '' : undefined">
           <div class="diff-line-row">
             <GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.line" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" />
-            <GcDiffLine :line="row.line" class="line-content" />
+            <GcDiffLine :line="row.line" class="line-content">
+              <template #gutter><slot name="line-affordance" :line="row.line" /></template>
+            </GcDiffLine>
           </div>
           <slot name="line-actions" :hunk="row.hunk" :line="row.line" :old-index="row.oldIndex" />
         </div>
-        <div v-else class="split-row" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" data-split-row>
-          <div :data-origin="row.old?.origin" :class="[row.old ? DIFF_ORIGINS[row.old.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.old) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.old" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.oldLine">{{ row.old?.oldLineno }}</span><span class="origin-marker" :aria-label="row.old ? DIFF_COPY.origins[row.old.origin] : undefined">{{ row.old ? DIFF_ORIGINS[row.old.origin].marker : '' }}</span><code>{{ row.old?.content }}</code></div>
-          <div :data-origin="row.next?.origin" :class="[row.next ? DIFF_ORIGINS[row.next.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.nextIndex), 'review-anchor-line': matchesAnchor(row.next) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.next" :index="row.nextIndex" :selected="lineSelection.selected(row.hunk, row.nextIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.newLine">{{ row.next?.newLineno }}</span><span class="origin-marker" :aria-label="row.next ? DIFF_COPY.origins[row.next.origin] : undefined">{{ row.next ? DIFF_ORIGINS[row.next.origin].marker : '' }}</span><code>{{ row.next?.content }}</code></div>
+        <div v-else class="split-row" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-expanded-line="matchesExpandedLine(row.old) || matchesExpandedLine(row.next) ? '' : undefined" data-split-row>
+          <div :data-origin="row.old?.origin" :class="[row.old ? DIFF_ORIGINS[row.old.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.old), 'active-line': matchesExpandedLine(row.old) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.old" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.oldLine">{{ row.old?.oldLineno }}</span><span class="origin-marker" :aria-label="row.old ? DIFF_COPY.origins[row.old.origin] : undefined">{{ row.old ? DIFF_ORIGINS[row.old.origin].marker : '' }}</span><slot v-if="row.old" name="line-affordance" :line="row.old" /><code>{{ row.old?.content }}</code></div>
+          <div :data-origin="row.next?.origin" :class="[row.next ? DIFF_ORIGINS[row.next.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.nextIndex), 'review-anchor-line': matchesAnchor(row.next), 'active-line': matchesExpandedLine(row.next) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.next" :index="row.nextIndex" :selected="lineSelection.selected(row.hunk, row.nextIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.newLine">{{ row.next?.newLineno }}</span><span class="origin-marker" :aria-label="row.next ? DIFF_COPY.origins[row.next.origin] : undefined">{{ row.next ? DIFF_ORIGINS[row.next.origin].marker : '' }}</span><slot v-if="row.next" name="line-affordance" :line="row.next" /><code>{{ row.next?.content }}</code></div>
           <div class="split-row-actions">
-            <slot name="line-actions" :hunk="row.hunk" :line="row.next ?? row.old" :old-index="row.next !== null ? row.nextIndex : row.oldIndex" />
+            <slot name="line-actions" :hunk="row.hunk" :line="row.old" :old-index="row.oldIndex" />
+            <slot v-if="row.next !== row.old" name="line-actions" :hunk="row.hunk" :line="row.next" :old-index="row.nextIndex" />
           </div>
         </div>
       </template>
@@ -177,7 +222,8 @@ watch([spans, () => props.selectedAnchor], () => { void nextTick(revealAnchor) }
 
 <style scoped>
 .diff-viewport { min-width: 0; min-height: 0; height: 100%; overflow: auto; position: relative; overflow-anchor: none; }
-.diff-preparing { position: absolute; left: 0; z-index: 2; background: var(--gc-bg); }
+.diff-preparing { position: absolute; left: 0; z-index: 3; background: var(--gc-bg); }
+.diff-sticky { position: absolute; left: 0; width: 100%; z-index: 2; pointer-events: none; height: var(--diff-header-height); padding: 0 var(--gc-size-12); background-color: var(--gc-panel); background-image: linear-gradient(var(--gc-diff-hunk-bg), var(--gc-diff-hunk-bg)); color: var(--gc-diff-hunk); font: var(--gc-size-12)/var(--diff-header-height) var(--gc-font-mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .bounded { max-height: var(--diff-initial-height); }
 .diff-content { position: relative; width: 100%; min-width: 0; }
 .hunk-header, .context-gap, .diff-line, .split-row { position: absolute; left: 0; width: 100%; min-width: 0; }
@@ -191,14 +237,22 @@ h3 { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; font
 .diff-line { display: flex; flex-direction: column; min-height: var(--diff-row-height); }
 .diff-line-row { display: flex; line-height: var(--diff-row-height); }
 .line-content { flex: 1; min-width: 0; }
+.diff-line :deep(.line-comment-affordance), .split-row :deep(.line-comment-affordance) { width: var(--gc-size-20); height: var(--gc-size-20); flex: none; align-self: center; border-radius: var(--gc-size-4); color: var(--gc-tx3); font: inherit; line-height: 1; opacity: 0; pointer-events: none; }
+.diff-line.active-line :deep(.line-comment-affordance), .split-row>div.active-line :deep(.line-comment-affordance) { opacity: var(--gc-dimmed); pointer-events: auto; }
+.diff-line:hover :deep(.line-comment-affordance), .diff-line :deep(.line-comment-affordance:focus-visible), .split-row>div:hover :deep(.line-comment-affordance), .split-row :deep(.line-comment-affordance:focus-visible) { opacity: 1; pointer-events: auto; background: var(--gc-elev2); color: var(--gc-tx2); }
+.diff-line :deep(.line-comment-affordance:focus-visible), .split-row :deep(.line-comment-affordance:focus-visible) { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(var(--gc-size-1) * -1); }
 .selected-line { box-shadow: inset var(--gc-size-2) 0 var(--gc-ac); }
 .selected-summary { font-size: var(--gc-size-11); flex: none; }
 .selected-summary button { text-decoration: underline; }
 .split-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: var(--diff-row-height); font: var(--gc-size-12)/var(--diff-row-height) var(--gc-font-mono); }
 .split-row-actions { grid-column: 1 / -1; }
-.split-row>div { display: flex; min-width: 0; border-right: var(--gc-size-1) solid var(--gc-bd); }
-.line-number { width: var(--gc-size-44); flex: none; padding-right: var(--gc-size-6); text-align: right; color: var(--gc-tx3); user-select: none; }
+.split-row>div { display: flex; min-width: 0; }
+.split-row>div:first-child { border-right: var(--gc-size-1) solid var(--gc-bd); }
+.split-row>div[data-origin='addition'] { box-shadow: inset var(--gc-size-2) 0 0 var(--gc-diff-addition); }
+.split-row>div[data-origin='deletion'] { box-shadow: inset var(--gc-size-2) 0 0 var(--gc-diff-deletion); }
+.line-number { width: var(--gc-review-gutter-width, var(--gc-size-56)); flex: none; padding-right: var(--gc-size-6); text-align: right; color: var(--gc-tx3); user-select: none; font-variant-numeric: tabular-nums; }
 .origin-marker { width: var(--gc-size-20); flex: none; text-align: center; white-space: pre; user-select: none; }
 .split-row code { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; padding-right: var(--gc-size-12); }
-.review-anchor-line { box-shadow: inset var(--gc-size-3) 0 var(--gc-ac); background: var(--gc-acbg); }
+.split-row>div.selected-line { box-shadow: inset var(--gc-size-2) 0 var(--gc-ac); }
+.review-anchor-line { background: var(--gc-acbg); outline: var(--gc-size-2) solid var(--gc-review-anchor-ring, var(--gc-ac)); outline-offset: calc(var(--gc-size-1) * -1); }
 </style>

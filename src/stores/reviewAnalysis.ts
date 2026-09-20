@@ -9,7 +9,15 @@ import {
   setReviewDensity,
   setReviewNodeExpanded,
 } from '@/api/reviewAnalysis'
-import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
+import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
+import {
+  REVIEW_ANALYSIS_COPY,
+  REVIEW_CAPTURE_COPY,
+  REVIEW_CAPTURE_REFUSAL_FIELDS,
+  REVIEW_CAPTURE_REFUSAL_KIND,
+  REVIEW_CAPTURE_SYNC_REFUSALS,
+} from '@/constants/reviewAnalysis'
+import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import type {
   ReviewAnalysis,
   DiffFile,
@@ -24,6 +32,13 @@ import type {
 
 export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 
+export type ReviewAnalysisRecovery = 'syncAndRetry'
+
+export interface ReviewAnalysisFailure {
+  message: string
+  recovery: ReviewAnalysisRecovery | null
+}
+
 export interface ReviewAnalysisRecord {
   analysis: ReviewAnalysis | null
   density: ReviewDensity
@@ -31,6 +46,7 @@ export interface ReviewAnalysisRecord {
   loading: boolean
   analyzing: boolean
   error: string | null
+  recovery: ReviewAnalysisRecovery | null
 }
 
 interface ReviewAnalysisState {
@@ -46,8 +62,32 @@ interface ReviewAnalysisState {
   diffGeneration: number
 }
 
-function message(reason: unknown): string {
-  return reason instanceof Error ? reason.message : REVIEW_ANALYSIS_COPY.loadFailed
+function captureRefusal(reason: unknown): ReviewCaptureRefusal | null {
+  if (!(reason instanceof ReviewAnalysisApiError)) return null
+  const refusal: unknown = reason.ipcError.refusal
+  if (typeof refusal !== 'object' || refusal === null) return null
+  const fields = refusal as Record<string, unknown>
+  if (fields[REVIEW_CAPTURE_REFUSAL_FIELDS.kind] !== REVIEW_CAPTURE_REFUSAL_KIND) return null
+  const variant = fields[REVIEW_CAPTURE_REFUSAL_FIELDS.reason]
+  if (typeof variant !== 'string') return null
+  return variant in REVIEW_CAPTURE_COPY ? variant as ReviewCaptureRefusal : null
+}
+
+export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
+  const refusal = captureRefusal(reason)
+  if (refusal !== null) {
+    return {
+      message: REVIEW_CAPTURE_COPY[refusal],
+      recovery: REVIEW_CAPTURE_SYNC_REFUSALS.includes(refusal) ? 'syncAndRetry' : null,
+    }
+  }
+  return { message: reason instanceof Error ? reason.message : REVIEW_ANALYSIS_COPY.loadFailed, recovery: null }
+}
+
+function fail(record: ReviewAnalysisRecord, reason: unknown): void {
+  const failure = reviewAnalysisMessage(reason)
+  record.error = failure.message
+  record.recovery = failure.recovery
 }
 
 function reviewKey(review: WorkspaceReview, headOid: string | null): string {
@@ -72,6 +112,7 @@ function emptyRecord(): ReviewAnalysisRecord {
     loading: false,
     analyzing: false,
     error: null,
+    recovery: null,
   }
 }
 
@@ -121,7 +162,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (density !== null) record.density = density
         record.expandedNodes = expandedNodes ?? []
       } catch (reason: unknown) {
-        if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) record.error = message(reason)
+        if (this.isCurrent(key, generation) && this.activeScopeKey === reviewAnalysisScopeKey(scope)) fail(record, reason)
       }
     },
     async load(review: WorkspaceReview, headOid: string | null): Promise<void> {
@@ -140,18 +181,20 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         }
         if (headOid !== null && analysis.scope.headOid !== headOid) {
           this.transient.loading = false
-          this.transient.error = REVIEW_ANALYSIS_COPY.loadFailed
+          this.transient.error = REVIEW_ANALYSIS_COPY.stale
+          this.transient.recovery = 'syncAndRetry'
           return
         }
         const record = this.activate(analysis.scope)
         record.analysis = analysis
         record.loading = false
         record.error = null
+        record.recovery = null
         await this.restorePreferences(analysis.scope, key, generation)
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
           this.transient.loading = false
-          this.transient.error = message(reason)
+          fail(this.transient, reason)
         }
       }
     },
@@ -170,16 +213,18 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (analysis.scope.headOid !== headOid) {
           pending.analyzing = false
           pending.error = REVIEW_ANALYSIS_COPY.stale
+          pending.recovery = 'syncAndRetry'
           return
         }
         const record = this.activate(analysis.scope)
         record.analysis = analysis
         record.error = null
+        record.recovery = null
         record.analyzing = false
         await this.restorePreferences(analysis.scope, key, generation)
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
-          pending.error = message(reason)
+          fail(pending, reason)
           pending.analyzing = false
         }
       }
@@ -192,7 +237,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         const density = await setReviewDensity(request)
         if (this.activeScopeKey === scopeKey) record.density = density
       } catch (reason: unknown) {
-        if (this.activeScopeKey === scopeKey) record.error = message(reason)
+        if (this.activeScopeKey === scopeKey) fail(record, reason)
       }
     },
     async updateNodeExpanded(request: SetReviewNodeExpandedRequest): Promise<void> {
@@ -203,29 +248,39 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         const expandedNodes = await setReviewNodeExpanded(request)
         if (this.activeScopeKey === scopeKey) record.expandedNodes = expandedNodes
       } catch (reason: unknown) {
-        if (this.activeScopeKey === scopeKey) record.error = message(reason)
+        if (this.activeScopeKey === scopeKey) fail(record, reason)
       }
     },
     async selectAnchor(anchor: ReviewAnchor, fileId: string): Promise<void> {
       const analysis = this.active.analysis
       if (analysis === null) return
       const scope = analysis.scope
-      if (anchor.baseOid !== scope.baseOid || anchor.headOid !== scope.headOid) return
       const generation = ++this.diffGeneration
       this.selectedAnchor = anchor
       this.selectedDiff = null
       this.diffLoading = true
       this.diffError = null
+      if (anchor.baseOid !== scope.baseOid || anchor.headOid !== scope.headOid) {
+        this.diffLoading = false
+        this.diffError = REVIEW_ANALYSIS_COPY.anchorScopeMismatch
+        return
+      }
       try {
         const diff = await getReviewFileDiff(scope, fileId)
         if (generation !== this.diffGeneration || this.active.analysis === null
           || reviewAnalysisScopeKey(this.active.analysis.scope) !== reviewAnalysisScopeKey(scope)) return
-        if (diff === null) return
+        if (diff === null) {
+          this.diffError = REVIEW_ANALYSIS_COPY.anchorDiffMissing
+          return
+        }
         const target = diff.context?.target
-        if (target?.kind !== 'treeToTree' || target.oldSha !== scope.baseOid || target.newSha !== scope.headOid) return
+        if (target?.kind !== 'treeToTree' || target.oldSha !== scope.baseOid || target.newSha !== scope.headOid) {
+          this.diffError = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
+          return
+        }
         this.selectedDiff = diff
       } catch (reason: unknown) {
-        if (generation === this.diffGeneration) this.diffError = message(reason)
+        if (generation === this.diffGeneration) this.diffError = reviewAnalysisMessage(reason).message
       } finally {
         if (generation === this.diffGeneration) this.diffLoading = false
       }

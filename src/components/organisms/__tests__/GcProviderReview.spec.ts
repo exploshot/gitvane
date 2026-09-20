@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
+import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -128,12 +129,23 @@ describe('GcProviderReview finish review wiring', () => {
 })
 
 describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
-  it('shows only the legacy form without a reviewDrafts record', () => {
+  it('opens and closes the legacy form without losing the tab draft', async () => {
     const wrapper = mount(GcProviderReview, {
-      props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+      props: { id: 'tab-1', detail: baseDetail, draft: 'Preserved draft', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
+      attachTo: document.body,
     })
 
+    expect(wrapper.find('form.review-submit').exists()).toBe(false)
+    const reviewButton = wrapper.findAll('button').find(button => button.text() === copy.review)!
+    await reviewButton.trigger('click')
     expect(wrapper.find('form.review-submit').exists()).toBe(true)
+    expect(wrapper.get('textarea').element.value).toBe('Preserved draft')
+    expect(document.activeElement).toBe(wrapper.get('textarea').element)
+    const cancelButton = wrapper.findAll('button').find(button => button.text() === draftCopy.cancel)!
+    await cancelButton.trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('form.review-submit').exists()).toBe(false)
+    expect(document.activeElement).toBe(reviewButton.element)
     expect(wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)).toBeUndefined()
     expect(wrapper.findAll('button').find(button => button.text() === draftCopy.discardReview)).toBeUndefined()
     wrapper.unmount()
@@ -145,7 +157,7 @@ describe('GcProviderReview single submit surface (NGG-232 M6)', () => {
       props: { id: 'tab-1', detail: baseDetail, draft: '', action: 'comment', kind: 'gitHub', busy: false, submitting: false, receipt: null },
     })
 
-    expect(wrapper.find('form.review-submit').exists()).toBe(true)
+    expect(wrapper.find('form.review-submit').exists()).toBe(false)
     expect(wrapper.findAll('button').find(button => button.text() === draftCopy.finishReview)).toBeUndefined()
     expect(wrapper.findAll('button').find(button => button.text() === draftCopy.discardReview)).toBeUndefined()
     wrapper.unmount()

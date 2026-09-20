@@ -1,0 +1,149 @@
+<script setup lang="ts">
+import { computed, inject } from 'vue'
+
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcIssueText from '@/components/molecules/GcIssueText.vue'
+import GcReviewModeTabs from '@/components/molecules/GcReviewModeTabs.vue'
+import { REVIEW_ISSUE_REPOSITORY_CONTEXT } from '@/composables/reviewIssueRepository'
+import { ISSUE_TRACKER_COPY as issueCopy } from '@/constants/issueTracker'
+import { PROVIDER_COPY as copy } from '@/constants/providers'
+import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
+import type { ReviewMode } from '@/constants/reviewAnalysis'
+import type { ProviderReviewDetail } from '@/types/generated/bindings'
+
+withDefaults(defineProps<{
+  detail: ProviderReviewDetail
+  mode: ReviewMode
+  planReady?: boolean
+  working?: boolean
+  busy?: boolean
+  submitting?: boolean
+  canAnalyze?: boolean
+  analyzing?: boolean
+  draftNotice?: string | null
+  recovering?: boolean
+  canRecover?: boolean
+}>(), {
+  planReady: false,
+  working: false,
+  busy: false,
+  submitting: false,
+  canAnalyze: false,
+  analyzing: false,
+  draftNotice: null,
+  recovering: false,
+  canRecover: false,
+})
+const emit = defineEmits<{ back: []; refresh: []; analyze: []; recover: []; 'update:mode': [mode: ReviewMode] }>()
+
+const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
+const selectedIssueRepository = computed({
+  get: () => issueRepository?.reviewRepository.value ?? null,
+  set: (repoPath: string | null) => { if (issueRepository !== null) issueRepository.reviewRepository.value = repoPath },
+})
+</script>
+
+<template>
+  <header class="review-header">
+    <div class="review-identity">
+      <h2 class="review-title">
+        <span class="review-number">#{{ detail.request.number }}</span>
+        <span class="review-title-text">{{ detail.request.title }}</span>
+      </h2>
+      <div class="review-header-actions">
+        <GcReviewModeTabs :mode="mode" :plan-ready="planReady" :working="working" @update:mode="emit('update:mode', $event)" />
+        <GcButton :disabled="submitting" @click="emit('back')">{{ copy.back }}</GcButton>
+        <GcButton :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcButton>
+        <GcButton v-if="canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</GcButton>
+        <GcButton v-if="canRecover" :disabled="recovering" data-review-recover @click="emit('recover')">
+          {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
+        </GcButton>
+        <slot name="actions" />
+        <a :href="detail.request.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
+      </div>
+    </div>
+    <p class="review-meta">
+      {{ detail.request.author }} · {{ detail.request.sourceBranch }} → {{ detail.request.targetBranch }}
+      <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>
+    </p>
+    <div class="review-supporting-meta">
+      <span>{{ copy.head }} <code>{{ detail.request.headOid }}</code></span>
+      <span v-if="draftNotice" role="note">{{ draftNotice }}</span>
+      <label v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository">
+        {{ issueCopy.reviewRepository }}
+        <select v-model="selectedIssueRepository">
+          <option :value="null">{{ issueCopy.noAssociation }}</option>
+          <option v-for="tab in issueRepository.repositoryTabs.value" :key="tab.id" :value="tab.repoPath">{{ tab.label }}</option>
+        </select>
+      </label>
+    </div>
+    <details v-if="detail.request.body" class="review-description">
+      <summary>{{ copy.description }}</summary>
+      <div class="review-description-body"><GcIssueText :text="detail.request.body" /></div>
+    </details>
+  </header>
+</template>
+
+<style scoped>
+.review-header {
+  flex: none;
+  padding: var(--gc-size-10) var(--gc-size-16);
+  border-bottom: var(--gc-size-1) solid var(--gc-bd);
+  background: var(--gc-elev);
+}
+.review-identity { display: flex; align-items: center; gap: var(--gc-size-12); }
+.review-title {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: baseline;
+  gap: var(--gc-size-8);
+  font-size: var(--gc-size-16);
+  line-height: 1.3;
+  font-weight: 650;
+}
+.review-title-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-header-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--gc-size-6);
+  margin-left: auto;
+}
+.review-header-actions :deep(.stack-review) { padding: 0; }
+a { color: var(--gc-ac); font-size: var(--gc-size-12); }
+.review-number, .review-meta, .review-supporting-meta { color: var(--gc-tx3); }
+.review-number { font-family: var(--gc-font-mono); font-variant-numeric: tabular-nums; }
+.review-meta { margin-top: var(--gc-size-4); font-size: var(--gc-size-11_5); overflow-wrap: anywhere; }
+.review-supporting-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gc-size-6) var(--gc-size-16);
+  margin-top: var(--gc-size-4);
+  font-size: var(--gc-size-10_5);
+}
+.review-supporting-meta code { font-family: var(--gc-font-mono); }
+.review-issue-repository { display: flex; align-items: center; gap: var(--gc-size-4); color: var(--gc-tx3); }
+.review-issue-repository select {
+  max-width: var(--gc-size-180);
+  background: var(--gc-bg);
+  color: var(--gc-tx);
+  border: var(--gc-size-1) solid var(--gc-bd);
+  border-radius: var(--gc-size-4);
+}
+.review-description { margin-top: var(--gc-size-8); color: var(--gc-tx2); font-size: var(--gc-size-12); }
+.review-description summary { cursor: pointer; color: var(--gc-tx3); }
+.review-description-body {
+  max-height: var(--gc-size-150);
+  margin-top: var(--gc-size-8);
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .review-identity { align-items: flex-start; flex-direction: column; }
+  .review-header-actions { justify-content: flex-start; margin-left: 0; }
+  .review-header { padding-inline: var(--gc-size-10); }
+}
+</style>

@@ -1,8 +1,17 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
-import type { ReviewAnalysis, WorkspaceReview } from '@/types/generated/bindings'
+import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
+import {
+  REVIEW_ANALYSIS_COPY,
+  REVIEW_CAPTURE_COPY,
+  REVIEW_CAPTURE_REFUSAL_FIELDS,
+  REVIEW_CAPTURE_REFUSAL_KIND,
+  REVIEW_CAPTURE_SYNC_REFUSALS,
+} from '@/constants/reviewAnalysis'
+import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
+import { reviewAnalysisMessage, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   analyzePullRequest: vi.fn(),
@@ -31,6 +40,32 @@ function analysis(head: string = headOid): ReviewAnalysis {
     scope: { providerKind: 'gitHub', providerAccountId: 'account-1', providerRepositoryId: 'repository-1', pullRequestId: 'pr-1', baseOid, headOid: head },
     intent: 'Review request handling.', summary: 'Inspect the changed request path.', confidence: null,
     stacks: [], files: [], fileTree: [],
+  }
+}
+
+function anchor(overrides: Partial<ReviewAnchor> = {}): ReviewAnchor {
+  return {
+    filePath: 'src/request.ts',
+    side: 'new',
+    lineStart: 1,
+    lineEnd: 1,
+    baseOid,
+    headOid,
+    contextHash: 'a'.repeat(64),
+    targetHash: 'b'.repeat(64),
+    ...overrides,
+  }
+}
+
+function diffFile(target: DiffTarget): DiffFile {
+  return {
+    context: { id: 'context-1', target, oldPathBytes: null, newPathBytes: null, oldLineCount: 1, newLineCount: 1 },
+    contextUnavailableReason: null,
+    oldPath: 'src/request.ts',
+    newPath: 'src/request.ts',
+    status: 'modified',
+    binary: false,
+    hunks: [],
   }
 }
 
@@ -105,5 +140,102 @@ describe('review analysis store', () => {
     await selected
     expect(store.selectedAnchor).toBeNull()
     expect(store.selectedDiff).toBeNull()
+  })
+
+  it('states why an anchor from an earlier revision cannot load', async () => {
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.selectAnchor(anchor({ baseOid: '9'.repeat(40) }), 'runtime')
+    expect(mockCommands.getReviewFileDiff).not.toHaveBeenCalled()
+    expect(store.diffLoading).toBe(false)
+    expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorScopeMismatch)
+  })
+
+  it('states a missing provider diff instead of staying blank', async () => {
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok(null))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.selectAnchor(anchor(), 'runtime')
+    expect(store.selectedDiff).toBeNull()
+    expect(store.diffLoading).toBe(false)
+    expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorDiffMissing)
+  })
+
+  it('states a returned diff that does not match the analyzed revision', async () => {
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: '9'.repeat(40) })))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.selectAnchor(anchor(), 'runtime')
+    expect(store.selectedDiff).toBeNull()
+    expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorTargetMismatch)
+  })
+
+  it('clears the anchor failure once a matching diff arrives', async () => {
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok(diffFile({ kind: 'treeToTree', oldSha: baseOid, newSha: headOid })))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.selectAnchor(anchor({ baseOid: '9'.repeat(40) }), 'runtime')
+    expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorScopeMismatch)
+    await store.selectAnchor(anchor(), 'runtime')
+    expect(store.diffError).toBeNull()
+    expect(store.selectedDiff?.context?.id).toBe('context-1')
+  })
+
+  it('offers a sync recovery when the captured head moved under an analysis', async () => {
+    mockCommands.analyzePullRequest.mockRejectedValue(captureRefusal('headMoved'))
+    const store = useReviewAnalysisStore()
+    await store.analyze(review, headOid)
+    expect(store.active.error).toBe(REVIEW_CAPTURE_COPY.headMoved)
+    expect(store.active.recovery).toBe('syncAndRetry')
+    expect(store.active.analyzing).toBe(false)
+  })
+
+  it('offers a sync recovery when a saved plan belongs to an earlier head', async () => {
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis('9'.repeat(40))))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    expect(store.active.error).toBe(REVIEW_ANALYSIS_COPY.stale)
+    expect(store.active.recovery).toBe('syncAndRetry')
+  })
+})
+
+function captureRefusal(reason: string): ReviewAnalysisApiError {
+  const error = {
+    code: 'provider',
+    message: REVIEW_ANALYSIS_COPY.loadFailed,
+    refusal: { [REVIEW_CAPTURE_REFUSAL_FIELDS.kind]: REVIEW_CAPTURE_REFUSAL_KIND, [REVIEW_CAPTURE_REFUSAL_FIELDS.reason]: reason },
+  } as unknown as IpcError
+  return new ReviewAnalysisApiError(error)
+}
+
+const captureVariants = Object.keys(REVIEW_CAPTURE_COPY) as readonly ReviewCaptureRefusal[]
+
+describe('reviewAnalysisMessage', () => {
+  it('gives every declared capture refusal its own copy', () => {
+    expect(captureVariants.length).toBeGreaterThan(REVIEW_CAPTURE_SYNC_REFUSALS.length)
+    const messages = captureVariants.map((variant) => reviewAnalysisMessage(captureRefusal(variant)).message)
+    expect(messages).toEqual(captureVariants.map((variant) => REVIEW_CAPTURE_COPY[variant]))
+    expect(new Set(messages).size).toBe(captureVariants.length)
+    expect(messages.every((message) => message.length > 0)).toBe(true)
+  })
+
+  it('offers the sync recovery for exactly the refusals a sync can clear', () => {
+    expect(REVIEW_CAPTURE_SYNC_REFUSALS.length).toBeGreaterThan(0)
+    const recoverable = captureVariants.filter((variant) => reviewAnalysisMessage(captureRefusal(variant)).recovery === 'syncAndRetry')
+    expect([...recoverable].sort()).toEqual([...REVIEW_CAPTURE_SYNC_REFUSALS].sort())
+  })
+
+  it('keeps an unrecognised failure on its own message with no recovery', () => {
+    expect(captureVariants).not.toContain('somethingElse')
+    expect(reviewAnalysisMessage(captureRefusal('somethingElse')))
+      .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
+    expect(reviewAnalysisMessage(new Error('The provider is unreachable.')))
+      .toEqual({ message: 'The provider is unreachable.', recovery: null })
+    expect(reviewAnalysisMessage('not an error'))
+      .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
   })
 })

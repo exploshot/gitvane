@@ -246,6 +246,60 @@ describe('GcVirtualDiff', () => {
     expect(wrapper.findAllComponents(GcDiffLine).length).toBeLessThan(100)
   })
 
+  it('pins nothing until the hunk header scrolls above the viewport top, then pins exactly one header', async () => {
+    const second: DiffHunk = { ...mixedHunk, header: '@@ -40,3 +40,3 @@', oldStart: 40, newStart: 40 }
+    const hunks = [mixedHunk, second]
+    expect(hunks.length).toBeGreaterThanOrEqual(DIFF_VIEWPORT.stickyMinimumHunks)
+    const wrapper = mount(GcVirtualDiff, { props: { hunks } })
+    await nextTick()
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+    expect(wrapper.findAll('.hunk-header')).toHaveLength(hunks.length)
+
+    const rowsPerHunk = DIFF_VIEWPORT.headerRows + mixedHunk.lines.length
+    expect(rowsPerHunk).toBeGreaterThan(DIFF_VIEWPORT.headerRows)
+    const viewport = wrapper.get('.diff-viewport')
+    viewport.element.scrollTop = DIFF_VIEWPORT.rowHeight * rowsPerHunk + DIFF_VIEWPORT.rowHeight
+    await viewport.trigger('scroll')
+
+    const pinned = wrapper.findAll('[data-diff-sticky]')
+    expect(pinned).toHaveLength(1)
+    expect(pinned[0]!.text()).toBe(second.header)
+    expect(pinned[0]!.attributes('style')).toContain(`top: ${viewport.element.scrollTop}px`)
+    expect(wrapper.findAll('[data-diff-sticky][data-row-index]')).toHaveLength(0)
+  })
+
+  it('never pins inside a viewport holding fewer hunks than the sticky minimum', async () => {
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [largeHunk()] } })
+    await nextTick()
+    expect(DIFF_VIEWPORT.stickyMinimumHunks).toBeGreaterThan(1)
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+    const viewport = wrapper.get('.diff-viewport')
+    viewport.element.scrollTop = DIFF_VIEWPORT.rowHeight * DIFF_VIEWPORT.overscanRows * 4
+    await viewport.trigger('scroll')
+    expect(wrapper.find('[data-diff-sticky]').exists()).toBe(false)
+  })
+
+  it('offsets the first diff row below the hunk header row so nothing is covered at rest', async () => {
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk] } })
+    await nextTick()
+    const headerHeight = DIFF_VIEWPORT.headerRows * DIFF_VIEWPORT.rowHeight
+    expect(wrapper.get('[data-diff-hunk]').attributes('style')).toContain('top: 0px')
+    const firstLineTop = wrapper.get('[data-row-index="1"]').attributes('style')
+    expect(firstLineTop).toContain(`top: ${headerHeight}px`)
+    expect(headerHeight).toBeGreaterThan(0)
+  })
+
+  it.each(['unified', 'split'] as const)('marks the line being commented on in %s mode', async (mode) => {
+    const active = mixedHunk.lines.find((line) => line.origin === 'addition')
+    if (active === undefined) throw new Error('expected the fixture to contain an added line')
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], mode, activeLine: active } })
+    await nextTick()
+    const marked = wrapper.findAll('.active-line')
+    expect(marked).toHaveLength(1)
+    expect(marked.at(0)?.text()).toContain(active.content.trim())
+    await wrapper.setProps({ activeLine: null })
+    expect(wrapper.findAll('.active-line')).toHaveLength(0)
+  })
 })
 
 

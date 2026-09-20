@@ -1,8 +1,7 @@
 use std::{cell::RefCell, mem::size_of};
 
 use git2::{
-    Delta, Diff, DiffBinary, DiffDelta, DiffFindOptions, DiffHunk, DiffLine, DiffLineType,
-    DiffOptions, Repository,
+    Diff, DiffBinary, DiffDelta, DiffFindOptions, DiffHunk, DiffLine, DiffLineType, DiffOptions,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -54,7 +53,7 @@ pub struct ReviewDiffFileEvidence {
     captured_patch_bytes: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct ReviewDiffCompatibleFile {
     pub file: DiffFile,
     pub eof_markers: Vec<ReviewDiffEofMarkerEvidence>,

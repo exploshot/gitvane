@@ -29,6 +29,7 @@ const CHILD_BREAK: &str = "break";
 
 struct ChildGuard {
     child: Child,
+    stdout: Option<std::io::BufReader<std::process::ChildStdout>>,
     finished: bool,
 }
 
@@ -79,7 +80,7 @@ fn child(test_name: &str, path: &std::path::Path) -> ChildGuard {
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    ChildGuard { child, finished: false }
+    ChildGuard { child, stdout: None, finished: false }
 }
 
 #[cfg(feature = "lease-test-support")]
@@ -202,7 +203,7 @@ fn crash_child_at(
         .stdout(Stdio::piped())
         .spawn()
         .unwrap();
-    ChildGuard { child, finished: false }
+    ChildGuard { child, stdout: None, finished: false }
 }
 
 #[cfg(feature = "lease-test-support")]
@@ -241,6 +242,7 @@ fn wait_ready(child: &mut ChildGuard) {
         if std::io::BufRead::read_line(&mut reader, &mut line).unwrap() > 0
             && line.trim() == "ready"
         {
+            child.stdout = Some(reader);
             return;
         }
     }
@@ -333,7 +335,10 @@ fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
     assert_eq!(outcomes.len(), 2);
     assert!(outcomes.into_iter().filter(|outcome| *outcome).count() == 2);
     child.child.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
-    assert!(child.child.wait().unwrap().success());
+    let status = child.child.wait().unwrap();
+    let mut output = String::new();
+    child.stdout.take().unwrap().read_to_string(&mut output).unwrap();
+    assert!(status.success(), "{output}");
     child.finished = true;
 }
 

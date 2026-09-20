@@ -1,8 +1,17 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod reconciliation;
+pub use reconciliation::{
+    reconcile_review_capture, ProviderPatchCoverage, ProviderReviewCandidateSource,
+    ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
+    ReconciledReviewCapture, ReviewReconciliationProof,
+};
+
 use git_engine::{
-    build_anchor, get_diff, is_mode_only_change, read_blob_text_at, AnchorRequest, RevisionText,
+    build_anchor, exact_tree_to_tree_review_evidence, is_mode_only_change, read_blob_text_at,
+    AnchorRequest, ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, ReviewDiffPatchEvidence,
+    RevisionText,
 };
 use shared_errors::{Error, Result};
 use shared_types::{
@@ -83,6 +92,35 @@ fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
 }
 
+struct AuthoritativeDiffFile {
+    compatible: Option<DiffFile>,
+    _eof_markers: Vec<ReviewDiffEofMarkerEvidence>,
+}
+
+fn evidence_path(path: Option<&Vec<u8>>) -> Result<&str> {
+    let path = path.ok_or_else(|| invalid("exact review diff path is unavailable"))?;
+    std::str::from_utf8(path).map_err(|_| invalid("exact review diff path is not UTF-8"))
+}
+
+fn evidence_current_path(file: &ReviewDiffFileEvidence) -> Result<&str> {
+    match file.status {
+        DiffFileStatus::Deleted => evidence_path(file.old_path.as_ref()),
+        _ => match file.new_path.as_ref() {
+            Some(path) => evidence_path(Some(path)),
+            None => evidence_path(file.old_path.as_ref()),
+        },
+    }
+}
+
+fn evidence_previous_path(file: &ReviewDiffFileEvidence) -> Result<Option<String>> {
+    match (&file.old_path, &file.new_path) {
+        (Some(old_path), Some(new_path)) if old_path != new_path => {
+            Ok(Some(evidence_path(Some(old_path))?.to_string()))
+        }
+        _ => Ok(None),
+    }
+}
+
 fn current_path(file: &DiffFile) -> Result<&str> {
     match file.status {
         DiffFileStatus::Deleted => file.old_path.as_deref(),
@@ -111,13 +149,13 @@ fn previous_path(file: &DiffFile) -> Option<&str> {
 fn authoritative_diff(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
-) -> Result<BTreeMap<String, DiffFile>> {
+) -> Result<BTreeMap<String, AuthoritativeDiffFile>> {
     validate_inventory_fence(inventory)?;
-    let target = shared_types::DiffTarget::TreeToTree {
-        old_sha: inventory.scope.base_oid.clone(),
-        new_sha: inventory.scope.head_oid.clone(),
-    };
-    let diff = get_diff(repo_path, &target)?;
+    let diff = exact_tree_to_tree_review_evidence(
+        repo_path,
+        &inventory.scope.base_oid,
+        &inventory.scope.head_oid,
+    )?;
     if diff.len() != inventory.files.len() {
         return Err(invalid("review analysis inventory does not match the complete diff"));
     }
@@ -128,12 +166,28 @@ fn authoritative_diff(
     }
     let mut files = BTreeMap::new();
     for file in diff {
-        let path = current_path(&file)?.to_string();
+        let path = evidence_current_path(&file)?.to_string();
         let inventory_file = expected
             .get(path.as_str())
             .ok_or_else(|| invalid("review analysis inventory omits a changed file"))?;
-        if inventory_file.previous_path.as_deref() != previous_path(&file)
-            || files.insert(path, file).is_some()
+        let previous_path = evidence_previous_path(&file)?;
+        if inventory_file.previous_path.as_ref() != previous_path.as_ref() {
+            return Err(invalid("review analysis inventory path mapping is invalid"));
+        }
+        let (compatible, eof_markers) = match (&file.patch, inventory_file.line_coverage) {
+            (ReviewDiffPatchEvidence::Available { .. }, ReviewFileLineCoverage::Complete)
+            | (
+                ReviewDiffPatchEvidence::Available { .. },
+                ReviewFileLineCoverage::NoTextualChanges { .. },
+            ) => {
+                let projection = file.compatible_review_diff_file()?;
+                (Some(projection.file), projection.eof_markers)
+            }
+            _ => (None, Vec::new()),
+        };
+        if files
+            .insert(path, AuthoritativeDiffFile { compatible, _eof_markers: eof_markers })
+            .is_some()
         {
             return Err(invalid("review analysis inventory path mapping is invalid"));
         }
@@ -527,10 +581,12 @@ fn build_file(
     repo_path: &str,
     scope: &ReviewAnalysisScope,
     inventory_file: &shared_types::ReviewInventoryFile,
-    diff_file: &DiffFile,
+    diff_file: Option<&DiffFile>,
 ) -> Result<ReviewFile> {
     let section_tree = match inventory_file.line_coverage {
         ReviewFileLineCoverage::Complete => {
+            let diff_file = diff_file
+                .ok_or_else(|| invalid("complete review coverage local patch is unavailable"))?;
             if diff_file.binary || diff_file.hunks.is_empty() {
                 return Err(invalid("complete review coverage has no textual hunks"));
             }
@@ -562,17 +618,22 @@ fn build_file(
                 .iter()
                 .filter(|section| section.id != root)
                 .enumerate()
-                .map(|(order, section)| ReviewBranch {
-                    parent_id: root.clone(),
-                    child_id: section.id.clone(),
-                    order: u32::try_from(order)
-                        .map_err(|_| invalid("review section order overflowed"))?,
-                    explanation: "Review this hunk after the file's primary change.".to_string(),
+                .map(|(order, section)| {
+                    Ok(ReviewBranch {
+                        parent_id: root.clone(),
+                        child_id: section.id.clone(),
+                        order: u32::try_from(order)
+                            .map_err(|_| invalid("review section order overflowed"))?,
+                        explanation: "Review this hunk after the file's primary change."
+                            .to_string(),
+                    })
                 })
                 .collect::<Result<Vec<_>>>()?;
             Some(ReviewSectionTree { sections, branches })
         }
         ReviewFileLineCoverage::NoTextualChanges { reason } => {
+            let diff_file = diff_file
+                .ok_or_else(|| invalid("no-text review coverage local patch is unavailable"))?;
             validate_no_textual_change_provenance(repo_path, scope, diff_file, reason)?;
             None
         }
@@ -633,11 +694,14 @@ fn build_stacks(files: &[ReviewFile]) -> Result<(Vec<ReviewStack>, Vec<ReviewSta
             .iter()
             .skip(1)
             .enumerate()
-            .map(|(order, child_id)| ReviewBranch {
-                parent_id: root.clone(),
-                child_id: child_id.clone(),
-                order: u32::try_from(order).map_err(|_| invalid("review file order overflowed"))?,
-                explanation: "Review this file after the module's primary change.".to_string(),
+            .map(|(order, child_id)| {
+                Ok(ReviewBranch {
+                    parent_id: root.clone(),
+                    child_id: child_id.clone(),
+                    order: u32::try_from(order)
+                        .map_err(|_| invalid("review file order overflowed"))?,
+                    explanation: "Review this file after the module's primary change.".to_string(),
+                })
             })
             .collect::<Result<Vec<_>>>()?;
         if file_ids.iter().any(|id| !by_id.contains_key(id.as_str())) {
@@ -665,7 +729,12 @@ pub fn analyze_pull_request(
         let diff_file = diff.remove(&inventory_file.path).ok_or_else(|| {
             invalid("review inventory file is absent from the authoritative diff")
         })?;
-        files.push(build_file(repo_path, &inventory.scope, inventory_file, &diff_file)?);
+        files.push(build_file(
+            repo_path,
+            &inventory.scope,
+            inventory_file,
+            diff_file.compatible.as_ref(),
+        )?);
     }
     if !diff.is_empty() {
         return Err(invalid("authoritative diff contains unconsumed files"));
@@ -727,7 +796,7 @@ fn validate_tree_roots(analysis: &ReviewAnalysis) -> Result<()> {
         let root_id = tree_root(&node_ids, &tree.branches, "file tree")?;
         let root =
             files.get(root_id).ok_or_else(|| invalid("review file tree root is unavailable"))?;
-        let mut best = None;
+        let mut best: Option<(u8, u8)> = None;
         for file_id in &stack.file_ids {
             let file = files
                 .get(file_id.as_str())
@@ -812,11 +881,14 @@ pub fn validate_review_analysis(
     validate_tree_roots(analysis)?;
     let diff = authoritative_diff(repo_path, inventory)?;
     for file in &analysis.files {
-        let diff_file = diff
+        let authoritative_file = diff
             .get(&file.path)
             .ok_or_else(|| invalid("review analysis file is absent from the authoritative diff"))?;
         match (&file.line_coverage, &file.section_tree) {
             (ReviewFileLineCoverage::Complete, Some(section_tree)) => {
+                let diff_file = authoritative_file.compatible.as_ref().ok_or_else(|| {
+                    invalid("complete review coverage local patch is unavailable")
+                })?;
                 let expected = changed_lines(diff_file)?;
                 let mut actual = BTreeSet::new();
                 let old_path = diff_file.old_path.as_deref().or(diff_file.new_path.as_deref());
@@ -885,6 +957,10 @@ pub fn validate_review_analysis(
                 }
             }
             (ReviewFileLineCoverage::NoTextualChanges { reason }, None) => {
+                let diff_file = authoritative_file
+                    .compatible
+                    .as_ref()
+                    .ok_or_else(|| invalid("no-text review coverage local patch is unavailable"))?;
                 validate_no_textual_change_provenance(
                     repo_path,
                     &analysis.scope,

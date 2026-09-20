@@ -12,6 +12,7 @@ path = "src/lib.rs"
 git-engine = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
+sha2 = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true, features = ["vendored-libgit2"] }

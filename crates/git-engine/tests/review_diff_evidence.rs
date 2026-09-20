@@ -165,6 +165,7 @@ fn checked_projection_uses_the_effective_base_pair_and_preserves_rename_paths() 
         .unwrap();
     fixture.remove_from_index(SOURCE_PATH);
     fixture.write_and_stage(RENAMED_PATH, b"after without newline");
+    fixture.repository.set_head_detached(effective_base).unwrap();
     let head = fixture.commit("review head", effective_base);
     let file = checked_review_file_diff(
         fixture.path(),

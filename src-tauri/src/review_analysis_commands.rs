@@ -12,10 +12,10 @@ use providers::review_capture::{
     ReviewPatchCoverage,
 };
 use review_analysis::{
-    analyze_pull_request as analyze, rank_pull_request_inbox, reconcile_review_capture,
-    InboxRankingContext, InboxRankingInput, InboxRankingWeights, ProviderPatchCoverage,
-    ProviderReviewCandidateSource, ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile,
-    ProviderReviewFileStatus,
+    analyze_pull_request as analyze, rank_pull_request_inbox as rank_cached_pull_request_inbox,
+    reconcile_review_capture, InboxRankingContext, InboxRankingInput, InboxRankingWeights,
+    ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
+    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
 };
 use shared_errors::Error;
 use shared_types::{
@@ -33,7 +33,7 @@ use crate::ipc::dispatch::{
 use crate::provider_commands::{ConnectedAccountIdentity, ProviderService};
 use crate::pull_request_commands::normalize_pull_request;
 use crate::pull_request_inbox_commands::{
-    account_statuses, every_bucket_filter, provider_account_ids, InboxAccountId, PR_INBOX_BUCKETS,
+    account_statuses, every_bucket_filter, provider_account_ids, PR_INBOX_BUCKETS,
 };
 use crate::repository_provider_link_commands::resolve_review_tab_repository_impl;
 
@@ -605,8 +605,9 @@ pub(crate) async fn get_review_file_diff_impl(
     let projection_file = resolved.file.clone();
     let file_for_projection = projection_file.clone();
     let repository_path = resolved.local_repo_path.clone();
+    let scheduled_repository_path = resolved.local_repo_path.clone();
     let diff =
-        run_repository_operation(resolved.local_repo_path, GitOperationKind::Read, move || {
+        run_repository_operation(scheduled_repository_path, GitOperationKind::Read, move || {
             project_review_file(&repository_path, &scope_for_projection, &file_for_projection)
         })
         .await?;
@@ -784,7 +785,7 @@ pub(crate) async fn rank_pull_request_inbox_impl(
     let clock = SystemClock;
     let statuses =
         account_statuses(&store, &accounts, &states, &[], &clock).await.map_err(IpcError::from)?;
-    rank_pull_request_inbox(
+    rank_cached_pull_request_inbox(
         &inputs.into_values().collect::<Vec<_>>(),
         &InboxRankingContext {
             evaluated_at: clock.unix_seconds().map_err(IpcError::from)?,

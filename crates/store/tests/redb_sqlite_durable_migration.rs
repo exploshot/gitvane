@@ -312,7 +312,19 @@ fn durable_view_rows(root: &Path) -> Vec<(String, Vec<u8>)> {
     sqlite_rows(&connection, "durable_worktree_view_state", false)
 }
 
-fn assert_unavailable_view_recovery(load: &store::WorktreeViewStateLoad, path: &Path) {
+fn assert_unverifiable_worktree_recovery(load: &store::WorktreeViewStateLoad, path: &Path) {
+    assert_eq!(load.recoveries.len(), 1);
+    assert!(matches!(
+        load.recoveries.as_slice(),
+        [shared_errors::Error::ViewStateRecovery { worktree_path, detail }]
+            if worktree_path == path
+                && detail.starts_with(
+                    "saved view retained because its worktree identity cannot be verified: "
+                )
+    ));
+}
+
+fn assert_replaced_worktree_recovery(load: &store::WorktreeViewStateLoad, path: &Path) {
     assert_eq!(load.recoveries.len(), 1);
     assert!(matches!(
         load.recoveries.as_slice(),
@@ -477,7 +489,7 @@ fn legacy_adoption_retains_a_deleted_worktree_view_and_reopens_healthy_views() {
     let loaded = store::load_worktree_view_states(&sql).unwrap();
     assert_eq!(loaded.states.len(), 1);
     assert_eq!(loaded.states[0].worktree_path, healthy.to_string_lossy());
-    assert_unavailable_view_recovery(&loaded, &deleted);
+    assert_unverifiable_worktree_recovery(&loaded, &deleted);
     assert_eq!(durable_view_rows(root.path()), expected_rows);
 
     drop(cache);
@@ -485,7 +497,7 @@ fn legacy_adoption_retains_a_deleted_worktree_view_and_reopens_healthy_views() {
     let reloaded = store::load_worktree_view_states(&sql).unwrap();
     assert_eq!(reloaded.states.len(), 1);
     assert_eq!(reloaded.states[0].worktree_path, healthy.to_string_lossy());
-    assert_unavailable_view_recovery(&reloaded, &deleted);
+    assert_unverifiable_worktree_recovery(&reloaded, &deleted);
     assert_eq!(durable_view_rows(root.path()), expected_rows);
     drop(reopened);
 }
@@ -517,7 +529,7 @@ fn legacy_adoption_retains_a_replaced_worktree_view_and_reopens_healthy_views() 
     let loaded = store::load_worktree_view_states(&sql).unwrap();
     assert_eq!(loaded.states.len(), 1);
     assert_eq!(loaded.states[0].worktree_path, healthy.to_string_lossy());
-    assert_unavailable_view_recovery(&loaded, &replaced);
+    assert_replaced_worktree_recovery(&loaded, &replaced);
     assert_eq!(durable_view_rows(root.path()), expected_rows);
 
     drop(cache);
@@ -525,7 +537,7 @@ fn legacy_adoption_retains_a_replaced_worktree_view_and_reopens_healthy_views() 
     let reloaded = store::load_worktree_view_states(&sql).unwrap();
     assert_eq!(reloaded.states.len(), 1);
     assert_eq!(reloaded.states[0].worktree_path, healthy.to_string_lossy());
-    assert_unavailable_view_recovery(&reloaded, &replaced);
+    assert_replaced_worktree_recovery(&reloaded, &replaced);
     assert_eq!(durable_view_rows(root.path()), expected_rows);
     drop(reopened);
 }

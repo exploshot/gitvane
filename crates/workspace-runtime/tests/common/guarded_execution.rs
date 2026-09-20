@@ -45,5 +45,5 @@ pub async fn execute_transport(
     let admission = Arc::new(scope.admit(&path)?);
     let gate = gate(scope.clone())?;
     let authority = TransportAuthority::new(scope, admission, credentials);
-    execute_admitted_guarded_transport(authority, scheduler, operation, job, gate, || Ok(())).await
+    execute_admitted_guarded_transport(authority, scheduler, operation, job, gate, |_| Ok(())).await
 }

@@ -1,8 +1,12 @@
-use std::{cell::Cell, path::PathBuf};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+};
 
 use git2::{
     AutotagOption, Branch, Cred, CredentialType, Direction, ErrorCode, FetchOptions, FetchPrune,
-    Oid, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect, Repository,
+    Oid, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect, RemoteUpdateFlags,
+    Repository,
 };
 use shared_errors::{Error, PushRejection};
 
@@ -57,6 +61,13 @@ pub use shared_types::{
 pub(crate) enum RemoteEndpoint {
     Network(RemoteIdentity),
     Local,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransportCheckpointPhase {
+    BeforeDispatch,
+    FetchBeforeTipUpdate,
+    PushBeforeUpload,
 }
 
 struct RemoteSession<'a> {
@@ -176,7 +187,17 @@ pub fn fetch_remote(
     request: &FetchRequest,
     source: &dyn CredentialSource,
 ) -> Result<FetchOutcome, Error> {
-    fetch_remote_inner(repo_path, request, source, &|| false).map(|(outcome, _)| outcome)
+    fetch_remote_inner(repo_path, request, source, &|| false, None).map(|(outcome, _)| outcome)
+}
+
+pub fn fetch_remote_with_checkpoint(
+    repo_path: &str,
+    request: &FetchRequest,
+    source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+) -> Result<FetchOutcome, Error> {
+    fetch_remote_inner(repo_path, request, source, &|| false, Some(checkpoint))
+        .map(|(outcome, _)| outcome)
 }
 
 pub(crate) fn fetch_remote_cancellable(
@@ -185,7 +206,7 @@ pub(crate) fn fetch_remote_cancellable(
     source: &dyn CredentialSource,
     cancelled: &dyn Fn() -> bool,
 ) -> Result<bool, Error> {
-    fetch_remote_inner(repo_path, request, source, cancelled).map(|(_, completed)| completed)
+    fetch_remote_inner(repo_path, request, source, cancelled, None).map(|(_, completed)| completed)
 }
 
 fn fetch_remote_inner(
@@ -193,6 +214,7 @@ fn fetch_remote_inner(
     request: &FetchRequest,
     source: &dyn CredentialSource,
     cancelled: &dyn Fn() -> bool,
+    checkpoint: Option<&dyn Fn(TransportCheckpointPhase) -> Result<(), Error>>,
 ) -> Result<(FetchOutcome, bool), Error> {
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
@@ -209,22 +231,15 @@ fn fetch_remote_inner(
         if requested {
             interrupted.set(true);
         }
-        !requested
+        if requested {
+            return false;
+        }
+        true
     };
     {
         let mut callbacks = session.callbacks(RemoteIntent::Fetch);
         callbacks.transfer_progress(|_| continue_transfer());
         callbacks.sideband_progress(|_| continue_transfer());
-        callbacks.update_tips(|ref_name, old_oid, new_oid| {
-            let mut recorded = updates.take();
-            recorded.push(RefUpdate {
-                ref_name: ref_name.to_string(),
-                old_oid: old_oid.to_string(),
-                new_oid: new_oid.to_string(),
-            });
-            updates.set(recorded);
-            true
-        });
         let mut options = FetchOptions::new();
         options.remote_callbacks(callbacks);
         options.follow_redirects(RemoteRedirect::None);
@@ -234,20 +249,58 @@ fn fetch_remote_inner(
         } else {
             AutotagOption::None
         });
-        if let Err(err) = remote.fetch(&refspecs, Some(&mut options), None) {
+        if let Err(err) = remote.download(&refspecs, Some(&mut options)) {
             if interrupted.get() {
                 return Ok((FetchOutcome { remote_name, updates: updates.take() }, false));
             }
             return Err(session.error(OP_FETCH, err));
         }
     }
-    Ok((FetchOutcome { remote_name, updates: updates.take() }, !cancelled()))
+    if cancelled() {
+        return Ok((FetchOutcome { remote_name, updates: updates.take() }, false));
+    }
+    if let Some(checkpoint) = checkpoint {
+        checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
+        checkpoint(TransportCheckpointPhase::FetchBeforeTipUpdate)?;
+    }
+    let mut observer = RemoteCallbacks::new();
+    observer.update_tips(|ref_name, old_oid, new_oid| {
+        let mut recorded = updates.take();
+        recorded.push(RefUpdate {
+            ref_name: ref_name.to_string(),
+            old_oid: old_oid.to_string(),
+            new_oid: new_oid.to_string(),
+        });
+        updates.set(recorded);
+        true
+    });
+    remote
+        .update_tips(
+            Some(&mut observer),
+            RemoteUpdateFlags::UPDATE_FETCHHEAD,
+            if request.download_tags { AutotagOption::All } else { AutotagOption::None },
+            None,
+        )
+        .map_err(|err| session.error(OP_FETCH, err))?;
+    if request.prune {
+        remote.prune(Some(observer)).map_err(|err| session.error(OP_FETCH, err))?;
+    }
+    Ok((FetchOutcome { remote_name, updates: updates.take() }, true))
 }
 
 pub fn push_branch(
     repo_path: &str,
     request: &PushRequest,
     source: &dyn CredentialSource,
+) -> Result<PushOutcome, Error> {
+    push_branch_with_checkpoint(repo_path, request, source, &|_| Ok(()))
+}
+
+pub fn push_branch_with_checkpoint(
+    repo_path: &str,
+    request: &PushRequest,
+    source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<PushOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
@@ -271,8 +324,20 @@ pub fn push_branch(
     }
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
-    {
+    let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
+    let push_result = {
         let mut callbacks = session.callbacks(RemoteIntent::Push);
+        callbacks.push_negotiation(|_| {
+            let result = checkpoint(TransportCheckpointPhase::PushBeforeUpload)
+                .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload));
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    *checkpoint_failure.borrow_mut() = Some(error);
+                    Err(git2::Error::from_str("transport checkpoint refused"))
+                }
+            }
+        });
         callbacks.push_update_reference(|ref_name, status| {
             if let Some(status) = status {
                 if ref_name == branch_ref
@@ -287,7 +352,13 @@ pub fn push_branch(
         let mut options = PushOptions::new();
         options.remote_callbacks(callbacks);
         options.follow_redirects(RemoteRedirect::None);
-        if let Err(err) = remote.push(&[refspec], Some(&mut options)) {
+        remote.push(&[refspec], Some(&mut options))
+    };
+    let checkpoint_failure = checkpoint_failure.into_inner();
+    if let Some(error) = checkpoint_failure {
+        return Err(error);
+    }
+    if let Err(err) = push_result {
             if !request.force && err.code() == ErrorCode::NotFastForward {
                 let heads =
                     remote.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
@@ -302,7 +373,6 @@ pub fn push_branch(
                 }
             }
             return Err(session.error(OP_PUSH, err));
-        }
     }
     if non_fast_forward.get() {
         return Err(Error::PushNonFastForward {

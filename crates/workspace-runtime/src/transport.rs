@@ -98,7 +98,7 @@ pub async fn execute_guarded_transport(
         operation,
         job,
         gate,
-        || Ok(()),
+        |_| Ok(()),
     )
     .await
 }
@@ -127,7 +127,7 @@ pub async fn execute_admitted_guarded_transport<F>(
     external_checkpoint: F,
 ) -> Result<TransportResult, Error>
 where
-    F: Fn() -> Result<(), Error> + Send + Sync + 'static,
+    F: Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error> + Send + Sync + 'static,
 {
     let TransportAuthority { scope, admission, credentials } = authority;
     let common = admission.common().to_path_buf();
@@ -135,7 +135,7 @@ where
         .run(operation.kind(), Some(common), job, move |context| {
             scope.validate_repository_admission(&admission)?;
             context.checkpoint()?;
-            external_checkpoint()?;
+            external_checkpoint(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
             let guard = gate.acquire(Arc::clone(&admission))?;
             let path = admission
                 .canonical()
@@ -143,10 +143,10 @@ where
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
             let mut result = None;
             guard.execute_with_publication(&mut |publication| {
-                let checkpoint = || {
+                let checkpoint = |phase| {
                     scope.validate_repository_admission(&admission)?;
                     context.checkpoint()?;
-                    external_checkpoint()?;
+                    external_checkpoint(phase)?;
                     publication()
                 };
                 result = Some(dispatch_transport(
@@ -169,15 +169,17 @@ fn dispatch_transport(
     operation: TransportOperation,
     credentials: &dyn git_engine::CredentialSource,
     context: &JobContext,
-    authority: &dyn Fn() -> Result<(), Error>,
+    authority: &dyn Fn(git_engine::TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<TransportResult, Error> {
-    authority()?;
+    authority(git_engine::TransportCheckpointPhase::BeforeDispatch)?;
     match operation {
         TransportOperation::Fetch { request } => {
-            git_engine::fetch_remote(path, &request, credentials).map(TransportResult::Fetch)
+            git_engine::fetch_remote_with_checkpoint(path, &request, credentials, authority)
+                .map(TransportResult::Fetch)
         }
         TransportOperation::Push { request } => {
-            git_engine::push_branch(path, &request, credentials).map(TransportResult::Push)
+            git_engine::push_branch_with_checkpoint(path, &request, credentials, authority)
+                .map(TransportResult::Push)
         }
         TransportOperation::Pull { request } => {
             let failure = std::cell::RefCell::new(None);
@@ -185,7 +187,9 @@ fn dispatch_transport(
                 if failure.borrow().is_some() {
                     return true;
                 }
-                match authority().and_then(|()| context.cancellation_requested()) {
+                match authority(git_engine::TransportCheckpointPhase::BeforeDispatch)
+                    .and_then(|()| context.cancellation_requested())
+                {
                     Ok(requested) => requested,
                     Err(error) => {
                         *failure.borrow_mut() = Some(error);

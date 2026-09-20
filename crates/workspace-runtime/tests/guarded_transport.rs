@@ -1,6 +1,6 @@
 #![cfg(unix)]
 use agents::{LeaseError, LeaseService, SystemLeaseClock};
-use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+use git_engine::{CredentialRequest, CredentialSource, GitCredential, TransportCheckpointPhase};
 use shared_errors::Error;
 use shared_types::{
     FetchRequest, JobCancelRequest, JobCancellationReason, JobId, JobPhase, PullPolicy,
@@ -18,7 +18,10 @@ use workspace_runtime::mutations::{MutationAdmission, MutationGuard};
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
 };
-use workspace_runtime::transport::{execute_guarded_transport, TransportOperation};
+use workspace_runtime::transport::{
+    execute_admitted_guarded_transport, execute_guarded_transport, TransportAuthority,
+    TransportOperation,
+};
 
 const WAIT: Duration = Duration::from_secs(10);
 const TTL: Duration = Duration::from_secs(60);
@@ -438,7 +441,6 @@ async fn abandoned_pull_waiter_keeps_real_reservation_until_operation_returns() 
 
 #[tokio::test]
 async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate() {
-    use workspace_runtime::transport::{execute_admitted_guarded_transport, TransportAuthority};
     let fixture = Fixture::new();
     let admission = Arc::new(fixture.scope.admit(&fixture.path).unwrap());
     let authority = || {
@@ -459,7 +461,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
             operation,
             None,
             fixture.gate.clone(),
-            || Ok(()),
+            |_| Ok(()),
         )
         .await
         .unwrap_err();
@@ -478,7 +480,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
             operation,
             None,
             fixture.gate.clone(),
-            || Err(Error::Validation { reason: "grant revoked".into() }),
+            |_| Err(Error::Validation { reason: "grant revoked".into() }),
         )
         .await
         .unwrap_err();
@@ -494,7 +496,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
         Fixture::fetch(),
         None,
         fixture.gate.clone(),
-        || Ok(()),
+        |_| Ok(()),
     )
     .await
     .unwrap();
@@ -505,7 +507,7 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
         Fixture::pull(),
         None,
         fixture.gate.clone(),
-        || Ok(()),
+        |_| Ok(()),
     )
     .await
     .unwrap();
@@ -518,10 +520,120 @@ async fn admitted_transport_keeps_authority_and_the_existing_worker_lease_gate()
         Fixture::push(),
         None,
         fixture.gate.clone(),
-        || Ok(()),
+        |_| Ok(()),
     )
     .await
     .unwrap();
     assert_eq!(fixture.remote.refname_to_id("refs/heads/main").unwrap(), pushed);
     assert_eq!(fixture.credentials.0.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn held_fetch_pre_tip_checkpoint_refuses_before_tracking_ref_publication() {
+    let fixture = Fixture::new();
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).unwrap());
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let entered = Arc::new(Mutex::new(Some(entered)));
+    let wait = Arc::new(Mutex::new(wait));
+    let task_scope = fixture.scope.clone();
+    let task_checkpoint_scope = fixture.scope.clone();
+    let task_admission = admission.clone();
+    let task_checkpoint_admission = admission.clone();
+    let task_credentials = fixture.credentials.clone();
+    let task_gate = fixture.gate.clone();
+    let task_scheduler = fixture.scheduler.clone();
+    let task_entered = entered.clone();
+    let task_wait = wait.clone();
+    let task = tokio::spawn(async move {
+        execute_admitted_guarded_transport(
+            TransportAuthority::new(task_scope, task_admission, task_credentials),
+            &task_scheduler,
+            Fixture::fetch(),
+            None,
+            task_gate,
+            move |phase| {
+                if phase == TransportCheckpointPhase::FetchBeforeTipUpdate {
+                    if let Some(entered) = task_entered.lock().unwrap().take() {
+                        entered.send(()).unwrap();
+                        task_wait.lock().unwrap().recv_timeout(WAIT).unwrap();
+                        return Ok(());
+                    }
+                    return task_checkpoint_scope
+                        .validate_repository_admission(&task_checkpoint_admission);
+                }
+                Ok(())
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
+    assert!(matches!(fixture.gate.acquire(admission.clone()), Err(Error::WorktreeOccupiedByAgent { .. })));
+    let identity = repository_identity_from_directory(&fixture.path).unwrap();
+    assert!(fixture.scope.remove_repository_grant(identity.as_str()).unwrap());
+    release.send(()).unwrap();
+    let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert!(matches!(result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == fixture.path));
+    assert_eq!(fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(), fixture.initial);
+    fixture
+        .scope
+        .grant_repository_identity(identity, &fixture.path, GrantSource::UserDialog)
+        .unwrap();
+    drop(fixture.gate.acquire(admission).unwrap());
+}
+
+#[tokio::test]
+async fn held_push_pre_upload_checkpoint_refuses_before_remote_ref_publication() {
+    let fixture = Fixture::new();
+    let local = commit(&fixture.local, Some(fixture.initial), "local push\n");
+    let admission = Arc::new(fixture.scope.admit(&fixture.path).unwrap());
+    let (entered, started) = tokio::sync::oneshot::channel();
+    let (release, wait) = std::sync::mpsc::channel();
+    let entered = Arc::new(Mutex::new(Some(entered)));
+    let wait = Arc::new(Mutex::new(wait));
+    let task_scope = fixture.scope.clone();
+    let task_checkpoint_scope = fixture.scope.clone();
+    let task_admission = admission.clone();
+    let task_checkpoint_admission = admission.clone();
+    let task_credentials = fixture.credentials.clone();
+    let task_gate = fixture.gate.clone();
+    let task_scheduler = fixture.scheduler.clone();
+    let task_entered = entered.clone();
+    let task_wait = wait.clone();
+    let task = tokio::spawn(async move {
+        execute_admitted_guarded_transport(
+            TransportAuthority::new(task_scope, task_admission, task_credentials),
+            &task_scheduler,
+            Fixture::push(),
+            None,
+            task_gate,
+            move |phase| {
+                if phase == TransportCheckpointPhase::PushBeforeUpload {
+                    if let Some(entered) = task_entered.lock().unwrap().take() {
+                        entered.send(()).unwrap();
+                        task_wait.lock().unwrap().recv_timeout(WAIT).unwrap();
+                        return Ok(());
+                    }
+                    return task_checkpoint_scope
+                        .validate_repository_admission(&task_checkpoint_admission);
+                }
+                Ok(())
+            },
+        )
+        .await
+    });
+    tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
+    assert!(matches!(fixture.gate.acquire(admission.clone()), Err(Error::WorktreeOccupiedByAgent { .. })));
+    let identity = repository_identity_from_directory(&fixture.path).unwrap();
+    assert!(fixture.scope.remove_repository_grant(identity.as_str()).unwrap());
+    release.send(()).unwrap();
+    let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
+    assert!(matches!(result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == fixture.path));
+    assert_eq!(fixture.remote.refname_to_id("refs/heads/main").unwrap(), fixture.advanced);
+    assert_ne!(local, fixture.advanced);
+    fixture
+        .scope
+        .grant_repository_identity(identity, &fixture.path, GrantSource::UserDialog)
+        .unwrap();
+    drop(fixture.gate.acquire(admission).unwrap());
 }

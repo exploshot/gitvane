@@ -90,8 +90,9 @@ pub use rebase::{
 };
 pub use remote_guard::is_scp_like_remote_url;
 pub use remotes::{
-    fetch_remote, list_remotes, push_branch, FetchOutcome, FetchRequest, PushOutcome, PushRequest,
-    RefUpdate, RemoteEntry,
+    fetch_remote, fetch_remote_with_checkpoint, list_remotes, push_branch,
+    push_branch_with_checkpoint, FetchOutcome, FetchRequest, PushOutcome, PushRequest, RefUpdate,
+    RemoteEntry, TransportCheckpointPhase,
 };
 pub use repository::repository_identity;
 pub use reset::{reset_branch, reset_hard_consequence};

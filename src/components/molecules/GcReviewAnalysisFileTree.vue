@@ -35,9 +35,13 @@ const emit = defineEmits<{
 }>()
 
 function nodeIsExpanded(nodeId: ReviewNodeId): boolean {
-  return props.expandedNodes.some((candidate) => candidate.kind === nodeId.kind
+  if (nodeId.kind === 'file') {
+    return props.expandedNodes.some((candidate) => candidate.kind === 'file'
+      && candidate.fileId === nodeId.fileId)
+  }
+  return props.expandedNodes.some((candidate) => candidate.kind === 'section'
     && candidate.fileId === nodeId.fileId
-    && (candidate.kind === 'file' || candidate.sectionId === nodeId.sectionId))
+    && candidate.sectionId === nodeId.sectionId)
 }
 
 const fileNode = computed<ReviewNodeId>(() => ({ kind: 'file', fileId: props.file.id }))

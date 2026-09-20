@@ -140,14 +140,16 @@ fn closed_structs_reject_unknown_fields() {
     assert!(!cases.is_empty());
     for (name, value) in cases {
         let rejected = match name {
-            "open" => serde_json::from_value::<OpenLocalPullRequestRequest>(value),
-            "list" => serde_json::from_value::<ListLocalPullRequestsRequest>(value),
-            "diff" => serde_json::from_value::<ReadLocalPullRequestDiffRequest>(value),
-            "create" => serde_json::from_value::<CreateLocalPullRequestRequest>(value),
-            "advance" => serde_json::from_value::<AdvanceLocalPullRequestHeadRequest>(value),
-            _ => serde_json::from_value::<LocalPullRequestRecord>(value),
+            "open" => serde_json::from_value::<OpenLocalPullRequestRequest>(value).is_err(),
+            "list" => serde_json::from_value::<ListLocalPullRequestsRequest>(value).is_err(),
+            "diff" => serde_json::from_value::<ReadLocalPullRequestDiffRequest>(value).is_err(),
+            "create" => serde_json::from_value::<CreateLocalPullRequestRequest>(value).is_err(),
+            "advance" => {
+                serde_json::from_value::<AdvanceLocalPullRequestHeadRequest>(value).is_err()
+            }
+            _ => serde_json::from_value::<LocalPullRequestRecord>(value).is_err(),
         };
-        assert!(rejected.is_err(), "{name} accepted an unknown field");
+        assert!(rejected, "{name} accepted an unknown field");
     }
 }
 

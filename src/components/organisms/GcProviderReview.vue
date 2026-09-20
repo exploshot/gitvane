@@ -81,7 +81,7 @@ function focusReview(): void {
   }
   reviewComposerOpen.value = true
   void nextTick(() => {
-    reviewForm.value?.scrollIntoView({ block: 'nearest' })
+    reviewForm.value?.scrollIntoView?.({ block: 'nearest' })
     reviewForm.value?.querySelector('textarea')?.focus()
   })
 }

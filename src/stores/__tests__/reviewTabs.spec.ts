@@ -135,6 +135,7 @@ describe('independent provider review tabs', () => {
     await reviews.load(first)
     expect(reviews.records[first].error).toBe(REVIEW_TAB_COPY.unavailable)
     expect(commands.getProviderReview).not.toHaveBeenCalled()
+    commands.listProviderAccounts.mockClear()
     commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [account, { ...account, connectionId: 'missing' }], unavailable: [] } })
     await reviews.load(first)
     expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)

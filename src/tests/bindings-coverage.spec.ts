@@ -30,11 +30,12 @@ type Token = string | { open: string; children: Token[] }
 type Parameter = { name: string; type: string }
 type Signature = { name: string; parameters: Parameter[]; returns: string }
 
-const TAURI_INJECTED_PARAMETER_TYPES = new Set(['tauri::AppHandle', 'tauri::Window', 'tauri::WebviewWindow'])
+const TAURI_INJECTED_PARAMETER_NAMES = new Set(['AppHandle', 'Window', 'WebviewWindow'])
 
 function isTauriInjectedParameter(type: Token[]): boolean {
+  if (type.length === 1) return TAURI_INJECTED_PARAMETER_NAMES.has(String(type[0]))
   if (type.length !== 3 || type[1] !== '::') return false
-  return TAURI_INJECTED_PARAMETER_TYPES.has(`${String(type[0])}::${String(type[2])}`)
+  return type[0] === 'tauri' && TAURI_INJECTED_PARAMETER_NAMES.has(String(type[2]))
 }
 
 function required<T>(value: T | undefined, label: string): T {

@@ -287,6 +287,9 @@ function toggleAllHunks(): void {
   openHunks.value = collapsedHunkCount.value > 0 ? new Set(hunks.value.map((_, index) => index)) : new Set()
 }
 function isHunkOpen(index: number): boolean { return openHunks.value.has(index) }
+function setLineComposerRef(instance: ComponentPublicInstance | null): void {
+  lineComposer.value = instance as unknown as { focus: () => void } | null
+}
 function onHunkToggle(index: number, event: Event): void {
   const open = (event.target as HTMLDetailsElement).open
   const next = new Set(openHunks.value)
@@ -430,7 +433,7 @@ function downloadPatch(): void {
                         </template>
                       </li>
                     </ul>
-                    <GcPrCommentComposer v-if="activeComposerMatches(line)" ref="lineComposer"
+                    <GcPrCommentComposer v-if="activeComposerMatches(line)" :ref="setLineComposerRef"
                       inline :context-label="commentLineLabel(line)" :context-path="selectedFile.path"
                       :status-label="draftsSaving ? draftCopy.saving : (draftRecord?.syncState === 'saved' ? draftCopy.saved : undefined)"
                       :saving="draftsSaving" :save-label="draftCopy.addComment"

@@ -3,13 +3,18 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { h, nextTick } from 'vue'
 import GcIssueHoverWorkspace from '@/components/organisms/GcIssueHoverWorkspace.vue'
+import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcIssueText from '@/components/molecules/GcIssueText.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import { childCommit, FIXTURE_NOW_MS } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useIssueTrackerStore } from '@/stores/issueTracker'
 import { ISSUE_HOVER } from '@/constants/issueHover'
-import type { TrackerIssueOutcome } from '@/types/generated/bindings'
+import type { ProviderReviewDetail, TrackerIssueOutcome } from '@/types/generated/bindings'
+const reviewDetailFixture: ProviderReviewDetail = {
+  request: { id: '1', number: 7, title: 'Fixture review', body: '', state: 'open', draft: false, author: 'author-user', sourceBranch: 'topic', targetBranch: 'main', headOid: 'b'.repeat(40), baseOid: 'a'.repeat(40), fromFork: false, webUrl: 'https://github.com/octo/repo/pull/7', updatedAt: '' },
+  files: { items: [], nextCursor: null }, comments: { items: [], nextCursor: null }, checks: { items: [], nextCursor: null }, statuses: { items: [], nextCursor: null }, actions: [], diagnostics: [],
+}
 const ipc = vi.hoisted(() => ({ listIssueTrackerConnections: vi.fn(), getIssueTrackerBindings: vi.fn(), getIssueTrackerPreview: vi.fn(), openIssueTrackerIssue: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands: ipc }))
 enableAutoUnmount(afterEach)
@@ -57,15 +62,16 @@ describe('workspace issue integration', () => {
     workspace.tabs.push({ id: 'review1', kind: 'review', repoPath: null, label: 'PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
     workspace.tabs.push({ id: 'review2', kind: 'review', repoPath: null, label: 'Other PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 2 } })
     workspace.activeTabId = 'review1'
-    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => h(GcIssueText, { text: 'NGG-1' }) } })
+    const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => [h(GcReviewHeader, { detail: reviewDetailFixture, mode: 'files' }), h(GcIssueText, { text: 'NGG-1' })] } })
     await flushPromises(); expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
     const workspaceRoot = wrapper.get('.issue-workspace')
-    expect(wrapper.get('.issue-repository').element.parentElement).toBe(workspaceRoot.element)
+    expect(wrapper.get('.review-issue-repository').element.closest('.issue-workspace')).toBe(workspaceRoot.element)
     expect(wrapper.get('.issue-workspace-content').element.parentElement).toBe(workspaceRoot.element)
-    await wrapper.get('select').setValue('/one'); await flushPromises()
+    expect((wrapper.get('.review-issue-repository select').element as HTMLSelectElement).value).toBe('')
+    await wrapper.get('.review-issue-repository select').setValue('/one'); await flushPromises()
     expect(wrapper.findAll('.issue-pill')).toHaveLength(1)
     workspace.activeTabId = 'review2'; await flushPromises()
-    expect((wrapper.get('select').element as HTMLSelectElement).value).toBe('')
+    expect((wrapper.get('.review-issue-repository select').element as HTMLSelectElement).value).toBe('')
     expect(wrapper.findAll('.issue-pill')).toHaveLength(0)
   })
   it('keeps issue controls outside the row selection button and preserves row selection', async () => {

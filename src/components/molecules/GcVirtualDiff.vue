@@ -78,22 +78,22 @@ function resetMeasurements(): void {
   void nextTick(measureRows)
 }
 function measureElements(elements: readonly Element[]): void {
-  withAnchor(() => {
-    let changed = false
-    for (const element of elements) {
-      if (!observed.has(element) || !viewport.value?.contains(element)) continue
-      const index = Number(element.getAttribute('data-row-index'))
-      const units = (element.hasAttribute('data-diff-hunk') || element.hasAttribute('data-context-gap')) ? DIFF_VIEWPORT.headerRows : 1
-      changed = sizes.value.measure(index, element.getBoundingClientRect().height, units) || changed
-    }
-    if (changed) {
-      measurementRevision.value += 1
-      if (expandedRevealPending) {
-        expandedRevealPending = false
-        void nextTick(revealExpandedLine)
-      }
-    }
-  })
+  const anchorIndex = sizes.value.indexAt(scrollTop.value)
+  const anchorRemainder = scrollTop.value - sizes.value.offset(anchorIndex)
+  let changed = false
+  for (const element of elements) {
+    if (!observed.has(element) || !viewport.value?.contains(element)) continue
+    const index = Number(element.getAttribute('data-row-index'))
+    const units = (element.hasAttribute('data-diff-hunk') || element.hasAttribute('data-context-gap')) ? DIFF_VIEWPORT.headerRows : 1
+    changed = sizes.value.measure(index, element.getBoundingClientRect().height, units) || changed
+  }
+  if (!changed) return
+  setScroll(sizes.value.offset(anchorIndex) + anchorRemainder)
+  measurementRevision.value += 1
+  if (expandedRevealPending) {
+    expandedRevealPending = false
+    void nextTick(revealExpandedLine)
+  }
 }
 function measureRows(): void {
   if (viewport.value === null) return

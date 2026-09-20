@@ -28,6 +28,12 @@ import type {
   InboxRanking,
   JobProgress,
   LinkedProviderRepository,
+  LocalPullRequestAdvanceOutcome,
+  LocalPullRequestCreateOutcome,
+  LocalPullRequestId,
+  LocalPullRequestListOutcome,
+  LocalPullRequestOpenOutcome,
+  LocalPullRequestRecord,
   MergeConflict,
   OperationConsequence,
   PatchApplyOutcome,
@@ -46,6 +52,7 @@ import type {
   ProviderSignInStatus,
   PullOutcome,
   PushOutcome,
+  ReadLocalPullRequestDiffOutcome,
   RebaseExecution,
   RebasePlan,
   RebaseRecovery,
@@ -61,6 +68,7 @@ import type {
   RepositoryGrantList,
   RepositoryStatus,
   RepositoryWatchSubscription,
+  ResolveRemoteBranchReviewResolution,
   ReverseRepositoryLinkResolution,
   ReviewAnalysis,
   ReviewAnalysisScope,
@@ -94,6 +102,7 @@ import type {
   TrackerConnectOutcome,
   RepositoryTrackerBinding,
   TrackerIssueOutcome,
+  WorkspaceReview,
   Worktree,
   WorktreeState,
   WorktreeViewRead,
@@ -124,6 +133,20 @@ const REVIEW_SCOPE: ReviewAnalysisScope = {
 }
 const REVIEW_DENSITY: ReviewDensity = '1x'
 const REVIEW_EXPANDED_NODES: ReviewNodeId[] = []
+const LOCAL_PULL_REQUEST_ID: LocalPullRequestId = 'qa-local-pull-request'
+const LOCAL_PULL_REQUEST_RECORD: LocalPullRequestRecord = {
+  repository_identity: 'qa-local-repository',
+  id: LOCAL_PULL_REQUEST_ID,
+  title: 'QA local pull request',
+  state: 'open',
+  base_oid: ROOT_SHA,
+  head_oid: HEAD_SHA,
+  revision: 1,
+  revision_oid: 'qa-local-pull-request-revision-1',
+}
+const WORKSPACE_REVIEW: WorkspaceReview = {
+  connectionId: 'qa-github', remoteId: '', fullPath: DEFAULT_PATH, number: 1,
+}
 const REVIEW_ANALYSIS: ReviewAnalysis = {
   schemaVersion: 'pr-review-analysis/v1',
   scope: REVIEW_SCOPE,
@@ -419,6 +442,26 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   set_review_node_expanded: (): ReviewNodeId[] => REVIEW_EXPANDED_NODES,
   rank_pull_request_inbox: (): InboxRanking => REVIEW_INBOX_RANKING,
   get_review_file_diff: reviewFileDiff,
+  create_local_pull_request: (): LocalPullRequestCreateOutcome => ({
+    kind: 'Created',
+    data: { record: LOCAL_PULL_REQUEST_RECORD, projection: { kind: 'Current' } },
+  }),
+  advance_local_pull_request: (): LocalPullRequestAdvanceOutcome => ({
+    kind: 'Advanced',
+    data: { record: LOCAL_PULL_REQUEST_RECORD, projection: { kind: 'Current' } },
+  }),
+  open_local_pull_request: (): LocalPullRequestOpenOutcome => ({
+    kind: 'Found',
+    data: { record: LOCAL_PULL_REQUEST_RECORD },
+  }),
+  list_local_pull_requests: (): LocalPullRequestListOutcome => ({
+    kind: 'Listed',
+    data: { records: [LOCAL_PULL_REQUEST_RECORD] },
+  }),
+  read_local_pull_request_diff: (): ReadLocalPullRequestDiffOutcome => ({
+    kind: 'Found',
+    data: { diff: { record: LOCAL_PULL_REQUEST_RECORD, files: [] } },
+  }),
   list_stacks_for_repository: (): Stack[] => [stackFixture()],
   get_stack: stackFixture,
   create_stack: stackFixture,
@@ -731,6 +774,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     unconnectedHosts: [],
   }),
   resolve_review_tab_repository: (): ReviewTabRepositoryResolution => ({ localRepositoryId: 'qa-repo-id', repoPath: DEFAULT_PATH }),
+  resolve_remote_branch_review: (): ResolveRemoteBranchReviewResolution => ({
+    kind: 'resolved',
+    review: WORKSPACE_REVIEW,
+  }),
   resolve_local_repository_for_provider_remote: (): ReverseRepositoryLinkResolution => ({
     kind: 'resolved',
     repoPath: DEFAULT_PATH,

@@ -83,7 +83,11 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
     scope = request
     state.value = 'loading'
     try {
-      const resolution = await resolveRemoteBranchReview(request)
+      const resolution = await resolveRemoteBranchReview({
+        repoPath: request.repoPath,
+        remoteRefName: request.remoteRefName,
+        expectedOid: request.expectedOid,
+      })
       if (owned !== token || !current(request)) return
       if (resolution.kind === 'unavailable') {
         state.value = 'unavailable'

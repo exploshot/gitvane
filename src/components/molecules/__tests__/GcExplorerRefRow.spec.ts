@@ -263,7 +263,7 @@ describe('GcExplorerRefRow', () => {
     await flushPromises()
     const view = itemFor(wrapper.findAll('[role="menuitem"]'), labels.viewPullRequestOnGitHub)
     expect(view.attributes('disabled')).toBeUndefined()
-    [
+    ;[
       labels.pullRequestTo(remoteBranch.fullName), labels.viewPullRequestChanges,
       labels.reviewOnGitKraken, labels.deleteRef(remoteBranch.fullName),
     ].forEach((label) => expect(itemFor(wrapper.findAll('[role="menuitem"]'), label).attributes('disabled')).toBeDefined())

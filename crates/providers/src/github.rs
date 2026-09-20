@@ -159,6 +159,21 @@ impl GithubAdapter {
         Ok(vec!["repositories".into(), repository.remote_id().as_str().into()])
     }
 
+    async fn repository_path_once(&self, repository: &RepositoryIdentity) -> Result<Vec<String>> {
+        if repository.scope() != self.scope() {
+            return Err(wire::rejected("repository account scope"));
+        }
+        let (owner, name) = repository.locator().require_flat()?;
+        let resolved = parse_repository(
+            &self.client.get_once(&["repos", owner, name]).await?,
+            self.scope().instance(),
+        )?;
+        if resolved.remote_id != *repository.remote_id() {
+            return Err(wire::rejected("repository identity changed"));
+        }
+        Ok(vec!["repositories".into(), repository.remote_id().as_str().into()])
+    }
+
     pub async fn list_change_requests(
         &self,
         repository: &RepositoryIdentity,
@@ -181,6 +196,20 @@ impl GithubAdapter {
         path.extend(["pulls".to_string(), positive_number(number)?]);
         parse_change_request(
             &self.client.get(&borrow_path(&path)).await?,
+            self.scope().instance(),
+            repository.remote_id(),
+        )
+    }
+
+    async fn change_request_once(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeRequest> {
+        let mut path = self.repository_path_once(repository).await?;
+        path.extend(["pulls".to_string(), positive_number(number)?]);
+        parse_change_request(
+            &self.client.get_once(&borrow_path(&path)).await?,
             self.scope().instance(),
             repository.remote_id(),
         )
@@ -330,7 +359,7 @@ impl GithubAdapter {
             WriteOutcome::Confirmed(_) => None,
             WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
         };
-        let verified = match self.change_request(repository, number).await {
+        let verified = match self.change_request_once(repository, number).await {
             Ok(verified) => verified,
             Err(_) => return Ok(WriteOutcome::uncertain()),
         };

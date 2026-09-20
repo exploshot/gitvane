@@ -1045,7 +1045,7 @@ fn hostile_stored_local_pull_request_matrix_refuses_whole_list() {
     let wrong_entry = fixture_with_valid_list_population();
     let wrong_tree = wrong_entry.repository.treebuilder(None).unwrap().write().unwrap();
     let mut builder = wrong_entry.repository.treebuilder(None).unwrap();
-    builder.insert(MANIFEST_NAME, wrong_tree, FILE_MODE).unwrap();
+    builder.insert(MANIFEST_NAME, wrong_tree, 0o040000).unwrap();
     let wrong_entry_oid = metadata_commit_with_tree(
         &wrong_entry.repository,
         builder.write().unwrap(),

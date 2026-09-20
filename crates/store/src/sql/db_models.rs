@@ -1253,9 +1253,9 @@ pub(crate) struct DbStackOperationStep {
     pub(crate) ordinal: i32,
     pub(crate) branch_name: String,
     pub(crate) action_json: String,
-    pub(crate) action_version: i32,
     pub(crate) state: StoredStackStepState,
     pub(crate) resolution: Option<StoredStackResolutionTier>,
+    pub(crate) action_version: i32,
 }
 
 #[derive(Debug, Insertable)]
@@ -1266,9 +1266,9 @@ pub(crate) struct DbNewStackOperationStep {
     pub(crate) ordinal: i32,
     pub(crate) branch_name: String,
     pub(crate) action_json: String,
-    pub(crate) action_version: i32,
     pub(crate) state: StoredStackStepState,
     pub(crate) resolution: Option<StoredStackResolutionTier>,
+    pub(crate) action_version: i32,
 }
 
 impl DbStackOperationStep {
@@ -1295,9 +1295,9 @@ impl DbNewStackOperationStep {
             ordinal: record.ordinal,
             branch_name: record.branch_name.clone(),
             action_json,
-            action_version,
             state: record.state,
             resolution: record.resolution,
+            action_version,
         })
     }
 }

@@ -8,10 +8,13 @@ use store::sql_schema::{
     durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
     pr_inbox_last_used_filter, provider_account, provider_account_team,
     provider_account_team_refresh, provider_repository, pull_request, pull_request_inbox_entry,
-    pull_request_inbox_state, pull_request_reviewer, pull_request_sync_state, repository,
-    repository_provider_link, review_draft, saved_pr_inbox_filter, saved_pr_view,
-    saved_pr_view_preset_seed, stack, stack_edge, stack_import, stack_native_chain_override,
-    stack_node, stack_operation, stack_operation_step, stack_provider_binding, worktree,
+    pull_request_inbox_state, pull_request_review_comparison,
+    pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
+    repository, repository_provider_link, review_analysis, review_analysis_configured_teammate,
+    review_analysis_node_expansion, review_analysis_settings, review_draft, saved_pr_inbox_filter,
+    saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge, stack_import,
+    stack_native_chain_override, stack_node, stack_operation, stack_operation_step,
+    stack_provider_binding, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -214,6 +217,51 @@ fn every_declared_column_survives_the_applied_migrations() {
     assert!(pull_requests.is_empty());
     covered += 1;
 
+    let review_comparisons = pull_request_review_comparison::table
+        .select((
+            pull_request_review_comparison::pull_request_id,
+            pull_request_review_comparison::provider_account_id,
+            pull_request_review_comparison::provider_repository_id,
+            pull_request_review_comparison::target_provider_repository_id,
+            pull_request_review_comparison::target_ref,
+            pull_request_review_comparison::target_tip_oid,
+            pull_request_review_comparison::head_oid,
+            pull_request_review_comparison::effective_base_oid,
+            pull_request_review_comparison::reconciliation_digest,
+            pull_request_review_comparison::candidate_metadata,
+            pull_request_review_comparison::captured_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            i64,
+        )>(&mut connection)
+        .expect("pull request review comparison projection");
+    assert!(review_comparisons.is_empty());
+    covered += 1;
+
+    let publication_states = pull_request_review_publication_state::table
+        .select((
+            pull_request_review_publication_state::pull_request_id,
+            pull_request_review_publication_state::lifetime_epoch,
+            pull_request_review_publication_state::publication_generation,
+            pull_request_review_publication_state::projection_generation,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, i64, i64, i64)>(&mut connection)
+        .expect("pull request review publication state projection");
+    assert!(publication_states.is_empty());
+    covered += 1;
+
     let sync_states =
         pull_request_sync_state::table
             .select((
@@ -271,6 +319,77 @@ fn every_declared_column_survives_the_applied_migrations() {
         )>(&mut connection)
         .expect("review draft projection");
     assert!(review_drafts.is_empty());
+    covered += 1;
+
+    let review_analyses = review_analysis::table
+        .select((
+            review_analysis::id,
+            review_analysis::provider_account_id,
+            review_analysis::provider_repository_id,
+            review_analysis::pull_request_id,
+            review_analysis::effective_base_oid,
+            review_analysis::head_oid,
+            review_analysis::schema_version,
+            review_analysis::is_valid,
+            review_analysis::payload,
+            review_analysis::payload_bytes,
+            review_analysis::reconciliation_digest,
+            review_analysis::candidate_metadata,
+            review_analysis::saved_at,
+            review_analysis::invalidated_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            String,
+            bool,
+            Vec<u8>,
+            i32,
+            String,
+            String,
+            i64,
+            Option<i64>,
+        )>(&mut connection)
+        .expect("review analysis projection");
+    assert!(review_analyses.is_empty());
+    covered += 1;
+
+    let configured_teammates = review_analysis_configured_teammate::table
+        .select((
+            review_analysis_configured_teammate::provider_account_id,
+            review_analysis_configured_teammate::login,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String)>(&mut connection)
+        .expect("review analysis configured teammate projection");
+    assert!(configured_teammates.is_empty());
+    covered += 1;
+
+    let node_expansions = review_analysis_node_expansion::table
+        .select((
+            review_analysis_node_expansion::id,
+            review_analysis_node_expansion::review_analysis_id,
+            review_analysis_node_expansion::node_kind,
+            review_analysis_node_expansion::file_id,
+            review_analysis_node_expansion::section_id,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(i32, String, String, String, Option<String>)>(&mut connection)
+        .expect("review analysis node expansion projection");
+    assert!(node_expansions.is_empty());
+    covered += 1;
+
+    let review_settings = review_analysis_settings::table
+        .select((review_analysis_settings::provider_account_id, review_analysis_settings::density))
+        .limit(ZERO_ROWS)
+        .load::<(String, String)>(&mut connection)
+        .expect("review analysis settings projection");
+    assert!(review_settings.is_empty());
     covered += 1;
 
     let draft_comments = draft_comment::table
@@ -544,12 +663,12 @@ fn every_declared_column_survives_the_applied_migrations() {
             stack_operation_step::ordinal,
             stack_operation_step::branch_name,
             stack_operation_step::action_json,
-            stack_operation_step::action_version,
             stack_operation_step::state,
             stack_operation_step::resolution,
+            stack_operation_step::action_version,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, i32, String, String, i32, String, Option<String>)>(&mut connection)
+        .load::<(String, i32, String, String, String, Option<String>, i32)>(&mut connection)
         .expect("stack operation step projection");
     assert!(stack_operation_steps.is_empty());
     covered += 1;

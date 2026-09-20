@@ -10,9 +10,8 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::{
     ConditionalValidatorRecord, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter,
-    PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
-    ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
-    ViewerTeams,
+    PrQuery, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -43,9 +42,9 @@ use crate::sql::pull_request_sync::{
 };
 use crate::sql::records::{
     DraftCommentRecord, LocalPullRequestProjectionRecord, ProviderAccountRecord,
-    ProviderRepositoryListing, ProviderRepositoryRecord,
-    PullRequestRecord, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
-    RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
+    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestRecord,
+    RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
+    ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
@@ -240,8 +239,10 @@ impl SqlStore {
         &self,
         projection: LocalPullRequestProjectionRecord,
     ) -> Result<()> {
-        self.call(move |connection| store::upsert_local_pull_request_projection(connection, &projection))
-            .await
+        self.call(move |connection| {
+            store::upsert_local_pull_request_projection(connection, &projection)
+        })
+        .await
     }
 
     pub async fn get_local_pull_request_projection(

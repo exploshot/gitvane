@@ -97,7 +97,8 @@ impl MutationGuard for Guard {
         operation: &mut dyn FnMut(&dyn Fn() -> Result<(), Error>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let Guard { reservation, permit } = *self;
-        let publication = match permit.enter_publication() {
+        let publication_result = permit.enter_publication();
+        let publication = match publication_result {
             Ok(publication) => publication,
             Err(entry) => {
                 let released = permit.release().map_err(map_lease_error);

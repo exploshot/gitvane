@@ -54,9 +54,8 @@ fn local_pull_request_projection_migration_adds_only_the_rebuildable_projection_
     .count;
     assert_eq!(before, 0);
 
-    let applied = connection
-        .run_next_migration(MIGRATIONS)
-        .expect("apply local projection migration");
+    let applied =
+        connection.run_next_migration(MIGRATIONS).expect("apply local projection migration");
     assert_eq!(applied.to_string(), LOCAL_PULL_REQUEST_PROJECTION_VERSION);
 
     connection
@@ -128,14 +127,12 @@ fn local_pull_request_projection_round_trips_replaces_drift_and_scopes_exact_del
         vec![replacement.clone(), second.clone()]
     );
 
-    assert!(
-        delete_local_pull_request_projection(
-            &mut connection,
-            &LocalRepositoryIdentity::new("repo-a"),
-            &LocalPullRequestId::new("review-1"),
-        )
-        .expect("delete exact projection")
-    );
+    assert!(delete_local_pull_request_projection(
+        &mut connection,
+        &LocalRepositoryIdentity::new("repo-a"),
+        &LocalPullRequestId::new("review-1"),
+    )
+    .expect("delete exact projection"));
     assert_eq!(
         list_local_pull_request_projections(
             &mut connection,

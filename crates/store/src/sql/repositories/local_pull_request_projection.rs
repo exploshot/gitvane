@@ -70,7 +70,9 @@ impl LocalPullRequestProjectionRepository {
                 dsl::projected_at.eq(row.projected_at),
             ))
             .execute(connection)
-            .map_err(|error| map_backend_error(UPSERT_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error))?;
+            .map_err(|error| {
+                map_backend_error(UPSERT_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error)
+            })?;
         Ok(())
     }
 
@@ -87,7 +89,9 @@ impl LocalPullRequestProjectionRepository {
             .select(DbLocalPullRequestProjection::as_select())
             .first(connection)
             .optional()
-            .map_err(|error| map_backend_error(GET_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error))?;
+            .map_err(|error| {
+                map_backend_error(GET_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error)
+            })?;
         row.map(DbLocalPullRequestProjection::into_projection).transpose()
     }
 
@@ -103,7 +107,9 @@ impl LocalPullRequestProjectionRepository {
             .limit(LOCAL_PULL_REQUEST_PROJECTION_LIST_LIMIT)
             .select(DbLocalPullRequestProjection::as_select())
             .load(connection)
-            .map_err(|error| map_backend_error(LIST_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error))?;
+            .map_err(|error| {
+                map_backend_error(LIST_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error)
+            })?;
         rows.into_iter().map(DbLocalPullRequestProjection::into_projection).collect()
     }
 
@@ -120,16 +126,17 @@ impl LocalPullRequestProjectionRepository {
                 .filter(dsl::local_pull_request_id.eq(id.as_str())),
         )
         .execute(connection)
-        .map_err(|error| map_backend_error(DELETE_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error))?;
+        .map_err(|error| {
+            map_backend_error(DELETE_OPERATION, LOCAL_PULL_REQUEST_PROJECTION_TABLE, error)
+        })?;
         Ok(deleted > 0)
     }
 }
 
 impl DbLocalPullRequestProjection {
     fn into_projection(self) -> Result<LocalPullRequestProjectionRecord> {
-        let revision = u64::try_from(self.revision).map_err(|_| Error::Validation {
-            reason: UNREPRESENTABLE_REVISION.to_string(),
-        })?;
+        let revision = u64::try_from(self.revision)
+            .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_REVISION.to_string() })?;
         let state = match self.state.as_str() {
             "open" => LocalPullRequestState::Open,
             "closed" => LocalPullRequestState::Closed,
@@ -153,9 +160,8 @@ impl DbLocalPullRequestProjection {
 
 impl<'a> DbNewLocalPullRequestProjection<'a> {
     fn from_projection(projection: &'a LocalPullRequestProjectionRecord) -> Result<Self> {
-        let revision = i64::try_from(projection.record.revision).map_err(|_| Error::Validation {
-            reason: UNREPRESENTABLE_REVISION.to_string(),
-        })?;
+        let revision = i64::try_from(projection.record.revision)
+            .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_REVISION.to_string() })?;
         Ok(Self {
             repository_identity: projection.record.repository_identity.as_str(),
             local_pull_request_id: projection.record.id.as_str(),

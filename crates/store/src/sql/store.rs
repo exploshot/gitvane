@@ -2,8 +2,7 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result, SavedPrViewRejection};
 use shared_types::{
     LocalPullRequestId, LocalRepositoryIdentity, PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
-    ReviewAnalysisScope, ReviewDensity,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
 };
 
 use crate::sql::error::{unwrap_transaction, write_transaction, SqlTransactionError};
@@ -14,10 +13,10 @@ use crate::sql::pull_request_sync::{
     self, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
 use crate::sql::records::{
-    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
-    LocalPullRequestProjectionRecord, PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkOutcome,
-    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
-    WorktreeRecord,
+    DraftCommentRecord, LocalPullRequestProjectionRecord, ProviderAccountRecord,
+    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestRecord, PullRequestReviewer,
+    RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
+    ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment::DraftCommentRepository;
 use crate::sql::repositories::local_pull_request_projection::LocalPullRequestProjectionRepository;
@@ -37,11 +36,11 @@ use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
 use crate::sql::tables::{
-    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,
-    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
-    REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+    DRAFT_COMMENT_TABLE, LOCAL_PULL_REQUEST_PROJECTION_TABLE, PROVIDER_ACCOUNT_TABLE,
+    PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
+    REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
-    LOCAL_PULL_REQUEST_PROJECTION_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
+    REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
 };
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
@@ -117,7 +116,9 @@ pub fn delete_local_pull_request_projection(
         connection,
         DELETE_LOCAL_PULL_REQUEST_PROJECTION_OPERATION,
         LOCAL_PULL_REQUEST_PROJECTION_TABLE,
-        |connection| LocalPullRequestProjectionRepository::delete(connection, repository_identity, id),
+        |connection| {
+            LocalPullRequestProjectionRepository::delete(connection, repository_identity, id)
+        },
     )
 }
 

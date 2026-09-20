@@ -522,7 +522,7 @@ fn establish(
     lock_file: &mut File,
     state: &LockState,
     directory: &File,
-    backend: &RepositoryLocalLeaseBackend,
+    _backend: &RepositoryLocalLeaseBackend,
 ) -> LeaseResult<()> {
     let expected = match &state.stage {
         Stage::Bound(value) => *value,
@@ -538,10 +538,10 @@ fn establish(
     };
     next_lock(lock_file, state, &next)?;
     #[cfg(feature = "lease-test-support")]
-    backend.phase(RepositoryLeaseTestPhase::EstablishedSlotWrittenBeforeFileSync);
+    _backend.phase(RepositoryLeaseTestPhase::EstablishedSlotWrittenBeforeFileSync);
     lock_file.sync_all().map_err(|_| LeaseError::StateUnavailable)?;
     #[cfg(feature = "lease-test-support")]
-    backend.phase(RepositoryLeaseTestPhase::EstablishedFileSyncedBeforeDirectorySync);
+    _backend.phase(RepositoryLeaseTestPhase::EstablishedFileSyncedBeforeDirectorySync);
     directory.sync_all().map_err(|_| LeaseError::StateUnavailable)
 }
 fn established(lock_file: &File, state: &LockState, control: &File) -> LeaseResult<()> {
@@ -567,7 +567,7 @@ fn initial_control(
     file: &mut File,
     state: &LockState,
     record: RepositoryLeaseControlRecord,
-    backend: &RepositoryLocalLeaseBackend,
+    _backend: &RepositoryLocalLeaseBackend,
 ) -> LeaseResult<()> {
     put(
         file,
@@ -593,7 +593,7 @@ fn initial_control(
         },
     )?;
     #[cfg(feature = "lease-test-support")]
-    backend.phase(RepositoryLeaseTestPhase::ControlHeaderFrameWrittenBeforeFileSync);
+    _backend.phase(RepositoryLeaseTestPhase::ControlHeaderFrameWrittenBeforeFileSync);
     file.sync_all().map_err(|_| LeaseError::StateUnavailable)
 }
 fn lock(file: &File) -> LeaseResult<LockState> {
@@ -627,7 +627,7 @@ fn write_frame(
     file: &mut File,
     old: Frame,
     record: RepositoryLeaseControlRecord,
-    backend: &RepositoryLocalLeaseBackend,
+    _backend: &RepositoryLocalLeaseBackend,
 ) -> LeaseResult<()> {
     let next = Frame {
         format: FRAME_FORMAT,
@@ -638,7 +638,7 @@ fn write_frame(
     };
     put(file, HEADER + if old.sequence % 2 == 0 { 0 } else { FRAME }, FRAME, &next)?;
     #[cfg(feature = "lease-test-support")]
-    backend.phase(RepositoryLeaseTestPhase::InactiveFrameWrittenBeforeFileSync);
+    _backend.phase(RepositoryLeaseTestPhase::InactiveFrameWrittenBeforeFileSync);
     file.sync_all().map_err(state)
 }
 fn select<T>(file: &File, start: usize, size: usize) -> LeaseResult<T>

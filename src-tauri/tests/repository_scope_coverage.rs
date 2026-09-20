@@ -84,15 +84,10 @@ const INDEXED_HISTORY_COMMANDS: usize = 4;
 const MUTATION_REGISTRY_COMMANDS: usize = 38;
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
-const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 2] = [
-    "create_local_pull_request",
-    "advance_local_pull_request",
-];
-const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 3] = [
-    "open_local_pull_request",
-    "list_local_pull_requests",
-    "read_local_pull_request_diff",
-];
+const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 2] =
+    ["create_local_pull_request", "advance_local_pull_request"];
+const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 3] =
+    ["open_local_pull_request", "list_local_pull_requests", "read_local_pull_request_diff"];
 
 const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
 const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
@@ -1075,9 +1070,10 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
         assert!(calls.dispatches, "{name} must retain the grant chokepoint");
     }
     for name in LOCAL_PULL_REQUEST_READ_COMMANDS {
-        let (_, block) = universe.commands.get(name).unwrap_or_else(|| {
-            panic!("{name} must remain registered for Local PR read admission")
-        });
+        let (_, block) = universe
+            .commands
+            .get(name)
+            .unwrap_or_else(|| panic!("{name} must remain registered for Local PR read admission"));
         let calls = EngineScan::of_block(block);
         assert!(calls.calls.contains("run_repository_identity_operation"));
         assert!(calls.dispatches, "{name} must retain the grant chokepoint");

@@ -459,20 +459,19 @@ pub fn push_branch_with_checkpoint(
         return Err(error);
     }
     if let Err(err) = push_result {
-            if !request.force && err.code() == ErrorCode::NotFastForward {
-                let heads =
-                    remote.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
-                let remote_oid = advertised_ref_oid(heads, &branch_ref);
-                if let Some(remote_oid) = remote_oid {
-                    return Err(Error::PushNonFastForward {
-                        remote_name,
-                        branch_name,
-                        remote_oid: Some(remote_oid.to_string()),
-                        local_oid: local_oid.to_string(),
-                    });
-                }
+        if !request.force && err.code() == ErrorCode::NotFastForward {
+            let heads = remote.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
+            let remote_oid = advertised_ref_oid(heads, &branch_ref);
+            if let Some(remote_oid) = remote_oid {
+                return Err(Error::PushNonFastForward {
+                    remote_name,
+                    branch_name,
+                    remote_oid: Some(remote_oid.to_string()),
+                    local_oid: local_oid.to_string(),
+                });
             }
-            return Err(session.error(OP_PUSH, err));
+        }
+        return Err(session.error(OP_PUSH, err));
     }
     if non_fast_forward.get() {
         return Err(Error::PushNonFastForward {

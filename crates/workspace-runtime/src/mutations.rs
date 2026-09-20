@@ -486,23 +486,17 @@ pub async fn execute_guarded_mutation(
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
 ) -> Result<MutationResult, Error> {
+    let admission = Arc::new(scope.admit(&path)?);
     let admission_scope = Arc::clone(&scope);
-    let admitted = scheduler
+    let admitted = Arc::clone(&admission);
+    scheduler
         .run(GitOperationKind::Read, None, None, move |_| {
-            let admission = admission_scope.admit(&path)?;
-            Ok(admission)
+            admission_scope.validate_repository_admission(&admitted)?;
+            Ok(())
         })
         .await?;
-    execute_admitted_guarded_mutation(
-        scope,
-        scheduler,
-        Arc::new(admitted),
-        operation,
-        job,
-        gate,
-        || Ok(()),
-    )
-    .await
+    execute_admitted_guarded_mutation(scope, scheduler, admission, operation, job, gate, || Ok(()))
+        .await
 }
 
 pub async fn execute_admitted_guarded_mutation<F>(

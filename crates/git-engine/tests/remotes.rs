@@ -181,19 +181,17 @@ fn fetch_checkpoint_fences_before_tracking_ref_publication() {
     let advanced = fixture.advance_remote();
     let source = CountingCredentialSource::default();
     let phases = std::sync::Mutex::new(Vec::new());
-    let error = fetch_remote_with_checkpoint(repo_path(&fixture), &fetch_request(), &source, &|phase| {
-        phases.lock().unwrap().push(phase);
-        if phase == TransportCheckpointPhase::FetchBeforeTipUpdate {
-            return Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_owned() });
-        }
-        Ok(())
-    })
-    .expect_err("a revoked fetch checkpoint must stop transport publication");
+    let error =
+        fetch_remote_with_checkpoint(repo_path(&fixture), &fetch_request(), &source, &|phase| {
+            phases.lock().unwrap().push(phase);
+            if phase == TransportCheckpointPhase::FetchBeforeTipUpdate {
+                return Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_owned() });
+            }
+            Ok(())
+        })
+        .expect_err("a revoked fetch checkpoint must stop transport publication");
     assert!(matches!(error, Error::Validation { reason } if reason == CHECKPOINT_REFUSAL));
-    assert_eq!(
-        phases.lock().unwrap().as_slice(),
-        [TransportCheckpointPhase::FetchBeforeTipUpdate]
-    );
+    assert_eq!(phases.lock().unwrap().as_slice(), [TransportCheckpointPhase::FetchBeforeTipUpdate]);
     assert_ne!(advanced, before);
     assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), before);
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
@@ -230,12 +228,13 @@ fn fetch_tip_update_failure_after_checkpoint_is_a_transport_error() {
     let source = CountingCredentialSource::default();
     let lock = fixture.local.path().join("refs/remotes/origin/main.lock");
     let phases = std::sync::Mutex::new(Vec::new());
-    let error = fetch_remote_with_checkpoint(repo_path(&fixture), &fetch_request(), &source, &|phase| {
-        phases.lock().unwrap().push(phase);
-        std::fs::write(&lock, "checkpoint test lock").unwrap();
-        Ok(())
-    })
-    .expect_err("tip update failure follows the pre-tip checkpoint");
+    let error =
+        fetch_remote_with_checkpoint(repo_path(&fixture), &fetch_request(), &source, &|phase| {
+            phases.lock().unwrap().push(phase);
+            std::fs::write(&lock, "checkpoint test lock").unwrap();
+            Ok(())
+        })
+        .expect_err("tip update failure follows the pre-tip checkpoint");
     assert_eq!(
         phases.lock().unwrap().as_slice(),
         [
@@ -271,19 +270,17 @@ fn push_checkpoint_fences_before_remote_ref_publication() {
     let local = advance_local(&fixture);
     let source = CountingCredentialSource::default();
     let phases = std::sync::Mutex::new(Vec::new());
-    let error = push_branch_with_checkpoint(repo_path(&fixture), &push_request(false), &source, &|phase| {
-        phases.lock().unwrap().push(phase);
-        if phase == TransportCheckpointPhase::PushBeforeUpload {
-            return Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_owned() });
-        }
-        Ok(())
-    })
-    .expect_err("a revoked push checkpoint must stop remote ref publication");
+    let error =
+        push_branch_with_checkpoint(repo_path(&fixture), &push_request(false), &source, &|phase| {
+            phases.lock().unwrap().push(phase);
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                return Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_owned() });
+            }
+            Ok(())
+        })
+        .expect_err("a revoked push checkpoint must stop remote ref publication");
     assert!(matches!(error, Error::Validation { reason } if reason == CHECKPOINT_REFUSAL));
-    assert_eq!(
-        phases.lock().unwrap().as_slice(),
-        [TransportCheckpointPhase::PushBeforeUpload]
-    );
+    assert_eq!(phases.lock().unwrap().as_slice(), [TransportCheckpointPhase::PushBeforeUpload]);
     assert_ne!(local, before);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), before);
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
@@ -303,10 +300,7 @@ fn successful_push_reaches_pre_upload_checkpoint() {
     .expect("push checkpoint should permit transport publication");
     assert_eq!(
         phases.lock().unwrap().as_slice(),
-        [
-            TransportCheckpointPhase::PushBeforeUpload,
-            TransportCheckpointPhase::PushBeforeUpload,
-        ]
+        [TransportCheckpointPhase::PushBeforeUpload, TransportCheckpointPhase::PushBeforeUpload,]
     );
     assert_ne!(local, before);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);

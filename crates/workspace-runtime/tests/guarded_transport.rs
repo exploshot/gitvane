@@ -568,12 +568,17 @@ async fn held_fetch_pre_tip_checkpoint_refuses_before_tracking_ref_publication()
         .await
     });
     tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
-    assert!(matches!(fixture.gate.acquire(admission.clone()), Err(Error::WorktreeOccupiedByAgent { .. })));
+    assert!(matches!(
+        fixture.gate.acquire(admission.clone()),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
     let identity = repository_identity_from_directory(&fixture.path).unwrap();
     assert!(fixture.scope.remove_repository_grant(identity.as_str()).unwrap());
     release.send(()).unwrap();
     let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
-    assert!(matches!(result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == fixture.path));
+    assert!(
+        matches!(result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == fixture.path)
+    );
     assert_eq!(fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(), fixture.initial);
     fixture
         .scope
@@ -623,12 +628,17 @@ async fn held_push_pre_upload_checkpoint_refuses_before_remote_ref_publication()
         .await
     });
     tokio::time::timeout(WAIT, started).await.unwrap().unwrap();
-    assert!(matches!(fixture.gate.acquire(admission.clone()), Err(Error::WorktreeOccupiedByAgent { .. })));
+    assert!(matches!(
+        fixture.gate.acquire(admission.clone()),
+        Err(Error::WorktreeOccupiedByAgent { .. })
+    ));
     let identity = repository_identity_from_directory(&fixture.path).unwrap();
     assert!(fixture.scope.remove_repository_grant(identity.as_str()).unwrap());
     release.send(()).unwrap();
     let result = tokio::time::timeout(WAIT, task).await.unwrap().unwrap();
-    assert!(matches!(result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == fixture.path));
+    assert!(
+        matches!(result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == fixture.path)
+    );
     assert_eq!(fixture.remote.refname_to_id("refs/heads/main").unwrap(), fixture.advanced);
     assert_ne!(local, fixture.advanced);
     fixture

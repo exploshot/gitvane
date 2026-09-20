@@ -85,15 +85,17 @@ pub async fn execute_guarded_transport(
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
 ) -> Result<TransportResult, Error> {
+    let admission = Arc::new(scope.admit(&path)?);
     let admission_scope = Arc::clone(&scope);
-    let admitted = scheduler
+    let admitted = Arc::clone(&admission);
+    scheduler
         .run(GitOperationKind::Read, None, None, move |_| {
-            let admission = admission_scope.admit(&path)?;
-            Ok(admission)
+            admission_scope.validate_repository_admission(&admitted)?;
+            Ok(())
         })
         .await?;
     execute_admitted_guarded_transport(
-        TransportAuthority::new(scope, Arc::new(admitted), credentials),
+        TransportAuthority::new(scope, admission, credentials),
         scheduler,
         operation,
         job,

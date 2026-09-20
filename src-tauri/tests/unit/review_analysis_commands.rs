@@ -233,7 +233,7 @@ async fn link_admitted_repository(
     grant_repository_identity(identity.clone(), &canonical, GrantSource::UserDialog).unwrap();
     let local = RepositoryRecord {
         id: RecordId::generate().unwrap(),
-        canonical_git_dir: LocalDirectoryPath::parse(identity.to_str().unwrap()).unwrap(),
+        canonical_git_dir: LocalDirectoryPath::parse(identity.as_str()).unwrap(),
         display_name: "fixture".to_owned(),
         last_opened_at: 1,
         pinned_rank: None,
@@ -534,17 +534,15 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         .unwrap(),
         Vec::<ReviewNodeId>::new()
     );
-    assert_eq!(
-        get_review_file_diff_impl(
-            analysis.scope.clone(),
-            "missing-file".to_owned(),
-            &store,
-            &provider,
-        )
-        .await
-        .unwrap(),
-        None
-    );
+    assert!(get_review_file_diff_impl(
+        analysis.scope.clone(),
+        "missing-file".to_owned(),
+        &store,
+        &provider,
+    )
+    .await
+    .unwrap()
+    .is_none());
     let projected = get_review_file_diff_impl(
         analysis.scope.clone(),
         analysis.files[0].id.clone(),
@@ -618,7 +616,7 @@ fn cached_inbox_rows_leave_unavailable_provider_signals_unset() {
     let mut inputs = BTreeMap::new();
     inbox_rows(listing, &connections, None, &mut inputs).unwrap();
     assert_eq!(inputs.len(), 1, "one cached inbox row must become one ranking input");
-    let ranking = rank_pull_request_inbox(
+    let ranking = rank_cached_pull_request_inbox(
         &inputs.into_values().collect::<Vec<_>>(),
         &InboxRankingContext {
             evaluated_at: 1,

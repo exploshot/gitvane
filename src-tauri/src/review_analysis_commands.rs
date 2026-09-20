@@ -784,7 +784,7 @@ pub(crate) async fn rank_pull_request_inbox_impl(
     }
     let clock = SystemClock;
     let statuses =
-        account_statuses(&store, &accounts, &states, &[], &clock).await.map_err(IpcError::from)?;
+        account_statuses(store, &accounts, &states, &[], &clock).await.map_err(IpcError::from)?;
     rank_cached_pull_request_inbox(
         &inputs.into_values().collect::<Vec<_>>(),
         &InboxRankingContext {

@@ -38,6 +38,7 @@ const OP_FIND_LOCAL_BRANCH: &str = "find_local_branch";
 const OP_FIND_REMOTE_COMMIT: &str = "find_remote_commit";
 const OP_GRAPH_DESCENDANT: &str = "graph_descendant_of";
 const OP_BRANCH_NAME_IS_VALID: &str = "branch_name_is_valid";
+const OP_REMOTE_TRACKING_SNAPSHOT: &str = "remote_tracking_snapshot";
 
 const INVALID_REMOTE_NAME: &str = "remote name is not a well-formed git remote name";
 const INVALID_BRANCH_NAME: &str = "branch name is not a well-formed git branch name";
@@ -49,10 +50,27 @@ const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
     "a filesystem remote must not be handed network credentials";
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
 const CREDENTIAL_CALLBACK_FAILED: &str = "credential callback failed";
+const REMOTE_TRACKING_REF_PREFIX: &str = "refs/remotes/";
+const HEAD_REF_PREFIX: &str = "refs/heads/";
 
 pub use shared_types::{
     FetchOutcome, FetchRequest, PushOutcome, PushRequest, RefUpdate, RemoteEntry,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemoteTrackingSnapshot {
+    pub remote_ref_name: String,
+    pub sanitized_remote_url: String,
+    pub source_branch: String,
+    pub observed_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteTrackingSnapshotOutcome {
+    Snapshot(RemoteTrackingSnapshot),
+    InvalidReference,
+    MissingRemote,
+}
 
 pub(crate) enum RemoteEndpoint {
     Network(RemoteIdentity),
@@ -169,6 +187,88 @@ pub fn list_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
         });
     }
     Ok(entries)
+}
+
+pub fn capture_remote_tracking_snapshot(
+    repo_path: &str,
+    remote_ref_name: &str,
+) -> Result<RemoteTrackingSnapshotOutcome, Error> {
+    if !git2::Reference::is_valid_name(remote_ref_name)
+        || !remote_ref_name.starts_with(REMOTE_TRACKING_REF_PREFIX)
+    {
+        return Ok(RemoteTrackingSnapshotOutcome::InvalidReference);
+    }
+    let repository = open_repository_identity(repo_path)?;
+    let reference = match repository.find_reference(remote_ref_name) {
+        Ok(reference) => reference,
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            return Ok(RemoteTrackingSnapshotOutcome::InvalidReference);
+        }
+        Err(error) => return Err(git_err(OP_REMOTE_TRACKING_SNAPSHOT, error)),
+    };
+    let Some(oid) = reference.target() else {
+        return Ok(RemoteTrackingSnapshotOutcome::InvalidReference);
+    };
+    let remote_name = match repository.branch_remote_name(remote_ref_name) {
+        Ok(remote_name) => remote_name,
+        Err(_) => return Ok(RemoteTrackingSnapshotOutcome::MissingRemote),
+    };
+    let remote_name = match remote_name.as_str() {
+        Ok(remote_name) => remote_name,
+        Err(_) => return Ok(RemoteTrackingSnapshotOutcome::MissingRemote),
+    };
+    let remote = match repository.find_remote(remote_name) {
+        Ok(remote) => remote,
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            return Ok(RemoteTrackingSnapshotOutcome::MissingRemote);
+        }
+        Err(error) => return Err(git_err(OP_REMOTE_TRACKING_SNAPSHOT, error)),
+    };
+    let Some(fetch_spec) = remote
+        .refspecs()
+        .find(|spec| spec.direction() == Direction::Fetch && spec.dst_matches(remote_ref_name))
+    else {
+        return Ok(RemoteTrackingSnapshotOutcome::MissingRemote);
+    };
+    let source_ref = fetch_spec
+        .rtransform(remote_ref_name)
+        .map_err(|error| git_err(OP_REMOTE_TRACKING_SNAPSHOT, error))?;
+    let source_ref = match source_ref.as_str() {
+        Ok(source_ref) => source_ref,
+        Err(_) => return Ok(RemoteTrackingSnapshotOutcome::InvalidReference),
+    };
+    let Some(source_branch) = source_ref.strip_prefix(HEAD_REF_PREFIX) else {
+        return Ok(RemoteTrackingSnapshotOutcome::InvalidReference);
+    };
+    if source_branch.is_empty() {
+        return Ok(RemoteTrackingSnapshotOutcome::InvalidReference);
+    }
+    Ok(RemoteTrackingSnapshotOutcome::Snapshot(RemoteTrackingSnapshot {
+        remote_ref_name: remote_ref_name.to_owned(),
+        sanitized_remote_url: url_without_userinfo(fetch_url(&remote)?),
+        source_branch: source_branch.to_owned(),
+        observed_oid: oid.to_string(),
+    }))
+}
+
+fn open_repository_identity(repo_path: &str) -> Result<Repository, Error> {
+    let path = canonical_input_path(repo_path)?;
+    let repository = Repository::open(&path).map_err(|error| Error::Repo {
+        operation: OP_REMOTE_TRACKING_SNAPSHOT,
+        path: Some(path.clone()),
+        detail: error.message().to_string(),
+    })?;
+    let identity = repository.path().canonicalize().map_err(|error| Error::Repo {
+        operation: OP_REMOTE_TRACKING_SNAPSHOT,
+        path: Some(repository.path().to_path_buf()),
+        detail: error.to_string(),
+    })?;
+    if identity != path {
+        return Err(Error::Validation {
+            reason: "remote tracking snapshot requires the canonical git directory".to_string(),
+        });
+    }
+    Ok(repository)
 }
 
 pub fn fetch_remote(

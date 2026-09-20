@@ -1215,13 +1215,45 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             history_call_names(&snapshot.block).contains(REMOTE_BRANCH_REVIEW_SNAPSHOT_AT),
             "{REMOTE_BRANCH_REVIEW_SNAPSHOT} must execute the snapshot inside its admission"
         );
+        struct ClosureFinder<'ast> {
+            closure: Option<&'ast syn::ExprClosure>,
+        }
+        impl<'ast> Visit<'ast> for ClosureFinder<'ast> {
+            fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
+                if self.closure.is_none() {
+                    self.closure = Some(closure);
+                }
+                syn::visit::visit_expr_closure(self, closure);
+            }
+        }
+        let mut finder = ClosureFinder { closure: None };
+        finder.visit_block(&snapshot.block);
+        let closure = finder.closure.expect("admission dispatch must retain its closure");
+        let Some(syn::Pat::Ident(admitted_identity)) = closure.inputs.first() else {
+            panic!("admission closure must receive the admitted repository identity");
+        };
+        let syn::Expr::Block(closure_body) = closure.body.as_ref() else {
+            panic!("admission closure must invoke the snapshot helper directly");
+        };
+        let Some(syn::Stmt::Expr(syn::Expr::Call(call), _)) = closure_body.block.stmts.first()
+        else {
+            panic!("admission closure must call the snapshot helper");
+        };
+        let Some(syn::Expr::Path(argument)) = call.args.first() else {
+            panic!("snapshot helper must receive the admitted repository identity");
+        };
+        assert_eq!(
+            argument.path.segments.last().map(|segment| segment.ident.to_string()),
+            Some(admitted_identity.ident.to_string()),
+            "{REMOTE_BRANCH_REVIEW_SNAPSHOT} must pass the admitted identity, never its caller path"
+        );
         let snapshot_at = helpers
             .get(REMOTE_BRANCH_REVIEW_SNAPSHOT_AT)
             .unwrap_or_else(|| panic!("{REMOTE_BRANCH_REVIEW_SNAPSHOT_AT} is not defined"));
         let snapshot_calls = history_call_names(&snapshot_at.block);
         assert!(
-            snapshot_calls.contains("open") && snapshot_calls.contains("find_reference"),
-            "{REMOTE_BRANCH_REVIEW_SNAPSHOT_AT} must retain the real local repository read"
+            snapshot_calls.contains("capture_remote_tracking_snapshot"),
+            "{REMOTE_BRANCH_REVIEW_SNAPSHOT_AT} must read the selected tracking ref through git-engine"
         );
     }
 }

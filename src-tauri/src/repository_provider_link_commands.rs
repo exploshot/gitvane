@@ -2,7 +2,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use git2::{Direction, ErrorCode, Reference, Repository};
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::provider::ProviderRepository;
@@ -27,8 +26,6 @@ const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored t
 const REVERSE_LINK_OPERATION: &str = "resolve_reverse_repository_provider_link";
 const DANGLING_LINK_REPOSITORY: &str =
     "repository provider link references a repository that is absent";
-const REMOTE_REF_PREFIX: &str = "refs/remotes/";
-const REMOTE_BRANCH_REVIEW_SNAPSHOT_OPERATION: &str = "resolve_remote_branch_review_snapshot";
 pub const REVIEW_TAB_RESOLUTION_OPERATION: &str = "resolve_review_tab_repository";
 pub const REVIEW_TAB_ACCOUNT_NOT_IN_STORE: &str =
     "provider account for this connection is not recorded in the local store";
@@ -359,129 +356,46 @@ async fn snapshot_remote_branch_review(
     repo_path: String,
     remote_ref_name: String,
 ) -> Result<RemoteBranchReviewSnapshotOutcome, IpcError> {
-    let target = repo_path.clone();
     run_repository_identity_operation(repo_path, GitOperationKind::Read, move |canonical_git_dir| {
-        snapshot_remote_branch_review_at(&target, canonical_git_dir, remote_ref_name)
+        snapshot_remote_branch_review_at(canonical_git_dir, remote_ref_name)
     })
     .await
 }
 
 fn snapshot_remote_branch_review_at(
-    repo_path: &str,
     canonical_git_dir: std::path::PathBuf,
     remote_ref_name: String,
 ) -> shared_errors::Result<RemoteBranchReviewSnapshotOutcome> {
-    if !Reference::is_valid_name(&remote_ref_name)
-        || !remote_ref_name.starts_with(REMOTE_REF_PREFIX)
-    {
-        return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-            RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
-        ));
-    }
-    let repository = Repository::open(repo_path).map_err(|error| Error::Repo {
-        operation: REMOTE_BRANCH_REVIEW_SNAPSHOT_OPERATION,
-        path: Some(std::path::PathBuf::from(repo_path)),
-        detail: error.message().to_string(),
-    })?;
-    let reference = match repository.find_reference(&remote_ref_name) {
-        Ok(reference) => reference,
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-                RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
-            ));
-        }
-        Err(error) => {
-            return Err(Error::Git {
-                operation: REMOTE_BRANCH_REVIEW_SNAPSHOT_OPERATION,
-                detail: error.message().to_string(),
-            });
-        }
-    };
-    let Some(oid) = reference.target() else {
-        return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-            RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
-        ));
-    };
-    let remote_name = match repository.branch_remote_name(&remote_ref_name) {
-        Ok(remote_name) => remote_name,
-        Err(_) => {
-            return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-                RemoteBranchReviewUnavailableReason::MissingSelectedRemote,
-            ));
-        }
-    };
-    let remote_name = match remote_name.as_str() {
-        Ok(remote_name) => remote_name,
-        Err(_) => {
-            return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-                RemoteBranchReviewUnavailableReason::MissingSelectedRemote,
-            ));
-        }
-    };
-    let remote = match repository.find_remote(remote_name) {
-        Ok(remote) => remote,
-        Err(error) if error.code() == ErrorCode::NotFound => {
-            return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-                RemoteBranchReviewUnavailableReason::MissingSelectedRemote,
-            ));
-        }
-        Err(error) => {
-            return Err(Error::Git {
-                operation: REMOTE_BRANCH_REVIEW_SNAPSHOT_OPERATION,
-                detail: error.message().to_string(),
-            });
-        }
-    };
-    let Some(fetch_spec) = remote
-        .refspecs()
-        .find(|spec| spec.direction() == Direction::Fetch && spec.dst_matches(&remote_ref_name))
-    else {
-        return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-            RemoteBranchReviewUnavailableReason::MissingSelectedRemote,
-        ));
-    };
-    let source_ref = fetch_spec.rtransform(&remote_ref_name).map_err(|error| Error::Git {
-        operation: REMOTE_BRANCH_REVIEW_SNAPSHOT_OPERATION,
-        detail: error.message().to_string(),
-    })?;
-    let source_ref = match source_ref.as_str() {
-        Ok(source_ref) => source_ref,
-        Err(_) => {
-            return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-                RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
-            ));
-        }
-    };
-    let Some(source_branch) = source_ref.strip_prefix("refs/heads/") else {
-        return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-            RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
-        ));
-    };
-    if source_branch.is_empty() {
-        return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-            RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
-        ));
-    }
-    let remotes = git_engine::list_remotes(repo_path)?;
-    let Some(remote_url) = remotes
-        .into_iter()
-        .find(|entry| entry.name == remote_name)
-        .map(|entry| entry.sanitized_url)
-    else {
-        return Ok(RemoteBranchReviewSnapshotOutcome::Unavailable(
-            RemoteBranchReviewUnavailableReason::MissingSelectedRemote,
-        ));
-    };
+    let snapshot = git_engine::capture_remote_tracking_snapshot(
+        canonical_git_dir
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?,
+        &remote_ref_name,
+    )?;
     let canonical_git_dir = canonical_git_dir
         .to_str()
         .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?;
-    Ok(RemoteBranchReviewSnapshotOutcome::Snapshot(RemoteBranchReviewSnapshot {
-        canonical_git_dir: canonical_git_dir.to_string(),
-        remote_ref_name,
-        remote_url,
-        source_branch: source_branch.to_string(),
-        observed_oid: oid.to_string(),
-    }))
+    Ok(match snapshot {
+        git_engine::RemoteTrackingSnapshotOutcome::Snapshot(snapshot) => {
+            RemoteBranchReviewSnapshotOutcome::Snapshot(RemoteBranchReviewSnapshot {
+                canonical_git_dir: canonical_git_dir.to_string(),
+                remote_ref_name: snapshot.remote_ref_name,
+                remote_url: snapshot.sanitized_remote_url,
+                source_branch: snapshot.source_branch,
+                observed_oid: snapshot.observed_oid,
+            })
+        }
+        git_engine::RemoteTrackingSnapshotOutcome::InvalidReference => {
+            RemoteBranchReviewSnapshotOutcome::Unavailable(
+                RemoteBranchReviewUnavailableReason::InvalidRemoteReference,
+            )
+        }
+        git_engine::RemoteTrackingSnapshotOutcome::MissingRemote => {
+            RemoteBranchReviewSnapshotOutcome::Unavailable(
+                RemoteBranchReviewUnavailableReason::MissingSelectedRemote,
+            )
+        }
+    })
 }
 
 async fn resolve_remote_branch_review_provider_target(

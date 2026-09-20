@@ -28,6 +28,7 @@ const CONNECTION_ID: &str = "remote-branch-review-command";
 const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "fixture/repository";
 const ACCOUNT_ID: &str = "fixture-account";
+const SUBSTITUTED_FULL_PATH: &str = "substituted/repository";
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -211,6 +212,47 @@ fn request(repo_path: String, observed_oid: String) -> ResolveRemoteBranchReview
         remote_ref_name: "refs/remotes/origin/topic".to_owned(),
         expected_oid: observed_oid,
     }
+}
+
+#[test]
+fn remote_snapshot_uses_the_admitted_git_identity_after_path_substitution() {
+    let (_admitted, admitted_path, admitted_oid) = admitted_tracking_repository();
+    let (_substituted, substituted_path, _) = admitted_tracking_repository();
+    let substituted = git2::Repository::open(&substituted_path).unwrap();
+    substituted.remote_set_url("origin", "git@github.com:substituted/repository.git").unwrap();
+    let admitted_identity = git_engine::repository_identity(&admitted_path).unwrap();
+    let substituted_identity = git_engine::repository_identity(&substituted_path).unwrap();
+
+    let snapshot =
+        snapshot_remote_branch_review_at(admitted_identity, "refs/remotes/origin/topic".to_owned())
+            .unwrap();
+    let RemoteBranchReviewSnapshotOutcome::Snapshot(snapshot) = snapshot else {
+        panic!("admitted tracking ref must remain available");
+    };
+    assert_eq!(snapshot.remote_url, "git@github.com:fixture/repository.git");
+    assert_eq!(snapshot.observed_oid, admitted_oid);
+    let substituted_snapshot = git_engine::capture_remote_tracking_snapshot(
+        substituted_identity.to_str().unwrap(),
+        "refs/remotes/origin/topic",
+    )
+    .unwrap();
+    let git_engine::RemoteTrackingSnapshotOutcome::Snapshot(substituted_snapshot) =
+        substituted_snapshot
+    else {
+        panic!("substituted tracking ref must remain available");
+    };
+    assert_eq!(
+        providers::parse_remote_repository_identity(&substituted_snapshot.sanitized_remote_url)
+            .unwrap()
+            .full_path(),
+        SUBSTITUTED_FULL_PATH,
+    );
+    let admitted_identity =
+        repository_identity_from_directory(std::path::Path::new(&admitted_path)).unwrap();
+    let substituted_identity =
+        repository_identity_from_directory(std::path::Path::new(&substituted_path)).unwrap();
+    remove_repository_grant(admitted_identity.as_str()).unwrap();
+    remove_repository_grant(substituted_identity.as_str()).unwrap();
 }
 
 #[tokio::test]

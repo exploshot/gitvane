@@ -196,7 +196,7 @@ class LaneWiring(unittest.TestCase):
         self.assertEqual(len(targets), len(set(targets)))
         self.assertIn('sql_schema_conformance', targets)
 
-    def test_review_contracts_builds_then_runs_the_two_external_wire_harnesses(self):
+    def test_review_contracts_builds_then_runs_each_contract_harness_once(self):
         lane = re.search(r'async reviewContracts\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(lane)
         body = lane.group(1)
@@ -205,7 +205,12 @@ class LaneWiring(unittest.TestCase):
         self.assertIn("'--locked', '-p', 'shared-types'", body)
         self.assertNotIn("'--no-run'", body)
         targets = re.findall(r"'--test', '(\w+)'", body)
-        self.assertEqual(targets, ['local_review', 'repository_provider_link'])
+        self.assertEqual(
+            targets,
+            ['local_review', 'repository_provider_link', 'lease_settlement', 'lease_settlement_error'],
+        )
+        self.assertIn("'-p', 'shared-errors', '--test', 'lease_settlement'", body)
+        self.assertIn("'-p', 'ngg', '--test', 'lease_settlement_error'", body)
         makefile = (ROOT / 'Makefile').read_text()
         target = re.search(r'\ntest-review-contracts: gate-lock-acquire\n((?:\t[^\n]*\n)+)', makefile)
         self.assertIsNotNone(target)

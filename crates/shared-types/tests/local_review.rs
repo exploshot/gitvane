@@ -1,5 +1,6 @@
 use serde_json::{json, Value};
 use shared_types::local_review::*;
+use shared_types::{DiffContext, DiffFile, DiffFileStatus, DiffTarget};
 
 fn oid(value: &str) -> LocalCommitOid {
     LocalCommitOid::new(value)
@@ -253,4 +254,119 @@ fn opaque_ids_reject_non_string_wire_values() {
         let value = json!({"repository_identity":bad,"id":"p","title":"t","state":"open","base_oid":"b","head_oid":"h","revision":1,"revision_oid":"v"});
         assert!(serde_json::from_value::<LocalPullRequestRecord>(value).is_err());
     }
+}
+
+#[test]
+fn diff_outcomes_round_trip_and_preserve_authoritative_record() {
+    let diff = LocalPullRequestDiff {
+        record: record(LocalPullRequestState::Open),
+        files: vec![DiffFile {
+            context: Some(DiffContext {
+                id: "exact-tree-pair".into(),
+                target: DiffTarget::TreeToTree { old_sha: "base".into(), new_sha: "head".into() },
+                old_path_bytes: None,
+                new_path_bytes: None,
+                old_line_count: 1,
+                new_line_count: 1,
+            }),
+            context_unavailable_reason: None,
+            old_path: Some("file.txt".into()),
+            new_path: Some("file.txt".into()),
+            status: DiffFileStatus::Modified,
+            binary: false,
+            hunks: vec![],
+        }],
+    };
+    for value in [
+        ReadLocalPullRequestDiffOutcome::Found { diff },
+        ReadLocalPullRequestDiffOutcome::Refused {
+            reason: LocalPullRequestDiffRefusal::Changed {
+                expected_revision_oid: rev("expected"),
+                observed_revision_oid: Some(rev("observed")),
+            },
+        },
+        ReadLocalPullRequestDiffOutcome::Refused { reason: LocalPullRequestDiffRefusal::Missing },
+        ReadLocalPullRequestDiffOutcome::Refused {
+            reason: LocalPullRequestDiffRefusal::Corrupt { cause: "bad".into() },
+        },
+    ] {
+        let json = serde_json::to_value(&value).expect("serialize diff outcome");
+        let restored: ReadLocalPullRequestDiffOutcome =
+            serde_json::from_value(json.clone()).expect("deserialize diff outcome");
+        assert_eq!(serde_json::to_value(restored).expect("re-serialize diff outcome"), json);
+    }
+}
+
+#[test]
+fn diff_wire_variants_reject_unknown_tags_and_fields() {
+    let found = json!({
+        "kind": "Found",
+        "data": {
+            "diff": {
+                "record": serde_json::to_value(record(LocalPullRequestState::Open))
+                    .expect("serialize record"),
+                "files": [],
+            },
+        },
+    });
+    let mut unknown_outcome = found.clone();
+    unknown_outcome["kind"] = Value::String("Unknown".into());
+    assert!(serde_json::from_value::<ReadLocalPullRequestDiffOutcome>(unknown_outcome).is_err());
+    let mut extra_found = found.clone();
+    extra_found["data"]["unexpected"] = Value::Bool(true);
+    assert!(serde_json::from_value::<ReadLocalPullRequestDiffOutcome>(extra_found).is_err());
+    let mut extra_diff = found;
+    extra_diff["data"]["diff"]["unexpected"] = Value::Bool(true);
+    assert!(serde_json::from_value::<ReadLocalPullRequestDiffOutcome>(extra_diff).is_err());
+
+    let refusals = [
+        json!({"kind":"Changed","data":{"expected_revision_oid":"expected","observed_revision_oid":"observed"}}),
+        json!({"kind":"Missing"}),
+        json!({"kind":"Corrupt","data":{"cause":"bad"}}),
+    ];
+    assert!(!refusals.is_empty());
+    for refusal in refusals {
+        let mut unknown = refusal.clone();
+        unknown["kind"] = Value::String("Unknown".into());
+        assert!(serde_json::from_value::<LocalPullRequestDiffRefusal>(unknown).is_err());
+        let invalid_payload = if refusal["kind"] == "Missing" {
+            json!({"kind":"Missing","data":{"unexpected":true}})
+        } else {
+            let mut value = refusal.clone();
+            value["data"]["unexpected"] = Value::Bool(true);
+            value
+        };
+        assert!(serde_json::from_value::<LocalPullRequestDiffRefusal>(invalid_payload).is_err());
+        let mut refused = json!({"kind":"Refused","data":{"reason":refusal}});
+        refused["data"]["unexpected"] = Value::Bool(true);
+        assert!(serde_json::from_value::<ReadLocalPullRequestDiffOutcome>(refused).is_err());
+    }
+}
+
+#[test]
+fn local_review_ipc_graph_is_exported() {
+    fn exported<T: specta::Type>() {}
+    exported::<LocalRepositoryIdentity>();
+    exported::<LocalPullRequestId>();
+    exported::<LocalCommitOid>();
+    exported::<LocalPullRequestRevisionOid>();
+    exported::<LocalPullRequestRecord>();
+    exported::<LocalPullRequestState>();
+    exported::<LocalPullRequestSource>();
+    exported::<CreateLocalPullRequestRequest>();
+    exported::<AdvanceLocalPullRequestHeadRequest>();
+    exported::<OpenLocalPullRequestRequest>();
+    exported::<ListLocalPullRequestsRequest>();
+    exported::<ReadLocalPullRequestDiffRequest>();
+    exported::<LocalPullRequestProjection>();
+    exported::<LocalPullRequestCreateOutcome>();
+    exported::<LocalPullRequestOpenOutcome>();
+    exported::<LocalPullRequestListOutcome>();
+    exported::<LocalPullRequestAdvanceOutcome>();
+    exported::<LocalPullRequestCreateRefusal>();
+    exported::<LocalPullRequestAdvanceRefusal>();
+    exported::<LocalPullRequestReadRefusal>();
+    exported::<LocalPullRequestDiff>();
+    exported::<ReadLocalPullRequestDiffOutcome>();
+    exported::<LocalPullRequestDiffRefusal>();
 }

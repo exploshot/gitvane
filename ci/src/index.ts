@@ -401,6 +401,8 @@ export class Ci {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-types', '--test', 'local_review', '--test', 'repository_provider_link', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'lease_settlement', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'lease_settlement_error', '--no-fail-fast'])
       .stdout()
   }
 

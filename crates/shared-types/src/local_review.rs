@@ -1,8 +1,11 @@
 use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::DiffFile;
 
 macro_rules! opaque_id {
     ($name:ident) => {
-        #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+        #[derive(Clone, Debug, Deserialize, Eq, Hash, PartialEq, Serialize, Type)]
         #[serde(transparent)]
         pub struct $name(String);
         impl $name {
@@ -21,7 +24,7 @@ opaque_id!(LocalPullRequestId);
 opaque_id!(LocalCommitOid);
 opaque_id!(LocalPullRequestRevisionOid);
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(deny_unknown_fields)]
 pub struct LocalPullRequestRecord {
     pub repository_identity: LocalRepositoryIdentity,
@@ -34,21 +37,21 @@ pub struct LocalPullRequestRecord {
     pub revision_oid: LocalPullRequestRevisionOid,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum LocalPullRequestState {
     Open,
     Closed,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestSource {
     Commit { oid: LocalCommitOid },
     Branch { name: String },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(deny_unknown_fields)]
 pub struct CreateLocalPullRequestRequest {
     pub repository_path: String,
@@ -57,7 +60,7 @@ pub struct CreateLocalPullRequestRequest {
     pub base: LocalPullRequestSource,
     pub head: LocalPullRequestSource,
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(deny_unknown_fields)]
 pub struct AdvanceLocalPullRequestHeadRequest {
     pub repository_path: String,
@@ -65,18 +68,18 @@ pub struct AdvanceLocalPullRequestHeadRequest {
     pub expected_revision_oid: LocalPullRequestRevisionOid,
     pub head: LocalPullRequestSource,
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(deny_unknown_fields)]
 pub struct OpenLocalPullRequestRequest {
     pub repository_path: String,
     pub id: LocalPullRequestId,
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(deny_unknown_fields)]
 pub struct ListLocalPullRequestsRequest {
     pub repository_path: String,
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(deny_unknown_fields)]
 pub struct ReadLocalPullRequestDiffRequest {
     pub repository_path: String,
@@ -84,45 +87,45 @@ pub struct ReadLocalPullRequestDiffRequest {
     pub expected_revision_oid: LocalPullRequestRevisionOid,
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestProjection {
     Current,
     RebuildPending { authoritative_revision_oid: LocalPullRequestRevisionOid },
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestCreateOutcome {
     Created { record: LocalPullRequestRecord, projection: LocalPullRequestProjection },
     Refused { reason: LocalPullRequestCreateRefusal },
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestOpenOutcome {
     Found { record: LocalPullRequestRecord },
     Missing,
     Refused { reason: LocalPullRequestReadRefusal },
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestListOutcome {
     Listed { records: Vec<LocalPullRequestRecord> },
     Refused { reason: LocalPullRequestReadRefusal },
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestAdvanceOutcome {
     Advanced { record: LocalPullRequestRecord, projection: LocalPullRequestProjection },
     Refused { reason: LocalPullRequestAdvanceRefusal },
 }
 
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestCreateRefusal {
     AlreadyExists { observed_revision_oid: Option<LocalPullRequestRevisionOid> },
     Busy,
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestAdvanceRefusal {
     Changed {
@@ -135,9 +138,36 @@ pub enum LocalPullRequestAdvanceRefusal {
         cause: String,
     },
 }
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalPullRequestReadRefusal {
     NamespaceLimit { observed_at_least: u64, max: u64 },
     Corrupt { cause: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[serde(deny_unknown_fields)]
+pub struct LocalPullRequestDiff {
+    pub record: LocalPullRequestRecord,
+    pub files: Vec<DiffFile>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[serde(tag = "kind", content = "data", deny_unknown_fields)]
+pub enum ReadLocalPullRequestDiffOutcome {
+    Found { diff: LocalPullRequestDiff },
+    Refused { reason: LocalPullRequestDiffRefusal },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(tag = "kind", content = "data", deny_unknown_fields)]
+pub enum LocalPullRequestDiffRefusal {
+    Changed {
+        expected_revision_oid: LocalPullRequestRevisionOid,
+        observed_revision_oid: Option<LocalPullRequestRevisionOid>,
+    },
+    Missing,
+    Corrupt {
+        cause: String,
+    },
 }

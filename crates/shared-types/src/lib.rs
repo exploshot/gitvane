@@ -35,10 +35,11 @@ pub use local_review::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
     ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,
     LocalPullRequestAdvanceRefusal, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
-    LocalPullRequestId, LocalPullRequestListOutcome, LocalPullRequestOpenOutcome,
-    LocalPullRequestProjection, LocalPullRequestReadRefusal, LocalPullRequestRecord,
-    LocalPullRequestRevisionOid, LocalPullRequestSource, LocalPullRequestState,
-    LocalRepositoryIdentity, OpenLocalPullRequestRequest, ReadLocalPullRequestDiffRequest,
+    LocalPullRequestDiff, LocalPullRequestDiffRefusal, LocalPullRequestId,
+    LocalPullRequestListOutcome, LocalPullRequestOpenOutcome, LocalPullRequestProjection,
+    LocalPullRequestReadRefusal, LocalPullRequestRecord, LocalPullRequestRevisionOid,
+    LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
+    OpenLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
 };
 
 pub mod identity;

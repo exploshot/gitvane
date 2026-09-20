@@ -7,7 +7,7 @@ use store::{open_migrated, sql_database_path};
 
 use crate::sql_support::{
     added_names, applied_migration_versions, apply_next_migration, open_before_review_analysis,
-    revert_through, scratch, seed_chain, seeded_oid, user_table_names,
+    revert_through, scratch, seed_chain_before_review_publication, seeded_oid, user_table_names,
 };
 
 #[derive(diesel::QueryableByName)]
@@ -62,7 +62,7 @@ fn review_analysis_migration_adds_the_five_private_projection_tables() {
     let directory = scratch();
     let mut connection = open_before_review_analysis(directory.path());
     let seeded_head = seeded_oid("b2");
-    seed_chain(&mut connection, &seeded_head);
+    seed_chain_before_review_publication(&mut connection, &seeded_head);
     let before = user_table_names(&mut connection);
     assert!(!before.is_empty(), "the migration seam must begin with application tables");
     let existing_before: Vec<&str> = REVIEW_ANALYSIS_TABLES
@@ -313,7 +313,7 @@ fn review_publication_migration_round_trips_nonempty_and_refuses_lossy_down() {
     let directory = scratch();
     let mut connection = open_before_review_analysis(directory.path());
     let seeded_head = seeded_oid("b2");
-    seed_chain(&mut connection, &seeded_head);
+    seed_chain_before_review_publication(&mut connection, &seeded_head);
     let head = seeded_head.as_str();
     assert_eq!(apply_next_migration(&mut connection), REVIEW_ANALYSIS_VERSION);
 

@@ -300,6 +300,56 @@ pub fn seed_chain(connection: &mut SqliteConnection, head: &CommitOid) {
     store::upsert_pull_request(connection, &pull_request(head)).expect("pull request written");
 }
 
+pub fn seed_chain_before_review_publication(connection: &mut SqliteConnection, head: &CommitOid) {
+    let repository = repository();
+    let worktree = worktree();
+    let account = provider_account();
+    let provider_repository = provider_repository();
+    let pull_request = pull_request(head);
+    let statements = format!(
+        "INSERT INTO repository (id, canonical_git_dir, display_name, last_opened_at, pinned_rank) \
+         VALUES ('{}', '{}', '{}', {}, 1); \
+         INSERT INTO worktree (id, repository_id, last_known_path, last_seen_at, presence) \
+         VALUES ('{}', '{}', '{}', {}, 'present'); \
+         INSERT INTO provider_account \
+         (id, provider_kind, deployment, host, remote_account_id, credential_reference, login) \
+         VALUES ('{}', 'github', 'cloud', '{}', '{}', '{}', '{}'); \
+         INSERT INTO provider_repository \
+         (id, provider_account_id, remote_repository_id, display_name, full_path) \
+         VALUES ('{}', '{}', '{}', '{}', '{}'); \
+         INSERT INTO pull_request \
+         (id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, \
+          fetched_at, base_oid, author, labels_json, review_decision, provider_updated_at) \
+         VALUES ('{}', '{}', '{}', {}, '{}', 'open', '{}', {}, NULL, NULL, NULL, NULL, NULL);",
+        repository.id.as_str(),
+        repository.canonical_git_dir.as_str(),
+        repository.display_name,
+        repository.last_opened_at,
+        worktree.id.as_str(),
+        worktree.repository_id.as_str(),
+        worktree.last_known_path.as_str(),
+        worktree.last_seen_at,
+        account.id.as_str(),
+        account.host.as_str(),
+        account.remote_account_id,
+        account.credential_reference.as_str(),
+        PROVIDER_ACCOUNT_LOGIN,
+        provider_repository.id.as_str(),
+        provider_repository.provider_account_id.as_str(),
+        provider_repository.remote_repository_id,
+        provider_repository.display_name,
+        provider_repository.full_path,
+        pull_request.id.as_str(),
+        pull_request.provider_repository_id.as_str(),
+        pull_request.remote_pull_request_id,
+        pull_request.number,
+        pull_request.title,
+        pull_request.head_oid.as_str(),
+        pull_request.fetched_at,
+    );
+    connection.batch_execute(&statements).expect("historical seed chain written");
+}
+
 pub const PROVIDER_REPOSITORY_INSERT_BEFORE_FULL_PATH: &str =
     "INSERT INTO provider_repository (id, provider_account_id, remote_repository_id, display_name) \
      VALUES ($1, $2, $3, $4)";

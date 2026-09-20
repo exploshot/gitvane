@@ -8,6 +8,7 @@ pub mod issue_tracker_commands;
 #[cfg(target_os = "linux")]
 pub mod linux_display;
 pub mod local_clone;
+pub mod local_pull_request_commands;
 pub mod oauth_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
@@ -84,6 +85,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             review_analysis_commands::get_review_node_expansions,
             review_analysis_commands::rank_pull_request_inbox,
             review_analysis_commands::get_review_file_diff,
+            local_pull_request_commands::create_local_pull_request,
+            local_pull_request_commands::advance_local_pull_request,
+            local_pull_request_commands::open_local_pull_request,
+            local_pull_request_commands::list_local_pull_requests,
+            local_pull_request_commands::read_local_pull_request_diff,
             oauth_commands::get_provider_oauth_availability,
             oauth_commands::begin_provider_sign_in,
             oauth_commands::poll_provider_sign_in,
@@ -187,6 +193,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::revoke_repository_grant,
             repository_provider_link_commands::resolve_repository_provider_link,
             repository_provider_link_commands::resolve_local_repository_for_provider_remote,
+            repository_provider_link_commands::resolve_remote_branch_review,
             repository_provider_link_commands::resolve_review_tab_repository,
             remote_connections::register_window,
             remote_connections::connect,

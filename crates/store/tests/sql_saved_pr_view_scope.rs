@@ -360,8 +360,8 @@ fn a_pre_migration_unscoped_view_is_evaluable_afterwards() {
     pr2.number = 2;
     pr2.remote_pull_request_id = "pr-23".to_string();
     pr2.state = store::PullRequestState::Closed;
-    store::upsert_pull_request(&mut connection, &pr1).expect("pr1 inserted");
-    store::upsert_pull_request(&mut connection, &pr2).expect("pr2 inserted");
+    insert_pull_request_before_review_publication(&mut connection, &pr1);
+    insert_pull_request_before_review_publication(&mut connection, &pr2);
 
     let pre_view_id = seeded_id("41");
     let pre_view_name = "legacy open prs";
@@ -392,6 +392,25 @@ fn a_pre_migration_unscoped_view_is_evaluable_afterwards() {
     assert_eq!(matched.pull_requests.len(), LEGACY_MATCH_POPULATION);
     assert_eq!(matched.pull_requests[0].id, pr1.id);
     assert!(!matched.truncated);
+}
+
+fn insert_pull_request_before_review_publication(
+    connection: &mut SqliteConnection,
+    pull_request: &store::PullRequestRecord,
+) {
+    diesel::sql_query(
+        "INSERT INTO pull_request (id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, fetched_at, base_oid, author, labels_json, review_decision, provider_updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL)",
+    )
+    .bind::<diesel::sql_types::Text, _>(pull_request.id.as_str())
+    .bind::<diesel::sql_types::Text, _>(pull_request.provider_repository_id.as_str())
+    .bind::<diesel::sql_types::Text, _>(pull_request.remote_pull_request_id.as_str())
+    .bind::<diesel::sql_types::Integer, _>(pull_request.number)
+    .bind::<diesel::sql_types::Text, _>(pull_request.title.as_str())
+    .bind::<diesel::sql_types::Text, _>(pull_request.state.as_str())
+    .bind::<diesel::sql_types::Text, _>(pull_request.head_oid.as_str())
+    .bind::<diesel::sql_types::BigInt, _>(pull_request.fetched_at)
+    .execute(connection)
+    .expect("historical pull request inserted");
 }
 
 #[test]

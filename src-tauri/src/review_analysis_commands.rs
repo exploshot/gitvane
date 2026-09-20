@@ -19,10 +19,10 @@ use review_analysis::{
 };
 use shared_errors::Error;
 use shared_types::{
-    InboxRanking, PrInboxBucket, PrInboxRow, ReviewAnalysis, ReviewAnalysisScope, ReviewDensity,
-    ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason, ReviewNoTextualChangeReason,
-    ReviewNodeId, SetReviewDensityRequest, SetReviewNodeExpandedRequest, WorkspaceReview,
-    PR_INBOX_LIST_LIMIT,
+    DiffFile, InboxRanking, PrInboxBucket, PrInboxRow, ReviewAnalysis, ReviewAnalysisScope,
+    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason,
+    ReviewNoTextualChangeReason, ReviewNodeId, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
 };
 use tauri::State;
 
@@ -634,7 +634,7 @@ pub async fn get_review_file_diff(
     file_id: String,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
-) -> Result<Option<shared_types::DiffFile>, IpcError> {
+) -> Result<Option<DiffFile>, IpcError> {
     get_review_file_diff_impl(scope, file_id, &store, &provider).await
 }
 
@@ -784,7 +784,7 @@ pub(crate) async fn rank_pull_request_inbox_impl(
     }
     let clock = SystemClock;
     let statuses =
-        account_statuses(&store, &accounts, &states, &[], &clock).await.map_err(IpcError::from)?;
+        account_statuses(store, &accounts, &states, &[], &clock).await.map_err(IpcError::from)?;
     rank_cached_pull_request_inbox(
         &inputs.into_values().collect::<Vec<_>>(),
         &InboxRankingContext {

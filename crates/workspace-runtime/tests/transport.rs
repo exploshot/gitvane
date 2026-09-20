@@ -1,4 +1,7 @@
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
+#[path = "common/guarded_execution.rs"]
+mod guarded_execution;
+use guarded_execution::execute_transport;
 use shared_errors::Error;
 use shared_types::{FetchRequest, JobId, PullPolicy, PullRequest, PullStatus, PushRequest};
 use std::sync::{
@@ -10,7 +13,7 @@ use workspace_runtime::reads::{execute_read, ReadOperation, ReadServices};
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
-use workspace_runtime::transport::{execute_transport, TransportOperation};
+use workspace_runtime::transport::TransportOperation;
 
 #[derive(Default)]
 struct Credentials(AtomicUsize);

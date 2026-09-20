@@ -24,6 +24,12 @@ const OPERATION_INSERT: &str = "INSERT INTO stack_operation \
 const STEP_INSERT: &str = "INSERT INTO stack_operation_step \
      (operation_id, ordinal, branch_name, action_json, state) \
      VALUES ($1, $2, $3, $4, 'applied')";
+const V23_OPERATION_INSERT: &str = "INSERT INTO stack_operation \
+     (id, stack_id, repository_identity, kind, state, paused_json, failure_detail, created_at, updated_at) \
+     VALUES ($1, $2, $3, 'restack', 'planned', NULL, NULL, 0, 0)";
+const V23_STEP_INSERT: &str = "INSERT INTO stack_operation_step \
+     (operation_id, ordinal, branch_name, action_json, state, resolution) \
+     VALUES ($1, $2, $3, $4, 'pending', $5)";
 
 fn insert_legacy_operation(connection: &mut SqliteConnection) {
     diesel::sql_query(OPERATION_INSERT)
@@ -41,6 +47,32 @@ fn insert_legacy_operation(connection: &mut SqliteConnection) {
             .bind::<diesel::sql_types::Text, _>(LEGACY_ACTION_JSON)
             .execute(connection)
             .expect("legacy stack operation step inserted");
+    }
+}
+
+fn insert_operation_at_v23(
+    connection: &mut SqliteConnection,
+    operation: &store::StackOperationRecord,
+) {
+    diesel::sql_query(V23_OPERATION_INSERT)
+        .bind::<diesel::sql_types::Text, _>(operation.id.as_str())
+        .bind::<diesel::sql_types::Text, _>(operation.stack_id.as_str())
+        .bind::<diesel::sql_types::Text, _>(operation.repository_identity.as_str())
+        .execute(connection)
+        .expect("v23 operation inserted");
+    for step in &operation.steps {
+        let resolution = match step.ordinal {
+            0 => Some("synthetic_anchor"),
+            _ => Some("cherry_pick"),
+        };
+        diesel::sql_query(V23_STEP_INSERT)
+            .bind::<diesel::sql_types::Text, _>(operation.id.as_str())
+            .bind::<diesel::sql_types::Integer, _>(step.ordinal)
+            .bind::<diesel::sql_types::Text, _>(step.branch_name.as_str())
+            .bind::<diesel::sql_types::Text, _>(LEGACY_ACTION_JSON)
+            .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(resolution)
+            .execute(connection)
+            .expect("v23 step inserted");
     }
 }
 
@@ -131,7 +163,7 @@ fn reverting_the_resolution_migration_drops_the_column_and_keeps_every_step() {
             ),
         ],
     );
-    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+    insert_operation_at_v23(&mut connection, &operation);
     let stored = resolutions_in_order(&mut connection);
     assert_eq!(stored.len(), LEGACY_STEPS, "the journal must hold the steps this test reverts");
     assert_eq!(stored, vec![Some("synthetic_anchor".to_string()), Some("cherry_pick".to_string())]);

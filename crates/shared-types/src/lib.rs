@@ -28,8 +28,19 @@ pub mod remote_protocol;
 pub mod remote_workers;
 
 pub mod endpoint;
+pub mod local_review;
 
 pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
+pub use local_review::{
+    AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
+    ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,
+    LocalPullRequestAdvanceRefusal, LocalPullRequestCreateOutcome, LocalPullRequestCreateRefusal,
+    LocalPullRequestDiff, LocalPullRequestDiffRefusal, LocalPullRequestId,
+    LocalPullRequestListOutcome, LocalPullRequestOpenOutcome, LocalPullRequestProjection,
+    LocalPullRequestReadRefusal, LocalPullRequestRecord, LocalPullRequestRevisionOid,
+    LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
+    OpenLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
+};
 
 pub mod identity;
 
@@ -1005,5 +1016,7 @@ pub use issue_tracker::{
 mod repository_provider_link;
 pub use repository_provider_link::{
     ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, LinkedProviderRepository,
-    ReverseRepositoryLinkResolution, ReviewTabRepositoryResolution, UnrecognizedRemote,
+    RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
+    ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution,
+    ReviewTabRepositoryResolution, UnrecognizedRemote,
 };

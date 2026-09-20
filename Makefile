@@ -34,7 +34,7 @@ GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 
-.PHONY: fmt lint test test-fe verify-fast verify generate-types capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release
+.PHONY: fmt lint test test-fe verify-fast verify generate-types capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases
 
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
@@ -142,10 +142,14 @@ check-tauri-mcp:
 test-history-index:
 	$(DAGGER_RUN) history-index-tests --source=.
 
-.PHONY: test-desktop-leases
+.PHONY: test-desktop-leases test-review-integration
 test-desktop-leases: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) desktop-leases --source=.
+
+test-review-integration: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) review-integration-tests --source=. --run-id="$(LANE_RUN_ID)"
 
 .PHONY: test-watch-recovery
 test-watch-recovery: gate-lock-acquire
@@ -156,6 +160,16 @@ test-watch-recovery: gate-lock-acquire
 test-lease-contracts: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) lease-contracts --source=.
+
+.PHONY: test-repository-leases
+test-repository-leases: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) repository-lease-tests --source=. --run-id="$(LANE_RUN_ID)"
+
+.PHONY: test-review-contracts
+test-review-contracts: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) review-contracts --source=.
 
 .PHONY: test-daemon-lifecycle
 test-daemon-lifecycle: gate-lock-acquire

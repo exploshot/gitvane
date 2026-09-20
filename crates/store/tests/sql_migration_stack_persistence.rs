@@ -269,9 +269,14 @@ fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_rev
     )
     .expect("load after delete")
     .is_none());
-    assert!(store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
-        .expect("operation read after cascade")
-        .is_some());
+    assert_eq!(
+        store::sql_schema::stack_operation::table
+            .filter(store::sql_schema::stack_operation::id.eq(&operation.id))
+            .count()
+            .get_result::<i64>(&mut connection)
+            .expect("operation row after cascade"),
+        1
+    );
 
     revert_after(&mut connection, STACK_VERSION);
     let seeded = user_table_names(&mut connection);

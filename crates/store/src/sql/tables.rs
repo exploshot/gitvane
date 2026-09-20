@@ -12,6 +12,7 @@ pub const PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE: &str =
 pub const PULL_REQUEST_REVIEWER_TABLE: &str = "pull_request_reviewer";
 pub const PULL_REQUEST_SYNC_STATE_TABLE: &str = "pull_request_sync_state";
 pub const REVIEW_DRAFT_TABLE: &str = "review_draft";
+pub const LOCAL_PULL_REQUEST_PROJECTION_TABLE: &str = "local_pull_request_projection";
 pub const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
 pub const REVIEW_ANALYSIS_NODE_EXPANSION_TABLE: &str = "review_analysis_node_expansion";
 pub const REVIEW_ANALYSIS_SETTINGS_TABLE: &str = "review_analysis_settings";
@@ -45,7 +46,7 @@ pub const DURABLE_ACCOUNT_REGISTRY_TABLE: &str = "durable_account_registry";
 pub const DURABLE_TRACKER_CONNECTIONS_TABLE: &str = "durable_tracker_connections";
 pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
-pub const SQL_TABLE_NAMES: [&str; 44] = [
+pub const SQL_TABLE_NAMES: [&str; 45] = [
     DURABLE_APP_SETTINGS_TABLE,
     DURABLE_WORKSPACE_SESSION_TABLE,
     DURABLE_WORKTREE_VIEW_STATE_TABLE,
@@ -68,6 +69,7 @@ pub const SQL_TABLE_NAMES: [&str; 44] = [
     PULL_REQUEST_REVIEWER_TABLE,
     PULL_REQUEST_SYNC_STATE_TABLE,
     REVIEW_DRAFT_TABLE,
+    LOCAL_PULL_REQUEST_PROJECTION_TABLE,
     REVIEW_ANALYSIS_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
     REVIEW_ANALYSIS_SETTINGS_TABLE,

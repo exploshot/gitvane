@@ -1,8 +1,8 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result, SavedPrViewRejection};
 use shared_types::{
-    PrQuery, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    LocalPullRequestId, LocalRepositoryIdentity, PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
+    ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
 };
 
 use crate::sql::error::{unwrap_transaction, write_transaction, SqlTransactionError};
@@ -13,12 +13,13 @@ use crate::sql::pull_request_sync::{
     self, PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
 use crate::sql::records::{
-    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
-    PullRequestRecord, PullRequestReviewer, RepositoryProviderLinkOutcome,
-    RepositoryProviderLinkRecord, RepositoryRecord, ReviewDraftRecord, StoredDraftComment,
-    WorktreeRecord,
+    DraftCommentRecord, LocalPullRequestProjectionRecord, ProviderAccountRecord,
+    ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestRecord, PullRequestReviewer,
+    RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord, RepositoryRecord,
+    ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
 use crate::sql::repositories::draft_comment::DraftCommentRepository;
+use crate::sql::repositories::local_pull_request_projection::LocalPullRequestProjectionRepository;
 use crate::sql::repositories::pr_query::{
     PrQueryRepository, SavedPrViewMatchCount, SavedPrViewMatches,
 };
@@ -35,9 +36,9 @@ use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
 use crate::sql::tables::{
-    DRAFT_COMMENT_TABLE, PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE,
-    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
-    REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
+    DRAFT_COMMENT_TABLE, LOCAL_PULL_REQUEST_PROJECTION_TABLE, PROVIDER_ACCOUNT_TABLE,
+    PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
+    REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
     REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
 };
@@ -74,6 +75,52 @@ const PUBLISH_REVIEW_ANALYSIS_OPERATION: &str = "store_publish_review_analysis";
 const SET_REVIEW_DENSITY_OPERATION: &str = "store_set_review_density";
 const REPLACE_REVIEW_TEAMMATES_OPERATION: &str = "store_replace_review_teammates";
 const SET_REVIEW_NODE_EXPANDED_OPERATION: &str = "store_set_review_node_expanded";
+const UPSERT_LOCAL_PULL_REQUEST_PROJECTION_OPERATION: &str =
+    "store_upsert_local_pull_request_projection";
+const DELETE_LOCAL_PULL_REQUEST_PROJECTION_OPERATION: &str =
+    "store_delete_local_pull_request_projection";
+
+pub fn upsert_local_pull_request_projection(
+    connection: &mut SqliteConnection,
+    projection: &LocalPullRequestProjectionRecord,
+) -> Result<()> {
+    write_transaction(
+        connection,
+        UPSERT_LOCAL_PULL_REQUEST_PROJECTION_OPERATION,
+        LOCAL_PULL_REQUEST_PROJECTION_TABLE,
+        |connection| LocalPullRequestProjectionRepository::upsert(connection, projection),
+    )
+}
+
+pub fn get_local_pull_request_projection(
+    connection: &mut SqliteConnection,
+    repository_identity: &LocalRepositoryIdentity,
+    id: &LocalPullRequestId,
+) -> Result<Option<LocalPullRequestProjectionRecord>> {
+    LocalPullRequestProjectionRepository::get(connection, repository_identity, id)
+}
+
+pub fn list_local_pull_request_projections(
+    connection: &mut SqliteConnection,
+    repository_identity: &LocalRepositoryIdentity,
+) -> Result<Vec<LocalPullRequestProjectionRecord>> {
+    LocalPullRequestProjectionRepository::list(connection, repository_identity)
+}
+
+pub fn delete_local_pull_request_projection(
+    connection: &mut SqliteConnection,
+    repository_identity: &LocalRepositoryIdentity,
+    id: &LocalPullRequestId,
+) -> Result<bool> {
+    write_transaction(
+        connection,
+        DELETE_LOCAL_PULL_REQUEST_PROJECTION_OPERATION,
+        LOCAL_PULL_REQUEST_PROJECTION_TABLE,
+        |connection| {
+            LocalPullRequestProjectionRepository::delete(connection, repository_identity, id)
+        },
+    )
+}
 
 pub fn replace_current_review_comparison(
     connection: &mut SqliteConnection,
@@ -435,6 +482,14 @@ pub fn persist_repository_provider_link(
             },
         ),
     )
+}
+
+#[cfg(feature = "test-support")]
+pub fn test_delete_repository_provider_link(
+    connection: &mut SqliteConnection,
+    local_repository_id: &RecordId,
+) -> Result<usize> {
+    RepositoryProviderLinkRepository::delete_by_local_repository(connection, local_repository_id)
 }
 
 pub fn upsert_pull_request(

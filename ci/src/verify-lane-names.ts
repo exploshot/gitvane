@@ -10,4 +10,5 @@ export const VERIFY_LANE_NAMES = [
   'agentqWeb',
   'tauriMcp',
   'ciTests',
+  'repositoryLeaseTests',
 ] as const

@@ -8,6 +8,16 @@ pub enum LeaseError {
     ForeignOwner,
     #[error("lease has been fenced or released")]
     Fenced,
+    #[error("repository lease {lease_id} at fence {fence} is closed")]
+    RepositoryLeaseClosed { lease_id: String, fence: u64 },
+    #[error("repository lease is occupied by {owner} on task {task_id}")]
+    RepositoryLeaseOccupied { owner: String, task_id: String },
+    #[error("repository lease {lease_id} at fence {fence} is pending")]
+    RepositoryLeasePending { lease_id: String, fence: u64 },
+    #[error("repository lease {lease_id} at fence {fence} is fenced")]
+    RepositoryLeaseFenced { lease_id: String, fence: u64 },
+    #[error("repository lease control record is malformed: {reason}")]
+    RepositoryLeaseMalformedControlRecord { reason: &'static str },
     #[error("worktree is occupied by an agent")]
     Occupied,
     #[error("worktree is occupied by agent {owner} on task {task_id}")]

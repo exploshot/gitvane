@@ -1,0 +1,772 @@
+#![cfg(unix)]
+
+use agents::{
+    LeaseError, LeaseId, PublicationPermit, RepositoryLeaseAcquire, RepositoryLeaseBackend,
+    RepositoryLeaseHolder, RepositoryLeasePermit,
+};
+use std::io::{BufRead, Read, Write};
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
+use workspace_runtime::repository_scope::{
+    repository_identity_from_directory, GrantSource, RepositoryScope,
+};
+
+const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+const CHILD_PATH: &str = "NGG474_REPOSITORY_LEASE_CHILD_PATH";
+#[cfg(feature = "lease-test-support")]
+const CHILD_PHASE: &str = "NGG474_REPOSITORY_LEASE_PHASE";
+#[cfg(feature = "lease-test-support")]
+const CHILD_ACTION: &str = "NGG474_REPOSITORY_LEASE_ACTION";
+#[cfg(feature = "lease-test-support")]
+const CHILD_ACQUIRE: &str = "acquire";
+#[cfg(feature = "lease-test-support")]
+const CHILD_RELEASE: &str = "release";
+#[cfg(feature = "lease-test-support")]
+const CHILD_BREAK: &str = "break";
+
+struct ChildGuard {
+    child: Child,
+    stdout: Option<std::io::BufReader<std::process::ChildStdout>>,
+    finished: bool,
+}
+
+impl Drop for ChildGuard {
+    fn drop(&mut self) {
+        if !self.finished {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
+        }
+    }
+}
+
+fn setup() -> (tempfile::TempDir, Arc<RepositoryScope>, PathBuf) {
+    let root = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(root.path()).unwrap();
+    std::fs::write(root.path().join("fixture"), "fixture\n").unwrap();
+    let mut index = repository.index().unwrap();
+    index.add_path(std::path::Path::new("fixture")).unwrap();
+    index.write().unwrap();
+    let tree = repository.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now("fixture", "fixture@example.test").unwrap();
+    repository.commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[]).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    (root, scope, path)
+}
+
+fn linked_worktree(path: &std::path::Path) -> PathBuf {
+    let linked = path.join("linked");
+    git_engine::add_worktree(path.to_str().unwrap(), "linked", "linked", "linked").unwrap();
+    linked.canonicalize().unwrap()
+}
+
+fn child(test_name: &str, path: &std::path::Path) -> ChildGuard {
+    let child = Command::new(std::env::current_exe().unwrap())
+        .arg(test_name)
+        .arg("--exact")
+        .arg("--nocapture")
+        .env(CHILD_PATH, path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    ChildGuard { child, stdout: None, finished: false }
+}
+
+#[cfg(feature = "lease-test-support")]
+fn phase_name(
+    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+) -> &'static str {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::*;
+    match phase {
+        BeforeLockCreate => "before-lock-create",
+        LockCreated => "lock-created",
+        NoControlSlotWrittenBeforeFileSync => "no-control-slot",
+        NoControlFileSyncedBeforeDirectorySync => "no-control-file-sync",
+        NoControlWritten => "no-control-written",
+        ControlCreated => "control-created",
+        ControlBoundSlotWrittenBeforeFileSync => "control-bound-slot",
+        ControlBoundFileSyncedBeforeDirectorySync => "control-bound-file-sync",
+        ControlBoundWritten => "control-bound-written",
+        ControlHeaderFrameWrittenBeforeFileSync => "control-frame",
+        ControlWritten => "control-written",
+        EstablishedSlotWrittenBeforeFileSync => "established-slot",
+        EstablishedFileSyncedBeforeDirectorySync => "established-file-sync",
+        EstablishedWritten => "established-written",
+        BeforeInactiveFrameWrite => "before-inactive-frame",
+        InactiveFrameWrittenBeforeFileSync => "inactive-frame",
+        InactiveFrameWritten => "inactive-written",
+        BeforeReleaseFrameWrite => "before-release-frame-write",
+        BeforeReleaseUnlock => "before-release-unlock",
+        BeforeBreakUnlock => "before-break-unlock",
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+fn phase_from_name(value: &str) -> workspace_runtime::repository_leases::RepositoryLeaseTestPhase {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::*;
+    match value {
+        "before-lock-create" => BeforeLockCreate,
+        "lock-created" => LockCreated,
+        "no-control-slot" => NoControlSlotWrittenBeforeFileSync,
+        "no-control-file-sync" => NoControlFileSyncedBeforeDirectorySync,
+        "no-control-written" => NoControlWritten,
+        "control-created" => ControlCreated,
+        "control-bound-slot" => ControlBoundSlotWrittenBeforeFileSync,
+        "control-bound-file-sync" => ControlBoundFileSyncedBeforeDirectorySync,
+        "control-bound-written" => ControlBoundWritten,
+        "control-frame" => ControlHeaderFrameWrittenBeforeFileSync,
+        "control-written" => ControlWritten,
+        "established-slot" => EstablishedSlotWrittenBeforeFileSync,
+        "established-file-sync" => EstablishedFileSyncedBeforeDirectorySync,
+        "established-written" => EstablishedWritten,
+        "before-inactive-frame" => BeforeInactiveFrameWrite,
+        "inactive-frame" => InactiveFrameWrittenBeforeFileSync,
+        "inactive-written" => InactiveFrameWritten,
+        "before-release-frame-write" => BeforeReleaseFrameWrite,
+        "before-release-unlock" => BeforeReleaseUnlock,
+        "before-break-unlock" => BeforeBreakUnlock,
+        _ => panic!("unknown phase"),
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+struct PauseAt(workspace_runtime::repository_leases::RepositoryLeaseTestPhase);
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for PauseAt {
+    fn reached(&self, phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {
+        if phase != self.0 {
+            return;
+        }
+        println!("phase:{}", phase_name(phase));
+        std::io::stdout().flush().unwrap();
+        let mut byte = [0];
+        std::io::stdin().read_exact(&mut byte).unwrap();
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+fn crash_child(
+    path: &std::path::Path,
+    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+    action: &str,
+) {
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(path).unwrap(),
+            path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let backend = lease_backend(scope, path).with_test_hook(Arc::new(PauseAt(phase)));
+    match action {
+        CHILD_ACQUIRE => {
+            let _permit = backend.try_acquire(request(path)).unwrap();
+        }
+        CHILD_RELEASE => {
+            let permit = backend.try_acquire(request(path)).unwrap();
+            permit.release().unwrap();
+        }
+        CHILD_BREAK => {
+            let permit = backend.try_acquire(request(path)).unwrap();
+            backend.break_lease(permit.grant()).unwrap();
+        }
+        _ => panic!("unknown child action"),
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+fn crash_child_at(
+    test_name: &str,
+    path: &std::path::Path,
+    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+    action: &str,
+) -> ChildGuard {
+    let child = Command::new(std::env::current_exe().unwrap())
+        .arg(test_name)
+        .arg("--exact")
+        .arg("--nocapture")
+        .env(CHILD_PATH, path)
+        .env(CHILD_PHASE, phase_name(phase))
+        .env(CHILD_ACTION, action)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    ChildGuard { child, stdout: None, finished: false }
+}
+
+#[cfg(feature = "lease-test-support")]
+fn wait_phase(
+    child: &mut ChildGuard,
+    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+) {
+    let stdout = child.child.stdout.take().unwrap();
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut line = String::new();
+    let expected = format!("phase:{}", phase_name(phase));
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        line.clear();
+        if reader.read_line(&mut line).unwrap() > 0 && line.trim() == expected {
+            return;
+        }
+    }
+    panic!("child did not pause at {expected}");
+}
+
+#[cfg(feature = "lease-test-support")]
+fn kill_reap(child: &mut ChildGuard) {
+    child.child.kill().unwrap();
+    child.child.wait().unwrap();
+    child.finished = true;
+}
+
+fn wait_ready(child: &mut ChildGuard) {
+    let stdout = child.child.stdout.take().unwrap();
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut line = String::new();
+    let deadline = Instant::now() + Duration::from_secs(4);
+    while Instant::now() < deadline {
+        line.clear();
+        if std::io::BufRead::read_line(&mut reader, &mut line).unwrap() > 0
+            && line.trim() == "ready"
+        {
+            child.stdout = Some(reader);
+            return;
+        }
+    }
+    panic!("child did not publish its lease");
+}
+
+fn child_hold(path: &std::path::Path) {
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(path).unwrap(),
+            path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let backend = lease_backend(scope, path);
+    let permit = backend.try_acquire(request(path)).unwrap();
+    println!("ready");
+    use std::io::{Read, Write};
+    std::io::stdout().flush().unwrap();
+    let mut release = [0];
+    std::io::stdin().read_exact(&mut release).unwrap();
+    permit.release().unwrap();
+}
+
+fn lease_backend(
+    scope: Arc<RepositoryScope>,
+    path: &std::path::Path,
+) -> RepositoryLocalLeaseBackend {
+    RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(path).unwrap())).unwrap()
+}
+
+fn request(path: &std::path::Path) -> RepositoryLeaseAcquire {
+    let holder = RepositoryLeaseHolder::new(
+        LeaseId::from_hex(LEASE_ID).unwrap(),
+        "agent".to_owned(),
+        "task".to_owned(),
+    )
+    .unwrap();
+    RepositoryLeaseAcquire::new(
+        git_engine::repository_identity(path.to_str().unwrap()).unwrap(),
+        path.to_path_buf(),
+        holder,
+    )
+    .unwrap()
+}
+
+#[test]
+fn repository_backends_contend_and_successor_fence_advances() {
+    let (_root, scope, path) = setup();
+    let first = lease_backend(scope.clone(), &path);
+    let second = lease_backend(scope, &path);
+    let permit = first.try_acquire(request(&path)).unwrap();
+    assert!(matches!(
+        second.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseOccupied { .. })
+    ));
+    let first_fence = permit.grant().record().fence().get();
+    permit.release().unwrap();
+    let successor = second.try_acquire(request(&path)).unwrap();
+    assert!(successor.grant().record().fence().get() > first_fence);
+}
+
+#[test]
+fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        child_hold(std::path::Path::new(&path));
+        return;
+    }
+    let (_root, scope, path) = setup();
+    let linked = linked_worktree(&path);
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&linked).unwrap(),
+            &linked,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let mut child =
+        child("two_process_linked_worktrees_have_one_permit_and_one_typed_refusal", &linked);
+    wait_ready(&mut child);
+    let contender = lease_backend(scope, &path);
+    let outcomes = [
+        true,
+        matches!(
+            contender.try_acquire(request(&path)),
+            Err(LeaseError::RepositoryLeaseOccupied { .. })
+        ),
+    ];
+    assert_eq!(outcomes.len(), 2);
+    assert!(outcomes.into_iter().filter(|outcome| *outcome).count() == 2);
+    child.child.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
+    let status = child.child.wait().unwrap();
+    let mut output = String::new();
+    child.stdout.take().unwrap().read_to_string(&mut output).unwrap();
+    assert!(status.success(), "{output}");
+    child.finished = true;
+}
+
+#[test]
+fn sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds() {
+    if let Some(path) = std::env::var_os(CHILD_PATH) {
+        child_hold(std::path::Path::new(&path));
+        return;
+    }
+    let (_root, scope, path) = setup();
+    let mut child =
+        child("sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds", &path);
+    wait_ready(&mut child);
+    let contender = lease_backend(scope, &path);
+    assert!(matches!(
+        contender.try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseOccupied { .. })
+    ));
+    child.child.kill().unwrap();
+    child.child.wait().unwrap();
+    child.finished = true;
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        match contender.try_acquire(request(&path)) {
+            Ok(permit) => {
+                assert!(permit.grant().record().fence().get() > 1);
+                permit.release().unwrap();
+                break;
+            }
+            Err(LeaseError::RepositoryLeaseOccupied { .. }) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => panic!("retry refused: {error}"),
+        }
+    }
+}
+
+#[test]
+fn break_is_pending_during_publication_and_fences_later_entry() {
+    let (_root, scope, path) = setup();
+    let first = lease_backend(scope.clone(), &path);
+    let second = lease_backend(scope, &path);
+    let permit = first.try_acquire(request(&path)).unwrap();
+    let publication = permit.enter_publication().unwrap();
+    assert!(matches!(
+        second.break_lease(permit.grant()),
+        Err(LeaseError::RepositoryLeasePending { .. })
+    ));
+    publication.checkpoint().unwrap();
+    drop(publication);
+    second.break_lease(permit.grant()).unwrap();
+    assert!(matches!(permit.enter_publication(), Err(LeaseError::RepositoryLeaseFenced { .. })));
+}
+
+#[test]
+fn revoked_admission_refuses_before_a_new_lease_is_opened() {
+    let (_root, scope, path) = setup();
+    let identity = repository_identity_from_directory(&path).unwrap();
+    let backend = lease_backend(scope.clone(), &path);
+    scope.remove_repository_grant(identity.as_str()).unwrap();
+    assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::AuthorityRefused)));
+}
+
+#[test]
+fn revoked_release_closes_held_lock_and_fresh_admission_advances_fence() {
+    let (_root, scope, path) = setup();
+    let backend = lease_backend(scope.clone(), &path);
+    let permit = backend.try_acquire(request(&path)).unwrap();
+    let first_fence = permit.grant().record().fence().get();
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.remove_repository_grant(identity.as_str()).unwrap();
+    permit.release().unwrap();
+    let successor_scope = Arc::new(RepositoryScope::default());
+    successor_scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let successor = lease_backend(successor_scope, &path).try_acquire(request(&path)).unwrap();
+    assert!(successor.grant().record().fence().get() > first_fence);
+}
+
+#[test]
+fn substituted_admission_refuses_before_creating_lease_files() {
+    let (_root, scope, path) = setup();
+    let backend = lease_backend(scope, &path);
+    let moved = path.with_extension("substituted");
+    std::fs::rename(&path, &moved).unwrap();
+    assert!(matches!(backend.try_acquire(request(&moved)), Err(LeaseError::AuthorityRefused)));
+    assert!(!moved.join(".git").join("gitvane-lease.lock").exists());
+}
+
+#[test]
+fn retained_backend_refuses_a_swapped_common_directory_without_replacement_writes() {
+    let (root, scope, path) = setup();
+    let request = request(&path);
+    let backend = lease_backend(scope, &path);
+    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let retained = root.path().join("retained-common-directory");
+    let marker = b"foreign replacement directory bytes";
+    std::fs::rename(&common, &retained).unwrap();
+    std::fs::create_dir(&common).unwrap();
+    std::fs::write(common.join("marker"), marker).unwrap();
+
+    assert!(matches!(backend.try_acquire(request), Err(LeaseError::AuthorityRefused)));
+    assert_eq!(std::fs::read(common.join("marker")).unwrap(), marker);
+    assert!(!common.join("gitvane-lease.lock").exists());
+    assert!(!common.join("gitvane-lease-control").exists());
+}
+
+#[test]
+fn revoked_admission_refuses_publication_entry_and_checkpoint_without_control_writes() {
+    let (_root, scope, path) = setup();
+    let backend = lease_backend(scope.clone(), &path);
+    let permit = backend.try_acquire(request(&path)).unwrap();
+    let control = git_engine::repository_identity(path.to_str().unwrap())
+        .unwrap()
+        .join("gitvane-lease-control");
+    let before_entry = std::fs::read(&control).unwrap();
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.remove_repository_grant(identity.as_str()).unwrap();
+    assert!(matches!(permit.enter_publication(), Err(LeaseError::AuthorityRefused)));
+    assert_eq!(std::fs::read(&control).unwrap(), before_entry);
+
+    let (_root, scope, path) = setup();
+    let backend = lease_backend(scope.clone(), &path);
+    let permit = backend.try_acquire(request(&path)).unwrap();
+    let publication = permit.enter_publication().unwrap();
+    let control = git_engine::repository_identity(path.to_str().unwrap())
+        .unwrap()
+        .join("gitvane-lease-control");
+    let before_checkpoint = std::fs::read(&control).unwrap();
+    let identity = repository_identity_from_directory(&path).unwrap();
+    scope.remove_repository_grant(identity.as_str()).unwrap();
+    assert!(matches!(publication.checkpoint(), Err(LeaseError::AuthorityRefused)));
+    assert_eq!(std::fs::read(&control).unwrap(), before_checkpoint);
+}
+
+#[test]
+fn symlinked_control_record_refuses_and_preserves_foreign_bytes() {
+    let (root, scope, path) = setup();
+    let foreign = root.path().join("foreign-record");
+    std::fs::write(&foreign, b"foreign bytes").unwrap();
+    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&foreign, common.join("gitvane-lease-control")).unwrap();
+    let backend = lease_backend(scope, &path);
+    assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::StateUnavailable)));
+    assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign bytes");
+}
+
+#[test]
+fn symlinked_lock_refuses_and_preserves_foreign_bytes() {
+    let (root, scope, path) = setup();
+    let foreign = root.path().join("foreign-lock");
+    std::fs::write(&foreign, b"foreign bytes").unwrap();
+    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&foreign, common.join("gitvane-lease.lock")).unwrap();
+    let backend = lease_backend(scope, &path);
+    assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::StateUnavailable)));
+    assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign bytes");
+}
+
+#[test]
+fn missing_established_control_refuses_without_resetting_the_lock_state() {
+    let (_root, scope, path) = setup();
+    let first = lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap();
+    first.release().unwrap();
+    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    std::fs::remove_file(common.join("gitvane-lease-control")).unwrap();
+    assert!(matches!(
+        lease_backend(scope, &path).try_acquire(request(&path)),
+        Err(LeaseError::StateUnavailable | LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+}
+
+#[test]
+fn replaced_established_control_refuses_and_preserves_foreign_bytes() {
+    let (root, scope, path) = setup();
+    let permit = lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap();
+    permit.release().unwrap();
+    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let control = common.join("gitvane-lease-control");
+    std::fs::remove_file(&control).unwrap();
+    std::fs::write(&control, b"foreign replacement").unwrap();
+    assert!(matches!(
+        lease_backend(scope, &path).try_acquire(request(&path)),
+        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
+    ));
+    assert_eq!(std::fs::read(&control).unwrap(), b"foreign replacement");
+    assert!(root.path().exists());
+}
+
+#[test]
+fn substituted_directory_refuses_before_lease_io() {
+    let (_root, scope, path) = setup();
+    let backend = lease_backend(scope, &path);
+    let replacement = path.with_extension("replacement");
+    std::fs::rename(&path, &replacement).unwrap();
+    assert!(matches!(
+        backend.try_acquire(request(&replacement)),
+        Err(LeaseError::AuthorityRefused)
+    ));
+}
+
+#[cfg(feature = "lease-test-support")]
+fn retry_after_crash(
+    scope: Arc<RepositoryScope>,
+    path: &std::path::Path,
+) -> Result<u64, LeaseError> {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    loop {
+        match lease_backend(scope.clone(), path).try_acquire(request(path)) {
+            Ok(permit) => {
+                let fence = permit.grant().record().fence().get();
+                permit.release().unwrap();
+                return Ok(fence);
+            }
+            Err(LeaseError::RepositoryLeaseOccupied { .. }) if Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+fn assert_typed_refusal(error: LeaseError) {
+    assert!(matches!(
+        error,
+        LeaseError::StateUnavailable | LeaseError::RepositoryLeaseMalformedControlRecord { .. }
+    ));
+}
+
+#[cfg(feature = "lease-test-support")]
+fn kill_at_phase(
+    test_name: &str,
+    path: &std::path::Path,
+    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+    action: &str,
+) {
+    let mut child = crash_child_at(test_name, path, phase, action);
+    wait_phase(&mut child, phase);
+    kill_reap(&mut child);
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset() {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::*;
+    if let (Some(path), Some(phase), Some(action)) = (
+        std::env::var_os(CHILD_PATH),
+        std::env::var_os(CHILD_PHASE),
+        std::env::var_os(CHILD_ACTION),
+    ) {
+        crash_child(
+            std::path::Path::new(&path),
+            phase_from_name(phase.to_str().unwrap()),
+            action.to_str().unwrap(),
+        );
+        return;
+    }
+
+    let required_recovery = [
+        BeforeLockCreate,
+        NoControlFileSyncedBeforeDirectorySync,
+        NoControlWritten,
+        ControlBoundFileSyncedBeforeDirectorySync,
+        ControlBoundWritten,
+        ControlWritten,
+        EstablishedWritten,
+    ];
+    let may_refuse = [
+        LockCreated,
+        NoControlSlotWrittenBeforeFileSync,
+        ControlCreated,
+        ControlBoundSlotWrittenBeforeFileSync,
+        ControlHeaderFrameWrittenBeforeFileSync,
+        EstablishedSlotWrittenBeforeFileSync,
+        EstablishedFileSyncedBeforeDirectorySync,
+    ];
+    assert_eq!(required_recovery.len() + may_refuse.len(), 14);
+
+    for phase in required_recovery {
+        let (_root, scope, path) = setup();
+        kill_at_phase(
+            "self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset",
+            &path,
+            phase,
+            CHILD_ACQUIRE,
+        );
+        let fence = retry_after_crash(scope, &path).unwrap();
+        let minimum = if phase == EstablishedWritten { 2 } else { 1 };
+        assert!(fence >= minimum, "{} reset fence to {fence}", phase_name(phase));
+    }
+
+    for phase in may_refuse {
+        let (_root, scope, path) = setup();
+        kill_at_phase(
+            "self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset",
+            &path,
+            phase,
+            CHILD_ACQUIRE,
+        );
+        match retry_after_crash(scope.clone(), &path) {
+            Ok(fence) => assert!(fence >= 1, "{} reset fence", phase_name(phase)),
+            Err(error) => {
+                assert_typed_refusal(error);
+                assert_typed_refusal(retry_after_crash(scope, &path).unwrap_err());
+            }
+        }
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn self_exec_transition_crash_matrix_advances_without_foreign_reset() {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::*;
+    if let (Some(path), Some(phase), Some(action)) = (
+        std::env::var_os(CHILD_PATH),
+        std::env::var_os(CHILD_PHASE),
+        std::env::var_os(CHILD_ACTION),
+    ) {
+        crash_child(
+            std::path::Path::new(&path),
+            phase_from_name(phase.to_str().unwrap()),
+            action.to_str().unwrap(),
+        );
+        return;
+    }
+
+    let inactive =
+        [BeforeInactiveFrameWrite, InactiveFrameWrittenBeforeFileSync, InactiveFrameWritten];
+    assert_eq!(inactive.len(), 3);
+    for phase in inactive {
+        let (_root, scope, path) = setup();
+        lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap().release().unwrap();
+        kill_at_phase(
+            "self_exec_transition_crash_matrix_advances_without_foreign_reset",
+            &path,
+            phase,
+            CHILD_ACQUIRE,
+        );
+        assert!(retry_after_crash(scope, &path).unwrap() >= 2, "{} reset fence", phase_name(phase));
+    }
+
+    for (phase, action) in [(BeforeReleaseUnlock, CHILD_RELEASE), (BeforeBreakUnlock, CHILD_BREAK)]
+    {
+        let (_root, scope, path) = setup();
+        kill_at_phase(
+            "self_exec_transition_crash_matrix_advances_without_foreign_reset",
+            &path,
+            phase,
+            action,
+        );
+        assert!(retry_after_crash(scope, &path).unwrap() >= 2, "{} reset fence", phase_name(phase));
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn self_exec_crash_barriers_refuse_regular_file_and_directory_swaps() {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::{
+        ControlCreated, LockCreated,
+    };
+    if let (Some(path), Some(phase), Some(action)) = (
+        std::env::var_os(CHILD_PATH),
+        std::env::var_os(CHILD_PHASE),
+        std::env::var_os(CHILD_ACTION),
+    ) {
+        crash_child(
+            std::path::Path::new(&path),
+            phase_from_name(phase.to_str().unwrap()),
+            action.to_str().unwrap(),
+        );
+        return;
+    }
+
+    let (root, scope, path) = setup();
+    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let lock = common.join("gitvane-lease.lock");
+    let moved_lock = root.path().join("moved-lock");
+    let foreign = b"foreign lock bytes";
+    let mut child = crash_child_at(
+        "self_exec_crash_barriers_refuse_regular_file_and_directory_swaps",
+        &path,
+        LockCreated,
+        CHILD_ACQUIRE,
+    );
+    wait_phase(&mut child, LockCreated);
+    std::fs::rename(&lock, &moved_lock).unwrap();
+    std::fs::write(&lock, foreign).unwrap();
+    kill_reap(&mut child);
+    assert_typed_refusal(retry_after_crash(scope, &path).unwrap_err());
+    assert_eq!(std::fs::read(&lock).unwrap(), foreign);
+
+    let (_root, scope, path) = setup();
+    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let control = common.join("gitvane-lease-control");
+    let mut child = crash_child_at(
+        "self_exec_crash_barriers_refuse_regular_file_and_directory_swaps",
+        &path,
+        ControlCreated,
+        CHILD_ACQUIRE,
+    );
+    wait_phase(&mut child, ControlCreated);
+    std::fs::remove_file(&control).unwrap();
+    std::fs::create_dir(&control).unwrap();
+    kill_reap(&mut child);
+    assert_typed_refusal(retry_after_crash(scope, &path).unwrap_err());
+    assert!(control.is_dir());
+}
+
+#[cfg(feature = "lease-test-support")]
+struct PhaseCounter(std::sync::atomic::AtomicUsize);
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for PhaseCounter {
+    fn reached(&self, _phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn feature_phase_hook_has_nonzero_initialization_population() {
+    let (_root, scope, path) = setup();
+    let counter = Arc::new(PhaseCounter(std::sync::atomic::AtomicUsize::new(0)));
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let backend =
+        RepositoryLocalLeaseBackend::new(scope, admission).unwrap().with_test_hook(counter.clone());
+    backend.try_acquire(request(&path)).unwrap().release().unwrap();
+    assert!(counter.0.load(std::sync::atomic::Ordering::SeqCst) >= 5);
+}

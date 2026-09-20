@@ -393,6 +393,17 @@ export class Ci {
   }
 
   @func()
+  async reviewIntegrationTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'local_pull_request', '--test', 'review_diff_evidence', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', 'providers_stack_retarget', '--test', 'review_capture', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'review-analysis', '--test', 'reconciliation', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--lib', '--test', 'repository_scope_coverage', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store', '--test', 'sql_migration_login_case', '--test', 'sql_migration_pull_request_inbox', '--test', 'sql_migration_stack_operation_collapse', '--test', 'sql_migration_stack_persistence', '--test', 'sql_migration_stack_step_resolution', '--test', 'sql_migration_stack_submission_actions', '--test', 'sql_saved_pr_view_scope', '--test', 'sql_review_analysis', '--test', 'sql_migration_review_analysis', '--no-fail-fast'])
+      .stdout()
+  }
+
+  @func()
   async storeSqlTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store',
@@ -408,8 +419,26 @@ export class Ci {
   async leaseContracts(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--test', 'lease_control', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'agent_lease_advisory'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'workspace-runtime', '--test', 'lease_gate', '--test', 'mutations', '--test', 'guarded_transport', '--test', 'dependency_boundary', '--no-fail-fast'])
+      .stdout()
+  }
+
+  @func()
+  async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'repository_leases', '--test', 'lease_gate', '--no-fail-fast']
+    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
+      .stdout()
+  }
+
+  async reviewContracts(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.rustToolchainContainer(source)
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-types', '--test', 'local_review', '--test', 'repository_provider_link', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'lease_settlement', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'lease_settlement_error', '--test', 'pull_request_sync', '--no-fail-fast'])
       .stdout()
   }
 
@@ -617,6 +646,7 @@ export class Ci {
       agentqWeb: () => this.agentqWeb(source, runId),
       tauriMcp: () => this.tauriMcpTests(source, runId),
       ciTests: () => this.ciTests(source, runId),
+      repositoryLeaseTests: () => this.repositoryLeaseTests(source, runId),
     }
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
       ? VERIFY_LANE_NAMES

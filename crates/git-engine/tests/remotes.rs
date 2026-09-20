@@ -14,8 +14,9 @@ use common::{
 };
 use git2::Oid;
 use git_engine::{
-    fetch_remote, list_remotes, push_branch, CredentialRequest, CredentialSource, FetchRequest,
-    GitCredential, PushRequest,
+    capture_remote_tracking_snapshot, fetch_remote, fetch_remote_with_checkpoint, list_remotes,
+    push_branch, push_branch_with_checkpoint, CredentialRequest, CredentialSource, FetchRequest,
+    GitCredential, PushRequest, RemoteTrackingSnapshotOutcome, TransportCheckpointPhase,
 };
 use shared_errors::{Error, Result};
 
@@ -47,6 +48,8 @@ const LOCAL_DESTINATION_REFSPEC: &str = "+refs/heads/*:refs/heads/*";
 const URL_CONFIG_KEY: &str = "remote.upstream.url";
 const FETCH_CONFIG_KEY: &str = "remote.upstream.fetch";
 const FIND_LOCAL_BRANCH_OPERATION: &str = "find_local_branch";
+const CHECKPOINT_REFUSAL: &str = "lease fence rejected transport publication";
+const NON_TRACKING_REFERENCE: &str = "refs/heads/main";
 
 #[derive(Default)]
 struct CountingCredentialSource {
@@ -116,6 +119,44 @@ fn list_remotes_reports_the_configured_origin() {
 }
 
 #[test]
+fn tracking_snapshot_uses_the_selected_fetch_refspec_and_tracking_oid() {
+    let fixture = BareRemoteFixture::new(LIST_FIXTURE);
+    let observed_oid = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let identity = git_engine::repository_identity(repo_path(&fixture)).unwrap();
+    let outcome =
+        capture_remote_tracking_snapshot(identity.to_str().unwrap(), TRACKING_REF).unwrap();
+    let RemoteTrackingSnapshotOutcome::Snapshot(snapshot) = outcome else {
+        panic!("configured tracking ref must resolve through its selected remote");
+    };
+    assert_eq!(snapshot.remote_ref_name, TRACKING_REF);
+    assert_eq!(snapshot.sanitized_remote_url, fixture.remote.path().to_str().unwrap());
+    assert_eq!(snapshot.source_branch, MAIN_BRANCH);
+    assert_eq!(snapshot.observed_oid, observed_oid.to_string());
+}
+
+#[test]
+fn tracking_snapshot_refuses_non_tracking_references_and_missing_selected_remotes() {
+    let invalid = BareRemoteFixture::new(REFUSAL_FIXTURE);
+    let invalid_identity = git_engine::repository_identity(repo_path(&invalid)).unwrap();
+    assert_eq!(
+        capture_remote_tracking_snapshot(
+            invalid_identity.to_str().unwrap(),
+            NON_TRACKING_REFERENCE
+        )
+        .unwrap(),
+        RemoteTrackingSnapshotOutcome::InvalidReference,
+    );
+
+    let missing_remote = BareRemoteFixture::new(REFUSAL_FIXTURE);
+    missing_remote.local.remote_delete(ORIGIN).unwrap();
+    let missing_identity = git_engine::repository_identity(repo_path(&missing_remote)).unwrap();
+    assert_eq!(
+        capture_remote_tracking_snapshot(missing_identity.to_str().unwrap(), TRACKING_REF).unwrap(),
+        RemoteTrackingSnapshotOutcome::MissingRemote,
+    );
+}
+
+#[test]
 fn fetch_updates_the_tracking_ref_and_reports_the_move() {
     let fixture = BareRemoteFixture::new(FETCH_FIXTURE);
     let before = fixture.local.refname_to_id(TRACKING_REF).unwrap();
@@ -134,6 +175,79 @@ fn fetch_updates_the_tracking_ref_and_reports_the_move() {
 }
 
 #[test]
+fn fetch_checkpoint_fences_before_tracking_ref_publication() {
+    let fixture = BareRemoteFixture::new(FETCH_FIXTURE);
+    let before = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let advanced = fixture.advance_remote();
+    let source = CountingCredentialSource::default();
+    let phases = std::sync::Mutex::new(Vec::new());
+    let error =
+        fetch_remote_with_checkpoint(repo_path(&fixture), &fetch_request(), &source, &|phase| {
+            phases.lock().unwrap().push(phase);
+            if phase == TransportCheckpointPhase::FetchBeforeTipUpdate {
+                return Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_owned() });
+            }
+            Ok(())
+        })
+        .expect_err("a revoked fetch checkpoint must stop transport publication");
+    assert!(matches!(error, Error::Validation { reason } if reason == CHECKPOINT_REFUSAL));
+    assert_eq!(phases.lock().unwrap().as_slice(), [TransportCheckpointPhase::FetchBeforeTipUpdate]);
+    assert_ne!(advanced, before);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), before);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn successful_fetch_reaches_pre_tip_checkpoint() {
+    let fixture = BareRemoteFixture::new(FETCH_FIXTURE);
+    let before = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let advanced = fixture.advance_remote();
+    let source = CountingCredentialSource::default();
+    let phases = std::sync::Mutex::new(Vec::new());
+    fetch_remote_with_checkpoint(repo_path(&fixture), &fetch_request(), &source, &|phase| {
+        phases.lock().unwrap().push(phase);
+        Ok(())
+    })
+    .expect("fetch checkpoint should permit transport publication");
+    assert_eq!(
+        phases.lock().unwrap().as_slice(),
+        [
+            TransportCheckpointPhase::FetchBeforeTipUpdate,
+            TransportCheckpointPhase::FetchBeforeTipUpdate,
+        ]
+    );
+    assert_ne!(advanced, before);
+    assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), advanced);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn fetch_tip_update_failure_after_checkpoint_is_a_transport_error() {
+    let fixture = BareRemoteFixture::new(FETCH_FIXTURE);
+    fixture.advance_remote();
+    let source = CountingCredentialSource::default();
+    let lock = fixture.local.path().join("refs/remotes/origin/main.lock");
+    let phases = std::sync::Mutex::new(Vec::new());
+    let error =
+        fetch_remote_with_checkpoint(repo_path(&fixture), &fetch_request(), &source, &|phase| {
+            phases.lock().unwrap().push(phase);
+            std::fs::write(&lock, "checkpoint test lock").unwrap();
+            Ok(())
+        })
+        .expect_err("tip update failure follows the pre-tip checkpoint");
+    assert_eq!(
+        phases.lock().unwrap().as_slice(),
+        [
+            TransportCheckpointPhase::FetchBeforeTipUpdate,
+            TransportCheckpointPhase::FetchBeforeTipUpdate,
+        ]
+    );
+    assert!(matches!(error, Error::Git { operation, .. } if operation == "fetch"));
+    std::fs::remove_file(lock).unwrap();
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
 fn fast_forward_push_updates_the_remote_branch() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let initial = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -145,6 +259,50 @@ fn fast_forward_push_updates_the_remote_branch() {
     assert_eq!(outcome.branch_name, MAIN_BRANCH);
     assert_eq!(outcome.local_oid, local.to_string());
     assert_eq!(outcome.advertised_remote_oid, Some(initial.to_string()));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn push_checkpoint_fences_before_remote_ref_publication() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let local = advance_local(&fixture);
+    let source = CountingCredentialSource::default();
+    let phases = std::sync::Mutex::new(Vec::new());
+    let error =
+        push_branch_with_checkpoint(repo_path(&fixture), &push_request(false), &source, &|phase| {
+            phases.lock().unwrap().push(phase);
+            if phase == TransportCheckpointPhase::PushBeforeUpload {
+                return Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_owned() });
+            }
+            Ok(())
+        })
+        .expect_err("a revoked push checkpoint must stop remote ref publication");
+    assert!(matches!(error, Error::Validation { reason } if reason == CHECKPOINT_REFUSAL));
+    assert_eq!(phases.lock().unwrap().as_slice(), [TransportCheckpointPhase::PushBeforeUpload]);
+    assert_ne!(local, before);
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), before);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn successful_push_reaches_pre_upload_checkpoint() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let local = advance_local(&fixture);
+    let source = CountingCredentialSource::default();
+    let phases = std::sync::Mutex::new(Vec::new());
+    push_branch_with_checkpoint(repo_path(&fixture), &push_request(false), &source, &|phase| {
+        phases.lock().unwrap().push(phase);
+        Ok(())
+    })
+    .expect("push checkpoint should permit transport publication");
+    assert_eq!(
+        phases.lock().unwrap().as_slice(),
+        [TransportCheckpointPhase::PushBeforeUpload, TransportCheckpointPhase::PushBeforeUpload,]
+    );
+    assert_ne!(local, before);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }

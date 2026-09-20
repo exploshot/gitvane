@@ -465,46 +465,16 @@ impl MutationResult {
     }
 }
 
-#[derive(Serialize)]
-struct AdmittedRepository {
-    canonical: PathBuf,
-    #[serde(skip)]
-    admission: RepositoryAdmission,
-}
-
-pub async fn execute_mutation(
-    scope: Arc<RepositoryScope>,
-    scheduler: &GitScheduler,
-    path: PathBuf,
-    operation: MutationOperation,
-    job: Option<JobId>,
-) -> Result<MutationResult, Error> {
-    let admission_scope = Arc::clone(&scope);
-    let admitted = scheduler
-        .run(GitOperationKind::Read, None, None, move |_| {
-            let admission = admission_scope.admit(&path)?;
-            Ok(AdmittedRepository { canonical: admission.canonical().to_path_buf(), admission })
-        })
-        .await?;
-    let common = admitted.admission.common().to_path_buf();
-    scheduler
-        .run(GitOperationKind::Mutation, Some(common), job, move |context| {
-            scope.validate_repository_admission(&admitted.admission)?;
-            context.checkpoint()?;
-            let path = admitted
-                .canonical
-                .to_str()
-                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
-            dispatch_mutation(path, operation, &|| {
-                scope.validate_repository_admission(&admitted.admission)?;
-                context.checkpoint()
-            })
-        })
-        .await
-}
+pub type MutationPublicationCheckpoint<'a> = dyn Fn() -> Result<(), Error> + 'a;
+pub type MutationPublicationOperation<'a> =
+    dyn FnMut(&MutationPublicationCheckpoint<'a>) -> Result<(), Error> + 'a;
 
 pub trait MutationGuard: Send {
     fn checkpoint(&self) -> Result<(), Error>;
+    fn execute_with_publication(
+        self: Box<Self>,
+        operation: &mut MutationPublicationOperation<'_>,
+    ) -> Result<(), Error>;
 }
 pub trait MutationAdmission: Send + Sync {
     fn acquire(&self, admission: Arc<RepositoryAdmission>)
@@ -520,23 +490,17 @@ pub async fn execute_guarded_mutation(
     job: Option<JobId>,
     gate: Arc<dyn MutationAdmission>,
 ) -> Result<MutationResult, Error> {
+    let admission = Arc::new(scope.admit(&path)?);
     let admission_scope = Arc::clone(&scope);
-    let admitted = scheduler
+    let admitted = Arc::clone(&admission);
+    scheduler
         .run(GitOperationKind::Read, None, None, move |_| {
-            let admission = admission_scope.admit(&path)?;
-            Ok(AdmittedRepository { canonical: admission.canonical().to_path_buf(), admission })
+            admission_scope.validate_repository_admission(&admitted)?;
+            Ok(())
         })
         .await?;
-    execute_admitted_guarded_mutation(
-        scope,
-        scheduler,
-        Arc::new(admitted.admission),
-        operation,
-        job,
-        gate,
-        || Ok(()),
-    )
-    .await
+    execute_admitted_guarded_mutation(scope, scheduler, admission, operation, job, gate, || Ok(()))
+        .await
 }
 
 pub async fn execute_admitted_guarded_mutation<F>(
@@ -558,18 +522,24 @@ where
             context.checkpoint()?;
             external_checkpoint()?;
             let guard = gate.acquire(Arc::clone(&admission))?;
-            let checkpoint = || {
-                scope.validate_repository_admission(&admission)?;
-                context.checkpoint()?;
-                external_checkpoint()?;
-                guard.checkpoint()
-            };
-            checkpoint()?;
             let path = admission
                 .canonical()
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
-            dispatch_mutation(path, operation, &checkpoint)
+            let mut result = None;
+            guard.execute_with_publication(&mut |publication| {
+                let checkpoint = || {
+                    scope.validate_repository_admission(&admission)?;
+                    context.checkpoint()?;
+                    external_checkpoint()?;
+                    publication()
+                };
+                result = Some(dispatch_mutation(path, operation.clone(), &checkpoint)?);
+                Ok(())
+            })?;
+            result.ok_or_else(|| Error::Validation {
+                reason: "mutation publication returned no result".to_owned(),
+            })
         })
         .await
 }

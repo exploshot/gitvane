@@ -20,6 +20,7 @@ git-engine = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 store = { workspace = true }
+getrandom = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true }

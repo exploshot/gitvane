@@ -106,6 +106,7 @@ fn phase_name(
         BeforeInactiveFrameWrite => "before-inactive-frame",
         InactiveFrameWrittenBeforeFileSync => "inactive-frame",
         InactiveFrameWritten => "inactive-written",
+        BeforeReleaseFrameWrite => "before-release-frame-write",
         BeforeReleaseUnlock => "before-release-unlock",
         BeforeBreakUnlock => "before-break-unlock",
     }
@@ -132,6 +133,7 @@ fn phase_from_name(value: &str) -> workspace_runtime::repository_leases::Reposit
         "before-inactive-frame" => BeforeInactiveFrameWrite,
         "inactive-frame" => InactiveFrameWrittenBeforeFileSync,
         "inactive-written" => InactiveFrameWritten,
+        "before-release-frame-write" => BeforeReleaseFrameWrite,
         "before-release-unlock" => BeforeReleaseUnlock,
         "before-break-unlock" => BeforeBreakUnlock,
         _ => panic!("unknown phase"),

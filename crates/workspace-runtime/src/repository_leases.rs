@@ -86,12 +86,16 @@ pub enum RepositoryLeaseTestPhase {
     BeforeInactiveFrameWrite,
     InactiveFrameWrittenBeforeFileSync,
     InactiveFrameWritten,
+    BeforeReleaseFrameWrite,
     BeforeReleaseUnlock,
     BeforeBreakUnlock,
 }
 #[cfg(feature = "lease-test-support")]
 pub trait RepositoryLeaseTestHook: Send + Sync {
     fn reached(&self, phase: RepositoryLeaseTestPhase);
+    fn release_failure(&self, _phase: RepositoryLeaseTestPhase) -> Option<LeaseError> {
+        None
+    }
 }
 
 pub struct RepositoryLocalLeaseBackend {
@@ -253,9 +257,25 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
                 old.record.fence(),
                 RepositoryLeaseStatus::Released,
             )?;
+            #[cfg(feature = "lease-test-support")]
+            {
+                self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite);
+                if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
+                    hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseFrameWrite)
+                }) {
+                    return Err(error);
+                }
+            }
             write_frame(&mut self.control, old, next, &self.backend)?;
             #[cfg(feature = "lease-test-support")]
-            self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseUnlock);
+            {
+                self.backend.phase(RepositoryLeaseTestPhase::BeforeReleaseUnlock);
+                if let Some(error) = self.backend.hook.as_ref().and_then(|hook| {
+                    hook.release_failure(RepositoryLeaseTestPhase::BeforeReleaseUnlock)
+                }) {
+                    return Err(error);
+                }
+            }
             flock(&self.control, FlockOperation::Unlock).map_err(io)?;
         }
         flock(&self.lock, FlockOperation::Unlock).map_err(io)

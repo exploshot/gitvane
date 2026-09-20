@@ -1,13 +1,16 @@
 #![cfg(unix)]
-use agents::{LeaseError, LeaseService, SystemLeaseClock};
+use agents::{
+    LeaseError, LeaseService, RepositoryLeaseBackend, RepositoryLeaseStatus, SystemLeaseClock,
+};
 use shared_errors::Error;
 use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
-    execute_guarded_mutation, MutationAdmission, MutationOperation,
+    execute_guarded_mutation, MutationAdmission, MutationGuard, MutationOperation,
 };
+use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
@@ -158,13 +161,187 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         Arc::new(scope.admit(&path).unwrap()),
         MutationOperation::StageFile { path: "file.txt".into() },
         None,
-        gate,
+        gate.clone(),
         || Ok(()),
     )
     .await
     .unwrap();
+    let backend =
+        RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
+            .unwrap();
+    assert_eq!(backend.inspect(&path).unwrap().status(), RepositoryLeaseStatus::Released);
+    let failed = execute_guarded_mutation(
+        scope.clone(),
+        &scheduler,
+        path.clone(),
+        MutationOperation::StageFile { path: "missing.txt".into() },
+        None,
+        gate,
+    )
+    .await;
+    assert!(failed.is_err());
+    assert_eq!(backend.inspect(&path).unwrap().status(), RepositoryLeaseStatus::Released);
     let mut index = repo.index().unwrap();
     index.read(true).unwrap();
     assert_eq!(index.len(), 1);
     assert_eq!(index.get(0).unwrap().path, b"file.txt");
+}
+
+#[test]
+fn publication_unwind_releases_and_revoked_release_stays_close_only() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let identity = repository_identity_from_directory(&path).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope.grant_repository_identity(identity.clone(), &path, GrantSource::UserDialog).unwrap();
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let gate = LeaseMutationAdmission::new(scope.clone(), leases);
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let guard = gate.acquire(admission.clone()).unwrap();
+        guard.execute_with_publication(&mut |_| -> Result<(), Error> {
+            panic!("fixture publication panic")
+        })
+    }));
+    assert!(panicked.is_err());
+    let backend =
+        RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
+            .unwrap();
+    let released = backend.inspect(&path).unwrap();
+    assert_eq!(released.status(), RepositoryLeaseStatus::Released);
+    let released_fence = released.fence().get();
+    let successor = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    successor.execute_with_publication(&mut |checkpoint| checkpoint()).unwrap();
+    assert!(backend.inspect(&path).unwrap().fence().get() > released_fence);
+    let revoked = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let active = backend.inspect(&path).unwrap();
+    assert_eq!(active.status(), RepositoryLeaseStatus::Active);
+    assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
+    assert!(matches!(
+        revoked.execute_with_publication(&mut |checkpoint| checkpoint()),
+        Err(Error::RepositoryNotInSession { path: None })
+    ));
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let current =
+        RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
+            .unwrap()
+            .inspect(&path)
+            .unwrap();
+    assert_eq!(current.status(), RepositoryLeaseStatus::Active);
+    assert_eq!(current.fence().get(), active.fence().get());
+    drop(repo);
+}
+
+#[cfg(feature = "lease-test-support")]
+struct ReleaseFailure(workspace_runtime::repository_leases::RepositoryLeaseTestPhase);
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for ReleaseFailure {
+    fn reached(&self, _phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {}
+
+    fn release_failure(
+        &self,
+        phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+    ) -> Option<LeaseError> {
+        (phase == self.0).then_some(LeaseError::AuthorityRefused)
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn release_failure_preserves_callback_error_and_panic_payload() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let identity = repository_identity_from_directory(&path).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let gate = LeaseMutationAdmission::new(scope.clone(), leases).with_test_hook(Arc::new(
+        ReleaseFailure(
+            workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseUnlock,
+        ),
+    ));
+    let callback = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let error = callback
+        .execute_with_publication(&mut |_| {
+            Err(Error::Git { operation: "callback", detail: "primary".to_owned() })
+        })
+        .unwrap_err();
+    assert!(matches!(error.primary(), Some(Error::Git { operation: "callback", .. })));
+    assert!(matches!(error.cleanup(), Some(Error::RepositoryNotInSession { .. })));
+    let panic_guard = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        panic_guard.execute_with_publication(&mut |_| -> Result<(), Error> { panic!("original") })
+    }))
+    .unwrap_err();
+    assert!(workspace_runtime::lease_gate::lease_panic_payload_is::<&'static str>(panic.as_ref()));
+    assert!(matches!(
+        workspace_runtime::lease_gate::lease_panic_cleanup(panic.as_ref()),
+        Some(Error::RepositoryNotInSession { .. })
+    ));
+    drop(repo);
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn release_failure_settles_success_and_checkpoint_refusal() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let identity = repository_identity_from_directory(&path).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope.grant_repository_identity(identity.clone(), &path, GrantSource::UserDialog).unwrap();
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let gate = LeaseMutationAdmission::new(scope.clone(), leases).with_test_hook(Arc::new(
+        ReleaseFailure(
+            workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseUnlock,
+        ),
+    ));
+    let success = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let cleanup = success.execute_with_publication(&mut |_| Ok(())).unwrap_err();
+    assert!(matches!(cleanup, Error::RepositoryNotInSession { .. }));
+    let checkpoint = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    let ran = std::sync::atomic::AtomicBool::new(false);
+    let settled = checkpoint
+        .execute_with_publication(&mut |publication| {
+            ran.store(true, std::sync::atomic::Ordering::SeqCst);
+            publication()?;
+            Err(Error::RepositoryNotInSession { path: None })
+        })
+        .unwrap_err();
+    assert!(ran.load(std::sync::atomic::Ordering::SeqCst));
+    assert!(matches!(settled.primary(), Some(Error::RepositoryNotInSession { .. })));
+    assert!(matches!(settled.cleanup(), Some(Error::RepositoryNotInSession { .. })));
+    drop(repo);
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn preframe_release_failure_allows_higher_fence_reacquisition() {
+    let root = tempfile::tempdir().unwrap();
+    let repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let identity = repository_identity_from_directory(&path).unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let failing =
+        LeaseMutationAdmission::new(scope.clone(), leases.clone())
+            .with_test_hook(Arc::new(ReleaseFailure(
+            workspace_runtime::repository_leases::RepositoryLeaseTestPhase::BeforeReleaseFrameWrite,
+        )));
+    let first = failing.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    assert!(first.execute_with_publication(&mut |_| Ok(())).is_err());
+    let backend =
+        RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
+            .unwrap();
+    let stale = backend.inspect(&path).unwrap();
+    assert_eq!(stale.status(), RepositoryLeaseStatus::Active);
+    let succeeding = LeaseMutationAdmission::new(scope.clone(), leases);
+    let next = succeeding.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
+    next.execute_with_publication(&mut |_| Ok(())).unwrap();
+    assert!(backend.inspect(&path).unwrap().fence().get() > stale.fence().get());
+    drop(repo);
 }

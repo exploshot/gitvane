@@ -14,6 +14,7 @@ mod wire;
 
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RESULT_MISMATCH: &str = "repository transport response does not match its operation";
+const PUBLICATION_MISSING_RESULT: &str = "repository transport publication returned no result";
 #[derive(Debug, Clone)]
 pub enum TransportOperation {
     Fetch { request: FetchRequest },
@@ -75,42 +76,6 @@ impl TransportResult {
         }
     }
 }
-#[derive(Serialize)]
-struct AdmittedRepository {
-    canonical: PathBuf,
-    #[serde(skip)]
-    admission: RepositoryAdmission,
-}
-pub async fn execute_transport(
-    scope: Arc<RepositoryScope>,
-    scheduler: &GitScheduler,
-    path: PathBuf,
-    operation: TransportOperation,
-    credentials: Arc<dyn git_engine::CredentialSource>,
-    job: Option<JobId>,
-) -> Result<TransportResult, Error> {
-    let admission_scope = Arc::clone(&scope);
-    let admitted = scheduler
-        .run(GitOperationKind::Read, None, None, move |_| {
-            let admission = admission_scope.admit(&path)?;
-            Ok(AdmittedRepository { canonical: admission.canonical().to_path_buf(), admission })
-        })
-        .await?;
-    let common = admitted.admission.common().to_path_buf();
-    scheduler
-        .run(operation.kind(), Some(common), job, move |context| {
-            scope.validate_repository_admission(&admitted.admission)?;
-            context.checkpoint()?;
-            let path = admitted
-                .canonical
-                .to_str()
-                .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_string() })?;
-            dispatch_transport(path, operation, credentials.as_ref(), &context, &|| {
-                scope.validate_repository_admission(&admitted.admission)
-            })
-        })
-        .await
-}
 pub async fn execute_guarded_transport(
     scope: Arc<RepositoryScope>,
     scheduler: &GitScheduler,
@@ -124,11 +89,11 @@ pub async fn execute_guarded_transport(
     let admitted = scheduler
         .run(GitOperationKind::Read, None, None, move |_| {
             let admission = admission_scope.admit(&path)?;
-            Ok(AdmittedRepository { canonical: admission.canonical().to_path_buf(), admission })
+            Ok(admission)
         })
         .await?;
     execute_admitted_guarded_transport(
-        TransportAuthority::new(scope, Arc::new(admitted.admission), credentials),
+        TransportAuthority::new(scope, Arc::new(admitted), credentials),
         scheduler,
         operation,
         job,
@@ -176,12 +141,25 @@ where
                 .canonical()
                 .to_str()
                 .ok_or_else(|| Error::Validation { reason: PATH_NOT_UTF8.to_owned() })?;
-            let checkpoint = || {
-                scope.validate_repository_admission(&admission)?;
-                external_checkpoint()?;
-                guard.checkpoint()
-            };
-            dispatch_transport(path, operation, credentials.as_ref(), &context, &checkpoint)
+            let mut result = None;
+            guard.execute_with_publication(&mut |publication| {
+                let checkpoint = || {
+                    scope.validate_repository_admission(&admission)?;
+                    context.checkpoint()?;
+                    external_checkpoint()?;
+                    publication()
+                };
+                result = Some(dispatch_transport(
+                    path,
+                    operation.clone(),
+                    credentials.as_ref(),
+                    &context,
+                    &checkpoint,
+                )?);
+                Ok(())
+            })?;
+            result
+                .ok_or_else(|| Error::Validation { reason: PUBLICATION_MISSING_RESULT.to_owned() })
         })
         .await
 }

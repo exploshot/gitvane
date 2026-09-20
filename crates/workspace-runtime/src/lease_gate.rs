@@ -1,19 +1,42 @@
 use crate::mutations::{MutationAdmission, MutationGuard};
+use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
-    LeaseError, LeaseService, RepositoryMutationPermit, WorktreeAuthority, WorktreeHandle,
+    LeaseError, LeaseId, LeaseService, PublicationPermit, RepositoryLeaseAcquire,
+    RepositoryLeaseBackend, RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryMutationPermit,
+    WorktreeAuthority, WorktreeHandle,
 };
 use shared_errors::Error;
+use std::any::Any;
 use std::path::Path;
 use std::sync::Arc;
+
+const LEASE_IDENTITY_UNAVAILABLE: &str = "repository lease identity unavailable";
+const RUNTIME_LEASE_OWNER: &str = "runtime";
+const RUNTIME_LEASE_TASK: &str = "mutation";
 
 pub struct LeaseMutationAdmission {
     scope: Arc<RepositoryScope>,
     leases: Arc<LeaseService>,
+    #[cfg(feature = "lease-test-support")]
+    hook: Option<Arc<dyn crate::repository_leases::RepositoryLeaseTestHook>>,
 }
 impl LeaseMutationAdmission {
     pub fn new(scope: Arc<RepositoryScope>, leases: Arc<LeaseService>) -> Self {
-        Self { scope, leases }
+        Self {
+            scope,
+            leases,
+            #[cfg(feature = "lease-test-support")]
+            hook: None,
+        }
+    }
+    #[cfg(feature = "lease-test-support")]
+    pub fn with_test_hook(
+        mut self,
+        hook: Arc<dyn crate::repository_leases::RepositoryLeaseTestHook>,
+    ) -> Self {
+        self.hook = Some(hook);
+        self
     }
     pub fn register(&self, admission: Arc<RepositoryAdmission>) -> Result<WorktreeHandle, Error> {
         self.scope.validate_repository_admission(&admission)?;
@@ -42,10 +65,76 @@ impl WorktreeAuthority for PinnedAuthority {
             .map_err(|_| LeaseError::AuthorityRefused)
     }
 }
-struct Guard(RepositoryMutationPermit);
+struct Guard {
+    reservation: RepositoryMutationPermit,
+    permit: RepositoryLocalLeasePermit,
+}
+struct LeasePanicSettlement {
+    payload: Box<dyn Any + Send>,
+    cleanup: Error,
+}
+impl Drop for LeasePanicSettlement {
+    fn drop(&mut self) {
+        let _ = (&self.payload, &self.cleanup);
+    }
+}
+#[cfg(feature = "lease-test-support")]
+pub fn lease_panic_cleanup(payload: &(dyn Any + Send)) -> Option<&Error> {
+    payload.downcast_ref::<LeasePanicSettlement>().map(|settlement| &settlement.cleanup)
+}
+#[cfg(feature = "lease-test-support")]
+pub fn lease_panic_payload_is<T: Any>(payload: &(dyn Any + Send)) -> bool {
+    payload
+        .downcast_ref::<LeasePanicSettlement>()
+        .is_some_and(|settlement| settlement.payload.is::<T>())
+}
 impl MutationGuard for Guard {
     fn checkpoint(&self) -> Result<(), Error> {
-        self.0.checkpoint().map_err(map_lease_error)
+        self.reservation.checkpoint().map_err(map_lease_error)
+    }
+    fn execute_with_publication(
+        self: Box<Self>,
+        operation: &mut dyn FnMut(&dyn Fn() -> Result<(), Error>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let Guard { reservation, permit } = *self;
+        let publication = match permit.enter_publication() {
+            Ok(publication) => publication,
+            Err(entry) => {
+                let released = permit.release().map_err(map_lease_error);
+                drop(reservation);
+                return match released {
+                    Ok(()) => Err(map_lease_error(entry)),
+                    Err(cleanup) => Err(Error::LeaseSettlement {
+                        operation: "repository_mutation",
+                        primary: Box::new(map_lease_error(entry)),
+                        cleanup: Box::new(cleanup),
+                    }),
+                };
+            }
+        };
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            operation(&|| {
+                reservation.checkpoint().map_err(map_lease_error)?;
+                publication.checkpoint().map_err(map_lease_error)
+            })
+        }));
+        drop(publication);
+        let released = permit.release().map_err(map_lease_error);
+        drop(reservation);
+        match (result, released) {
+            (Ok(Ok(())), Ok(())) => Ok(()),
+            (Ok(Err(error)), Ok(())) => Err(error),
+            (Ok(Err(error)), Err(cleanup)) => Err(Error::LeaseSettlement {
+                operation: "repository_mutation",
+                primary: Box::new(error),
+                cleanup: Box::new(cleanup),
+            }),
+            (Ok(Ok(())), Err(cleanup)) => Err(cleanup),
+            (Err(payload), Err(cleanup)) => {
+                std::panic::resume_unwind(Box::new(LeasePanicSettlement { payload, cleanup }))
+            }
+            (Err(payload), Ok(())) => std::panic::resume_unwind(payload),
+        }
     }
 }
 impl MutationAdmission for LeaseMutationAdmission {
@@ -53,10 +142,38 @@ impl MutationAdmission for LeaseMutationAdmission {
         &self,
         admission: Arc<RepositoryAdmission>,
     ) -> Result<Box<dyn MutationGuard>, Error> {
-        let worktree = self.register(admission)?;
-        let permit = self.leases.reserve_repository(&worktree).map_err(map_lease_error)?;
-        Ok(Box::new(Guard(permit)))
+        self.scope.validate_repository_admission(&admission)?;
+        let worktree = self.register(Arc::clone(&admission))?;
+        let reservation = self.leases.reserve_repository(&worktree).map_err(map_lease_error)?;
+        let backend =
+            RepositoryLocalLeaseBackend::new(Arc::clone(&self.scope), Arc::clone(&admission))?;
+        #[cfg(feature = "lease-test-support")]
+        let backend = match &self.hook {
+            Some(hook) => backend.with_test_hook(Arc::clone(hook)),
+            None => backend,
+        };
+        let permit = backend.try_acquire(lease_request(&admission)?).map_err(map_lease_error)?;
+        Ok(Box::new(Guard { reservation, permit }))
     }
+}
+fn lease_request(admission: &RepositoryAdmission) -> Result<RepositoryLeaseAcquire, Error> {
+    let mut bytes = [0_u8; 16];
+    getrandom::fill(&mut bytes)
+        .map_err(|_| Error::Validation { reason: LEASE_IDENTITY_UNAVAILABLE.to_owned() })?;
+    let identity = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    let lease_id = LeaseId::from_hex(&identity).map_err(map_lease_error)?;
+    let holder = RepositoryLeaseHolder::new(
+        lease_id,
+        RUNTIME_LEASE_OWNER.to_owned(),
+        RUNTIME_LEASE_TASK.to_owned(),
+    )
+    .map_err(map_lease_error)?;
+    RepositoryLeaseAcquire::new(
+        admission.common().to_path_buf(),
+        admission.canonical().to_path_buf(),
+        holder,
+    )
+    .map_err(map_lease_error)
 }
 fn map_lease_error(error: LeaseError) -> Error {
     match error {

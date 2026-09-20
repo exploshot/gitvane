@@ -1983,34 +1983,12 @@ fn verified_mutation_registry_commands() -> BTreeSet<String> {
     );
     assert!(variants.contains(SET_BRANCH_UPSTREAM_OPERATION));
     assert!(matches!(functions["dispatch_mutation"].vis, syn::Visibility::Inherited));
-    let mut execute = OrderedReadCalls::default();
-    execute.visit_block(&functions["execute_mutation"].block);
-    let mut scheduled = ScheduledReadClosures::default();
-    scheduled.visit_block(&functions["execute_mutation"].block);
-    assert_eq!(scheduled.bodies.len(), 2);
-    let mut admission = OrderedReadCalls::default();
-    admission.visit_expr(&scheduled.bodies[0]);
-    assert!(admission.calls.iter().any(|call| call == "admit"));
-    assert!(!admission.calls.iter().any(|call| call == "dispatch_mutation"));
-    let mut execution = OrderedReadCalls::default();
-    execution.visit_expr(&scheduled.bodies[1]);
-    assert!(
-        execution.calls.iter().position(|call| call == "validate_repository_admission").unwrap()
-            < execution.calls.iter().position(|call| call == "dispatch_mutation").unwrap()
-    );
-    let position = |name| execute.calls.iter().position(|call| call == name).unwrap();
-    assert_eq!(execute.calls.iter().filter(|call| *call == "run").count(), 2);
-    assert!(position("admit") < position("validate_repository_admission"));
-    assert!(position("validate_repository_admission") < position("dispatch_mutation"));
-    assert!(position("checkpoint") < position("dispatch_mutation"));
+    assert!(!functions.contains_key("execute_mutation"));
     for (name, function) in &functions {
         let mut calls = OrderedReadCalls::default();
         calls.visit_block(&function.block);
         if calls.calls.iter().any(|call| call == "dispatch_mutation") {
-            assert!(matches!(
-                name.as_str(),
-                "execute_mutation" | "execute_admitted_guarded_mutation"
-            ));
+            assert_eq!(name.as_str(), "execute_admitted_guarded_mutation");
         }
     }
     let mut guarded = ScheduledReadClosures::default();
@@ -2228,13 +2206,8 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
     };
     assert_eq!(call_path(shared_admission), ["Arc", "new"]);
     assert_eq!(shared_admission.args.len(), 1);
-    let Expr::Field(original_admission) = &shared_admission.args[0] else {
-        panic!("authority must retain the admitted repository capability");
-    };
-    assert!(matches!(original_admission.base.as_ref(), Expr::Path(path)
-        if path.path.is_ident("admitted")));
     assert!(
-        matches!(&original_admission.member, syn::Member::Named(member) if member == "admission")
+        matches!(&shared_admission.args[0], Expr::Path(path) if path.path.is_ident("admitted"))
     );
 
     let authority_param =
@@ -2268,10 +2241,7 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
         let mut calls = OrderedReadCalls::default();
         calls.visit_block(&function.block);
         if calls.calls.iter().any(|call| call == "dispatch_transport") {
-            assert!(matches!(
-                name.as_str(),
-                "execute_transport" | "execute_admitted_guarded_transport"
-            ));
+            assert_eq!(name.as_str(), "execute_admitted_guarded_transport");
         }
     }
     let dispatch = parse("src/ipc/dispatch.rs");

@@ -242,11 +242,6 @@ struct ObservedGuard {
     inner: Box<dyn MutationGuard>,
     hold: Arc<Hold>,
 }
-impl Drop for ObservedGuard {
-    fn drop(&mut self) {
-        self.hold.dropped.fetch_add(1, Ordering::SeqCst);
-    }
-}
 impl MutationGuard for ObservedGuard {
     fn checkpoint(&self) -> Result<(), Error> {
         self.inner.checkpoint()?;
@@ -261,6 +256,30 @@ impl MutationGuard for ObservedGuard {
             }
         }
         Ok(())
+    }
+    fn execute_with_publication(
+        self: Box<Self>,
+        operation: &mut dyn FnMut(&dyn Fn() -> Result<(), Error>) -> Result<(), Error>,
+    ) -> Result<(), Error> {
+        let ObservedGuard { inner, hold } = *self;
+        let result = inner.execute_with_publication(&mut |checkpoint| {
+            operation(&|| {
+                checkpoint()?;
+                let repo = git2::Repository::open(&hold.path).unwrap();
+                if repo.refname_to_id("refs/remotes/origin/main").unwrap() == hold.fetched {
+                    if let Some(entered) = hold.entered.lock().unwrap().take() {
+                        entered.send(()).unwrap();
+                        hold.release.lock().unwrap().recv_timeout(WAIT).unwrap();
+                        if matches!(hold.action, Action::Refuse) {
+                            return Err(Error::Validation { reason: GUARD_REFUSAL.into() });
+                        }
+                    }
+                }
+                Ok(())
+            })
+        });
+        hold.dropped.fetch_add(1, Ordering::SeqCst);
+        result
     }
 }
 impl MutationAdmission for ObservedGate {

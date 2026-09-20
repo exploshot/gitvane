@@ -14,7 +14,7 @@ use store::{
 
 use crate::sql_support::{
     applied_migration_versions, apply_next_migration, open_before_stack_submission_actions,
-    scratch, seeded_id, stack_operation_id, STACK_REPOSITORY_IDENTITY,
+    revert_after, scratch, seeded_id, stack_operation_id, STACK_REPOSITORY_IDENTITY,
 };
 
 const SUBMISSION_ACTIONS_VERSION: &str = "00000000000024";
@@ -621,6 +621,7 @@ fn refusing_the_irreversible_downgrade_preserves_marker_column_and_rows() {
 
     let directory = scratch();
     let mut connection = crate::sql_support::open_in(directory.path());
+    revert_after(&mut connection, SUBMISSION_ACTIONS_VERSION);
     let journal = operation(StoredStackOperationKind::Submit, submission_steps());
     store::begin_stack_operation(&mut connection, &journal).expect("submission journal stored");
 

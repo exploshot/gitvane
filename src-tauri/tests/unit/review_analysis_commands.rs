@@ -518,7 +518,8 @@ async fn a_capture_failing_the_target_guard_creates_no_comparison_or_analysis_ro
         baseline,
         connection(&scope()),
         foreign,
-        &ReviewOrderRules::default(),
+        &ReviewOrderRuleTable::default(),
+        &shared_errors::ReviewOrderRuleSource::Global,
         &store,
     )
     .await;
@@ -1250,7 +1251,9 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
         "/repositories/42/pulls/7".to_owned(),
     ];
     assert_eq!(capture_paths.len(), 5, "one capture must make every fenced request");
-    let transport = ScriptedTransport::new([capture_script(), capture_script()].concat());
+    let transport = ScriptedTransport::new(
+        capture_script().into_iter().chain(capture_script()).collect::<Vec<_>>(),
+    );
     let account_scope = scope();
     let provider = connected_service(
         Arc::clone(&store),

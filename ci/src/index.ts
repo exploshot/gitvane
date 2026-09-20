@@ -51,6 +51,11 @@ const AGENTQ_WEB_LOCKFILE_INVALID = 'tools/agent-queue/web/pnpm-lock.yaml: lockf
 const PNPM_LOCKFILE = '/src/pnpm-lock.yaml'
 const CARGO_LOCKFILE = '/src/Cargo.lock'
 const GENERATED_TYPES_PATH = '/src/src/types/generated'
+const GENERATED_BINDINGS_PATH = `${GENERATED_TYPES_PATH}/bindings.ts`
+const IPC_BINDINGS_CONTRACT = '/src/tools/ci/contracts/ipc-bindings-v1.json'
+const IPC_BINDINGS_CONTRACT_OUTPUT = '/ipc-bindings-contract.json'
+const IPC_BINDINGS_CONTRACT_TOOL = '/src/tools/ci/ipc_bindings_contract.py'
+const IPC_BASELINE_BINDINGS_PATH = '/ipc-baseline-bindings.ts'
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
 const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git']
@@ -257,9 +262,22 @@ export class Ci {
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(targetVolume))
   }
 
-  private generatedTypes(source: Directory): Directory {
+  private rawGeneratedTypes(source: Directory): Container {
     return this.rustToolchainContainer(source, GENERATED_TYPES_TARGET_VOLUME)
       .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
+  }
+
+  private generatedTypes(source: Directory): Directory {
+    return this.rawGeneratedTypes(source)
+      .withExec([
+        'python3',
+        IPC_BINDINGS_CONTRACT_TOOL,
+        'check',
+        '--bindings',
+        GENERATED_BINDINGS_PATH,
+        '--contract',
+        IPC_BINDINGS_CONTRACT,
+      ])
       .directory(GENERATED_TYPES_PATH)
   }
 
@@ -637,6 +655,32 @@ export class Ci {
   @func()
   generateTypes(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Directory {
     return this.generatedTypes(source)
+  }
+
+  @func()
+  ipcBindingsContract(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    baselineBindings: File,
+    baselineCommit: string,
+  ): File {
+    if (!/^[0-9a-f]{40}$/.test(baselineCommit)) {
+      throw new Error('baseline commit metadata must be a 40-character lowercase Git commit ID')
+    }
+    return this.rawGeneratedTypes(source)
+      .withFile(IPC_BASELINE_BINDINGS_PATH, baselineBindings)
+      .withExec(['cmp', '--', IPC_BASELINE_BINDINGS_PATH, GENERATED_BINDINGS_PATH])
+      .withExec([
+        'python3',
+        IPC_BINDINGS_CONTRACT_TOOL,
+        'capture',
+        '--bindings',
+        GENERATED_BINDINGS_PATH,
+        '--baseline-commit',
+        baselineCommit,
+        '--output',
+        IPC_BINDINGS_CONTRACT_OUTPUT,
+      ])
+      .file(IPC_BINDINGS_CONTRACT_OUTPUT)
   }
 
   @func()

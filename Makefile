@@ -26,14 +26,15 @@ else ifneq ($(DAGGER_DOCKER_HOST),)
 export DOCKER_HOST := $(DAGGER_DOCKER_HOST)
 endif
 
-DAGGER_RUN := nix develop --command dagger call --progress plain -m ci
+DAGGER_CALL := nix develop --command dagger call --progress plain
+DAGGER_RUN := $(DAGGER_CALL) -m ci
 LANE_CACHE_BUST ?=
 LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 
-.PHONY: fmt lint test test-fe verify-fast verify generate-types generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release
+.PHONY: fmt lint test test-fe verify-fast verify generate-types capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release
 
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
@@ -68,6 +69,37 @@ test:
 
 generate-types:
 	$(DAGGER_RUN) generate-types --source=. export --path=src/types/generated
+
+IPC_BINDINGS_CONTRACT := tools/ci/contracts/ipc-bindings-v1.json
+
+capture-ipc-bindings-contract:
+	@set -eu; \
+	test "$(origin DAGGER_RUN)" != "command line" || test "$(origin DAGGER_CALL)" = "command line" || { echo "capture-ipc-bindings-contract: DAGGER_RUN override requires a DAGGER_CALL override" >&2; exit 1; }; \
+	temporary=; baseline_source=; baseline_export=; \
+	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
+		if [ -n "$$temporary" ]; then rm -f "$$temporary" || status=1; fi; \
+		if [ -n "$$baseline_export" ]; then rm -rf "$$baseline_export" || status=1; fi; \
+		if [ -n "$$baseline_source" ]; then rm -rf "$$baseline_source" || status=1; fi; \
+		exit "$$status"; }; \
+	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	baseline="$${IPC_BASELINE_COMMIT:-}"; \
+	test -n "$$baseline" || { echo "capture-ipc-bindings-contract: IPC_BASELINE_COMMIT is required" >&2; exit 1; }; \
+	resolved=$$(git rev-parse "$$baseline^{commit}"); \
+	test "$$baseline" = "$$resolved" || { echo "capture-ipc-bindings-contract: baseline must be a full commit SHA" >&2; exit 1; }; \
+	git merge-base --is-ancestor "$$baseline" HEAD || { echo "capture-ipc-bindings-contract: baseline must be an ancestor of HEAD" >&2; exit 1; }; \
+	status=$$(git status --porcelain=v1 --untracked-files=all); \
+	test -z "$$status" || { echo "capture-ipc-bindings-contract: worktree must be pristine" >&2; exit 1; }; \
+	workspace=$$(pwd -P); \
+	baseline_source=$$(mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-baseline.XXXXXX"); \
+	baseline_export=$$(mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-export.XXXXXX"); \
+	git archive "$$baseline" | tar -x -C "$$baseline_source"; \
+	$(DAGGER_CALL) -m "$$baseline_source/ci" generate-types --source="$$baseline_source" export --path="$$baseline_export/generated"; \
+	baseline_bindings="$$baseline_export/generated/bindings.ts"; \
+	test -f "$$baseline_bindings" && test ! -L "$$baseline_bindings" && test -s "$$baseline_bindings" || { echo "capture-ipc-bindings-contract: baseline generation produced no regular bindings file" >&2; exit 1; }; \
+	temporary=$$(mktemp "$$workspace/.gate.ipc-bindings-v1.XXXXXX"); \
+	$(DAGGER_CALL) -m "$$workspace/ci" ipc-bindings-contract --source="$$workspace" --baseline-bindings="$$baseline_bindings" --baseline-commit="$$baseline" export --path="$$temporary"; \
+	test -s "$$temporary" || { echo "capture-ipc-bindings-contract: capture produced no manifest" >&2; exit 1; }; \
+	mv "$$temporary" "$(IPC_BINDINGS_CONTRACT)"; temporary=
 
 define export-lockfile
 	@temporary=$$(mktemp "$(dir $(1)).$(notdir $(1)).XXXXXX"); \

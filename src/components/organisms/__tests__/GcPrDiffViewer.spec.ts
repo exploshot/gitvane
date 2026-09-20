@@ -9,7 +9,7 @@ import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
-import type { ProviderChangedFile, ProviderReviewComment } from '@/types/generated/bindings'
+import type { ProviderChangedFile, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   saveReviewDraft: vi.fn(),
@@ -47,6 +47,13 @@ const singleLineFile: ProviderChangedFile[] = [
   { path: 'src/single.ts', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false, patch: '@@ -0,0 +1,1 @@\n+only line\n' },
 ]
 
+const anchorBaseOid = 'a'.repeat(40)
+const anchorHeadOid = 'b'.repeat(40)
+const renamedFile: ProviderChangedFile[] = [
+  { path: 'src/unrelated.ts', previousPath: null, kind: 'added', additions: 1, deletions: 0, binary: false, patch: '@@ -0,0 +1,1 @@\n+unrelated\n' },
+  { path: 'src/new-name.ts', previousPath: 'src/old-name.ts', kind: 'renamed', additions: 2, deletions: 2, binary: false, patch: '@@ -4,2 +4,2 @@\n-old one\n-old two\n+new one\n+new two\n' },
+]
+
 
 function seedDraftRecord(id: string): void {
   vi.spyOn(useReviewDraftsStore(), 'resolveAnchorContextHash').mockResolvedValue(NGG_341_344_PENDING_CONTEXT_HASH)
@@ -71,6 +78,29 @@ afterEach(() => {
 })
 
 describe('GcPrDiffViewer', () => {
+  it('reveals and marks an old-side renamed range without selecting an unrelated file', async () => {
+    useReviewDiffPreferencesStore().setMode('split')
+    const anchor: ReviewAnchor = { filePath: 'src/old-name.ts', side: 'old', lineStart: 4, lineEnd: 5, baseOid: anchorBaseOid, headOid: anchorHeadOid, contextHash: 'c'.repeat(64), targetHash: 'd'.repeat(64) }
+    const wrapper = mount(GcPrDiffViewer, { props: { files: renamedFile, selectedPath: anchor.filePath, selectedAnchor: anchor, baseOid: anchorBaseOid, headOid: anchorHeadOid } })
+    await flushPromises()
+    expect(wrapper.text()).toContain('src/old-name.ts → src/new-name.ts')
+    expect(wrapper.findAll('.review-anchor-line')).toHaveLength(2)
+  })
+
+  it('does not reveal or mark an anchor from a stale comparison', async () => {
+    const anchor: ReviewAnchor = { filePath: 'src/single.ts', side: 'new', lineStart: 1, lineEnd: 1, baseOid: 'c'.repeat(40), headOid: anchorHeadOid, contextHash: 'c'.repeat(64), targetHash: 'd'.repeat(64) }
+    const wrapper = mount(GcPrDiffViewer, { props: { files: singleLineFile, selectedPath: anchor.filePath, selectedAnchor: anchor, baseOid: anchorBaseOid, headOid: anchorHeadOid } })
+    await flushPromises()
+    expect(wrapper.findAll('.review-anchor-line')).toHaveLength(0)
+  })
+
+  it('marks a new-side range in a unified hunk', async () => {
+    const anchor: ReviewAnchor = { filePath: 'src/b.ts', side: 'new', lineStart: 1, lineEnd: 2, baseOid: anchorBaseOid, headOid: anchorHeadOid, contextHash: 'c'.repeat(64), targetHash: 'd'.repeat(64) }
+    const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: anchor.filePath, selectedAnchor: anchor, baseOid: anchorBaseOid, headOid: anchorHeadOid } })
+    await flushPromises()
+    expect(wrapper.findAll('.review-anchor-line')).toHaveLength(2)
+  })
+
   it('persists the view-mode toggle across a remount via the shared preferences store', async () => {
     const first = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
     const splitOption = REVIEW_DIFF_MODE_OPTIONS.find(option => option.value === 'split')!

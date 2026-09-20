@@ -12,10 +12,11 @@ import { DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextGap } from '@/constants/diffContext'
 import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
+import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
-import type { DiffHunk, DiffLine, HunkSelection } from '@/types/generated/bindings'
+import type { DiffHunk, DiffLine, HunkSelection, ReviewAnchor } from '@/types/generated/bindings'
 
-const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean }>(), { mode: 'unified', bounded: false, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false })
+const props = withDefaults(defineProps<{ hunks: readonly DiffHunk[]; mode?: DiffMode; bounded?: boolean; contextKey?: string; gaps?: readonly DiffContextGap[]; selectable?: boolean; selectionDisabled?: boolean; selectedAnchor?: ReviewAnchor | null }>(), { mode: 'unified', bounded: false, contextKey: '', gaps: () => [], selectable: false, selectionDisabled: false, selectedAnchor: null })
 const emit = defineEmits<{ expandContext: [id: number, direction: 'up' | 'down']; lessContext: [id: number] }>()
 defineSlots<{
   actions(props: { hunk: DiffHunk; selection: HunkSelection | null; selectedCount: number }): unknown
@@ -113,10 +114,23 @@ watch(viewport, (element) => {
     observer.observe(element)
   }
   measureRows()
+  void nextTick(revealAnchor)
 }, { flush: 'post' })
 watch(rows, measureRows, { flush: 'post' })
 onBeforeUnmount(() => { observer?.disconnect(); rowObserver?.disconnect(); observed.clear() })
 function onScroll(event: Event): void { scrollTop.value = (event.target as HTMLElement).scrollTop }
+function matchesAnchor(line: DiffLine | null): boolean {
+  const anchor = props.selectedAnchor
+  const number = line === null ? null : resolveLineNumber(line)
+  return anchor !== null && line !== null && number !== null && resolveDiffSide(line) === anchor.side
+    && number >= anchor.lineStart && number <= anchor.lineEnd
+}
+function revealAnchor(): void {
+  const target = visibleDiffRows(spans.value, 0, rowCount.value).find((row) =>
+    matchesAnchor(row.line) || matchesAnchor(row.old) || matchesAnchor(row.next))
+  if (target !== undefined) setScroll(sizes.value.offset(target.index))
+}
+watch([spans, () => props.selectedAnchor], () => { void nextTick(revealAnchor) }, { flush: 'post', immediate: true })
 </script>
 
 <template>
@@ -142,7 +156,7 @@ function onScroll(event: Event): void { scrollTop.value = (event.target as HTMLE
           <button v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</button>
           <span v-if="row.gap.error" role="alert" class="context-error">{{ row.gap.error }}</span>
         </div>
-        <div v-else-if="row.kind === 'unified' && row.line" class="diff-line" :class="{ 'selected-line': lineSelection.selected(row.hunk, row.oldIndex) }" :style="{ top: rowTop(row.index) }" :data-row-index="row.index">
+        <div v-else-if="row.kind === 'unified' && row.line" class="diff-line" :class="{ 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.line) }" :style="{ top: rowTop(row.index) }" :data-row-index="row.index">
           <div class="diff-line-row">
             <GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.line" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" />
             <GcDiffLine :line="row.line" class="line-content" />
@@ -150,8 +164,8 @@ function onScroll(event: Event): void { scrollTop.value = (event.target as HTMLE
           <slot name="line-actions" :hunk="row.hunk" :line="row.line" :old-index="row.oldIndex" />
         </div>
         <div v-else class="split-row" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" data-split-row>
-          <div :data-origin="row.old?.origin" :class="[row.old ? DIFF_ORIGINS[row.old.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.oldIndex) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.old" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.oldLine">{{ row.old?.oldLineno }}</span><span class="origin-marker" :aria-label="row.old ? DIFF_COPY.origins[row.old.origin] : undefined">{{ row.old ? DIFF_ORIGINS[row.old.origin].marker : '' }}</span><code>{{ row.old?.content }}</code></div>
-          <div :data-origin="row.next?.origin" :class="[row.next ? DIFF_ORIGINS[row.next.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.nextIndex) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.next" :index="row.nextIndex" :selected="lineSelection.selected(row.hunk, row.nextIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.newLine">{{ row.next?.newLineno }}</span><span class="origin-marker" :aria-label="row.next ? DIFF_COPY.origins[row.next.origin] : undefined">{{ row.next ? DIFF_ORIGINS[row.next.origin].marker : '' }}</span><code>{{ row.next?.content }}</code></div>
+          <div :data-origin="row.old?.origin" :class="[row.old ? DIFF_ORIGINS[row.old.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.old) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.old" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.oldLine">{{ row.old?.oldLineno }}</span><span class="origin-marker" :aria-label="row.old ? DIFF_COPY.origins[row.old.origin] : undefined">{{ row.old ? DIFF_ORIGINS[row.old.origin].marker : '' }}</span><code>{{ row.old?.content }}</code></div>
+          <div :data-origin="row.next?.origin" :class="[row.next ? DIFF_ORIGINS[row.next.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.nextIndex), 'review-anchor-line': matchesAnchor(row.next) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.next" :index="row.nextIndex" :selected="lineSelection.selected(row.hunk, row.nextIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.newLine">{{ row.next?.newLineno }}</span><span class="origin-marker" :aria-label="row.next ? DIFF_COPY.origins[row.next.origin] : undefined">{{ row.next ? DIFF_ORIGINS[row.next.origin].marker : '' }}</span><code>{{ row.next?.content }}</code></div>
           <div class="split-row-actions">
             <slot name="line-actions" :hunk="row.hunk" :line="row.next ?? row.old" :old-index="row.next !== null ? row.nextIndex : row.oldIndex" />
           </div>
@@ -186,4 +200,5 @@ h3 { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; font
 .line-number { width: var(--gc-size-44); flex: none; padding-right: var(--gc-size-6); text-align: right; color: var(--gc-tx3); user-select: none; }
 .origin-marker { width: var(--gc-size-20); flex: none; text-align: center; white-space: pre; user-select: none; }
 .split-row code { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; padding-right: var(--gc-size-12); }
+.review-anchor-line { box-shadow: inset var(--gc-size-3) 0 var(--gc-ac); background: var(--gc-acbg); }
 </style>

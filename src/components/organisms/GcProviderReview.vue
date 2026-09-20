@@ -11,12 +11,12 @@ import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
-import type { ProviderKind, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection } from '@/types/generated/bindings'
+import type { ProviderKind, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, ReviewAnchor } from '@/types/generated/bindings'
 
 const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
   draftNotice?: string;
-  section?: 'files' | 'comments' | 'checks'; selectedPath?: string | null }>()
+  section?: 'files' | 'comments' | 'checks'; selectedPath?: string | null; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean }>()
 const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; refresh: []; back: []; section: [value: 'files' | 'comments' | 'checks']; selectedPath: [value: string | null] }>()
 
 const drafts = useReviewDraftsStore()
@@ -147,7 +147,7 @@ function updateAction(event: Event): void {
       <GcButton v-if="detail.files.nextCursor" :disabled="busy" class="review-files-more" @click="emit('more', 'files')">{{ copy.more }}</GcButton>
       <GcPrDiffViewer :files="detail.files.items" :selected-path="selectedPath" :review-tab-id="id"
         :base-oid="detail.request.baseOid" :head-oid="detail.request.headOid" :comments="detail.comments.items"
-        :pr-author="detail.request.author" @selected-path="selectedPath = $event" />
+        :pr-author="detail.request.author" :selected-anchor="selectedAnchor" :local-analysis-mode="localAnalysisMode" @selected-path="selectedPath = $event" />
     </div>
     <div v-else-if="section === 'comments'" class="review-comments">
       <GcPrCommentThread v-for="group in commentGroups" :key="group.key" :comments="group.comments.map(toReviewThreadComment)"

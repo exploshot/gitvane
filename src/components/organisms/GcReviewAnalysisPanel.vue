@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 
 import GcReviewAnalysisFileTree from '@/components/molecules/GcReviewAnalysisFileTree.vue'
+import GcButton from '@/components/atoms/GcButton.vue'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_DENSITY_OPTIONS } from '@/constants/reviewAnalysis'
 import type {
   ReviewAnalysis,
@@ -21,13 +22,16 @@ const props = withDefaults(defineProps<{
   density: ReviewDensity
   expandedNodes?: readonly ReviewNodeId[]
   error?: string | null
-}>(), { expandedNodes: () => [], error: null })
+  loading?: boolean
+  analyzing?: boolean
+}>(), { expandedNodes: () => [], error: null, loading: false, analyzing: false })
 
 const emit = defineEmits<{
   selectAnchor: [anchor: ReviewAnchor]
   selectStack: [stack: ReviewStack]
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
+  analyze: []
 }>()
 
 const confidence = computed(() => props.analysis?.confidence === null || props.analysis?.confidence === undefined
@@ -106,8 +110,12 @@ function chooseDensity(density: ReviewDensity): void {
       </div>
     </header>
     <p v-if="error" class="review-analysis-error" role="alert">{{ error }}</p>
+    <div v-else-if="loading || analyzing" class="review-analysis-empty" role="status">
+      <p>{{ analyzing ? copy.analyzing : copy.loading }}</p>
+    </div>
     <div v-else-if="analysis === null" class="review-analysis-empty">
       <p>{{ copy.noPlanBody }}</p>
+      <GcButton variant="primary" @click="emit('analyze')">{{ copy.analyze }}</GcButton>
     </div>
     <template v-else>
       <section class="review-analysis-intent">

@@ -16,6 +16,14 @@ export const REVIEW_ANALYSIS_COPY = {
   files: 'Files to inspect',
   noPlanTitle: 'No review plan yet',
   noPlanBody: 'Run an analysis to arrange this pull request into a focused review route.',
+  analyze: 'Analyze pull request',
+  analyzing: 'Preparing review plan…',
+  loading: 'Loading review plan…',
+  invalidPayload: 'Review data could not be read.',
+  loadFailed: 'Review plan could not be loaded.',
+  stale: 'The pull request changed before the review plan was ready.',
+  rankingUnavailable: 'Ranking details are unavailable.',
+  exactDiffUnavailable: 'The exact review diff is unavailable.',
   unavailableTitle: 'Review plan unavailable',
   filesUnavailable: 'Line evidence is unavailable for this file.',
   noTextualChanges: 'This file has no textual changes to inspect.',
@@ -23,6 +31,16 @@ export const REVIEW_ANALYSIS_COPY = {
   toggleSection: (title: string, expanded: boolean) => `${expanded ? 'Collapse' : 'Expand'} ${title}`,
   selectAnchor: (start: number, end: number) => start === end ? `Go to line ${start}` : `Go to lines ${start} through ${end}`,
   sectionAnchors: (count: number) => count === 1 ? '1 changed range' : `${count} changed ranges`,
+} as const
+
+export const REVIEW_INBOX_SIGNAL_COPY = {
+  reviewRequestedFromMe: 'Review requested',
+  mentionedMe: 'Mentioned',
+  ciUrgency: 'Checks',
+  draft: 'Draft',
+  ageDays: 'Age',
+  diffSizeBucket: 'Change size',
+  configuredTeammateAuthor: 'Teammate author',
 } as const
 
 const REVIEW_LINE_UNAVAILABLE_DETAILS: Record<ReviewLineUnavailableReason, string> = {

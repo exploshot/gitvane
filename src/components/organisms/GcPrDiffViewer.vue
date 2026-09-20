@@ -19,11 +19,11 @@ import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, reviewDiffKindLabel } from 
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
-import type { DiffLine, ProviderChangedFile, ProviderReviewComment } from '@/types/generated/bindings'
+import type { DiffLine, ProviderChangedFile, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
 
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
   reviewTabId?: string | null; baseOid?: string | null; headOid?: string | null
-  comments?: readonly ProviderReviewComment[]; prAuthor?: string }>()
+  comments?: readonly ProviderReviewComment[]; prAuthor?: string; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean }>()
 const emit = defineEmits<{ selectedPath: [value: string | null] }>()
 
 const preferences = useReviewDiffPreferencesStore()
@@ -44,7 +44,7 @@ const draftLocked = computed(() => {
   const state = draftRecord.value?.draft?.state
   return state !== undefined && state !== 'drafting'
 })
-const commentActionsDisabled = computed(() => draftsUnavailable.value || draftsResolving.value || draftLocked.value)
+const commentActionsDisabled = computed(() => props.localAnalysisMode || draftsUnavailable.value || draftsResolving.value || draftLocked.value)
 function lineKey(line: DiffLine): string {
   const lineNumber = resolveLineNumber(line)
   return lineNumber === null ? `${resolveDiffSide(line)}:none:${line.content}` : `${resolveDiffSide(line)}:${lineNumber}`
@@ -152,12 +152,25 @@ function saveEditComment(commentId: string, body: string): void {
 }
 
 const resolvedIndex = computed(() => {
-  const index = props.files.findIndex(file => file.path === props.selectedPath)
+  const index = props.files.findIndex(file => file.path === props.selectedPath || file.previousPath === props.selectedPath)
   if (index >= 0) return index
   return props.files.length > 0 ? 0 : -1
 })
 const selectedFile = computed<ProviderChangedFile | null>(() => resolvedIndex.value >= 0 ? props.files[resolvedIndex.value] ?? null : null)
 const hunks = computed(() => parseProviderPatch(selectedFile.value?.patch ?? null))
+const currentAnchor = computed(() => {
+  const anchor = props.selectedAnchor
+  if (anchor === null || anchor.baseOid !== props.baseOid || anchor.headOid !== props.headOid) return null
+  return anchor
+})
+watch([currentAnchor, hunks], ([anchor]) => {
+  if (anchor === null) return
+  const index = hunks.value.findIndex((hunk) => hunk.lines.some((line) => {
+    const number = resolveLineNumber(line)
+    return number !== null && resolveDiffSide(line) === anchor.side && number >= anchor.lineStart && number <= anchor.lineEnd
+  }))
+  if (index >= 0) focusHunk(index)
+})
 
 function selectPath(path: string | null): void {
   emit('selectedPath', path)
@@ -276,7 +289,7 @@ function downloadPatch(): void {
               <summary :ref="instance => setHunkSummaryRef(instance, index)" class="cursor-pointer select-none break-words bg-elev p-gc-8 font-mono text-gc-11 text-tx2 focus-visible:outline focus-visible:outline-ac" @click="activeHunkIndex = index">
                 {{ REVIEW_DIFF_COPY.hunkSummary(index + 1, hunks.length) }} · {{ hunk.header }}
               </summary>
-              <GcDiffHunk v-if="isHunkOpen(index)" :hunk="hunk" :mode="mode">
+              <GcDiffHunk v-if="isHunkOpen(index)" :hunk="hunk" :mode="mode" :selected-anchor="currentAnchor">
                 <template v-if="reviewTabId && baseOid && headOid" #line-actions="{ line }">
                   <div v-if="line && selectedFile" class="rv-line-actions" :class="{ 'rv-line-actions--expanded': lineHasExpandedContent(selectedFile.path, line) }">
                     <GcPrCommentThread

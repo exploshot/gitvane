@@ -327,15 +327,21 @@ impl GitlabAdapter {
             WriteOutcome::Confirmed(_) => None,
             WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
         };
-        let verified = self.change_request(repository, number).await?;
-        confirm_retarget(
+        let verified = match self.change_request(repository, number).await {
+            Ok(verified) => verified,
+            Err(_) => return Ok(WriteOutcome::uncertain()),
+        };
+        match confirm_retarget(
             verified,
             &expected_head,
             &target_branch,
             number,
             fault,
             self.scope().instance().kind().label(),
-        )
+        ) {
+            Ok(outcome) => Ok(outcome),
+            Err(_) => Ok(WriteOutcome::uncertain()),
+        }
     }
     // see NGG-378: PUT description; re-read the MR and compare, no retry.
     pub async fn update_description(

@@ -345,7 +345,7 @@ describe('NGG-32 generated IPC coverage', () => {
     expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
   })
 
-  it('exports all seven review analysis commands', () => {
+  it('exports all eight review analysis commands', () => {
     const { registered, rust, generated } = liveSurface()
     const rustNames = rust.map(({ name }) => name)
     const generatedNames = generated.map(({ name }) => name)

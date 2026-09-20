@@ -2,7 +2,11 @@
 
 NGG-475 freezes the full generated Tauri binding while command bodies move.
 Generated TypeScript remains ignored under NGG-32; the committed contract is a
-197-command inventory, byte length, and SHA-256 digest.
+203-command inventory, byte length, and SHA-256 digest. The 203-command API is
+the current surface at the approved `f38bcf08035b423d53b72dfe67ecc980b34ed674`
+baseline: the five NGG-304 local-review commands and the NGG-218 remote-branch
+resolver are included in that snapshot. Compilation of that baseline is
+verified; the combined post-integration gate remains pending.
 
 The baseline manifest is intentionally absent until the orchestrator selects a
 fully gated pre-extraction source revision. After committing this CI

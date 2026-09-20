@@ -5,6 +5,14 @@ pub use leases::{
     WorktreeAuthority, WorktreeHandle,
 };
 
+mod lease_control;
+pub use lease_control::{
+    PublicationGate, PublicationPermit, RepositoryLeaseAcquire, RepositoryLeaseBackend,
+    RepositoryLeaseChecksum, RepositoryLeaseControlRecord, RepositoryLeaseFence,
+    RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeaseStatus, CONTROL_RECORD_VERSION,
+    MAX_CONTROL_RECORD_BYTES,
+};
+
 mod worker;
 pub use worker::{start_owned_worker, OwnedWorker, WorkerContext, WorkerTiming};
 mod process;

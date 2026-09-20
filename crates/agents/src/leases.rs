@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
 use std::path::{Component, Path, PathBuf};
@@ -37,7 +38,7 @@ pub trait WorktreeAuthority: Send + Sync {
     fn validate(&self) -> LeaseResult<()>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct LeaseId([u8; ID_BYTES]);
 impl LeaseId {
     pub fn to_hex(self) -> String {

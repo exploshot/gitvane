@@ -179,6 +179,7 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         | Error::HistoryEditRefused { .. }
         | Error::WorktreeRemovalPartiallySucceeded { .. }
         | Error::ReviewAnchor { .. }
+        | Error::ReviewCapture { .. }
         | Error::Stack { .. }
         | Error::BranchHygiene { .. }
         | Error::BranchRemoval { .. }

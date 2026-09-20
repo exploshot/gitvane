@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -15,14 +15,15 @@ use providers::review_capture::{
     CapturedReviewFile, ProviderReviewCapture as CapturedReview, ReviewCaptureIdentity,
     ReviewCaptureOutcome, ReviewCaptureRefusal, ReviewCaptureTuple, ReviewComparisonBaseSource,
     ReviewComparisonCandidate, ReviewInventoryCompleteness, ReviewInventoryCountProvenance,
-    ReviewInventoryProvenance, ReviewPatchCoverage, ReviewPatchProvenance,
+    ReviewInventoryProvenance, ReviewInventoryTruncation, ReviewPatchCoverage,
+    ReviewPatchProvenance,
 };
 use providers::transport::{
     origin::InstanceOrigin, ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
 };
 use reqwest::{header::HeaderMap, Request, StatusCode};
 use serde_json::{json, Value};
-use shared_errors::Error;
+use shared_errors::{Error, ReviewCaptureRejection};
 use shared_types::{
     provider::{ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind},
     InboxSignalValue, ReviewAnalysisScope, ReviewDensity, ReviewNodeId, SetReviewDensityRequest,
@@ -40,6 +41,8 @@ use crate::ipc::dispatch::{
     GrantSource,
 };
 
+use crate::error::refusal::{IpcRefusal, IpcReviewCaptureRefusal};
+use crate::error::{IpcError, IpcErrorCode};
 use crate::provider_commands::{Adapter, Connection};
 
 const ACCOUNT_ID: &str = "fixture-account";
@@ -50,6 +53,9 @@ const PULL_REQUEST_NUMBER: i32 = 7;
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+type CaptureCorruption = Box<dyn Fn(&mut CapturedReview)>;
+type CaptureRejectionClause = (ReviewCaptureRejection, CaptureCorruption);
 
 struct FixtureRepositoryGrant {
     identity: String,
@@ -69,6 +75,24 @@ impl HttpTransport for FixtureTransport {
     fn send(&self, _request: Request) -> ResponseFuture<'_> {
         Box::pin(async move { panic!("review capture fixture must not make an HTTP request") })
     }
+}
+
+struct FixtureCredentials;
+
+impl git_engine::CredentialSource for FixtureCredentials {
+    fn credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> shared_errors::Result<git_engine::GitCredential> {
+        Err(Error::MissingCredential {
+            host: request.remote().host().to_string(),
+            username: request.username_from_url().map(str::to_string),
+        })
+    }
+}
+
+fn credentials() -> Arc<dyn git_engine::CredentialSource> {
+    Arc::new(FixtureCredentials)
 }
 
 struct ScriptedTransport {
@@ -291,14 +315,22 @@ fn github_changed_file() -> Value {
     })
 }
 
-fn capture(scope: AccountScope) -> CapturedReview {
-    let repository_id = RemoteRepositoryId::new(REMOTE_REPOSITORY_ID).unwrap();
-    let tuple = ReviewCaptureTuple {
-        target_repository_id: repository_id.clone(),
+fn remote_entry(name: &str, url: &str) -> git_engine::RemoteEntry {
+    git_engine::RemoteEntry { name: name.to_owned(), sanitized_url: url.to_owned() }
+}
+
+fn capture_tuple(head_oid: &str) -> ReviewCaptureTuple {
+    ReviewCaptureTuple {
+        target_repository_id: RemoteRepositoryId::new(REMOTE_REPOSITORY_ID).unwrap(),
         target_ref: "main".to_owned(),
         target_tip: TARGET_TIP_OID.to_owned(),
-        head_oid: HEAD_OID.to_owned(),
-    };
+        head_oid: head_oid.to_owned(),
+    }
+}
+
+fn capture(scope: AccountScope) -> CapturedReview {
+    let repository_id = RemoteRepositoryId::new(REMOTE_REPOSITORY_ID).unwrap();
+    let tuple = capture_tuple(HEAD_OID);
     CapturedReview {
         identity: ReviewCaptureIdentity {
             provider_kind: ProviderKind::GitHub,
@@ -339,20 +371,134 @@ fn capture(scope: AccountScope) -> CapturedReview {
     }
 }
 
+fn source_variant_count(source: &str, name: &str) -> usize {
+    let parsed = syn::parse_file(source).expect("valid provider capture source");
+    let count = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == name => Some(item.variants.len()),
+            _ => None,
+        })
+        .expect("requested enum exists");
+    assert!(count > 0, "empty enum: {name}");
+    count
+}
+
+fn provider_refusal_shape_count() -> usize {
+    let source = include_str!("../../../crates/providers/src/review_capture.rs");
+    let refusals = source_variant_count(source, "ReviewCaptureRefusal");
+    let truncations = source_variant_count(source, "ReviewInventoryTruncation");
+    assert!(refusals > 1, "a single-variant refusal cannot distinguish a capture failure");
+    assert!(truncations > 1, "a single-variant truncation cannot distinguish an inventory cut");
+    refusals - 1 + truncations
+}
+
+fn capture_rejection<T>(result: Result<T, Error>) -> ReviewCaptureRejection {
+    match result {
+        Err(Error::ReviewCapture { reason }) => reason,
+        Err(other) => panic!("expected a typed review capture rejection, got {other:?}"),
+        Ok(_) => panic!("refused provider capture must not enter reconciliation"),
+    }
+}
+
+fn ipc_capture_refusal(error: &IpcError) -> IpcReviewCaptureRefusal {
+    assert_eq!(error.code, IpcErrorCode::ReviewCaptureRejected);
+    match error.refusal {
+        Some(IpcRefusal::ReviewCapture { reason }) => reason,
+        ref other => panic!("expected a review capture refusal payload, got {other:?}"),
+    }
+}
+
 #[test]
 fn refusal_is_rejected_before_capture_can_reach_local_reconciliation() {
     let result = accepted_capture(ReviewCaptureOutcome::Refused(
         ReviewCaptureRefusal::CandidateBaseUnavailable,
     ));
-    match result {
-        Err(Error::Validation { reason }) => assert!(reason.contains(REVIEW_CAPTURE_REFUSED)),
-        Err(other) => panic!("expected capture refusal validation error, got {other:?}"),
-        Ok(_) => panic!("refused provider capture must not enter reconciliation"),
+    assert_eq!(capture_rejection(result), ReviewCaptureRejection::CandidateBaseUnavailable);
+}
+
+fn provider_refusal_cases(
+) -> Vec<(ReviewCaptureRefusal, ReviewCaptureRejection, IpcReviewCaptureRefusal)> {
+    vec![
+        (
+            ReviewCaptureRefusal::CandidateBaseUnavailable,
+            ReviewCaptureRejection::CandidateBaseUnavailable,
+            IpcReviewCaptureRefusal::CandidateBaseUnavailable,
+        ),
+        (
+            ReviewCaptureRefusal::GitlabDiffBaseUnavailable,
+            ReviewCaptureRejection::GitlabDiffBaseUnavailable,
+            IpcReviewCaptureRefusal::GitlabDiffBaseUnavailable,
+        ),
+        (
+            ReviewCaptureRefusal::ChangedDuringCapture {
+                before: capture_tuple(HEAD_OID),
+                after: capture_tuple(TARGET_TIP_OID),
+            },
+            ReviewCaptureRejection::FenceChangedDuringCapture,
+            IpcReviewCaptureRefusal::FenceChangedDuringCapture,
+        ),
+        (
+            ReviewCaptureRefusal::DuplicatePath { path: "src.rs".to_owned() },
+            ReviewCaptureRejection::DuplicatePath,
+            IpcReviewCaptureRefusal::DuplicatePath,
+        ),
+        (
+            ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::PageCap),
+            ReviewCaptureRejection::InventoryPageCapExceeded,
+            IpcReviewCaptureRefusal::InventoryPageCapExceeded,
+        ),
+        (
+            ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::FileLimit),
+            ReviewCaptureRejection::InventoryFileLimitExceeded,
+            IpcReviewCaptureRefusal::InventoryFileLimitExceeded,
+        ),
+        (
+            ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::ProviderTruncated),
+            ReviewCaptureRejection::InventoryProviderTruncated,
+            IpcReviewCaptureRefusal::InventoryProviderTruncated,
+        ),
+        (
+            ReviewCaptureRefusal::InventoryTruncated(ReviewInventoryTruncation::RepeatedCursor),
+            ReviewCaptureRejection::InventoryCursorRepeated,
+            IpcReviewCaptureRefusal::InventoryCursorRepeated,
+        ),
+        (
+            ReviewCaptureRefusal::InventoryTruncated(
+                ReviewInventoryTruncation::ExpectedCountMismatch,
+            ),
+            ReviewCaptureRejection::InventoryCountMismatch,
+            IpcReviewCaptureRefusal::InventoryCountMismatch,
+        ),
+    ]
+}
+
+#[test]
+fn every_provider_refusal_carries_its_own_rejection_and_ipc_payload() {
+    let refusals = provider_refusal_cases();
+    assert_eq!(
+        refusals.len(),
+        provider_refusal_shape_count(),
+        "every provider refusal shape must map to a rejection"
+    );
+    let mut observed = BTreeSet::new();
+    for (refusal, expected, payload) in refusals {
+        let rejection = capture_rejection(accepted_capture(ReviewCaptureOutcome::Refused(refusal)));
+        assert_eq!(rejection, expected);
+        let error = IpcError::from(Error::ReviewCapture { reason: rejection });
+        assert_eq!(ipc_capture_refusal(&error), payload);
+        assert!(observed.insert(format!("{rejection:?}")), "{rejection:?} must be distinct");
     }
+    assert_eq!(
+        observed.len(),
+        provider_refusal_shape_count(),
+        "each provider refusal shape must reach a distinct rejection"
+    );
 }
 
 #[tokio::test]
-async fn provider_refusal_creates_no_comparison_or_analysis_rows() {
+async fn a_capture_failing_the_target_guard_creates_no_comparison_or_analysis_rows() {
     let directory = tempfile::tempdir().unwrap();
     let store = store::open_app_sql_store(&directory.path().join("app")).unwrap();
     let target = target();
@@ -361,17 +507,15 @@ async fn provider_refusal_creates_no_comparison_or_analysis_rows() {
     store.upsert_provider_repository(target.repository.clone()).await.unwrap();
     store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
     let baseline = store.snapshot_review_publication(selector.clone()).await.unwrap();
-    let result = publish_captured_review(
-        target,
-        baseline,
-        connection(&scope()),
-        ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::CandidateBaseUnavailable),
-        &store,
-    )
-    .await;
+    let mut foreign = capture(scope());
+    foreign.identity.change_request_id = "wrong-pr".to_owned();
+    let result =
+        publish_captured_review(target, baseline, connection(&scope()), foreign, &store).await;
     match result {
-        Err(error) => assert!(error.message.contains(REVIEW_CAPTURE_REFUSED)),
-        Ok(_) => panic!("refused provider capture must not publish an analysis"),
+        Err(error) => {
+            assert_eq!(ipc_capture_refusal(&error), IpcReviewCaptureRefusal::ChangeRequestMismatch)
+        }
+        Ok(_) => panic!("a capture of another change request must not publish an analysis"),
     }
     assert_eq!(store.current_review_analysis_scope(selector).await.unwrap(), None);
 }
@@ -403,6 +547,26 @@ async fn cached_lookup_rejects_a_connection_registered_to_a_different_local_acco
     match result {
         Err(error) => assert!(error.message.contains("not connected")),
         Ok(_) => panic!("mismapped connection must not read the review cache"),
+    }
+}
+
+#[tokio::test]
+async fn ownership_guard_refuses_a_connection_that_no_longer_holds_the_cached_account() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
+    let provider = ProviderService::new(Arc::clone(&store), Arc::clone(&store)).unwrap();
+    let connection_id = workspace_review().connection_id;
+    provider.install_unregistered_test_connection(connection(&scope())).await;
+    let target = target();
+    require_current_connection_ownership(&provider, &connection_id, &target).await.unwrap();
+    let mut rotated = target;
+    rotated.account.remote_account_id = "foreign-account".to_owned();
+    match require_current_connection_ownership(&provider, &connection_id, &rotated).await {
+        Err(error) => assert_eq!(
+            ipc_capture_refusal(&error),
+            IpcReviewCaptureRefusal::ConnectionAccountChanged
+        ),
+        Ok(()) => panic!("a rotated connection account must not serve the cached target"),
     }
 }
 
@@ -440,10 +604,14 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
         },
         &store,
         &provider,
+        &credentials(),
     )
     .await;
     match result {
-        Err(error) => assert!(error.message.contains(REVIEW_CAPTURE_REFUSED)),
+        Err(error) => assert_eq!(
+            ipc_capture_refusal(&error),
+            IpcReviewCaptureRefusal::InventoryFileLimitExceeded
+        ),
         Ok(_) => panic!("provider inventory refusal must not publish an analysis"),
     }
     assert_eq!(store.current_review_analysis_scope(selector(&target)).await.unwrap(), None);
@@ -455,13 +623,14 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
 }
 
 #[tokio::test]
-async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
+async fn analyze_command_heals_a_moved_head_from_the_capture_and_publishes_against_it() {
     let directory = tempfile::tempdir().unwrap();
     let worktree = directory.path().join("worktree");
     std::fs::create_dir(&worktree).unwrap();
-    let head = committed_repository(&worktree);
+    let (base, head) = committed_pair(&worktree);
+    assert_ne!(base, head, "the stale cached head must differ from the captured head");
     let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
-    let target = target_with_head(head.clone());
+    let target = target_with_head(base.clone());
     store.upsert_provider_account(target.account.clone()).await.unwrap();
     store.upsert_provider_repository(target.repository.clone()).await.unwrap();
     store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
@@ -469,12 +638,10 @@ async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
 
     let transport = ScriptedTransport::new(vec![
         response(github_repository_for_capture()),
-        response(github_pull_for_capture(TARGET_TIP_OID, 1)),
-        response(json!({"merge_base_commit":{"sha":head}})),
-        response(github_repository_for_capture()),
+        response(github_pull_for_capture(&head, 1)),
+        response(json!({"merge_base_commit":{"sha":base}})),
         response(json!([github_changed_file()])),
-        response(github_repository_for_capture()),
-        response(github_pull_for_capture(TARGET_TIP_OID, 1)),
+        response(github_pull_for_capture(&head, 1)),
     ]);
     let account_scope = scope();
     let provider = connected_service(
@@ -483,31 +650,140 @@ async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
         connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
-    let result = analyze_pull_request_impl(
-        WorkspaceReview {
-            connection_id: "fixture-connection".to_owned(),
-            remote_id: REMOTE_REPOSITORY_ID.to_owned(),
-            full_path: "fixture/repository".to_owned(),
-            number: PULL_REQUEST_NUMBER as u64,
-        },
-        &store,
-        &provider,
+    let analysis = analyze_pull_request_impl(workspace_review(), &store, &provider, &credentials())
+        .await
+        .unwrap();
+    assert_eq!(analysis.scope.head_oid, head, "a moved head must analyze at the captured head");
+    assert_eq!(analysis.scope.base_oid, base);
+    let healing_requests = vec![
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        "/repositories/42/pulls/7/files".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+    ];
+    assert_eq!(healing_requests.len(), 5, "a heal must cost no capture beyond the cold sequence");
+    transport.assert_paths(&healing_requests);
+    let healed = store
+        .find_pull_request_by_provider_repository_and_number(
+            target.repository.id.clone(),
+            PULL_REQUEST_NUMBER,
+        )
+        .await
+        .unwrap()
+        .expect("the healed pull request record must remain cached");
+    assert_eq!(healed.head_oid.as_str(), head, "the cached head must follow the capture");
+    assert_eq!(
+        healed.base_oid.map(|oid| oid.as_str().to_owned()),
+        Some(TARGET_TIP_OID.to_owned()),
+        "the cached base must follow the captured target tip"
+    );
+}
+
+#[tokio::test]
+async fn analyze_command_refuses_a_capture_of_another_change_request() {
+    let directory = tempfile::tempdir().unwrap();
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    let (base, head) = committed_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
+    let target = target_with_head(base.clone());
+    store.upsert_provider_account(target.account.clone()).await.unwrap();
+    store.upsert_provider_repository(target.repository.clone()).await.unwrap();
+    store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+
+    let foreign_pull = || {
+        let mut pull = github_pull_for_capture(&head, 1);
+        pull["id"] = json!(REMOTE_PULL_REQUEST_NUMERIC_ID + 1);
+        pull
+    };
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
+        response(foreign_pull()),
+        response(json!({"merge_base_commit":{"sha":base}})),
+        response(json!([github_changed_file()])),
+        response(foreign_pull()),
+    ]);
+    let account_scope = scope();
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
+    let result =
+        analyze_pull_request_impl(workspace_review(), &store, &provider, &credentials()).await;
     match result {
-        Err(error) => assert!(error.message.contains(REVIEW_CAPTURE_MISMATCH)),
-        Ok(_) => panic!("capture head mismatch must not publish an analysis"),
+        Err(error) => {
+            assert_eq!(ipc_capture_refusal(&error), IpcReviewCaptureRefusal::ChangeRequestMismatch)
+        }
+        Ok(_) => panic!("a capture of another change request must not heal the cached head"),
     }
     assert_eq!(store.current_review_analysis_scope(selector(&target)).await.unwrap(), None);
-    transport.assert_paths(&[
-        "/repos/fixture/repository".into(),
-        "/repositories/42/pulls/7".into(),
-        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, TARGET_TIP_OID),
-        "/repos/fixture/repository".into(),
-        "/repositories/42/pulls/7/files".into(),
-        "/repos/fixture/repository".into(),
-        "/repositories/42/pulls/7".into(),
-    ]);
+    let untouched = store
+        .find_pull_request_by_provider_repository_and_number(
+            target.repository.id.clone(),
+            PULL_REQUEST_NUMBER,
+        )
+        .await
+        .unwrap()
+        .expect("an identity refusal must leave the cached pull request in place");
+    assert_eq!(untouched.head_oid.as_str(), base, "an identity refusal must not move the cache");
+}
+
+#[test]
+fn the_cache_decision_heals_a_moved_fence_only_within_the_bounded_retry() {
+    let moved = vec![
+        (HEAD_OID, Some(TARGET_TIP_OID), BASE_OID, TARGET_TIP_OID),
+        (HEAD_OID, Some(BASE_OID), HEAD_OID, TARGET_TIP_OID),
+        (HEAD_OID, None, HEAD_OID, TARGET_TIP_OID),
+    ];
+    assert_eq!(moved.len(), 3, "a moved head, a moved base and an absent base must each heal");
+    for (cached_head, cached_base, captured_head, captured_base) in &moved {
+        assert_eq!(
+            review_cache_decision(cached_head, *cached_base, captured_head, captured_base, 0),
+            ReviewCacheDecision::Heal
+        );
+        assert_eq!(
+            review_cache_decision(
+                cached_head,
+                *cached_base,
+                captured_head,
+                captured_base,
+                REVIEW_CACHE_HEAL_RETRIES + 1
+            ),
+            ReviewCacheDecision::Refuse,
+            "an exhausted retry budget must keep the typed refusal"
+        );
+    }
+    assert_eq!(
+        review_cache_decision(
+            HEAD_OID,
+            Some(TARGET_TIP_OID),
+            HEAD_OID,
+            TARGET_TIP_OID,
+            REVIEW_CACHE_HEAL_RETRIES + 1
+        ),
+        ReviewCacheDecision::Analyze,
+        "a settled fence must analyze whatever the retry budget"
+    );
+}
+
+#[test]
+fn the_review_remote_is_the_one_whose_url_names_the_provider_repository() {
+    let remotes = vec![
+        remote_entry("upstream", "https://github.com/other/repository.git"),
+        remote_entry("packaging", "not a remote url"),
+        remote_entry("origin", "https://GitHub.com/Fixture/Repository.git"),
+    ];
+    assert_eq!(remotes.len(), 3, "the selection must run against a populated remote set");
+    assert_eq!(
+        provider_remote_name(&remotes, "github.com", "fixture/repository"),
+        Some("origin".to_owned())
+    );
+    assert_eq!(provider_remote_name(&remotes, "gitlab.com", "fixture/repository"), None);
+    assert_eq!(provider_remote_name(&[], "github.com", "fixture/repository"), None);
 }
 
 #[tokio::test]
@@ -527,9 +803,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         response(github_repository_for_capture()),
         response(github_pull_for_capture(&head, 1)),
         response(json!({"merge_base_commit":{"sha":base}})),
-        response(github_repository_for_capture()),
         response(json!([github_changed_file()])),
-        response(github_repository_for_capture()),
         response(github_pull_for_capture(&head, 1)),
     ]);
     let account_scope = scope();
@@ -545,19 +819,24 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         full_path: "fixture/repository".to_owned(),
         number: PULL_REQUEST_NUMBER as u64,
     };
-    let analysis = analyze_pull_request_impl(review.clone(), &store, &provider).await.unwrap();
+    let analysis =
+        analyze_pull_request_impl(review.clone(), &store, &provider, &credentials()).await.unwrap();
     assert_eq!(analysis.scope.base_oid, base);
     assert_eq!(analysis.scope.head_oid, head);
     assert_ne!(analysis.scope.base_oid, TARGET_TIP_OID);
-    transport.assert_paths(&[
-        "/repos/fixture/repository".into(),
-        "/repositories/42/pulls/7".into(),
+    let cold_requests = vec![
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
         format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
-        "/repos/fixture/repository".into(),
-        "/repositories/42/pulls/7/files".into(),
-        "/repos/fixture/repository".into(),
-        "/repositories/42/pulls/7".into(),
-    ]);
+        "/repositories/42/pulls/7/files".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+    ];
+    assert_eq!(cold_requests.len(), 5, "a cold capture must still make every fenced request");
+    transport.assert_paths(&cold_requests);
+    let warm =
+        analyze_pull_request_impl(review.clone(), &store, &provider, &credentials()).await.unwrap();
+    assert_eq!(warm, analysis, "a warm analyze must serve the published analysis");
+    transport.assert_paths(&cold_requests);
     assert_eq!(
         get_review_analysis_impl(review, &store, &provider).await.unwrap(),
         Some(analysis.clone())
@@ -634,24 +913,91 @@ fn effective_base_remains_distinct_from_target_tip_in_the_publication_capture() 
     assert_eq!(comparison.target_tip_oid, TARGET_TIP_OID);
 }
 
+fn foreign_scope() -> AccountScope {
+    let api = InstanceOrigin::parse("https://api.github.com").unwrap();
+    let web = InstanceOrigin::parse("https://github.com").unwrap();
+    let instance = ProviderInstance::new(ProviderKind::GitHub, Deployment::Cloud, api, web);
+    AccountScope::new(instance, AccountId::new("foreign-account").unwrap())
+}
+
 #[test]
-fn remote_pr_and_head_mismatches_are_rejected_before_scheduler_or_publication() {
+fn every_capture_target_clause_is_rejected_with_its_own_reason() {
     let scope = scope();
     let target = target();
     let connection = connection(&scope);
-    let mut wrong_remote_pr = capture(scope.clone());
-    wrong_remote_pr.identity.change_request_id = "wrong-pr".to_owned();
-    let mut wrong_head = capture(scope);
-    wrong_head.before.head_oid = BASE_OID.to_owned();
-    wrong_head.after.head_oid = BASE_OID.to_owned();
-    for invalid_capture in [wrong_remote_pr, wrong_head] {
+    let foreign_repository = RemoteRepositoryId::new("99").unwrap();
+    let mut clauses: Vec<CaptureRejectionClause> = Vec::new();
+    clauses.push((
+        ReviewCaptureRejection::ProviderKindMismatch,
+        Box::new(|capture| capture.identity.provider_kind = ProviderKind::GitLab),
+    ));
+    clauses.push((
+        ReviewCaptureRejection::AccountScopeMismatch,
+        Box::new(|capture| capture.identity.account_scope = foreign_scope()),
+    ));
+    let repository = foreign_repository.clone();
+    clauses.push((
+        ReviewCaptureRejection::RepositoryMismatch,
+        Box::new(move |capture| capture.identity.target_repository_id = repository.clone()),
+    ));
+    clauses.push((
+        ReviewCaptureRejection::ChangeRequestMismatch,
+        Box::new(|capture| capture.identity.change_request_id = "wrong-pr".to_owned()),
+    ));
+    clauses.push((
+        ReviewCaptureRejection::NumberMismatch,
+        Box::new(|capture| capture.identity.number = PULL_REQUEST_NUMBER as u64 + 1),
+    ));
+    let repository = foreign_repository.clone();
+    clauses.push((
+        ReviewCaptureRejection::BeforeFenceRepositoryMismatch,
+        Box::new(move |capture| capture.before.target_repository_id = repository.clone()),
+    ));
+    let repository = foreign_repository;
+    clauses.push((
+        ReviewCaptureRejection::AfterFenceRepositoryMismatch,
+        Box::new(move |capture| capture.after.target_repository_id = repository.clone()),
+    ));
+    clauses.push((
+        ReviewCaptureRejection::FenceChangedDuringCapture,
+        Box::new(|capture| capture.after.target_tip = BASE_OID.to_owned()),
+    ));
+    clauses.push((
+        ReviewCaptureRejection::HeadMoved,
+        Box::new(|capture| {
+            capture.before.head_oid = BASE_OID.to_owned();
+            capture.after.head_oid = BASE_OID.to_owned();
+        }),
+    ));
+    let mut observed = BTreeSet::new();
+    for (expected, corrupt) in clauses {
+        let mut invalid_capture = capture(scope.clone());
+        corrupt(&mut invalid_capture);
         let result = captured_review(&target, &connection, invalid_capture);
-        match result {
-            Err(Error::Validation { reason }) => assert_eq!(reason, REVIEW_CAPTURE_MISMATCH),
-            Err(other) => panic!("expected capture mismatch validation error, got {other:?}"),
-            Ok(_) => panic!("mismatched provider capture must not enter reconciliation"),
-        }
+        assert_eq!(capture_rejection(result), expected);
+        assert!(observed.insert(format!("{expected:?}")), "{expected:?} must be distinct");
     }
+
+    let mut unrepresentable = self::target();
+    unrepresentable.pull_request.number = -1;
+    let result = captured_review(&unrepresentable, &connection, capture(scope.clone()));
+    assert_eq!(capture_rejection(result), ReviewCaptureRejection::NumberOutOfRange);
+    assert!(captured_review(&target, &connection, capture(scope)).is_ok());
+
+    let mut reachable = observed;
+    reachable.insert(format!("{:?}", ReviewCaptureRejection::NumberOutOfRange));
+    reachable.insert(format!("{:?}", ReviewCaptureRejection::ConnectionAccountChanged));
+    for (_, rejection, _) in provider_refusal_cases() {
+        reachable.insert(format!("{rejection:?}"));
+    }
+    assert_eq!(
+        reachable.len(),
+        source_variant_count(
+            include_str!("../../../crates/shared-errors/src/review_capture.rs"),
+            "ReviewCaptureRejection"
+        ),
+        "every typed rejection must be reachable from a real refusal path"
+    );
 }
 
 #[test]

@@ -43,6 +43,15 @@ const OP_FIND_REMOTE_COMMIT: &str = "find_remote_commit";
 const OP_GRAPH_DESCENDANT: &str = "graph_descendant_of";
 const OP_BRANCH_NAME_IS_VALID: &str = "branch_name_is_valid";
 const OP_REMOTE_TRACKING_SNAPSHOT: &str = "remote_tracking_snapshot";
+const OP_FIND_REVIEW_COMMIT: &str = "find_review_commit";
+const REVIEW_COMMIT_OID_LENGTH: usize = 40;
+const REVIEW_SOURCE_REF_PREFIX: &str = "refs/";
+const REVIEW_REFSPEC_WILDCARD: char = '*';
+const REVIEW_REFSPEC_SEPARATOR: char = ':';
+const EMPTY_REVIEW_COMMIT_SET: &str = "review commit set is empty";
+const MALFORMED_REVIEW_COMMIT_OID: &str = "review commit oid is not a full hexadecimal object id";
+const MALFORMED_REVIEW_SOURCE_REF: &str =
+    "review source ref is not a single fully qualified reference";
 
 const INVALID_REMOTE_NAME: &str = "remote name is not a well-formed git remote name";
 const INVALID_BRANCH_NAME: &str = "branch name is not a well-formed git branch name";
@@ -198,6 +207,91 @@ pub fn list_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
         });
     }
     Ok(entries)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewCommitFetch {
+    pub remote_name: String,
+    pub source_ref: String,
+    pub commit_oids: Vec<String>,
+}
+
+pub fn missing_review_commits(
+    repo_path: &str,
+    commit_oids: &[String],
+) -> Result<Vec<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    absent_review_commits(&repo, &validated_review_commit_oids(commit_oids)?)
+}
+
+pub fn fetch_missing_review_commits(
+    repo_path: &str,
+    request: &ReviewCommitFetch,
+    source: &dyn CredentialSource,
+) -> Result<Vec<String>, Error> {
+    let oids = validated_review_commit_oids(&request.commit_oids)?;
+    let remote_name = validated_remote_name(&request.remote_name)?;
+    let source_ref = validated_review_source_ref(&request.source_ref)?;
+    {
+        let repo = open_repository(repo_path)?;
+        if absent_review_commits(&repo, &oids)?.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut remote =
+            repo.find_remote(&remote_name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
+        let session = RemoteSession::open(fetch_url(&remote)?, source)?;
+        let callbacks = session.callbacks(RemoteIntent::Fetch);
+        let mut options = FetchOptions::new();
+        options.remote_callbacks(callbacks);
+        options.follow_redirects(RemoteRedirect::None);
+        options.prune(FetchPrune::Off);
+        options.download_tags(AutotagOption::None);
+        remote
+            .download(&[source_ref.as_str()], Some(&mut options))
+            .map_err(|err| session.error(OP_FETCH, err))?;
+    }
+    absent_review_commits(&open_repository(repo_path)?, &oids)
+}
+
+fn validated_review_commit_oids(commit_oids: &[String]) -> Result<Vec<Oid>, Error> {
+    if commit_oids.is_empty() {
+        return Err(Error::Validation { reason: EMPTY_REVIEW_COMMIT_SET.to_string() });
+    }
+    let mut parsed = Vec::with_capacity(commit_oids.len());
+    for candidate in commit_oids {
+        if candidate.len() != REVIEW_COMMIT_OID_LENGTH
+            || !candidate.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(Error::Validation { reason: MALFORMED_REVIEW_COMMIT_OID.to_string() });
+        }
+        let oid = Oid::from_str(candidate)
+            .map_err(|_| Error::Validation { reason: MALFORMED_REVIEW_COMMIT_OID.to_string() })?;
+        parsed.push(oid);
+    }
+    Ok(parsed)
+}
+
+fn validated_review_source_ref(source_ref: &str) -> Result<String, Error> {
+    if !source_ref.starts_with(REVIEW_SOURCE_REF_PREFIX)
+        || source_ref.contains(REVIEW_REFSPEC_WILDCARD)
+        || source_ref.contains(REVIEW_REFSPEC_SEPARATOR)
+        || !git2::Reference::is_valid_name(source_ref)
+    {
+        return Err(Error::Validation { reason: MALFORMED_REVIEW_SOURCE_REF.to_string() });
+    }
+    Ok(source_ref.to_string())
+}
+
+fn absent_review_commits(repo: &Repository, oids: &[Oid]) -> Result<Vec<String>, Error> {
+    let mut absent = Vec::new();
+    for oid in oids {
+        match repo.find_commit(*oid) {
+            Ok(_) => {}
+            Err(err) if err.code() == ErrorCode::NotFound => absent.push(oid.to_string()),
+            Err(err) => return Err(git_err(OP_FIND_REVIEW_COMMIT, err)),
+        }
+    }
+    Ok(absent)
 }
 
 pub fn capture_remote_tracking_snapshot(

@@ -1,0 +1,301 @@
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, Instant};
+
+use git2::{IndexAddOption, Repository, Signature};
+use git_engine::{exact_tree_to_tree_review_evidence, ReviewDiffPatchEvidence};
+use review_analysis::analyze_pull_request;
+use shared_types::{
+    provider::ProviderKind, DiffSide, ReviewAnalysisInventory, ReviewAnalysisScope,
+    ReviewChangeKind, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewPriority,
+};
+use tempfile::TempDir;
+
+const PLAIN_FILE_COUNT: usize = 1_999;
+const PLAIN_FILE_LINES: usize = 50;
+const PLAIN_CHANGED_LINE: usize = 25;
+const DENSE_PATH: &str = "src/dense/hot.rs";
+const DENSE_HUNK_COUNT: usize = 1_000;
+const DENSE_HUNK_STRIDE: usize = 12;
+
+const MIN_SCALE_FILES: usize = 1_500;
+const MIN_SCALE_HUNKS: usize = 2_400;
+const MIN_SCALE_BASE_LINES: usize = 100_000;
+const MIN_DENSE_HUNKS: usize = 800;
+const MAX_SCALE_ANALYSIS: Duration = Duration::from_secs(90);
+
+const SMALL_DOCS_PATH: &str = "docs/guide.md";
+const SMALL_IMPORTS_PATH: &str = "src/imports.rs";
+const SMALL_RUNTIME_PATH: &str = "src/runtime.rs";
+
+struct Fixture {
+    directory: TempDir,
+    inventory: ReviewAnalysisInventory,
+    base_line_count: usize,
+}
+
+impl Fixture {
+    fn repo_path(&self) -> &str {
+        self.directory.path().to_str().expect("fixture path is UTF-8")
+    }
+}
+
+fn write_file(root: &Path, path: &str, content: &str) {
+    let target = root.join(path);
+    fs::create_dir_all(target.parent().expect("fixture file has a parent"))
+        .expect("create fixture directory");
+    fs::write(target, content).expect("write fixture file");
+}
+
+fn commit(repository: &Repository, message: &str) -> String {
+    let mut index = repository.index().expect("open fixture index");
+    index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture files");
+    index.write().expect("write fixture index");
+    let tree_oid = index.write_tree().expect("write fixture tree");
+    let tree = repository.find_tree(tree_oid).expect("find fixture tree");
+    let signature = Signature::now("Fixture", "fixture@example.com").expect("fixture signature");
+    let parent = repository
+        .head()
+        .ok()
+        .and_then(|head| head.target())
+        .map(|oid| repository.find_commit(oid).expect("find fixture parent"));
+    let parents = parent.iter().collect::<Vec<_>>();
+    repository
+        .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
+        .expect("commit fixture")
+        .to_string()
+}
+
+fn review_scope(base_oid: String, head_oid: String) -> ReviewAnalysisScope {
+    ReviewAnalysisScope {
+        provider_kind: ProviderKind::GitHub,
+        provider_account_id: "account-1".to_string(),
+        provider_repository_id: "repository-1".to_string(),
+        pull_request_id: "pull-request-1".to_string(),
+        base_oid,
+        head_oid,
+    }
+}
+
+fn review_inventory(scope: ReviewAnalysisScope, paths: &[String]) -> ReviewAnalysisInventory {
+    let mut sorted = paths.to_vec();
+    sorted.sort();
+    let files = sorted
+        .into_iter()
+        .enumerate()
+        .map(|(index, path)| ReviewInventoryFile {
+            id: format!("file-{:04}", index + 1),
+            path,
+            previous_path: None,
+            line_coverage: ReviewFileLineCoverage::Complete,
+        })
+        .collect();
+    ReviewAnalysisInventory { scope, completeness: ReviewInventoryCompleteness::Complete, files }
+}
+
+fn plain_path(index: usize) -> String {
+    format!("src/plain/file-{index:04}.rs")
+}
+
+fn plain_content(index: usize, changed: bool) -> String {
+    let mut content = String::new();
+    for line in 1..=PLAIN_FILE_LINES {
+        if line == PLAIN_CHANGED_LINE {
+            let marker = if changed { "new" } else { "old" };
+            content.push_str(&format!("let value_{line} = \"{marker} {index}\";\n"));
+        } else {
+            content.push_str(&format!("let shared_{line} = {index};\n"));
+        }
+    }
+    content
+}
+
+fn dense_content(changed: bool) -> String {
+    let mut content = String::new();
+    for line in 1..=(DENSE_HUNK_COUNT * DENSE_HUNK_STRIDE) {
+        if (line - 1) % DENSE_HUNK_STRIDE == 0 {
+            let marker = if changed { "new" } else { "old" };
+            content.push_str(&format!("let marker_{line} = \"{marker}\";\n"));
+        } else {
+            content.push_str(&format!("let shared_{line} = {line};\n"));
+        }
+    }
+    content
+}
+
+fn count_lines(content: &str) -> usize {
+    content.bytes().filter(|byte| *byte == b'\n').count()
+}
+
+fn scale_fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let mut paths = Vec::with_capacity(PLAIN_FILE_COUNT + 1);
+    let mut base_line_count = 0usize;
+    let dense_base = dense_content(false);
+    base_line_count += count_lines(&dense_base);
+    write_file(directory.path(), DENSE_PATH, &dense_base);
+    paths.push(DENSE_PATH.to_string());
+    for index in 0..PLAIN_FILE_COUNT {
+        let path = plain_path(index);
+        let content = plain_content(index, false);
+        base_line_count += count_lines(&content);
+        write_file(directory.path(), &path, &content);
+        paths.push(path);
+    }
+    let base_oid = commit(&repository, "base");
+    write_file(directory.path(), DENSE_PATH, &dense_content(true));
+    for index in 0..PLAIN_FILE_COUNT {
+        write_file(directory.path(), &plain_path(index), &plain_content(index, true));
+    }
+    let head_oid = commit(&repository, "head");
+    let inventory = review_inventory(review_scope(base_oid, head_oid), &paths);
+    Fixture { directory, inventory, base_line_count }
+}
+
+fn small_fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    let base = [
+        (SMALL_DOCS_PATH, "old guide\n"),
+        (SMALL_IMPORTS_PATH, "use alpha::one;\n"),
+        (SMALL_RUNTIME_PATH, "let total = 1;\n"),
+    ];
+    let head = [
+        (SMALL_DOCS_PATH, "new guide\n"),
+        (SMALL_IMPORTS_PATH, "use alpha::two;\n"),
+        (SMALL_RUNTIME_PATH, "let total = 2;\n"),
+    ];
+    let mut base_line_count = 0usize;
+    for (path, content) in base {
+        base_line_count += count_lines(content);
+        write_file(directory.path(), path, content);
+    }
+    let base_oid = commit(&repository, "base");
+    for (path, content) in head {
+        write_file(directory.path(), path, content);
+    }
+    let head_oid = commit(&repository, "head");
+    let paths = head.iter().map(|(path, _)| (*path).to_string()).collect::<Vec<_>>();
+    let inventory = review_inventory(review_scope(base_oid, head_oid), &paths);
+    Fixture { directory, inventory, base_line_count }
+}
+
+#[test]
+fn analyzes_two_thousand_files_without_rereading_a_revision_per_hunk() {
+    let fixture = scale_fixture();
+    let repo_path = fixture.repo_path();
+    let review_scope = &fixture.inventory.scope;
+    let evidence = exact_tree_to_tree_review_evidence(
+        repo_path,
+        &review_scope.base_oid,
+        &review_scope.head_oid,
+    )
+    .expect("collect exact review evidence");
+    let hunk_total = evidence
+        .iter()
+        .map(|file| match &file.patch {
+            ReviewDiffPatchEvidence::Available { hunks } => hunks.len(),
+            ReviewDiffPatchEvidence::Unavailable { .. } => 0,
+        })
+        .sum::<usize>();
+
+    assert!(
+        fixture.base_line_count >= MIN_SCALE_BASE_LINES,
+        "scale fixture base tree holds {} lines; expected at least {MIN_SCALE_BASE_LINES}",
+        fixture.base_line_count
+    );
+    assert!(
+        evidence.len() >= MIN_SCALE_FILES,
+        "scale fixture diff holds {} files; expected at least {MIN_SCALE_FILES}",
+        evidence.len()
+    );
+    assert!(
+        hunk_total >= MIN_SCALE_HUNKS,
+        "scale fixture diff holds {hunk_total} hunks; expected at least {MIN_SCALE_HUNKS}"
+    );
+
+    let started = Instant::now();
+    let analysis = analyze_pull_request(repo_path, &fixture.inventory).expect("analyze at scale");
+    let elapsed = started.elapsed();
+
+    let dense_sections = analysis
+        .files
+        .iter()
+        .find(|file| file.path == DENSE_PATH)
+        .and_then(|file| file.section_tree.as_ref())
+        .map(|tree| tree.sections.len())
+        .expect("dense file carries a section tree");
+    let section_total = analysis
+        .files
+        .iter()
+        .filter_map(|file| file.section_tree.as_ref())
+        .map(|tree| tree.sections.len())
+        .sum::<usize>();
+
+    assert!(
+        dense_sections >= MIN_DENSE_HUNKS,
+        "dense file carries {dense_sections} sections; expected at least {MIN_DENSE_HUNKS}"
+    );
+    assert_eq!(analysis.files.len(), evidence.len());
+    assert_eq!(section_total, hunk_total);
+    assert!(
+        elapsed < MAX_SCALE_ANALYSIS,
+        "analysis of {} files and {hunk_total} hunks took {elapsed:?}; budget is {MAX_SCALE_ANALYSIS:?}",
+        analysis.files.len()
+    );
+}
+
+#[test]
+fn small_fixture_analysis_is_byte_stable_and_classification_is_unchanged() {
+    let fixture = small_fixture();
+    let repo_path = fixture.repo_path();
+    let analysis = analyze_pull_request(repo_path, &fixture.inventory).expect("analyze fixture");
+    let repeated = analyze_pull_request(repo_path, &fixture.inventory).expect("reanalyze fixture");
+
+    assert_eq!(fixture.base_line_count, 3);
+    assert_eq!(
+        analysis.to_validated_json(&fixture.inventory).expect("serialize analysis"),
+        repeated.to_validated_json(&fixture.inventory).expect("serialize repeated analysis")
+    );
+
+    let observed = analysis
+        .files
+        .iter()
+        .map(|file| (file.path.as_str(), file.change_kind, file.review_priority))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        observed,
+        vec![
+            (SMALL_DOCS_PATH, ReviewChangeKind::Docs, ReviewPriority::Skim),
+            (SMALL_IMPORTS_PATH, ReviewChangeKind::Imports, ReviewPriority::Skim),
+            (SMALL_RUNTIME_PATH, ReviewChangeKind::Runtime, ReviewPriority::Primary),
+        ]
+    );
+
+    for file in &analysis.files {
+        let sections =
+            &file.section_tree.as_ref().expect("complete coverage carries a section tree").sections;
+        assert_eq!(sections.len(), 1);
+        let anchors = sections
+            .first()
+            .map(|section| &section.changed_line_ranges)
+            .expect("section carries anchors");
+        let ranges = anchors
+            .iter()
+            .map(|anchor| {
+                (anchor.file_path.as_str(), anchor.side, anchor.line_start, anchor.line_end)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            ranges,
+            vec![
+                (file.path.as_str(), DiffSide::Old, 1, 1),
+                (file.path.as_str(), DiffSide::New, 1, 1),
+            ]
+        );
+    }
+
+    assert_eq!(analysis.stacks.len(), 2);
+}

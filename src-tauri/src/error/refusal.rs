@@ -14,6 +14,86 @@ pub enum IpcRefusal {
     Stack { reason: IpcStackRefusal },
     BranchHygiene { reason: IpcBranchHygieneRefusal },
     BranchUpstream { reason: IpcBranchUpstreamRefusal },
+    ReviewCapture { reason: IpcReviewCaptureRefusal },
+}
+
+// see NGG-323: mirrors shared_errors::ReviewCaptureRejection variant-for-variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcReviewCaptureRefusal {
+    ConnectionAccountChanged,
+    ProviderKindMismatch,
+    AccountScopeMismatch,
+    RepositoryMismatch,
+    ChangeRequestMismatch,
+    NumberMismatch,
+    NumberOutOfRange,
+    BeforeFenceRepositoryMismatch,
+    AfterFenceRepositoryMismatch,
+    FenceChangedDuringCapture,
+    HeadMoved,
+    CandidateBaseUnavailable,
+    GitlabDiffBaseUnavailable,
+    DuplicatePath,
+    InventoryPageCapExceeded,
+    InventoryFileLimitExceeded,
+    InventoryProviderTruncated,
+    InventoryCursorRepeated,
+    InventoryCountMismatch,
+}
+
+impl From<&shared_errors::ReviewCaptureRejection> for IpcReviewCaptureRefusal {
+    fn from(reason: &shared_errors::ReviewCaptureRejection) -> Self {
+        match reason {
+            shared_errors::ReviewCaptureRejection::ConnectionAccountChanged => {
+                Self::ConnectionAccountChanged
+            }
+            shared_errors::ReviewCaptureRejection::ProviderKindMismatch => {
+                Self::ProviderKindMismatch
+            }
+            shared_errors::ReviewCaptureRejection::AccountScopeMismatch => {
+                Self::AccountScopeMismatch
+            }
+            shared_errors::ReviewCaptureRejection::RepositoryMismatch => Self::RepositoryMismatch,
+            shared_errors::ReviewCaptureRejection::ChangeRequestMismatch => {
+                Self::ChangeRequestMismatch
+            }
+            shared_errors::ReviewCaptureRejection::NumberMismatch => Self::NumberMismatch,
+            shared_errors::ReviewCaptureRejection::NumberOutOfRange => Self::NumberOutOfRange,
+            shared_errors::ReviewCaptureRejection::BeforeFenceRepositoryMismatch => {
+                Self::BeforeFenceRepositoryMismatch
+            }
+            shared_errors::ReviewCaptureRejection::AfterFenceRepositoryMismatch => {
+                Self::AfterFenceRepositoryMismatch
+            }
+            shared_errors::ReviewCaptureRejection::FenceChangedDuringCapture => {
+                Self::FenceChangedDuringCapture
+            }
+            shared_errors::ReviewCaptureRejection::HeadMoved => Self::HeadMoved,
+            shared_errors::ReviewCaptureRejection::CandidateBaseUnavailable => {
+                Self::CandidateBaseUnavailable
+            }
+            shared_errors::ReviewCaptureRejection::GitlabDiffBaseUnavailable => {
+                Self::GitlabDiffBaseUnavailable
+            }
+            shared_errors::ReviewCaptureRejection::DuplicatePath => Self::DuplicatePath,
+            shared_errors::ReviewCaptureRejection::InventoryPageCapExceeded => {
+                Self::InventoryPageCapExceeded
+            }
+            shared_errors::ReviewCaptureRejection::InventoryFileLimitExceeded => {
+                Self::InventoryFileLimitExceeded
+            }
+            shared_errors::ReviewCaptureRejection::InventoryProviderTruncated => {
+                Self::InventoryProviderTruncated
+            }
+            shared_errors::ReviewCaptureRejection::InventoryCursorRepeated => {
+                Self::InventoryCursorRepeated
+            }
+            shared_errors::ReviewCaptureRejection::InventoryCountMismatch => {
+                Self::InventoryCountMismatch
+            }
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
@@ -580,6 +660,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::WorktreeOccupiedByAgent { .. } => {
             Some(IpcRefusal::Worktree { reason: IpcWorktreeRefusal::OccupiedByAgent })
+        }
+        shared_errors::Error::ReviewCapture { reason } => {
+            Some(IpcRefusal::ReviewCapture { reason: reason.into() })
         }
         shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
         shared_errors::Error::BranchHygiene { reason } => {

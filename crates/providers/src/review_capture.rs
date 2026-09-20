@@ -16,6 +16,17 @@ use crate::{github, gitlab, wire};
 
 pub const MAX_REVIEW_CAPTURE_PATCH_BYTES: usize = MAX_REVIEW_ANALYSIS_JSON_BYTES;
 pub const MAX_REVIEW_CAPTURE_PAGES: usize = MAX_REVIEW_ANALYSIS_FILES;
+pub const GITHUB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/pull/";
+pub const GITLAB_CHANGE_REQUEST_HEAD_REF_PREFIX: &str = "refs/merge-requests/";
+pub const CHANGE_REQUEST_HEAD_REF_SUFFIX: &str = "/head";
+
+pub fn change_request_head_ref(kind: ProviderKind, number: u64) -> String {
+    let prefix = match kind {
+        ProviderKind::GitHub => GITHUB_CHANGE_REQUEST_HEAD_REF_PREFIX,
+        ProviderKind::GitLab => GITLAB_CHANGE_REQUEST_HEAD_REF_PREFIX,
+    };
+    format!("{prefix}{number}{CHANGE_REQUEST_HEAD_REF_SUFFIX}")
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewCaptureIdentity {
@@ -157,7 +168,10 @@ impl GithubAdapter {
         repository: &RepositoryIdentity,
         number: u64,
     ) -> Result<ReviewCaptureOutcome> {
-        let before = github_start(self, repository, number).await?;
+        let repository_path = self.repository_path(repository).await?;
+        let opening =
+            github_start_without_compare(self, &repository_path, repository, number).await?;
+        let before = github_comparison_candidate(self, repository, opening).await?;
         let Some(comparison_candidate) = before.comparison_candidate.clone() else {
             return Ok(ReviewCaptureOutcome::Refused(
                 ReviewCaptureRefusal::CandidateBaseUnavailable,
@@ -173,8 +187,10 @@ impl GithubAdapter {
                 ReviewInventoryTruncation::FileLimit,
             )));
         }
-        let collected = collect_github_files(self, repository, number, expected_file_count).await?;
-        let after = github_start_without_compare(self, repository, number).await?;
+        let collected =
+            collect_github_files(self, &repository_path, number, expected_file_count).await?;
+        let after =
+            github_start_without_compare(self, &repository_path, repository, number).await?;
         if !same_acquisition(&before, &after) {
             return Ok(ReviewCaptureOutcome::Refused(ReviewCaptureRefusal::ChangedDuringCapture {
                 before: before.tuple,
@@ -258,12 +274,11 @@ struct CollectedFiles {
     refusal: Option<ReviewCaptureRefusal>,
 }
 
-async fn github_start(
+async fn github_comparison_candidate(
     adapter: &GithubAdapter,
     repository: &RepositoryIdentity,
-    number: u64,
+    start: CaptureStart,
 ) -> Result<CaptureStart> {
-    let start = github_start_without_compare(adapter, repository, number).await?;
     let (owner, name) = repository.locator().require_flat()?;
     let comparison = format!("{}...{}", start.tuple.target_tip, start.tuple.head_oid);
     let path = ["repos", owner, name, "compare", comparison.as_str()];
@@ -285,10 +300,11 @@ async fn github_start(
 
 async fn github_start_without_compare(
     adapter: &GithubAdapter,
+    repository_path: &[String],
     repository: &RepositoryIdentity,
     number: u64,
 ) -> Result<CaptureStart> {
-    let mut path = adapter.repository_path(repository).await?;
+    let mut path = repository_path.to_vec();
     path.extend(["pulls".into(), positive_number(number)?]);
     let value = adapter.client().get(&borrow_path(&path)).await?;
     let change =
@@ -510,11 +526,11 @@ fn gitlab_version_from_value(value: &Value) -> Result<ReviewSelectedVersion> {
 
 async fn collect_github_files(
     adapter: &GithubAdapter,
-    repository: &RepositoryIdentity,
+    repository_path: &[String],
     number: u64,
     expected_file_count: usize,
 ) -> Result<CollectedFiles> {
-    let mut path = adapter.repository_path(repository).await?;
+    let mut path = repository_path.to_vec();
     path.extend(["pulls".into(), positive_number(number)?, "files".into()]);
     collect_pages(
         |cursor| async { adapter.client().page(&borrow_path(&path), &page_query(), cursor).await },

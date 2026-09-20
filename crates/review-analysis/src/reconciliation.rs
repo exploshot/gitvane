@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use git_engine::{
-    exact_tree_to_tree_review_evidence, ReviewDiffFileEvidence, ReviewDiffLineOrigin,
-    ReviewDiffPatchEvidence,
+    exact_tree_to_tree_review_evidence, ReviewDiffFileEvidence, ReviewDiffHunkEvidence,
+    ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
@@ -13,6 +13,11 @@ use shared_types::{
     MAX_REVIEW_ANALYSIS_JSON_BYTES,
 };
 
+use crate::phase::PhaseTimer;
+
+const CAPTURE_VALIDATION_PHASE: &str = "reconcile-capture-validation";
+const LOCAL_DIFF_PHASE: &str = "reconcile-local-diff";
+const CORROBORATION_PHASE: &str = "reconcile-corroboration";
 const PATCH_HEADER_PREFIX: &[u8] = b"@@ ";
 const PATCH_NO_NEWLINE_MARKER: &[u8] = b"\\ No newline at end of file";
 const DIGEST_DOMAIN: &[u8] = b"ngg-review-reconciliation-v1";
@@ -81,7 +86,17 @@ pub struct ReviewReconciliationProof {
     pub file_count: usize,
     pub complete_patch_file_count: usize,
     pub unavailable_patch_file_count: usize,
+    pub corroborated_file_count: usize,
+    pub divergent_file_count: usize,
+    pub provider_only_file_count: usize,
     pub digest: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ProviderCorroboration {
+    Absent,
+    Divergent,
+    Confirmed,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -91,28 +106,30 @@ pub struct ReconciledReviewCapture {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ParsedPatch {
-    hunks: Vec<ParsedHunk>,
+struct ParsedPatch<'patch> {
+    hunks: Vec<ParsedHunk<'patch>>,
     line_count: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ParsedHunk {
-    raw_header: Vec<u8>,
+struct ParsedHunk<'patch> {
+    raw_header: &'patch [u8],
     old_start: u32,
     old_lines: u32,
     new_start: u32,
     new_lines: u32,
-    lines: Vec<ParsedLine>,
+    old_lines_used: u32,
+    new_lines_used: u32,
+    lines: Vec<ParsedLine<'patch>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct ParsedLine {
+struct ParsedLine<'patch> {
     origin: DiffLineOrigin,
     old_lineno: Option<u32>,
     new_lineno: Option<u32>,
-    raw_content: Vec<u8>,
-    no_newline_marker: Option<Vec<u8>>,
+    raw_content: &'patch [u8],
+    no_newline_marker: Option<&'patch [u8]>,
 }
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -198,14 +215,10 @@ fn validate_fence(fence: &ProviderReviewFence) -> Result<()> {
 }
 
 fn validate_capture(capture: &ProviderReviewCapture) -> Result<()> {
-    if !capture.complete_inventory
-        || !capture.terminal_page_observed
-        || capture.expected_file_count != capture.observed_file_count
-        || capture.observed_file_count != capture.files.len()
-    {
-        return Err(invalid("provider review inventory is incomplete"));
+    if capture.observed_file_count != capture.files.len() {
+        return Err(invalid("provider review inventory counter does not match its files"));
     }
-    if capture.files.is_empty() || capture.files.len() > MAX_REVIEW_ANALYSIS_FILES {
+    if capture.files.len() > MAX_REVIEW_ANALYSIS_FILES {
         return Err(invalid("provider review inventory file count is invalid"));
     }
     if !valid_oid(&capture.candidate_base_oid) || !valid_oid(&capture.scope.head_oid) {
@@ -280,16 +293,72 @@ fn checked_capture_bytes(capture: &ProviderReviewCapture) -> Result<usize> {
     Ok(total)
 }
 
-fn inventory_id(index: usize, file: &ProviderReviewFile) -> Result<String> {
-    let expected = format!("{index}:{}", file.path);
-    if file.collector_id != expected {
-        return Err(invalid("provider review collector identity is invalid"));
-    }
+fn inventory_id(index: usize) -> Result<String> {
     let id = format!("file-{index:04}");
     if !valid_inventory_id(&id) {
-        return Err(invalid("provider review inventory identity is invalid"));
+        return Err(invalid("review inventory identity is invalid"));
     }
     Ok(id)
+}
+
+fn checked_sum(value: usize, addend: usize, field: &str) -> Result<usize> {
+    value
+        .checked_add(addend)
+        .ok_or_else(|| invalid(format!("reconciliation {field} count overflowed")))
+}
+
+fn checked_increment(value: usize, field: &str) -> Result<usize> {
+    checked_sum(value, 1, field)
+}
+
+fn empty_change_reason(local: &ReviewDiffFileEvidence) -> ReviewNoTextualChangeReason {
+    match local.status {
+        DiffFileStatus::Renamed | DiffFileStatus::Copied => ReviewNoTextualChangeReason::RenameOnly,
+        DiffFileStatus::Added | DiffFileStatus::Deleted => ReviewNoTextualChangeReason::Empty,
+        _ => ReviewNoTextualChangeReason::ModeOnly,
+    }
+}
+
+fn projectable_line_evidence(hunks: &[ReviewDiffHunkEvidence]) -> bool {
+    hunks.iter().all(|hunk| {
+        std::str::from_utf8(&hunk.raw_header).is_ok()
+            && hunk.lines.iter().all(|line| std::str::from_utf8(&line.raw_content).is_ok())
+    })
+}
+
+pub(crate) fn local_line_coverage(local: &ReviewDiffFileEvidence) -> ReviewFileLineCoverage {
+    if local.binary {
+        return ReviewFileLineCoverage::NoTextualChanges {
+            reason: ReviewNoTextualChangeReason::Binary,
+        };
+    }
+    let hunks = match &local.patch {
+        ReviewDiffPatchEvidence::Available { hunks } => hunks,
+        ReviewDiffPatchEvidence::Unavailable { .. } => {
+            return ReviewFileLineCoverage::Unavailable {
+                reason: ReviewLineUnavailableReason::AggregateBudget,
+            };
+        }
+    };
+    if hunks.is_empty() {
+        return ReviewFileLineCoverage::NoTextualChanges { reason: empty_change_reason(local) };
+    }
+    if !local.textual_blob_sides || !projectable_line_evidence(hunks) {
+        return ReviewFileLineCoverage::Unavailable {
+            reason: ReviewLineUnavailableReason::AggregateBudget,
+        };
+    }
+    ReviewFileLineCoverage::Complete
+}
+
+pub(crate) fn local_line_coverage_supports(
+    declared: ReviewFileLineCoverage,
+    local: &ReviewDiffFileEvidence,
+) -> bool {
+    match declared {
+        ReviewFileLineCoverage::Unavailable { .. } => true,
+        _ => declared == local_line_coverage(local),
+    }
 }
 
 fn normalized_previous_path(file: &ProviderReviewFile) -> Option<&str> {
@@ -299,19 +368,20 @@ fn normalized_previous_path(file: &ProviderReviewFile) -> Option<&str> {
     }
 }
 
-fn patch_lines(bytes: &[u8]) -> Vec<&[u8]> {
-    let mut lines = Vec::new();
+fn patch_lines(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
     let mut start = 0usize;
-    for (index, byte) in bytes.iter().enumerate() {
-        if *byte == b'\n' {
-            lines.push(&bytes[start..=index]);
-            start = index + 1;
+    std::iter::from_fn(move || {
+        if start >= bytes.len() {
+            return None;
         }
-    }
-    if start < bytes.len() {
-        lines.push(&bytes[start..]);
-    }
-    lines
+        let end = match bytes[start..].iter().position(|byte| *byte == b'\n') {
+            Some(offset) => start + offset + 1,
+            None => bytes.len(),
+        };
+        let line = &bytes[start..end];
+        start = end;
+        Some(line)
+    })
 }
 
 fn parse_unsigned(value: &[u8], field: &str) -> Result<u32> {
@@ -370,7 +440,7 @@ fn checked_line_number(start: u32, offset: u32, field: &str) -> Result<u32> {
     start.checked_add(offset).ok_or_else(|| invalid(format!("provider patch {field} overflowed")))
 }
 
-fn parse_patch(bytes: &[u8]) -> Result<ParsedPatch> {
+fn parse_patch(bytes: &[u8]) -> Result<ParsedPatch<'_>> {
     if bytes.is_empty() {
         return Err(invalid("complete provider patch is empty"));
     }
@@ -384,11 +454,13 @@ fn parse_patch(bytes: &[u8]) -> Result<ParsedPatch> {
             }
             let (old_start, old_lines, new_start, new_lines) = parse_hunk_header(line)?;
             current = Some(ParsedHunk {
-                raw_header: line.to_vec(),
+                raw_header: line,
                 old_start,
                 old_lines,
                 new_start,
                 new_lines,
+                old_lines_used: 0,
+                new_lines_used: 0,
                 lines: Vec::new(),
             });
             continue;
@@ -406,35 +478,37 @@ fn parse_patch(bytes: &[u8]) -> Result<ParsedPatch> {
             if previous.no_newline_marker.is_some() {
                 return Err(invalid("provider patch repeats a no-newline marker"));
             }
-            if previous.raw_content.pop() != Some(b'\n') {
+            let Some(trimmed) = previous.raw_content.strip_suffix(b"\n") else {
                 return Err(invalid("provider patch no-newline marker has no line terminator"));
-            }
-            previous.no_newline_marker = Some(line.to_vec());
+            };
+            previous.raw_content = trimmed;
+            previous.no_newline_marker = Some(line);
             continue;
         }
         let hunk =
             current.as_mut().ok_or_else(|| invalid("provider patch data precedes its hunk"))?;
         let (origin, old_lineno, new_lineno) = match line.first() {
             Some(b' ') => {
-                let old = checked_line_number(hunk.old_start, hunk.old_lines_used()?, "old line")?;
-                let new = checked_line_number(hunk.new_start, hunk.new_lines_used()?, "new line")?;
+                let old = checked_line_number(hunk.old_start, hunk.old_lines_used, "old line")?;
+                let new = checked_line_number(hunk.new_start, hunk.new_lines_used, "new line")?;
                 (DiffLineOrigin::Context, Some(old), Some(new))
             }
             Some(b'+') => {
-                let new = checked_line_number(hunk.new_start, hunk.new_lines_used()?, "new line")?;
+                let new = checked_line_number(hunk.new_start, hunk.new_lines_used, "new line")?;
                 (DiffLineOrigin::Addition, None, Some(new))
             }
             Some(b'-') => {
-                let old = checked_line_number(hunk.old_start, hunk.old_lines_used()?, "old line")?;
+                let old = checked_line_number(hunk.old_start, hunk.old_lines_used, "old line")?;
                 (DiffLineOrigin::Deletion, Some(old), None)
             }
             _ => return Err(invalid("provider patch line origin is invalid")),
         };
+        hunk.record_line_use(origin)?;
         hunk.lines.push(ParsedLine {
             origin,
             old_lineno,
             new_lineno,
-            raw_content: line[1..].to_vec(),
+            raw_content: &line[1..],
             no_newline_marker: None,
         });
     }
@@ -453,34 +527,26 @@ fn parse_patch(bytes: &[u8]) -> Result<ParsedPatch> {
     Ok(ParsedPatch { hunks, line_count })
 }
 
-impl ParsedHunk {
-    fn old_lines_used(&self) -> Result<u32> {
-        self.lines.iter().try_fold(0u32, |count, line| {
-            let increment = u32::from(matches!(
-                line.origin,
-                DiffLineOrigin::Context | DiffLineOrigin::Deletion
-            ));
-            count
-                .checked_add(increment)
-                .ok_or_else(|| invalid("provider patch old line count overflowed"))
-        })
-    }
-
-    fn new_lines_used(&self) -> Result<u32> {
-        self.lines.iter().try_fold(0u32, |count, line| {
-            let increment = u32::from(matches!(
-                line.origin,
-                DiffLineOrigin::Context | DiffLineOrigin::Addition
-            ));
-            count
-                .checked_add(increment)
-                .ok_or_else(|| invalid("provider patch new line count overflowed"))
-        })
+impl ParsedHunk<'_> {
+    fn record_line_use(&mut self, origin: DiffLineOrigin) -> Result<()> {
+        if matches!(origin, DiffLineOrigin::Context | DiffLineOrigin::Deletion) {
+            self.old_lines_used = self
+                .old_lines_used
+                .checked_add(1)
+                .ok_or_else(|| invalid("provider patch old line count overflowed"))?;
+        }
+        if matches!(origin, DiffLineOrigin::Context | DiffLineOrigin::Addition) {
+            self.new_lines_used = self
+                .new_lines_used
+                .checked_add(1)
+                .ok_or_else(|| invalid("provider patch new line count overflowed"))?;
+        }
+        Ok(())
     }
 }
 
-fn validate_hunk(hunk: &ParsedHunk) -> Result<()> {
-    if hunk.old_lines_used()? != hunk.old_lines || hunk.new_lines_used()? != hunk.new_lines {
+fn validate_hunk(hunk: &ParsedHunk<'_>) -> Result<()> {
+    if hunk.old_lines_used != hunk.old_lines || hunk.new_lines_used != hunk.new_lines {
         return Err(invalid("provider patch hunk line count does not match its header"));
     }
     Ok(())
@@ -502,7 +568,7 @@ fn no_newline_origin(origin: DiffLineOrigin) -> ReviewDiffLineOrigin {
     }
 }
 
-fn no_newline_coordinates(line: &ParsedLine) -> (Option<u32>, Option<u32>) {
+fn no_newline_coordinates(line: &ParsedLine<'_>) -> (Option<u32>, Option<u32>) {
     match line.origin {
         DiffLineOrigin::Context => (line.old_lineno, line.new_lineno),
         DiffLineOrigin::Addition => (None, line.new_lineno),
@@ -524,7 +590,7 @@ fn local_no_newline_marker(marker: &[u8]) -> Result<Vec<u8>> {
 fn verify_patch(
     file: &ProviderReviewFile,
     local: &ReviewDiffFileEvidence,
-    patch: &ParsedPatch,
+    patch: &ParsedPatch<'_>,
 ) -> Result<()> {
     let ReviewDiffPatchEvidence::Available { hunks } = &local.patch else {
         return Err(invalid("local exact diff patch evidence is unavailable"));
@@ -537,7 +603,7 @@ fn verify_patch(
             || provider_hunk.old_lines != local_hunk.old_lines
             || provider_hunk.new_start != local_hunk.new_start
             || provider_hunk.new_lines != local_hunk.new_lines
-            || provider_hunk.raw_header != local_hunk.raw_header
+            || provider_hunk.raw_header != local_hunk.raw_header.as_slice()
         {
             return Err(invalid("provider patch hunk coordinates do not match the local diff"));
         }
@@ -549,11 +615,11 @@ fn verify_patch(
             if exact_origin(provider_line.origin) != local_line.origin
                 || provider_line.old_lineno != local_line.old_lineno
                 || provider_line.new_lineno != local_line.new_lineno
-                || provider_line.raw_content != local_line.raw_content
+                || provider_line.raw_content != local_line.raw_content.as_slice()
             {
                 return Err(invalid("provider patch line evidence does not match the local diff"));
             }
-            if let Some(marker) = &provider_line.no_newline_marker {
+            if let Some(marker) = provider_line.no_newline_marker {
                 let local_marker = local_lines
                     .next()
                     .ok_or_else(|| invalid("provider patch omits a local no-newline marker"))?;
@@ -580,84 +646,52 @@ fn verify_patch(
     Ok(())
 }
 
-fn verify_no_textual_changes(
-    repo_path: &str,
-    scope: &ReviewAnalysisScope,
-    file: &ProviderReviewFile,
+fn confirm_provider_patch(
+    provider: &ProviderReviewFile,
     local: &ReviewDiffFileEvidence,
-    reason: ReviewNoTextualChangeReason,
+    hunk_count: usize,
+    line_count: usize,
 ) -> Result<()> {
-    if file.patch.is_some() {
-        return Err(invalid("no-text provider coverage contains patch evidence"));
+    let patch = provider
+        .patch
+        .as_deref()
+        .ok_or_else(|| invalid("complete provider patch coverage is missing patch bytes"))?;
+    let parsed = parse_patch(patch)?;
+    if parsed.hunks.len() != hunk_count || parsed.line_count != line_count {
+        return Err(invalid("complete provider patch counters do not match patch bytes"));
     }
-    match reason {
-        ReviewNoTextualChangeReason::Binary if local.binary => Ok(()),
-        _ => {
-            let local_hunks = match &local.patch {
-                ReviewDiffPatchEvidence::Available { hunks } => hunks,
-                ReviewDiffPatchEvidence::Unavailable { .. } => {
-                    return Err(invalid("local exact diff patch evidence is unavailable"));
-                }
-            };
-            if !local_hunks.is_empty() {
-                return Err(invalid("no-text provider coverage contains local patch evidence"));
-            }
-            match reason {
-                ReviewNoTextualChangeReason::RenameOnly
-                    if !local.binary
-                        && local.status == DiffFileStatus::Renamed
-                        && local_previous_path(local)?.is_some() =>
-                {
-                    Ok(())
-                }
-                ReviewNoTextualChangeReason::ModeOnly if !local.binary => {
-                    if git_engine::is_mode_only_change(
-                        repo_path,
-                        &scope.base_oid,
-                        &scope.head_oid,
-                        &file.path,
-                    )? {
-                        Ok(())
-                    } else {
-                        Err(invalid("mode-only provider coverage contradicts the local diff"))
-                    }
-                }
-                ReviewNoTextualChangeReason::Empty if !local.binary => {
-                    let (oid, path) = match local.status {
-                        DiffFileStatus::Added => {
-                            (&scope.head_oid, evidence_path(local.new_path.as_ref()))
-                        }
-                        DiffFileStatus::Deleted => {
-                            (&scope.base_oid, evidence_path(local.old_path.as_ref()))
-                        }
-                        _ => {
-                            return Err(invalid(
-                                "empty provider coverage has an invalid local status",
-                            ));
-                        }
-                    };
-                    let text = git_engine::read_blob_text_at(repo_path, oid, path?)?
-                        .ok_or_else(|| invalid("empty provider coverage text is unavailable"))?;
-                    if text.is_empty() {
-                        Ok(())
-                    } else {
-                        Err(invalid("empty provider coverage contains revision text"))
-                    }
-                }
-                _ => Err(invalid("no-text provider coverage contradicts the local diff")),
-            }
-        }
-    }
+    verify_patch(provider, local, &parsed)
 }
 
-fn coverage_to_inventory(coverage: ProviderPatchCoverage) -> ReviewFileLineCoverage {
-    match coverage {
-        ProviderPatchCoverage::Complete { .. } => ReviewFileLineCoverage::Complete,
-        ProviderPatchCoverage::NoTextualChanges { reason } => {
-            ReviewFileLineCoverage::NoTextualChanges { reason }
-        }
-        ProviderPatchCoverage::Unavailable { reason } => {
-            ReviewFileLineCoverage::Unavailable { reason }
+fn corroborate(
+    provider: Option<&&ProviderReviewFile>,
+    local: &ReviewDiffFileEvidence,
+    previous_path: Option<&str>,
+    coverage: ReviewFileLineCoverage,
+) -> ProviderCorroboration {
+    let Some(provider) = provider else {
+        return ProviderCorroboration::Absent;
+    };
+    if status(provider.status) != local.status
+        || normalized_previous_path(provider) != previous_path
+    {
+        return ProviderCorroboration::Divergent;
+    }
+    match provider.coverage {
+        ProviderPatchCoverage::Unavailable { .. } => ProviderCorroboration::Absent,
+        ProviderPatchCoverage::NoTextualChanges { reason } => match coverage {
+            ReviewFileLineCoverage::NoTextualChanges { reason: local_reason }
+                if local_reason == reason && provider.patch.is_none() =>
+            {
+                ProviderCorroboration::Confirmed
+            }
+            _ => ProviderCorroboration::Divergent,
+        },
+        ProviderPatchCoverage::Complete { hunk_count, line_count } => {
+            match confirm_provider_patch(provider, local, hunk_count, line_count) {
+                Ok(()) => ProviderCorroboration::Confirmed,
+                Err(_) => ProviderCorroboration::Divergent,
+            }
         }
     }
 }
@@ -688,11 +722,39 @@ impl ProofDigest {
     }
 }
 
-fn coverage_tag(coverage: ProviderPatchCoverage) -> &'static str {
+fn corroboration_tag(value: ProviderCorroboration) -> &'static str {
+    match value {
+        ProviderCorroboration::Absent => "absent",
+        ProviderCorroboration::Divergent => "divergent",
+        ProviderCorroboration::Confirmed => "confirmed",
+    }
+}
+
+fn local_status_tag(value: DiffFileStatus) -> &'static str {
+    match value {
+        DiffFileStatus::Added => "added",
+        DiffFileStatus::Modified => "modified",
+        DiffFileStatus::Deleted => "deleted",
+        DiffFileStatus::Renamed => "renamed",
+        DiffFileStatus::Copied => "copied",
+    }
+}
+
+fn inventory_coverage_tag(coverage: ReviewFileLineCoverage) -> &'static str {
     match coverage {
-        ProviderPatchCoverage::Complete { .. } => "complete",
-        ProviderPatchCoverage::NoTextualChanges { .. } => "no-textual-changes",
-        ProviderPatchCoverage::Unavailable { .. } => "unavailable",
+        ReviewFileLineCoverage::Complete => "complete",
+        ReviewFileLineCoverage::NoTextualChanges { reason } => match reason {
+            ReviewNoTextualChangeReason::Binary => "binary",
+            ReviewNoTextualChangeReason::RenameOnly => "rename-only",
+            ReviewNoTextualChangeReason::ModeOnly => "mode-only",
+            ReviewNoTextualChangeReason::Empty => "empty",
+        },
+        ReviewFileLineCoverage::Unavailable { reason } => match reason {
+            ReviewLineUnavailableReason::ProviderOmitted => "provider-omitted",
+            ReviewLineUnavailableReason::ProviderCollapsed => "provider-collapsed",
+            ReviewLineUnavailableReason::ProviderTooLarge => "provider-too-large",
+            ReviewLineUnavailableReason::AggregateBudget => "aggregate-budget",
+        },
     }
 }
 
@@ -717,50 +779,41 @@ fn digest_fence(digest: &mut ProofDigest, fence: &ProviderReviewFence) -> Result
     digest.text(&fence.head_oid)
 }
 
-fn digest_file(digest: &mut ProofDigest, file: &ProviderReviewFile) -> Result<()> {
-    digest.text(&file.collector_id)?;
+fn digest_count(digest: &mut ProofDigest, value: usize, field: &str) -> Result<()> {
+    let value = u64::try_from(value)
+        .map_err(|_| invalid(format!("reconciliation {field} count overflowed")))?;
+    digest.bytes(&value.to_be_bytes())
+}
+
+fn digest_local_file(
+    digest: &mut ProofDigest,
+    file: &ReviewInventoryFile,
+    local: &ReviewDiffFileEvidence,
+    corroboration: ProviderCorroboration,
+) -> Result<()> {
+    digest.text(&file.id)?;
     digest.text(&file.path)?;
-    match normalized_previous_path(file) {
+    match &file.previous_path {
         Some(previous_path) => digest.text(previous_path)?,
         None => digest.text("")?,
     }
-    digest.text(match file.status {
-        ProviderReviewFileStatus::Added => "added",
-        ProviderReviewFileStatus::Modified => "modified",
-        ProviderReviewFileStatus::Deleted => "deleted",
-        ProviderReviewFileStatus::Renamed => "renamed",
-        ProviderReviewFileStatus::Copied => "copied",
-    })?;
-    digest.text(coverage_tag(file.coverage))?;
-    match file.coverage {
-        ProviderPatchCoverage::Complete { hunk_count, line_count } => {
-            digest.bytes(
-                &u64::try_from(hunk_count)
-                    .map_err(|_| invalid("reconciliation hunk count overflowed"))?
-                    .to_be_bytes(),
-            )?;
-            digest.bytes(
-                &u64::try_from(line_count)
-                    .map_err(|_| invalid("reconciliation line count overflowed"))?
-                    .to_be_bytes(),
-            )?;
+    digest.text(local_status_tag(local.status))?;
+    digest.text(inventory_coverage_tag(file.line_coverage))?;
+    digest.text(corroboration_tag(corroboration))?;
+    match &local.patch {
+        ReviewDiffPatchEvidence::Available { hunks } => {
+            digest_count(digest, hunks.len(), "digest hunk")?;
+            let mut line_count = 0usize;
+            for hunk in hunks {
+                digest.bytes(&hunk.raw_header)?;
+                line_count = checked_sum(line_count, hunk.lines.len(), "digest line")?;
+            }
+            digest_count(digest, line_count, "digest line")
         }
-        ProviderPatchCoverage::NoTextualChanges { reason } => digest.text(match reason {
-            ReviewNoTextualChangeReason::Binary => "binary",
-            ReviewNoTextualChangeReason::RenameOnly => "rename-only",
-            ReviewNoTextualChangeReason::ModeOnly => "mode-only",
-            ReviewNoTextualChangeReason::Empty => "empty",
-        })?,
-        ProviderPatchCoverage::Unavailable { reason } => digest.text(match reason {
-            ReviewLineUnavailableReason::ProviderOmitted => "provider-omitted",
-            ReviewLineUnavailableReason::ProviderCollapsed => "provider-collapsed",
-            ReviewLineUnavailableReason::ProviderTooLarge => "provider-too-large",
-            ReviewLineUnavailableReason::AggregateBudget => "aggregate-budget",
-        })?,
-    }
-    match &file.patch {
-        Some(patch) => digest.bytes(patch),
-        None => digest.bytes(&[]),
+        ReviewDiffPatchEvidence::Unavailable { .. } => {
+            digest_count(digest, 0, "digest hunk")?;
+            digest_count(digest, 0, "digest line")
+        }
     }
 }
 
@@ -768,21 +821,23 @@ pub fn reconcile_review_capture(
     repo_path: &str,
     capture: ProviderReviewCapture,
 ) -> Result<ReconciledReviewCapture> {
+    let capture_phase = PhaseTimer::start();
     validate_capture(&capture)?;
     checked_capture_bytes(&capture)?;
-    let mut scope = capture.scope.clone();
-    scope.base_oid = capture.candidate_base_oid.clone();
-    let local_files =
-        exact_tree_to_tree_review_evidence(repo_path, &scope.base_oid, &scope.head_oid)?;
-    if local_files.len() != capture.files.len() {
-        return Err(invalid("provider review inventory does not match the local diff count"));
-    }
-    let mut provider_paths = BTreeMap::new();
+    let mut provider_by_path = BTreeMap::new();
     for file in &capture.files {
-        if provider_paths.insert(file.path.as_str(), ()).is_some() {
+        if provider_by_path.insert(file.path.as_str(), file).is_some() {
             return Err(invalid("provider review inventory repeats a path"));
         }
     }
+    capture_phase.finish(CAPTURE_VALIDATION_PHASE, provider_by_path.len());
+
+    let mut scope = capture.scope.clone();
+    scope.base_oid = capture.candidate_base_oid.clone();
+
+    let local_phase = PhaseTimer::start();
+    let local_files =
+        exact_tree_to_tree_review_evidence(repo_path, &scope.base_oid, &scope.head_oid)?;
     let mut local_by_path = BTreeMap::new();
     for local in local_files {
         let path = current_path(&local)?.to_owned();
@@ -790,10 +845,13 @@ pub fn reconcile_review_capture(
             return Err(invalid("local exact diff repeats a path"));
         }
     }
-    if provider_paths.len() != local_by_path.len() {
-        return Err(invalid("provider review inventory is not bijective with the local diff"));
+    local_phase.finish(LOCAL_DIFF_PHASE, local_by_path.len());
+    if local_by_path.is_empty() || local_by_path.len() > MAX_REVIEW_ANALYSIS_FILES {
+        return Err(invalid("local exact diff file count is invalid"));
     }
-    let mut inventory_files = Vec::with_capacity(capture.files.len());
+
+    let corroboration_phase = PhaseTimer::start();
+    let mut inventory_files = Vec::with_capacity(local_by_path.len());
     let mut digest = ProofDigest::new();
     digest.text(provider_kind_tag(scope.provider_kind))?;
     digest.text(&scope.provider_account_id)?;
@@ -806,59 +864,55 @@ pub fn reconcile_review_capture(
     digest_fence(&mut digest, &capture.after)?;
     let mut complete_patch_file_count = 0usize;
     let mut unavailable_patch_file_count = 0usize;
-    for (index, file) in capture.files.iter().enumerate() {
-        let inventory_id = inventory_id(index, file)?;
-        let local = local_by_path
-            .get(&file.path)
-            .ok_or_else(|| invalid("provider review inventory omits a local changed file"))?;
-        if status(file.status) != local.status
-            || normalized_previous_path(file) != local_previous_path(local)?
-        {
-            return Err(invalid(
-                "provider review status or rename mapping does not match the local diff",
-            ));
+    let mut corroborated_file_count = 0usize;
+    let mut divergent_file_count = 0usize;
+    let mut provider_only_file_count = 0usize;
+    for (index, (path, local)) in local_by_path.iter().enumerate() {
+        let line_coverage = local_line_coverage(local);
+        match line_coverage {
+            ReviewFileLineCoverage::Complete => {
+                complete_patch_file_count =
+                    checked_increment(complete_patch_file_count, "complete patch file")?;
+            }
+            ReviewFileLineCoverage::Unavailable { .. } => {
+                unavailable_patch_file_count =
+                    checked_increment(unavailable_patch_file_count, "unavailable patch file")?;
+            }
+            ReviewFileLineCoverage::NoTextualChanges { .. } => {}
         }
-        match file.coverage {
-            ProviderPatchCoverage::Complete { hunk_count, line_count } => {
-                let patch = file.patch.as_deref().ok_or_else(|| {
-                    invalid("complete provider patch coverage is missing patch bytes")
-                })?;
-                let parsed = parse_patch(patch)?;
-                if parsed.hunks.len() != hunk_count || parsed.line_count != line_count {
-                    return Err(invalid(
-                        "complete provider patch counters do not match patch bytes",
-                    ));
-                }
-                verify_patch(file, local, &parsed)?;
-                complete_patch_file_count = complete_patch_file_count
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("complete provider patch count overflowed"))?;
+        let previous_path = local_previous_path(local)?;
+        let corroboration =
+            corroborate(provider_by_path.get(path.as_str()), local, previous_path, line_coverage);
+        match corroboration {
+            ProviderCorroboration::Confirmed => {
+                corroborated_file_count =
+                    checked_increment(corroborated_file_count, "corroborated file")?;
             }
-            ProviderPatchCoverage::NoTextualChanges { reason } => {
-                verify_no_textual_changes(repo_path, &scope, file, local, reason)?;
+            ProviderCorroboration::Divergent => {
+                divergent_file_count = checked_increment(divergent_file_count, "divergent file")?;
             }
-            ProviderPatchCoverage::Unavailable { .. } => {
-                if file.patch.is_some() {
-                    return Err(invalid(
-                        "unavailable provider patch coverage contains patch bytes",
-                    ));
-                }
-                unavailable_patch_file_count = unavailable_patch_file_count
-                    .checked_add(1)
-                    .ok_or_else(|| invalid("unavailable provider patch count overflowed"))?;
-            }
+            ProviderCorroboration::Absent => {}
         }
-        digest_file(&mut digest, file)?;
-        inventory_files.push(ReviewInventoryFile {
-            id: inventory_id,
-            path: file.path.clone(),
-            previous_path: normalized_previous_path(file).map(str::to_owned),
-            line_coverage: coverage_to_inventory(file.coverage),
-        });
+        let file = ReviewInventoryFile {
+            id: inventory_id(index)?,
+            path: path.clone(),
+            previous_path: previous_path.map(str::to_owned),
+            line_coverage,
+        };
+        digest_local_file(&mut digest, &file, local, corroboration)?;
+        inventory_files.push(file);
     }
-    if local_by_path.keys().any(|path| !provider_paths.contains_key(path.as_str())) {
-        return Err(invalid("local exact diff contains an unconsumed path"));
+    for path in provider_by_path.keys() {
+        if !local_by_path.contains_key(*path) {
+            provider_only_file_count =
+                checked_increment(provider_only_file_count, "provider-only file")?;
+        }
     }
+    digest_count(&mut digest, corroborated_file_count, "digest corroborated")?;
+    digest_count(&mut digest, divergent_file_count, "digest divergent")?;
+    digest_count(&mut digest, provider_only_file_count, "digest provider-only")?;
+    corroboration_phase.finish(CORROBORATION_PHASE, inventory_files.len());
+
     let file_count = inventory_files.len();
     Ok(ReconciledReviewCapture {
         inventory: ReviewAnalysisInventory {
@@ -872,6 +926,9 @@ pub fn reconcile_review_capture(
             file_count,
             complete_patch_file_count,
             unavailable_patch_file_count,
+            corroborated_file_count,
+            divergent_file_count,
+            provider_only_file_count,
             digest: digest.finish(),
         },
     })

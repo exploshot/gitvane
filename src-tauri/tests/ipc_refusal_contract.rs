@@ -455,3 +455,47 @@ fn branch_hygiene_refusals_preserve_codes_and_serialize_only_discriminants() {
         );
     }
 }
+
+#[test]
+fn review_capture_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::ReviewCaptureRejection as Reason;
+    let cases = [
+        (Reason::ConnectionAccountChanged, "connectionAccountChanged"),
+        (Reason::ProviderKindMismatch, "providerKindMismatch"),
+        (Reason::AccountScopeMismatch, "accountScopeMismatch"),
+        (Reason::RepositoryMismatch, "repositoryMismatch"),
+        (Reason::ChangeRequestMismatch, "changeRequestMismatch"),
+        (Reason::NumberMismatch, "numberMismatch"),
+        (Reason::NumberOutOfRange, "numberOutOfRange"),
+        (Reason::BeforeFenceRepositoryMismatch, "beforeFenceRepositoryMismatch"),
+        (Reason::AfterFenceRepositoryMismatch, "afterFenceRepositoryMismatch"),
+        (Reason::FenceChangedDuringCapture, "fenceChangedDuringCapture"),
+        (Reason::HeadMoved, "headMoved"),
+        (Reason::CandidateBaseUnavailable, "candidateBaseUnavailable"),
+        (Reason::GitlabDiffBaseUnavailable, "gitlabDiffBaseUnavailable"),
+        (Reason::DuplicatePath, "duplicatePath"),
+        (Reason::InventoryPageCapExceeded, "inventoryPageCapExceeded"),
+        (Reason::InventoryFileLimitExceeded, "inventoryFileLimitExceeded"),
+        (Reason::InventoryProviderTruncated, "inventoryProviderTruncated"),
+        (Reason::InventoryCursorRepeated, "inventoryCursorRepeated"),
+        (Reason::InventoryCountMismatch, "inventoryCountMismatch"),
+    ];
+    let rejection_count = source_variant_count(
+        include_str!("../../crates/shared-errors/src/review_capture.rs"),
+        "ReviewCaptureRejection",
+    );
+    assert!(rejection_count > 1, "a single-clause capture rejection cannot diagnose a refusal");
+    assert_eq!(cases.len(), rejection_count);
+    assert_eq!(
+        rejection_count,
+        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcReviewCaptureRefusal")
+    );
+    for (reason, wire_reason) in cases {
+        assert_mapping(
+            Error::ReviewCapture { reason },
+            IpcErrorCode::ReviewCaptureRejected,
+            "reviewCapture",
+            wire_reason,
+        );
+    }
+}

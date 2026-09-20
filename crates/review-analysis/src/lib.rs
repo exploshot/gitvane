@@ -1,6 +1,7 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod phase;
 mod reconciliation;
 pub use reconciliation::{
     reconcile_review_capture, ProviderPatchCoverage, ProviderReviewCandidateSource,
@@ -9,25 +10,39 @@ pub use reconciliation::{
 };
 
 use git_engine::{
-    build_anchor, exact_tree_to_tree_review_evidence, is_mode_only_change, read_blob_text_at,
-    AnchorRequest, ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, ReviewDiffPatchEvidence,
-    RevisionText,
+    build_anchor, exact_tree_to_tree_review_evidence, read_blob_text_at, AnchorRequest,
+    ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, RevisionText,
 };
+
+use crate::phase::PhaseTimer;
 use shared_errors::{Error, Result};
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk, DiffLineOrigin, DiffSide, InboxRanking, InboxRankingSignal,
     InboxScoreComponent, InboxSignalValue, PrInboxAccountStatus, PrInboxRow, RankedInboxRow,
     ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewBranch, ReviewChangeKind,
-    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewNoTextualChangeReason, ReviewNodeId,
-    ReviewPriority, ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackTree, ReviewTree,
-    INBOX_RANKING_POLICY_VERSION, MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANCHOR_SPAN_LINES,
-    PR_INBOX_LIST_LIMIT, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewNodeId, ReviewPriority, ReviewSection,
+    ReviewSectionTree, ReviewStack, ReviewStackTree, ReviewTree, INBOX_RANKING_POLICY_VERSION,
+    MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANCHOR_SPAN_LINES, PR_INBOX_LIST_LIMIT,
+    REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 
 const SECONDS_PER_DAY: i64 = 86_400;
 const MAX_AGE_DAYS: i64 = 14;
 const DIFF_BUCKET_LINES: u64 = 250;
 const MAX_DIFF_BUCKET: i64 = 10;
+const BASE_REVISION_SIDE: &str = "base";
+const HEAD_REVISION_SIDE: &str = "head";
+const ANCHOR_PATH_UNAVAILABLE: &str = "review anchor path is unavailable";
+const ANCHOR_REVISION_UNAVAILABLE: &str = "review anchor revision is unavailable";
+const AUTHORITATIVE_DIFF_PHASE: &str = "analyze-authoritative-diff";
+const FILE_BUILD_PHASE: &str = "analyze-file-build";
+const ANALYSIS_VALIDATION_PHASE: &str = "analyze-validation";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AnchorVerification {
+    Rebuild,
+    Trusted,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReviewDensityProjection {
@@ -139,13 +154,6 @@ fn validate_inventory_fence(inventory: &ReviewAnalysisInventory) -> Result<()> {
     Ok(())
 }
 
-fn previous_path(file: &DiffFile) -> Option<&str> {
-    match (&file.old_path, &file.new_path) {
-        (Some(old_path), Some(new_path)) if old_path != new_path => Some(old_path),
-        _ => None,
-    }
-}
-
 fn authoritative_diff(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
@@ -174,16 +182,16 @@ fn authoritative_diff(
         if inventory_file.previous_path.as_ref() != previous_path.as_ref() {
             return Err(invalid("review analysis inventory path mapping is invalid"));
         }
-        let (compatible, eof_markers) = match (&file.patch, inventory_file.line_coverage) {
-            (ReviewDiffPatchEvidence::Available { .. }, ReviewFileLineCoverage::Complete)
-            | (
-                ReviewDiffPatchEvidence::Available { .. },
-                ReviewFileLineCoverage::NoTextualChanges { .. },
-            ) => {
+        if !reconciliation::local_line_coverage_supports(inventory_file.line_coverage, &file) {
+            return Err(invalid("review analysis inventory coverage contradicts the local diff"));
+        }
+        let (compatible, eof_markers) = match inventory_file.line_coverage {
+            ReviewFileLineCoverage::Complete => {
                 let projection = file.compatible_review_diff_file()?;
                 (Some(projection.file), projection.eof_markers)
             }
-            _ => (None, Vec::new()),
+            ReviewFileLineCoverage::NoTextualChanges { .. }
+            | ReviewFileLineCoverage::Unavailable { .. } => (None, Vec::new()),
         };
         if files
             .insert(path, AuthoritativeDiffFile { compatible, _eof_markers: eof_markers })
@@ -268,14 +276,6 @@ fn path_kind(path: &str) -> Option<ReviewChangeKind> {
     None
 }
 
-fn changed_text(hunk: &DiffHunk) -> Vec<&str> {
-    hunk.lines
-        .iter()
-        .filter(|line| line.origin != DiffLineOrigin::Context)
-        .map(|line| line.content.as_str())
-        .collect()
-}
-
 fn import_line(line: &str) -> bool {
     let trimmed = line.trim();
     trimmed.starts_with("import ")
@@ -357,17 +357,27 @@ fn formatting_hunk(hunk: &DiffHunk) -> bool {
         && old_lines.iter().zip(new_lines).all(|(old, new)| formatting_line(old, new))
 }
 
-fn classify_hunk(path: &str, hunk: &DiffHunk) -> ReviewChangeKind {
-    if let Some(kind) = path_kind(path) {
+fn classify_hunk(
+    path_classification: Option<ReviewChangeKind>,
+    hunk: &DiffHunk,
+) -> ReviewChangeKind {
+    if let Some(kind) = path_classification {
         return kind;
     }
-    let changed = changed_text(hunk);
-    let import_only = changed.iter().any(|line| import_line(line))
-        && changed.iter().all(|line| line.trim().is_empty() || import_line(line));
-    if import_only {
+    let mut has_changed = false;
+    let mut any_import = false;
+    let mut all_import_or_blank = true;
+    for line in hunk.lines.iter().filter(|line| line.origin != DiffLineOrigin::Context) {
+        has_changed = true;
+        let content = line.content.as_str();
+        let is_import = import_line(content);
+        any_import = any_import || is_import;
+        all_import_or_blank = all_import_or_blank && (content.trim().is_empty() || is_import);
+    }
+    if any_import && all_import_or_blank {
         return ReviewChangeKind::Imports;
     }
-    if !changed.is_empty() && formatting_hunk(hunk) {
+    if has_changed && formatting_hunk(hunk) {
         return ReviewChangeKind::Formatting;
     }
     ReviewChangeKind::Runtime
@@ -434,81 +444,63 @@ fn source_text(repo_path: &str, oid: &str, path: &str, side: &'static str) -> Re
     RevisionText::from_text(&text)
 }
 
-fn validate_no_textual_change_provenance(
-    repo_path: &str,
-    scope: &ReviewAnalysisScope,
-    file: &DiffFile,
-    reason: ReviewNoTextualChangeReason,
-) -> Result<()> {
-    if !file.hunks.is_empty() {
-        return Err(invalid("no-text review coverage contains textual hunks"));
+struct FileRevisions<'file> {
+    repo_path: &'file str,
+    scope: &'file ReviewAnalysisScope,
+    old_path: Option<&'file str>,
+    new_path: Option<&'file str>,
+    old_revision: Option<RevisionText>,
+    new_revision: Option<RevisionText>,
+}
+
+impl<'file> FileRevisions<'file> {
+    fn for_file(
+        repo_path: &'file str,
+        scope: &'file ReviewAnalysisScope,
+        file: &'file DiffFile,
+    ) -> Self {
+        Self {
+            repo_path,
+            scope,
+            old_path: file.old_path.as_deref().or(file.new_path.as_deref()),
+            new_path: file.new_path.as_deref().or(file.old_path.as_deref()),
+            old_revision: None,
+            new_revision: None,
+        }
     }
-    match reason {
-        ReviewNoTextualChangeReason::Binary if file.binary => Ok(()),
-        ReviewNoTextualChangeReason::RenameOnly
-            if !file.binary
-                && file.status == DiffFileStatus::Renamed
-                && previous_path(file).is_some() =>
-        {
-            Ok(())
+
+    fn path(&self, side: DiffSide) -> Option<&'file str> {
+        match side {
+            DiffSide::Old => self.old_path,
+            DiffSide::New => self.new_path,
         }
-        ReviewNoTextualChangeReason::ModeOnly if !file.binary => {
-            let path = current_path(file)?;
-            if is_mode_only_change(repo_path, &scope.base_oid, &scope.head_oid, path)? {
-                Ok(())
-            } else {
-                Err(invalid("mode-only review coverage contradicts local tree evidence"))
-            }
+    }
+
+    fn revision(&mut self, side: DiffSide) -> Result<&RevisionText> {
+        let repo_path = self.repo_path;
+        let path = self.path(side).ok_or_else(|| invalid(ANCHOR_PATH_UNAVAILABLE))?;
+        let (oid, label) = match side {
+            DiffSide::Old => (self.scope.base_oid.as_str(), BASE_REVISION_SIDE),
+            DiffSide::New => (self.scope.head_oid.as_str(), HEAD_REVISION_SIDE),
+        };
+        let slot = match side {
+            DiffSide::Old => &mut self.old_revision,
+            DiffSide::New => &mut self.new_revision,
+        };
+        if slot.is_none() {
+            *slot = Some(source_text(repo_path, oid, path, label)?);
         }
-        ReviewNoTextualChangeReason::Empty if !file.binary => {
-            let (oid, path, side) = match file.status {
-                DiffFileStatus::Added => (
-                    scope.head_oid.as_str(),
-                    file.new_path
-                        .as_deref()
-                        .ok_or_else(|| invalid("empty added file path is unavailable"))?,
-                    "head",
-                ),
-                DiffFileStatus::Deleted => (
-                    scope.base_oid.as_str(),
-                    file.old_path
-                        .as_deref()
-                        .ok_or_else(|| invalid("empty deleted file path is unavailable"))?,
-                    "base",
-                ),
-                _ => return Err(invalid("empty review coverage has an invalid local diff status")),
-            };
-            if source_text(repo_path, oid, path, side)?.line_count() == 0 {
-                Ok(())
-            } else {
-                Err(invalid("empty review coverage contains revision text"))
-            }
-        }
-        _ => Err(invalid("no-text review coverage contradicts local diff provenance")),
+        slot.as_ref().ok_or_else(|| invalid(ANCHOR_REVISION_UNAVAILABLE))
     }
 }
 
 fn ranges_for_hunk(
-    repo_path: &str,
+    revisions: &mut FileRevisions<'_>,
     scope: &ReviewAnalysisScope,
     file: &DiffFile,
     hunk: &DiffHunk,
 ) -> Result<Vec<shared_types::ReviewAnchor>> {
     let path = current_path(file)?;
-    let old_path = file.old_path.as_deref().or(file.new_path.as_deref());
-    let new_path = file.new_path.as_deref().or(file.old_path.as_deref());
-    let old_revision = match old_path {
-        Some(old_path) if hunk.lines.iter().any(|line| line.origin == DiffLineOrigin::Deletion) => {
-            Some(source_text(repo_path, &scope.base_oid, old_path, "base")?)
-        }
-        _ => None,
-    };
-    let new_revision = match new_path {
-        Some(new_path) if hunk.lines.iter().any(|line| line.origin == DiffLineOrigin::Addition) => {
-            Some(source_text(repo_path, &scope.head_oid, new_path, "head")?)
-        }
-        _ => None,
-    };
     let mut anchors = Vec::new();
     for side in [DiffSide::Old, DiffSide::New] {
         let mut numbers = hunk
@@ -520,15 +512,12 @@ fn ranges_for_hunk(
                 _ => None,
             })
             .collect::<Vec<_>>();
+        if numbers.is_empty() {
+            continue;
+        }
         numbers.sort_unstable();
-        let revision = match side {
-            DiffSide::Old => old_revision.as_ref(),
-            DiffSide::New => new_revision.as_ref(),
-        };
-        let anchor_path = match side {
-            DiffSide::Old => old_path,
-            DiffSide::New => new_path,
-        };
+        let anchor_path = revisions.path(side).ok_or_else(|| invalid(ANCHOR_PATH_UNAVAILABLE))?;
+        let revision = revisions.revision(side)?;
         let mut start = None;
         let mut end = 0u32;
         for number in numbers {
@@ -538,8 +527,7 @@ fn ranges_for_hunk(
             if start.is_some() && (!contiguous || span_full) {
                 anchors.push(build_anchor(
                     &AnchorRequest {
-                        file_path: anchor_path
-                            .ok_or_else(|| invalid("review anchor path is unavailable"))?,
+                        file_path: anchor_path,
                         side,
                         line_start: start
                             .ok_or_else(|| invalid("review anchor range is unavailable"))?,
@@ -547,7 +535,7 @@ fn ranges_for_hunk(
                         base_oid: &scope.base_oid,
                         head_oid: &scope.head_oid,
                     },
-                    revision.ok_or_else(|| invalid("review anchor revision is unavailable"))?,
+                    revision,
                 )?);
                 start = None;
             }
@@ -559,15 +547,14 @@ fn ranges_for_hunk(
         if let Some(line_start) = start {
             anchors.push(build_anchor(
                 &AnchorRequest {
-                    file_path: anchor_path
-                        .ok_or_else(|| invalid("review anchor path is unavailable"))?,
+                    file_path: anchor_path,
                     side,
                     line_start,
                     line_end: end,
                     base_oid: &scope.base_oid,
                     head_oid: &scope.head_oid,
                 },
-                revision.ok_or_else(|| invalid("review anchor revision is unavailable"))?,
+                revision,
             )?);
         }
     }
@@ -583,6 +570,7 @@ fn build_file(
     inventory_file: &shared_types::ReviewInventoryFile,
     diff_file: Option<&DiffFile>,
 ) -> Result<ReviewFile> {
+    let path_classification = path_kind(&inventory_file.path);
     let section_tree = match inventory_file.line_coverage {
         ReviewFileLineCoverage::Complete => {
             let diff_file = diff_file
@@ -590,16 +578,17 @@ fn build_file(
             if diff_file.binary || diff_file.hunks.is_empty() {
                 return Err(invalid("complete review coverage has no textual hunks"));
             }
+            let mut revisions = FileRevisions::for_file(repo_path, scope, diff_file);
             let mut sections = Vec::new();
             for (index, hunk) in diff_file.hunks.iter().enumerate() {
-                let kind = classify_hunk(&inventory_file.path, hunk);
+                let kind = classify_hunk(path_classification, hunk);
                 sections.push(ReviewSection {
                     id: format!("section-{:04}", index + 1),
                     title: format!("What changes in {}?", kind_name(kind)),
                     review_priority: priority(kind),
                     change_kind: kind,
                     explanation: format!("Review the {} changes in this hunk.", kind_name(kind)),
-                    changed_line_ranges: ranges_for_hunk(repo_path, scope, diff_file, hunk)?,
+                    changed_line_ranges: ranges_for_hunk(&mut revisions, scope, diff_file, hunk)?,
                 });
             }
             let root = sections
@@ -631,13 +620,8 @@ fn build_file(
                 .collect::<Result<Vec<_>>>()?;
             Some(ReviewSectionTree { sections, branches })
         }
-        ReviewFileLineCoverage::NoTextualChanges { reason } => {
-            let diff_file = diff_file
-                .ok_or_else(|| invalid("no-text review coverage local patch is unavailable"))?;
-            validate_no_textual_change_provenance(repo_path, scope, diff_file, reason)?;
-            None
-        }
-        ReviewFileLineCoverage::Unavailable { .. } => None,
+        ReviewFileLineCoverage::NoTextualChanges { .. }
+        | ReviewFileLineCoverage::Unavailable { .. } => None,
     };
     let (file_kind, file_priority) = match &section_tree {
         Some(tree) => tree
@@ -649,7 +633,7 @@ fn build_file(
             .map(|section| (section.change_kind, section.review_priority))
             .ok_or_else(|| invalid("review file has no classified sections"))?,
         None => {
-            let kind = match path_kind(&inventory_file.path) {
+            let kind = match path_classification {
                 Some(kind) => kind,
                 None => ReviewChangeKind::Runtime,
             };
@@ -723,10 +707,13 @@ pub fn analyze_pull_request(
     inventory: &ReviewAnalysisInventory,
 ) -> Result<ReviewAnalysis> {
     validate_inventory_fence(inventory)?;
-    let mut diff = authoritative_diff(repo_path, inventory)?;
+    let diff_phase = PhaseTimer::start();
+    let diff = authoritative_diff(repo_path, inventory)?;
+    diff_phase.finish(AUTHORITATIVE_DIFF_PHASE, diff.len());
+    let build_phase = PhaseTimer::start();
     let mut files = Vec::with_capacity(inventory.files.len());
     for inventory_file in &inventory.files {
-        let diff_file = diff.remove(&inventory_file.path).ok_or_else(|| {
+        let diff_file = diff.get(&inventory_file.path).ok_or_else(|| {
             invalid("review inventory file is absent from the authoritative diff")
         })?;
         files.push(build_file(
@@ -736,10 +723,11 @@ pub fn analyze_pull_request(
             diff_file.compatible.as_ref(),
         )?);
     }
-    if !diff.is_empty() {
+    if diff.len() != files.len() {
         return Err(invalid("authoritative diff contains unconsumed files"));
     }
     files.sort_by(|left, right| left.path.cmp(&right.path));
+    build_phase.finish(FILE_BUILD_PHASE, files.len());
     let (stacks, file_tree) = build_stacks(&files)?;
     let analysis = ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
@@ -751,7 +739,15 @@ pub fn analyze_pull_request(
         files,
         file_tree,
     };
-    validate_review_analysis(repo_path, &analysis, inventory)?;
+    let validation_phase = PhaseTimer::start();
+    validate_analysis_against_diff(
+        repo_path,
+        &analysis,
+        inventory,
+        &diff,
+        AnchorVerification::Trusted,
+    )?;
+    validation_phase.finish(ANALYSIS_VALIDATION_PHASE, analysis.files.len());
     Ok(analysis)
 }
 
@@ -877,9 +873,25 @@ pub fn validate_review_analysis(
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
 ) -> Result<()> {
+    let diff = authoritative_diff(repo_path, inventory)?;
+    validate_analysis_against_diff(
+        repo_path,
+        analysis,
+        inventory,
+        &diff,
+        AnchorVerification::Rebuild,
+    )
+}
+
+fn validate_analysis_against_diff(
+    repo_path: &str,
+    analysis: &ReviewAnalysis,
+    inventory: &ReviewAnalysisInventory,
+    diff: &BTreeMap<String, AuthoritativeDiffFile>,
+    verification: AnchorVerification,
+) -> Result<()> {
     analysis.validated_against(inventory)?;
     validate_tree_roots(analysis)?;
-    let diff = authoritative_diff(repo_path, inventory)?;
     for file in &analysis.files {
         let authoritative_file = diff
             .get(&file.path)
@@ -893,48 +905,55 @@ pub fn validate_review_analysis(
                 let mut actual = BTreeSet::new();
                 let old_path = diff_file.old_path.as_deref().or(diff_file.new_path.as_deref());
                 let new_path = diff_file.new_path.as_deref().or(diff_file.old_path.as_deref());
-                let old_revision =
-                    if expected.keys().any(|(side, _)| *side == side_key(DiffSide::Old)) {
-                        Some(source_text(
-                            repo_path,
-                            &analysis.scope.base_oid,
-                            old_path.ok_or_else(|| invalid("review base path is unavailable"))?,
-                            "base",
-                        )?)
-                    } else {
-                        None
-                    };
-                let new_revision =
-                    if expected.keys().any(|(side, _)| *side == side_key(DiffSide::New)) {
-                        Some(source_text(
-                            repo_path,
-                            &analysis.scope.head_oid,
-                            new_path.ok_or_else(|| invalid("review head path is unavailable"))?,
-                            "head",
-                        )?)
-                    } else {
-                        None
-                    };
+                let rebuilding = verification == AnchorVerification::Rebuild;
+                let old_revision = if rebuilding
+                    && expected.keys().any(|(side, _)| *side == side_key(DiffSide::Old))
+                {
+                    Some(source_text(
+                        repo_path,
+                        &analysis.scope.base_oid,
+                        old_path.ok_or_else(|| invalid("review base path is unavailable"))?,
+                        BASE_REVISION_SIDE,
+                    )?)
+                } else {
+                    None
+                };
+                let new_revision = if rebuilding
+                    && expected.keys().any(|(side, _)| *side == side_key(DiffSide::New))
+                {
+                    Some(source_text(
+                        repo_path,
+                        &analysis.scope.head_oid,
+                        new_path.ok_or_else(|| invalid("review head path is unavailable"))?,
+                        HEAD_REVISION_SIDE,
+                    )?)
+                } else {
+                    None
+                };
                 for section in &section_tree.sections {
                     for anchor in &section.changed_line_ranges {
-                        let revision = match anchor.side {
-                            DiffSide::Old => old_revision.as_ref(),
-                            DiffSide::New => new_revision.as_ref(),
-                        }
-                        .ok_or_else(|| invalid("review anchor revision is unavailable"))?;
-                        let rebuilt = build_anchor(
-                            &AnchorRequest {
-                                file_path: &anchor.file_path,
-                                side: anchor.side,
-                                line_start: anchor.line_start,
-                                line_end: anchor.line_end,
-                                base_oid: &anchor.base_oid,
-                                head_oid: &anchor.head_oid,
-                            },
-                            revision,
-                        )?;
-                        if rebuilt != *anchor {
-                            return Err(invalid("review anchor hashes do not match revision text"));
+                        if rebuilding {
+                            let revision = match anchor.side {
+                                DiffSide::Old => old_revision.as_ref(),
+                                DiffSide::New => new_revision.as_ref(),
+                            }
+                            .ok_or_else(|| invalid(ANCHOR_REVISION_UNAVAILABLE))?;
+                            let rebuilt = build_anchor(
+                                &AnchorRequest {
+                                    file_path: &anchor.file_path,
+                                    side: anchor.side,
+                                    line_start: anchor.line_start,
+                                    line_end: anchor.line_end,
+                                    base_oid: &anchor.base_oid,
+                                    head_oid: &anchor.head_oid,
+                                },
+                                revision,
+                            )?;
+                            if rebuilt != *anchor {
+                                return Err(invalid(
+                                    "review anchor hashes do not match revision text",
+                                ));
+                            }
                         }
                         let mut hunk = None;
                         for line_number in anchor.line_start..=anchor.line_end {
@@ -956,19 +975,12 @@ pub fn validate_review_analysis(
                     return Err(invalid("review anchors do not partition every changed line"));
                 }
             }
-            (ReviewFileLineCoverage::NoTextualChanges { reason }, None) => {
-                let diff_file = authoritative_file
-                    .compatible
-                    .as_ref()
-                    .ok_or_else(|| invalid("no-text review coverage local patch is unavailable"))?;
-                validate_no_textual_change_provenance(
-                    repo_path,
-                    &analysis.scope,
-                    diff_file,
-                    *reason,
-                )?;
+            (ReviewFileLineCoverage::NoTextualChanges { .. }, None)
+            | (ReviewFileLineCoverage::Unavailable { .. }, None) => {
+                if authoritative_file.compatible.is_some() {
+                    return Err(invalid("no-text review coverage carries local patch evidence"));
+                }
             }
-            (ReviewFileLineCoverage::Unavailable { .. }, None) => {}
             _ => return Err(invalid("review line coverage contradicts the authoritative diff")),
         }
     }
@@ -1040,6 +1052,13 @@ pub fn project_review_density(
     let files =
         analysis.files.iter().map(|file| (file.id.as_str(), file)).collect::<BTreeMap<_, _>>();
     validate_density_overrides(&files, expanded_overrides)?;
+    let section_override_files = expanded_overrides
+        .iter()
+        .filter_map(|node| match node {
+            ReviewNodeId::Section { file_id, .. } => Some(file_id.as_str()),
+            ReviewNodeId::File { .. } => None,
+        })
+        .collect::<BTreeSet<_>>();
     let mut visible_nodes = Vec::new();
     let mut expanded_nodes = Vec::new();
     let mut folded_nodes = Vec::new();
@@ -1049,9 +1068,7 @@ pub fn project_review_density(
                 .get(file_id.as_str())
                 .ok_or_else(|| invalid("review projection references an unknown file"))?;
             let file_node = ReviewNodeId::File { file_id: file.id.clone() };
-            let section_override = expanded_overrides.iter().any(
-                |node| matches!(node, ReviewNodeId::Section { file_id, .. } if file_id == &file.id),
-            );
+            let section_override = section_override_files.contains(file.id.as_str());
             let file_override =
                 override_matches(expanded_overrides, &file_node) || section_override;
             let file_visible = match density {

@@ -69,6 +69,29 @@ fn fixture() -> Fixture {
     Fixture { directory, base_oid, head_oid }
 }
 
+fn dual_fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    write(directory.path(), "src/a.rs", b"a0\n");
+    write(directory.path(), "src/z.rs", b"z0\n");
+    let base_oid = commit(&repository, "base");
+    write(directory.path(), "src/a.rs", b"a1\n");
+    write(directory.path(), "src/z.rs", b"z1\n");
+    let head_oid = commit(&repository, "head");
+    Fixture { directory, base_oid, head_oid }
+}
+
+fn dual_file(index: usize, path: &str, old: &str, new: &str) -> ProviderReviewFile {
+    ProviderReviewFile {
+        collector_id: format!("{index}:{path}"),
+        path: path.to_string(),
+        previous_path: None,
+        status: ProviderReviewFileStatus::Modified,
+        patch: Some(format!("@@ -1 +1 @@\n-{old}\n+{new}\n").into_bytes()),
+        coverage: ProviderPatchCoverage::Complete { hunk_count: 1, line_count: 2 },
+    }
+}
+
 fn scope(base_oid: String, head_oid: String) -> ReviewAnalysisScope {
     ReviewAnalysisScope {
         provider_kind: ProviderKind::GitHub,
@@ -162,27 +185,42 @@ fn reconciles_complete_raw_patch_against_candidate_tree() {
     assert_eq!(reconciled.inventory.scope.base_oid, fixture.base_oid);
     assert_eq!(reconciled.inventory.scope.head_oid, fixture.head_oid);
     assert_eq!(reconciled.proof.complete_patch_file_count, 1);
+    assert_eq!(reconciled.proof.corroborated_file_count, 1);
     assert_eq!(reconciled.inventory.files.len(), 1);
 }
 
 #[test]
-fn refuses_patch_counter_and_raw_line_mismatches() {
+fn degrades_patch_counter_and_raw_line_mismatches_to_local_evidence() {
     let fixture = fixture();
     let mut malformed = complete_file();
     malformed.coverage = ProviderPatchCoverage::Complete { hunk_count: 1, line_count: 1 };
     let counter = reconcile_review_capture(
         fixture.directory.path().to_str().expect("fixture path"),
         capture(&fixture, vec![malformed]),
-    );
-    assert!(matches!(counter, Err(Error::Validation { .. })));
+    )
+    .expect("reconcile a divergent provider counter");
 
     let mut mismatched = complete_file();
     mismatched.patch = Some(b"@@ -1 +1 @@\n-before\n+other\n".to_vec());
     let raw = reconcile_review_capture(
         fixture.directory.path().to_str().expect("fixture path"),
         capture(&fixture, vec![mismatched]),
-    );
-    assert!(matches!(raw, Err(Error::Validation { .. })));
+    )
+    .expect("reconcile a divergent provider patch");
+
+    for reconciled in [&counter, &raw] {
+        assert_eq!(reconciled.inventory.files.len(), 1);
+        assert_eq!(reconciled.proof.divergent_file_count, 1);
+        assert_eq!(reconciled.proof.corroborated_file_count, 0);
+        assert_eq!(reconciled.proof.complete_patch_file_count, 1);
+        assert_eq!(reconciled.inventory.files[0].line_coverage, ReviewFileLineCoverage::Complete);
+    }
+    let analysis = analyze_pull_request(
+        fixture.directory.path().to_str().expect("fixture path"),
+        &raw.inventory,
+    )
+    .expect("analyze divergent provider evidence");
+    assert!(analysis.files[0].section_tree.is_some());
 }
 
 #[test]
@@ -215,24 +253,32 @@ fn reconciles_each_no_newline_transition() {
 }
 
 #[test]
-fn refuses_no_newline_marker_attached_to_the_wrong_provider_line() {
+fn degrades_a_no_newline_marker_on_the_wrong_provider_line() {
     let (directory, capture) = no_newline_capture(b"before", b"after", MISPLACED_NO_NEWLINE_PATCH);
-    let result =
-        reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture);
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    let reconciled =
+        reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture)
+            .expect("reconcile a misplaced no-newline marker");
+
+    assert_eq!(reconciled.inventory.files.len(), 1);
+    assert_eq!(reconciled.proof.divergent_file_count, 1);
+    assert_eq!(reconciled.inventory.files[0].line_coverage, ReviewFileLineCoverage::Complete);
 }
 
 #[test]
-fn refuses_a_raw_no_newline_marker_mismatch() {
+fn degrades_a_raw_no_newline_marker_mismatch() {
     let (directory, capture) =
         no_newline_capture(b"before", b"after", TRUNCATED_NO_NEWLINE_MARKER_PATCH);
-    let result =
-        reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture);
-    assert!(matches!(result, Err(Error::Validation { .. })));
+    let reconciled =
+        reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture)
+            .expect("reconcile a truncated no-newline marker");
+
+    assert_eq!(reconciled.inventory.files.len(), 1);
+    assert_eq!(reconciled.proof.divergent_file_count, 1);
+    assert_eq!(reconciled.inventory.files[0].line_coverage, ReviewFileLineCoverage::Complete);
 }
 
 #[test]
-fn retains_unavailable_provider_coverage_without_anchors() {
+fn degrades_provider_omitted_coverage_to_local_line_evidence() {
     let fixture = fixture();
     let mut file = complete_file();
     file.patch = None;
@@ -243,13 +289,66 @@ fn retains_unavailable_provider_coverage_without_anchors() {
         fixture.directory.path().to_str().expect("fixture path"),
         capture(&fixture, vec![file]),
     )
-    .expect("reconcile unavailable fixture");
+    .expect("reconcile provider-omitted coverage");
 
-    assert_eq!(reconciled.proof.unavailable_patch_file_count, 1);
-    assert!(matches!(
-        reconciled.inventory.files[0].line_coverage,
-        ReviewFileLineCoverage::Unavailable { .. }
-    ));
+    assert_eq!(reconciled.inventory.files.len(), 1);
+    assert_eq!(reconciled.proof.unavailable_patch_file_count, 0);
+    assert_eq!(reconciled.proof.corroborated_file_count, 0);
+    assert_eq!(reconciled.proof.divergent_file_count, 0);
+    assert_eq!(reconciled.inventory.files[0].line_coverage, ReviewFileLineCoverage::Complete);
+    let analysis = analyze_pull_request(
+        fixture.directory.path().to_str().expect("fixture path"),
+        &reconciled.inventory,
+    )
+    .expect("analyze provider-omitted coverage");
+    assert!(analysis.files[0].section_tree.is_some());
+}
+
+#[test]
+fn degrades_a_truncated_provider_page_to_local_line_evidence() {
+    let fixture = dual_fixture();
+    let reconciled = reconcile_review_capture(
+        fixture.directory.path().to_str().expect("fixture path"),
+        capture(&fixture, vec![dual_file(0, "src/z.rs", "z0", "z1")]),
+    )
+    .expect("reconcile a truncated provider page");
+
+    assert_eq!(reconciled.inventory.files.len(), 2);
+    assert_eq!(reconciled.proof.file_count, 2);
+    assert_eq!(reconciled.proof.corroborated_file_count, 1);
+    assert_eq!(reconciled.proof.divergent_file_count, 0);
+    assert_eq!(reconciled.proof.provider_only_file_count, 0);
+    assert_eq!(reconciled.proof.complete_patch_file_count, 2);
+    let analysis = analyze_pull_request(
+        fixture.directory.path().to_str().expect("fixture path"),
+        &reconciled.inventory,
+    )
+    .expect("analyze a truncated provider page");
+    assert_eq!(analysis.files.len(), 2);
+    assert!(analysis.files.iter().all(|file| file.section_tree.is_some()));
+}
+
+#[test]
+fn counts_provider_files_absent_from_the_local_diff() {
+    let fixture = dual_fixture();
+    let phantom = dual_file(2, "src/phantom.rs", "p0", "p1");
+    let reconciled = reconcile_review_capture(
+        fixture.directory.path().to_str().expect("fixture path"),
+        capture(
+            &fixture,
+            vec![
+                dual_file(0, "src/a.rs", "a0", "a1"),
+                dual_file(1, "src/z.rs", "z0", "z1"),
+                phantom,
+            ],
+        ),
+    )
+    .expect("reconcile a provider-only file");
+
+    assert_eq!(reconciled.inventory.files.len(), 2);
+    assert_eq!(reconciled.proof.corroborated_file_count, 2);
+    assert_eq!(reconciled.proof.provider_only_file_count, 1);
+    assert!(reconciled.inventory.files.iter().all(|file| file.path != "src/phantom.rs"));
 }
 
 #[test]
@@ -330,6 +429,7 @@ fn reconciles_the_frozen_complete_file_limit() {
 
     assert_eq!(reconciled.inventory.files.len(), MAX_REVIEW_ANALYSIS_FILES);
     assert_eq!(reconciled.proof.complete_patch_file_count, MAX_REVIEW_ANALYSIS_FILES);
+    assert_eq!(reconciled.proof.corroborated_file_count, MAX_REVIEW_ANALYSIS_FILES);
 }
 
 #[test]
@@ -355,7 +455,7 @@ fn refuses_inventory_above_the_frozen_file_limit_before_git_access() {
 }
 
 #[test]
-fn retains_capture_order_and_normalizes_gitlab_same_path_history() {
+fn orders_the_inventory_by_local_path_and_normalizes_gitlab_same_path_history() {
     let directory = tempfile::tempdir().expect("create fixture directory");
     let repository = Repository::init(directory.path()).expect("initialize fixture repository");
     write(directory.path(), "src/a.rs", b"a0\n");
@@ -406,11 +506,13 @@ fn retains_capture_order_and_normalizes_gitlab_same_path_history() {
         reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture)
             .expect("reconcile ordered gitlab diff");
 
+    assert_eq!(reconciled.inventory.files.len(), 2);
     assert_eq!(reconciled.inventory.files[0].id, "file-0000");
-    assert_eq!(reconciled.inventory.files[0].path, "src/z.rs");
+    assert_eq!(reconciled.inventory.files[0].path, "src/a.rs");
     assert_eq!(reconciled.inventory.files[1].id, "file-0001");
-    assert_eq!(reconciled.inventory.files[1].path, "src/a.rs");
+    assert_eq!(reconciled.inventory.files[1].path, "src/z.rs");
     assert_eq!(reconciled.inventory.files[0].previous_path, None);
+    assert_eq!(reconciled.proof.corroborated_file_count, 2);
 }
 
 #[test]

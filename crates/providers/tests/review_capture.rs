@@ -217,10 +217,8 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
         response(github_repository()),
         response(github_pull(1_001, HEAD)),
         response(compare()),
-        response(github_repository()),
         paged_response(Value::Array(first), Some(next)),
         response(json!([github_file(1_000, false)])),
-        response(github_repository()),
         response(github_pull(1_001, HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -265,15 +263,65 @@ async fn github_refuses_the_2001st_file_before_file_page_traversal() {
 }
 
 #[tokio::test]
+async fn github_captures_a_moved_head_through_the_compare_and_the_file_pages() {
+    let scope = github_scope();
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull(1, MOVED_HEAD)),
+        response(compare()),
+        response(json!([github_file(0, false)])),
+        response(github_pull(1, MOVED_HEAD)),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("a head that moved since the cache was synchronised must still capture");
+    };
+    assert_eq!(capture.before.head_oid, MOVED_HEAD);
+    assert_eq!(capture.files.len(), 1);
+    let paths = transport.request_paths();
+    assert_eq!(paths.len(), 5, "the capture must reach the compare and the file page");
+    assert_eq!(paths[2], format!("/repos/group/project/compare/{BASE}...{MOVED_HEAD}"));
+    transport.assert_consumed();
+}
+
+#[tokio::test]
+async fn gitlab_captures_a_moved_head_through_the_selected_version_diffs() {
+    let scope = gitlab_scope();
+    let mut moved_version = gitlab_version();
+    moved_version["head_commit_sha"] = Value::String(MOVED_HEAD.to_owned());
+    let mut moved_diffs = moved_version.clone();
+    moved_diffs["diffs"] = json!([gitlab_file("src/main.rs", false, false)]);
+    let transport = ScriptedTransport::new(vec![
+        response(gitlab_merge("1", MOVED_HEAD, MOVED_HEAD)),
+        response(gitlab_branch()),
+        response(json!([moved_version.clone()])),
+        response(moved_diffs),
+        response(gitlab_merge("1", MOVED_HEAD, MOVED_HEAD)),
+        response(gitlab_branch()),
+        response(json!([moved_version])),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
+    let ReviewCaptureOutcome::Captured(capture) = outcome else {
+        panic!("a head that moved since the cache was synchronised must still capture");
+    };
+    assert_eq!(capture.before.head_oid, MOVED_HEAD);
+    assert_eq!(capture.files.len(), 1);
+    let paths = transport.request_paths();
+    assert_eq!(paths.len(), 7, "the capture must reach the selected version diffs");
+    assert!(paths.iter().any(|path| path.contains("/versions/")));
+    transport.assert_consumed();
+}
+
+#[tokio::test]
 async fn github_rejects_a_same_file_inventory_when_the_head_changes_before_the_final_read() {
     let scope = github_scope();
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull(1, HEAD)),
         response(compare()),
-        response(github_repository()),
         response(json!([github_file(0, false)])),
-        response(github_repository()),
         response(github_pull(1, MOVED_HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -294,9 +342,7 @@ async fn github_rejects_a_same_head_retarget_before_returning_the_capture() {
         response(github_repository()),
         response(github_pull(1, HEAD)),
         response(compare()),
-        response(github_repository()),
         response(json!([github_file(0, false)])),
-        response(github_repository()),
         response(retargeted),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -317,9 +363,7 @@ async fn github_rejects_a_final_response_with_a_different_provider_request_ident
         response(github_repository()),
         response(github_pull(1, HEAD)),
         response(compare()),
-        response(github_repository()),
         response(json!([github_file(0, false)])),
-        response(github_repository()),
         response(changed_identity),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -338,9 +382,7 @@ async fn github_rejects_a_final_response_with_a_different_declared_file_count() 
         response(github_repository()),
         response(github_pull(1, HEAD)),
         response(compare()),
-        response(github_repository()),
         response(json!([github_file(0, false)])),
-        response(github_repository()),
         response(github_pull(2, HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -359,9 +401,7 @@ async fn github_rejects_duplicate_provider_paths() {
         response(github_repository()),
         response(github_pull(2, HEAD)),
         response(compare()),
-        response(github_repository()),
         response(json!([github_file(0, false), github_file(0, false)])),
-        response(github_repository()),
         response(github_pull(2, HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();

@@ -5,11 +5,11 @@ use std::path::Path;
 use common::{commit_all, scratch_repo_path};
 use git2::{Oid, Repository};
 use shared_errors::Error;
-use shared_types::DiffFileStatus;
+use shared_types::{DiffFileStatus, DiffTarget};
 
 use git_engine::{
-    exact_tree_to_tree_review_evidence, ReviewDiffLineOrigin, ReviewDiffPatchEvidence,
-    MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES,
+    checked_review_file_diff, exact_tree_to_tree_review_evidence, ReviewDiffLineOrigin,
+    ReviewDiffPatchEvidence, MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES,
 };
 
 const COPY_SOURCE_PATH: &str = "copy-source.txt";
@@ -153,6 +153,100 @@ fn evidence_preserves_raw_non_utf8_lines_and_no_newline_marker_callbacks() {
 }
 
 #[test]
+fn checked_projection_uses_the_effective_base_pair_and_preserves_rename_paths() {
+    let fixture = Fixture::new("review-diff-projection-rename");
+    fixture.write_and_stage(SOURCE_PATH, b"before\n");
+    let effective_base = fixture.commit("effective base", fixture.base);
+    fixture.write_and_stage("target.txt", b"target tip\n");
+    let target_tip = fixture.commit("target tip", effective_base);
+    std::fs::remove_file(fixture.directory.join("target.txt")).unwrap();
+    fixture.remove_from_index("target.txt");
+    std::fs::rename(fixture.directory.join(SOURCE_PATH), fixture.directory.join(RENAMED_PATH))
+        .unwrap();
+    fixture.remove_from_index(SOURCE_PATH);
+    fixture.write_and_stage(RENAMED_PATH, b"after without newline");
+    let head = fixture.commit("review head", effective_base);
+    let file = checked_review_file_diff(
+        fixture.path(),
+        &effective_base.to_string(),
+        &head.to_string(),
+        RENAMED_PATH,
+        Some(SOURCE_PATH),
+    )
+    .expect("checked review projection")
+    .expect("renamed file");
+
+    assert_eq!(file.old_path.as_deref(), Some(SOURCE_PATH));
+    assert_eq!(file.new_path.as_deref(), Some(RENAMED_PATH));
+    assert_eq!(file.status, DiffFileStatus::Renamed);
+    assert!(!file.hunks.is_empty());
+    let context = file.context.expect("immutable review context");
+    let DiffTarget::TreeToTree { old_sha, new_sha } = &context.target else {
+        panic!("review context must use an immutable tree pair");
+    };
+    assert_eq!(old_sha, &effective_base.to_string());
+    assert_eq!(new_sha, &head.to_string());
+    assert_ne!(old_sha, &target_tip.to_string());
+}
+
+#[test]
+fn checked_projection_keeps_no_textual_binary_context_unavailable() {
+    let fixture = Fixture::new("review-diff-projection-binary");
+    fixture.write_and_stage(SOURCE_PATH, &[0, 1, 2]);
+    let head = fixture.commit("binary", fixture.base);
+    let file = checked_review_file_diff(
+        fixture.path(),
+        &fixture.base.to_string(),
+        &head.to_string(),
+        SOURCE_PATH,
+        None,
+    )
+    .expect("binary review projection")
+    .expect("binary file");
+
+    assert!(file.binary);
+    assert!(file.hunks.is_empty());
+    assert!(file.context.is_none());
+    assert!(file.context_unavailable_reason.is_some());
+}
+
+#[test]
+fn checked_projection_returns_none_for_absence_and_refuses_invalid_identity() {
+    let fixture = Fixture::new("review-diff-projection-identity");
+    fixture.write_and_stage(SOURCE_PATH, b"head\n");
+    let head = fixture.commit("head", fixture.base);
+    assert!(checked_review_file_diff(
+        fixture.path(),
+        &fixture.base.to_string(),
+        &head.to_string(),
+        "missing.txt",
+        None,
+    )
+    .expect("missing review file query")
+    .is_none());
+    assert!(matches!(
+        checked_review_file_diff(
+            fixture.path(),
+            &fixture.base.to_string(),
+            &head.to_string(),
+            SOURCE_PATH,
+            Some("old-source.txt"),
+        ),
+        Err(Error::Validation { .. })
+    ));
+    assert!(matches!(
+        checked_review_file_diff(
+            fixture.path(),
+            "not-an-oid",
+            &head.to_string(),
+            SOURCE_PATH,
+            None
+        ),
+        Err(Error::Validation { .. })
+    ));
+}
+
+#[test]
 fn evidence_resolves_the_requested_commit_objects_and_refuses_invalid_inputs() {
     let fixture = Fixture::new("review-diff-identities");
     fixture.write_and_stage(SOURCE_PATH, b"base\n");
@@ -256,5 +350,15 @@ fn patch_budget_keeps_every_file_in_inventory_and_marks_only_oversized_body_unav
     assert!(matches!(
         &evidence.iter().find(|file| file.new_path.as_deref() == Some(b"small.txt")).unwrap().patch,
         ReviewDiffPatchEvidence::Available { .. }
+    ));
+    assert!(matches!(
+        checked_review_file_diff(
+            fixture.path(),
+            &fixture.base.to_string(),
+            &head.to_string(),
+            "oversized.txt",
+            None,
+        ),
+        Err(Error::Diff { .. })
     ));
 }

@@ -12,7 +12,7 @@ import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import type { ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail } from '@/types/generated/bindings'
-const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), syncPullRequests: vi.fn() }))
+const commands = vi.hoisted(() => ({ getProviderReview: vi.fn(), loadProviderReviewPage: vi.fn(), submitProviderReview: vi.fn(), resolveReviewTabRepository: vi.fn(), syncPullRequests: vi.fn(), listProviderAccounts: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const HEAD = 'a'.repeat(40)
 const account: ProviderAccountView = { connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
@@ -36,6 +36,7 @@ beforeEach(() => {
   setActivePinia(createPinia()); vi.resetAllMocks()
   useProvidersStore().accounts = [account, { ...account, connectionId: 'second' }]
   commands.getProviderReview.mockImplementation((_repository, number) => Promise.resolve({ status: 'ok', data: review(number) }))
+  commands.listProviderAccounts.mockResolvedValue({ status: 'ok', data: { accounts: [account, { ...account, connectionId: 'second' }], unavailable: [] } })
 })
 describe('independent provider review tabs', () => {
   it('deduplicates by account/repository/number and closes into the correct repository or review surface', () => {
@@ -127,6 +128,37 @@ describe('independent provider review tabs', () => {
     useProvidersStore().accounts.push({ ...account, connectionId: 'missing' })
     await reviews.load(first)
     expect(reviews.records[first].detail?.files.items).toHaveLength(1)
+  })
+  it('reloads accounts on retry and recovers a tab whose account is available on the backend', async () => {
+    const reviews = useReviewTabsStore(), providers = useProvidersStore()
+    const first = open(7, 'missing')
+    await reviews.load(first)
+    expect(reviews.records[first].error).toBe(REVIEW_TAB_COPY.unavailable)
+    expect(commands.getProviderReview).not.toHaveBeenCalled()
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'ok', data: { accounts: [account, { ...account, connectionId: 'missing' }], unavailable: [] } })
+    await reviews.load(first)
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(providers.accounts.some(entry => entry.connectionId === 'missing')).toBe(true)
+    expect(reviews.records[first].detail?.files.items).toHaveLength(1)
+    expect(reviews.records[first].error).toBeNull()
+  })
+  it('keeps the unavailable message when a reloaded account list still lacks the connection', async () => {
+    const reviews = useReviewTabsStore()
+    const first = open(7, 'missing')
+    await reviews.load(first)
+    commands.listProviderAccounts.mockClear()
+    await reviews.load(first)
+    expect(commands.listProviderAccounts).toHaveBeenCalledTimes(1)
+    expect(commands.getProviderReview).not.toHaveBeenCalled()
+    expect(reviews.records[first].error).toBe(REVIEW_TAB_COPY.unavailable)
+  })
+  it('surfaces an account reload failure instead of the generic unavailable message', async () => {
+    const reviews = useReviewTabsStore()
+    const first = open(7, 'missing')
+    commands.listProviderAccounts.mockResolvedValueOnce({ status: 'error', error: { code: 'provider', message: 'The provider could not list accounts.' } })
+    await reviews.load(first)
+    expect(reviews.records[first].error).toBe('The provider could not list accounts.')
+    expect(commands.getProviderReview).not.toHaveBeenCalled()
   })
   it('renders each tab with its retained section and selected file after remount and excludes draft text from durable state', async () => {
     const reviews = useReviewTabsStore(), workspace = useWorkspaceStore()

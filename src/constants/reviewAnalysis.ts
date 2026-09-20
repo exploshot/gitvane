@@ -163,7 +163,7 @@ export const REVIEW_CAPTURE_COPY = {
   beforeFenceRepositoryMismatch: 'The repository changed identity before the capture started.',
   afterFenceRepositoryMismatch: 'The repository changed identity while the capture was running.',
   fenceChangedDuringCapture: 'The pull request changed while it was being captured.',
-  headMoved: 'New commits landed on this pull request after the review plan was captured.',
+  headMoved: 'This pull request is still receiving commits. Retry in a moment.',
   candidateBaseUnavailable: 'The provider could not supply a merge base for this pull request.',
   gitlabDiffBaseUnavailable: 'GitLab did not return a diff base for this merge request.',
   duplicatePath: 'The provider listed the same file twice in one changed-file page.',

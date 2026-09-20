@@ -81,7 +81,12 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
       if (!record || record.submitting) return
       const generation = ++this.sequence
       record.generation = generation
-      if (!this.available(record)) { record.error = REVIEW_TAB_COPY.unavailable; record.busy = false; return }
+      if (!this.available(record)) {
+        const providers = useProvidersStore()
+        if (!providers.accountsLoading) { providers.error = null; await providers.loadAccounts() }
+        if (!this.current(id, record, generation)) return
+        if (!this.available(record)) { record.error = providers.error ?? REVIEW_TAB_COPY.unavailable; record.busy = false; return }
+      }
       record.busy = true
       record.error = null
       try {

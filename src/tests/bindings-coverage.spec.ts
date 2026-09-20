@@ -3,7 +3,17 @@ import { resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
 
-const BASELINE_COMMAND_COUNT = 47
+const BASELINE_COMMAND_COUNT = 55
+const REVIEW_ANALYSIS_COMMANDS = [
+  'analyze_pull_request',
+  'get_review_analysis',
+  'get_review_density',
+  'set_review_density',
+  'get_review_node_expansions',
+  'set_review_node_expanded',
+  'rank_pull_request_inbox',
+  'get_review_file_diff',
+] as const
 const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const BINDINGS_PATH = 'src/types/generated/bindings.ts'
@@ -333,6 +343,18 @@ describe('NGG-32 generated IPC coverage', () => {
   it('covers both command populations and Rust signatures', () => {
     const { registered, rust, generated } = liveSurface()
     expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
+  })
+
+  it('exports all seven review analysis commands', () => {
+    const { registered, rust, generated } = liveSurface()
+    const rustNames = rust.map(({ name }) => name)
+    const generatedNames = generated.map(({ name }) => name)
+    expect(REVIEW_ANALYSIS_COMMANDS).toHaveLength(8)
+    for (const name of REVIEW_ANALYSIS_COMMANDS) {
+      expect(registered).toContain(name)
+      expect(rustNames).toContain(name)
+      expect(generatedNames).toContain(name)
+    }
   })
 
   it('excludes only native-injected window parameters from the client signature', () => {

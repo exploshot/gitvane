@@ -9,6 +9,7 @@ import {
   sweepPullRequestInbox,
   upsertSavedPrInboxFilter,
 } from '@/api/pullRequestInbox'
+import { rankPullRequestInbox } from '@/api/reviewAnalysis'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
 import {
   PR_INBOX_COPY,
@@ -27,6 +28,7 @@ import type {
   PrInboxFilter,
   PrInboxPage,
   PrInboxRow,
+  RankedInboxRow,
   SavedPrInboxFilterDto,
 } from '@/types/generated/bindings'
 
@@ -51,6 +53,8 @@ interface PullRequestInboxState {
   savedFilterId: string | null
   savedFilters: SavedPrInboxFilterDto[]
   rejectedFilterCount: number
+  rankedRows: RankedInboxRow[]
+  rankingError: string | null
 }
 
 export const EMPTY_PR_INBOX_FILTER: PrInboxFilter = { query: null, includeDrafts: true }
@@ -77,6 +81,14 @@ function rowKey(row: PrInboxRow): string {
   return JSON.stringify([row.repositoryRemoteId, row.repositoryFullPath, row.pullRequest.number])
 }
 
+function rankedRowKey(row: PrInboxRow): string {
+  return JSON.stringify([
+    row.providerAccountId,
+    row.repositoryRemoteId,
+    row.pullRequest.remotePullRequestId,
+  ])
+}
+
 const lastUsedWrites = new WeakMap<object, Promise<void>>()
 
 function message(reason: unknown): string {
@@ -100,6 +112,8 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     savedFilterId: null,
     savedFilters: [],
     rejectedFilterCount: 0,
+    rankedRows: [],
+    rankingError: null,
   }),
   getters: {
     page(state): PrInboxPage | null {
@@ -107,12 +121,19 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     },
     rows(): PrInboxRow[] {
       const seen = new Set<string>()
-      return (this.page?.items ?? []).filter((row) => {
+      const rows = (this.page?.items ?? []).filter((row) => {
         const key = rowKey(row)
         if (seen.has(key)) return false
         seen.add(key)
         return true
       })
+      const ranked = new Map(this.rankedRows.map((entry) => [rankedRowKey(entry.row), entry]))
+      const rankedPositions = rows.map((row, index) => ({ row, index, entry: ranked.get(rankedRowKey(row)) }))
+        .filter((candidate): candidate is { row: PrInboxRow; index: number; entry: RankedInboxRow } => candidate.entry !== undefined)
+      const ordered = [...rankedPositions].sort((left, right) => right.entry.rankScore - left.entry.rankScore)
+      const result = [...rows]
+      rankedPositions.forEach((position, index) => { result[position.index] = ordered[index]!.row })
+      return result
     },
     accountStatuses(): PrInboxAccountStatus[] {
       return this.page?.accounts ?? []
@@ -138,6 +159,10 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     },
     accountTruncated(): boolean {
       return this.accountStatuses.some((status) => status.bucket === this.bucket && status.state.kind === 'truncated')
+    },
+    rankingForRow(): (row: PrInboxRow) => RankedInboxRow | null {
+      const rankings = new Map(this.rankedRows.map((entry) => [rankedRowKey(entry.row), entry]))
+      return (row: PrInboxRow) => rankings.get(rankedRowKey(row)) ?? null
     },
     counts(): Record<PrInboxBucket, number | null> {
       const latest = this.page ?? this.pages.authored ?? this.pages.reviewRequested
@@ -180,6 +205,14 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         if (generation !== this.generation) return
         this.pages[bucket] = page
         this.error = null
+        try {
+          const ranking = await rankPullRequestInbox()
+          if (generation !== this.generation || bucket !== this.bucket) return
+          this.rankedRows = ranking.rows
+          this.rankingError = null
+        } catch (reason: unknown) {
+          if (generation === this.generation && bucket === this.bucket) this.rankingError = message(reason)
+        }
       } catch (reason: unknown) {
         if (generation === this.generation) this.error = message(reason)
       } finally {

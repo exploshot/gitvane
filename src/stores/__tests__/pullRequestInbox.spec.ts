@@ -17,6 +17,7 @@ const mockCommands = vi.hoisted(() => ({
   deleteSavedPrInboxFilter: vi.fn(),
   getPrInboxLastUsedFilter: vi.fn(),
   setPrInboxLastUsedFilter: vi.fn(),
+  rankPullRequestInbox: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async () => {
@@ -25,6 +26,10 @@ vi.mock('@/types/generated/bindings', async () => {
 })
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
+
+const scoreBreakdown = [
+  'reviewRequestedFromMe', 'mentionedMe', 'ciUrgency', 'draft', 'ageDays', 'diffSizeBucket', 'configuredTeammateAuthor',
+].map((signal) => ({ signal, value: { kind: 'unavailable' }, weight: 0, contribution: 0 }))
 
 function savedFilter(id: string, sortOrder: number): SavedPrInboxFilterDto {
   return { id, name: `Filter ${id}`, filter: prInboxFilterFromFields({ title: id, repository: '' }, true), sortOrder, updatedAt: 1, origin: 'custom' }
@@ -39,9 +44,30 @@ beforeEach(() => {
   mockCommands.listSavedPrInboxFilters.mockResolvedValue(ok({ filters: [], rejected: [], limit: 50, truncated: false }))
   mockCommands.getPrInboxLastUsedFilter.mockResolvedValue(ok(null))
   mockCommands.setPrInboxLastUsedFilter.mockImplementation(async (lastUsed: PrInboxLastUsedFilter) => ok({ ...lastUsed, updatedAt: 5 }))
+  mockCommands.rankPullRequestInbox.mockResolvedValue(ok({ policyVersion: 1, evaluatedAt: 1, rows: [], accounts: [], truncated: false }))
 })
 
 describe('pull request inbox store', () => {
+  it('ranks only rows represented by the current filtered page and retains unranked rows', async () => {
+    const rankedFirst = inboxRow(1)
+    const first = { ...rankedFirst, connectionId: 'github|reconnected-account-1' }
+    const second = inboxRow(2)
+    const unranked = inboxRow(3)
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [first, second, unranked])))
+    mockCommands.rankPullRequestInbox.mockResolvedValue(ok({
+      policyVersion: 1, evaluatedAt: 1, accounts: [], truncated: false,
+      rows: [
+        { row: rankedFirst, rankScore: 3, scoreBreakdown },
+        { row: second, rankScore: 9, scoreBreakdown },
+      ],
+    }))
+    const store = usePullRequestInboxStore()
+    await store.load()
+    expect(store.rows.map((row) => row.pullRequest.number)).toEqual([2, 1, 3])
+    expect(store.rankingForRow(store.rows[0]!).scoreBreakdown).toHaveLength(7)
+    expect(store.rankingForRow(store.rows[2]!)).toBeNull()
+  })
+
   it('loads every connected account into the authored bucket without forcing a sweep', async () => {
     const store = usePullRequestInboxStore()
     await store.initialize()

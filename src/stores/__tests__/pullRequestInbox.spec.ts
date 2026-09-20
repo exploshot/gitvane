@@ -64,7 +64,11 @@ describe('pull request inbox store', () => {
     const store = usePullRequestInboxStore()
     await store.load()
     expect(store.rows.map((row) => row.pullRequest.number)).toEqual([2, 1, 3])
-    expect(store.rankingForRow(store.rows[0]!).scoreBreakdown).toHaveLength(7)
+    const firstRow = store.rows[0]
+    if (firstRow === undefined) throw new Error('expected a first filtered row')
+    const firstRanking = store.rankingForRow(firstRow)
+    if (firstRanking === null) throw new Error('expected the ranked row to remain represented')
+    expect(firstRanking.scoreBreakdown).toHaveLength(7)
     expect(store.rankingForRow(store.rows[2]!)).toBeNull()
   })
 

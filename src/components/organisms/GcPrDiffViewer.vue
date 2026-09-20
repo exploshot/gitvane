@@ -160,7 +160,7 @@ const selectedFile = computed<ProviderChangedFile | null>(() => resolvedIndex.va
 const hunks = computed(() => parseProviderPatch(selectedFile.value?.patch ?? null))
 const currentAnchor = computed(() => {
   const anchor = props.selectedAnchor
-  if (anchor === null || anchor.baseOid !== props.baseOid || anchor.headOid !== props.headOid) return null
+  if (anchor === null || anchor === undefined || anchor.baseOid !== props.baseOid || anchor.headOid !== props.headOid) return null
   return anchor
 })
 watch([currentAnchor, hunks], ([anchor]) => {

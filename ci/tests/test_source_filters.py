@@ -75,7 +75,7 @@ class SourceFilters(unittest.TestCase):
             arguments for arguments in public_source
             if '@argument({ ignore: SOURCE_IGNORE }) source: Directory' in arguments
         ]
-        self.assertEqual(len(public_source), 40)
+        self.assertEqual(len(public_source), 41)
         self.assertEqual(len(public_source), len(decorated))
         for argument in public_source:
             self.assertIn('@argument({ ignore: SOURCE_IGNORE }) source: Directory', argument)
@@ -89,8 +89,8 @@ class SourceFilters(unittest.TestCase):
             arguments for arguments in public_source
             if '@argument({ ignore: SOURCE_IGNORE }) source: Directory' in arguments
         ]
-        self.assertEqual(len(public_source), 40)
-        self.assertEqual(len(decorated), 39)
+        self.assertEqual(len(public_source), 41)
+        self.assertEqual(len(decorated), 40)
 
     def test_eslint_mount_preserves_all_config_exclusions(self):
         ignores = self.read_array((ROOT / 'eslint.config.js').read_text(), r'ignores:\s*(\[[^\]]*\])')

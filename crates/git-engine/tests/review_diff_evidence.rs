@@ -18,6 +18,8 @@ const NON_UTF8_PATH: &str = "non-utf8.txt";
 const NO_NEWLINE_PATH: &str = "no-newline.txt";
 const RENAMED_PATH: &str = "renamed.txt";
 const SOURCE_PATH: &str = "source.txt";
+const RENAMED_BASE_CONTENT: &[u8] = b"shared one\nshared two\nshared three\nbefore\n";
+const RENAMED_HEAD_CONTENT: &[u8] = b"shared one\nshared two\nshared three\nafter without newline";
 
 struct Fixture {
     directory: std::path::PathBuf,
@@ -155,7 +157,7 @@ fn evidence_preserves_raw_non_utf8_lines_and_no_newline_marker_callbacks() {
 #[test]
 fn checked_projection_uses_the_effective_base_pair_and_preserves_rename_paths() {
     let fixture = Fixture::new("review-diff-projection-rename");
-    fixture.write_and_stage(SOURCE_PATH, b"before\n");
+    fixture.write_and_stage(SOURCE_PATH, RENAMED_BASE_CONTENT);
     let effective_base = fixture.commit("effective base", fixture.base);
     fixture.write_and_stage("target.txt", b"target tip\n");
     let target_tip = fixture.commit("target tip", effective_base);
@@ -164,7 +166,8 @@ fn checked_projection_uses_the_effective_base_pair_and_preserves_rename_paths() 
     std::fs::rename(fixture.directory.join(SOURCE_PATH), fixture.directory.join(RENAMED_PATH))
         .unwrap();
     fixture.remove_from_index(SOURCE_PATH);
-    fixture.write_and_stage(RENAMED_PATH, b"after without newline");
+    fixture.write_and_stage(RENAMED_PATH, RENAMED_HEAD_CONTENT);
+    fixture.repository.set_head_detached(effective_base).unwrap();
     let head = fixture.commit("review head", effective_base);
     let file = checked_review_file_diff(
         fixture.path(),

@@ -36,18 +36,32 @@ use store::{
 };
 
 use crate::ipc::dispatch::{
-    grant_repository_identity, repository_identity_from_directory, GrantSource,
+    grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
+    GrantSource,
 };
 
 use crate::provider_commands::{Adapter, Connection};
 
 const ACCOUNT_ID: &str = "fixture-account";
 const REMOTE_REPOSITORY_ID: &str = "42";
-const REMOTE_PULL_REQUEST_ID: &str = "remote-pr";
+const REMOTE_PULL_REQUEST_ID: &str = "900";
+const REMOTE_PULL_REQUEST_NUMERIC_ID: u64 = 900;
 const PULL_REQUEST_NUMBER: i32 = 7;
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+struct FixtureRepositoryGrant {
+    identity: String,
+}
+
+impl Drop for FixtureRepositoryGrant {
+    fn drop(&mut self) {
+        let removed = remove_repository_grant(&self.identity)
+            .expect("fixture repository grant cleanup must complete");
+        assert!(removed, "fixture repository grant must remain registered until cleanup");
+    }
+}
 
 struct FixtureTransport;
 
@@ -59,16 +73,24 @@ impl HttpTransport for FixtureTransport {
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
+    requests: Mutex<Vec<String>>,
 }
 
 impl ScriptedTransport {
     fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()) })
+        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
+    }
+
+    fn assert_paths(&self, expected: &[String]) {
+        let actual = self.requests.lock().unwrap();
+        assert_eq!(actual.as_slice(), expected);
+        assert!(self.replies.lock().unwrap().is_empty(), "provider script not fully consumed");
     }
 }
 
 impl HttpTransport for ScriptedTransport {
-    fn send(&self, _request: Request) -> ResponseFuture<'_> {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        self.requests.lock().unwrap().push(request.url().path().to_owned());
         Box::pin(async move {
             self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
         })
@@ -227,29 +249,38 @@ async fn link_admitted_repository(
     store: &store::SqlStore,
     repository: ProviderRepositoryRecord,
     directory: &Path,
-) {
+) -> FixtureRepositoryGrant {
     let canonical = directory.canonicalize().unwrap();
     let identity = repository_identity_from_directory(&canonical).unwrap();
     grant_repository_identity(identity.clone(), &canonical, GrantSource::UserDialog).unwrap();
+    let common = git_engine::repository_identity(canonical.to_str().unwrap()).unwrap();
     let local = RepositoryRecord {
         id: RecordId::generate().unwrap(),
-        canonical_git_dir: LocalDirectoryPath::parse(identity.as_str()).unwrap(),
+        canonical_git_dir: LocalDirectoryPath::parse(common.to_str().unwrap()).unwrap(),
         display_name: "fixture".to_owned(),
         last_opened_at: 1,
         pinned_rank: None,
     };
     store.persist_repository_provider_link(local, repository, 1).await.unwrap();
+    FixtureRepositoryGrant { identity: identity.as_str().to_owned() }
 }
 
 fn github_pull_for_capture(head: &str, changed_files: u64) -> Value {
     json!({
-        "id": REMOTE_PULL_REQUEST_ID, "number": PULL_REQUEST_NUMBER,
+        "id": REMOTE_PULL_REQUEST_NUMERIC_ID, "number": PULL_REQUEST_NUMBER,
         "changed_files": changed_files, "title":"fixture review", "body":"fixture",
         "state":"open", "draft":false, "user":{"login":"fixture"},
         "head":{"repo":{"id":99,"full_name":"fork/repository"},"ref":"topic","sha":head},
         "base":{"repo":{"id":42,"full_name":"fixture/repository"},"ref":"main","sha":TARGET_TIP_OID},
         "html_url":"https://github.com/fixture/repository/pull/7",
         "created_at":"2026-09-20T12:00:00Z", "updated_at":"2026-09-20T12:00:00Z"
+    })
+}
+
+fn github_repository_for_capture() -> Value {
+    json!({
+        "id":42,"full_name":"fixture/repository","fork":false,
+        "html_url":"https://github.com/fixture/repository"
     })
 }
 
@@ -386,9 +417,10 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
     store.upsert_provider_account(target.account.clone()).await.unwrap();
     store.upsert_provider_repository(target.repository.clone()).await.unwrap();
     store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
-    link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
 
     let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
         response(github_pull_for_capture(&head, 2_001)),
         response(json!({"merge_base_commit":{"sha":head}})),
     ]);
@@ -396,7 +428,7 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
     let provider = connected_service(
         Arc::clone(&store),
         &target.account,
-        connection_with_transport(&account_scope, transport),
+        connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
     let result = analyze_pull_request_impl(
@@ -415,6 +447,11 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
         Ok(_) => panic!("provider inventory refusal must not publish an analysis"),
     }
     assert_eq!(store.current_review_analysis_scope(selector(&target)).await.unwrap(), None);
+    transport.assert_paths(&[
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7".into(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+    ]);
 }
 
 #[tokio::test]
@@ -428,19 +465,22 @@ async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
     store.upsert_provider_account(target.account.clone()).await.unwrap();
     store.upsert_provider_repository(target.repository.clone()).await.unwrap();
     store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
-    link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
 
     let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
         response(github_pull_for_capture(TARGET_TIP_OID, 1)),
         response(json!({"merge_base_commit":{"sha":head}})),
+        response(github_repository_for_capture()),
         response(json!([github_changed_file()])),
+        response(github_repository_for_capture()),
         response(github_pull_for_capture(TARGET_TIP_OID, 1)),
     ]);
     let account_scope = scope();
     let provider = connected_service(
         Arc::clone(&store),
         &target.account,
-        connection_with_transport(&account_scope, transport),
+        connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
     let result = analyze_pull_request_impl(
@@ -459,6 +499,15 @@ async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
         Ok(_) => panic!("capture head mismatch must not publish an analysis"),
     }
     assert_eq!(store.current_review_analysis_scope(selector(&target)).await.unwrap(), None);
+    transport.assert_paths(&[
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7".into(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, TARGET_TIP_OID),
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7/files".into(),
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7".into(),
+    ]);
 }
 
 #[tokio::test]
@@ -472,19 +521,22 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     store.upsert_provider_account(target.account.clone()).await.unwrap();
     store.upsert_provider_repository(target.repository.clone()).await.unwrap();
     store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
-    link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
 
     let transport = ScriptedTransport::new(vec![
+        response(github_repository_for_capture()),
         response(github_pull_for_capture(&head, 1)),
         response(json!({"merge_base_commit":{"sha":base}})),
+        response(github_repository_for_capture()),
         response(json!([github_changed_file()])),
+        response(github_repository_for_capture()),
         response(github_pull_for_capture(&head, 1)),
     ]);
     let account_scope = scope();
     let provider = connected_service(
         Arc::clone(&store),
         &target.account,
-        connection_with_transport(&account_scope, transport),
+        connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
     let review = WorkspaceReview {
@@ -497,6 +549,15 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     assert_eq!(analysis.scope.base_oid, base);
     assert_eq!(analysis.scope.head_oid, head);
     assert_ne!(analysis.scope.base_oid, TARGET_TIP_OID);
+    transport.assert_paths(&[
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7".into(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7/files".into(),
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7".into(),
+    ]);
     assert_eq!(
         get_review_analysis_impl(review, &store, &provider).await.unwrap(),
         Some(analysis.clone())

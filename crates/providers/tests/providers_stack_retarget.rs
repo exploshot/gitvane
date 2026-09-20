@@ -10,7 +10,8 @@ use providers::contract::{
 use providers::transport::origin::InstanceOrigin;
 use providers::transport::pagination::PageCursor;
 use providers::transport::{
-    ApiClient, HttpResponse, HttpTransport, ResponseFuture, TransportResult,
+    diagnostics::ConnectionFailure, ApiClient, HttpResponse, HttpTransport, ResponseFuture,
+    TransportFault, TransportResult,
 };
 use providers::{github::GithubAdapter, gitlab::GitlabAdapter};
 use reqwest::{
@@ -67,6 +68,10 @@ fn response_with(status: StatusCode, pairs: &[(&str, &str)]) -> TransportResult 
         );
     }
     Ok(HttpResponse { status, headers, body: serde_json::to_vec(&json!({})).unwrap() })
+}
+
+fn transport_failure() -> TransportResult {
+    Err(TransportFault::new(ConnectionFailure::Timeout))
 }
 
 fn instance(kind: ProviderKind) -> ProviderInstance {
@@ -174,7 +179,7 @@ async fn github_retarget_base_confirms_after_matching_readback() {
 }
 
 #[tokio::test]
-async fn github_retarget_base_readback_mismatch_is_a_typed_error() {
+async fn github_retarget_base_readback_mismatch_is_uncertain() {
     let scope = account_scope(ProviderKind::GitHub);
     let before = github_pull(scope.instance(), "main", false);
     let unchanged = github_pull(scope.instance(), "main", false);
@@ -187,19 +192,13 @@ async fn github_retarget_base_readback_mismatch_is_a_typed_error() {
         response(unchanged),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let error = adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.unwrap_err();
-    match error {
-        Error::Provider { detail, .. } => {
-            assert!(detail.contains("read-back base does not match"));
-            assert!(detail.contains("develop"));
-        }
-        other => panic!("expected a typed provider error, got {other:?}"),
-    }
+    let outcome = adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
     transport.assert_exhausted(6);
 }
 
 #[tokio::test]
-async fn github_retarget_base_head_moved_during_write_is_a_typed_error() {
+async fn github_retarget_base_head_moved_during_write_is_uncertain() {
     let scope = account_scope(ProviderKind::GitHub);
     let before = github_pull(scope.instance(), "main", false);
     let raced = github_pull_with_head(scope.instance(), "develop", MOVED_HEAD);
@@ -212,14 +211,26 @@ async fn github_retarget_base_head_moved_during_write_is_a_typed_error() {
         response(raced),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let error = adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.unwrap_err();
-    match error {
-        Error::Provider { detail, .. } => {
-            assert!(detail.contains("head moved during retarget"));
-            assert!(detail.contains(HEAD));
-        }
-        other => panic!("expected a typed provider error, got {other:?}"),
-    }
+    let outcome = adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
+    transport.assert_exhausted(6);
+}
+
+#[tokio::test]
+async fn github_retarget_base_readback_transport_failure_is_uncertain_without_retry() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let before = github_pull(scope.instance(), "main", false);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(before),
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "develop", false)),
+        response(github_repository(scope.instance())),
+        transport_failure(),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.retarget_base(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
     transport.assert_exhausted(6);
 }
 
@@ -262,22 +273,49 @@ async fn gitlab_retarget_target_branch_confirms_after_matching_readback() {
 }
 
 #[tokio::test]
-async fn gitlab_retarget_target_branch_head_moved_during_write_is_a_typed_error() {
+async fn gitlab_retarget_target_branch_readback_mismatch_is_uncertain_without_retry() {
+    let scope = account_scope(ProviderKind::GitLab);
+    let before = gitlab_merge(scope.instance(), "main");
+    let unchanged = gitlab_merge(scope.instance(), "main");
+    let transport = ScriptedTransport::new(vec![
+        response(before),
+        response(unchanged.clone()),
+        response(unchanged),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome =
+        adapter.retarget_target_branch(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test]
+async fn gitlab_retarget_target_branch_head_moved_during_write_is_uncertain() {
     let scope = account_scope(ProviderKind::GitLab);
     let before = gitlab_merge(scope.instance(), "main");
     let raced = gitlab_merge_with_head(scope.instance(), "develop", MOVED_HEAD);
     let transport =
         ScriptedTransport::new(vec![response(before), response(raced.clone()), response(raced)]);
     let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
-    let error =
-        adapter.retarget_target_branch(&identity(&scope), 7, HEAD, "develop").await.unwrap_err();
-    match error {
-        Error::Provider { detail, .. } => {
-            assert!(detail.contains("head moved during retarget"));
-            assert!(detail.contains(HEAD));
-        }
-        other => panic!("expected a typed provider error, got {other:?}"),
-    }
+    let outcome =
+        adapter.retarget_target_branch(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
+    transport.assert_exhausted(3);
+}
+
+#[tokio::test]
+async fn gitlab_retarget_target_branch_readback_transport_failure_is_uncertain_without_retry() {
+    let scope = account_scope(ProviderKind::GitLab);
+    let before = gitlab_merge(scope.instance(), "main");
+    let transport = ScriptedTransport::new(vec![
+        response(before),
+        response(gitlab_merge(scope.instance(), "develop")),
+        transport_failure(),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome =
+        adapter.retarget_target_branch(&identity(&scope), 7, HEAD, "develop").await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
     transport.assert_exhausted(3);
 }
 

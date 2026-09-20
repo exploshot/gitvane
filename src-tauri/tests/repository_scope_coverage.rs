@@ -107,7 +107,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 9] = [
     // through run_repository_operation; not persisted, not remote-host.
     "compute_anchor_context_hash",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 10] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 12] = [
     "save_workspace_session",
     "list_provider_change_requests",
     "get_provider_review",
@@ -118,6 +118,8 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 10] = [
     "sync_pull_requests",
     "save_review_draft",
     "submit_review_draft",
+    "analyze_pull_request",
+    "get_review_analysis",
 ];
 const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
 const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";
@@ -160,7 +162,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 15] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 16] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     // see NGG-285
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
@@ -190,6 +192,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 15] = [
         "HistoryIndexService::start_admitted_history",
     ),
     ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::start_snapshot"),
+    ("src/review_analysis_commands.rs", "project_review_file"),
 ];
 
 fn crate_file(relative: &str) -> PathBuf {

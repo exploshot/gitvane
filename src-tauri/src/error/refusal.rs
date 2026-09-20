@@ -588,6 +588,7 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::BranchUpstreamRefused { reason, .. } => {
             Some(IpcRefusal::BranchUpstream { reason: reason.into() })
         }
+        shared_errors::Error::LeaseSettlement { .. } => None,
         _ => None,
     }
 }

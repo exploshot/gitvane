@@ -4,6 +4,8 @@ use refusal::IpcRefusal;
 use serde::Serialize;
 use specta::Type;
 
+const LEASE_SETTLEMENT_MESSAGE: &str = "repository lease settlement failed";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
 pub enum IpcErrorCode {
@@ -71,6 +73,7 @@ pub enum IpcErrorCode {
     SavedPrView,
     Stack,
     BranchHygiene,
+    LeaseSettlement,
     NotFound,
     Unknown,
 }
@@ -108,7 +111,10 @@ impl From<shared_errors::Error> for IpcError {
 
 impl From<&shared_errors::Error> for IpcError {
     fn from(err: &shared_errors::Error) -> Self {
-        let message = err.to_string();
+        let message = match err {
+            shared_errors::Error::LeaseSettlement { .. } => LEASE_SETTLEMENT_MESSAGE.to_owned(),
+            _ => err.to_string(),
+        };
         let refusal = refusal::refusal(err);
         let remote_clone = match err {
             shared_errors::Error::RemoteClone { reason } => {
@@ -208,6 +214,7 @@ impl From<&shared_errors::Error> for IpcError {
             shared_errors::Error::SavedPrView { .. } => IpcErrorCode::SavedPrView,
             shared_errors::Error::Stack { .. } => IpcErrorCode::Stack,
             shared_errors::Error::BranchHygiene { .. } => IpcErrorCode::BranchHygiene,
+            shared_errors::Error::LeaseSettlement { .. } => IpcErrorCode::LeaseSettlement,
             _ => IpcErrorCode::Unknown,
         };
         Self { code, message, refusal, remote_connect: None, remote_clone }

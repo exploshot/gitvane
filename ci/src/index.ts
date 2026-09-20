@@ -405,6 +405,15 @@ export class Ci {
       .stdout()
   }
 
+  async reviewContracts(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.rustToolchainContainer(source)
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-types', '--test', 'local_review', '--test', 'repository_provider_link', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'lease_settlement', '--no-fail-fast'])
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'ngg', '--test', 'lease_settlement_error', '--test', 'pull_request_sync', '--no-fail-fast'])
+      .stdout()
+  }
+
   // NGG-302
   @func()
   async watchRecoveryTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {

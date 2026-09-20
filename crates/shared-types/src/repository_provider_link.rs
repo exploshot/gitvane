@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 
+use crate::WorkspaceReview;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LinkedProviderRepository {
@@ -64,4 +66,43 @@ pub enum ReverseRepositoryLinkResolution {
 pub struct ReviewTabRepositoryResolution {
     pub local_repository_id: String,
     pub repo_path: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResolveRemoteBranchReviewRequest {
+    pub repo_path: String,
+    pub remote_ref_name: String,
+    pub expected_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum RemoteBranchReviewUnavailableReason {
+    InvalidRemoteReference,
+    MissingSelectedRemote,
+    StaleExpectedOid,
+    UnrecognizedSelectedRemote,
+    DisconnectedAccount,
+    ProviderRepositoryNotCached,
+    RepositoryNotLinked,
+    AmbiguousProviderRepository,
+    NoMatchingOpenPullRequest,
+    AmbiguousMatchingPullRequests,
+    ForkPullRequest,
+    InvalidInventoryCursor,
+    RepeatedInventoryCursor,
+    InventoryTruncated,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum ResolveRemoteBranchReviewResolution {
+    Resolved { review: WorkspaceReview },
+    Unavailable { reason: RemoteBranchReviewUnavailableReason },
 }

@@ -196,6 +196,34 @@ class LaneWiring(unittest.TestCase):
         self.assertEqual(len(targets), len(set(targets)))
         self.assertIn('sql_schema_conformance', targets)
 
+    def test_review_contracts_builds_then_runs_each_contract_harness_once(self):
+        lane = re.search(r'async reviewContracts\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(lane)
+        body = lane.group(1)
+        self.assertIn("...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'", body)
+        self.assertIn('...LANE_POPULATION, LANE_POPULATION_HEADERS', body)
+        self.assertIn("'--locked', '-p', 'shared-types'", body)
+        self.assertNotIn("'--no-run'", body)
+        targets = re.findall(r"'--test', '(\w+)'", body)
+        self.assertEqual(
+            targets,
+            [
+                'local_review',
+                'repository_provider_link',
+                'lease_settlement',
+                'lease_settlement_error',
+                'pull_request_sync',
+            ],
+        )
+        self.assertIn("'-p', 'shared-errors', '--test', 'lease_settlement'", body)
+        self.assertIn("'-p', 'ngg', '--test', 'lease_settlement_error'", body)
+        self.assertIn("'-p', 'ngg', '--test', 'lease_settlement_error', '--test', 'pull_request_sync'", body)
+        makefile = (ROOT / 'Makefile').read_text()
+        target = re.search(r'\ntest-review-contracts: gate-lock-acquire\n((?:\t[^\n]*\n)+)', makefile)
+        self.assertIsNotNone(target)
+        self.assertIn('gate-lock-release', target.group(1))
+        self.assertIn('review-contracts --source=.', target.group(1))
+
     def test_every_verify_lane_is_run_id_threaded(self):
         body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
         names = ts_source.lane_names(ROOT)

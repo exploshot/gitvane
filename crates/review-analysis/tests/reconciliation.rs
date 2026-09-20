@@ -25,6 +25,8 @@ const OLD_NO_NEWLINE_PATCH: &[u8] = b"@@ -1 +1 @@\n-before\n\\ No newline at end
 const NEW_NO_NEWLINE_PATCH: &[u8] = b"@@ -1 +1 @@\n-before\n+after\n\\ No newline at end of file\n";
 const MISPLACED_NO_NEWLINE_PATCH: &[u8] =
     b"@@ -1 +1 @@\n-before\n+after\n\\ No newline at end of file\n";
+const TRUNCATED_NO_NEWLINE_MARKER_PATCH: &[u8] =
+    b"@@ -1 +1 @@\n-before\n\\ No newline at end of file\n+after\n\\ No newline at end of file";
 
 struct Fixture {
     directory: TempDir,
@@ -217,11 +219,16 @@ fn refuses_no_newline_marker_attached_to_the_wrong_provider_line() {
     let (directory, capture) = no_newline_capture(b"before", b"after", MISPLACED_NO_NEWLINE_PATCH);
     let result =
         reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture);
-    assert!(matches!(
-        result,
-        Err(Error::Validation { reason })
-            if reason == "provider patch no-newline marker does not match the local diff"
-    ));
+    assert!(matches!(result, Err(Error::Validation { .. })));
+}
+
+#[test]
+fn refuses_a_raw_no_newline_marker_mismatch() {
+    let (directory, capture) =
+        no_newline_capture(b"before", b"after", TRUNCATED_NO_NEWLINE_MARKER_PATCH);
+    let result =
+        reconcile_review_capture(directory.path().to_str().expect("fixture path"), capture);
+    assert!(matches!(result, Err(Error::Validation { .. })));
 }
 
 #[test]

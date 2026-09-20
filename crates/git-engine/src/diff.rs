@@ -377,7 +377,7 @@ fn unexpected_callback_order(callback: &'static str) -> Error {
     Error::Diff { detail: format!("git2 diff callback order violated at {callback} callback") }
 }
 
-fn file_status(status: Delta) -> DiffFileStatus {
+pub(crate) fn file_status(status: Delta) -> DiffFileStatus {
     match status {
         Delta::Added | Delta::Untracked => DiffFileStatus::Added,
         Delta::Deleted => DiffFileStatus::Deleted,

@@ -483,7 +483,7 @@ fn equal_base_and_head_deduplicate_metadata_parents_and_survive_prune() {
     let metadata = Oid::from_str(&record.revision_oid).unwrap();
     assert_eq!(fixture.repository.find_commit(metadata).unwrap().parent_count(), 1);
     delete_refs_except_local(&fixture.repository);
-    expire_and_prune(fixture.path());
+    expire_and_prune(std::path::Path::new(fixture.path()));
     assert!(fixture.repository.odb().unwrap().exists(fixture.base));
     assert_eq!(opened(fixture.path(), ID), record);
 }
@@ -1126,7 +1126,7 @@ fn maximum_revision_refuses_head_advance_without_publishing_objects() {
     );
     assert_eq!(fixture.repository.refname_to_id(&local_ref(ID)).unwrap(), current);
     let (tree, _, _) = metadata_tree_and_manifest(&fixture.repository, current);
-    expire_and_prune(fixture.path());
+    expire_and_prune(std::path::Path::new(fixture.path()));
     assert_eq!(fixture.repository.refname_to_id(&local_ref(ID)).unwrap(), current);
     assert!(fixture.repository.odb().unwrap().exists(tree));
 }
@@ -1154,7 +1154,7 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
     let root = commit(&remote, Some(MAIN_REF), &[], "root\n", "root");
     remote.set_head(MAIN_REF).unwrap();
     let local_path = directory.path().join("local");
-    let local = Repository::clone(&remote_path, &local_path).unwrap();
+    let local = Repository::clone(&remote_path, local_path.to_str().unwrap()).unwrap();
     let advanced_main = commit(&local, Some(MAIN_REF), &[root], "main\n", "main");
     local.set_head(MAIN_REF).unwrap();
     let local_pr = created(create_local_pull_request(

@@ -25,6 +25,7 @@ mod remotes;
 mod repository;
 mod reset;
 mod revert;
+mod review_diff;
 mod stack_push;
 mod staging;
 mod stash;
@@ -95,6 +96,14 @@ pub use remotes::{
 pub use repository::repository_identity;
 pub use reset::{reset_branch, reset_hard_consequence};
 pub use revert::{revert_commit, revert_commit_consequence};
+pub use review_diff::{
+    exact_tree_to_tree_review_evidence, ReviewDiffCompatibleFile, ReviewDiffEofMarkerEvidence,
+    ReviewDiffFileEvidence, ReviewDiffHunkEvidence, ReviewDiffLineEvidence, ReviewDiffLineOrigin,
+    ReviewDiffPatchEvidence, ReviewDiffPatchUnavailableReason, ReviewDiffSimilarityPolicy,
+    MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES, REVIEW_COPY_SIMILARITY_THRESHOLD,
+    REVIEW_DIFF_SIMILARITY_POLICY, REVIEW_RENAME_SIMILARITY_THRESHOLD,
+    REVIEW_SIMILARITY_SOURCE_LIMIT,
+};
 pub use stack_push::{
     lease_push_branches, LeasePushBranch, LeasePushBranchOutcome, LeasePushReport,
     LeasePushRequest, LeasePushStatus,

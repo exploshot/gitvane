@@ -8,6 +8,7 @@ import {
   REVIEW_PRIORITY_LABELS,
   REVIEW_PRIORITY_ORDER,
 } from '@/constants/reviewAnalysis'
+import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type {
   ReviewAnalysis,
   ReviewChangeKind,
@@ -48,8 +49,7 @@ function file(id: string, reviewPriority: ReviewPriority, changeKind: ReviewChan
 }
 
 function analysis(): ReviewAnalysis {
-  return {
-    schemaVersion: 'pr-review-analysis/v1',
+  return reviewAnalysis({
     scope: { providerKind: 'gitHub', providerAccountId: 'account-1', providerRepositoryId: 'repository-1', pullRequestId: 'pull-request-1', baseOid, headOid },
     intent: 'Confirm the request path.',
     summary: 'Inspect the runtime change, then its generated output.',
@@ -61,7 +61,7 @@ function analysis(): ReviewAnalysis {
       file('docs', 'secondary', 'docs', [['readme', 'secondary', 'docs']]),
     ],
     fileTree: [{ stackId: 'request-path', tree: { branches: [] } }],
-  }
+  })
 }
 
 function view(density: ReviewDensity, expandedNodes: readonly ReviewNodeId[] = []) {

@@ -7,6 +7,7 @@ import {
   REVIEW_DENSITY_OPTIONS,
   REVIEW_FOLDED_CHANGE_KINDS,
 } from '@/constants/reviewAnalysis'
+import { reviewAnalysis, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
@@ -19,8 +20,7 @@ const densityCases = [
 ] as const satisfies readonly (readonly [ReviewDensity, ReviewDensity])[]
 
 function analysis(): ReviewAnalysis {
-  return {
-    schemaVersion: 'pr-review-analysis/v1',
+  return reviewAnalysis({
     scope: { providerKind: 'gitHub', providerAccountId: 'account-1', providerRepositoryId: 'repository-1', pullRequestId: 'pull-request-1', baseOid, headOid },
     intent: 'Confirm the request path before its asset update.',
     summary: 'Start with the request path, then verify the binary asset has no line evidence.',
@@ -31,7 +31,7 @@ function analysis(): ReviewAnalysis {
       { id: 'asset', path: 'assets/logo.png', previousPath: null, reviewPriority: 'skim', changeKind: 'generated', explanation: 'The file is binary.', lineCoverage: { kind: 'unavailable', reason: 'providerOmitted' }, sectionTree: null },
     ],
     fileTree: [{ stackId: 'request-path', tree: { branches: [{ parentId: 'runtime', childId: 'asset', order: 0, explanation: 'Inspect the asset after the request path.' }] } }],
-  }
+  })
 }
 
 function twoStackAnalysis(): ReviewAnalysis {
@@ -39,8 +39,8 @@ function twoStackAnalysis(): ReviewAnalysis {
   return {
     ...current,
     stacks: [
-      { id: 'request-path', title: 'Request path', explanation: 'The runtime path establishes the expected behavior.', fileIds: ['runtime'] },
-      { id: 'asset-path', title: 'Asset path', explanation: 'The asset follows the request path.', fileIds: ['asset'] },
+      reviewStack({ id: 'request-path', title: 'Request path', explanation: 'The runtime path establishes the expected behavior.', fileIds: ['runtime'] }),
+      reviewStack({ id: 'asset-path', title: 'Asset path', explanation: 'The asset follows the request path.', fileIds: ['asset'] }),
     ],
     fileTree: [],
   }

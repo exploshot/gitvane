@@ -56,9 +56,9 @@ describe('GcReviewDetailPane', () => {
 
   it('exposes collapse, maximize and close controls with accessible names', () => {
     const wrapper = mountPane()
-    expect(wrapper.get(`[aria-label="${REVIEW_DETAIL_PANE_COPY.collapse}"]`).exists()).toBe(true)
-    expect(wrapper.get(`[aria-label="${REVIEW_DETAIL_PANE_COPY.maximize}"]`).exists()).toBe(true)
-    expect(wrapper.get(`[aria-label="${REVIEW_DETAIL_PANE_COPY.close}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[aria-label="${REVIEW_DETAIL_PANE_COPY.collapse}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[aria-label="${REVIEW_DETAIL_PANE_COPY.maximize}"]`).exists()).toBe(true)
+    expect(wrapper.find(`[aria-label="${REVIEW_DETAIL_PANE_COPY.close}"]`).exists()).toBe(true)
     wrapper.unmount()
   })
 

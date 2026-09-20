@@ -26,6 +26,7 @@ export const EXPLORER_COPY = {
   remoteDetailsUnavailable: 'Remote URL and host are not available from the core yet.',
   remoteDetails: (host: string, url: string) => `${host} · ${url}`,
   statusUnknown: 'Status unavailable',
+  statusUnknownMarker: '…',
   missing: 'Worktree missing',
   inspectUnloaded: 'View changes',
   clean: 'Clean',

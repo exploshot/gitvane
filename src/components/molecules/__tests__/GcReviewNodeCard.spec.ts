@@ -8,6 +8,7 @@ import {
   REVIEW_NODE_PREVIEW_LINES,
   REVIEW_PRIORITY_LABELS,
 } from '@/constants/reviewAnalysis'
+import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnchor, ReviewSection } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
@@ -20,14 +21,14 @@ function anchor(lineStart: number, lineEnd: number): ReviewAnchor {
 }
 
 function section(): ReviewSection {
-  return {
+  return reviewSection({
     id: 'handler',
     title: 'Request handler',
     reviewPriority: 'primary',
     changeKind: 'runtime',
     explanation: 'Check the changed validation branch.',
     changedLineRanges: [anchor(14, 16), anchor(21, 21), anchor(30, 34), anchor(40, 41), anchor(55, 55)],
-  }
+  })
 }
 
 function card(expanded: boolean, selectedAnchor: ReviewAnchor | null = null) {

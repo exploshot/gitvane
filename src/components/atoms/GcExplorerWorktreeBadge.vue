@@ -22,7 +22,7 @@ const emit = defineEmits<{ inspect: [path: string] }>()
     <GcIcon name="worktree" size="branch" />
     <template v-if="compact">
       <GcIcon v-if="missing" name="x" aria-hidden="true" size="branch" />
-      <span v-else-if="dirtyCount === null" aria-hidden="true">…</span>
+      <span v-else-if="dirtyCount === null" aria-hidden="true">{{ EXPLORER_COPY.statusUnknownMarker }}</span>
       <GcIcon v-else-if="dirtyCount === 0" name="check" aria-hidden="true" size="branch" />
       <span v-else>{{ dirtyCount }}</span>
     </template>

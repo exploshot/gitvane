@@ -1,10 +1,12 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 
 import GcReviewCanvasMinimap from '@/components/molecules/GcReviewCanvasMinimap.vue'
 import type { ReviewCanvasMinimapNode } from '@/composables/useReviewConstellationLayout'
 import { REVIEW_CANVAS_ARIA } from '@/constants/reviewAnalysis'
 import { REVIEW_CANVAS_MINIMAP, REVIEW_CANVAS_MINIMAP_DOT_PX } from '@/constants/reviewCanvas'
+import { pointerEvent } from '@/tests/support/pointerEvents'
 
 const CONTENT_WIDTH_PX = 1800
 const CONTENT_HEIGHT_PX = 1200
@@ -67,10 +69,12 @@ describe('GcReviewCanvasMinimap', () => {
     const surface = wrapper.get('.review-canvas-minimap-surface')
     const capture = vi.fn()
     Object.defineProperty(surface.element, 'setPointerCapture', { value: capture, configurable: true })
-    await surface.trigger('pointerdown', { clientX: PRESS_X, clientY: PRESS_Y, pointerId: POINTER_ID, buttons: 1 })
+    surface.element.dispatchEvent(pointerEvent('pointerdown', { pointerId: POINTER_ID, clientX: PRESS_X, clientY: PRESS_Y, buttons: 1 }))
+    await nextTick()
     expect(capture).toHaveBeenCalledWith(POINTER_ID)
     expect(wrapper.emitted('center')?.[0]).toEqual([{ x: PRESS_X / scale, y: PRESS_Y / scale }])
-    await surface.trigger('pointermove', { clientX: PRESS_X, clientY: PRESS_Y, buttons: 0 })
+    surface.element.dispatchEvent(pointerEvent('pointermove', { pointerId: POINTER_ID, clientX: PRESS_X, clientY: PRESS_Y, buttons: 0 }))
+    await nextTick()
     expect(wrapper.emitted('center')).toHaveLength(1)
   })
 

@@ -16,6 +16,7 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { appSettings } from '@/tests/support/reviewAnalysisFixtures'
 
 const commands = vi.hoisted(() => ({
   getWorkspaceSession: vi.fn(), saveWorkspaceSession: vi.fn(),
@@ -46,7 +47,7 @@ function stubLoadRepository(failingPath: string | null): void {
 }
 
 function enableRestore(): void {
-  useSettingsStore().settings = { general: { restoreSessionOnLaunch: true }, appearance: { density: 'comfortable' } }
+  useSettingsStore().settings = appSettings({ general: { restoreSessionOnLaunch: true } })
 }
 
 beforeEach(() => {

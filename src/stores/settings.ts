@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, SETTINGS_COPY } from '@/constants/settings'
 import type { AppSettings, ApplicationIdentity, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
 import { commands } from '@/types/generated/bindings'
@@ -23,7 +24,11 @@ function reasonText(reason: unknown): string {
 }
 
 function defaultSettings(): AppSettings {
-  return { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } }
+  return {
+    general: { restoreSessionOnLaunch: false },
+    appearance: { density: 'comfortable' },
+    reviewOrder: defaultReviewOrderRules(),
+  }
 }
 
 function applyDensity(density: SurfaceDensity): void {

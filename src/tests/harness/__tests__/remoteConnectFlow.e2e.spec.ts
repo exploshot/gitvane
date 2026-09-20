@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
 import { buildIpcCommands } from '@/tests/harness/ipcHarness'
+import { appSettings } from '@/tests/support/reviewAnalysisFixtures'
 import {
   expectNoClippingAncestor,
   expectSurfaceStaysMountedAfterActivation,
@@ -50,7 +51,7 @@ vi.mock('@/types/generated/bindings', () => ({
   commands: buildIpcCommands({
     getAppSettings: async () => ({
       status: 'ok',
-      data: { general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' } },
+      data: appSettings(),
     }),
     saveAppSettings: async () => ({ status: 'ok', data: null }),
     saveWorkspaceSession: async () => ({ status: 'ok', data: null }),

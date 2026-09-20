@@ -54,11 +54,6 @@ export const REVIEW_ANALYSIS_COPY = {
     ? `${counted(fileCount, 'file', 'files')} · ${REVIEW_UNKNOWN_COUNT} lines`
     : `${counted(fileCount, 'file', 'files')} · ${counted(changedLineCount, 'line', 'lines')}`,
   selectStack: (title: string) => `Show only ${title}`,
-  foldSummary: (branches: number, sections: number, lines: number) => [
-    counted(branches, 'branch', 'branches'),
-    counted(sections, 'section', 'sections'),
-    counted(lines, 'changed line', 'changed lines'),
-  ].join(' · '),
   foldCardSummary: (sections: number, lines: number) =>
     `${counted(sections, 'section', 'sections')} · ${counted(lines, 'changed line', 'changed lines')}`,
   unfoldGroup: (priority: string, kind: string) => `Unfold ${priority} ${kind}`,

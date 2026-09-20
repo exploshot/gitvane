@@ -11,6 +11,7 @@ import {
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import { reviewAnalysisMessage, useReviewAnalysisStore } from '@/stores/reviewAnalysis'
+import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, DiffTarget, IpcError, ReviewAnalysis, ReviewAnchor, WorkspaceReview } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
@@ -35,12 +36,11 @@ const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
 
 function analysis(head: string = headOid): ReviewAnalysis {
-  return {
-    schemaVersion: 'pr-review-analysis/v1',
+  return reviewAnalysis({
     scope: { providerKind: 'gitHub', providerAccountId: 'account-1', providerRepositoryId: 'repository-1', pullRequestId: 'pr-1', baseOid, headOid: head },
     intent: 'Review request handling.', summary: 'Inspect the changed request path.', confidence: null,
     stacks: [], files: [], fileTree: [],
-  }
+  })
 }
 
 function anchor(overrides: Partial<ReviewAnchor> = {}): ReviewAnchor {

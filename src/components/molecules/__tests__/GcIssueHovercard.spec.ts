@@ -7,6 +7,9 @@ import type { TrackerIssueOutcome } from '@/types/generated/bindings'
 enableAutoUnmount(afterEach)
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.body.innerHTML = '' })
 const reference = { connectionId: 'tracker', issueId: 'NGG-21' }
+const ACTIVE_CONTENT_SELECTOR = 'img,a'
+const UNTRUSTED_REGION_SELECTOR = 'h3,dl,ul'
+const MINIMUM_UNTRUSTED_REGIONS = 3
 const found: TrackerIssueOutcome = { kind: 'found', issue: {
   ...reference, summary: '<img src=x onerror=alert(1)> Fix graph', project: { key: 'NGG', name: 'GitVane', icon: { assetId: 'opaque-project' } },
   issueType: { name: 'Bug', color: { red: 240, green: 20, blue: 30 } }, state: { name: 'In Progress', color: null }, priority: { name: 'Major', color: null },
@@ -25,7 +28,13 @@ it('renders rich issue text safely with fallback avatars and emits only an ident
   const panel = document.querySelector<HTMLElement>('[data-issue-hovercard]')!
   expect(panel.textContent).toContain('<img src=x onerror=alert(1)> Fix graph')
   for (const text of ['GitVane', 'Bug', 'In Progress', 'Major', 'Marc', 'reviewer', 'Due', 'Resolved']) expect(panel.textContent).toContain(text)
-  expect(panel.querySelectorAll('img,a,svg')).toHaveLength(0)
+  expect(panel.querySelectorAll(ACTIVE_CONTENT_SELECTOR)).toHaveLength(0)
+  const untrusted = Array.from(panel.querySelectorAll(UNTRUSTED_REGION_SELECTOR))
+  expect(untrusted.length).toBeGreaterThanOrEqual(MINIMUM_UNTRUSTED_REGIONS)
+  for (const region of untrusted) expect(region.querySelectorAll(`${ACTIVE_CONTENT_SELECTOR},svg`)).toHaveLength(0)
+  const glyphs = Array.from(panel.querySelectorAll('svg'))
+  expect(glyphs.length).toBeGreaterThan(0)
+  for (const glyph of glyphs) expect(glyph.getAttribute('aria-hidden')).toBe('true')
   expect(panel.querySelector('[style*="rgb(240, 20, 30)"]')).not.toBeNull()
   const button = Array.from(panel.querySelectorAll('button')).find(item => item.textContent?.includes(ISSUE_HOVER_COPY.open))!
   button.click()

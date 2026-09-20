@@ -11,6 +11,7 @@ import {
   reviewCanvasRectIntersects,
   useReviewCanvasViewport,
 } from '@/composables/useReviewCanvasViewport'
+import { pointerEvent } from '@/tests/support/pointerEvents'
 
 class RecordingResizeObserver {
   readonly targets = new Set<Element>()
@@ -36,12 +37,6 @@ function flushFrames(timestamp = 0): void {
   const pending = [...frames.values()]
   frames.clear()
   pending.forEach((callback) => callback(timestamp))
-}
-
-function pointerEvent(type: string, init: { pointerId: number; clientX: number; clientY: number; button?: number }): Event {
-  const event = new MouseEvent(type, { clientX: init.clientX, clientY: init.clientY, button: init.button ?? 0, bubbles: true, cancelable: true })
-  Object.defineProperty(event, 'pointerId', { value: init.pointerId })
-  return event
 }
 
 function wheelEvent(init: { deltaY: number; deltaX?: number; ctrlKey?: boolean; deltaMode?: number; clientX?: number; clientY?: number }): WheelEvent {
@@ -119,7 +114,7 @@ describe('useReviewCanvasViewport', () => {
     viewport.attach(element)
     resize(element, 800, 600)
     let writes = 0
-    watch(viewport.offset, () => { writes += 1 })
+    watch(viewport.offset, () => { writes += 1 }, { flush: 'sync' })
     element.dispatchEvent(pointerEvent('pointerdown', { pointerId: 1, clientX: 0, clientY: 0 }))
     for (let index = 1; index <= POINTERMOVE_COUNT; index += 1) {
       element.dispatchEvent(pointerEvent('pointermove', { pointerId: 1, clientX: index * 10, clientY: 0 }))

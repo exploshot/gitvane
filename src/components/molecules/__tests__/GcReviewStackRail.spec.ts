@@ -3,10 +3,11 @@ import { describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
+import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewFile, ReviewStack } from '@/types/generated/bindings'
 
 function file(id: string): ReviewFile {
-  return {
+  return reviewFile({
     id,
     path: `src/${id}.ts`,
     previousPath: null,
@@ -15,17 +16,16 @@ function file(id: string): ReviewFile {
     explanation: `The ${id} change.`,
     lineCoverage: { kind: 'complete' },
     sectionTree: null,
-  }
+  })
 }
 
 function stack(id: string): ReviewStack {
-  return { id, title: `Stack ${id}`, explanation: `Review ${id} first.`, fileIds: [id] }
+  return reviewStack({ id, title: `Stack ${id}`, explanation: `Review ${id} first.`, fileIds: [id] })
 }
 
 function analysis(stackCount: number): ReviewAnalysis {
   const stackIds = Array.from({ length: stackCount }, (_, index) => `stack-${index}`)
-  return {
-    schemaVersion: 'pr-review-analysis/v1',
+  return reviewAnalysis({
     scope: {
       providerKind: 'gitHub',
       providerAccountId: 'account-1',
@@ -40,7 +40,7 @@ function analysis(stackCount: number): ReviewAnalysis {
     stacks: stackIds.map(stack),
     files: stackIds.map(file),
     fileTree: stackIds.map((id) => ({ stackId: id, tree: { branches: [] } })),
-  }
+  })
 }
 
 const STACK_RAIL_FIXTURE_STACKS = 12

@@ -2,6 +2,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
+import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnchor, ReviewSection } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
@@ -14,14 +15,14 @@ function anchor(side: 'old' | 'new', lineStart: number, lineEnd: number): Review
 }
 
 function section(): ReviewSection {
-  return {
+  return reviewSection({
     id: 'handler',
     title: 'Validate the request payload',
     reviewPriority: 'primary',
     changeKind: 'runtime',
     explanation: 'The handler now rejects a payload missing the tenant header before touching the database.',
     changedLineRanges: [anchor('new', 10, 27), anchor('old', 4, 5)],
-  }
+  })
 }
 
 function card() {

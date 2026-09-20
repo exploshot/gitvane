@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { reviewSectionDiffstat } from '@/composables/useReviewSectionStats'
+import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewSection } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
@@ -12,14 +13,14 @@ function range(side: 'old' | 'new', lineStart: number, lineEnd: number) {
 }
 
 function section(changedLineRanges: ReviewSection['changedLineRanges']): ReviewSection {
-  return {
+  return reviewSection({
     id: 'handler',
     title: 'Handler',
     reviewPriority: 'primary',
     changeKind: 'runtime',
     explanation: 'Inspect the handler.',
     changedLineRanges,
-  }
+  })
 }
 
 describe('reviewSectionDiffstat', () => {

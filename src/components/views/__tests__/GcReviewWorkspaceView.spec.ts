@@ -13,6 +13,7 @@ import { useProvidersStore } from '@/stores/providers'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
+import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type {
   ProviderAccountView, ProviderChangeRequest, ProviderRepository, ProviderReviewDetail,
   ReviewAnalysis, ReviewPriority,
@@ -54,8 +55,7 @@ function range(filePath: string, lineStart: number, lineEnd: number) {
 }
 
 function analysis(): ReviewAnalysis {
-  return {
-    schemaVersion: 'pr-review-analysis/v1',
+  return reviewAnalysis({
     scope: { providerKind: 'gitHub', providerAccountId: account.providerAccountId, providerRepositoryId: repository.remoteId, pullRequestId: '7', baseOid, headOid: HEAD },
     intent: 'Confirm the request path before its documentation.',
     summary: 'Runtime first, then the guide, then the bundle.',
@@ -73,7 +73,7 @@ function analysis(): ReviewAnalysis {
         sectionTree: { sections: [{ id: 'output', title: 'Output', reviewPriority: 'skim', changeKind: 'generated', explanation: 'Regenerated output.', changedLineRanges: [range('dist/request.js', 1, 40)] }], branches: [] } },
     ],
     fileTree: [{ stackId: 'request-path', tree: { branches: [] } }],
-  }
+  })
 }
 
 function openReviewWorkspace(): string {

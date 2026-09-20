@@ -21,6 +21,8 @@ import {
   REVIEW_CANVAS_WINDOW_THRESHOLD,
   REVIEW_CANVAS_ZOOM_STEP,
 } from '@/constants/reviewCanvas'
+import { pointerEvent } from '@/tests/support/pointerEvents'
+import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
 import type { DiffFile, ReviewAnalysis, ReviewDensity, ReviewFile, ReviewNodeId } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
@@ -98,8 +100,7 @@ function range(filePath: string, lineStart: number, lineEnd: number) {
 }
 
 function analysis(): ReviewAnalysis {
-  return {
-    schemaVersion: 'pr-review-analysis/v1',
+  return reviewAnalysis({
     scope: { providerKind: 'gitHub', providerAccountId: 'account-1', providerRepositoryId: 'repository-1', pullRequestId: 'pull-request-1', baseOid, headOid },
     intent: 'Confirm the request path before its documentation.',
     summary: 'Read the runtime change, then the guide, then the generated bundle.',
@@ -147,12 +148,12 @@ function analysis(): ReviewAnalysis {
       },
     ],
     fileTree: [{ stackId: 'request-path', tree: { branches: [] } }],
-  }
+  })
 }
 
 function largeFile(index: number): ReviewFile {
   const path = `src/module-${index}.ts`
-  return {
+  return reviewFile({
     id: `file-${index}`,
     path,
     previousPath: null,
@@ -164,14 +165,14 @@ function largeFile(index: number): ReviewFile {
       sections: [{ id: `section-${index}`, title: `Section ${index}`, reviewPriority: 'primary', changeKind: 'runtime', explanation: `Inspect module ${index}.`, changedLineRanges: [range(path, 1, 4)] }],
       branches: [],
     },
-  }
+  })
 }
 
 function largeAnalysis(): ReviewAnalysis {
   const files = Array.from({ length: LARGE_FILE_COUNT }, (_, index) => largeFile(index))
   return {
     ...analysis(),
-    stacks: [{ id: 'everything', title: 'Everything', explanation: 'All modules.', fileIds: files.map((file) => file.id) }],
+    stacks: [reviewStack({ id: 'everything', title: 'Everything', explanation: 'All modules.', fileIds: files.map((file) => file.id) })],
     files,
     fileTree: [{ stackId: 'everything', tree: { branches: [] } }],
   }
@@ -212,10 +213,10 @@ function stageTransform(wrapper: Canvas): string {
   return wrapper.get('.review-canvas-stage').attributes('style') ?? ''
 }
 
-function pointerEvent(type: string, clientX: number, clientY: number): MouseEvent {
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0, buttons: 1 })
-  Object.defineProperty(event, 'pointerId', { value: POINTER_ID })
-  return event
+function stageTranslate(wrapper: Canvas): { x: number; y: number } {
+  const matched = /translate3d\((-?[\d.]+)px, (-?[\d.]+)px, 0\)/.exec(stageTransform(wrapper))
+  if (matched === null) throw new Error(`NGG-486: the stage carries no translate3d in ${stageTransform(wrapper)}`)
+  return { x: Number(matched[1]), y: Number(matched[2]) }
 }
 
 function wheelEvent(deltaY: number, ctrlKey: boolean): WheelEvent {
@@ -344,7 +345,8 @@ describe('GcReviewConstellation', () => {
     if (group === undefined) return
     const wrapper = canvas('1x')
     const fold = wrapper.get(`[data-review-fold="${group.id}"]`)
-    expect(fold.text()).toContain(REVIEW_ANALYSIS_COPY.foldSummary(group.branchCount, group.sectionCount, group.changedLineCount))
+    expect(group.nodeIds.length).toBeGreaterThan(0)
+    expect(fold.text()).toContain(REVIEW_ANALYSIS_COPY.foldCardSummary(group.sectionCount, group.changedLineCount))
     await fold.trigger('click')
     expect(wrapper.emitted('setNodeExpanded')).toEqual(group.nodeIds.map((nodeId) => [
       { scope: analysis().scope, nodeId, expanded: true },
@@ -365,7 +367,7 @@ describe('GcReviewConstellation', () => {
     const plan = analysis()
     const scoped = mount(GcReviewConstellation, {
       props: {
-        analysis: { ...plan, stacks: [{ id: 'docs-only', title: 'Docs', explanation: 'Only the guide.', fileIds: ['docs'] }, ...plan.stacks] },
+        analysis: { ...plan, stacks: [reviewStack({ id: 'docs-only', title: 'Docs', explanation: 'Only the guide.', fileIds: ['docs'] }), ...plan.stacks] },
         density: '10x',
         selectedStackId: 'docs-only',
       },
@@ -439,9 +441,9 @@ describe('GcReviewConstellation', () => {
     const capture = vi.fn()
     element.setPointerCapture = capture
     expect(stageTransform(wrapper)).toContain('translate3d(0px, 0px, 0)')
-    element.dispatchEvent(pointerEvent('pointerdown', DRAG_ORIGIN_X, DRAG_ORIGIN_Y))
-    element.dispatchEvent(pointerEvent('pointermove', DRAG_ORIGIN_X + DRAG_DISTANCE_X, DRAG_ORIGIN_Y + DRAG_DISTANCE_Y))
-    element.dispatchEvent(pointerEvent('pointerup', DRAG_ORIGIN_X + DRAG_DISTANCE_X, DRAG_ORIGIN_Y + DRAG_DISTANCE_Y))
+    element.dispatchEvent(pointerEvent('pointerdown', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X, clientY: DRAG_ORIGIN_Y, buttons: 1 }))
+    element.dispatchEvent(pointerEvent('pointermove', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X + DRAG_DISTANCE_X, clientY: DRAG_ORIGIN_Y + DRAG_DISTANCE_Y, buttons: 1 }))
+    element.dispatchEvent(pointerEvent('pointerup', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X + DRAG_DISTANCE_X, clientY: DRAG_ORIGIN_Y + DRAG_DISTANCE_Y, buttons: 1 }))
     await nextTick()
     expect(capture).toHaveBeenCalledWith(POINTER_ID)
     expect(stageTransform(wrapper)).toContain(`translate3d(${DRAG_DISTANCE_X}px, ${DRAG_DISTANCE_Y}px, 0)`)
@@ -450,9 +452,9 @@ describe('GcReviewConstellation', () => {
   it('keeps a tremble under the drag threshold from stealing the card click', async () => {
     const wrapper = canvas()
     const element = canvasElement(wrapper)
-    element.dispatchEvent(pointerEvent('pointerdown', DRAG_ORIGIN_X, DRAG_ORIGIN_Y))
-    element.dispatchEvent(pointerEvent('pointermove', DRAG_ORIGIN_X + TREMBLE_PX, DRAG_ORIGIN_Y + TREMBLE_PX))
-    element.dispatchEvent(pointerEvent('pointerup', DRAG_ORIGIN_X + TREMBLE_PX, DRAG_ORIGIN_Y + TREMBLE_PX))
+    element.dispatchEvent(pointerEvent('pointerdown', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X, clientY: DRAG_ORIGIN_Y, buttons: 1 }))
+    element.dispatchEvent(pointerEvent('pointermove', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X + TREMBLE_PX, clientY: DRAG_ORIGIN_Y + TREMBLE_PX, buttons: 1 }))
+    element.dispatchEvent(pointerEvent('pointerup', { pointerId: POINTER_ID, clientX: DRAG_ORIGIN_X + TREMBLE_PX, clientY: DRAG_ORIGIN_Y + TREMBLE_PX, buttons: 1 }))
     await nextTick()
     expect(stageTransform(wrapper)).toContain('translate3d(0px, 0px, 0)')
     await card(wrapper, 'guide').get('.review-canvas-surface').trigger('click')
@@ -470,12 +472,15 @@ describe('GcReviewConstellation', () => {
     expect(stageTransform(wrapper)).toContain(`scale(${REVIEW_CANVAS_ZOOM_STEP})`)
     expect(wrapper.get('.review-canvas-zoom').attributes('aria-label'))
       .toBe(REVIEW_CANVAS_ARIA.zoomPercent(Math.round(REVIEW_CANVAS_ZOOM_STEP * PERCENT)))
+    const zoomedTranslate = stageTranslate(wrapper)
     const pan = wheelEvent(WHEEL_DELTA_PX, false)
     element.dispatchEvent(pan)
     await nextTick()
     expect(pan.defaultPrevented).toBe(true)
     expect(element.scrollTop).toBe(0)
-    expect(stageTransform(wrapper)).toContain(`, ${-WHEEL_DELTA_PX}px, 0)`)
+    const pannedTranslate = stageTranslate(wrapper)
+    expect(pannedTranslate.x).toBeCloseTo(zoomedTranslate.x)
+    expect(pannedTranslate.y).toBeCloseTo(zoomedTranslate.y - WHEEL_DELTA_PX)
   })
 
   it('carries no glyph pager and no floating step cluster', () => {
@@ -564,8 +569,8 @@ describe('GcReviewConstellation', () => {
   it('crosses into the next stack when the last node of the selected one is stepped past', async () => {
     const plan = analysis()
     const stacks = [
-      { id: 'docs-only', title: 'Docs', explanation: 'Only the guide.', fileIds: ['docs'] },
-      { id: 'bundle-only', title: 'Bundle', explanation: 'Only the bundle.', fileIds: ['bundle'] },
+      reviewStack({ id: 'docs-only', title: 'Docs', explanation: 'Only the guide.', fileIds: ['docs'] }),
+      reviewStack({ id: 'bundle-only', title: 'Bundle', explanation: 'Only the bundle.', fileIds: ['bundle'] }),
     ]
     const wrapper = mount(GcReviewConstellation, {
       props: { analysis: { ...plan, stacks }, density: '10x', selectedStackId: 'docs-only' },

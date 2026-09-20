@@ -13,6 +13,7 @@ import {
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_PADDING_PX,
 } from '@/constants/reviewCanvas'
+import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
 import type { ReviewAnalysis, ReviewChangeKind, ReviewDensity, ReviewPriority } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
@@ -50,8 +51,7 @@ function file(id: string, reviewPriority: ReviewPriority, changeKind: ReviewChan
 }
 
 function analysis(): ReviewAnalysis {
-  return {
-    schemaVersion: 'pr-review-analysis/v1',
+  return reviewAnalysis({
     scope: { providerKind: 'gitHub', providerAccountId: 'account-1', providerRepositoryId: 'repository-1', pullRequestId: 'pull-request-1', baseOid, headOid },
     intent: 'Confirm the request path.',
     summary: 'Inspect the runtime change, then its generated output.',
@@ -66,7 +66,7 @@ function analysis(): ReviewAnalysis {
       file('docs', 'secondary', 'docs', [['readme', 'secondary', 'docs']]),
     ],
     fileTree: [{ stackId: 'request-path', tree: { branches: [] } }],
-  }
+  })
 }
 
 function constellationAt(

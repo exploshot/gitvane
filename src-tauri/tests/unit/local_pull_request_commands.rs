@@ -132,7 +132,7 @@ fn create_projection_failure_preserves_the_ref_and_open_rebuilds_it() {
     )
     .unwrap();
     assert!(
-        matches!(opened, LocalPullRequestOpenOutcome::Found { ref record: reopened } if reopened == record)
+        matches!(opened, LocalPullRequestOpenOutcome::Found { record: ref reopened } if reopened == &record)
     );
     assert!(block_on(
         store.get_local_pull_request_projection(record.repository_identity.clone(), record.id)

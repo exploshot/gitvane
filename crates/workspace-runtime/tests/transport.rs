@@ -1,7 +1,7 @@
 use git_engine::{CredentialRequest, CredentialSource, GitCredential};
-#[path = "common/guarded_execution.rs"]
-mod guarded_execution;
-use guarded_execution::execute_transport;
+#[path = "common/guarded_transport_execution.rs"]
+mod guarded_transport_execution;
+use guarded_transport_execution::execute_transport;
 use shared_errors::Error;
 use shared_types::{FetchRequest, JobId, PullPolicy, PullRequest, PullStatus, PushRequest};
 use std::sync::{

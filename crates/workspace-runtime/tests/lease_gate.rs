@@ -8,7 +8,7 @@ use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
 use workspace_runtime::mutations::{
-    execute_guarded_mutation, MutationAdmission, MutationGuard, MutationOperation,
+    execute_guarded_mutation, MutationAdmission, MutationOperation,
 };
 use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{

@@ -14,7 +14,9 @@ use std::sync::{
 use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
-use workspace_runtime::mutations::{MutationAdmission, MutationGuard};
+use workspace_runtime::mutations::{
+    MutationAdmission, MutationGuard, MutationPublicationOperation,
+};
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
 };
@@ -262,7 +264,7 @@ impl MutationGuard for ObservedGuard {
     }
     fn execute_with_publication(
         self: Box<Self>,
-        operation: &mut dyn FnMut(&dyn Fn() -> Result<(), Error>) -> Result<(), Error>,
+        operation: &mut MutationPublicationOperation<'_>,
     ) -> Result<(), Error> {
         let ObservedGuard { inner, hold } = *self;
         let result = inner.execute_with_publication(&mut |checkpoint| {

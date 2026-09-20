@@ -4,7 +4,9 @@ use agents::{
     LeaseError, LeaseId, PublicationPermit, RepositoryLeaseAcquire, RepositoryLeaseBackend,
     RepositoryLeaseHolder, RepositoryLeasePermit,
 };
-use std::io::{BufRead, Read, Write};
+#[cfg(feature = "lease-test-support")]
+use std::io::BufRead;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;

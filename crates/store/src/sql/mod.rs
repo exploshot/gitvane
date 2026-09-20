@@ -154,7 +154,7 @@ pub use store::{
     persist_repository_provider_link, publish_review_analysis, relocate_draft_comment,
     reopen_unconfirmed_review_draft, reorder_saved_pr_views, replace_configured_review_teammates,
     replace_current_review_comparison, review_density, save_review_analysis, save_review_draft,
-    seed_default_presets_once, set_review_density, set_review_node_expanded,
+    seed_default_presets, seed_default_presets_once, set_review_density, set_review_node_expanded,
     snapshot_review_publication, transition_review_draft_state, upsert_provider_account,
     upsert_provider_repository, upsert_pull_request, upsert_repository, upsert_saved_pr_view,
     upsert_saved_pr_view_for_account, upsert_worktree,

@@ -21,12 +21,13 @@ const TEST_PREDICATE: &str = "test";
 const GIT_ENGINE: &str = "git_engine";
 const ENGINE_IMPORT_SITE: &str = "use";
 const REPOSITORY_PATH_PARAMETER: &str = "repo_path";
-const CHOKEPOINTS: [&str; 9] = [
+const CHOKEPOINTS: [&str; 10] = [
     "run_repository_operation",
     "run_repository_identity_operation",
     "run_repository_job",
     "run_repository_read",
     "run_repository_mutation",
+    "run_custom_repository_mutation",
     "run_repository_stack_mutation",
     "run_resumable_repository_stack_mutation",
     "run_repository_transport",
@@ -75,14 +76,23 @@ const ROUTE_STATE_ARGUMENTS: [&str; 3] = ["window", "remote", "windows"];
 const CONTROL_OPERATION_SUFFIX: &str = "ControlOperation";
 const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
-const REGISTERED_COMMAND_FLOOR: usize = 108;
-const SCOPED_COMMAND_FLOOR: usize = 61;
+const REGISTERED_COMMAND_FLOOR: usize = 113;
+const SCOPED_COMMAND_FLOOR: usize = 66;
 const READ_REGISTRY_COMMANDS: usize = 28;
 const TYPED_READ_COMMANDS: usize = 24;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
 const MUTATION_REGISTRY_COMMANDS: usize = 38;
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
+const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 2] = [
+    "create_local_pull_request",
+    "advance_local_pull_request",
+];
+const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 3] = [
+    "open_local_pull_request",
+    "list_local_pull_requests",
+    "read_local_pull_request_diff",
+];
 
 const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
 const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
@@ -1036,6 +1046,33 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     );
 
     assert!(escaping.is_empty(), "the repository-grant chokepoint is bypassed: {escaping:?}");
+}
+
+#[test]
+fn local_pull_request_commands_reach_their_admitted_wrappers() {
+    let universe = universe();
+    let expected = LOCAL_PULL_REQUEST_MUTATION_COMMANDS
+        .iter()
+        .chain(LOCAL_PULL_REQUEST_READ_COMMANDS.iter())
+        .copied()
+        .collect::<BTreeSet<_>>();
+    assert_eq!(expected.len(), 5, "local pull request command population changed");
+    for name in LOCAL_PULL_REQUEST_MUTATION_COMMANDS {
+        let (_, block) = universe.commands.get(name).unwrap_or_else(|| {
+            panic!("{name} must remain registered for Local PR mutation admission")
+        });
+        let calls = EngineScan::of_block(block);
+        assert!(calls.calls.contains("run_custom_repository_mutation"));
+        assert!(calls.dispatches, "{name} must retain the grant chokepoint");
+    }
+    for name in LOCAL_PULL_REQUEST_READ_COMMANDS {
+        let (_, block) = universe.commands.get(name).unwrap_or_else(|| {
+            panic!("{name} must remain registered for Local PR read admission")
+        });
+        let calls = EngineScan::of_block(block);
+        assert!(calls.calls.contains("run_repository_identity_operation"));
+        assert!(calls.dispatches, "{name} must retain the grant chokepoint");
+    }
 }
 
 #[test]

@@ -12,6 +12,9 @@ pub use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope, RestoredGrant, ScopeEntry,
 };
 
+const CUSTOM_MUTATION_PUBLICATION_MISSING_RESULT: &str =
+    "custom mutation publication returned no result";
+
 fn shared_repository_scope() -> &'static Arc<RepositoryScope> {
     static SCOPE: OnceLock<Arc<RepositoryScope>> = OnceLock::new();
     SCOPE.get_or_init(|| Arc::new(RepositoryScope::default()))
@@ -341,6 +344,71 @@ pub async fn run_repository_mutation(
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
     let owner = crate::desktop_workers::current()?;
     scheduler().run_mutation(repository_scope_handle(), path, operation, job, owner.gate()).await
+}
+
+pub async fn run_custom_repository_mutation<T, F>(
+    repo_path: String,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    F: FnOnce(PathBuf, &dyn Fn() -> shared_errors::Result<()>) -> shared_errors::Result<T>
+        + Send
+        + 'static,
+{
+    custom_repository_mutation_on(scheduler(), repo_path, || {}, operation).await
+}
+
+async fn custom_repository_mutation_on<T, A, F>(
+    scheduler: &GitScheduler,
+    repo_path: String,
+    admitted: A,
+    operation: F,
+) -> Result<T, IpcError>
+where
+    T: Serialize + Send + 'static,
+    A: FnOnce() + Send + 'static,
+    F: FnOnce(PathBuf, &dyn Fn() -> shared_errors::Result<()>) -> shared_errors::Result<T>
+        + Send
+        + 'static,
+{
+    let AdmissionIdentity { common, admission, .. } =
+        identity_on(scheduler, repo_path, GitOperationKind::Read).await?;
+    admitted();
+    let owner = crate::desktop_workers::current()?;
+    let gate = owner.gate();
+    let scope = repository_scope_handle();
+    let admission = Arc::new(admission);
+    scheduler
+        .run_mutation_job(MutationInterruption::Unsupported, Some(common), None, move |context| {
+            log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
+            context.checkpoint()?;
+            let guard = workspace_runtime::mutations::MutationAdmission::acquire(
+                gate.as_ref(),
+                Arc::clone(&admission),
+            )?;
+            let mut outcome = None;
+            workspace_runtime::mutations::MutationGuard::execute_with_publication(
+                guard,
+                &mut |publication| {
+                    let checkpoint = || {
+                        log_scope_result(
+                            admission.local(),
+                            scope.validate_repository_admission(&admission),
+                        )?;
+                        context.checkpoint()?;
+                        publication()
+                    };
+                    checkpoint()?;
+                    outcome = Some(operation(admission.canonical().to_path_buf(), &checkpoint)?);
+                    Ok(())
+                },
+            )?;
+            outcome.ok_or_else(|| shared_errors::Error::Validation {
+                reason: CUSTOM_MUTATION_PUBLICATION_MISSING_RESULT.to_owned(),
+            })
+        })
+        .await
 }
 
 // see NGG-374: arbitrary-closure admit/validate/gate dance, since restack

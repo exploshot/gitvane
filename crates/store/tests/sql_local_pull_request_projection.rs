@@ -13,7 +13,7 @@ use store::{
     LocalPullRequestProjectionRecord, MIGRATIONS,
 };
 
-use crate::sql_support::{open_in, scratch};
+use crate::sql_support::{open_in, revert_after, scratch};
 
 const LOCAL_PULL_REQUEST_PROJECTION_VERSION: &str = "00000000000027";
 
@@ -43,6 +43,7 @@ fn projection(
 fn local_pull_request_projection_migration_adds_only_the_rebuildable_projection_table() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, LOCAL_PULL_REQUEST_PROJECTION_VERSION);
     connection.revert_last_migration(MIGRATIONS).expect("revert local projection migration");
 
     let before: i64 = diesel::sql_query(

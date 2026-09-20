@@ -6,6 +6,7 @@ use shared_types::LocalPullRequestRevisionOid;
 
 const ID: &str = "fixture";
 const TITLE: &str = "Fixture review";
+const STALE_REVISION_OID: &str = "1111111111111111111111111111111111111111";
 
 struct FailOnceWriter {
     store: Arc<store::SqlStore>,
@@ -161,9 +162,7 @@ fn diff_refuses_an_exact_stale_revision() {
         ReadLocalPullRequestDiffRequest {
             repository_path: repository.path().to_str().unwrap().to_owned(),
             id: record.id,
-            expected_revision_oid: LocalPullRequestRevisionOid::new(
-                "0000000000000000000000000000000000000000",
-            ),
+            expected_revision_oid: LocalPullRequestRevisionOid::new(STALE_REVISION_OID),
         },
     )
     .unwrap();
@@ -194,7 +193,7 @@ fn stale_advance_refuses_without_replacing_the_projection() {
         path,
         advance_request(
             repository.path().to_str().unwrap().to_owned(),
-            LocalPullRequestRevisionOid::new("0000000000000000000000000000000000000000"),
+            LocalPullRequestRevisionOid::new(STALE_REVISION_OID),
             head,
         ),
         store.as_ref(),

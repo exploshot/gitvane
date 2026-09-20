@@ -30,6 +30,8 @@ const FULL_PATH: &str = "fixture/repository";
 const ACCOUNT_ID: &str = "fixture-account";
 const SUBSTITUTED_FULL_PATH: &str = "substituted/repository";
 const PROVIDER_REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
+const SECOND_PAGE_URL: &str = "https://api.github.com/repositories/42/pulls?per_page=100&page=2";
+const THIRD_PAGE_URL: &str = "https://api.github.com/repositories/42/pulls?per_page=100&page=3";
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -416,9 +418,11 @@ async fn remote_branch_review_command_returns_pagination_and_inventory_refusals(
         (
             vec![
                 provider_repository_response(),
-                response(json!([]), Some("https://api.github.com/repositories/42/pulls?page=2")),
+                response(json!([]), Some(SECOND_PAGE_URL)),
                 provider_repository_response(),
-                response(json!([]), Some("https://api.github.com/repositories/42/pulls?page=2")),
+                response(json!([]), Some(THIRD_PAGE_URL)),
+                provider_repository_response(),
+                response(json!([]), Some(SECOND_PAGE_URL)),
             ],
             RemoteBranchReviewUnavailableReason::RepeatedInventoryCursor,
         ),

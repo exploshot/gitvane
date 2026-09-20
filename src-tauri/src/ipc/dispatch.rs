@@ -58,13 +58,19 @@ pub(crate) fn admitted_worktree_for_common_directory(
     for (_, entry) in entries {
         let admission = match scope.admit(&entry.canonical) {
             Ok(admission) => admission,
-            Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+            Err(
+                shared_errors::Error::RepositoryNotInSession { .. }
+                | shared_errors::Error::Repo { .. },
+            ) => continue,
             Err(error) => return Err(error),
         };
         if admission.common() == common_directory {
             match scope.validate_repository_admission(&admission) {
                 Ok(()) => return Ok(admission.local().to_path_buf()),
-                Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+                Err(
+                    shared_errors::Error::RepositoryNotInSession { .. }
+                    | shared_errors::Error::Repo { .. },
+                ) => continue,
                 Err(error) => return Err(error),
             }
         }
@@ -517,6 +523,10 @@ mod indexed_read_dispatch_tests;
 #[cfg(test)]
 #[path = "../../tests/unit/history_status_dispatch.rs"]
 mod history_status_dispatch_tests;
+
+#[cfg(test)]
+#[path = "../../tests/unit/admitted_worktree_lookup.rs"]
+mod admitted_worktree_lookup_tests;
 
 const LEGACY_READ_ONLY: &str = "legacy repository dispatch accepts only read operations";
 fn require_read_kind(kind: GitOperationKind) -> shared_errors::Result<()> {

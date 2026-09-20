@@ -6,9 +6,9 @@ use store::sql_schema::{
     durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
     durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
     durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
-    pr_inbox_last_used_filter, provider_account, provider_account_team,
-    provider_account_team_refresh, provider_repository, pull_request, pull_request_inbox_entry,
-    pull_request_inbox_state, pull_request_review_comparison,
+    local_pull_request_projection, pr_inbox_last_used_filter, provider_account,
+    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
+    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     repository, repository_provider_link, review_analysis, review_analysis_configured_teammate,
     review_analysis_node_expansion, review_analysis_settings, review_draft, saved_pr_inbox_filter,
@@ -319,6 +319,24 @@ fn every_declared_column_survives_the_applied_migrations() {
         )>(&mut connection)
         .expect("review draft projection");
     assert!(review_drafts.is_empty());
+    covered += 1;
+
+    let local_pull_request_projections = local_pull_request_projection::table
+        .select((
+            local_pull_request_projection::repository_identity,
+            local_pull_request_projection::local_pull_request_id,
+            local_pull_request_projection::title,
+            local_pull_request_projection::state,
+            local_pull_request_projection::base_oid,
+            local_pull_request_projection::head_oid,
+            local_pull_request_projection::revision,
+            local_pull_request_projection::revision_oid,
+            local_pull_request_projection::projected_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, String, String, i64, String, i64)>(&mut connection)
+        .expect("local pull request projection projection");
+    assert!(local_pull_request_projections.is_empty());
     covered += 1;
 
     let review_analyses = review_analysis::table

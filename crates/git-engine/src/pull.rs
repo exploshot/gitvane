@@ -128,6 +128,10 @@ pub fn pull_branch(
         return Ok(outcome);
     }
     if repo.graph_descendant_of(target.id(), previous).map_err(|err| git_err(PULL, err))? {
+        if cancelled() {
+            outcome.status = PullStatus::Cancelled;
+            return Ok(outcome);
+        }
         execute_pull_fast_forward(repo_path, &branch_ref, previous, target.id())?;
         outcome.head_oid = outcome.target_oid.clone();
         outcome.status = PullStatus::FastForwarded;

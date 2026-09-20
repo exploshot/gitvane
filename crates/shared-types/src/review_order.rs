@@ -261,10 +261,22 @@ impl ReviewRelationKind {
     deny_unknown_fields
 )]
 pub enum ReviewRelationEvidence {
-    SharedSymbol { symbol: String },
-    ImportSpecifier { specifier: String },
-    PathAffinity { shared_prefix: String },
-    DerivationRule { source_glob: String, derived_glob: String },
+    SharedSymbol {
+        symbol: String,
+    },
+    ImportSpecifier {
+        specifier: String,
+    },
+    PathAffinity {
+        #[serde(rename = "sharedPrefix")]
+        shared_prefix: String,
+    },
+    DerivationRule {
+        #[serde(rename = "sourceGlob")]
+        source_glob: String,
+        #[serde(rename = "derivedGlob")]
+        derived_glob: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -285,7 +297,10 @@ pub struct ReviewRelation {
     deny_unknown_fields
 )]
 pub enum ReviewSignalValue {
-    Available { raw_value: i64 },
+    Available {
+        #[serde(rename = "rawValue")]
+        raw_value: i64,
+    },
     Unavailable,
 }
 
@@ -307,10 +322,26 @@ pub struct ReviewScoreComponent {
 )]
 pub enum ReviewOrderReason {
     NoRelationEvidence,
-    RoleRank { role: ReviewRole },
-    DefinesSharedSymbol { symbol: String, dependent_count: u32 },
-    FollowsDependency { relation_kind: ReviewRelationKind, node_id: ReviewNodeId },
-    CycleBroken { relation_kind: ReviewRelationKind, node_id: ReviewNodeId },
+    RoleRank {
+        role: ReviewRole,
+    },
+    DefinesSharedSymbol {
+        symbol: String,
+        #[serde(rename = "dependentCount")]
+        dependent_count: u32,
+    },
+    FollowsDependency {
+        #[serde(rename = "relationKind")]
+        relation_kind: ReviewRelationKind,
+        #[serde(rename = "nodeId")]
+        node_id: ReviewNodeId,
+    },
+    CycleBroken {
+        #[serde(rename = "relationKind")]
+        relation_kind: ReviewRelationKind,
+        #[serde(rename = "nodeId")]
+        node_id: ReviewNodeId,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -352,8 +383,14 @@ impl ReviewNodeRanking {
     deny_unknown_fields
 )]
 pub enum ReviewStackCohesion {
-    RelationComponent { relation_count: u32 },
-    PathAffinity { shared_prefix: String },
+    RelationComponent {
+        #[serde(rename = "relationCount")]
+        relation_count: u32,
+    },
+    PathAffinity {
+        #[serde(rename = "sharedPrefix")]
+        shared_prefix: String,
+    },
     Unrelated,
 }
 

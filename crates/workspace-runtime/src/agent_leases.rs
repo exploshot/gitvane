@@ -27,7 +27,11 @@ pub fn list_active_leases(
 /// Fences the `WorkerLease` on its next heartbeat/checkpoint; it does not
 /// evict the entry, so `reserve_repository` still refuses new mutations
 /// until the agent's own `WorkerLease` drops. See NGG-243 report.
-pub fn break_lease(repo_path: &str, lease_id: &str, leases: &LeaseService) -> Result<(), Error> {
+pub fn break_agent_lease(
+    repo_path: &str,
+    lease_id: &str,
+    leases: &LeaseService,
+) -> Result<(), Error> {
     let common = git_engine::repository_identity(repo_path)?;
     let requested = LeaseId::from_hex(lease_id).map_err(|_| not_found(lease_id))?;
     let snapshot = leases.snapshot().map_err(map_lease_error)?;

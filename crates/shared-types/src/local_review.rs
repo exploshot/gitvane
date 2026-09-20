@@ -88,10 +88,13 @@ pub struct ReadLocalPullRequestDiffRequest {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
-#[serde(tag = "kind", content = "data", deny_unknown_fields)]
+#[serde(tag = "kind", content = "data", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum LocalPullRequestProjection {
     Current,
-    RebuildPending { authoritative_revision_oid: LocalPullRequestRevisionOid },
+    RebuildPending {
+        #[serde(rename = "authoritativeRevisionOid")]
+        authoritative_revision_oid: LocalPullRequestRevisionOid,
+    },
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
@@ -120,16 +123,21 @@ pub enum LocalPullRequestAdvanceOutcome {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
-#[serde(tag = "kind", content = "data", deny_unknown_fields)]
+#[serde(tag = "kind", content = "data", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum LocalPullRequestCreateRefusal {
-    AlreadyExists { observed_revision_oid: Option<LocalPullRequestRevisionOid> },
+    AlreadyExists {
+        #[serde(rename = "observedRevisionOid")]
+        observed_revision_oid: Option<LocalPullRequestRevisionOid>,
+    },
     Busy,
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
-#[serde(tag = "kind", content = "data", deny_unknown_fields)]
+#[serde(tag = "kind", content = "data", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum LocalPullRequestAdvanceRefusal {
     Changed {
+        #[serde(rename = "expectedRevisionOid")]
         expected_revision_oid: LocalPullRequestRevisionOid,
+        #[serde(rename = "observedRevisionOid")]
         observed_revision_oid: Option<LocalPullRequestRevisionOid>,
     },
     Busy,
@@ -139,10 +147,16 @@ pub enum LocalPullRequestAdvanceRefusal {
     },
 }
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
-#[serde(tag = "kind", content = "data", deny_unknown_fields)]
+#[serde(tag = "kind", content = "data", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum LocalPullRequestReadRefusal {
-    NamespaceLimit { observed_at_least: u64, max: u64 },
-    Corrupt { cause: String },
+    NamespaceLimit {
+        #[serde(rename = "observedAtLeast")]
+        observed_at_least: u64,
+        max: u64,
+    },
+    Corrupt {
+        cause: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, Type)]
@@ -160,10 +174,12 @@ pub enum ReadLocalPullRequestDiffOutcome {
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
-#[serde(tag = "kind", content = "data", deny_unknown_fields)]
+#[serde(tag = "kind", content = "data", rename_all_fields = "camelCase", deny_unknown_fields)]
 pub enum LocalPullRequestDiffRefusal {
     Changed {
+        #[serde(rename = "expectedRevisionOid")]
         expected_revision_oid: LocalPullRequestRevisionOid,
+        #[serde(rename = "observedRevisionOid")]
         observed_revision_oid: Option<LocalPullRequestRevisionOid>,
     },
     Missing,

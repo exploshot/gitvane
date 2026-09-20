@@ -23,6 +23,8 @@ const CALLER_ONE_PATH: &str = "src/caller_one.rs";
 const CALLER_TWO_PATH: &str = "src/caller_two.rs";
 const ENGINE_PATH: &str = "src/engine.rs";
 const TEST_PATH: &str = "tests/engine.rs";
+const SIBLING_ALPHA_PATH: &str = "src/alpha.rs";
+const SIBLING_BETA_PATH: &str = "src/beta.rs";
 
 const FIXTURE_FILE_COUNT: usize = 5;
 const EXPECTED_RELATION_COUNT: usize = 7;
@@ -309,6 +311,66 @@ fn roles_follow_the_surviving_relation_set() {
     assert_eq!(expected.len(), FIXTURE_FILE_COUNT);
     for (path, role) in expected {
         assert_eq!(file_of(&analysis, path).ranking.role, role, "unexpected role for {path}");
+    }
+}
+
+fn sibling_only_sources(head: bool) -> Vec<(&'static str, String)> {
+    let alpha = match head {
+        true => "let solo_alpha = 2;\n",
+        false => "let solo_alpha = 1;\n",
+    };
+    let beta = match head {
+        true => "let solo_beta = 3;\n",
+        false => "let solo_beta = 1;\n",
+    };
+    vec![(SIBLING_ALPHA_PATH, alpha.to_string()), (SIBLING_BETA_PATH, beta.to_string())]
+}
+
+fn sibling_only_fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    write_files(directory.path(), &sibling_only_sources(false));
+    let base_oid = commit(&repository, "base");
+    write_files(directory.path(), &sibling_only_sources(true));
+    let head_oid = commit(&repository, "head");
+    let files = sibling_only_sources(true)
+        .iter()
+        .enumerate()
+        .map(|(index, (path, _))| ReviewInventoryFile {
+            id: format!("file-{:04}", index + 1),
+            path: (*path).to_string(),
+            previous_path: None,
+            line_coverage: ReviewFileLineCoverage::Complete,
+        })
+        .collect::<Vec<_>>();
+    Fixture {
+        directory,
+        inventory: ReviewAnalysisInventory {
+            scope: ReviewAnalysisScope {
+                provider_kind: ProviderKind::GitHub,
+                provider_account_id: "account-1".to_string(),
+                provider_repository_id: REPOSITORY_ID.to_string(),
+                pull_request_id: "pull-request-1".to_string(),
+                base_oid,
+                head_oid,
+            },
+            completeness: ReviewInventoryCompleteness::Complete,
+            files,
+        },
+    }
+}
+
+#[test]
+fn sibling_path_fallback_does_not_confer_contract_or_caller_role() {
+    let fixture = sibling_only_fixture();
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), 2);
+    let relation_kinds =
+        analysis.relations.iter().map(|relation| relation.kind).collect::<Vec<_>>();
+    assert_eq!(relation_kinds, vec![ReviewRelationKind::SiblingPath]);
+    for path in [SIBLING_ALPHA_PATH, SIBLING_BETA_PATH] {
+        let role = file_of(&analysis, path).ranking.role;
+        assert_eq!(role, ReviewRole::Core, "unexpected role for {path}");
     }
 }
 

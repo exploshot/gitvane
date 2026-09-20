@@ -3,6 +3,7 @@ use agents::{
     LeaseError, LeaseService, RepositoryLeaseBackend, RepositoryLeaseStatus, SystemLeaseClock,
 };
 use shared_errors::Error;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::jobs::GitScheduler;
@@ -14,6 +15,12 @@ use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
+
+fn common_repository_path(scope: &RepositoryScope, path: &Path) -> PathBuf {
+    let common = scope.admit(path).unwrap().common().to_path_buf();
+    assert_ne!(common.as_path(), path);
+    common
+}
 
 #[tokio::test]
 async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_drain() {
@@ -119,7 +126,10 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
     let guard = gate.acquire(admission.clone()).unwrap();
     guard.checkpoint().unwrap();
     assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
-    assert!(matches!(guard.checkpoint(), Err(Error::RepositoryNotInSession { path: None })));
+    assert!(matches!(
+        guard.checkpoint(),
+        Err(Error::RepositoryNotInSession { path: Some(refused) }) if refused == path
+    ));
     let scheduler = GitScheduler::default();
     let mut refused = Vec::new();
     for regranted in [false, true] {
@@ -154,7 +164,7 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
     assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
     assert!(matches!(worker.checkpoint(), Err(LeaseError::AuthorityRefused)));
     drop(worker);
-    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    scope.grant_repository_identity(identity.clone(), &path, GrantSource::UserDialog).unwrap();
     execute_admitted_guarded_mutation(
         scope.clone(),
         &scheduler,
@@ -166,10 +176,12 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
     )
     .await
     .unwrap();
+    let common = common_repository_path(&scope, &path);
     let backend =
         RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
             .unwrap();
-    assert_eq!(backend.inspect(&path).unwrap().status(), RepositoryLeaseStatus::Released);
+    assert_eq!(backend.inspect(&common).unwrap().status(), RepositoryLeaseStatus::Released);
+    assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
     let failed = execute_guarded_mutation(
         scope.clone(),
         &scheduler,
@@ -179,8 +191,15 @@ async fn pinned_scope_and_grant_generation_refuse_before_staging_and_after_revoc
         gate,
     )
     .await;
-    assert!(failed.is_err());
-    assert_eq!(backend.inspect(&path).unwrap().status(), RepositoryLeaseStatus::Released);
+    assert!(
+        matches!(failed.unwrap_err(), Error::RepositoryNotInSession { path: Some(refused) } if refused == path)
+    );
+    assert!(matches!(backend.inspect(&common), Err(LeaseError::AuthorityRefused)));
+    scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
+    let regranted =
+        RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
+            .unwrap();
+    assert_eq!(regranted.inspect(&common).unwrap().status(), RepositoryLeaseStatus::Released);
     let mut index = repo.index().unwrap();
     index.read(true).unwrap();
     assert_eq!(index.len(), 1);
@@ -205,28 +224,29 @@ fn publication_unwind_releases_and_revoked_release_stays_close_only() {
         })
     }));
     assert!(panicked.is_err());
+    let common = common_repository_path(&scope, &path);
     let backend =
         RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
             .unwrap();
-    let released = backend.inspect(&path).unwrap();
+    let released = backend.inspect(&common).unwrap();
     assert_eq!(released.status(), RepositoryLeaseStatus::Released);
     let released_fence = released.fence().get();
     let successor = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
     successor.execute_with_publication(&mut |checkpoint| checkpoint()).unwrap();
-    assert!(backend.inspect(&path).unwrap().fence().get() > released_fence);
+    assert!(backend.inspect(&common).unwrap().fence().get() > released_fence);
     let revoked = gate.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
-    let active = backend.inspect(&path).unwrap();
+    let active = backend.inspect(&common).unwrap();
     assert_eq!(active.status(), RepositoryLeaseStatus::Active);
     assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
     assert!(matches!(
         revoked.execute_with_publication(&mut |checkpoint| checkpoint()),
-        Err(Error::RepositoryNotInSession { path: None })
+        Err(Error::RepositoryNotInSession { path: Some(refused) }) if refused == path
     ));
     scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
     let current =
         RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
             .unwrap()
-            .inspect(&path)
+            .inspect(&common)
             .unwrap();
     assert_eq!(current.status(), RepositoryLeaseStatus::Active);
     assert_eq!(current.fence().get(), active.fence().get());
@@ -334,14 +354,15 @@ fn preframe_release_failure_allows_higher_fence_reacquisition() {
         )));
     let first = failing.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
     assert!(first.execute_with_publication(&mut |_| Ok(())).is_err());
+    let common = common_repository_path(&scope, &path);
     let backend =
         RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(&path).unwrap()))
             .unwrap();
-    let stale = backend.inspect(&path).unwrap();
+    let stale = backend.inspect(&common).unwrap();
     assert_eq!(stale.status(), RepositoryLeaseStatus::Active);
     let succeeding = LeaseMutationAdmission::new(scope.clone(), leases);
     let next = succeeding.acquire(Arc::new(scope.admit(&path).unwrap())).unwrap();
     next.execute_with_publication(&mut |_| Ok(())).unwrap();
-    assert!(backend.inspect(&path).unwrap().fence().get() > stale.fence().get());
+    assert!(backend.inspect(&common).unwrap().fence().get() > stale.fence().get());
     drop(repo);
 }

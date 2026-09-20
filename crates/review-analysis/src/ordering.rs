@@ -13,6 +13,7 @@ use crate::titles::branch_explanation;
 
 const CHANGED_LINE_BUCKET: u64 = 25;
 const MAX_CHANGE_KIND_RANK: i64 = 6;
+const PATH_AFFINITY_FALLBACK_KIND: ReviewRelationKind = ReviewRelationKind::SiblingPath;
 
 fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
@@ -60,7 +61,11 @@ fn raw_value(graph: &RelationGraph, index: usize, signal: ReviewSignal) -> Resul
         ReviewSignal::DefinesChangedSymbol => i64::from(!shared.is_empty()),
         ReviewSignal::PublicSurface => i64::from(node.public_surface),
         ReviewSignal::FanOut => {
-            let targets = out_edges.iter().map(|edge| edge.target).collect::<BTreeSet<_>>();
+            let targets = out_edges
+                .iter()
+                .filter(|edge| edge.kind != PATH_AFFINITY_FALLBACK_KIND)
+                .map(|edge| edge.target)
+                .collect::<BTreeSet<_>>();
             i64::try_from(targets.len())
                 .map_err(|_| invalid("review ranking fan out overflowed"))?
                 .min(ReviewSignal::FanOut.maximum_raw_value())

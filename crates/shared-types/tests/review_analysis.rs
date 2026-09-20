@@ -1402,11 +1402,19 @@ fn review_order_rules_round_trip_and_reject_every_broken_table() {
         nameless_override,
         broken_override_table,
     ];
-    const DISTINCT_RULE_TABLE_REJECTIONS: usize = 11;
+    const MINIMUM_BROKEN_RULE_TABLES: usize = 12;
+    assert!(
+        broken.len() >= MINIMUM_BROKEN_RULE_TABLES,
+        "rule table regression fixture unexpectedly small: {}",
+        broken.len()
+    );
     let rejections: BTreeSet<String> = broken
         .iter()
         .map(|rules| rules.validated().expect_err("a broken rule table is rejected").to_string())
         .collect();
-    assert_eq!(rejections.len(), DISTINCT_RULE_TABLE_REJECTIONS);
-    assert_eq!(broken.len(), DISTINCT_RULE_TABLE_REJECTIONS + 1);
+    assert_eq!(
+        rejections.len(),
+        broken.len(),
+        "each broken rule table must produce its own source-scoped rejection message"
+    );
 }

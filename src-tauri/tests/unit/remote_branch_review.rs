@@ -26,6 +26,8 @@ const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "fixture/repository";
 const SOURCE_BRANCH: &str = "topic";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const SECOND_PAGE_URL: &str = "https://api.github.com/repositories/42/pulls?per_page=100&page=2";
+const THIRD_PAGE_URL: &str = "https://api.github.com/repositories/42/pulls?per_page=100&page=3";
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -144,10 +146,7 @@ async fn service(
 async fn remote_branch_review_scans_a_next_page_before_resolving() {
     let transport = ScriptedTransport::new(vec![
         repository(),
-        response(
-            json!([pull(1, "other", HEAD_OID, false)]),
-            Some("https://api.github.com/repositories/42/pulls?page=2"),
-        ),
+        response(json!([pull(1, "other", HEAD_OID, false)]), Some(SECOND_PAGE_URL)),
         repository(),
         response(json!([pull(7, SOURCE_BRANCH, HEAD_OID, false)]), None),
     ]);
@@ -180,12 +179,13 @@ async fn remote_branch_review_scans_a_next_page_before_resolving() {
 
 #[tokio::test]
 async fn remote_branch_review_refuses_a_repeated_provider_cursor() {
-    let repeated = "https://api.github.com/repositories/42/pulls?page=2";
     let transport = ScriptedTransport::new(vec![
         repository(),
-        response(json!([]), Some(repeated)),
+        response(json!([]), Some(SECOND_PAGE_URL)),
         repository(),
-        response(json!([]), Some(repeated)),
+        response(json!([]), Some(THIRD_PAGE_URL)),
+        repository(),
+        response(json!([]), Some(SECOND_PAGE_URL)),
     ]);
     let account_id = RecordId::generate().unwrap();
     let (_temp, service) = service(Arc::clone(&transport), account_id.clone()).await;

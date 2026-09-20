@@ -71,6 +71,13 @@ const REMOTE_CONTROL_COMMANDS: [(&str, &str, &str, &str, bool); 4] = [
 const REMOTE_ROUTING_SOURCE: &str = "src/remote_routing.rs";
 const REMOTE_SERVICE_SOURCE: &str = "src/remote_connection_service.rs";
 const IPC_COMMAND_MODULE: &str = "src/ipc/mod.rs";
+const REVIEW_ANALYSIS_SOURCE: &str = "src/review_analysis_commands.rs";
+const DELEGATED_ENGINE_COMMANDS: [(&str, &str, &str, &str); 1] = [(
+    "analyze_pull_request",
+    "analyze_pull_request_impl",
+    "require_review_commits_present",
+    "credentials",
+)];
 const LOCAL_LEASE_BREAK_HELPER: &str = "break_local_agent_worktree_lease";
 const ROUTE_STATE_ARGUMENTS: [&str; 3] = ["window", "remote", "windows"];
 const CONTROL_OPERATION_SUFFIX: &str = "ControlOperation";
@@ -99,7 +106,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 9] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 14] = [
     "save_worktree_view_state",
     "continue_rebase_plan",
     "abort_rebase",
@@ -111,6 +118,13 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 9] = [
     // see NGG-342: reads a blob at a revision in the local repository
     // through run_repository_operation; not persisted, not remote-host.
     "compute_anchor_context_hash",
+    // see NGG-304/NGG-323: repository_path names the local checkout the
+    // local pull request refs live in; admitted before git-engine runs.
+    "create_local_pull_request",
+    "advance_local_pull_request",
+    "open_local_pull_request",
+    "list_local_pull_requests",
+    "read_local_pull_request_diff",
 ];
 const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 12] = [
     "save_workspace_session",
@@ -167,14 +181,14 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 16] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 26] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     // see NGG-285
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
     // see NGG-291
     ("../crates/workspace-runtime/src/clone_operation.rs", "run_clone_job"),
     // see NGG-243
-    ("../crates/workspace-runtime/src/agent_leases.rs", "break_lease"),
+    ("../crates/workspace-runtime/src/agent_leases.rs", "break_agent_lease"),
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "list_active_leases"),
     (
@@ -197,7 +211,27 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 16] = [
         "HistoryIndexService::start_admitted_history",
     ),
     ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::start_snapshot"),
+    // see NGG-474
+    ("../crates/workspace-runtime/src/transport.rs", "execute_admitted_guarded_transport"),
     ("src/review_analysis_commands.rs", "project_review_file"),
+    // see NGG-323
+    ("src/review_analysis_commands.rs", "require_review_commits_present"),
+    // see NGG-323
+    ("src/repository_provider_link_commands.rs", "snapshot_remote_branch_review_at"),
+    // see NGG-323
+    ("src/local_pull_request_commands.rs", "create_local_pull_request_impl"),
+    // see NGG-323
+    ("src/local_pull_request_commands.rs", "advance_local_pull_request_impl"),
+    // see NGG-323
+    ("src/local_pull_request_commands.rs", "open_local_pull_request_impl"),
+    // see NGG-323
+    ("src/local_pull_request_commands.rs", "list_local_pull_requests_impl"),
+    // see NGG-323
+    ("src/local_pull_request_commands.rs", "read_local_pull_request_diff_impl"),
+    // see NGG-323
+    ("src/local_pull_request_commands.rs", "read_refusal"),
+    // see NGG-323
+    ("src/local_pull_request_commands.rs", "advance_refusal"),
 ];
 
 fn crate_file(relative: &str) -> PathBuf {
@@ -1034,6 +1068,16 @@ fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     assert_eq!(remote_control.len(), REMOTE_CONTROL_COMMANDS.len());
     assert!(remote_control.iter().all(|name| scoped.contains(name)));
     dispatched.extend(remote_control);
+
+    let delegated = verified_delegated_engine_commands();
+    assert_eq!(
+        delegated,
+        engine_typed.difference(&dispatched).cloned().collect::<BTreeSet<String>>(),
+        "every command whose signature names {GIT_ENGINE} without dispatching itself must be \
+         proved to delegate to an admitted helper; this list is derived from the scanned \
+         signatures, not from the literal it guards"
+    );
+    dispatched.extend(delegated);
 
     let unscoped: Vec<&String> = scoped.difference(&dispatched).collect();
     assert!(
@@ -2293,12 +2337,14 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
 
     let mut admission = OrderedReadCalls::default();
     admission.visit_expr(&scheduled_admission.bodies[0]);
-    assert!(admission.calls.iter().any(|call| call == "admit"));
+    assert!(admission.calls.iter().any(|call| call == "validate_repository_admission"));
+    assert!(!admission.calls.iter().any(|call| call == "admit"));
     assert!(!admission.calls.iter().any(|call| call == "dispatch_transport"));
 
     let guard_pos = |name| local_guard.calls.iter().position(|call| call == name).unwrap();
+    assert!(guard_pos("admit") < guard_pos("run"));
     assert!(guard_pos("admit") < guard_pos("execute_admitted_guarded_transport"));
-    assert!(guard_pos("admit") < guard_pos("new"));
+    assert_eq!(local_guard.calls.iter().filter(|call| *call == "admit").count(), 1);
     assert_eq!(
         local_guard
             .calls
@@ -2339,13 +2385,10 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
     assert_eq!(authority.args.len(), 3);
     assert!(matches!(&authority.args[0], Expr::Path(path) if path.path.is_ident("scope")));
     assert!(matches!(&authority.args[2], Expr::Path(path) if path.path.is_ident("credentials")));
-    let Expr::Call(shared_admission) = &authority.args[1] else {
-        panic!("authority must share the original admission");
-    };
-    assert_eq!(call_path(shared_admission), ["Arc", "new"]);
-    assert_eq!(shared_admission.args.len(), 1);
     assert!(
-        matches!(&shared_admission.args[0], Expr::Path(path) if path.path.is_ident("admitted"))
+        matches!(&authority.args[1], Expr::Path(path) if path.path.is_ident("admission")),
+        "the delegated authority must carry the admission taken before the queue, never a \
+         re-derived one"
     );
 
     let authority_param =
@@ -2778,7 +2821,7 @@ fn verified_remote_control_commands() -> BTreeSet<String> {
     let mut local_break_calls = OrderedReadCalls::default();
     local_break_calls.visit_block(&local_break.block);
     assert!(!is_command(&local_break.attrs) && EngineScan::of_block(&local_break.block).dispatches);
-    assert!(local_break_calls.calls.iter().any(|c| c == "break_lease"));
+    assert!(local_break_calls.calls.iter().any(|c| c == "break_agent_lease"));
 
     let universe = universe();
     let mut covered = BTreeSet::new();
@@ -2808,6 +2851,117 @@ fn verified_remote_control_commands() -> BTreeSet<String> {
 #[test]
 fn remote_control_commands_keep_the_window_grant_boundary() {
     assert_eq!(verified_remote_control_commands().len(), REMOTE_CONTROL_COMMANDS.len());
+}
+
+fn forwards_binding(expr: &Expr, name: &str) -> bool {
+    match expr {
+        Expr::Reference(reference) => forwards_binding(reference.expr.as_ref(), name),
+        _ => bound_identifier_name(expr).is_some_and(|bound| bound == name),
+    }
+}
+
+// see NGG-323: these commands forward a git_engine capability but own no Git
+// path; the chokepoint sits in the helper their impl delegates to.
+fn verified_delegated_engine_commands() -> BTreeSet<String> {
+    let universe = universe();
+    let module = parse(REVIEW_ANALYSIS_SOURCE);
+    let module_helpers = free_functions(&module);
+    let engine_helpers = engine_helper_names();
+    let mut covered = BTreeSet::new();
+    for (command, delegate, chokepoint_helper, capability) in DELEGATED_ENGINE_COMMANDS {
+        let (signature, block) = universe
+            .commands
+            .get(command)
+            .unwrap_or_else(|| panic!("{command} must remain a registered command"));
+        assert!(
+            EngineScan::of_signature(signature).engine_sites > 0,
+            "{command} is audited here only while its signature names {GIT_ENGINE}"
+        );
+        assert!(
+            typed_parameter_names(signature).iter().any(|name| name == capability),
+            "{command} must name the forwarded {GIT_ENGINE} capability `{capability}`"
+        );
+        assert_eq!(
+            EngineScan::of_body(signature, block).engine_sites,
+            0,
+            "{command} must forward the {GIT_ENGINE} capability without using it directly"
+        );
+
+        let Some(syn::Stmt::Expr(Expr::Await(awaited), None)) = block.stmts.last() else {
+            panic!("{command} must end in the awaited {delegate} call")
+        };
+        let Expr::Call(call) = awaited.base.as_ref() else {
+            panic!("{command} must await a direct call to {delegate}")
+        };
+        assert_eq!(
+            called_name(&call.func).as_deref(),
+            Some(delegate),
+            "{command} must delegate its whole body to {delegate}"
+        );
+        assert!(
+            call.args.iter().any(|argument| forwards_binding(argument, capability)),
+            "{command} must hand `{capability}` to {delegate}"
+        );
+
+        let delegate_function = module_helpers
+            .get(delegate)
+            .unwrap_or_else(|| panic!("{delegate} must be defined in {REVIEW_ANALYSIS_SOURCE}"));
+        assert!(
+            !is_command(&delegate_function.attrs),
+            "{delegate} must stay an internal helper, not a registered command"
+        );
+        let delegate_scan = EngineScan::of_body(&delegate_function.sig, &delegate_function.block);
+        assert_eq!(
+            delegate_scan.engine_sites, 0,
+            "{delegate} must not name {GIT_ENGINE} outside a chokepoint closure"
+        );
+        assert!(
+            delegate_scan.calls.contains(chokepoint_helper),
+            "{delegate} must reach {GIT_ENGINE} only through {chokepoint_helper}"
+        );
+
+        let helper_function = module_helpers.get(chokepoint_helper).unwrap_or_else(|| {
+            panic!("{chokepoint_helper} must be defined in {REVIEW_ANALYSIS_SOURCE}")
+        });
+        let helper_scan = EngineScan::of_body(&helper_function.sig, &helper_function.block);
+        assert!(
+            helper_scan.dispatches,
+            "{chokepoint_helper} must run its {GIT_ENGINE} work through the grant chokepoint"
+        );
+        assert!(
+            helper_scan.chokepoint_sites > 0,
+            "{chokepoint_helper} must keep a populated {GIT_ENGINE} surface inside that closure"
+        );
+        assert!(
+            engine_helpers.contains(chokepoint_helper),
+            "{chokepoint_helper} must be listed in ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT"
+        );
+
+        let callers: Vec<String> = module_helpers
+            .iter()
+            .filter(|(name, function)| {
+                if name.as_str() == chokepoint_helper {
+                    return false;
+                }
+                let mut scan = OrderedReadCalls::default();
+                scan.visit_block(&function.block);
+                scan.calls.iter().any(|call| call == chokepoint_helper)
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        assert_eq!(
+            callers,
+            [delegate.to_owned()],
+            "{chokepoint_helper} must be reachable only from {delegate}"
+        );
+        assert!(covered.insert(command.to_owned()));
+    }
+    covered
+}
+
+#[test]
+fn delegated_engine_commands_reach_the_grant_chokepoint_through_their_helper() {
+    assert_eq!(verified_delegated_engine_commands().len(), DELEGATED_ENGINE_COMMANDS.len());
 }
 
 #[test]

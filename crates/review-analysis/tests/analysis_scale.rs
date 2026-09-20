@@ -270,7 +270,7 @@ fn small_fixture_analysis_is_byte_stable_and_classification_is_unchanged() {
         vec![
             (SMALL_DOCS_PATH, ReviewChangeKind::Docs, ReviewPriority::Skim),
             (SMALL_IMPORTS_PATH, ReviewChangeKind::Imports, ReviewPriority::Skim),
-            (SMALL_RUNTIME_PATH, ReviewChangeKind::Runtime, ReviewPriority::Primary),
+            (SMALL_RUNTIME_PATH, ReviewChangeKind::Runtime, ReviewPriority::Secondary),
         ]
     );
 

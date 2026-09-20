@@ -328,14 +328,17 @@ fn ensure_review_file_bound(file_count: usize) -> Result<(), Error> {
 }
 
 fn review_similarity_options() -> DiffFindOptions {
+    let policy = REVIEW_DIFF_SIMILARITY_POLICY;
     let mut options = DiffFindOptions::new();
     options
-        .renames(true)
-        .copies(true)
-        .dont_ignore_whitespace(true)
-        .rename_threshold(REVIEW_RENAME_SIMILARITY_THRESHOLD)
-        .copy_threshold(REVIEW_COPY_SIMILARITY_THRESHOLD)
-        .rename_limit(REVIEW_SIMILARITY_SOURCE_LIMIT);
+        .renames(policy.renames)
+        .copies(policy.copies)
+        .copies_from_unmodified(policy.copies_from_unmodified)
+        .remove_unmodified(policy.remove_unmodified_sources)
+        .dont_ignore_whitespace(policy.whitespace_is_significant)
+        .rename_threshold(policy.rename_similarity_threshold)
+        .copy_threshold(policy.copy_similarity_threshold)
+        .rename_limit(policy.similarity_sources_per_target);
     options
 }
 
@@ -378,10 +381,15 @@ impl<'target> ReviewDiffAccumulator<'target> {
     }
 
     fn push_file(&mut self, delta: &DiffDelta<'_>) -> bool {
+        let status = file_status(delta.status());
+        let old_path = match status {
+            DiffFileStatus::Added => None,
+            _ => delta.old_file().path_bytes().map(ToOwned::to_owned),
+        };
         let file = ReviewDiffFileEvidence {
-            old_path: delta.old_file().path_bytes().map(ToOwned::to_owned),
+            old_path,
             new_path: delta.new_file().path_bytes().map(ToOwned::to_owned),
-            status: file_status(delta.status()),
+            status,
             binary: delta.old_file().is_binary() || delta.new_file().is_binary(),
             textual_blob_sides: textual_blob_side(&delta.old_file())
                 && textual_blob_side(&delta.new_file()),

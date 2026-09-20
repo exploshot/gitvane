@@ -643,11 +643,15 @@ pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result
         .iter()
         .enumerate()
         .map(|(index, node)| {
+            let has_out =
+                out_edges[index].iter().any(|edge| edge.kind != ReviewRelationKind::SiblingPath);
+            let has_in =
+                in_edges[index].iter().any(|edge| edge.kind != ReviewRelationKind::SiblingPath);
             derive_role(
                 node,
                 incident.contains(&index),
-                !out_edges[index].is_empty(),
-                !in_edges[index].is_empty(),
+                has_out,
+                has_in,
                 test_targets.contains(&index),
             )
         })

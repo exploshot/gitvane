@@ -28,6 +28,7 @@ use workspace_runtime::transport::{
 const WAIT: Duration = Duration::from_secs(10);
 const TTL: Duration = Duration::from_secs(60);
 const GUARD_REFUSAL: &str = "fixture guard refused after fetched refs";
+const REMOTE_MAIN_REFSPEC: &str = "+refs/heads/main:refs/remotes/origin/main";
 #[derive(Default)]
 struct Credentials(AtomicUsize);
 impl CredentialSource for Credentials {
@@ -102,7 +103,7 @@ impl Fixture {
         TransportOperation::Fetch {
             request: FetchRequest {
                 remote_name: "origin".into(),
-                refspecs: vec!["+refs/heads/main:refs/remotes/origin/main".into()],
+                refspecs: vec![REMOTE_MAIN_REFSPEC.into()],
                 prune: false,
                 download_tags: false,
             },
@@ -582,17 +583,25 @@ async fn held_fetch_pre_tip_checkpoint_refuses_before_tracking_ref_publication()
         matches!(result, Err(Error::RepositoryNotInSession { path: Some(path) }) if path == fixture.path)
     );
     assert_eq!(fixture.local.refname_to_id("refs/remotes/origin/main").unwrap(), fixture.initial);
+    assert!(fixture.scope.validate_repository_admission(&admission).is_err());
     fixture
         .scope
         .grant_repository_identity(identity, &fixture.path, GrantSource::UserDialog)
         .unwrap();
-    drop(fixture.gate.acquire(admission).unwrap());
+    drop(fixture.gate.acquire(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap());
 }
 
 #[tokio::test]
 async fn held_push_pre_upload_checkpoint_refuses_before_remote_ref_publication() {
     let fixture = Fixture::new();
-    let local = commit(&fixture.local, Some(fixture.initial), "local push\n");
+    fixture.local.find_remote("origin").unwrap().fetch(&[REMOTE_MAIN_REFSPEC], None, None).unwrap();
+    assert!(fixture.local.find_commit(fixture.advanced).is_ok());
+    fixture
+        .local
+        .reference("refs/heads/main", fixture.advanced, true, "test: fast-forward to advanced")
+        .unwrap();
+    let local = commit(&fixture.local, Some(fixture.advanced), "local push\n");
+    assert!(fixture.local.graph_descendant_of(local, fixture.advanced).unwrap());
     let admission = Arc::new(fixture.scope.admit(&fixture.path).unwrap());
     let (entered, started) = tokio::sync::oneshot::channel();
     let (release, wait) = std::sync::mpsc::channel();
@@ -643,9 +652,10 @@ async fn held_push_pre_upload_checkpoint_refuses_before_remote_ref_publication()
     );
     assert_eq!(fixture.remote.refname_to_id("refs/heads/main").unwrap(), fixture.advanced);
     assert_ne!(local, fixture.advanced);
+    assert!(fixture.scope.validate_repository_admission(&admission).is_err());
     fixture
         .scope
         .grant_repository_identity(identity, &fixture.path, GrantSource::UserDialog)
         .unwrap();
-    drop(fixture.gate.acquire(admission).unwrap());
+    drop(fixture.gate.acquire(Arc::new(fixture.scope.admit(&fixture.path).unwrap())).unwrap());
 }

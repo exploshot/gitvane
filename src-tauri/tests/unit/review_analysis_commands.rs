@@ -447,7 +447,7 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
         Ok(_) => panic!("provider inventory refusal must not publish an analysis"),
     }
     assert_eq!(store.current_review_analysis_scope(selector(&target)).await.unwrap(), None);
-    transport.assert_paths(&vec![
+    transport.assert_paths(&[
         "/repos/fixture/repository".into(),
         "/repositories/42/pulls/7".into(),
         format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
@@ -499,7 +499,7 @@ async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
         Ok(_) => panic!("capture head mismatch must not publish an analysis"),
     }
     assert_eq!(store.current_review_analysis_scope(selector(&target)).await.unwrap(), None);
-    transport.assert_paths(&vec![
+    transport.assert_paths(&[
         "/repos/fixture/repository".into(),
         "/repositories/42/pulls/7".into(),
         format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, TARGET_TIP_OID),
@@ -549,7 +549,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     assert_eq!(analysis.scope.base_oid, base);
     assert_eq!(analysis.scope.head_oid, head);
     assert_ne!(analysis.scope.base_oid, TARGET_TIP_OID);
-    transport.assert_paths(&vec![
+    transport.assert_paths(&[
         "/repos/fixture/repository".into(),
         "/repositories/42/pulls/7".into(),
         format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),

@@ -316,7 +316,8 @@ pub(crate) fn ingest_page(
 
     let mut inserted = 0usize;
     let mut updated = 0usize;
-    let mut total_reconciliation = HeadReconciliation { advanced_drafts: 0, staled_comments: 0 };
+    let mut total_reconciliation =
+        HeadReconciliation { advanced_drafts: 0, staled_comments: 0, head_changed: false };
     let mut total_reviewers = ReviewerReplacement { removed: 0, inserted: 0 };
 
     for item in &page.items {
@@ -349,7 +350,12 @@ pub(crate) fn ingest_page(
             provider_updated_at: item.provider_updated_at,
         };
 
-        PullRequestRepository::upsert_metadata(conn, &record)?;
+        let metadata_change = PullRequestRepository::upsert_metadata(conn, &record)?;
+        review_analysis::register_review_publication_for_pull_request(
+            conn,
+            &record.id,
+            metadata_change.inserted,
+        )?;
         let reconciliation = PullRequestRepository::reconcile_head(
             conn,
             &record.id,
@@ -359,16 +365,15 @@ pub(crate) fn ingest_page(
         review_analysis::invalidate_review_comparison_for_head_change(
             conn,
             &record.id,
-            &record.head_oid,
+            reconciliation.head_changed || metadata_change.base_changed,
             page.observed_at,
         )?;
-        if record.state != PullRequestState::Open {
-            review_analysis::invalidate_review_comparison_for_closed_pull_request(
-                conn,
-                &record.id,
-                page.observed_at,
-            )?;
-        }
+        review_analysis::invalidate_review_comparison_for_closed_pull_request(
+            conn,
+            &record.id,
+            metadata_change.closed_changed,
+            page.observed_at,
+        )?;
 
         if let Some(reviewers) = &item.reviewers {
             let replacement = PullRequestReviewerRepository::replace_for_pull_request(
@@ -385,6 +390,7 @@ pub(crate) fn ingest_page(
         }
         total_reconciliation.advanced_drafts += reconciliation.advanced_drafts;
         total_reconciliation.staled_comments += reconciliation.staled_comments;
+        total_reconciliation.head_changed |= reconciliation.head_changed;
     }
 
     let next_revision = page

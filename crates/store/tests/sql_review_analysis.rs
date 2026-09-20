@@ -12,13 +12,15 @@ use shared_types::{
 };
 use store::{
     advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
-    begin_pull_request_refresh, get_review_analysis, ingest_pull_request_page,
-    list_configured_review_teammates, load_review_node_expansions,
-    replace_configured_review_teammates, replace_current_review_comparison, review_density,
-    save_review_analysis, set_review_density, set_review_node_expanded, ProviderAccountRecord,
-    ProviderRepositoryRecord, PullRequestInboxBucket, PullRequestInboxObservation,
-    PullRequestObservation, PullRequestPage, PullRequestRecord, PullRequestState,
-    PullRequestSyncScope, ReviewComparisonCapture,
+    begin_pull_request_refresh, current_review_analysis_scope,
+    find_pull_request_by_provider_repository_and_number, get_review_analysis,
+    ingest_pull_request_page, list_configured_review_teammates, load_review_node_expansions,
+    publish_review_analysis, replace_configured_review_teammates,
+    replace_current_review_comparison, review_density, save_review_analysis, set_review_density,
+    set_review_node_expanded, snapshot_review_publication, upsert_pull_request,
+    ProviderAccountRecord, ProviderRepositoryRecord, PullRequestInboxBucket,
+    PullRequestInboxObservation, PullRequestObservation, PullRequestPage, PullRequestRecord,
+    PullRequestState, PullRequestSyncScope, ReviewComparisonCapture, ReviewPublicationSelector,
 };
 
 use crate::sql_support::{
@@ -65,6 +67,25 @@ struct PersistedReviewComparison {
     reconciliation_digest: String,
     candidate_metadata: String,
     captured_at: i64,
+}
+
+#[derive(Debug, PartialEq, Queryable, Selectable)]
+#[diesel(table_name = store::sql_schema::review_analysis_node_expansion)]
+struct PersistedReviewExpansion {
+    id: i32,
+    review_analysis_id: String,
+    node_kind: String,
+    file_id: String,
+    section_id: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Queryable, Selectable)]
+#[diesel(table_name = store::sql_schema::pull_request_review_publication_state)]
+struct PersistedPublicationState {
+    pull_request_id: String,
+    lifetime_epoch: i64,
+    publication_generation: i64,
+    projection_generation: i64,
 }
 
 fn scope() -> ReviewAnalysisScope {
@@ -220,6 +241,14 @@ fn inventory_for(scope: &ReviewAnalysisScope) -> ReviewAnalysisInventory {
     value
 }
 
+fn publication_selector() -> ReviewPublicationSelector {
+    ReviewPublicationSelector {
+        provider_account_id: scope().provider_account_id,
+        provider_repository_id: scope().provider_repository_id,
+        pull_request_id: scope().pull_request_id,
+    }
+}
+
 #[test]
 fn complete_unavailable_inventory_round_trips_and_same_head_retarget_stales_it() {
     let directory = scratch();
@@ -271,6 +300,698 @@ fn complete_unavailable_inventory_round_trips_and_same_head_retarget_stales_it()
             .is_none(),
         "same-head target ref changes must not serve prior expansion overrides"
     );
+}
+
+#[test]
+fn publication_competing_empty_baselines_accepts_one_same_head_retarget() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let first = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("first empty baseline");
+    let second = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("second empty baseline");
+    let mut winner = analysis();
+    winner.summary = "winner".to_string();
+    publish_review_analysis(
+        &mut connection,
+        &second,
+        &winner,
+        &inventory(),
+        &capture("release"),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("second empty baseline publishes");
+    let mut loser = analysis();
+    loser.summary = "loser".to_string();
+    let error = publish_review_analysis(
+        &mut connection,
+        &first,
+        &loser,
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 2,
+    )
+    .expect_err("first empty baseline must be stale");
+    assert!(matches!(
+        error,
+        shared_errors::Error::Validation { reason } if reason == STALE_CAPTURE_REASON
+    ));
+    assert_eq!(
+        get_review_analysis(&mut connection, &scope())
+            .expect("winner lookup")
+            .expect("winner analysis")
+            .summary,
+        "winner"
+    );
+}
+
+#[test]
+fn publication_refuses_snapshots_after_pull_request_close() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let before_close = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("open pull request baseline");
+    let mut closed = pull_request(&head);
+    closed.state = PullRequestState::Closed;
+    closed.fetched_at = BASE_TIMESTAMP + 1;
+    upsert_pull_request(&mut connection, &closed).expect("pull request closed");
+    assert!(snapshot_review_publication(&mut connection, &publication_selector()).is_err());
+    assert!(publish_review_analysis(
+        &mut connection,
+        &before_close,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 2,
+    )
+    .is_err());
+    assert!(get_review_analysis(&mut connection, &scope())
+        .expect("closed pull request lookup")
+        .is_none());
+}
+
+#[test]
+fn pull_request_number_lookup_is_exact_absent_and_rejects_ambiguity() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let repository_id = crate::sql_support::seeded_id("d4");
+    let found =
+        find_pull_request_by_provider_repository_and_number(&mut connection, &repository_id, 22)
+            .expect("exact natural key lookup")
+            .expect("exact natural key result");
+    assert_eq!(found.id, crate::sql_support::seeded_id("e5"));
+    assert!(find_pull_request_by_provider_repository_and_number(
+        &mut connection,
+        &repository_id,
+        23,
+    )
+    .expect("absent natural key lookup")
+    .is_none());
+    let mut duplicate = pull_request(&head);
+    duplicate.id = crate::sql_support::seeded_id("07");
+    duplicate.remote_pull_request_id = "pr-23".to_string();
+    upsert_pull_request(&mut connection, &duplicate).expect("duplicate number fixture");
+    assert!(find_pull_request_by_provider_repository_and_number(
+        &mut connection,
+        &repository_id,
+        22,
+    )
+    .is_err());
+}
+
+#[test]
+fn reopened_store_reads_untouched_review_preferences() {
+    let directory = scratch();
+    let path = store::sql_database_path(directory.path());
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    assert_eq!(
+        review_density(&mut connection, &scope().provider_account_id)
+            .expect("fresh density lookup"),
+        None
+    );
+    assert!(load_review_node_expansions(&mut connection, &scope())
+        .expect("fresh expansion lookup")
+        .is_none());
+    drop(connection);
+    let mut reopened = store::open_migrated(&path).expect("fresh store reopened");
+    assert_eq!(
+        review_density(&mut reopened, &scope().provider_account_id)
+            .expect("reopened density lookup"),
+        None
+    );
+    assert!(load_review_node_expansions(&mut reopened, &scope())
+        .expect("reopened expansion lookup")
+        .is_none());
+}
+
+#[test]
+fn publication_aba_and_reinsert_lifetime_refuse_old_baselines() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let original = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("original baseline");
+    let middle = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("middle baseline");
+    publish_review_analysis(
+        &mut connection,
+        &middle,
+        &analysis(),
+        &inventory(),
+        &capture("release"),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("middle comparison publishes");
+    let restored = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("restored baseline");
+    publish_review_analysis(
+        &mut connection,
+        &restored,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 2,
+    )
+    .expect("restored comparison publishes");
+    assert!(publish_review_analysis(
+        &mut connection,
+        &original,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 3,
+    )
+    .is_err());
+    let before_reinsert = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("pre-reinsert baseline");
+    let record = pull_request(&head);
+    diesel::delete(store::sql_schema::pull_request::table.find(&record.id))
+        .execute(&mut connection)
+        .expect("pull request deleted");
+    upsert_pull_request(&mut connection, &record).expect("pull request reinserted");
+    assert!(publish_review_analysis(
+        &mut connection,
+        &before_reinsert,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 4,
+    )
+    .is_err());
+}
+
+#[test]
+fn publication_rejects_stale_target_ref_tip_and_effective_base() {
+    for field in ["ref", "tip", "base"] {
+        let directory = scratch();
+        let mut connection = open_in(directory.path());
+        let head = seeded_oid("b2");
+        seed_chain(&mut connection, &head);
+        let stale = snapshot_review_publication(&mut connection, &publication_selector())
+            .expect("stale baseline");
+        let mut winner_scope = scope();
+        let mut winner_capture = capture("main");
+        match field {
+            "ref" => winner_capture.target_ref = "release".to_string(),
+            "tip" => winner_capture.target_tip_oid = seeded_oid("d4").as_str().to_string(),
+            "base" => {
+                winner_scope.base_oid = seeded_oid("d4").as_str().to_string();
+                winner_capture.effective_base_oid = winner_scope.base_oid.clone();
+                winner_capture.target_tip_oid = seeded_oid("d4").as_str().to_string();
+                winner_capture.head_oid = winner_scope.head_oid.clone();
+            }
+            _ => unreachable!(),
+        }
+        publish_review_analysis(
+            &mut connection,
+            &snapshot_review_publication(&mut connection, &publication_selector())
+                .expect("winner baseline"),
+            &analysis_for(&winner_scope),
+            &inventory_for(&winner_scope),
+            &winner_capture,
+            BASE_TIMESTAMP + 1,
+        )
+        .expect("winner capture publishes");
+        assert!(publish_review_analysis(
+            &mut connection,
+            &stale,
+            &analysis(),
+            &inventory(),
+            &capture("main"),
+            BASE_TIMESTAMP + 2,
+        )
+        .is_err());
+    }
+}
+
+#[test]
+fn publication_comparison_reinsert_and_head_move_refuse_old_baselines() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let initial = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("initial baseline");
+    publish_review_analysis(
+        &mut connection,
+        &initial,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("initial publication");
+    let old_projection = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("pre-delete baseline");
+    diesel::delete(store::sql_schema::pull_request_review_comparison::table)
+        .execute(&mut connection)
+        .expect("comparison deleted");
+    let recreated = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("expected absence baseline");
+    publish_review_analysis(
+        &mut connection,
+        &recreated,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect("comparison recreated");
+    assert!(publish_review_analysis(
+        &mut connection,
+        &old_projection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 2,
+    )
+    .is_err());
+    let old_head = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("pre-head-move baseline");
+    advance_pull_request_head(
+        &mut connection,
+        &crate::sql_support::seeded_id("e5"),
+        &seeded_oid("c3"),
+        BASE_TIMESTAMP + 3,
+    )
+    .expect("head moved");
+    assert!(publish_review_analysis(
+        &mut connection,
+        &old_head,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 4,
+    )
+    .is_err());
+}
+
+#[test]
+fn publication_existing_projection_delete_refuses_old_baseline_without_mutation() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let review_scope = scope();
+    let initial = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("initial baseline");
+    publish_review_analysis(
+        &mut connection,
+        &initial,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("initial publication");
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest {
+            scope: review_scope.clone(),
+            node_id: ReviewNodeId::File { file_id: "file-unavailable".to_string() },
+            expanded: true,
+        },
+    )
+    .expect("initial override");
+    let stale = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("existing projection baseline");
+    let state_before_delete = store::sql_schema::pull_request_review_publication_state::table
+        .find(&review_scope.pull_request_id)
+        .select(PersistedPublicationState::as_select())
+        .first(&mut connection)
+        .expect("publication state before deletion");
+    diesel::delete(
+        store::sql_schema::pull_request_review_comparison::table
+            .find(&review_scope.pull_request_id),
+    )
+    .execute(&mut connection)
+    .expect("comparison deleted");
+    let comparison_after_delete: Option<PersistedReviewComparison> =
+        store::sql_schema::pull_request_review_comparison::table
+            .find(&review_scope.pull_request_id)
+            .select(PersistedReviewComparison::as_select())
+            .first(&mut connection)
+            .optional()
+            .expect("comparison after deletion");
+    let analysis_after_delete = store::sql_schema::review_analysis::table
+        .select(PersistedReviewAnalysis::as_select())
+        .first(&mut connection)
+        .expect("analysis after deletion");
+    let expansions_after_delete = store::sql_schema::review_analysis_node_expansion::table
+        .order(store::sql_schema::review_analysis_node_expansion::id.asc())
+        .select(PersistedReviewExpansion::as_select())
+        .load(&mut connection)
+        .expect("overrides after deletion");
+    let state_after_delete = store::sql_schema::pull_request_review_publication_state::table
+        .find(&review_scope.pull_request_id)
+        .select(PersistedPublicationState::as_select())
+        .first(&mut connection)
+        .expect("publication state after deletion");
+    assert_eq!(
+        state_after_delete.projection_generation,
+        state_before_delete.projection_generation + 1
+    );
+    let error = publish_review_analysis(
+        &mut connection,
+        &stale,
+        &analysis(),
+        &inventory(),
+        &capture("release"),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect_err("deleted projection must stale the existing baseline");
+    assert!(matches!(
+        error,
+        shared_errors::Error::Validation { reason } if reason == STALE_CAPTURE_REASON
+    ));
+    assert_eq!(
+        store::sql_schema::pull_request_review_comparison::table
+            .find(&review_scope.pull_request_id)
+            .select(PersistedReviewComparison::as_select())
+            .first(&mut connection)
+            .optional()
+            .expect("comparison after stale publication"),
+        comparison_after_delete
+    );
+    assert_eq!(
+        store::sql_schema::review_analysis::table
+            .select(PersistedReviewAnalysis::as_select())
+            .first(&mut connection)
+            .expect("analysis after stale publication"),
+        analysis_after_delete
+    );
+    assert_eq!(
+        store::sql_schema::review_analysis_node_expansion::table
+            .order(store::sql_schema::review_analysis_node_expansion::id.asc())
+            .select(PersistedReviewExpansion::as_select())
+            .load(&mut connection)
+            .expect("overrides after stale publication"),
+        expansions_after_delete
+    );
+    assert_eq!(
+        store::sql_schema::pull_request_review_publication_state::table
+            .find(&review_scope.pull_request_id)
+            .select(PersistedPublicationState::as_select())
+            .first(&mut connection)
+            .expect("publication state after stale publication"),
+        state_after_delete
+    );
+}
+
+#[test]
+fn publication_standalone_projection_replacement_refuses_old_baseline() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let initial = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("initial baseline");
+    publish_review_analysis(
+        &mut connection,
+        &initial,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("initial publication");
+    let stale = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("pre-replacement baseline");
+    replace_current_review_comparison(&mut connection, &scope(), &capture("release"))
+        .expect("standalone projection replacement");
+    let comparison_after_replacement = store::sql_schema::pull_request_review_comparison::table
+        .select(PersistedReviewComparison::as_select())
+        .first(&mut connection)
+        .expect("comparison after standalone replacement");
+    let state_after_replacement = store::sql_schema::pull_request_review_publication_state::table
+        .find(scope().pull_request_id)
+        .select(PersistedPublicationState::as_select())
+        .first(&mut connection)
+        .expect("publication state after standalone replacement");
+    let error = publish_review_analysis(
+        &mut connection,
+        &stale,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 1,
+    )
+    .expect_err("standalone projection replacement must stale the baseline");
+    assert!(matches!(
+        error,
+        shared_errors::Error::Validation { reason } if reason == STALE_CAPTURE_REASON
+    ));
+    assert_eq!(
+        store::sql_schema::pull_request_review_comparison::table
+            .select(PersistedReviewComparison::as_select())
+            .first(&mut connection)
+            .expect("comparison after stale publication"),
+        comparison_after_replacement
+    );
+    assert_eq!(
+        store::sql_schema::pull_request_review_publication_state::table
+            .find(scope().pull_request_id)
+            .select(PersistedPublicationState::as_select())
+            .first(&mut connection)
+            .expect("publication state after stale publication"),
+        state_after_replacement
+    );
+}
+
+#[test]
+fn publication_absence_recreate_aba_refuses_old_baseline() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let review_scope = scope();
+    let absent = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("absent projection baseline");
+    replace_current_review_comparison(&mut connection, &review_scope, &capture("main"))
+        .expect("projection recreated");
+    let state_before_delete = store::sql_schema::pull_request_review_publication_state::table
+        .find(&review_scope.pull_request_id)
+        .select(PersistedPublicationState::as_select())
+        .first(&mut connection)
+        .expect("publication state before recreated deletion");
+    diesel::delete(
+        store::sql_schema::pull_request_review_comparison::table
+            .find(&review_scope.pull_request_id),
+    )
+    .execute(&mut connection)
+    .expect("recreated projection deleted");
+    let state_after_delete = store::sql_schema::pull_request_review_publication_state::table
+        .find(&review_scope.pull_request_id)
+        .select(PersistedPublicationState::as_select())
+        .first(&mut connection)
+        .expect("publication state after recreated deletion");
+    assert_eq!(
+        state_after_delete.projection_generation,
+        state_before_delete.projection_generation + 1
+    );
+    let error = publish_review_analysis(
+        &mut connection,
+        &absent,
+        &analysis(),
+        &inventory(),
+        &capture("release"),
+        BASE_TIMESTAMP,
+    )
+    .expect_err("absence ABA must stale the original baseline");
+    assert!(matches!(
+        error,
+        shared_errors::Error::Validation { reason } if reason == STALE_CAPTURE_REASON
+    ));
+    assert!(store::sql_schema::pull_request_review_comparison::table
+        .find(&review_scope.pull_request_id)
+        .select(PersistedReviewComparison::as_select())
+        .first(&mut connection)
+        .optional()
+        .expect("comparison after absence ABA refusal")
+        .is_none());
+    assert_eq!(
+        store::sql_schema::pull_request_review_publication_state::table
+            .find(&review_scope.pull_request_id)
+            .select(PersistedPublicationState::as_select())
+            .first(&mut connection)
+            .expect("publication state after absence ABA refusal"),
+        state_after_delete
+    );
+}
+
+#[test]
+fn current_review_analysis_scope_requires_an_open_current_owned_projection() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let selector = publication_selector();
+    assert!(current_review_analysis_scope(&mut connection, &selector)
+        .expect("absent projection scope lookup")
+        .is_none());
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("current projection saved");
+    assert_eq!(
+        current_review_analysis_scope(&mut connection, &selector)
+            .expect("current projection scope lookup"),
+        Some(scope())
+    );
+    advance_pull_request_head(
+        &mut connection,
+        &crate::sql_support::seeded_id("e5"),
+        &seeded_oid("c3"),
+        BASE_TIMESTAMP,
+    )
+    .expect("head advanced");
+    assert!(current_review_analysis_scope(&mut connection, &selector)
+        .expect("stale projection scope lookup")
+        .is_none());
+    let mut closed = pull_request(&seeded_oid("c3"));
+    closed.state = PullRequestState::Closed;
+    closed.fetched_at = BASE_TIMESTAMP + 1;
+    upsert_pull_request(&mut connection, &closed).expect("pull request closed");
+    assert!(current_review_analysis_scope(&mut connection, &selector)
+        .expect("closed projection scope lookup")
+        .is_none());
+    let mut moved_account = provider_account();
+    moved_account.id = crate::sql_support::seeded_id("f6");
+    moved_account.remote_account_id = "4712".to_string();
+    moved_account.login = Some("octocat-moved".to_string());
+    store::upsert_provider_account(&mut connection, &moved_account)
+        .expect("moved account registered");
+    diesel::update(
+        store::sql_schema::provider_repository::table.find(crate::sql_support::seeded_id("d4")),
+    )
+    .set(store::sql_schema::provider_repository::provider_account_id.eq(&moved_account.id))
+    .execute(&mut connection)
+    .expect("repository ownership moved");
+    assert!(current_review_analysis_scope(&mut connection, &selector).is_err());
+}
+
+#[test]
+fn publication_post_replacement_failure_leaves_rows_and_overrides_unchanged() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let initial = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("initial baseline");
+    publish_review_analysis(
+        &mut connection,
+        &initial,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("initial publication");
+    set_review_node_expanded(
+        &mut connection,
+        &SetReviewNodeExpandedRequest {
+            scope: scope(),
+            node_id: ReviewNodeId::File { file_id: "file-unavailable".to_string() },
+            expanded: true,
+        },
+    )
+    .expect("initial override");
+    let before_comparison = store::sql_schema::pull_request_review_comparison::table
+        .select(PersistedReviewComparison::as_select())
+        .first(&mut connection)
+        .expect("comparison before failed publication");
+    let before_analysis = store::sql_schema::review_analysis::table
+        .select(PersistedReviewAnalysis::as_select())
+        .first(&mut connection)
+        .expect("analysis before failed publication");
+    let before_state = store::sql_schema::pull_request_review_publication_state::table
+        .find(scope().pull_request_id)
+        .select(PersistedPublicationState::as_select())
+        .first(&mut connection)
+        .expect("publication state before failed publication");
+    let before_failure = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("failure baseline");
+    connection
+        .batch_execute(
+            "CREATE TRIGGER review_analysis_publish_failure BEFORE INSERT ON review_analysis \
+             BEGIN SELECT RAISE(ABORT, 'forced publication failure'); END",
+        )
+        .expect("failure trigger installed");
+    assert!(publish_review_analysis(
+        &mut connection,
+        &before_failure,
+        &analysis(),
+        &inventory(),
+        &capture("release"),
+        BASE_TIMESTAMP + 1,
+    )
+    .is_err());
+    assert_eq!(
+        store::sql_schema::pull_request_review_comparison::table
+            .select(PersistedReviewComparison::as_select())
+            .first(&mut connection)
+            .expect("comparison after failed publication"),
+        before_comparison
+    );
+    assert_eq!(
+        store::sql_schema::review_analysis::table
+            .select(PersistedReviewAnalysis::as_select())
+            .first(&mut connection)
+            .expect("analysis after failed publication"),
+        before_analysis
+    );
+    assert_eq!(
+        load_review_node_expansions(&mut connection, &scope())
+            .expect("overrides after failed publication")
+            .expect("current overrides after failed publication"),
+        vec![ReviewNodeId::File { file_id: "file-unavailable".to_string() }]
+    );
+    assert_eq!(
+        store::sql_schema::pull_request_review_publication_state::table
+            .find(scope().pull_request_id)
+            .select(PersistedPublicationState::as_select())
+            .first(&mut connection)
+            .expect("publication state after failed publication"),
+        before_state
+    );
+}
+
+#[test]
+fn publication_ownership_move_refuses_the_pre_acquisition_baseline() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    let baseline = snapshot_review_publication(&mut connection, &publication_selector())
+        .expect("ownership baseline");
+    let mut moved_account = provider_account();
+    moved_account.id = crate::sql_support::seeded_id("f6");
+    moved_account.remote_account_id = "4712".to_string();
+    moved_account.login = Some("octocat-moved".to_string());
+    store::upsert_provider_account(&mut connection, &moved_account)
+        .expect("moved account registered");
+    diesel::update(
+        store::sql_schema::provider_repository::table.find(crate::sql_support::seeded_id("d4")),
+    )
+    .set(store::sql_schema::provider_repository::provider_account_id.eq(&moved_account.id))
+    .execute(&mut connection)
+    .expect("repository ownership moved");
+    assert!(publish_review_analysis(
+        &mut connection,
+        &baseline,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP + 1,
+    )
+    .is_err());
 }
 
 #[test]

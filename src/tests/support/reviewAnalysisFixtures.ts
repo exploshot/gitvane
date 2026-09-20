@@ -61,7 +61,7 @@ export function reviewFile(draft: ReviewFileDraft, orderRank = 0): ReviewFile {
 }
 
 export function reviewStack(draft: ReviewStackDraft): ReviewStack {
-  return { ...draft, cohesion: draft.cohesion ?? { kind: 'pathAffinity', shared_prefix: FIXTURE_SHARED_PREFIX } }
+  return { ...draft, cohesion: draft.cohesion ?? { kind: 'pathAffinity', sharedPrefix: FIXTURE_SHARED_PREFIX } }
 }
 
 export function reviewAnalysis(draft: ReviewAnalysisDraft): ReviewAnalysis {

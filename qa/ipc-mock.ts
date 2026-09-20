@@ -1,4 +1,5 @@
 import { acknowledgeWorker, launchWorker, resetWorkerFixture, subscribeWorker, workerProfiles, deliverWorkerFixture } from './worker-ipc-fixture'
+import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/constants/reviewOrder'
 import type {
   AccountRegistry,
   AgentWorktreeLease,
@@ -123,6 +124,11 @@ const STACK_JOIN_POSITION_INDEX = 1
 const STACK_JOIN_POSITION_COUNT = 2
 const STACK_OPERATION_ID = '00000000-0000-4000-8000-000000000001'
 const STACK_TIMESTAMP_MS = 1788512400000
+const REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER = 'd'
+const REVIEW_ANALYSIS_ORDER_RULE_DIGEST_HEX_LENGTH = 64
+const REVIEW_ANALYSIS_ORDER_RULE_DIGEST = REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER.repeat(
+  REVIEW_ANALYSIS_ORDER_RULE_DIGEST_HEX_LENGTH,
+)
 const REVIEW_SCOPE: ReviewAnalysisScope = {
   providerKind: 'gitHub',
   providerAccountId: 'qa-review-account',
@@ -156,6 +162,9 @@ const REVIEW_ANALYSIS: ReviewAnalysis = {
   stacks: [],
   files: [],
   fileTree: [],
+  orderRuleVersion: REVIEW_ORDER_RULE_TABLE_VERSION,
+  orderRuleDigest: REVIEW_ANALYSIS_ORDER_RULE_DIGEST,
+  relations: [],
 }
 const REVIEW_INBOX_RANKING: InboxRanking = {
   policyVersion: 1,
@@ -756,6 +765,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   put_account_registry: (): null => null,
   get_app_settings: (): AppSettings => ({
     general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' },
+    reviewOrder: defaultReviewOrderRules(),
   }),
   save_app_settings: (): null => null,
   get_workspace_session: (): null => null,

@@ -333,6 +333,7 @@ fn read_local_pull_request_diff_impl(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn create_local_pull_request(
     request: CreateLocalPullRequestRequest,
     window: Window,
@@ -347,6 +348,7 @@ pub async fn create_local_pull_request(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn advance_local_pull_request(
     request: AdvanceLocalPullRequestHeadRequest,
     window: Window,
@@ -361,6 +363,7 @@ pub async fn advance_local_pull_request(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn open_local_pull_request(
     request: OpenLocalPullRequestRequest,
     window: Window,
@@ -374,6 +377,7 @@ pub async fn open_local_pull_request(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn list_local_pull_requests(
     request: ListLocalPullRequestsRequest,
     window: Window,
@@ -387,6 +391,7 @@ pub async fn list_local_pull_requests(
 }
 
 #[tauri::command]
+#[specta::specta]
 pub async fn read_local_pull_request_diff(
     request: ReadLocalPullRequestDiffRequest,
 ) -> Result<ReadLocalPullRequestDiffOutcome, IpcError> {

@@ -14,6 +14,7 @@ pub use workspace_runtime::repository_scope::{
 
 const CUSTOM_MUTATION_PUBLICATION_MISSING_RESULT: &str =
     "custom mutation publication returned no result";
+const CUSTOM_MUTATION_OPERATION_REPEATED: &str = "custom mutation operation invoked more than once";
 
 fn shared_repository_scope() -> &'static Arc<RepositoryScope> {
     static SCOPE: OnceLock<Arc<RepositoryScope>> = OnceLock::new();
@@ -388,6 +389,7 @@ where
                 Arc::clone(&admission),
             )?;
             let mut outcome = None;
+            let mut operation = Some(operation);
             workspace_runtime::mutations::MutationGuard::execute_with_publication(
                 guard,
                 &mut |publication| {
@@ -400,6 +402,10 @@ where
                         publication()
                     };
                     checkpoint()?;
+                    let operation =
+                        operation.take().ok_or_else(|| shared_errors::Error::Validation {
+                            reason: CUSTOM_MUTATION_OPERATION_REPEATED.to_owned(),
+                        })?;
                     outcome = Some(operation(admission.canonical().to_path_buf(), &checkpoint)?);
                     Ok(())
                 },

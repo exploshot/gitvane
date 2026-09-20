@@ -59,9 +59,9 @@ function lineKey(line: DiffLine): string {
   const lineNumber = resolveLineNumber(line)
   return lineNumber === null ? `${resolveDiffSide(line)}:none:${line.content}` : `${resolveDiffSide(line)}:${lineNumber}`
 }
-function commentLineLabel(line: DiffLine): string | null {
+function commentLineLabel(line: DiffLine): string | undefined {
   const lineNumber = resolveLineNumber(line)
-  return lineNumber === null ? null : draftCopy.addCommentAt(resolveDiffSide(line), lineNumber)
+  return lineNumber === null ? undefined : draftCopy.addCommentAt(resolveDiffSide(line), lineNumber)
 }
 function commentActionTitle(): string | undefined {
   if (draftsUnavailable.value) return draftRecord.value?.error ?? draftCopy.unavailable

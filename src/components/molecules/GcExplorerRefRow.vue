@@ -16,6 +16,7 @@ import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfi
 import type { ExplorerWorktree } from '@/composables/useExplorer'
 import { localBranchNameOf } from '@/composables/useBranchTargets'
 import { useBranchActions } from '@/composables/useBranchActions'
+import { useRemoteBranchReview } from '@/composables/useRemoteBranchReview'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
 import {
   CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator,
@@ -32,6 +33,7 @@ const seedFilter = computed(() => graphSeedFilterFor(repository.repoPath))
 const { labels, unavailable } = CONTEXT_MENU_COPY
 const branchCopy = BRANCH_ACTION_COPY
 const actions = useBranchActions(toRef(props, 'branch'))
+const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const {
   error, notice, prompt, resetReason, revertReason, mutationReason,
 } = actions
@@ -51,6 +53,22 @@ function resetActions(): ContextMenuAction[] {
     actionItem(resetReason.value, RESET_ACTION_IDS.mixed, labels.resetCurrentBranchMixed),
     actionItem(resetReason.value, RESET_ACTION_IDS.hard, labels.resetCurrentBranchHard, true),
   ]
+}
+
+function viewPullRequestAction(): ContextMenuAction {
+  if (remoteReview.state.value === 'ready') return menuItem('view-pr', labels.viewPullRequestOnGitHub)
+  if (remoteReview.state.value === 'loading') {
+    return disabledItem('view-pr', labels.viewPullRequestOnGitHub, 'Looking up the pull request.')
+  }
+  if (remoteReview.state.value === 'unavailable') {
+    return disabledItem('view-pr', labels.viewPullRequestOnGitHub,
+      remoteReview.unavailable.value ?? unavailable.providerIntegration)
+  }
+  if (remoteReview.state.value === 'error') {
+    return disabledItem('view-pr', labels.viewPullRequestOnGitHub,
+      remoteReview.error.value ?? unavailable.providerIntegration)
+  }
+  return disabledItem('view-pr', labels.viewPullRequestOnGitHub, unavailable.providerIntegration)
 }
 
 function contextActions(): ContextMenuAction[] {
@@ -88,7 +106,7 @@ function contextActions(): ContextMenuAction[] {
     ...(remote ? [
       disabledItem('view-changes', labels.viewPullRequestChanges, unavailable.providerIntegration),
       disabledItem('review', labels.reviewOnGitKraken, unavailable.providerIntegration),
-      disabledItem('view-pr', labels.viewPullRequestOnGitHub, unavailable.providerIntegration),
+      viewPullRequestAction(),
     ] : []),
     actionItem(mutationReason.value, 'patch', labels.applyPatch),
     ...(remote ? [disabledItem('delete-remote', labels.deleteRef(props.branch.fullName), unavailable.branchMutation, true)] : []),
@@ -122,6 +140,7 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'create-worktree' && worktreeBranch !== null) emit('createWorktree', worktreeBranch)
   else if (action === 'copy') await navigator.clipboard.writeText(props.branch.fullName)
   else if (action === 'copy-sha') await navigator.clipboard.writeText(props.branch.targetSha)
+  else if (action === 'view-pr') remoteReview.openReview()
   else if (action === 'open-worktree' && props.worktrees[0] !== undefined) emit('inspectWorktree', props.worktrees[0].row.worktree.path)
   else if (action === RESET_ACTION_IDS.soft) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.soft])
   else if (action === RESET_ACTION_IDS.mixed) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.mixed])
@@ -139,7 +158,7 @@ async function chooseContextAction(action: string): Promise<void> {
 </script>
 
 <template>
-  <GcContextMenu :actions="contextActions()" @select="chooseContextAction">
+  <GcContextMenu :actions="contextActions()" @open="remoteReview.open()" @close="remoteReview.close()" @select="chooseContextAction">
     <div data-ui="explorer-ref" :data-ref="branch.fullName" class="min-w-0 px-gc-4" :class="compact ? 'flex h-full items-center' : ''">
       <GcExplorerAction
         :label="branch.name"

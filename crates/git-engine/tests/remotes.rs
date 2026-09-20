@@ -14,9 +14,9 @@ use common::{
 };
 use git2::Oid;
 use git_engine::{
-    fetch_remote, fetch_remote_with_checkpoint, list_remotes, push_branch,
-    push_branch_with_checkpoint, CredentialRequest, CredentialSource, FetchRequest, GitCredential,
-    PushRequest, TransportCheckpointPhase,
+    capture_remote_tracking_snapshot, fetch_remote, fetch_remote_with_checkpoint, list_remotes,
+    push_branch, push_branch_with_checkpoint, CredentialRequest, CredentialSource, FetchRequest,
+    GitCredential, PushRequest, RemoteTrackingSnapshotOutcome, TransportCheckpointPhase,
 };
 use shared_errors::{Error, Result};
 
@@ -49,6 +49,7 @@ const URL_CONFIG_KEY: &str = "remote.upstream.url";
 const FETCH_CONFIG_KEY: &str = "remote.upstream.fetch";
 const FIND_LOCAL_BRANCH_OPERATION: &str = "find_local_branch";
 const CHECKPOINT_REFUSAL: &str = "lease fence rejected transport publication";
+const NON_TRACKING_REFERENCE: &str = "refs/heads/main";
 
 #[derive(Default)]
 struct CountingCredentialSource {
@@ -114,6 +115,44 @@ fn list_remotes_reports_the_configured_origin() {
     assert_eq!(
         std::fs::canonicalize(&origin.sanitized_url).unwrap(),
         fixture.remote.path().canonicalize().unwrap()
+    );
+}
+
+#[test]
+fn tracking_snapshot_uses_the_selected_fetch_refspec_and_tracking_oid() {
+    let fixture = BareRemoteFixture::new(LIST_FIXTURE);
+    let observed_oid = fixture.local.refname_to_id(TRACKING_REF).unwrap();
+    let identity = git_engine::repository_identity(repo_path(&fixture)).unwrap();
+    let outcome =
+        capture_remote_tracking_snapshot(identity.to_str().unwrap(), TRACKING_REF).unwrap();
+    let RemoteTrackingSnapshotOutcome::Snapshot(snapshot) = outcome else {
+        panic!("configured tracking ref must resolve through its selected remote");
+    };
+    assert_eq!(snapshot.remote_ref_name, TRACKING_REF);
+    assert_eq!(snapshot.sanitized_remote_url, fixture.remote.path().to_str().unwrap());
+    assert_eq!(snapshot.source_branch, MAIN_BRANCH);
+    assert_eq!(snapshot.observed_oid, observed_oid.to_string());
+}
+
+#[test]
+fn tracking_snapshot_refuses_non_tracking_references_and_missing_selected_remotes() {
+    let invalid = BareRemoteFixture::new(REFUSAL_FIXTURE);
+    let invalid_identity = git_engine::repository_identity(repo_path(&invalid)).unwrap();
+    assert_eq!(
+        capture_remote_tracking_snapshot(
+            invalid_identity.to_str().unwrap(),
+            NON_TRACKING_REFERENCE
+        )
+        .unwrap(),
+        RemoteTrackingSnapshotOutcome::InvalidReference,
+    );
+
+    let missing_remote = BareRemoteFixture::new(REFUSAL_FIXTURE);
+    missing_remote.local.remote_delete(ORIGIN).unwrap();
+    let missing_identity = git_engine::repository_identity(repo_path(&missing_remote)).unwrap();
+    assert_eq!(
+        capture_remote_tracking_snapshot(missing_identity.to_str().unwrap(), TRACKING_REF).unwrap(),
+        RemoteTrackingSnapshotOutcome::MissingRemote,
     );
 }
 

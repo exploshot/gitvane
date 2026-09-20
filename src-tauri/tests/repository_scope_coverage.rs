@@ -107,7 +107,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 9] = [
     // through run_repository_operation; not persisted, not remote-host.
     "compute_anchor_context_hash",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 10] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 12] = [
     "save_workspace_session",
     "list_provider_change_requests",
     "get_provider_review",
@@ -118,7 +118,15 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 10] = [
     "sync_pull_requests",
     "save_review_draft",
     "submit_review_draft",
+    "analyze_pull_request",
+    "get_review_analysis",
 ];
+const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
+const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";
+const REMOTE_BRANCH_REVIEW_SNAPSHOT: &str = "snapshot_remote_branch_review";
+const REMOTE_BRANCH_REVIEW_SNAPSHOT_AT: &str = "snapshot_remote_branch_review_at";
+const RETAINED_ADMISSION_PAYLOAD_COMMANDS: [&str; 1] = [REMOTE_BRANCH_REVIEW_COMMAND];
+const RETAINED_ADMISSION_PAYLOAD_COMMAND_FLOOR: usize = 1;
 // see NGG-271: paths on the remote SSH host, not the local repository the
 // grant chokepoint guards; verified against the shared trust anchor below.
 const CONNECT_COMMAND: &str = "connect";
@@ -154,7 +162,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 15] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 16] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     // see NGG-285
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
@@ -184,6 +192,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 15] = [
         "HistoryIndexService::start_admitted_history",
     ),
     ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::start_snapshot"),
+    ("src/review_analysis_commands.rs", "project_review_file"),
 ];
 
 fn crate_file(relative: &str) -> PathBuf {
@@ -1067,6 +1076,8 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
         SCOPED_TARGET_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
     let persisted_opaque: BTreeSet<String> =
         PERSISTED_OPAQUE_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
+    let retained_admission: BTreeSet<String> =
+        RETAINED_ADMISSION_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
     let remote_host: BTreeSet<String> =
         REMOTE_HOST_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
     let local_clone_destination: BTreeSet<String> =
@@ -1084,6 +1095,12 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
         local_clone_destination.len()
     );
     assert!(
+        retained_admission.len() >= RETAINED_ADMISSION_PAYLOAD_COMMAND_FLOOR,
+        "{} commands classified as RETAINED_ADMISSION_PAYLOAD_COMMANDS; the floor is \
+         {RETAINED_ADMISSION_PAYLOAD_COMMAND_FLOOR}",
+        retained_admission.len()
+    );
+    assert!(
         scoped_target.is_disjoint(&persisted_opaque),
         "SCOPED_TARGET_PAYLOAD_COMMANDS and PERSISTED_OPAQUE_PAYLOAD_COMMANDS overlap"
     );
@@ -1094,6 +1111,13 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
     assert!(
         persisted_opaque.is_disjoint(&remote_host),
         "PERSISTED_OPAQUE_PAYLOAD_COMMANDS and REMOTE_HOST_PAYLOAD_COMMANDS overlap"
+    );
+    assert!(
+        scoped_target.is_disjoint(&retained_admission)
+            && persisted_opaque.is_disjoint(&retained_admission)
+            && remote_host.is_disjoint(&retained_admission)
+            && local_clone_destination.is_disjoint(&retained_admission),
+        "RETAINED_ADMISSION_PAYLOAD_COMMANDS overlap another payload classification"
     );
     assert!(
         scoped_target.is_disjoint(&local_clone_destination),
@@ -1117,15 +1141,21 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
         .collect::<BTreeSet<String>>()
         .union(&local_clone_destination)
         .cloned()
+        .collect::<BTreeSet<String>>()
+        .union(&retained_admission)
+        .cloned()
         .collect();
     assert_eq!(
         payload_carrying, classified,
         "a command now carries a path-bearing payload without being classified as \
          SCOPED_TARGET_PAYLOAD_COMMANDS, PERSISTED_OPAQUE_PAYLOAD_COMMANDS, \
-         REMOTE_HOST_PAYLOAD_COMMANDS or LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS"
+         RETAINED_ADMISSION_PAYLOAD_COMMANDS, REMOTE_HOST_PAYLOAD_COMMANDS or \
+         LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS"
     );
 
     let dispatched = dispatched_commands(&universe);
+    let repository_provider_link_source = parse("src/repository_provider_link_commands.rs");
+    let helpers = free_functions(&repository_provider_link_source);
     for name in &scoped_target {
         assert!(
             dispatched.contains(name),
@@ -1153,6 +1183,81 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             "{name} carries a local-clone-destination payload and must not be dispatched \
              through the repository-grant chokepoint; it is scoped by the consent-and-overlap \
              gate instead"
+        );
+    }
+    for name in &retained_admission {
+        let (_, command) = universe
+            .commands
+            .get(name)
+            .unwrap_or_else(|| panic!("{name} is not a registered command"));
+        assert!(
+            history_call_names(command).contains(REMOTE_BRANCH_REVIEW_IMPL),
+            "{name} must delegate to {REMOTE_BRANCH_REVIEW_IMPL}; a payload path cannot be \
+             treated as an opaque exception"
+        );
+        let implementation = helpers
+            .get(REMOTE_BRANCH_REVIEW_IMPL)
+            .unwrap_or_else(|| panic!("{REMOTE_BRANCH_REVIEW_IMPL} is not defined"));
+        let calls = history_call_names(&implementation.block);
+        assert!(
+            calls.contains(REMOTE_BRANCH_REVIEW_SNAPSHOT),
+            "{REMOTE_BRANCH_REVIEW_IMPL} must snapshot through retained repository admission"
+        );
+        let snapshot = helpers
+            .get(REMOTE_BRANCH_REVIEW_SNAPSHOT)
+            .unwrap_or_else(|| panic!("{REMOTE_BRANCH_REVIEW_SNAPSHOT} is not defined"));
+        let scan = EngineScan::of_block(&snapshot.block);
+        assert!(
+            scan.dispatches,
+            "{REMOTE_BRANCH_REVIEW_SNAPSHOT} must retain run_repository_identity_operation"
+        );
+        assert_eq!(
+            scan.engine_sites, 0,
+            "{REMOTE_BRANCH_REVIEW_SNAPSHOT} must not name git_engine outside the admitted closure"
+        );
+        assert!(
+            history_call_names(&snapshot.block).contains(REMOTE_BRANCH_REVIEW_SNAPSHOT_AT),
+            "{REMOTE_BRANCH_REVIEW_SNAPSHOT} must execute the snapshot inside its admission"
+        );
+        struct ClosureFinder<'ast> {
+            closure: Option<&'ast syn::ExprClosure>,
+        }
+        impl<'ast> Visit<'ast> for ClosureFinder<'ast> {
+            fn visit_expr_closure(&mut self, closure: &'ast syn::ExprClosure) {
+                if self.closure.is_none() {
+                    self.closure = Some(closure);
+                }
+                syn::visit::visit_expr_closure(self, closure);
+            }
+        }
+        let mut finder = ClosureFinder { closure: None };
+        finder.visit_block(&snapshot.block);
+        let closure = finder.closure.expect("admission dispatch must retain its closure");
+        let Some(syn::Pat::Ident(admitted_identity)) = closure.inputs.first() else {
+            panic!("admission closure must receive the admitted repository identity");
+        };
+        let syn::Expr::Block(closure_body) = closure.body.as_ref() else {
+            panic!("admission closure must invoke the snapshot helper directly");
+        };
+        let Some(syn::Stmt::Expr(syn::Expr::Call(call), _)) = closure_body.block.stmts.first()
+        else {
+            panic!("admission closure must call the snapshot helper");
+        };
+        let Some(syn::Expr::Path(argument)) = call.args.first() else {
+            panic!("snapshot helper must receive the admitted repository identity");
+        };
+        assert_eq!(
+            argument.path.segments.last().map(|segment| segment.ident.to_string()),
+            Some(admitted_identity.ident.to_string()),
+            "{REMOTE_BRANCH_REVIEW_SNAPSHOT} must pass the admitted identity, never its caller path"
+        );
+        let snapshot_at = helpers
+            .get(REMOTE_BRANCH_REVIEW_SNAPSHOT_AT)
+            .unwrap_or_else(|| panic!("{REMOTE_BRANCH_REVIEW_SNAPSHOT_AT} is not defined"));
+        let snapshot_calls = history_call_names(&snapshot_at.block);
+        assert!(
+            snapshot_calls.contains("capture_remote_tracking_snapshot"),
+            "{REMOTE_BRANCH_REVIEW_SNAPSHOT_AT} must read the selected tracking ref through git-engine"
         );
     }
 }

@@ -67,7 +67,7 @@ export const CONTEXT_MENU_COPY = {
     explainBranchChanges: 'Explain Branch Changes (Preview)',
     viewPullRequestChanges: 'View pull request changes',
     reviewOnGitKraken: 'Review on GitKraken.dev',
-    viewPullRequestOnGitHub: 'View pull request on GitHub.com',
+    viewPullRequestOnGitHub: 'View pull request',
     applyPatch: 'Apply patch',
     hide: 'Hide',
     pinToLeft: 'Pin to Left',

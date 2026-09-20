@@ -497,17 +497,28 @@ fn exact_origin(origin: DiffLineOrigin) -> ReviewDiffLineOrigin {
 fn no_newline_origin(origin: DiffLineOrigin) -> ReviewDiffLineOrigin {
     match origin {
         DiffLineOrigin::Context => ReviewDiffLineOrigin::ContextNoNewline,
-        DiffLineOrigin::Addition => ReviewDiffLineOrigin::AdditionNoNewline,
-        DiffLineOrigin::Deletion => ReviewDiffLineOrigin::DeletionNoNewline,
+        DiffLineOrigin::Addition => ReviewDiffLineOrigin::DeletionNoNewline,
+        DiffLineOrigin::Deletion => ReviewDiffLineOrigin::AdditionNoNewline,
     }
 }
 
 fn no_newline_coordinates(line: &ParsedLine) -> (Option<u32>, Option<u32>) {
     match line.origin {
         DiffLineOrigin::Context => (line.old_lineno, line.new_lineno),
-        DiffLineOrigin::Addition => (line.new_lineno, None),
-        DiffLineOrigin::Deletion => (None, line.old_lineno),
+        DiffLineOrigin::Addition => (None, line.new_lineno),
+        DiffLineOrigin::Deletion => (line.old_lineno, None),
     }
+}
+
+fn local_no_newline_marker(marker: &[u8]) -> Result<Vec<u8>> {
+    let length = marker
+        .len()
+        .checked_add(1)
+        .ok_or_else(|| invalid("provider patch no-newline marker length overflowed"))?;
+    let mut local_marker = Vec::with_capacity(length);
+    local_marker.push(b'\n');
+    local_marker.extend_from_slice(marker);
+    Ok(local_marker)
 }
 
 fn verify_patch(
@@ -547,10 +558,11 @@ fn verify_patch(
                     .next()
                     .ok_or_else(|| invalid("provider patch omits a local no-newline marker"))?;
                 let (old_lineno, new_lineno) = no_newline_coordinates(provider_line);
+                let expected_marker = local_no_newline_marker(marker)?;
                 if no_newline_origin(provider_line.origin) != local_marker.origin
                     || old_lineno != local_marker.old_lineno
                     || new_lineno != local_marker.new_lineno
-                    || marker != &local_marker.raw_content
+                    || expected_marker != local_marker.raw_content
                 {
                     return Err(invalid(
                         "provider patch no-newline marker does not match the local diff",

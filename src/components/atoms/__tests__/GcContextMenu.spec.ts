@@ -78,6 +78,16 @@ describe('GcContextMenu', () => {
     expect(items[0].text()).toBe(labels.openDiff)
     expect(document.activeElement).toBe(items[0].element)
     expect(document.activeElement).not.toBe(invoker)
+    expect(wrapper.emitted('open')).toEqual([[]])
+  })
+
+  it('emits close only after an open menu closes', async () => {
+    const wrapper = mountMenu()
+    expect(wrapper.emitted('close')).toBeUndefined()
+    await open(wrapper)
+    press(CONTEXT_MENU_KEYS.dismiss)
+    await nextTick()
+    expect(wrapper.emitted('close')).toEqual([[]])
   })
 
   it('moves roving focus with the arrow, Home and End keys and wraps at both ends', async () => {

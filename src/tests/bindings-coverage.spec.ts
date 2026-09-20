@@ -229,6 +229,7 @@ function rustCommands(source: string): Signature[] {
 function typescriptType(node: ts.TypeNode): string {
   if (ts.isArrayTypeNode(node)) return `Array<${typescriptType(node.elementType)}>`
   if (ts.isParenthesizedTypeNode(node)) return typescriptType(node.type)
+  if (ts.isUnionTypeNode(node)) return node.types.map(typescriptType).join('|')
   if (ts.isTypeReferenceNode(node)) {
     const argumentsList = node.typeArguments?.map(typescriptType)
     return node.typeName.getText() + (argumentsList ? `<${argumentsList.join(',')}>` : '')
@@ -345,7 +346,7 @@ describe('NGG-32 generated IPC coverage', () => {
     expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
   })
 
-  it('exports all seven review analysis commands', () => {
+  it('exports all eight review analysis commands', () => {
     const { registered, rust, generated } = liveSurface()
     const rustNames = rust.map(({ name }) => name)
     const generatedNames = generated.map(({ name }) => name)
@@ -392,6 +393,19 @@ describe('NGG-32 generated IPC coverage', () => {
     const changed = generatedCommands(FIXTURE_BINDING.replace(before, after))
     expect(changed).toHaveLength(generated.length)
     expect(compare(registered, rust, changed)).toEqual({ ...EMPTY_REPORT, signatureDrift: registered })
+  })
+
+  it('normalizes generated nullable arrays nested in Result', () => {
+    const rust = rustCommands(FIXTURE_RUST.replace('Vec<Item>', 'Option<Vec<Item>>'))
+    const generated = generatedCommands(FIXTURE_BINDING.replace('Item[]', 'Item[] | null'))
+    const registered = registeredCommands(FIXTURE_REGISTRY)
+    expect(compare(registered, rust, generated)).toEqual(EMPTY_REPORT)
+
+    const changed = generatedCommands(FIXTURE_BINDING.replace('Item[]', 'Item[] | string'))
+    expect(compare(registered, rust, changed)).toEqual({
+      ...EMPTY_REPORT,
+      signatureDrift: registered,
+    })
   })
 
   it('parses nested groups, comments, strings and trailing commas', () => {

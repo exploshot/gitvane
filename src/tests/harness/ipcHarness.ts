@@ -76,6 +76,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   listProviderRepositories: notFixtured('listProviderRepositories'),
   mapProviderRepository: notFixtured('mapProviderRepository'),
   listProviderChangeRequests: notFixtured('listProviderChangeRequests'),
+  resolveRemoteBranchReview: notFixtured('resolveRemoteBranchReview'),
   getProviderReview: notFixtured('getProviderReview'),
   loadProviderReviewPage: notFixtured('loadProviderReviewPage'),
   submitProviderReview: notFixtured('submitProviderReview'),

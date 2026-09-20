@@ -110,10 +110,14 @@ check-tauri-mcp:
 test-history-index:
 	$(DAGGER_RUN) history-index-tests --source=.
 
-.PHONY: test-desktop-leases
+.PHONY: test-desktop-leases test-review-integration
 test-desktop-leases: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) desktop-leases --source=.
+
+test-review-integration: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) review-integration-tests --source=. --run-id="$(LANE_RUN_ID)"
 
 .PHONY: test-watch-recovery
 test-watch-recovery: gate-lock-acquire

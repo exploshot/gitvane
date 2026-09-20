@@ -125,6 +125,11 @@ test-lease-contracts: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) lease-contracts --source=.
 
+.PHONY: test-review-contracts
+test-review-contracts: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) review-contracts --source=.
+
 .PHONY: test-daemon-lifecycle
 test-daemon-lifecycle: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \

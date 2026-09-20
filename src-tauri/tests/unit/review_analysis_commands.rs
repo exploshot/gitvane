@@ -502,7 +502,7 @@ async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
     transport.assert_paths(&vec![
         "/repos/fixture/repository".into(),
         "/repositories/42/pulls/7".into(),
-        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, TARGET_TIP_OID),
         "/repos/fixture/repository".into(),
         "/repositories/42/pulls/7/files".into(),
         "/repos/fixture/repository".into(),

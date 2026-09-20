@@ -36,7 +36,8 @@ impl Fixture {
         let directory = scratch_repo_path(name);
         std::fs::create_dir_all(&directory).unwrap();
         let repository = Repository::init(&directory).unwrap();
-        Self { directory, repository, base: commit_all(&repository, "base", None) }
+        let base = commit_all(&repository, "base", None);
+        Self { directory, repository, base }
     }
 
     fn path(&self) -> &str {

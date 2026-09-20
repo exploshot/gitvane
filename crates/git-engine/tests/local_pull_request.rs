@@ -1154,7 +1154,7 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
     let root = commit(&remote, Some(MAIN_REF), &[], "root\n", "root");
     remote.set_head(MAIN_REF).unwrap();
     let local_path = directory.path().join("local");
-    let local = Repository::clone(&remote_path, local_path.to_str().unwrap()).unwrap();
+    let local = Repository::clone(remote_path.to_str().unwrap(), &local_path).unwrap();
     let advanced_main = commit(&local, Some(MAIN_REF), &[root], "main\n", "main");
     local.set_head(MAIN_REF).unwrap();
     let local_pr = created(create_local_pull_request(

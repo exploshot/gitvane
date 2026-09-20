@@ -289,16 +289,24 @@ impl RepositoryLeaseGrant {
 }
 
 pub trait RepositoryLeaseBackend: Send + Sync {
-    fn try_acquire(&self, request: RepositoryLeaseAcquire) -> LeaseResult<RepositoryLeaseGrant>;
+    type Permit: RepositoryLeasePermit;
+
+    fn try_acquire(&self, request: RepositoryLeaseAcquire) -> LeaseResult<Self::Permit>;
     fn inspect(&self, common_repository_path: &Path) -> LeaseResult<RepositoryLeaseControlRecord>;
-    fn release(&self, grant: &RepositoryLeaseGrant) -> LeaseResult<()>;
     fn break_lease(&self, grant: &RepositoryLeaseGrant) -> LeaseResult<()>;
 }
 
-pub trait PublicationGate: Send + Sync {
-    type Permit: PublicationPermit;
+pub trait RepositoryLeasePermit: Send {
+    type Publication<'permit>: PublicationPermit + 'permit
+    where
+        Self: 'permit;
 
-    fn enter(&self, grant: &RepositoryLeaseGrant) -> LeaseResult<Self::Permit>;
+    fn grant(&self) -> &RepositoryLeaseGrant;
+    fn enter_publication(&self) -> LeaseResult<Self::Publication<'_>>;
+
+    /// After revocation, cleanup only closes resources this permit already owns.
+    /// It must not open paths or mutate records. See NGG-474.
+    fn release(self) -> LeaseResult<()>;
 }
 
 pub trait PublicationPermit: Send {

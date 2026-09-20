@@ -7,9 +7,9 @@ pub use leases::{
 
 mod lease_control;
 pub use lease_control::{
-    PublicationGate, PublicationPermit, RepositoryLeaseAcquire, RepositoryLeaseBackend,
-    RepositoryLeaseChecksum, RepositoryLeaseControlRecord, RepositoryLeaseFence,
-    RepositoryLeaseGrant, RepositoryLeaseHolder, RepositoryLeaseStatus, CONTROL_RECORD_VERSION,
+    PublicationPermit, RepositoryLeaseAcquire, RepositoryLeaseBackend, RepositoryLeaseChecksum,
+    RepositoryLeaseControlRecord, RepositoryLeaseFence, RepositoryLeaseGrant,
+    RepositoryLeaseHolder, RepositoryLeasePermit, RepositoryLeaseStatus, CONTROL_RECORD_VERSION,
     MAX_CONTROL_RECORD_BYTES,
 };
 

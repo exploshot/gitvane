@@ -465,11 +465,15 @@ impl MutationResult {
     }
 }
 
+pub type MutationPublicationCheckpoint<'a> = dyn Fn() -> Result<(), Error> + 'a;
+pub type MutationPublicationOperation<'a> =
+    dyn FnMut(&MutationPublicationCheckpoint<'a>) -> Result<(), Error> + 'a;
+
 pub trait MutationGuard: Send {
     fn checkpoint(&self) -> Result<(), Error>;
     fn execute_with_publication(
         self: Box<Self>,
-        operation: &mut dyn FnMut(&dyn Fn() -> Result<(), Error>) -> Result<(), Error>,
+        operation: &mut MutationPublicationOperation<'_>,
     ) -> Result<(), Error>;
 }
 pub trait MutationAdmission: Send + Sync {

@@ -94,7 +94,7 @@ impl MutationGuard for Guard {
     }
     fn execute_with_publication(
         self: Box<Self>,
-        operation: &mut dyn FnMut(&dyn Fn() -> Result<(), Error>) -> Result<(), Error>,
+        operation: &mut super::mutations::MutationPublicationOperation<'_>,
     ) -> Result<(), Error> {
         let Guard { reservation, permit } = *self;
         let result = {

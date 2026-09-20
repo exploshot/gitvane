@@ -621,7 +621,7 @@ fn frame(file: &File, instance: &str, lock: Id) -> LeaseResult<Frame> {
     }
 }
 fn next_lock(file: &mut File, old: &LockState, next: &LockState) -> LeaseResult<()> {
-    put(file, if old.sequence % 2 == 0 { 0 } else { LOCK_SLOT }, LOCK_SLOT, next)
+    put(file, if old.sequence.is_multiple_of(2) { 0 } else { LOCK_SLOT }, LOCK_SLOT, next)
 }
 fn write_frame(
     file: &mut File,
@@ -636,7 +636,7 @@ fn write_frame(
         instance: old.instance,
         record,
     };
-    put(file, HEADER + if old.sequence % 2 == 0 { 0 } else { FRAME }, FRAME, &next)?;
+    put(file, HEADER + if old.sequence.is_multiple_of(2) { 0 } else { FRAME }, FRAME, &next)?;
     #[cfg(feature = "lease-test-support")]
     _backend.phase(RepositoryLeaseTestPhase::InactiveFrameWrittenBeforeFileSync);
     file.sync_all().map_err(state)

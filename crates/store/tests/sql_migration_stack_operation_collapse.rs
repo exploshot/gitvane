@@ -37,6 +37,12 @@ const OPERATION_INSERT: &str = "INSERT INTO stack_operation \
 const STEP_INSERT: &str = "INSERT INTO stack_operation_step \
      (operation_id, ordinal, branch_name, action_json, state) \
      VALUES ($1, $2, $3, $4, 'applied')";
+const V23_OPERATION_INSERT: &str = "INSERT INTO stack_operation \
+     (id, stack_id, repository_identity, kind, state, paused_json, failure_detail, created_at, \
+      updated_at, merge_base_collapse_json) VALUES ($1, $2, $3, 'restack', 'planned', NULL, NULL, 0, 0, $4)";
+const V23_STEP_INSERT: &str = "INSERT INTO stack_operation_step \
+     (operation_id, ordinal, branch_name, action_json, state, resolution) \
+     VALUES ($1, $2, $3, $4, 'pending', NULL)";
 
 fn insert_legacy_operation(connection: &mut SqliteConnection) {
     diesel::sql_query(OPERATION_INSERT)
@@ -54,6 +60,29 @@ fn insert_legacy_operation(connection: &mut SqliteConnection) {
             .bind::<diesel::sql_types::Text, _>(LEGACY_ACTION_JSON)
             .execute(connection)
             .expect("legacy stack operation step inserted");
+    }
+}
+
+fn insert_operation_at_v23(connection: &mut SqliteConnection, operation: &StackOperationRecord) {
+    let collapse_json = serde_json::to_string(&operation.merge_base_collapses)
+        .expect("collapse fixture serializes");
+    diesel::sql_query(V23_OPERATION_INSERT)
+        .bind::<diesel::sql_types::Text, _>(operation.id.as_str())
+        .bind::<diesel::sql_types::Text, _>(operation.stack_id.as_str())
+        .bind::<diesel::sql_types::Text, _>(operation.repository_identity.as_str())
+        .bind::<diesel::sql_types::Nullable<diesel::sql_types::Text>, _>(Some(
+            collapse_json.as_str(),
+        ))
+        .execute(connection)
+        .expect("v23 operation inserted");
+    for step in &operation.steps {
+        diesel::sql_query(V23_STEP_INSERT)
+            .bind::<diesel::sql_types::Text, _>(operation.id.as_str())
+            .bind::<diesel::sql_types::Integer, _>(step.ordinal)
+            .bind::<diesel::sql_types::Text, _>(step.branch_name.as_str())
+            .bind::<diesel::sql_types::Text, _>(LEGACY_ACTION_JSON)
+            .execute(connection)
+            .expect("v23 step inserted");
     }
 }
 
@@ -160,17 +189,14 @@ fn reverting_the_collapse_migration_drops_the_column_and_keeps_every_operation()
             ],
         )
     };
-    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+    insert_operation_at_v23(&mut connection, &operation);
     let stored = collapses_in_order(&mut connection);
     assert_eq!(stored.len(), 1, "the journal must hold the operation this test reverts");
     let serialized = stored[0].as_deref().expect("the journalled collapse must be stored");
     assert!(serialized.contains(FORK_OID), "the stored json must carry the fork: {serialized}");
-
-    let reloaded =
-        store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
-            .expect("operation reloaded")
-            .expect("operation present");
-    assert_eq!(reloaded.merge_base_collapses, vec![collapse_of("feature")]);
+    let reloaded: Vec<StoredStackMergeBaseCollapse> =
+        serde_json::from_str(serialized).expect("the journalled collapse must parse");
+    assert_eq!(reloaded, vec![collapse_of("feature")]);
 
     revert_through(&mut connection, COLLAPSE_VERSION);
 
@@ -204,7 +230,7 @@ fn a_collapse_journalled_before_the_anchor_verdict_reads_back_as_unrecorded() {
             vec![stack_step(0, "feature", StoredStackStepState::Pending)],
         )
     };
-    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+    insert_operation_at_v23(&mut connection, &operation);
     let journalled = collapses_in_order(&mut connection);
     assert_eq!(journalled.len(), 1, "the journal must hold the operation this test rewrites");
     let serialized = journalled[0].as_deref().expect("the journalled collapse must be stored");
@@ -221,14 +247,20 @@ fn a_collapse_journalled_before_the_anchor_verdict_reads_back_as_unrecorded() {
     assert_eq!(rewritten, 1, "the legacy payload must replace exactly one row");
     assert!(!LEGACY_COLLAPSE_JSON.contains(ANCHOR_VERDICT_FIELD));
 
+    #[derive(QueryableByName)]
+    struct RawCollapse {
+        #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Text>)]
+        merge_base_collapse_json: Option<String>,
+    }
     let reloaded =
-        store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
-            .expect("operation reloaded")
-            .expect("operation present");
-    assert_eq!(reloaded.merge_base_collapses.len(), 1);
-    assert_eq!(reloaded.merge_base_collapses[0].fork_oid, FORK_OID);
-    assert_eq!(
-        reloaded.merge_base_collapses[0].anchor_verdict,
-        StoredStackSyntheticAnchorVerdict::Unrecorded
-    );
+        diesel::sql_query("SELECT merge_base_collapse_json FROM stack_operation WHERE id = $1")
+            .bind::<diesel::sql_types::Text, _>(operation.id.as_str())
+            .get_result::<RawCollapse>(&mut connection)
+            .expect("operation collapse reloaded");
+    let collapse = reloaded.merge_base_collapse_json.expect("collapse present");
+    let parsed: Vec<StoredStackMergeBaseCollapse> =
+        serde_json::from_str(&collapse).expect("legacy collapse parses");
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed[0].fork_oid, FORK_OID);
+    assert_eq!(parsed[0].anchor_verdict, StoredStackSyntheticAnchorVerdict::Unrecorded);
 }

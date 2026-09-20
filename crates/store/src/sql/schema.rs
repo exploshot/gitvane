@@ -429,9 +429,9 @@ diesel::table! {
         ordinal -> Integer,
         branch_name -> Text,
         action_json -> Text,
-        action_version -> Integer,
         state -> Text,
         resolution -> Nullable<Text>,
+        action_version -> Integer,
     }
 }
 

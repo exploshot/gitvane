@@ -6,7 +6,7 @@ use git2::{
 use shared_errors::Error;
 use shared_types::{
     DiffFile, DiffFileStatus, DiffHunk as CompatibleDiffHunk, DiffLine as CompatibleDiffLine,
-    DiffLineOrigin, MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
+    DiffLineOrigin, DiffTarget, MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
 };
 
 use crate::{
@@ -136,6 +136,66 @@ impl ReviewDiffFileEvidence {
             eof_markers,
         })
     }
+}
+
+pub fn checked_review_file_diff(
+    repo_path: &str,
+    base_oid: &str,
+    head_oid: &str,
+    path: &str,
+    expected_previous_path: Option<&str>,
+) -> Result<Option<DiffFile>, Error> {
+    let evidence = exact_tree_to_tree_review_evidence(repo_path, base_oid, head_oid)?;
+    let mut matching =
+        evidence.into_iter().filter(|file| current_path(file) == Some(path.as_bytes()));
+    let Some(evidence) = matching.next() else {
+        return Ok(None);
+    };
+    if matching.next().is_some() {
+        return Err(Error::Validation {
+            reason: "review diff contains duplicate current paths".to_string(),
+        });
+    }
+    if previous_path(&evidence) != expected_previous_path.map(str::as_bytes) {
+        return Err(Error::Validation {
+            reason: "review diff previous path does not match the selected file".to_string(),
+        });
+    }
+    Ok(Some(project_review_diff_evidence(repo_path, base_oid, head_oid, &evidence)?))
+}
+
+fn current_path(file: &ReviewDiffFileEvidence) -> Option<&[u8]> {
+    match file.status {
+        DiffFileStatus::Deleted => file.old_path.as_deref(),
+        _ => file.new_path.as_deref().or(file.old_path.as_deref()),
+    }
+}
+
+fn previous_path(file: &ReviewDiffFileEvidence) -> Option<&[u8]> {
+    match (&file.old_path, &file.new_path) {
+        (Some(old_path), Some(new_path)) if old_path != new_path => Some(old_path),
+        _ => None,
+    }
+}
+
+fn project_review_diff_evidence(
+    repo_path: &str,
+    base_oid: &str,
+    head_oid: &str,
+    evidence: &ReviewDiffFileEvidence,
+) -> Result<DiffFile, Error> {
+    let mut compatible = evidence.compatible_review_diff_file()?;
+    let repository = open_repository(repo_path)?;
+    let target =
+        DiffTarget::TreeToTree { old_sha: base_oid.to_string(), new_sha: head_oid.to_string() };
+    crate::diff_context::attach_context_for_file(
+        &repository,
+        &mut compatible.file,
+        &target,
+        evidence.old_path.clone(),
+        evidence.new_path.clone(),
+    )?;
+    Ok(compatible.file)
 }
 
 impl ReviewDiffHunkEvidence {

@@ -627,7 +627,7 @@ fn list_counts_before_decode_sorts_by_id_and_fails_on_any_namespace_damage() {
     let mut builder = oversized_tree.repository.treebuilder(None).unwrap();
     builder.insert(MANIFEST_NAME, blob, FILE_MODE).unwrap();
     for index in 0..256 {
-        builder.insert(&format!("padding-{index:04}"), blob, FILE_MODE).unwrap();
+        builder.insert(format!("padding-{index:04}"), blob, FILE_MODE).unwrap();
     }
     let tree_oid = builder.write().unwrap();
     assert!(

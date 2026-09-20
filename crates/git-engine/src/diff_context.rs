@@ -59,7 +59,7 @@ pub(crate) fn attach_context(
 ) -> Result<(), Error> {
     for (position, file) in files.iter_mut().enumerate() {
         if file.binary {
-            file.context_unavailable_reason = Some(BINARY_REASON.to_string());
+            attach_context_for_file(repo, file, target, None, None)?;
             continue;
         }
         let Some(delta) = diff.get_delta(position) else {
@@ -76,24 +76,39 @@ pub(crate) fn attach_context(
         } else {
             delta.new_file().path_bytes().map(<[u8]>::to_vec)
         };
-        let mut context = DiffContext {
-            id: String::new(),
-            target: target.clone(),
-            old_path_bytes,
-            new_path_bytes,
-            old_line_count: 0,
-            new_line_count: 0,
-        };
-        match sources(repo, &context)? {
-            SourcePair::Available(bytes) => {
-                context.old_line_count = line_count(&bytes.old)?;
-                context.new_line_count = line_count(&bytes.new)?;
-                context.id = identity(repo, &context, &bytes)?;
-                file.context = Some(context);
-            }
-            SourcePair::Unavailable(reason) => {
-                file.context_unavailable_reason = Some(reason.to_string())
-            }
+        attach_context_for_file(repo, file, target, old_path_bytes, new_path_bytes)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn attach_context_for_file(
+    repo: &Repository,
+    file: &mut DiffFile,
+    target: &DiffTarget,
+    old_path_bytes: Option<Vec<u8>>,
+    new_path_bytes: Option<Vec<u8>>,
+) -> Result<(), Error> {
+    if file.binary {
+        file.context_unavailable_reason = Some(BINARY_REASON.to_string());
+        return Ok(());
+    }
+    let mut context = DiffContext {
+        id: String::new(),
+        target: target.clone(),
+        old_path_bytes,
+        new_path_bytes,
+        old_line_count: 0,
+        new_line_count: 0,
+    };
+    match sources(repo, &context)? {
+        SourcePair::Available(bytes) => {
+            context.old_line_count = line_count(&bytes.old)?;
+            context.new_line_count = line_count(&bytes.new)?;
+            context.id = identity(repo, &context, &bytes)?;
+            file.context = Some(context);
+        }
+        SourcePair::Unavailable(reason) => {
+            file.context_unavailable_reason = Some(reason.to_string())
         }
     }
     Ok(())

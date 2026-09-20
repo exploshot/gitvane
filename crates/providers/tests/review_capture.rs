@@ -212,7 +212,7 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
     first[1]["status"] = Value::String("renamed".to_owned());
     first[1]["previous_filename"] = Value::String("src/previous.rs".to_owned());
     first[1].as_object_mut().unwrap().remove("patch");
-    let next = "https://api.github.com:443/repos/group/project/pulls/7/files?per_page=100&page=2";
+    let next = "https://api.github.com:443/repositories/42/pulls/7/files?per_page=100&page=2";
     let transport = ScriptedTransport::new(vec![
         response(github_repository()),
         response(github_pull(1_001, HEAD)),

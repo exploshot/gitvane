@@ -1,0 +1,810 @@
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::sync::Arc;
+
+use providers::contract::{
+    dto::FileChangeKind,
+    identity,
+    time::{Clock, SystemClock},
+};
+use providers::review_capture::{
+    ProviderReviewCapture as CapturedReview, ReviewCaptureOutcome, ReviewComparisonBaseSource,
+    ReviewPatchCoverage,
+};
+use review_analysis::{
+    analyze_pull_request as analyze, rank_pull_request_inbox, reconcile_review_capture,
+    InboxRankingContext, InboxRankingInput, InboxRankingWeights, ProviderPatchCoverage,
+    ProviderReviewCandidateSource, ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile,
+    ProviderReviewFileStatus,
+};
+use shared_errors::Error;
+use shared_types::{
+    InboxRanking, PrInboxBucket, PrInboxRow, ReviewAnalysis, ReviewAnalysisScope, ReviewDensity,
+    ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason, ReviewNoTextualChangeReason,
+    ReviewNodeId, SetReviewDensityRequest, SetReviewNodeExpandedRequest, WorkspaceReview,
+    PR_INBOX_LIST_LIMIT,
+};
+use tauri::State;
+
+use crate::error::IpcError;
+use crate::ipc::dispatch::{
+    admitted_worktree_for_common_directory, run_repository_operation, GitOperationKind,
+};
+use crate::provider_commands::{ConnectedAccountIdentity, ProviderService};
+use crate::pull_request_commands::normalize_pull_request;
+use crate::pull_request_inbox_commands::{
+    account_statuses, every_bucket_filter, provider_account_ids, InboxAccountId, PR_INBOX_BUCKETS,
+};
+use crate::repository_provider_link_commands::resolve_review_tab_repository_impl;
+
+const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
+const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
+    "Review repository path does not match the cached provider repository";
+const REVIEW_CAPTURE_REFUSED: &str = "Provider refused review capture";
+const REVIEW_CAPTURE_MISMATCH: &str = "Provider review capture does not match the cached target";
+const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
+const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
+    "Review analysis scope does not match the stored pull request";
+const REVIEW_FILE_REPOSITORY_PATH: &str = "Review repository path is not valid UTF-8";
+
+struct ResolvedReviewTarget {
+    account: store::ProviderAccountRecord,
+    repository: store::ProviderRepositoryRecord,
+    pull_request: store::PullRequestRecord,
+    local_repo_path: String,
+}
+
+struct ResolvedReviewFile {
+    scope: ReviewAnalysisScope,
+    file: ReviewFile,
+    local_repo_path: String,
+    local_repository_id: store::RecordId,
+    repository_provider_link_id: store::RecordId,
+    canonical_git_dir: String,
+}
+
+fn invalid(reason: impl Into<String>) -> Error {
+    Error::Validation { reason: reason.into() }
+}
+
+fn current_time() -> Result<i64, Error> {
+    let clock = SystemClock;
+    clock.unix_seconds()
+}
+
+fn selector(target: &ResolvedReviewTarget) -> store::ReviewPublicationSelector {
+    store::ReviewPublicationSelector {
+        provider_account_id: target.account.id.as_str().to_string(),
+        provider_repository_id: target.repository.id.as_str().to_string(),
+        pull_request_id: target.pull_request.id.as_str().to_string(),
+    }
+}
+
+async fn resolve_review_target(
+    review: &WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<ResolvedReviewTarget, IpcError> {
+    let number = i32::try_from(review.number)
+        .map_err(|_| IpcError::from(invalid(REVIEW_NUMBER_OUT_OF_RANGE)))?;
+    if number <= 0 {
+        return Err(IpcError::from(invalid(REVIEW_NUMBER_OUT_OF_RANGE)));
+    }
+    let (identity, registered_account_id) = provider
+        .registered_connected_account_identity(&review.connection_id)
+        .await
+        .map_err(IpcError::from)?;
+    let account = find_account(store, identity).await.map_err(IpcError::from)?;
+    if account.id != registered_account_id {
+        return Err(IpcError::from(invalid("Provider account is not connected")));
+    }
+    provider
+        .require_connection_registered_account(&review.connection_id, &account.id)
+        .await
+        .map_err(IpcError::from)?;
+    let repository = store
+        .find_provider_repository_by_remote_id(account.id.clone(), review.remote_id.clone())
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
+    if repository.full_path != review.full_path {
+        return Err(IpcError::from(invalid(REVIEW_REPOSITORY_PATH_MISMATCH)));
+    }
+    let pull_request = store
+        .find_pull_request_by_provider_repository_and_number(repository.id.clone(), number)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
+    let local = resolve_review_tab_repository_impl(
+        store,
+        provider,
+        review.connection_id.clone(),
+        review.remote_id.clone(),
+    )
+    .await?;
+    Ok(ResolvedReviewTarget { account, repository, pull_request, local_repo_path: local.repo_path })
+}
+
+async fn find_account(
+    store: &store::SqlStore,
+    identity: ConnectedAccountIdentity,
+) -> Result<store::ProviderAccountRecord, Error> {
+    store
+        .find_provider_account_by_natural_key(
+            identity.provider_kind,
+            identity.host,
+            identity.remote_account_id,
+        )
+        .await?
+        .ok_or_else(|| invalid(REVIEW_TARGET_NOT_CACHED))
+}
+
+async fn require_current_connection_ownership(
+    provider: &ProviderService,
+    connection_id: &str,
+    target: &ResolvedReviewTarget,
+) -> Result<(), IpcError> {
+    let current =
+        provider.connected_account_identity(connection_id).await.map_err(IpcError::from)?;
+    if current.provider_kind != target.account.provider_kind
+        || current.deployment != target.account.deployment
+        || current.host != target.account.host
+        || current.remote_account_id != target.account.remote_account_id
+    {
+        return Err(IpcError::from(invalid(REVIEW_CAPTURE_MISMATCH)));
+    }
+    Ok(())
+}
+
+fn provider_kind(kind: identity::ProviderKind) -> shared_types::provider::ProviderKind {
+    match kind {
+        identity::ProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
+        identity::ProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
+    }
+}
+
+fn capture_source(source: ReviewComparisonBaseSource) -> ProviderReviewCandidateSource {
+    match source {
+        ReviewComparisonBaseSource::GithubPinnedCompare => {
+            ProviderReviewCandidateSource::GithubPinnedCompare
+        }
+        ReviewComparisonBaseSource::GitlabDiffRefs => ProviderReviewCandidateSource::GitlabDiffRefs,
+    }
+}
+
+fn candidate_metadata(capture: &CapturedReview) -> String {
+    let source = match capture.comparison_candidate.source {
+        ReviewComparisonBaseSource::GithubPinnedCompare => "githubPinnedCompare",
+        ReviewComparisonBaseSource::GitlabDiffRefs => "gitlabDiffRefs",
+    };
+    match &capture.selected_version {
+        Some(version) => {
+            format!(r#"{{"candidateSource":"{source}","selectedVersionId":{}}}"#, version.id)
+        }
+        None => format!(r#"{{"candidateSource":"{source}"}}"#),
+    }
+}
+
+fn coverage(
+    file: &providers::review_capture::CapturedReviewFile,
+) -> Result<ProviderPatchCoverage, Error> {
+    match file.coverage {
+        ReviewPatchCoverage::Complete => {
+            let patch = file
+                .file
+                .patch
+                .as_deref()
+                .ok_or_else(|| invalid("Complete provider review patch is absent"))?;
+            let (hunk_count, line_count) = patch_counts(patch);
+            Ok(ProviderPatchCoverage::Complete { hunk_count, line_count })
+        }
+        ReviewPatchCoverage::Empty => Ok(ProviderPatchCoverage::NoTextualChanges {
+            reason: empty_reason(file.file.kind, file.file.binary),
+        }),
+        ReviewPatchCoverage::ProviderOmitted => Ok(ProviderPatchCoverage::Unavailable {
+            reason: ReviewLineUnavailableReason::ProviderOmitted,
+        }),
+        ReviewPatchCoverage::ProviderCollapsed => Ok(ProviderPatchCoverage::Unavailable {
+            reason: ReviewLineUnavailableReason::ProviderCollapsed,
+        }),
+        ReviewPatchCoverage::ProviderTooLarge => Ok(ProviderPatchCoverage::Unavailable {
+            reason: ReviewLineUnavailableReason::ProviderTooLarge,
+        }),
+        ReviewPatchCoverage::AggregateBudget => Ok(ProviderPatchCoverage::Unavailable {
+            reason: ReviewLineUnavailableReason::AggregateBudget,
+        }),
+    }
+}
+
+fn empty_reason(kind: FileChangeKind, binary: Option<bool>) -> ReviewNoTextualChangeReason {
+    if binary == Some(true) {
+        return ReviewNoTextualChangeReason::Binary;
+    }
+    match kind {
+        FileChangeKind::Renamed => ReviewNoTextualChangeReason::RenameOnly,
+        FileChangeKind::Added | FileChangeKind::Removed => ReviewNoTextualChangeReason::Empty,
+        FileChangeKind::Modified | FileChangeKind::Copied | FileChangeKind::TypeChanged => {
+            ReviewNoTextualChangeReason::ModeOnly
+        }
+    }
+}
+
+fn patch_counts(patch: &str) -> (usize, usize) {
+    let mut hunk_count = 0;
+    let mut line_count = 0;
+    let mut in_hunk = false;
+    for raw in patch.as_bytes().split_inclusive(|byte| *byte == b'\n') {
+        let line = match raw.strip_suffix(b"\n") {
+            Some(line) => line,
+            None => raw,
+        };
+        if line.starts_with(b"@@ ") {
+            hunk_count += 1;
+            in_hunk = true;
+        } else if in_hunk && matches!(line.first(), Some(b' ') | Some(b'+') | Some(b'-')) {
+            line_count += 1;
+        }
+    }
+    (hunk_count, line_count)
+}
+
+fn file_status(kind: FileChangeKind) -> ProviderReviewFileStatus {
+    match kind {
+        FileChangeKind::Added => ProviderReviewFileStatus::Added,
+        FileChangeKind::Modified | FileChangeKind::TypeChanged => {
+            ProviderReviewFileStatus::Modified
+        }
+        FileChangeKind::Removed => ProviderReviewFileStatus::Deleted,
+        FileChangeKind::Renamed => ProviderReviewFileStatus::Renamed,
+        FileChangeKind::Copied => ProviderReviewFileStatus::Copied,
+    }
+}
+
+fn captured_review(
+    target: &ResolvedReviewTarget,
+    connection: &crate::provider_commands::Connection,
+    captured: CapturedReview,
+) -> Result<(ProviderReviewCapture, store::ReviewComparisonCapture), Error> {
+    if captured.identity.provider_kind != connection.adapter.scope().instance().kind()
+        || captured.identity.account_scope != connection.adapter.scope().clone()
+        || captured.identity.target_repository_id.as_str() != target.repository.remote_repository_id
+        || captured.identity.change_request_id != target.pull_request.remote_pull_request_id
+        || captured.identity.number
+            != u64::try_from(target.pull_request.number)
+                .map_err(|_| invalid(REVIEW_CAPTURE_MISMATCH))?
+        || captured.before.target_repository_id != captured.identity.target_repository_id
+        || captured.after.target_repository_id != captured.identity.target_repository_id
+        || captured.before != captured.after
+        || captured.before.head_oid != target.pull_request.head_oid.as_str()
+    {
+        return Err(invalid(REVIEW_CAPTURE_MISMATCH));
+    }
+    let scope = ReviewAnalysisScope {
+        provider_kind: provider_kind(captured.identity.provider_kind),
+        provider_account_id: target.account.id.as_str().to_string(),
+        provider_repository_id: target.repository.id.as_str().to_string(),
+        pull_request_id: target.pull_request.id.as_str().to_string(),
+        base_oid: captured.comparison_candidate.oid.clone(),
+        head_oid: captured.before.head_oid.clone(),
+    };
+    let files = captured
+        .files
+        .iter()
+        .map(|entry| {
+            Ok(ProviderReviewFile {
+                collector_id: entry.collector_id.clone(),
+                path: entry.file.path.clone(),
+                previous_path: entry.file.previous_path.clone(),
+                status: file_status(entry.file.kind),
+                patch: entry.file.patch.as_ref().map(|patch| patch.as_bytes().to_vec()),
+                coverage: coverage(entry)?,
+            })
+        })
+        .collect::<Result<Vec<_>, Error>>()?;
+    let review_capture = ProviderReviewCapture {
+        scope,
+        candidate_base_oid: captured.comparison_candidate.oid.clone(),
+        candidate_source: capture_source(captured.comparison_candidate.source),
+        before: ProviderReviewFence {
+            target_repository_id: target.repository.id.as_str().to_string(),
+            target_ref: captured.before.target_ref.clone(),
+            target_tip_oid: captured.before.target_tip.clone(),
+            head_oid: captured.before.head_oid.clone(),
+        },
+        after: ProviderReviewFence {
+            target_repository_id: target.repository.id.as_str().to_string(),
+            target_ref: captured.after.target_ref.clone(),
+            target_tip_oid: captured.after.target_tip.clone(),
+            head_oid: captured.after.head_oid.clone(),
+        },
+        complete_inventory: matches!(
+            captured.inventory_completeness,
+            providers::review_capture::ReviewInventoryCompleteness::Complete
+        ),
+        expected_file_count: captured.inventory_provenance.expected_file_count,
+        observed_file_count: captured.inventory_provenance.observed_file_count,
+        terminal_page_observed: captured.inventory_provenance.terminal_page_observed,
+        files,
+    };
+    let comparison = store::ReviewComparisonCapture {
+        target_provider_repository_id: target.repository.id.as_str().to_string(),
+        target_ref: captured.before.target_ref.clone(),
+        target_tip_oid: captured.before.target_tip.clone(),
+        head_oid: captured.before.head_oid.clone(),
+        effective_base_oid: captured.comparison_candidate.oid.clone(),
+        reconciliation_digest: String::new(),
+        candidate_metadata: candidate_metadata(&captured),
+        captured_at: current_time()?,
+    };
+    Ok((review_capture, comparison))
+}
+
+fn accepted_capture(outcome: ReviewCaptureOutcome) -> Result<CapturedReview, Error> {
+    match outcome {
+        ReviewCaptureOutcome::Captured(captured) => Ok(*captured),
+        ReviewCaptureOutcome::Refused(refusal) => {
+            Err(invalid(format!("{REVIEW_CAPTURE_REFUSED}: {refusal:?}")))
+        }
+    }
+}
+
+async fn publish_captured_review(
+    target: ResolvedReviewTarget,
+    baseline: store::ReviewPublicationBaseline,
+    connection: Arc<crate::provider_commands::Connection>,
+    outcome: ReviewCaptureOutcome,
+    store: &store::SqlStore,
+) -> Result<ReviewAnalysis, IpcError> {
+    let captured = accepted_capture(outcome).map_err(IpcError::from)?;
+    let (capture, mut comparison) =
+        captured_review(&target, &connection, captured).map_err(IpcError::from)?;
+    let workdir = target.local_repo_path.clone();
+    let (analysis, inventory, reconciliation_digest) = run_repository_operation(
+        target.local_repo_path,
+        GitOperationKind::Read,
+        move || -> shared_errors::Result<_> {
+            let reconciled = reconcile_review_capture(&workdir, capture)?;
+            let analysis = analyze(&workdir, &reconciled.inventory)?;
+            Ok((analysis, reconciled.inventory, reconciled.proof.digest))
+        },
+    )
+    .await?;
+    comparison.reconciliation_digest = reconciliation_digest;
+    store
+        .publish_review_analysis(
+            baseline,
+            analysis.clone(),
+            inventory,
+            comparison,
+            current_time().map_err(IpcError::from)?,
+        )
+        .await
+        .map_err(IpcError::from)?;
+    Ok(analysis)
+}
+
+pub(crate) async fn analyze_pull_request_impl(
+    review: WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<ReviewAnalysis, IpcError> {
+    let target = resolve_review_target(&review, store, provider).await?;
+    let baseline =
+        store.snapshot_review_publication(selector(&target)).await.map_err(IpcError::from)?;
+    let connection =
+        provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
+    require_current_connection_ownership(provider, &review.connection_id, &target).await?;
+    let repository = identity::RepositoryIdentity::new(
+        connection.adapter.scope().clone(),
+        identity::RemoteRepositoryId::new(&target.repository.remote_repository_id)
+            .map_err(IpcError::from)?,
+        identity::RepositoryLocator::parse(&target.repository.full_path).map_err(IpcError::from)?,
+    );
+    let outcome = connection
+        .adapter
+        .capture_review_inventory(&repository, review.number)
+        .await
+        .map_err(IpcError::from)?;
+    publish_captured_review(target, baseline, connection, outcome, store).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn analyze_pull_request(
+    review: WorkspaceReview,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<ReviewAnalysis, IpcError> {
+    analyze_pull_request_impl(review, &store, &provider).await
+}
+
+pub(crate) async fn get_review_analysis_impl(
+    review: WorkspaceReview,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<Option<ReviewAnalysis>, IpcError> {
+    let target = resolve_review_target(&review, store, provider).await?;
+    let Some(scope) =
+        store.current_review_analysis_scope(selector(&target)).await.map_err(IpcError::from)?
+    else {
+        return Ok(None);
+    };
+    store.get_review_analysis(scope).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_review_analysis(
+    review: WorkspaceReview,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<Option<ReviewAnalysis>, IpcError> {
+    get_review_analysis_impl(review, &store, &provider).await
+}
+
+async fn store_review_density(
+    request: SetReviewDensityRequest,
+    store: &store::SqlStore,
+) -> Result<ReviewDensity, IpcError> {
+    let provider_account_id = request.provider_account_id.clone();
+    store.set_review_density(request).await.map_err(IpcError::from)?;
+    store
+        .review_density(provider_account_id)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found("Review density is missing after storage"))
+}
+
+pub(crate) async fn set_review_density_impl(
+    request: SetReviewDensityRequest,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<ReviewDensity, IpcError> {
+    provider
+        .require_registered_provider_account(&request.provider_account_id)
+        .await
+        .map_err(IpcError::from)?;
+    store_review_density(request, store).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_review_density(
+    request: SetReviewDensityRequest,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<ReviewDensity, IpcError> {
+    set_review_density_impl(request, &store, &provider).await
+}
+
+pub(crate) async fn get_review_density_impl(
+    provider_account_id: String,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<Option<ReviewDensity>, IpcError> {
+    provider
+        .require_registered_provider_account(&provider_account_id)
+        .await
+        .map_err(IpcError::from)?;
+    store.review_density(provider_account_id).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_review_density(
+    provider_account_id: String,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<Option<ReviewDensity>, IpcError> {
+    get_review_density_impl(provider_account_id, &store, &provider).await
+}
+
+async fn require_scope_account(
+    provider: &ProviderService,
+    scope: &ReviewAnalysisScope,
+) -> Result<(), IpcError> {
+    provider
+        .require_registered_provider_account(&scope.provider_account_id)
+        .await
+        .map(|_| ())
+        .map_err(IpcError::from)
+}
+
+fn project_review_file(
+    repo_path: &str,
+    scope: &ReviewAnalysisScope,
+    file: &ReviewFile,
+) -> Result<Option<shared_types::DiffFile>, Error> {
+    if matches!(file.line_coverage, ReviewFileLineCoverage::Unavailable { .. }) {
+        return Ok(None);
+    }
+    git_engine::checked_review_file_diff(
+        repo_path,
+        &scope.base_oid,
+        &scope.head_oid,
+        &file.path,
+        file.previous_path.as_deref(),
+    )
+}
+
+async fn resolve_review_file(
+    scope: ReviewAnalysisScope,
+    file_id: &str,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<Option<ResolvedReviewFile>, IpcError> {
+    require_scope_account(provider, &scope).await?;
+    let Some(analysis) = store.get_review_analysis(scope.clone()).await.map_err(IpcError::from)?
+    else {
+        return Ok(None);
+    };
+    let Some(file) = analysis.files.into_iter().find(|candidate| candidate.id == file_id) else {
+        return Ok(None);
+    };
+    let provider_account_id =
+        store::RecordId::parse(&scope.provider_account_id).map_err(IpcError::from)?;
+    let provider_repository_id =
+        store::RecordId::parse(&scope.provider_repository_id).map_err(IpcError::from)?;
+    let pull_request_id = store::RecordId::parse(&scope.pull_request_id).map_err(IpcError::from)?;
+    let repository = store
+        .find_provider_repository(provider_repository_id.clone())
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)))?;
+    let pull_request = store
+        .find_pull_request(pull_request_id)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)))?;
+    if repository.provider_account_id != provider_account_id
+        || pull_request.provider_repository_id != provider_repository_id
+        || pull_request.state != store::PullRequestState::Open
+        || pull_request.head_oid.as_str() != scope.head_oid
+    {
+        return Ok(None);
+    }
+    let link = store
+        .find_repository_provider_link_by_provider_repository(provider_repository_id)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)))?;
+    let local_repository_id = link.local_repository_id.clone();
+    let local = store
+        .find_repository(local_repository_id.clone())
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)))?;
+    let path = admitted_worktree_for_common_directory(Path::new(local.canonical_git_dir.as_str()))
+        .map_err(IpcError::from)?;
+    let local_repo_path = path
+        .to_str()
+        .ok_or_else(|| IpcError::from(invalid(REVIEW_FILE_REPOSITORY_PATH)))?
+        .to_owned();
+    Ok(Some(ResolvedReviewFile {
+        scope,
+        file,
+        local_repo_path,
+        local_repository_id,
+        repository_provider_link_id: link.id,
+        canonical_git_dir: local.canonical_git_dir.as_str().to_owned(),
+    }))
+}
+
+pub(crate) async fn get_review_file_diff_impl(
+    scope: ReviewAnalysisScope,
+    file_id: String,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<Option<shared_types::DiffFile>, IpcError> {
+    let Some(resolved) = resolve_review_file(scope.clone(), &file_id, store, provider).await?
+    else {
+        return Ok(None);
+    };
+    let projection_scope = resolved.scope.clone();
+    let scope_for_projection = projection_scope.clone();
+    let projection_file = resolved.file.clone();
+    let file_for_projection = projection_file.clone();
+    let repository_path = resolved.local_repo_path.clone();
+    let diff =
+        run_repository_operation(resolved.local_repo_path, GitOperationKind::Read, move || {
+            project_review_file(&repository_path, &scope_for_projection, &file_for_projection)
+        })
+        .await?;
+    let Some(diff) = diff else { return Ok(None) };
+    let Some(current) = resolve_review_file(scope, &file_id, store, provider).await? else {
+        return Ok(None);
+    };
+    if current.file != projection_file
+        || current.scope != projection_scope
+        || current.local_repository_id != resolved.local_repository_id
+        || current.repository_provider_link_id != resolved.repository_provider_link_id
+        || current.canonical_git_dir != resolved.canonical_git_dir
+        || current.local_repo_path != resolved.local_repo_path
+    {
+        return Ok(None);
+    }
+    Ok(Some(diff))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_review_file_diff(
+    scope: ReviewAnalysisScope,
+    file_id: String,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<Option<shared_types::DiffFile>, IpcError> {
+    get_review_file_diff_impl(scope, file_id, &store, &provider).await
+}
+
+pub(crate) async fn set_review_node_expanded_impl(
+    request: SetReviewNodeExpandedRequest,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<Vec<ReviewNodeId>, IpcError> {
+    require_scope_account(provider, &request.scope).await?;
+    let scope = request.scope.clone();
+    store.set_review_node_expanded(request).await.map_err(IpcError::from)?;
+    store
+        .load_review_node_expansions(scope)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found("Review analysis is missing after expansion storage"))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn set_review_node_expanded(
+    request: SetReviewNodeExpandedRequest,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<Vec<ReviewNodeId>, IpcError> {
+    set_review_node_expanded_impl(request, &store, &provider).await
+}
+
+pub(crate) async fn get_review_node_expansions_impl(
+    scope: ReviewAnalysisScope,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<Option<Vec<ReviewNodeId>>, IpcError> {
+    require_scope_account(provider, &scope).await?;
+    store.load_review_node_expansions(scope).await.map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn get_review_node_expansions(
+    scope: ReviewAnalysisScope,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<Option<Vec<ReviewNodeId>>, IpcError> {
+    get_review_node_expansions_impl(scope, &store, &provider).await
+}
+
+fn inbox_identity(row: &PrInboxRow) -> (String, String, String) {
+    (
+        row.provider_account_id.clone(),
+        row.repository_remote_id.clone(),
+        row.pull_request.remote_pull_request_id.clone(),
+    )
+}
+
+fn inbox_rows(
+    listing: store::PullRequestInboxListing,
+    connections: &BTreeMap<store::RecordId, String>,
+    review_requested_from_me: Option<bool>,
+    inputs: &mut BTreeMap<(String, String, String), InboxRankingInput>,
+) -> Result<(), Error> {
+    for row in listing.rows {
+        let connection_id = connections
+            .get(&row.provider_account_id)
+            .ok_or_else(|| invalid("Cached inbox row belongs to an inactive provider account"))?;
+        let rendered = PrInboxRow {
+            pull_request: normalize_pull_request(row.pull_request),
+            is_draft: row.is_draft,
+            connection_id: connection_id.clone(),
+            provider_account_id: row.provider_account_id.as_str().to_string(),
+            repository_remote_id: row.repository_remote_id,
+            repository_full_path: row.repository_full_path,
+        };
+        let key = inbox_identity(&rendered);
+        inputs
+            .entry(key)
+            .and_modify(|input| {
+                if review_requested_from_me == Some(true) {
+                    input.review_requested_from_me = Some(true);
+                }
+            })
+            .or_insert(InboxRankingInput {
+                row: rendered,
+                review_requested_from_me,
+                mentioned_me: None,
+                ci_urgency: None,
+                additions: None,
+                deletions: None,
+                configured_teammate_author: None,
+            });
+    }
+    Ok(())
+}
+
+pub(crate) async fn rank_pull_request_inbox_impl(
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<InboxRanking, IpcError> {
+    let accounts = provider.registered_inbox_accounts().await.map_err(IpcError::from)?;
+    let ids = provider_account_ids(&accounts);
+    let connections = accounts
+        .iter()
+        .map(|account| (account.provider_account_id.clone(), account.connection_id.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let mut inputs = BTreeMap::new();
+    let mut states = Vec::new();
+    let mut truncated = false;
+    for bucket in PR_INBOX_BUCKETS {
+        let listing = store
+            .list_pull_request_inbox(
+                ids.clone(),
+                bucket.into(),
+                every_bucket_filter(),
+                PR_INBOX_LIST_LIMIT,
+            )
+            .await
+            .map_err(IpcError::from)?;
+        truncated |= listing.truncated;
+        states.extend(listing.states.clone());
+        inbox_rows(
+            listing,
+            &connections,
+            (bucket == PrInboxBucket::ReviewRequested).then_some(true),
+            &mut inputs,
+        )
+        .map_err(IpcError::from)?;
+    }
+    let active_ids = ids.into_iter().collect::<BTreeSet<_>>();
+    for input in inputs.values_mut() {
+        if !active_ids.contains(
+            &store::RecordId::parse(&input.row.provider_account_id).map_err(IpcError::from)?,
+        ) {
+            return Err(IpcError::from(invalid(
+                "Cached inbox row belongs to an inactive provider account",
+            )));
+        }
+        let teammates = store
+            .list_configured_review_teammates(input.row.provider_account_id.clone())
+            .await
+            .map_err(IpcError::from)?;
+        input.configured_teammate_author = input
+            .row
+            .pull_request
+            .author
+            .as_ref()
+            .map(|author| teammates.iter().any(|teammate| teammate == author));
+    }
+    let clock = SystemClock;
+    let statuses =
+        account_statuses(&store, &accounts, &states, &[], &clock).await.map_err(IpcError::from)?;
+    rank_pull_request_inbox(
+        &inputs.into_values().collect::<Vec<_>>(),
+        &InboxRankingContext {
+            evaluated_at: clock.unix_seconds().map_err(IpcError::from)?,
+            weights: InboxRankingWeights::default(),
+            accounts: statuses,
+            truncated,
+        },
+    )
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn rank_pull_request_inbox(
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<InboxRanking, IpcError> {
+    rank_pull_request_inbox_impl(&store, &provider).await
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/review_analysis_commands.rs"]
+mod review_analysis_commands_tests;

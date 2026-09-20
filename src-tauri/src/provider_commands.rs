@@ -18,6 +18,7 @@ use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
 };
+use providers::review_capture::ReviewCaptureOutcome;
 use providers::transport::{
     conditional::{InboxSignalPoll, ValidatorCapture},
     origin::InstanceOrigin,
@@ -75,6 +76,16 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
             Self::GitLab(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
+        }
+    }
+    pub(crate) async fn capture_review_inventory(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<ReviewCaptureOutcome, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.capture_review_inventory(repository, number).await,
+            Self::GitLab(adapter) => adapter.capture_review_inventory(repository, number).await,
         }
     }
     pub(crate) async fn viewer_teams(&self) -> Result<ViewerTeamsOutcome, Error> {
@@ -623,6 +634,98 @@ impl ProviderService {
             .cloned()
             .ok_or_else(|| invalid("Provider account is not connected"))?;
         scope_identity(connection.adapter.scope())
+    }
+
+    pub(crate) async fn registered_connected_account_identity(
+        &self,
+        connection_id: &str,
+    ) -> Result<(ConnectedAccountIdentity, store::RecordId), Error> {
+        let state = self.state.lock().await;
+        let connection = state
+            .connections
+            .get(connection_id)
+            .ok_or_else(|| invalid("Provider account is not connected"))?;
+        let provider_account_id = state
+            .account_ids
+            .get(connection_id)
+            .ok_or_else(|| invalid("Provider account is not connected"))?;
+        Ok((
+            scope_identity(connection.adapter.scope())?,
+            store::RecordId::parse(provider_account_id)?,
+        ))
+    }
+
+    pub(crate) async fn require_registered_provider_account(
+        &self,
+        provider_account_id: &str,
+    ) -> Result<store::RecordId, Error> {
+        let requested = store::RecordId::parse(provider_account_id)?;
+        let state = self.state.lock().await;
+        if state.account_ids.values().any(|stored| stored == provider_account_id) {
+            return Ok(requested);
+        }
+        Err(invalid("Provider account is not connected"))
+    }
+
+    pub(crate) async fn require_connection_registered_account(
+        &self,
+        connection_id: &str,
+        provider_account_id: &store::RecordId,
+    ) -> Result<(), Error> {
+        let state = self.state.lock().await;
+        match state.account_ids.get(connection_id) {
+            Some(registered) if registered == provider_account_id.as_str() => Ok(()),
+            _ => Err(invalid("Provider account is not connected")),
+        }
+    }
+
+    pub(crate) async fn registered_inbox_accounts(
+        &self,
+    ) -> Result<Vec<crate::pull_request_inbox_commands::InboxAccountId>, Error> {
+        let state = self.state.lock().await;
+        let mut accounts = Vec::with_capacity(state.account_ids.len());
+        for (connection_id, provider_account_id) in &state.account_ids {
+            if !state.connections.contains_key(connection_id) {
+                return Err(invalid("Registered provider account has no connection"));
+            }
+            accounts.push(crate::pull_request_inbox_commands::InboxAccountId {
+                connection_id: connection_id.clone(),
+                provider_account_id: store::RecordId::parse(provider_account_id)?,
+            });
+        }
+        accounts.sort_by(|left, right| left.connection_id.cmp(&right.connection_id));
+        Ok(accounts)
+    }
+
+    pub(crate) async fn review_capture_connection(
+        &self,
+        connection_id: &str,
+    ) -> Result<Arc<Connection>, Error> {
+        self.state
+            .lock()
+            .await
+            .connections
+            .get(connection_id)
+            .cloned()
+            .ok_or_else(|| invalid("Provider account is not connected"))
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn install_test_connection(
+        &self,
+        connection: Arc<Connection>,
+        provider_account_id: store::RecordId,
+    ) {
+        let connection_id = connection.account.connection_id.clone();
+        let mut state = self.state.lock().await;
+        state.connections.insert(connection_id.clone(), connection);
+        state.account_ids.insert(connection_id, provider_account_id.as_str().to_owned());
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn install_unregistered_test_connection(&self, connection: Arc<Connection>) {
+        let connection_id = connection.account.connection_id.clone();
+        self.state.lock().await.connections.insert(connection_id, connection);
     }
 
     // see NGG-329: a restored profile without a live connection must be

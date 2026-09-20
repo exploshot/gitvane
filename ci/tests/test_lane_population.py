@@ -196,6 +196,30 @@ class LaneWiring(unittest.TestCase):
         self.assertEqual(len(targets), len(set(targets)))
         self.assertIn('sql_schema_conformance', targets)
 
+    def test_review_integration_lane_runs_each_failed_binary_with_population_guard(self):
+        lane = re.search(r'async reviewIntegrationTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(lane)
+        body = lane.group(1)
+        selected = re.findall(r"'--test', '(\w+)'", body)
+        self.assertEqual(len(selected) + body.count("'--lib'"), 16)
+        self.assertEqual(body.count('LANE_POPULATION_HEADERS'), 5)
+        self.assertEqual(body.count("'--no-fail-fast'"), 5)
+        self.assertEqual(body.count("'--locked'"), 5)
+        for target in [
+            'local_pull_request', 'review_diff_evidence', 'providers_stack_retarget',
+            'review_capture', 'reconciliation', 'repository_scope_coverage',
+            'sql_migration_login_case', 'sql_migration_pull_request_inbox',
+            'sql_migration_stack_operation_collapse', 'sql_migration_stack_persistence',
+            'sql_migration_stack_step_resolution', 'sql_migration_stack_submission_actions',
+            'sql_saved_pr_view_scope', 'sql_review_analysis', 'sql_migration_review_analysis',
+        ]:
+            with self.subTest(target=target):
+                self.assertIn(f"'--test', '{target}'", body)
+        self.assertIn("'-p', 'ngg', '--lib'", body)
+        makefile = (ROOT / 'Makefile').read_text()
+        self.assertIn('test-review-integration: gate-lock-acquire', makefile)
+        self.assertIn('review-integration-tests --source=. --run-id="$(LANE_RUN_ID)"', makefile)
+
     def test_every_verify_lane_is_run_id_threaded(self):
         body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
         names = ts_source.lane_names(ROOT)

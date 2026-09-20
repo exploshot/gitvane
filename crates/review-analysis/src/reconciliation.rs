@@ -329,9 +329,9 @@ fn parse_unsigned(value: &[u8], field: &str) -> Result<u32> {
 }
 
 fn parse_range(value: &[u8], field: &str) -> Result<(u32, u32)> {
-    let (start, count) = match value.split_once(|byte| *byte == b',') {
-        Some((start, count)) => (start, count),
-        None => (value, b"1"),
+    let (start, count) = match value.iter().position(|byte| *byte == b',') {
+        Some(index) => (&value[..index], &value[index + 1..]),
+        None => (value, &b"1"[..]),
     };
     Ok((parse_unsigned(start, field)?, parse_unsigned(count, field)?))
 }

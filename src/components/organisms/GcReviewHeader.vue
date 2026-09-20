@@ -38,8 +38,8 @@ const emit = defineEmits<{ back: []; refresh: []; analyze: []; recover: []; 'upd
 
 const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
 const selectedIssueRepository = computed({
-  get: () => issueRepository?.reviewRepository.value ?? null,
-  set: (repoPath: string | null) => { if (issueRepository !== null) issueRepository.reviewRepository.value = repoPath },
+  get: () => issueRepository?.reviewRepository.value ?? '',
+  set: (repoPath: string) => { if (issueRepository !== null) issueRepository.reviewRepository.value = repoPath === '' ? null : repoPath },
 })
 </script>
 
@@ -72,7 +72,7 @@ const selectedIssueRepository = computed({
       <label v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository">
         {{ issueCopy.reviewRepository }}
         <select v-model="selectedIssueRepository">
-          <option :value="null">{{ issueCopy.noAssociation }}</option>
+          <option value="">{{ issueCopy.noAssociation }}</option>
           <option v-for="tab in issueRepository.repositoryTabs.value" :key="tab.id" :value="tab.repoPath">{{ tab.label }}</option>
         </select>
       </label>

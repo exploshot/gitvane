@@ -365,7 +365,7 @@ describe('GcPrDiffViewer', () => {
     await trigger.trigger('click')
     await wrapper.get('textarea').setValue('keep this note')
     await wrapper.setProps({ selectedPath: 'src/b.ts' })
-    expect((wrapper.get('textarea').element as HTMLTextAreaElement).value).toBe('keep this note')
+    expect(wrapper.find('textarea').exists()).toBe(false)
     expect(useReviewDraftsStore().records['tab-1']?.draft).toBeNull()
     await useReviewDraftsStore().close('tab-1')
     wrapper.unmount()

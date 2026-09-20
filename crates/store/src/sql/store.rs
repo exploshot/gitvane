@@ -437,6 +437,14 @@ pub fn persist_repository_provider_link(
     )
 }
 
+#[cfg(feature = "test-support")]
+pub fn test_delete_repository_provider_link(
+    connection: &mut SqliteConnection,
+    local_repository_id: &RecordId,
+) -> Result<usize> {
+    RepositoryProviderLinkRepository::delete_by_local_repository(connection, local_repository_id)
+}
+
 pub fn upsert_pull_request(
     connection: &mut SqliteConnection,
     record: &PullRequestRecord,

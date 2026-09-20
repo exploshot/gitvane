@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use providers::contract::{
@@ -29,7 +29,10 @@ use providers::transport::{
 use shared_errors::Error;
 use shared_types::provider::*;
 use shared_types::pull_request_inbox::PrInboxBucket;
-use shared_types::ViewerTeamsOutcome;
+use shared_types::{
+    RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewResolution, ViewerTeamsOutcome,
+    WorkspaceReview,
+};
 use tauri::State;
 
 use crate::error::IpcError;
@@ -39,6 +42,7 @@ const MAX_CONNECTIONS: usize = 16;
 const CONNECT_PENDING_ACCOUNT: &str = "pending";
 const PROVIDER_PROFILE_TABLE: &str = "provider_profiles_v1";
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
+pub(crate) const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
 
 pub enum Adapter {
     GitHub(GithubAdapter),
@@ -679,6 +683,133 @@ impl ProviderService {
         }
     }
 
+    pub(crate) async fn resolve_live_remote_branch_review(
+        &self,
+        provider_account_id: &store::RecordId,
+        repository: ProviderRepository,
+        source_branch: &str,
+        observed_head_oid: &str,
+    ) -> Result<ResolveRemoteBranchReviewResolution, Error> {
+        let connection = {
+            let state = self.state.lock().await;
+            match (
+                state.connections.get(&repository.connection_id),
+                state.account_ids.get(&repository.connection_id),
+            ) {
+                (Some(connection), Some(registered))
+                    if registered == provider_account_id.as_str() =>
+                {
+                    Arc::clone(connection)
+                }
+                _ => {
+                    return Ok(remote_branch_review_unavailable(
+                        RemoteBranchReviewUnavailableReason::DisconnectedAccount,
+                    ))
+                }
+            }
+        };
+        let identity = repository_identity(&connection.adapter, &repository)?;
+        let mut cursor = PageCursor::First;
+        let mut observed_cursors = BTreeSet::new();
+        let mut matching_numbers = BTreeSet::new();
+        let mut matching_fork = false;
+
+        for page_number in 0..MAX_REMOTE_BRANCH_REVIEW_PAGES {
+            let page = connection.adapter.requests(&identity, cursor).await?;
+            for request in page.items {
+                if request.state != domain::ChangeRequestState::Open
+                    || request.source.ref_name != source_branch
+                    || request.head_oid != observed_head_oid
+                {
+                    continue;
+                }
+                if request.from_fork {
+                    matching_fork = true;
+                } else {
+                    matching_numbers.insert(request.number);
+                }
+            }
+            let Some(next) = page.next else {
+                return self
+                    .finish_remote_branch_review(
+                        provider_account_id,
+                        repository,
+                        matching_numbers,
+                        matching_fork,
+                    )
+                    .await;
+            };
+            if page_number + 1 == MAX_REMOTE_BRANCH_REVIEW_PAGES {
+                return Ok(remote_branch_review_unavailable(
+                    RemoteBranchReviewUnavailableReason::InventoryTruncated,
+                ));
+            }
+            let next = next.to_string();
+            if !observed_cursors.insert(next.clone()) {
+                return Ok(remote_branch_review_unavailable(
+                    RemoteBranchReviewUnavailableReason::RepeatedInventoryCursor,
+                ));
+            }
+            cursor = match PageCursor::from_next(&next) {
+                Ok(cursor) => cursor,
+                Err(_) => {
+                    return Ok(remote_branch_review_unavailable(
+                        RemoteBranchReviewUnavailableReason::InvalidInventoryCursor,
+                    ));
+                }
+            };
+        }
+        Ok(remote_branch_review_unavailable(
+            RemoteBranchReviewUnavailableReason::InventoryTruncated,
+        ))
+    }
+
+    async fn finish_remote_branch_review(
+        &self,
+        provider_account_id: &store::RecordId,
+        repository: ProviderRepository,
+        matching_numbers: BTreeSet<u64>,
+        matching_fork: bool,
+    ) -> Result<ResolveRemoteBranchReviewResolution, Error> {
+        if self
+            .require_connection_registered_account(&repository.connection_id, provider_account_id)
+            .await
+            .is_err()
+        {
+            return Ok(remote_branch_review_unavailable(
+                RemoteBranchReviewUnavailableReason::DisconnectedAccount,
+            ));
+        }
+        if matching_fork {
+            return Ok(remote_branch_review_unavailable(
+                RemoteBranchReviewUnavailableReason::ForkPullRequest,
+            ));
+        }
+        if matching_numbers.is_empty() {
+            return Ok(remote_branch_review_unavailable(
+                RemoteBranchReviewUnavailableReason::NoMatchingOpenPullRequest,
+            ));
+        }
+        if matching_numbers.len() == 1 {
+            let number = matching_numbers
+                .iter()
+                .next()
+                .copied()
+                .ok_or_else(|| invalid("Matching pull request inventory was empty"))?;
+            return Ok(ResolveRemoteBranchReviewResolution::Resolved {
+                review: WorkspaceReview {
+                    connection_id: repository.connection_id,
+                    remote_id: repository.remote_id,
+                    full_path: repository.full_path,
+                    number,
+                },
+            });
+        }
+        Ok(remote_branch_review_unavailable(
+            RemoteBranchReviewUnavailableReason::AmbiguousMatchingPullRequests,
+        ))
+    }
+
     pub(crate) async fn registered_inbox_accounts(
         &self,
     ) -> Result<Vec<crate::pull_request_inbox_commands::InboxAccountId>, Error> {
@@ -720,6 +851,19 @@ impl ProviderService {
         let mut state = self.state.lock().await;
         state.connections.insert(connection_id.clone(), connection);
         state.account_ids.insert(connection_id, provider_account_id.as_str().to_owned());
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn disconnect_test_connection(
+        &self,
+        connection_id: &str,
+    ) -> Result<(), Error> {
+        let mut state = self.state.lock().await;
+        if state.connections.remove(connection_id).is_none() {
+            return Err(invalid("Provider account is not connected"));
+        }
+        state.account_ids.remove(connection_id);
+        Ok(())
     }
 
     #[cfg(test)]
@@ -1737,6 +1881,12 @@ fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_string() }
 }
 
+fn remote_branch_review_unavailable(
+    reason: RemoteBranchReviewUnavailableReason,
+) -> ResolveRemoteBranchReviewResolution {
+    ResolveRemoteBranchReviewResolution::Unavailable { reason }
+}
+
 #[cfg(test)]
 #[path = "../tests/unit/provider_durability.rs"]
 mod durability_tests;
@@ -1756,3 +1906,7 @@ mod validator_seeding_tests;
 #[cfg(test)]
 #[path = "../tests/unit/review_draft_commands.rs"]
 mod review_draft_command_tests;
+
+#[cfg(test)]
+#[path = "../tests/unit/remote_branch_review.rs"]
+mod remote_branch_review_tests;

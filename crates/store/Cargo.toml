@@ -8,6 +8,10 @@ license.workspace = true
 name = "store"
 path = "src/lib.rs"
 
+[features]
+default = []
+test-support = []
+
 [dependencies]
 serde = { workspace = true }
 shared-errors = { workspace = true }

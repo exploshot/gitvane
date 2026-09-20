@@ -207,10 +207,17 @@ class LaneWiring(unittest.TestCase):
         targets = re.findall(r"'--test', '(\w+)'", body)
         self.assertEqual(
             targets,
-            ['local_review', 'repository_provider_link', 'lease_settlement', 'lease_settlement_error'],
+            [
+                'local_review',
+                'repository_provider_link',
+                'lease_settlement',
+                'lease_settlement_error',
+                'pull_request_sync',
+            ],
         )
         self.assertIn("'-p', 'shared-errors', '--test', 'lease_settlement'", body)
         self.assertIn("'-p', 'ngg', '--test', 'lease_settlement_error'", body)
+        self.assertIn("'-p', 'ngg', '--test', 'lease_settlement_error', '--test', 'pull_request_sync'", body)
         makefile = (ROOT / 'Makefile').read_text()
         target = re.search(r'\ntest-review-contracts: gate-lock-acquire\n((?:\t[^\n]*\n)+)', makefile)
         self.assertIsNotNone(target)

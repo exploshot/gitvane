@@ -111,6 +111,29 @@ fn sync_failure_classification_preserves_meaningful_failures_and_redacts_unclass
         )
     );
     assert!(!failure.to_string().contains(sensitive_detail));
+
+    let settlement = Error::LeaseSettlement {
+        operation: "repository_mutation",
+        primary: Box::new(Error::Git {
+            operation: "primary_operation",
+            detail: "/private/repository/.git/config token=primary".to_owned(),
+        }),
+        cleanup: Box::new(Error::Git {
+            operation: "cleanup_operation",
+            detail: "/private/repository/.git/config token=cleanup".to_owned(),
+        }),
+    };
+    let settlement_failure = classify_error_to_sync_failure(&settlement);
+    assert_eq!(
+        settlement_failure,
+        PullRequestSyncFailure::provider(
+            UNCLASSIFIED_FAILURE_CODE,
+            None,
+            UNCLASSIFIED_FAILURE_MESSAGE,
+        )
+    );
+    assert!(!settlement_failure.to_string().contains("token=primary"));
+    assert!(!settlement_failure.to_string().contains("token=cleanup"));
 }
 
 struct TestClock(AtomicI64);

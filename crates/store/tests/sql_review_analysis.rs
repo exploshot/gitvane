@@ -511,10 +511,11 @@ fn publication_rejects_stale_target_ref_tip_and_effective_base() {
             }
             _ => unreachable!(),
         }
+        let winner = snapshot_review_publication(&mut connection, &publication_selector())
+            .expect("winner baseline");
         publish_review_analysis(
             &mut connection,
-            &snapshot_review_publication(&mut connection, &publication_selector())
-                .expect("winner baseline"),
+            &winner,
             &analysis_for(&winner_scope),
             &inventory_for(&winner_scope),
             &winner_capture,

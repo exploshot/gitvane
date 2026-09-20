@@ -96,6 +96,8 @@ fn advance_request(
 
 #[test]
 fn create_projection_failure_preserves_the_ref_and_open_rebuilds_it() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
     let (repository, store, base, head) = fixture();
     let writer = FailOnceWriter { store: Arc::clone(&store), fail: AtomicBool::new(true) };
     let path = repository.path().to_path_buf();
@@ -175,6 +177,8 @@ fn diff_refuses_an_exact_stale_revision() {
 
 #[test]
 fn stale_advance_refuses_without_replacing_the_projection() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
     let (repository, store, base, head) = fixture();
     let path = repository.path().to_path_buf();
     let created = create_local_pull_request_impl(
@@ -214,6 +218,8 @@ fn stale_advance_refuses_without_replacing_the_projection() {
 
 #[test]
 fn advance_projection_failure_preserves_the_new_authoritative_revision() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
     let (repository, store, base, head) = fixture();
     let path = repository.path().to_path_buf();
     let created = create_local_pull_request_impl(
@@ -267,6 +273,8 @@ fn advance_projection_failure_preserves_the_new_authoritative_revision() {
 
 #[test]
 fn list_removes_only_the_orphaned_projection_row() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
     let (repository, store, base, head) = fixture();
     let path = repository.path().to_path_buf();
     let created = create_local_pull_request_impl(
@@ -302,6 +310,8 @@ fn list_removes_only_the_orphaned_projection_row() {
 
 #[test]
 fn corrupt_authoritative_manifest_refuses_the_whole_list() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
     let (repository, store, _base, head) = fixture();
     let repository_handle = git2::Repository::open(repository.path()).unwrap();
     repository_handle

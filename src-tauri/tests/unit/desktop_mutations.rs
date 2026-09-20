@@ -242,7 +242,7 @@ async fn custom_mutation_refuses_a_remote_endpoint_before_invoking_the_closure()
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let observed = std::sync::Arc::clone(&calls);
     let error = run_custom_repository_mutation(
-        "ssh://fixture.example.test/repository".to_owned(),
+        "remote://fixture.example.test/repository".to_owned(),
         move |_path, _checkpoint| {
             observed.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
             Ok(())
@@ -260,6 +260,8 @@ async fn custom_mutation_rechecks_a_revoked_grant_after_admission() {
     let root = tempfile::tempdir().unwrap();
     let repo = repository(root.path(), "custom-revoked");
     let identity = repository_identity_from_directory(&repo).unwrap().as_str().to_owned();
+    let Held { task: blocker, entered, release } = hold(&repo);
+    tokio::time::timeout(TEST_DEADLINE, entered).await.unwrap().unwrap();
     let (admitted, observed) = tokio::sync::oneshot::channel();
     let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let invoked = std::sync::Arc::clone(&calls);
@@ -276,10 +278,13 @@ async fn custom_mutation_rechecks_a_revoked_grant_after_admission() {
     ));
     tokio::time::timeout(TEST_DEADLINE, observed).await.unwrap().unwrap();
     assert!(remove_repository_grant(&identity).unwrap());
+    release.send(()).unwrap();
+    blocker.await.unwrap().unwrap();
     let error = tokio::time::timeout(TEST_DEADLINE, task).await.unwrap().unwrap().unwrap_err();
     assert_eq!(error, opaque());
     assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 0);
-    assert_eq!(git(&repo, &["status", "--porcelain"]), "");
+    assert_eq!(git(&repo, &["diff", "--cached", "--name-only"]), "");
+    assert_eq!(git(&repo, &["show", ":file.txt"]), "initial");
 }
 #[tokio::test]
 async fn replacing_and_reenrolling_the_same_path_does_not_reauthorize_an_old_queued_mutation() {

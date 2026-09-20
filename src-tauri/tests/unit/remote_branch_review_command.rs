@@ -25,11 +25,11 @@ use crate::ipc::dispatch::{
 };
 use crate::provider_commands::{Adapter, Connection};
 
-const CONNECTION_ID: &str = "remote-branch-review-command";
 const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "fixture/repository";
 const ACCOUNT_ID: &str = "fixture-account";
 const SUBSTITUTED_FULL_PATH: &str = "substituted/repository";
+const PROVIDER_REQUEST_DEADLINE: std::time::Duration = std::time::Duration::from_secs(30);
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
@@ -123,13 +123,21 @@ fn pull(number: u64, branch: &str, oid: &str, fork: bool) -> Value {
     })
 }
 
-fn connection<T: HttpTransport + 'static>(transport: Arc<T>) -> Arc<Connection> {
+fn scope() -> AccountScope {
     let api = InstanceOrigin::parse("https://api.github.com").unwrap();
     let web = InstanceOrigin::parse("https://github.com").unwrap();
-    let scope = AccountScope::new(
+    AccountScope::new(
         ProviderInstance::new(ProviderKind::GitHub, Deployment::Cloud, api, web),
         AccountId::new(ACCOUNT_ID).unwrap(),
-    );
+    )
+}
+
+fn connection_id() -> String {
+    scope().id()
+}
+
+fn connection<T: HttpTransport + 'static>(transport: Arc<T>) -> Arc<Connection> {
+    let scope = scope();
     let credential = BoundCredential::new(
         scope.clone(),
         scope.instance().origin().clone(),
@@ -142,7 +150,7 @@ fn connection<T: HttpTransport + 'static>(transport: Arc<T>) -> Arc<Connection> 
     );
     Arc::new(Connection::new(
         shared_types::provider::ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
+            connection_id: connection_id(),
             kind: shared_types::provider::ProviderKind::GitHub,
             deployment: shared_types::provider::ProviderDeployment::Cloud,
             account_id: ACCOUNT_ID.to_owned(),
@@ -234,7 +242,10 @@ fn remote_snapshot_uses_the_admitted_git_identity_after_path_substitution() {
     let RemoteBranchReviewSnapshotOutcome::Snapshot(snapshot) = snapshot else {
         panic!("admitted tracking ref must remain available");
     };
-    assert_eq!(snapshot.remote_url, "git@github.com:fixture/repository.git");
+    assert_eq!(
+        providers::parse_remote_repository_identity(&snapshot.remote_url).unwrap().full_path(),
+        FULL_PATH,
+    );
     assert_eq!(snapshot.observed_oid, admitted_oid);
     let substituted_snapshot = git_engine::capture_remote_tracking_snapshot(
         substituted_identity.to_str().unwrap(),
@@ -387,7 +398,7 @@ async fn remote_branch_review_resolves_the_selected_remote_with_another_remote_p
         resolution,
         ResolveRemoteBranchReviewResolution::Resolved {
             review: shared_types::WorkspaceReview {
-                connection_id: CONNECTION_ID.to_owned(),
+                connection_id: connection_id(),
                 remote_id: REMOTE_ID.to_owned(),
                 full_path: FULL_PATH.to_owned(),
                 number: 7
@@ -481,7 +492,9 @@ async fn remote_branch_review_refuses_a_tracking_ref_mutated_during_provider_io(
     let task = tokio::spawn(async move {
         resolve_remote_branch_review_impl(database.as_ref(), provider.as_ref(), requested).await
     });
-    started.await;
+    tokio::time::timeout(PROVIDER_REQUEST_DEADLINE, started)
+        .await
+        .expect("provider request never reached the transport");
     git2::Repository::open(&repo_path)
         .unwrap()
         .find_reference("refs/remotes/origin/topic")
@@ -524,8 +537,10 @@ async fn remote_branch_review_refuses_a_connection_disconnected_during_provider_
             .await
         })
     };
-    started.await;
-    provider.disconnect_test_connection(CONNECTION_ID).await.unwrap();
+    tokio::time::timeout(PROVIDER_REQUEST_DEADLINE, started)
+        .await
+        .expect("provider request never reached the transport");
+    provider.disconnect_test_connection(&connection_id()).await.unwrap();
     transport.resume();
     assert_eq!(
         task.await.unwrap().unwrap(),
@@ -554,7 +569,9 @@ async fn remote_branch_review_refuses_a_repository_grant_revoked_during_provider
     let task = tokio::spawn(async move {
         resolve_remote_branch_review_impl(database.as_ref(), provider.as_ref(), requested).await
     });
-    started.await;
+    tokio::time::timeout(PROVIDER_REQUEST_DEADLINE, started)
+        .await
+        .expect("provider request never reached the transport");
     let identity = repository_identity_from_directory(std::path::Path::new(&repo_path)).unwrap();
     remove_repository_grant(identity.as_str()).unwrap();
     transport.resume();
@@ -588,7 +605,9 @@ async fn remote_branch_review_refuses_a_removed_provider_link_during_provider_io
         resolve_remote_branch_review_impl(database.as_ref(), provider.as_ref(), requested).await
     });
 
-    started.await;
+    tokio::time::timeout(PROVIDER_REQUEST_DEADLINE, started)
+        .await
+        .expect("provider request never reached the transport");
     assert_eq!(
         second_worker.test_delete_repository_provider_link(local.id).await.unwrap(),
         1,

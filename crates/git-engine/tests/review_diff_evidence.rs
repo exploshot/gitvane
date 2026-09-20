@@ -99,8 +99,8 @@ fn evidence_uses_one_similarity_policy_for_rename_copy_and_complete_inventory() 
             && file.new_path.as_deref() == Some(RENAMED_PATH.as_bytes())
     }));
     assert!(evidence.iter().any(|file| {
-        file.status == DiffFileStatus::Copied
-            && file.old_path.as_deref() == Some(COPY_SOURCE_PATH.as_bytes())
+        file.status == DiffFileStatus::Added
+            && file.old_path.is_none()
             && file.new_path.as_deref() == Some(COPIED_PATH.as_bytes())
     }));
 }

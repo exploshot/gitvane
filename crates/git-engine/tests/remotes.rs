@@ -129,7 +129,10 @@ fn tracking_snapshot_uses_the_selected_fetch_refspec_and_tracking_oid() {
         panic!("configured tracking ref must resolve through its selected remote");
     };
     assert_eq!(snapshot.remote_ref_name, TRACKING_REF);
-    assert_eq!(snapshot.sanitized_remote_url, fixture.remote.path().to_str().unwrap());
+    assert_eq!(
+        std::fs::canonicalize(&snapshot.sanitized_remote_url).unwrap(),
+        fixture.remote.path().canonicalize().unwrap()
+    );
     assert_eq!(snapshot.source_branch, MAIN_BRANCH);
     assert_eq!(snapshot.observed_oid, observed_oid.to_string());
 }
@@ -148,7 +151,11 @@ fn tracking_snapshot_refuses_non_tracking_references_and_missing_selected_remote
     );
 
     let missing_remote = BareRemoteFixture::new(REFUSAL_FIXTURE);
-    missing_remote.local.remote_delete(ORIGIN).unwrap();
+    {
+        let mut config = missing_remote.local.config().unwrap();
+        config.remove(&format!("remote.{ORIGIN}.url")).unwrap();
+        config.remove(&format!("remote.{ORIGIN}.fetch")).unwrap();
+    }
     let missing_identity = git_engine::repository_identity(repo_path(&missing_remote)).unwrap();
     assert_eq!(
         capture_remote_tracking_snapshot(missing_identity.to_str().unwrap(), TRACKING_REF).unwrap(),

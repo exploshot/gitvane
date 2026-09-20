@@ -22,7 +22,6 @@ use store::RecordId;
 use super::*;
 
 const ACCOUNT_ID: &str = "fixture-account";
-const CONNECTION_ID: &str = "fixture-connection";
 const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "fixture/repository";
 const SOURCE_BRANCH: &str = "topic";
@@ -57,6 +56,10 @@ fn scope() -> AccountScope {
     AccountScope::new(instance, AccountId::new(ACCOUNT_ID).unwrap())
 }
 
+fn connection_id() -> String {
+    scope().id()
+}
+
 fn connection(transport: Arc<ScriptedTransport>) -> Arc<Connection> {
     let scope = scope();
     let credential = BoundCredential::new(
@@ -71,7 +74,7 @@ fn connection(transport: Arc<ScriptedTransport>) -> Arc<Connection> {
     );
     Arc::new(Connection::new(
         ProviderAccount {
-            connection_id: CONNECTION_ID.to_owned(),
+            connection_id: connection_id(),
             kind: DtoProviderKind::GitHub,
             deployment: ProviderDeployment::Cloud,
             account_id: ACCOUNT_ID.to_owned(),
@@ -118,7 +121,7 @@ fn pull(number: u64, source_branch: &str, head_oid: &str, from_fork: bool) -> Va
 
 fn provider_repository() -> ProviderRepository {
     ProviderRepository {
-        connection_id: CONNECTION_ID.to_owned(),
+        connection_id: connection_id(),
         remote_id: REMOTE_ID.to_owned(),
         full_path: FULL_PATH.to_owned(),
         web_url: "https://github.com/fixture/repository".to_owned(),
@@ -165,7 +168,7 @@ async fn remote_branch_review_scans_a_next_page_before_resolving() {
         resolution,
         ResolveRemoteBranchReviewResolution::Resolved {
             review: WorkspaceReview {
-                connection_id: CONNECTION_ID.to_owned(),
+                connection_id: connection_id(),
                 remote_id: REMOTE_ID.to_owned(),
                 full_path: FULL_PATH.to_owned(),
                 number: 7,

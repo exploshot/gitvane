@@ -428,7 +428,7 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
     let provider = connected_service(
         Arc::clone(&store),
         &target.account,
-        connection_with_transport(&account_scope, transport),
+        connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
     let result = analyze_pull_request_impl(
@@ -480,7 +480,7 @@ async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
     let provider = connected_service(
         Arc::clone(&store),
         &target.account,
-        connection_with_transport(&account_scope, transport),
+        connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
     let result = analyze_pull_request_impl(
@@ -536,7 +536,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     let provider = connected_service(
         Arc::clone(&store),
         &target.account,
-        connection_with_transport(&account_scope, transport),
+        connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
     let review = WorkspaceReview {

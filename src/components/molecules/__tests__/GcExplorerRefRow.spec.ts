@@ -31,11 +31,14 @@ const commands = vi.hoisted(() => ({
   createTag: vi.fn(),
   applyPatch: vi.fn(),
   getCommitIdentity: vi.fn(),
+  resolveRemoteBranchReview: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
+const { useProvidersStore } = await import('@/stores/providers')
 const { useRepositoryStore } = await import('@/stores/repository')
+const { useWorkspaceStore } = await import('@/stores/workspace')
 const GcExplorerRefRow = (await import('@/components/molecules/GcExplorerRefRow.vue')).default
 
 const { labels } = CONTEXT_MENU_COPY
@@ -43,6 +46,11 @@ const writeText = vi.fn()
 const REPO_PATH = '/repo'
 
 const signature: Signature = { name: 'Ada', email: 'ada@example.com', timestamp: 0, offsetMinutes: 0 }
+const providerAccount = {
+  connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null,
+  providerAccountId: 'provider-account:1',
+} as const
 const status: RepositoryStatus = { head: 'main', headSha: 'f00dbeef', detached: false, entries: [] }
 
 function commitNode(sha: string, parents: string[], summary: string): CommitNode {
@@ -122,6 +130,9 @@ beforeEach(() => {
   commands.createTag.mockResolvedValue({ status: 'ok', data: { tagName: 'v1', tagOid: 't1', targetOid: 'a1b2c3', annotated: false } })
   commands.applyPatch.mockResolvedValue({ status: 'ok', data: { appliedPaths: ['a.txt'], conflictedPaths: [], skippedPaths: [] } })
   commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: { name: 'Ada', email: 'ada@example.com' } })
+  commands.resolveRemoteBranchReview.mockResolvedValue({
+    status: 'ok', data: { kind: 'unavailable', reason: 'noMatchingOpenPullRequest' },
+  })
 })
 
 function primeStore(): void {
@@ -230,6 +241,36 @@ describe('GcExplorerRefRow', () => {
     expect(checkout.attributes('disabled')).toBeDefined()
     await checkout.trigger('click')
     expect(wrapper.emitted('checkoutBranch')).toBeUndefined()
+  })
+
+  it('resolves View pull request only after its remote menu opens and opens the returned workspace review', async () => {
+    let resolve!: (value: unknown) => void
+    commands.resolveRemoteBranchReview.mockReturnValue(new Promise(value => { resolve = value }))
+    const providers = useProvidersStore()
+    providers.accounts = [providerAccount]
+    const workspace = useWorkspaceStore()
+    const openReviewTab = vi.spyOn(workspace, 'openReviewTab').mockReturnValue('review-tab')
+    const { wrapper, items } = await openMenu(remoteBranch)
+    expect(commands.resolveRemoteBranchReview).toHaveBeenCalledWith({
+      repoPath: REPO_PATH, remoteRefName: remoteBranch.fullName, expectedOid: remoteBranch.targetSha,
+    })
+    expect(itemFor(items, labels.viewPullRequestOnGitHub).attributes('disabled')).toBeDefined()
+    resolve({
+      status: 'ok', data: {
+        kind: 'resolved', review: { connectionId: providerAccount.connectionId, remoteId: '42', fullPath: 'group/repo', number: 7 },
+      },
+    })
+    await flushPromises()
+    const view = itemFor(wrapper.findAll('[role="menuitem"]'), labels.viewPullRequestOnGitHub)
+    expect(view.attributes('disabled')).toBeUndefined()
+    [
+      labels.pullRequestTo(remoteBranch.fullName), labels.viewPullRequestChanges,
+      labels.reviewOnGitKraken, labels.deleteRef(remoteBranch.fullName),
+    ].forEach((label) => expect(itemFor(wrapper.findAll('[role="menuitem"]'), label).attributes('disabled')).toBeDefined())
+    await view.trigger('click')
+    expect(openReviewTab).toHaveBeenCalledWith({
+      connectionId: providerAccount.connectionId, remoteId: '42', fullPath: 'group/repo', number: 7,
+    }, '#7')
   })
 
   it('copies the branch name', async () => {

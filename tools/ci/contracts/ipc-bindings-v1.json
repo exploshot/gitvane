@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baselineCommit": "797d36213412c47497199a9a9d09647b29a569c4",
+  "baselineCommit": "501c3ea661d851c62a55aa1f3e0586f4c0762c25",
   "commandCount": 203,
   "commands": [
     "list_issue_tracker_connections",
@@ -207,6 +207,6 @@
     "remove_branch_and_worktree",
     "undo_branch_removal"
   ],
-  "byteLength": 134555,
-  "sha256": "e2b56943836ba7c7a5081cc4d0397b849826b137a58c91861475362b3be36802"
+  "byteLength": 137887,
+  "sha256": "255efa004deef1f0192a4a0ebbb53a3208f50093841263ed6ef292d4594dbb4b"
 }

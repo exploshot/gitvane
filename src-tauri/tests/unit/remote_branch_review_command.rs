@@ -23,6 +23,7 @@ use crate::ipc::dispatch::{
     grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
     GrantSource,
 };
+use crate::provider_commands::{Adapter, Connection};
 
 const CONNECTION_ID: &str = "remote-branch-review-command";
 const REMOTE_ID: &str = "42";
@@ -73,6 +74,10 @@ impl BlockingTransport {
 
     fn resume(&self) {
         self.resume.notify_one();
+    }
+
+    fn assert_exhausted(&self) {
+        assert!(self.replies.lock().unwrap().is_empty(), "provider replies remain");
     }
 }
 

@@ -1154,6 +1154,8 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
     );
 
     let dispatched = dispatched_commands(&universe);
+    let repository_provider_link_source = parse("src/repository_provider_link_commands.rs");
+    let helpers = free_functions(&repository_provider_link_source);
     for name in &scoped_target {
         assert!(
             dispatched.contains(name),
@@ -1193,7 +1195,6 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             "{name} must delegate to {REMOTE_BRANCH_REVIEW_IMPL}; a payload path cannot be \
              treated as an opaque exception"
         );
-        let helpers = free_functions(&parse("src/repository_provider_link_commands.rs"));
         let implementation = helpers
             .get(REMOTE_BRANCH_REVIEW_IMPL)
             .unwrap_or_else(|| panic!("{REMOTE_BRANCH_REVIEW_IMPL} is not defined"));

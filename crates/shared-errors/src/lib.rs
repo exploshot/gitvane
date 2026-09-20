@@ -334,6 +334,30 @@ pub enum Error {
         original: Box<Error>,
         rollback_detail: String,
     },
+
+    #[error("lease settlement '{operation}' preserved primary failure ({primary}) and cleanup failure ({cleanup})")]
+    LeaseSettlement {
+        operation: &'static str,
+        #[source]
+        primary: Box<Error>,
+        cleanup: Box<Error>,
+    },
+}
+
+impl Error {
+    pub fn primary(&self) -> Option<&Error> {
+        match self {
+            Self::LeaseSettlement { primary, .. } => Some(primary),
+            _ => None,
+        }
+    }
+
+    pub fn cleanup(&self) -> Option<&Error> {
+        match self {
+            Self::LeaseSettlement { cleanup, .. } => Some(cleanup),
+            _ => None,
+        }
+    }
 }
 
 pub type Result<T> = core::result::Result<T, Error>;

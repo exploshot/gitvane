@@ -183,6 +183,7 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         | Error::BranchHygiene { .. }
         | Error::BranchRemoval { .. }
         | Error::SavedPrView { .. }
+        | Error::LeaseSettlement { .. }
         | Error::RepositoryConfiguration { .. }
         | Error::SubmoduleUrlUnusable { .. }
         | Error::SubtreeTrailerMalformed { .. }

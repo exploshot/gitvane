@@ -514,6 +514,17 @@ impl SqlStore {
         .await
     }
 
+    #[cfg(feature = "test-support")]
+    pub async fn test_delete_repository_provider_link(
+        &self,
+        local_repository_id: RecordId,
+    ) -> Result<usize> {
+        self.call(move |connection| {
+            store::test_delete_repository_provider_link(connection, &local_repository_id)
+        })
+        .await
+    }
+
     pub async fn upsert_pull_request(
         &self,
         record: PullRequestRecord,

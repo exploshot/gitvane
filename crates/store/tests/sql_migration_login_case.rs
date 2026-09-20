@@ -26,6 +26,8 @@ const SET_ACCOUNT_LOGIN: &str = "UPDATE provider_account SET login = ?";
 const REVIEWER_INSERT: &str =
     "INSERT INTO pull_request_reviewer (pull_request_id, reviewer_kind, reviewer_login, review_state) \
      VALUES (?, ?, ?, ?)";
+const PULL_REQUEST_INSERT: &str =
+    "INSERT INTO pull_request (id, provider_repository_id, remote_pull_request_id, number, title, state, head_oid, fetched_at, base_oid, author, labels_json, review_decision, provider_updated_at) VALUES (?, ?, ?, ?, ?, 'open', ?, ?, NULL, NULL, NULL, NULL, NULL)";
 
 #[derive(QueryableByName, Debug, PartialEq, Eq)]
 struct RawReviewer {
@@ -40,22 +42,39 @@ struct RawAccountLogin {
 }
 
 fn insert_legacy_chain(connection: &mut SqliteConnection) {
-    store::upsert_repository(connection, &sql_support::repository()).expect("repository written");
-    store::upsert_worktree(connection, &sql_support::worktree()).expect("worktree written");
-    store::upsert_provider_account(connection, &sql_support::provider_account())
-        .expect("account written");
-    store::upsert_provider_repository(connection, &sql_support::provider_repository())
-        .expect("provider repository written");
+    crate::sql_support::seed_chain_before_review_publication(
+        connection,
+        &sql_support::seeded_oid("aa"),
+    );
+    diesel::sql_query("DELETE FROM pull_request")
+        .execute(connection)
+        .expect("default pull request removed");
 
     let mut first_pr = sql_support::pull_request(&sql_support::seeded_oid("aa"));
     first_pr.id = seeded_id(FIRST_PULL_REQUEST_SEED);
-    store::upsert_pull_request(connection, &first_pr).expect("first pr written");
+    insert_pull_request_before_review_publication(connection, &first_pr);
 
     let mut second_pr = sql_support::pull_request(&sql_support::seeded_oid("bb"));
     second_pr.id = seeded_id(SECOND_PULL_REQUEST_SEED);
     second_pr.number = SECOND_PULL_REQUEST_NUMBER;
     second_pr.remote_pull_request_id = SECOND_REMOTE_PULL_REQUEST_ID.to_string();
-    store::upsert_pull_request(connection, &second_pr).expect("second pr written");
+    insert_pull_request_before_review_publication(connection, &second_pr);
+}
+
+fn insert_pull_request_before_review_publication(
+    connection: &mut SqliteConnection,
+    pull_request: &store::PullRequestRecord,
+) {
+    diesel::sql_query(PULL_REQUEST_INSERT)
+        .bind::<diesel::sql_types::Text, _>(pull_request.id.as_str())
+        .bind::<diesel::sql_types::Text, _>(pull_request.provider_repository_id.as_str())
+        .bind::<diesel::sql_types::Text, _>(pull_request.remote_pull_request_id.as_str())
+        .bind::<diesel::sql_types::Integer, _>(pull_request.number)
+        .bind::<diesel::sql_types::Text, _>(pull_request.title.as_str())
+        .bind::<diesel::sql_types::Text, _>(pull_request.head_oid.as_str())
+        .bind::<diesel::sql_types::BigInt, _>(pull_request.fetched_at)
+        .execute(connection)
+        .expect("historical pull request written");
 }
 
 fn insert_reviewer_raw(

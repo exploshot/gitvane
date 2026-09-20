@@ -1191,7 +1191,7 @@ impl ReadHandler for DaemonReadBinding {
                         operation,
                         Some(job.clone()),
                         gate,
-                        checkpoint,
+                        move |_| checkpoint(),
                     )
                     .await
                     .map(RepositoryResult::Transport)

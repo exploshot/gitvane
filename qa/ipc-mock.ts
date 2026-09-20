@@ -25,6 +25,7 @@ import type {
   GraphPage,
   HistoryIndexStatus,
   IpcError,
+  InboxRanking,
   JobProgress,
   LinkedProviderRepository,
   MergeConflict,
@@ -61,6 +62,10 @@ import type {
   RepositoryStatus,
   RepositoryWatchSubscription,
   ReverseRepositoryLinkResolution,
+  ReviewAnalysis,
+  ReviewAnalysisScope,
+  ReviewDensity,
+  ReviewNodeId,
   ReviewTabRepositoryResolution,
   SshConfigHosts,
   StoreIdentity,
@@ -109,6 +114,67 @@ const STACK_JOIN_POSITION_INDEX = 1
 const STACK_JOIN_POSITION_COUNT = 2
 const STACK_OPERATION_ID = '00000000-0000-4000-8000-000000000001'
 const STACK_TIMESTAMP_MS = 1788512400000
+const REVIEW_SCOPE: ReviewAnalysisScope = {
+  providerKind: 'gitHub',
+  providerAccountId: 'qa-review-account',
+  providerRepositoryId: 'qa-review-repository',
+  pullRequestId: 'qa-review-pull-request',
+  baseOid: ROOT_SHA,
+  headOid: HEAD_SHA,
+}
+const REVIEW_DENSITY: ReviewDensity = '1x'
+const REVIEW_EXPANDED_NODES: ReviewNodeId[] = []
+const REVIEW_ANALYSIS: ReviewAnalysis = {
+  schemaVersion: 'pr-review-analysis/v1',
+  scope: REVIEW_SCOPE,
+  intent: 'Review the QA fixture',
+  summary: 'A cached QA analysis is available.',
+  confidence: null,
+  stacks: [],
+  files: [],
+  fileTree: [],
+}
+const REVIEW_INBOX_RANKING: InboxRanking = {
+  policyVersion: 1,
+  evaluatedAt: STACK_TIMESTAMP_MS,
+  rows: [],
+  accounts: [],
+  truncated: false,
+}
+
+function reviewFileDiff(): DiffFile {
+  return {
+    context: {
+      id: 'qa-review-file-context',
+      target: { kind: 'treeToTree', oldSha: ROOT_SHA, newSha: HEAD_SHA },
+      oldPathBytes: null,
+      newPathBytes: [113, 97, 47, 114, 101, 118, 105, 101, 119, 46, 109, 100],
+      oldLineCount: 0,
+      newLineCount: 1,
+    },
+    contextUnavailableReason: null,
+    oldPath: null,
+    newPath: 'qa/review.md',
+    status: 'added',
+    binary: false,
+    hunks: [{
+      selection: null,
+      header: '@@ -0,0 +1 @@',
+      oldStart: 0,
+      oldLines: 0,
+      newStart: 1,
+      newLines: 1,
+      lines: [{
+        origin: 'addition',
+        oldLineno: null,
+        newLineno: 1,
+        content: 'QA review fixture\\n',
+        rawContent: [81, 65, 32, 114, 101, 118, 105, 101, 119, 32, 102, 105, 120, 116, 117, 114, 101, 10],
+      }],
+    }],
+  }
+}
+
 const STACK_EDGE: StackEdge = {
   childBranch: STACK_BRANCH, parentBranch: MAIN_BRANCH, forkOid: ROOT_SHA, primary: true,
 }
@@ -345,6 +411,14 @@ export function noFixtureMessage(command: string): string {
 }
 
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
+  analyze_pull_request: (): ReviewAnalysis => REVIEW_ANALYSIS,
+  get_review_analysis: (): ReviewAnalysis => REVIEW_ANALYSIS,
+  get_review_density: (): ReviewDensity => REVIEW_DENSITY,
+  set_review_density: (): ReviewDensity => REVIEW_DENSITY,
+  get_review_node_expansions: (): ReviewNodeId[] => REVIEW_EXPANDED_NODES,
+  set_review_node_expanded: (): ReviewNodeId[] => REVIEW_EXPANDED_NODES,
+  rank_pull_request_inbox: (): InboxRanking => REVIEW_INBOX_RANKING,
+  get_review_file_diff: reviewFileDiff,
   list_stacks_for_repository: (): Stack[] => [stackFixture()],
   get_stack: stackFixture,
   create_stack: stackFixture,

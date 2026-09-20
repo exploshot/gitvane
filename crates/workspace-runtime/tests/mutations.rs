@@ -1,4 +1,7 @@
 use shared_errors::Error;
+#[path = "common/guarded_execution.rs"]
+mod guarded_execution;
+use guarded_execution::execute_mutation;
 use shared_types::{
     BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, CheckoutRequest, CommitRequest,
     DiffTarget, JobId, JobPhase, Signature,
@@ -6,7 +9,7 @@ use shared_types::{
 use std::sync::Arc;
 use std::time::Duration;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
-use workspace_runtime::mutations::{execute_mutation, MutationOperation, MutationResult};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };

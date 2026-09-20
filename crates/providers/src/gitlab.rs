@@ -150,6 +150,20 @@ impl GitlabAdapter {
             repository.remote_id(),
         )
     }
+
+    async fn change_request_once(
+        &self,
+        repository: &RepositoryIdentity,
+        number: u64,
+    ) -> Result<ChangeRequest> {
+        let mut path = self.repository_path(repository)?;
+        path.extend(["merge_requests".into(), positive_number(number)?]);
+        parse_change_request(
+            &self.client.get_once(&borrow_path(&path)).await?,
+            self.scope().instance(),
+            repository.remote_id(),
+        )
+    }
     pub async fn changed_files(
         &self,
         repository: &RepositoryIdentity,
@@ -327,15 +341,21 @@ impl GitlabAdapter {
             WriteOutcome::Confirmed(_) => None,
             WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
         };
-        let verified = self.change_request(repository, number).await?;
-        confirm_retarget(
+        let verified = match self.change_request_once(repository, number).await {
+            Ok(verified) => verified,
+            Err(_) => return Ok(WriteOutcome::uncertain()),
+        };
+        match confirm_retarget(
             verified,
             &expected_head,
             &target_branch,
             number,
             fault,
             self.scope().instance().kind().label(),
-        )
+        ) {
+            Ok(outcome) => Ok(outcome),
+            Err(_) => Ok(WriteOutcome::uncertain()),
+        }
     }
     // see NGG-378: PUT description; re-read the MR and compare, no retry.
     pub async fn update_description(

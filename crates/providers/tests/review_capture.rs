@@ -138,6 +138,13 @@ fn github_pull(count: u64, head: &str) -> Value {
     })
 }
 
+fn github_repository() -> Value {
+    json!({
+        "id":42,"full_name":"group/project","fork":false,
+        "html_url":"https://github.com/group/project"
+    })
+}
+
 fn github_file(index: usize, omit_patch_with_unknown_field: bool) -> Value {
     let mut value = json!({
         "filename":format!("src/{index}.rs"),"status":"modified","additions":1,"deletions":1,
@@ -205,12 +212,15 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
     first[1]["status"] = Value::String("renamed".to_owned());
     first[1]["previous_filename"] = Value::String("src/previous.rs".to_owned());
     first[1].as_object_mut().unwrap().remove("patch");
-    let next = "https://api.github.com:443/repos/group/project/pulls/7/files?per_page=100&page=2";
+    let next = "https://api.github.com:443/repositories/42/pulls/7/files?per_page=100&page=2";
     let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
         response(github_pull(1_001, HEAD)),
         response(compare()),
+        response(github_repository()),
         paged_response(Value::Array(first), Some(next)),
         response(json!([github_file(1_000, false)])),
+        response(github_repository()),
         response(github_pull(1_001, HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -229,7 +239,7 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
     assert_eq!(capture.inventory_provenance.expected_file_count, 1_001);
     assert!(capture.inventory_provenance.terminal_page_observed);
     assert_eq!(
-        transport.request_paths()[1],
+        transport.request_paths()[2],
         format!("/repos/group/project/compare/{BASE}...{HEAD}"),
     );
     transport.assert_consumed();
@@ -238,8 +248,11 @@ async fn github_collects_a_cross_fork_1001_file_inventory_with_a_pinned_sha_comp
 #[tokio::test]
 async fn github_refuses_the_2001st_file_before_file_page_traversal() {
     let scope = github_scope();
-    let transport =
-        ScriptedTransport::new(vec![response(github_pull(2_001, HEAD)), response(compare())]);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
+        response(github_pull(2_001, HEAD)),
+        response(compare()),
+    ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.capture_review_inventory(&repository(&scope), 7).await.unwrap();
     assert_eq!(
@@ -255,9 +268,12 @@ async fn github_refuses_the_2001st_file_before_file_page_traversal() {
 async fn github_rejects_a_same_file_inventory_when_the_head_changes_before_the_final_read() {
     let scope = github_scope();
     let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
         response(github_pull(1, HEAD)),
         response(compare()),
+        response(github_repository()),
         response(json!([github_file(0, false)])),
+        response(github_repository()),
         response(github_pull(1, MOVED_HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -275,9 +291,12 @@ async fn github_rejects_a_same_head_retarget_before_returning_the_capture() {
     let mut retargeted = github_pull(1, HEAD);
     retargeted["base"]["ref"] = Value::String("release".to_owned());
     let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
         response(github_pull(1, HEAD)),
         response(compare()),
+        response(github_repository()),
         response(json!([github_file(0, false)])),
+        response(github_repository()),
         response(retargeted),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -295,9 +314,12 @@ async fn github_rejects_a_final_response_with_a_different_provider_request_ident
     let mut changed_identity = github_pull(1, HEAD);
     changed_identity["id"] = Value::from(901);
     let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
         response(github_pull(1, HEAD)),
         response(compare()),
+        response(github_repository()),
         response(json!([github_file(0, false)])),
+        response(github_repository()),
         response(changed_identity),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -313,9 +335,12 @@ async fn github_rejects_a_final_response_with_a_different_provider_request_ident
 async fn github_rejects_a_final_response_with_a_different_declared_file_count() {
     let scope = github_scope();
     let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
         response(github_pull(1, HEAD)),
         response(compare()),
+        response(github_repository()),
         response(json!([github_file(0, false)])),
+        response(github_repository()),
         response(github_pull(2, HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -331,9 +356,12 @@ async fn github_rejects_a_final_response_with_a_different_declared_file_count() 
 async fn github_rejects_duplicate_provider_paths() {
     let scope = github_scope();
     let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
         response(github_pull(2, HEAD)),
         response(compare()),
+        response(github_repository()),
         response(json!([github_file(0, false), github_file(0, false)])),
+        response(github_repository()),
         response(github_pull(2, HEAD)),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
@@ -351,6 +379,7 @@ async fn github_rejects_duplicate_provider_paths() {
 async fn github_refuses_an_unresolvable_cross_fork_compare_candidate() {
     let scope = github_scope();
     let transport = ScriptedTransport::new(vec![
+        response(github_repository()),
         response(github_pull(1, HEAD)),
         status(StatusCode::UNPROCESSABLE_ENTITY),
     ]);

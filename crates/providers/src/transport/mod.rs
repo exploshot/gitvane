@@ -685,6 +685,24 @@ impl ApiClient {
         decode_response(&response)
     }
 
+    pub(crate) async fn get_once(&self, segments: &[&str]) -> Result<Value> {
+        let url = self.credential.origin().resolve(segments, &[])?;
+        let now = self.clock.now()?;
+        let verdict = self.rate_limits.verdict(self.scope(), &now)?;
+        if let RateLimitStatus::Limited { retry_in_seconds, .. } = verdict.status {
+            return Err(rate_limited(
+                self.scope().instance().kind().label(),
+                retry_in_seconds,
+                &verdict.header_faults,
+            ));
+        }
+        let request = self.signed_request(&Method::GET, &url, None, &HeaderMap::new()).await?;
+        let response = self.transport.send(request).await.map_err(|fault| fault.error)?;
+        self.observe_delivery(&response)?;
+        self.check_status(&response)?;
+        decode_response(&response)
+    }
+
     pub(crate) async fn get_with_query(
         &self,
         segments: &[&str],

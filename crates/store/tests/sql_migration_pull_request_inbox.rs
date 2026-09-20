@@ -5,8 +5,8 @@ use diesel::prelude::*;
 
 use crate::sql_support::{
     added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through,
-    scratch, seed_chain, seeded_id, seeded_oid, user_table_names, PROVIDER_ACCOUNT_ID_SEED,
-    PULL_REQUEST_ID_SEED,
+    scratch, seed_chain_before_review_publication, seeded_id, seeded_oid, user_table_names,
+    PROVIDER_ACCOUNT_ID_SEED, PULL_REQUEST_ID_SEED,
 };
 
 const INBOX_VERSION: &str = "00000000000017";
@@ -70,7 +70,7 @@ fn upgrading_past_the_inbox_migration_adds_its_tables_to_a_populated_database() 
         );
     }
 
-    seed_chain(&mut connection, &seeded_oid(HEAD_SEED));
+    seed_chain_before_review_publication(&mut connection, &seeded_oid(HEAD_SEED));
     let before = pull_request_ids(&mut connection);
     assert_eq!(before, vec![seeded_id(PULL_REQUEST_ID_SEED).as_str().to_string()]);
 
@@ -138,7 +138,7 @@ fn the_validator_table_requires_at_least_one_validator() {
 fn reverting_the_inbox_migration_drops_its_tables_and_index_and_keeps_every_pull_request() {
     let directory = scratch();
     let mut connection = open_before_durable(directory.path());
-    seed_chain(&mut connection, &seeded_oid(HEAD_SEED));
+    seed_chain_before_review_publication(&mut connection, &seeded_oid(HEAD_SEED));
     insert_validator(&mut connection, REQUEST_KEY, Some("\"etag\""), None).expect("validator row");
     revert_after(&mut connection, INBOX_VERSION);
 

@@ -7,7 +7,7 @@ import { CONTEXT_MENU_COPY, CONTEXT_MENU_GEOMETRY, CONTEXT_MENU_KEYS } from '@/c
 import type { ContextMenuAction, ContextMenuCommand } from '@/constants/contextMenu'
 
 const props = withDefaults(defineProps<{ actions: readonly ContextMenuAction[]; as?: string }>(), { as: 'div' })
-const emit = defineEmits<{ select: [id: string] }>()
+const emit = defineEmits<{ select: [id: string]; open: []; close: [] }>()
 
 const open = ref(false)
 const left = ref(0)
@@ -42,6 +42,7 @@ function close(restore = false): void {
   const wasOpen = open.value
   open.value = false
   removeListeners()
+  if (wasOpen) emit('close')
   if (!restore || !wasOpen) return
   const invoker = trigger.value
   if (invoker !== null && invoker.isConnected) invoker.focus()
@@ -127,6 +128,7 @@ function onContextMenu(event: MouseEvent): void {
     if (!open.value) return
     place()
     focusAt(0)
+    emit('open')
   })
 }
 

@@ -1,9 +1,12 @@
 use shared_types::{
     DestructiveOperation, HistoryEdit, ResetMode, ResetRequest, RevertRequest, TagCreateRequest,
 };
+#[path = "common/guarded_execution.rs"]
+mod guarded_execution;
+use guarded_execution::execute_mutation;
 use std::sync::Arc;
 use workspace_runtime::jobs::GitScheduler;
-use workspace_runtime::mutations::{execute_mutation, MutationOperation};
+use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{execute_read, ReadOperation, ReadServices};
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,

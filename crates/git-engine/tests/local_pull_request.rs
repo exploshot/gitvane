@@ -249,6 +249,12 @@ fn replace_local_ref(repository: &Repository, id: &str, oid: Oid) {
     repository.reference(&local_ref(id), oid, true, METADATA_REFLOG).unwrap();
 }
 
+fn replace_local_ref_with_missing_target(repository: &Repository, id: &str, oid: Oid) {
+    let reference = repository.path().join(local_ref(id));
+    std::fs::create_dir_all(reference.parent().unwrap()).unwrap();
+    std::fs::write(reference, format!("{oid}\n")).unwrap();
+}
+
 fn metadata_tree_and_manifest(repository: &Repository, oid: Oid) -> (Oid, Oid, Vec<u8>) {
     let metadata = repository.find_commit(oid).unwrap();
     let tree = metadata.tree().unwrap();
@@ -1045,7 +1051,7 @@ fn hostile_stored_local_pull_request_matrix_refuses_whole_list() {
     let wrong_entry = fixture_with_valid_list_population();
     let wrong_tree = wrong_entry.repository.treebuilder(None).unwrap().write().unwrap();
     let mut builder = wrong_entry.repository.treebuilder(None).unwrap();
-    builder.insert(MANIFEST_NAME, wrong_tree, FILE_MODE).unwrap();
+    builder.insert(MANIFEST_NAME, wrong_tree, 0o040000).unwrap();
     let wrong_entry_oid = metadata_commit_with_tree(
         &wrong_entry.repository,
         builder.write().unwrap(),
@@ -1059,7 +1065,7 @@ fn hostile_stored_local_pull_request_matrix_refuses_whole_list() {
 
     let missing_target = fixture_with_valid_list_population();
     let absent = Oid::from_str("1111111111111111111111111111111111111111").unwrap();
-    replace_local_ref(&missing_target.repository, "bad", absent);
+    replace_local_ref_with_missing_target(&missing_target.repository, "bad", absent);
     assert!(matches!(
         refused_whole_list(&missing_target),
         LocalPullRequestCorruption::MissingObject { object: "metadata commit" }

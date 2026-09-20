@@ -497,8 +497,8 @@ fn exact_origin(origin: DiffLineOrigin) -> ReviewDiffLineOrigin {
 fn no_newline_origin(origin: DiffLineOrigin) -> ReviewDiffLineOrigin {
     match origin {
         DiffLineOrigin::Context => ReviewDiffLineOrigin::ContextNoNewline,
-        DiffLineOrigin::Addition => ReviewDiffLineOrigin::AdditionNoNewline,
-        DiffLineOrigin::Deletion => ReviewDiffLineOrigin::DeletionNoNewline,
+        DiffLineOrigin::Addition => ReviewDiffLineOrigin::DeletionNoNewline,
+        DiffLineOrigin::Deletion => ReviewDiffLineOrigin::AdditionNoNewline,
     }
 }
 

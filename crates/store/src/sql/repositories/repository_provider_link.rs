@@ -13,10 +13,26 @@ const LOCAL_KEY_OWNED_ELSEWHERE: &str =
     "local repository is already linked to a different provider repository";
 const PROVIDER_KEY_OWNED_ELSEWHERE: &str =
     "provider repository is already linked to a different local repository";
+const DELETE_OPERATION: &str = "repository_provider_link_test_delete";
 
 pub(crate) struct RepositoryProviderLinkRepository;
 
 impl RepositoryProviderLinkRepository {
+    #[cfg(feature = "test-support")]
+    pub(crate) fn delete_by_local_repository(
+        conn: &mut SqliteConnection,
+        local_repository_id: &RecordId,
+    ) -> Result<usize> {
+        use crate::sql::schema::repository_provider_link::dsl as link_dsl;
+
+        diesel::delete(
+            link_dsl::repository_provider_link
+                .filter(link_dsl::local_repository_id.eq(local_repository_id)),
+        )
+        .execute(conn)
+        .map_err(|error| map_backend_error(DELETE_OPERATION, REPOSITORY_PROVIDER_LINK_TABLE, error))
+    }
+
     pub(crate) fn upsert(
         conn: &mut SqliteConnection,
         record: &RepositoryProviderLinkRecord,

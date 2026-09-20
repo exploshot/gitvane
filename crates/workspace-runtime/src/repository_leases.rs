@@ -15,7 +15,9 @@ use std::sync::Arc;
 
 const LOCK: &str = "gitvane-lease.lock";
 const CONTROL: &str = "gitvane-lease-control";
-const MODE: Mode = Mode::RUSR | Mode::WUSR;
+fn mode() -> Mode {
+    Mode::RUSR | Mode::WUSR
+}
 const LOCK_SLOT: usize = 2048;
 const HEADER: usize = 512;
 const FRAME: usize = 8192;
@@ -361,8 +363,12 @@ fn lock_state(
     backend: &RepositoryLocalLeaseBackend,
     instance: String,
 ) -> LeaseResult<(File, LockState)> {
-    match openat(&*backend.directory, LOCK, OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW, MODE)
-    {
+    match openat(
+        &*backend.directory,
+        LOCK,
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    ) {
         Ok(file) => {
             let file: File = file.into();
             regular(&file)?;
@@ -379,7 +385,7 @@ fn lock_state(
                 &*backend.directory,
                 LOCK,
                 OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-                MODE,
+                mode(),
             )
             .map_err(io)?;
             let mut file: File = file.into();
@@ -409,9 +415,13 @@ fn lock_state(
     }
 }
 fn existing_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<(File, LockState)> {
-    let file =
-        openat(&*backend.directory, LOCK, OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW, MODE)
-            .map_err(io)?;
+    let file = openat(
+        &*backend.directory,
+        LOCK,
+        OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
+        mode(),
+    )
+    .map_err(io)?;
     let file: File = file.into();
     regular(&file)?;
     let state = lock(&file)?;
@@ -440,7 +450,7 @@ fn control_state(
                 &*backend.directory,
                 CONTROL,
                 OFlags::RDWR | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-                MODE,
+                mode(),
             )
             .map_err(io)?;
             let file: File = file.into();
@@ -451,7 +461,7 @@ fn control_state(
                 format: LOCK_FORMAT,
                 version: LOCK_FORMAT,
                 sequence: state.sequence.checked_add(1).ok_or(LeaseError::GenerationExhausted)?,
-                instance: state.instance,
+                instance: state.instance.clone(),
                 lock: state.lock,
                 stage: Stage::Bound(id(&file)?),
             };
@@ -481,7 +491,7 @@ fn existing_control(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<File> 
         &*backend.directory,
         CONTROL,
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
-        MODE,
+        mode(),
     )
     .map_err(io)?;
     let file: File = file.into();

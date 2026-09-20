@@ -14,6 +14,7 @@ MIN_BINDINGS_BYTES = 100_000
 SHA256_PATTERN = re.compile(r"[0-9a-f]{64}")
 COMMIT_PATTERN = re.compile(r"[0-9a-f]{40}")
 COMMAND_PATTERN = re.compile(r"[a-z][a-z0-9_]*")
+TICKET_PATTERN = re.compile(r"NGG-[1-9][0-9]*")
 INVOKE_PATTERN = re.compile(rb'TAURI_INVOKE\("([a-z][a-z0-9_]*)"')
 MANIFEST_FIELDS = {
     "version",
@@ -23,6 +24,10 @@ MANIFEST_FIELDS = {
     "byteLength",
     "sha256",
 }
+COMPARED_FIELDS = ("commandCount", "commands", "byteLength", "sha256")
+GENERATED_SUBJECT = "generated bindings"
+BASELINE_SUBJECT = "baseline bindings"
+REBASELINE_HINT = "an intentional change requires IPC_REBASELINE_TICKET=NGG-<id>"
 
 
 class ContractError(Exception):
@@ -40,29 +45,52 @@ def read_regular_file(path: Path, subject: str) -> bytes:
     return content
 
 
-def binding_facts(path: Path) -> dict[str, object]:
-    content = read_regular_file(path, "generated bindings")
+def bindings_content(path: Path, subject: str) -> bytes:
+    content = read_regular_file(path, subject)
     if len(content) < MIN_BINDINGS_BYTES:
         raise ContractError(
-            f"generated bindings have {len(content)} bytes; expected at least {MIN_BINDINGS_BYTES}"
+            f"{subject} have {len(content)} bytes; expected at least {MIN_BINDINGS_BYTES}"
         )
+    return content
+
+
+def command_inventory(content: bytes, subject: str) -> list[str]:
     commands = [match.decode("ascii") for match in INVOKE_PATTERN.findall(content)]
     if not commands:
-        raise ContractError("generated bindings contain no Tauri command invocations")
+        raise ContractError(f"{subject} contain no Tauri command invocations")
     unique = set(commands)
     if len(unique) != len(commands):
         duplicates = sorted(name for name in unique if commands.count(name) > 1)
-        raise ContractError(f"generated bindings contain duplicate commands: {duplicates}")
-    if len(commands) != EXPECTED_COMMAND_COUNT:
-        raise ContractError(
-            f"generated bindings contain {len(commands)} commands; expected {EXPECTED_COMMAND_COUNT}"
-        )
+        raise ContractError(f"{subject} contain duplicate commands: {duplicates}")
+    return commands
+
+
+def facts(content: bytes, commands: list[str]) -> dict[str, object]:
     return {
         "commandCount": len(commands),
         "commands": commands,
         "byteLength": len(content),
         "sha256": hashlib.sha256(content).hexdigest(),
     }
+
+
+def binding_facts(path: Path) -> dict[str, object]:
+    content = bindings_content(path, GENERATED_SUBJECT)
+    commands = command_inventory(content, GENERATED_SUBJECT)
+    if len(commands) != EXPECTED_COMMAND_COUNT:
+        raise ContractError(
+            f"{GENERATED_SUBJECT} contain {len(commands)} commands; expected {EXPECTED_COMMAND_COUNT}"
+        )
+    return facts(content, commands)
+
+
+def baseline_facts(path: Path) -> dict[str, object]:
+    content = bindings_content(path, BASELINE_SUBJECT)
+    return facts(content, command_inventory(content, BASELINE_SUBJECT))
+
+
+def differences(expected: dict[str, object], actual: dict[str, object]) -> list[str]:
+    return [field for field in COMPARED_FIELDS if expected[field] != actual[field]]
 
 
 def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
@@ -133,14 +161,52 @@ def write_manifest(path: Path, value: dict[str, object]) -> None:
         temporary.unlink(missing_ok=True)
 
 
-def capture(bindings: Path, baseline_commit_metadata: str, output: Path) -> None:
+def report_rebaseline(
+    ticket: str, baseline: dict[str, object], actual: dict[str, object]
+) -> None:
+    added = sorted(set(actual["commands"]) - set(baseline["commands"]))
+    removed = sorted(set(baseline["commands"]) - set(actual["commands"]))
+    print(f"ipc-bindings-contract: rebaseline {ticket}")
+    print(
+        f"ipc-bindings-contract: baseline sha256 {baseline['sha256']} "
+        f"bytes {baseline['byteLength']} commands {baseline['commandCount']}"
+    )
+    print(
+        f"ipc-bindings-contract: captured sha256 {actual['sha256']} "
+        f"bytes {actual['byteLength']} commands {actual['commandCount']}"
+    )
+    print(f"ipc-bindings-contract: commands added {added} removed {removed}")
+
+
+def capture(
+    bindings: Path,
+    baseline_bindings: Path,
+    baseline_commit_metadata: str,
+    rebaseline_ticket: str,
+    output: Path,
+) -> None:
     if COMMIT_PATTERN.fullmatch(baseline_commit_metadata) is None:
         raise ContractError("baseline commit metadata must be a full lowercase commit SHA")
-    facts = binding_facts(bindings)
+    if rebaseline_ticket and TICKET_PATTERN.fullmatch(rebaseline_ticket) is None:
+        raise ContractError("rebaseline ticket must name a YouTrack issue such as NGG-323")
+    actual = binding_facts(bindings)
+    baseline = baseline_facts(baseline_bindings)
+    drift = differences(baseline, actual)
+    if rebaseline_ticket:
+        if not drift:
+            raise ContractError(
+                f"rebaseline {rebaseline_ticket} declares an IPC change, "
+                "but the generated bindings are identical to the baseline"
+            )
+        report_rebaseline(rebaseline_ticket, baseline, actual)
+    elif drift:
+        raise ContractError(
+            f"{GENERATED_SUBJECT} differ from the baseline: {drift}; {REBASELINE_HINT}"
+        )
     value = {
         "version": CONTRACT_VERSION,
         "baselineCommit": baseline_commit_metadata,
-        **facts,
+        **actual,
     }
     write_manifest(output, value)
 
@@ -148,13 +214,9 @@ def capture(bindings: Path, baseline_commit_metadata: str, output: Path) -> None
 def check(bindings: Path, contract: Path) -> None:
     expected = manifest(contract)
     actual = binding_facts(bindings)
-    mismatches = [
-        field
-        for field in ("commandCount", "commands", "byteLength", "sha256")
-        if expected[field] != actual[field]
-    ]
+    mismatches = differences(expected, actual)
     if mismatches:
-        raise ContractError(f"generated bindings differ from the contract: {mismatches}")
+        raise ContractError(f"{GENERATED_SUBJECT} differ from the contract: {mismatches}")
 
 
 def parser() -> argparse.ArgumentParser:
@@ -162,7 +224,9 @@ def parser() -> argparse.ArgumentParser:
     commands = value.add_subparsers(dest="command", required=True)
     capture_command = commands.add_parser("capture")
     capture_command.add_argument("--bindings", type=Path, required=True)
+    capture_command.add_argument("--baseline-bindings", type=Path, required=True)
     capture_command.add_argument("--baseline-commit", required=True)
+    capture_command.add_argument("--rebaseline-ticket", default="")
     capture_command.add_argument("--output", type=Path, required=True)
     check_command = commands.add_parser("check")
     check_command.add_argument("--bindings", type=Path, required=True)
@@ -174,7 +238,13 @@ def main() -> int:
     arguments = parser().parse_args()
     try:
         if arguments.command == "capture":
-            capture(arguments.bindings, arguments.baseline_commit, arguments.output)
+            capture(
+                arguments.bindings,
+                arguments.baseline_bindings,
+                arguments.baseline_commit,
+                arguments.rebaseline_ticket,
+                arguments.output,
+            )
         else:
             check(arguments.bindings, arguments.contract)
     except ContractError as error:

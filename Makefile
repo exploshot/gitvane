@@ -34,7 +34,7 @@ GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 
-.PHONY: fmt lint test test-fe verify-fast verify generate-types capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases
+.PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases
 
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
@@ -70,6 +70,9 @@ test:
 generate-types:
 	$(DAGGER_RUN) generate-types --source=. export --path=src/types/generated
 
+check-ipc-bindings:
+	$(DAGGER_RUN) check-ipc-bindings --source=.
+
 IPC_BINDINGS_CONTRACT := tools/ci/contracts/ipc-bindings-v1.json
 
 capture-ipc-bindings-contract:
@@ -89,6 +92,14 @@ capture-ipc-bindings-contract:
 	git merge-base --is-ancestor "$$baseline" HEAD || { echo "capture-ipc-bindings-contract: baseline must be an ancestor of HEAD" >&2; exit 1; }; \
 	status=$$(git status --porcelain=v1 --untracked-files=all); \
 	test -z "$$status" || { echo "capture-ipc-bindings-contract: worktree must be pristine" >&2; exit 1; }; \
+	ticket="$${IPC_REBASELINE_TICKET:-}"; \
+	manifest_commit="$$baseline"; rebaseline_argument=; \
+	if [ -n "$$ticket" ]; then \
+		printf '%s' "$$ticket" | grep -Eq '^NGG-[1-9][0-9]*$$' || { echo "capture-ipc-bindings-contract: IPC_REBASELINE_TICKET must name a YouTrack issue such as NGG-323" >&2; exit 1; }; \
+		manifest_commit=$$(git rev-parse 'HEAD^{commit}'); \
+		rebaseline_argument="--rebaseline-ticket=$$ticket"; \
+		echo "capture-ipc-bindings-contract: $$ticket declares an intentional IPC change; rebaselining $$baseline to $$manifest_commit"; \
+	fi; \
 	workspace=$$(pwd -P); \
 	baseline_source=$$(mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-baseline.XXXXXX"); \
 	baseline_export=$$(mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-export.XXXXXX"); \
@@ -97,7 +108,7 @@ capture-ipc-bindings-contract:
 	baseline_bindings="$$baseline_export/generated/bindings.ts"; \
 	test -f "$$baseline_bindings" && test ! -L "$$baseline_bindings" && test -s "$$baseline_bindings" || { echo "capture-ipc-bindings-contract: baseline generation produced no regular bindings file" >&2; exit 1; }; \
 	temporary=$$(mktemp "$$workspace/.gate.ipc-bindings-v1.XXXXXX"); \
-	$(DAGGER_CALL) -m "$$workspace/ci" ipc-bindings-contract --source="$$workspace" --baseline-bindings="$$baseline_bindings" --baseline-commit="$$baseline" export --path="$$temporary"; \
+	$(DAGGER_CALL) -m "$$workspace/ci" ipc-bindings-contract --source="$$workspace" --baseline-bindings="$$baseline_bindings" --baseline-commit="$$manifest_commit" $$rebaseline_argument export --path="$$temporary"; \
 	test -s "$$temporary" || { echo "capture-ipc-bindings-contract: capture produced no manifest" >&2; exit 1; }; \
 	mv "$$temporary" "$(IPC_BINDINGS_CONTRACT)"; temporary=
 

@@ -56,6 +56,7 @@ const IPC_BINDINGS_CONTRACT = '/src/tools/ci/contracts/ipc-bindings-v1.json'
 const IPC_BINDINGS_CONTRACT_OUTPUT = '/ipc-bindings-contract.json'
 const IPC_BINDINGS_CONTRACT_TOOL = '/src/tools/ci/ipc_bindings_contract.py'
 const IPC_BASELINE_BINDINGS_PATH = '/ipc-baseline-bindings.ts'
+const IPC_REBASELINE_TICKET = /^NGG-[1-9][0-9]*$/
 const MUSL_IMAGE = 'rust:1.98-alpine3.23@sha256:4743b6231029d726d7a0f81d730a7c9f4eff23225a4499c01e275efb5e260235'
 const MUSL_RUNTIME_IMAGE = 'alpine:3.23@sha256:fd791d74b68913cbb027c6546007b3f0d3bc45125f797758156952bc2d6daf40'
 const MUSL_PACKAGES = ['build-base', 'musl-dev', 'pkgconf', 'openssl-dev', 'openssl-libs-static', 'zlib-dev', 'zlib-static', 'python3', 'git']
@@ -267,7 +268,7 @@ export class Ci {
       .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
   }
 
-  private generatedTypes(source: Directory): Directory {
+  private checkedGeneratedTypes(source: Directory): Container {
     return this.rawGeneratedTypes(source)
       .withExec([
         'python3',
@@ -278,7 +279,10 @@ export class Ci {
         '--contract',
         IPC_BINDINGS_CONTRACT,
       ])
-      .directory(GENERATED_TYPES_PATH)
+  }
+
+  private generatedTypes(source: Directory): Directory {
+    return this.checkedGeneratedTypes(source).directory(GENERATED_TYPES_PATH)
   }
 
   private frontendContainer(source: Directory): Container {
@@ -684,7 +688,12 @@ export class Ci {
 
   @func()
   generateTypes(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Directory {
-    return this.generatedTypes(source)
+    return this.rawGeneratedTypes(source).directory(GENERATED_TYPES_PATH)
+  }
+
+  @func()
+  async checkIpcBindings(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return this.checkedGeneratedTypes(source).stdout()
   }
 
   @func()
@@ -692,21 +701,28 @@ export class Ci {
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     baselineBindings: File,
     baselineCommit: string,
+    rebaselineTicket: string = '',
   ): File {
     if (!/^[0-9a-f]{40}$/.test(baselineCommit)) {
       throw new Error('baseline commit metadata must be a 40-character lowercase Git commit ID')
     }
+    if (rebaselineTicket.length > 0 && !IPC_REBASELINE_TICKET.test(rebaselineTicket)) {
+      throw new Error('rebaseline ticket must name a YouTrack issue such as NGG-323')
+    }
     return this.rawGeneratedTypes(source)
       .withFile(IPC_BASELINE_BINDINGS_PATH, baselineBindings)
-      .withExec(['cmp', '--', IPC_BASELINE_BINDINGS_PATH, GENERATED_BINDINGS_PATH])
       .withExec([
         'python3',
         IPC_BINDINGS_CONTRACT_TOOL,
         'capture',
         '--bindings',
         GENERATED_BINDINGS_PATH,
+        '--baseline-bindings',
+        IPC_BASELINE_BINDINGS_PATH,
         '--baseline-commit',
         baselineCommit,
+        '--rebaseline-ticket',
+        rebaselineTicket,
         '--output',
         IPC_BINDINGS_CONTRACT_OUTPUT,
       ])

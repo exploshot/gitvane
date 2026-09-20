@@ -1,3 +1,4 @@
+import importlib.util
 import json
 from pathlib import Path
 import subprocess
@@ -11,6 +12,23 @@ SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
 COMMAND_COUNT = 203
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
+REBASELINE_TICKET = "NGG-323"
+
+
+def contract_module():
+    specification = importlib.util.spec_from_file_location("ipc_bindings_contract", SCRIPT)
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+def rendered(names, size):
+    invocations = "\n".join(f'TAURI_INVOKE("{name}")' for name in names).encode("ascii")
+    return invocations + b"x" * max(0, size - len(invocations))
+
+
+def default_names(count=COMMAND_COUNT):
+    return [f"command_{index:03}" for index in range(count)]
 
 
 class IpcBindingsContractTests(unittest.TestCase):
@@ -18,16 +36,19 @@ class IpcBindingsContractTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.directory = Path(self.temporary.name)
         self.bindings = self.directory / "bindings.ts"
+        self.baseline_bindings = self.directory / "baseline-bindings.ts"
         self.contract = self.directory / "contract.json"
 
     def tearDown(self):
         self.temporary.cleanup()
 
     def artifact(self, names=None, size=MIN_BINDINGS_BYTES):
-        selected = names if names is not None else [f"command_{index:03}" for index in range(COMMAND_COUNT)]
-        invocations = "\n".join(f'TAURI_INVOKE("{name}")' for name in selected).encode("ascii")
-        padding = b"x" * max(0, size - len(invocations))
-        self.bindings.write_bytes(invocations + padding)
+        selected = names if names is not None else default_names()
+        self.bindings.write_bytes(rendered(selected, size))
+
+    def baseline(self, names=None, size=MIN_BINDINGS_BYTES):
+        selected = names if names is not None else default_names()
+        self.baseline_bindings.write_bytes(rendered(selected, size))
 
     def run_script(self, *arguments):
         return subprocess.run(
@@ -38,16 +59,23 @@ class IpcBindingsContractTests(unittest.TestCase):
             check=False,
         )
 
-    def capture(self):
-        return self.run_script(
+    def capture(self, ticket="", baseline_commit=BASELINE_COMMIT):
+        if not self.baseline_bindings.exists() and self.bindings.exists():
+            self.baseline_bindings.write_bytes(self.bindings.read_bytes())
+        arguments = [
             "capture",
             "--bindings",
             str(self.bindings),
+            "--baseline-bindings",
+            str(self.baseline_bindings),
             "--baseline-commit",
-            BASELINE_COMMIT,
+            baseline_commit,
             "--output",
             str(self.contract),
-        )
+        ]
+        if ticket:
+            arguments.extend(["--rebaseline-ticket", ticket])
+        return self.run_script(*arguments)
 
     def check(self):
         return self.run_script(
@@ -110,17 +138,80 @@ class IpcBindingsContractTests(unittest.TestCase):
 
     def test_abbreviated_baseline_commit_is_refused(self):
         self.artifact()
-        result = self.run_script(
-            "capture",
-            "--bindings",
-            str(self.bindings),
-            "--baseline-commit",
-            "6b666748",
-            "--output",
-            str(self.contract),
-        )
+        result = self.capture(baseline_commit="6b666748")
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("metadata must be a full lowercase commit SHA", result.stderr)
+
+    def test_tool_and_test_command_population_agree(self):
+        module = contract_module()
+        self.assertGreaterEqual(COMMAND_COUNT, 1)
+        self.assertEqual(module.EXPECTED_COMMAND_COUNT, COMMAND_COUNT)
+        self.assertEqual(module.MIN_BINDINGS_BYTES, MIN_BINDINGS_BYTES)
+
+    def test_strict_capture_refuses_baseline_drift(self):
+        self.artifact()
+        self.baseline(default_names(), size=MIN_BINDINGS_BYTES + 1)
+        result = self.capture()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("differ from the baseline", result.stderr)
+        self.assertIn("byteLength", result.stderr)
+        self.assertIn("IPC_REBASELINE_TICKET", result.stderr)
+        self.assertFalse(self.contract.exists())
+
+    def test_rebaseline_records_the_declared_change_and_its_inventory_delta(self):
+        baseline_names = default_names()
+        changed_names = baseline_names[:-1] + ["command_replacement"]
+        self.baseline(baseline_names)
+        self.artifact(changed_names)
+        head_commit = "b" * 40
+        result = self.capture(ticket=REBASELINE_TICKET, baseline_commit=head_commit)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn(f"rebaseline {REBASELINE_TICKET}", result.stdout)
+        added = [name for name in changed_names if name not in baseline_names]
+        removed = [name for name in baseline_names if name not in changed_names]
+        self.assertGreaterEqual(len(added), 1)
+        self.assertGreaterEqual(len(removed), 1)
+        for name in added + removed:
+            self.assertIn(name, result.stdout)
+        value = json.loads(self.contract.read_text())
+        self.assertEqual(value["baselineCommit"], head_commit)
+        self.assertEqual(value["commands"], changed_names)
+        self.assertEqual(self.check().returncode, 0)
+
+    def test_rebaseline_refuses_an_undeclared_no_op(self):
+        self.artifact()
+        result = self.capture(ticket=REBASELINE_TICKET)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("identical to the baseline", result.stderr)
+        self.assertFalse(self.contract.exists())
+
+    def test_rebaseline_ticket_must_name_an_issue(self):
+        self.artifact()
+        self.baseline(default_names(), size=MIN_BINDINGS_BYTES + 1)
+        rejected = ["yes", "true", "NGG", "NGG-", "NGG-0", "ngg-323", "NGG-323 "]
+        self.assertGreaterEqual(len(rejected), 1)
+        for ticket in rejected:
+            with self.subTest(ticket=ticket):
+                result = self.capture(ticket=ticket)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("must name a YouTrack issue", result.stderr)
+                self.assertFalse(self.contract.exists())
+
+    def test_rebaseline_still_enforces_the_command_inventory(self):
+        self.baseline()
+        self.artifact(default_names(COMMAND_COUNT + 1))
+        result = self.capture(ticket=REBASELINE_TICKET)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn(f"{COMMAND_COUNT + 1} commands; expected {COMMAND_COUNT}", result.stderr)
+        self.assertFalse(self.contract.exists())
+
+    def test_missing_baseline_bindings_are_refused(self):
+        self.artifact()
+        self.baseline_bindings.write_bytes(b"")
+        result = self.capture()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("baseline bindings", result.stderr)
+        self.assertIn("empty", result.stderr)
 
     def test_missing_contract_is_refused(self):
         self.artifact()
@@ -132,6 +223,9 @@ class IpcBindingsContractTests(unittest.TestCase):
         self.artifact()
         self.assertEqual(self.capture().returncode, 0)
         valid = json.loads(self.contract.read_text())
+        fields = contract_module().MANIFEST_FIELDS
+        self.assertGreaterEqual(len(fields), 1)
+        self.assertEqual(set(valid), set(fields))
         unknown = dict(valid)
         unknown["unknown"] = True
         for content, message in [
@@ -179,6 +273,9 @@ class IpcBindingsContractTests(unittest.TestCase):
             ({"sha256": "0" * 64}, "sha256"),
             ({"commands": list(reversed(original["commands"]))}, "commands"),
         ]
+        compared = contract_module().COMPARED_FIELDS
+        self.assertGreaterEqual(len(compared), 1)
+        self.assertEqual({field for _, field in changes} | {"commandCount"}, set(compared))
         for change, field in changes:
             with self.subTest(field=field):
                 value = dict(original)

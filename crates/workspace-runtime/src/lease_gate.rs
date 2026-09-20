@@ -97,44 +97,42 @@ impl MutationGuard for Guard {
         operation: &mut dyn FnMut(&dyn Fn() -> Result<(), Error>) -> Result<(), Error>,
     ) -> Result<(), Error> {
         let Guard { reservation, permit } = *self;
-        let publication_result = permit.enter_publication();
-        let publication = match publication_result {
-            Ok(publication) => publication,
-            Err(entry) => {
-                let released = permit.release().map_err(map_lease_error);
-                drop(reservation);
-                return match released {
-                    Ok(()) => Err(map_lease_error(entry)),
-                    Err(cleanup) => Err(Error::LeaseSettlement {
-                        operation: "repository_mutation",
-                        primary: Box::new(map_lease_error(entry)),
-                        cleanup: Box::new(cleanup),
-                    }),
-                };
+        let result = {
+            match permit.enter_publication() {
+                Ok(publication) => {
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        operation(&|| {
+                            reservation.checkpoint().map_err(map_lease_error)?;
+                            publication.checkpoint().map_err(map_lease_error)
+                        })
+                    }));
+                    drop(publication);
+                    Ok(result)
+                }
+                Err(entry) => Err(entry),
             }
         };
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            operation(&|| {
-                reservation.checkpoint().map_err(map_lease_error)?;
-                publication.checkpoint().map_err(map_lease_error)
-            })
-        }));
-        drop(publication);
         let released = permit.release().map_err(map_lease_error);
         drop(reservation);
         match (result, released) {
-            (Ok(Ok(())), Ok(())) => Ok(()),
-            (Ok(Err(error)), Ok(())) => Err(error),
-            (Ok(Err(error)), Err(cleanup)) => Err(Error::LeaseSettlement {
+            (Err(entry), Ok(())) => Err(map_lease_error(entry)),
+            (Err(entry), Err(cleanup)) => Err(Error::LeaseSettlement {
+                operation: "repository_mutation",
+                primary: Box::new(map_lease_error(entry)),
+                cleanup: Box::new(cleanup),
+            }),
+            (Ok(Ok(Ok(()))), Ok(())) => Ok(()),
+            (Ok(Ok(Err(error))), Ok(())) => Err(error),
+            (Ok(Ok(Err(error))), Err(cleanup)) => Err(Error::LeaseSettlement {
                 operation: "repository_mutation",
                 primary: Box::new(error),
                 cleanup: Box::new(cleanup),
             }),
-            (Ok(Ok(())), Err(cleanup)) => Err(cleanup),
-            (Err(payload), Err(cleanup)) => {
+            (Ok(Ok(Ok(()))), Err(cleanup)) => Err(cleanup),
+            (Ok(Err(payload)), Err(cleanup)) => {
                 std::panic::resume_unwind(Box::new(LeasePanicSettlement { payload, cleanup }))
             }
-            (Err(payload), Ok(())) => std::panic::resume_unwind(payload),
+            (Ok(Err(payload)), Ok(())) => std::panic::resume_unwind(payload),
         }
     }
 }

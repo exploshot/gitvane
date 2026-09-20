@@ -36,7 +36,8 @@ use store::{
 };
 
 use crate::ipc::dispatch::{
-    grant_repository_identity, repository_identity_from_directory, GrantSource,
+    grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
+    GrantSource,
 };
 
 use crate::provider_commands::{Adapter, Connection};
@@ -48,6 +49,18 @@ const PULL_REQUEST_NUMBER: i32 = 7;
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const TARGET_TIP_OID: &str = "cccccccccccccccccccccccccccccccccccccccc";
+
+struct FixtureRepositoryGrant {
+    identity: String,
+}
+
+impl Drop for FixtureRepositoryGrant {
+    fn drop(&mut self) {
+        let removed = remove_repository_grant(&self.identity)
+            .expect("fixture repository grant cleanup must complete");
+        assert!(removed, "fixture repository grant must remain registered until cleanup");
+    }
+}
 
 struct FixtureTransport;
 
@@ -227,7 +240,7 @@ async fn link_admitted_repository(
     store: &store::SqlStore,
     repository: ProviderRepositoryRecord,
     directory: &Path,
-) {
+) -> FixtureRepositoryGrant {
     let canonical = directory.canonicalize().unwrap();
     let identity = repository_identity_from_directory(&canonical).unwrap();
     grant_repository_identity(identity.clone(), &canonical, GrantSource::UserDialog).unwrap();
@@ -240,6 +253,7 @@ async fn link_admitted_repository(
         pinned_rank: None,
     };
     store.persist_repository_provider_link(local, repository, 1).await.unwrap();
+    FixtureRepositoryGrant { identity: identity.as_str().to_owned() }
 }
 
 fn github_pull_for_capture(head: &str, changed_files: u64) -> Value {
@@ -387,7 +401,7 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
     store.upsert_provider_account(target.account.clone()).await.unwrap();
     store.upsert_provider_repository(target.repository.clone()).await.unwrap();
     store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
-    link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
 
     let transport = ScriptedTransport::new(vec![
         response(github_pull_for_capture(&head, 2_001)),
@@ -429,7 +443,7 @@ async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
     store.upsert_provider_account(target.account.clone()).await.unwrap();
     store.upsert_provider_repository(target.repository.clone()).await.unwrap();
     store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
-    link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
 
     let transport = ScriptedTransport::new(vec![
         response(github_pull_for_capture(TARGET_TIP_OID, 1)),
@@ -473,7 +487,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     store.upsert_provider_account(target.account.clone()).await.unwrap();
     store.upsert_provider_repository(target.repository.clone()).await.unwrap();
     store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
-    link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
 
     let transport = ScriptedTransport::new(vec![
         response(github_pull_for_capture(&head, 1)),

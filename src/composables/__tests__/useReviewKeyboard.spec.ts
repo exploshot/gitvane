@@ -4,8 +4,8 @@ import { defineComponent, h } from 'vue'
 
 import { handleReviewKeyboardEvent, isReviewKeyboardTargetEditable, useReviewKeyboard } from '@/composables/useReviewKeyboard'
 import type { ReviewKeyboardHandlers } from '@/composables/useReviewKeyboard'
-import { KEYBOARD_SHORTCUTS } from '@/constants/keyboardShortcuts'
-import type { KeyboardShortcut } from '@/constants/keyboardShortcuts'
+import { REVIEW_SHORTCUTS } from '@/constants/reviewShortcuts'
+import type { ReviewShortcut, ReviewShortcutId } from '@/constants/reviewShortcuts'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 
 interface RecordedCall {
@@ -18,96 +18,163 @@ interface Recorder {
   handlers: ReviewKeyboardHandlers
 }
 
-function recorder(enabled?: () => boolean): Recorder {
+function recorder(overrides: Partial<ReviewKeyboardHandlers> = {}): Recorder {
   const calls: RecordedCall[] = []
-  const record = (handler: string): void => { calls.push({ handler, mode: null }) }
+  const record = (handler: string) => () => { calls.push({ handler, mode: null }) }
   return {
     calls,
     handlers: {
       setMode: (mode: ReviewMode) => { calls.push({ handler: 'setMode', mode }) },
-      nextStep: () => record('nextStep'),
-      previousStep: () => record('previousStep'),
-      nextFile: () => record('nextFile'),
-      previousFile: () => record('previousFile'),
-      enabled,
+      showComments: record('showComments'),
+      nextStep: record('nextStep'),
+      previousStep: record('previousStep'),
+      nextFile: record('nextFile'),
+      previousFile: record('previousFile'),
+      nextStack: record('nextStack'),
+      previousStack: record('previousStack'),
+      toggleExpandNode: record('toggleExpandNode'),
+      commentOnLine: record('commentOnLine'),
+      zoomIn: record('zoomIn'),
+      zoomOut: record('zoomOut'),
+      zoomToFit: record('zoomToFit'),
+      toggleDetailPane: record('toggleDetailPane'),
+      maximizeDetailPane: record('maximizeDetailPane'),
+      openShortcutSheet: record('openShortcutSheet'),
+      closePaneOrComposer: record('closePaneOrComposer'),
+      ...overrides,
     },
   }
 }
 
-function press(shortcut: KeyboardShortcut, target?: EventTarget): KeyboardEvent {
-  const key = shortcut.keys[0]
-  if (key === undefined) throw new Error(`Shortcut ${shortcut.id} declares no key`)
-  const event = new KeyboardEvent('keydown', {
-    key,
-    metaKey: shortcut.modifiers.includes('Mod'),
-    altKey: shortcut.modifiers.includes('Alt'),
-    bubbles: true,
-    cancelable: true,
-  })
+function press(key: string, target?: EventTarget): KeyboardEvent {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
   if (target !== undefined) Object.defineProperty(event, 'target', { value: target })
   return event
 }
 
-const reviewShortcuts = KEYBOARD_SHORTCUTS.filter((shortcut) => shortcut.group === 'Review')
+const EXPECTED_HANDLER: Record<ReviewShortcutId, string> = {
+  modeFiles: 'setMode',
+  modeComments: 'showComments',
+  modeConstellation: 'setMode',
+  nextNode: 'nextStep',
+  previousNode: 'previousStep',
+  nextSibling: 'nextFile',
+  previousSibling: 'previousFile',
+  nextFile: 'nextFile',
+  previousFile: 'previousFile',
+  nextStack: 'nextStack',
+  previousStack: 'previousStack',
+  toggleExpandNode: 'toggleExpandNode',
+  closePaneOrComposer: 'closePaneOrComposer',
+  commentOnLine: 'commentOnLine',
+  zoomIn: 'zoomIn',
+  zoomOut: 'zoomOut',
+  zoomToFit: 'zoomToFit',
+  toggleDetailPane: 'toggleDetailPane',
+  maximizeDetailPane: 'maximizeDetailPane',
+  openShortcutSheet: 'openShortcutSheet',
+  nextHunk: 'nextStep',
+  previousHunk: 'previousStep',
+}
+
+const boundShortcuts: readonly ReviewShortcut[] = REVIEW_SHORTCUTS.filter((shortcut) => shortcut.keys.length > 0)
+const ESCAPE_SHORTCUT = REVIEW_SHORTCUTS.find((shortcut) => shortcut.id === 'closePaneOrComposer')
 
 describe('handleReviewKeyboardEvent', () => {
-  it('routes every registered Review shortcut to exactly one handler', () => {
-    expect(reviewShortcuts.length).toBeGreaterThan(0)
-    const handled: number[] = []
-    for (const shortcut of reviewShortcuts) {
-      const spy = recorder()
-      expect(handleReviewKeyboardEvent(press(shortcut), spy.handlers)).toBe(true)
-      handled.push(spy.calls.length)
+  it('routes every bound review shortcut to exactly one handler', () => {
+    expect(boundShortcuts.length).toBeGreaterThan(15)
+    for (const shortcut of boundShortcuts) {
+      for (const key of shortcut.keys) {
+        const spy = recorder()
+        expect(handleReviewKeyboardEvent(press(key), spy.handlers)).toBe(true)
+        expect(spy.calls.map((call) => call.handler)).toEqual([EXPECTED_HANDLER[shortcut.id]])
+      }
     }
-    expect(handled).toHaveLength(reviewShortcuts.length)
-    expect(handled.every((count) => count === 1)).toBe(true)
   })
 
-  it('switches mode on the mode shortcuts', () => {
+  it('switches mode on the view shortcuts', () => {
     const spy = recorder()
-    const modeShortcuts = reviewShortcuts.filter((shortcut) => shortcut.id.startsWith('review-mode-'))
-    expect(modeShortcuts.length).toBeGreaterThan(1)
-    for (const shortcut of modeShortcuts) handleReviewKeyboardEvent(press(shortcut), spy.handlers)
+    for (const id of ['modeFiles', 'modeConstellation'] as const) {
+      const shortcut = REVIEW_SHORTCUTS.find((candidate) => candidate.id === id)
+      expect(shortcut).toBeDefined()
+      handleReviewKeyboardEvent(press(shortcut?.keys[0] ?? ''), spy.handlers)
+    }
     expect(spy.calls.map((call) => call.mode)).toEqual(['files', 'constellation'])
   })
 
-  it('ignores a modifier-less shortcut pressed with a command modifier', () => {
-    const plain = reviewShortcuts.find((shortcut) => shortcut.modifiers.length === 0)
-    expect(plain).toBeDefined()
-    if (plain === undefined) return
+  it('reaches the constellation navigation handlers', () => {
+    const navigation = boundShortcuts.filter((shortcut) => shortcut.group === 'navigation')
+    expect(navigation.length).toBeGreaterThan(4)
     const spy = recorder()
-    const event = new KeyboardEvent('keydown', { key: plain.keys[0] ?? '', metaKey: true, cancelable: true })
+    for (const shortcut of navigation) handleReviewKeyboardEvent(press(shortcut.keys[0] ?? ''), spy.handlers)
+    expect(spy.calls).toHaveLength(navigation.length)
+    expect(spy.calls.some((call) => call.handler === 'nextStack')).toBe(true)
+  })
+
+  it('reaches the diff and pane handlers', () => {
+    const diff = boundShortcuts.filter((shortcut) => shortcut.group === 'diff')
+    expect(diff.length).toBeGreaterThan(3)
+    const spy = recorder()
+    for (const shortcut of diff) handleReviewKeyboardEvent(press(shortcut.keys[0] ?? ''), spy.handlers)
+    expect(spy.calls.map((call) => call.handler).sort()).toEqual(
+      diff.map((shortcut) => EXPECTED_HANDLER[shortcut.id]).sort(),
+    )
+  })
+
+  it('suppresses every binding except Escape while a composer is open', () => {
+    expect(ESCAPE_SHORTCUT).toBeDefined()
+    const suppressed = boundShortcuts.filter((shortcut) => shortcut.id !== 'closePaneOrComposer')
+    expect(suppressed.length).toBeGreaterThan(14)
+    const spy = recorder({ composerOpen: () => true })
+    for (const shortcut of suppressed) {
+      expect(handleReviewKeyboardEvent(press(shortcut.keys[0] ?? ''), spy.handlers)).toBe(false)
+    }
+    expect(spy.calls).toHaveLength(0)
+    expect(handleReviewKeyboardEvent(press(ESCAPE_SHORTCUT?.keys[0] ?? ''), spy.handlers)).toBe(true)
+    expect(spy.calls.map((call) => call.handler)).toEqual(['closePaneOrComposer'])
+  })
+
+  it('ignores a review key pressed with a command modifier', () => {
+    const shortcut = boundShortcuts[0]
+    expect(shortcut).toBeDefined()
+    const spy = recorder()
+    const event = new KeyboardEvent('keydown', { key: shortcut?.keys[0] ?? '', metaKey: true, cancelable: true })
     expect(handleReviewKeyboardEvent(event, spy.handlers)).toBe(false)
     expect(spy.calls).toHaveLength(0)
   })
 
   it('ignores keys typed into an editable target', () => {
     const textarea = document.createElement('textarea')
-    const plain = reviewShortcuts.find((shortcut) => shortcut.modifiers.length === 0)
-    expect(plain).toBeDefined()
-    if (plain === undefined) return
+    const contentEditable = document.createElement('div')
+    contentEditable.setAttribute('contenteditable', 'true')
+    Object.defineProperty(contentEditable, 'isContentEditable', { value: true })
     expect(isReviewKeyboardTargetEditable(textarea)).toBe(true)
+    expect(isReviewKeyboardTargetEditable(contentEditable)).toBe(true)
+    expect(boundShortcuts.length).toBeGreaterThan(0)
     const spy = recorder()
-    expect(handleReviewKeyboardEvent(press(plain, textarea), spy.handlers)).toBe(false)
+    for (const shortcut of boundShortcuts) {
+      expect(handleReviewKeyboardEvent(press(shortcut.keys[0] ?? '', textarea), spy.handlers)).toBe(false)
+      expect(handleReviewKeyboardEvent(press(shortcut.keys[0] ?? '', contentEditable), spy.handlers)).toBe(false)
+    }
     expect(spy.calls).toHaveLength(0)
   })
 
   it('stands down when the surface reports itself disabled', () => {
-    const spy = recorder(() => false)
+    const spy = recorder({ enabled: () => false })
     let handled = 0
-    for (const shortcut of reviewShortcuts) {
-      if (handleReviewKeyboardEvent(press(shortcut), spy.handlers)) handled += 1
+    for (const shortcut of boundShortcuts) {
+      if (handleReviewKeyboardEvent(press(shortcut.keys[0] ?? ''), spy.handlers)) handled += 1
     }
-    expect(reviewShortcuts.length).toBeGreaterThan(0)
+    expect(boundShortcuts.length).toBeGreaterThan(0)
     expect(handled).toBe(0)
     expect(spy.calls).toHaveLength(0)
   })
 
   it('leaves non-review keys alone', () => {
-    const reviewKeys = new Set(reviewShortcuts.flatMap((shortcut) => shortcut.keys))
+    const reviewKeys = new Set(boundShortcuts.flatMap((shortcut) => shortcut.keys))
     expect(reviewKeys.has('q')).toBe(false)
     const spy = recorder()
-    expect(handleReviewKeyboardEvent(new KeyboardEvent('keydown', { key: 'q' }), spy.handlers)).toBe(false)
+    expect(handleReviewKeyboardEvent(press('q'), spy.handlers)).toBe(false)
     expect(spy.calls).toHaveLength(0)
   })
 })
@@ -123,13 +190,12 @@ describe('useReviewKeyboard', () => {
     })
     const wrapper = mount(host)
     await wrapper.vm.$nextTick()
-    const first = reviewShortcuts[0]
+    const first = boundShortcuts[0]
     expect(first).toBeDefined()
-    if (first === undefined) return
-    window.dispatchEvent(press(first))
+    window.dispatchEvent(press(first?.keys[0] ?? ''))
     expect(spy.calls).toHaveLength(1)
     wrapper.unmount()
-    window.dispatchEvent(press(first))
+    window.dispatchEvent(press(first?.keys[0] ?? ''))
     expect(spy.calls).toHaveLength(1)
   })
 })

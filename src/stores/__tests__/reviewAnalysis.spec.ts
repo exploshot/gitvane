@@ -185,6 +185,24 @@ describe('review analysis store', () => {
     expect(store.selectedDiff?.context?.id).toBe('context-1')
   })
 
+  it('accepts a diff with no context when the provider gave a reason', async () => {
+    mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
+    mockCommands.getReviewFileDiff.mockResolvedValue(ok({
+      context: null,
+      contextUnavailableReason: 'Added file: no surrounding context.',
+      oldPath: null,
+      newPath: 'src/added.ts',
+      status: 'added',
+      binary: false,
+      hunks: [],
+    }))
+    const store = useReviewAnalysisStore()
+    await store.load(review, headOid)
+    await store.selectAnchor(anchor(), 'added')
+    expect(store.diffError).toBeNull()
+    expect(store.selectedDiff?.context).toBeNull()
+  })
+
   it('offers a sync recovery when the captured head moved under an analysis', async () => {
     mockCommands.analyzePullRequest.mockRejectedValue(captureRefusal('headMoved'))
     const store = useReviewAnalysisStore()

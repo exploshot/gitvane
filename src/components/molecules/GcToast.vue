@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { TOAST_COPY, TOAST_SUCCESS_MS, useToastStore, type Toast } from '@/stores/toasts'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 const props = defineProps<{ toast: Toast }>()
 const store = useToastStore()
 const hovered = ref(false)
@@ -23,6 +24,6 @@ onBeforeUnmount(clear)
     @mouseenter="hovered = true" @mouseleave="hovered = false" @focusin="focused = true" @focusout="blur">
     <span class="min-w-0 flex-1 break-words text-gc-13 text-tx">{{ toast.message }}</span>
     <button v-if="toast.action" type="button" class="shrink-0 text-ac underline" :disabled="toast.busy" @click="store.act(toast.id)">{{ toast.action.label }}</button>
-    <button type="button" class="shrink-0 text-tx3" :aria-label="TOAST_COPY.dismiss" @click="store.dismiss(toast.id)">×</button>
+    <button type="button" class="shrink-0 text-tx3" :aria-label="TOAST_COPY.dismiss" @click="store.dismiss(toast.id)"><GcIcon name="x" aria-hidden="true" /></button>
   </div>
 </template>

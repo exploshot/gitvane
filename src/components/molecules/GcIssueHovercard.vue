@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import GcIssueTrackerAvatar from '@/components/atoms/GcIssueTrackerAvatar.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import { ISSUE_ASSETS } from '@/constants/issueAssets'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { TrackerColor, TrackerIssueOutcome } from '@/types/generated/bindings'
@@ -64,7 +65,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
       <header class="flex items-center gap-gc-8 border-b border-bd px-gc-14 py-gc-10">
         <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-gc-6 bg-acbg font-semibold text-ac2" aria-hidden="true"><GcIssueTrackerAvatar :reference="target.reference" :asset="issue?.project.icon ?? null" :label="issue?.project.key ?? target.reference.issueId" /></span>
         <div class="min-w-0 flex-1"><strong class="text-ac2">{{ target.reference.issueId }}</strong><p v-if="issue" class="truncate text-gc-11 text-tx3">{{ issue.project.name }}</p></div>
-        <button type="button" :aria-label="copy.close" class="rounded-gc-3 px-gc-6 py-gc-4 text-tx3 hover:bg-elev" @click="emit('close')">×</button>
+        <button type="button" :aria-label="copy.close" class="rounded-gc-3 px-gc-6 py-gc-4 text-tx3 hover:bg-elev" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></button>
       </header>
       <div v-if="issue && !loading" class="space-y-gc-12 p-gc-14">
         <h3 class="text-gc-14 font-semibold leading-relaxed">{{ issue.summary }}</h3>
@@ -80,7 +81,7 @@ onBeforeUnmount(() => { positioning += 1; resize?.disconnect(); window.removeEve
           <div v-if="issue.dueDateMillis !== null"><dt class="text-tx3">{{ copy.due }}</dt><dd>{{ date(issue.dueDateMillis) }}</dd></div>
           <div v-if="issue.resolvedAtMillis !== null"><dt class="text-tx3">{{ copy.resolved }}</dt><dd>{{ date(issue.resolvedAtMillis) }}</dd></div>
         </dl>
-        <button type="button" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="emit('open', target.reference)">{{ copy.open }} ↗</button>
+        <button type="button" class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev" @click="emit('open', target.reference)"><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></button>
       </div>
       <div v-else class="p-gc-14 text-tx2"><p role="status">{{ status }}</p><div v-if="loading" class="issue-skeleton" aria-hidden="true"><span /><span /><span /></div></div>
     </section>

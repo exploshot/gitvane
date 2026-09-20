@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
 import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
 import {
@@ -19,11 +20,7 @@ const label = computed(() => copy.unfoldGroup(
   REVIEW_PRIORITY_LABELS[props.group.reviewPriority],
   REVIEW_CHANGE_KIND_LABELS[props.group.changeKind],
 ))
-const summary = computed(() => copy.foldSummary(
-  props.group.branchCount,
-  props.group.sectionCount,
-  props.group.changedLineCount,
-))
+const summary = computed(() => copy.foldCardSummary(props.group.sectionCount, props.group.changedLineCount))
 </script>
 
 <template>
@@ -40,6 +37,9 @@ const summary = computed(() => copy.foldSummary(
     </span>
     <span class="review-fold-summary">{{ summary }}</span>
     <span v-if="previewTitle" class="review-fold-preview">{{ REVIEW_CONSTELLATION_COPY.foldPreview(previewTitle) }}</span>
+    <span class="review-fold-unfold" aria-hidden="true">
+      <GcIcon name="chevron" size="tiny" />
+    </span>
   </button>
 </template>
 
@@ -65,4 +65,5 @@ const summary = computed(() => copy.foldSummary(
   color: var(--gc-tx2);
   font-size: var(--gc-size-10_5);
 }
+.review-fold-unfold { display: flex; justify-content: center; color: var(--gc-tx3); }
 </style>

@@ -1,0 +1,58 @@
+export const REVIEW_CANVAS_FILE_WIDTH_PX = 264
+export const REVIEW_CANVAS_FILE_HEIGHT_PX = 60
+export const REVIEW_CANVAS_CARD_WIDTH_PX = 288
+export const REVIEW_CANVAS_CARD_HEIGHT_PX = 168
+export const REVIEW_CANVAS_FOLD_WIDTH_PX = 240
+export const REVIEW_CANVAS_FOLD_HEIGHT_PX = 104
+export const REVIEW_CANVAS_COLUMN_GAP_PX = 28
+export const REVIEW_CANVAS_ROW_GAP_PX = 64
+export const REVIEW_CANVAS_PADDING_PX = 32
+export const REVIEW_CANVAS_EDGE_CURVATURE = 0.5
+export const REVIEW_CANVAS_ARROW_GAP_PX = 9
+export const REVIEW_CANVAS_WINDOW_THRESHOLD = 60
+export const REVIEW_CANVAS_WINDOW_MARGIN_PX = 480
+
+export const REVIEW_CANVAS_ZOOM_MIN = 0.2
+export const REVIEW_CANVAS_ZOOM_MAX = 2
+export const REVIEW_CANVAS_ZOOM_STEP = 1.2
+export const REVIEW_CANVAS_FIT_PADDING_PX = 48
+export const REVIEW_CANVAS_SIMPLIFY_ZOOM = 0.35
+export const REVIEW_CANVAS_EDGE_DETAIL_ZOOM = 0.5
+export const REVIEW_CANVAS_CULL_MARGIN_PX = 480
+export const REVIEW_CANVAS_MAX_RENDERED_NODES = 400
+export const REVIEW_CANVAS_PAN_WHEEL_FACTOR = 1
+export const REVIEW_CANVAS_CENTER_MOTION_MS = 220
+export const REVIEW_CANVAS_DRAG_THRESHOLD_PX = 4
+
+export const REVIEW_CANVAS_MINIMAP = {
+  width: 180,
+  height: 120,
+  minNodes: 40,
+} as const
+
+export const REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX = 640
+export const REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX = 480
+
+export const REVIEW_CANVAS_SCROLLABLE_SELECTOR = '.diff-viewport'
+
+export const REVIEW_CANVAS_PAN_BLOCKED_SELECTOR = [
+  'a[href]',
+  'button',
+  'input',
+  'select',
+  'textarea',
+  '[role="button"]',
+  '[role="link"]',
+  '[role="menuitem"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+  '[role="slider"]',
+  '[role="switch"]',
+  '[contenteditable="true"]',
+  '[contenteditable=""]',
+  REVIEW_CANVAS_SCROLLABLE_SELECTOR,
+  '.diff-line',
+  '[data-review-canvas-no-pan]',
+].join(', ')
+
+export const REVIEW_CANVAS_MINIMAP_DOT_PX = 2

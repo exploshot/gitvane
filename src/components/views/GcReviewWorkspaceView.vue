@@ -5,10 +5,12 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigation.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
-import GcReviewAnalysisDiff from '@/components/organisms/GcReviewAnalysisDiff.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
+import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
+import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.vue'
 import { useReviewKeyboard } from '@/composables/useReviewKeyboard'
+import { reviewComposerOpen } from '@/composables/useReviewLineComments'
 import { useProvidersStore } from '@/stores/providers'
 import { useReviewTabsStore, REVIEW_TAB_COPY } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -18,6 +20,7 @@ import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import type { ReviewAnchor, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+import { REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
 const workspace = useWorkspaceStore()
 const providers = useProvidersStore()
@@ -28,7 +31,10 @@ const analysis = useReviewAnalysisStore()
 const selectedAnchor = ref<ReviewAnchor | null>(null)
 const selectedStackId = ref<string | null>(null)
 const recovering = ref(false)
+const detailPaneOpen = ref(false)
+const shortcutSheetOpen = ref(false)
 const constellation = ref<InstanceType<typeof GcReviewConstellation> | null>(null)
+const detailPane = ref<InstanceType<typeof GcReviewDetailPane> | null>(null)
 const showAnalysis = computed(() => analysis.active.analysis !== null || analysis.active.error !== null
   || analysis.active.loading || analysis.active.analyzing)
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
@@ -40,6 +46,11 @@ const draftNotice = computed(() => drafts.isDurable(tab.value?.id ?? '') ? REVIE
 const mode = computed<ReviewMode>(() => record.value?.section === 'constellation' ? 'constellation' : 'files')
 const canAnalyze = computed(() => analysis.active.analysis === null && !analysis.active.loading && !analysis.active.analyzing)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
+const localAnalysisMode = computed(() => analysis.selectedAnchor !== null)
+const detailPaneVisible = computed(() => detailPaneOpen.value && mode.value === 'constellation')
+const mainGrid = computed(() => showAnalysis.value && mode.value === 'files'
+  ? REVIEW_WORKSPACE_GRID.withPlan
+  : REVIEW_WORKSPACE_GRID.withoutPlan)
 const priorityByPath = computed<Readonly<Record<string, ReviewPriority>>>(() => {
   const priorities: Record<string, ReviewPriority> = {}
   for (const file of analysis.active.analysis?.files ?? []) {
@@ -73,27 +84,70 @@ async function recover(): Promise<void> {
 function setMode(next: ReviewMode): void {
   if (record.value) record.value.section = next
 }
-function selectStack(stack: ReviewStack): void {
-  selectedStackId.value = selectedStackId.value === stack.id ? null : stack.id
+function showComments(): void {
+  if (record.value) record.value.section = 'comments'
+}
+function selectStack(stack: ReviewStack | null): void {
+  selectedStackId.value = stack?.id ?? null
+}
+function fileIdForAnchor(anchor: ReviewAnchor): string | null {
+  const file = analysis.active.analysis?.files
+    .find((candidate) => candidate.path === anchor.filePath || candidate.previousPath === anchor.filePath)
+  return file?.id ?? null
 }
 function selectAnchor(anchor: ReviewAnchor): void {
   if (!record.value) return
   record.value.selectedPath = anchor.filePath
   selectedAnchor.value = anchor
-  const file = analysis.active.analysis?.files.find((candidate) => candidate.path === anchor.filePath || candidate.previousPath === anchor.filePath)
-  if (file !== undefined) void analysis.selectAnchor(anchor, file.id)
+  const fileId = fileIdForAnchor(anchor)
+  if (fileId !== null) void analysis.selectAnchor(anchor, fileId)
 }
 function selectFileAnchor(anchor: ReviewAnchor): void {
   if (record.value) record.value.section = 'files'
   selectAnchor(anchor)
 }
+function retrySelectedAnchor(): void {
+  const anchor = analysis.selectedAnchor
+  if (anchor === null) return
+  const fileId = fileIdForAnchor(anchor)
+  if (fileId !== null) void analysis.selectAnchor(anchor, fileId)
+}
+function openDetailPane(): void {
+  if (mode.value !== 'constellation') return
+  detailPaneOpen.value = true
+}
+function closeDetailPane(): void { detailPaneOpen.value = false }
+function toggleDetailPane(): void {
+  if (!detailPaneVisible.value) { openDetailPane(); return }
+  detailPane.value?.toggleCollapsed()
+}
+function maximizeDetailPane(): void {
+  if (!detailPaneVisible.value) { openDetailPane(); return }
+  detailPane.value?.toggleMaximized()
+}
 useReviewKeyboard({
   setMode,
+  showComments,
   nextStep: () => constellation.value?.nextStep(),
   previousStep: () => constellation.value?.previousStep(),
   nextFile: () => constellation.value?.nextFile(),
   previousFile: () => constellation.value?.previousFile(),
+  nextStack: () => constellation.value?.nextStack(),
+  previousStack: () => constellation.value?.previousStack(),
+  toggleExpandNode: () => constellation.value?.toggleExpandCurrent(),
+  commentOnLine: openDetailPane,
+  zoomIn: () => constellation.value?.zoomIn(),
+  zoomOut: () => constellation.value?.zoomOut(),
+  zoomToFit: () => constellation.value?.zoomToFit(),
+  toggleDetailPane,
+  maximizeDetailPane,
+  openShortcutSheet: () => { shortcutSheetOpen.value = true },
+  closePaneOrComposer: () => {
+    if (shortcutSheetOpen.value) { shortcutSheetOpen.value = false; return }
+    closeDetailPane()
+  },
   enabled: () => record.value !== null,
+  composerOpen: () => reviewComposerOpen.value,
 })
 onMounted(() => { if (!providers.accounts.length && !providers.accountsLoading) void providers.loadAccounts() })
 watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoading], () => {
@@ -107,6 +161,16 @@ watch(() => [tab.value?.id, record.value?.detail?.request.headOid], loadAnalysis
 watch(() => record.value?.detail?.request.headOid, () => {
   selectedAnchor.value = null
   selectedStackId.value = null
+})
+watch(() => analysis.active.analysis?.stacks, (stacks) => {
+  if (stacks === undefined || stacks.length === 0) return
+  if (selectedStackId.value !== null && stacks.some((stack) => stack.id === selectedStackId.value)) return
+  selectedStackId.value = stacks[0]?.id ?? null
+}, { immediate: true })
+watch(mode, (next) => {
+  if (next === 'constellation') return
+  detailPaneOpen.value = false
+  analysis.clearSelectedDiff()
 })
 </script>
 <template>
@@ -126,11 +190,11 @@ watch(() => record.value?.detail?.request.headOid, () => {
           :can-analyze="canAnalyze" :analyzing="analysis.active.analyzing"
           :can-recover="canRecover" :recovering="recovering"
           @back="back" @refresh="load" @analyze="analyze" @recover="recover" @update:mode="setMode" />
-        <div class="review-workspace-main">
+        <div class="review-workspace-main" :style="{ gridTemplateColumns: mainGrid }">
           <GcProviderReview :key="tab.id" :id="tab.id" :detail="record.detail" :kind="account.kind"
             :draft="draft.body" :action="draft.action" :busy="record.busy" :submitting="record.submitting" :receipt="record.receipt"
             :section="record.section" :selected-path="record.selectedPath" :selected-anchor="selectedAnchor"
-            :local-analysis-mode="analysis.selectedAnchor !== null" :priority-by-path="priorityByPath"
+            :local-analysis-mode="localAnalysisMode" :priority-by-path="priorityByPath"
             :files-page-error="record.filesPageError" :files-auto-paging="record.filesAutoPaging"
             @section="record.section = $event" @selected-path="record.selectedPath = $event"
             @draft="reviews.setDraft(tab.id, { body: $event })" @action="reviews.setDraft(tab.id, { action: $event })"
@@ -143,10 +207,27 @@ watch(() => record.value?.detail?.request.headOid, () => {
                 :loading="analysis.active.loading" :analyzing="analysis.active.analyzing"
                 :can-recover="canRecover" :recovering="recovering"
                 :selected-stack-id="selectedStackId"
+                :node-diff="analysis.selectedDiff" :node-diff-loading="analysis.diffLoading"
+                :node-diff-error="analysis.diffError"
+                :review-tab-id="tab.id" :base-oid="record.detail.request.baseOid"
+                :head-oid="record.detail.request.headOid" :comments="record.detail.comments.items"
+                :pr-author="record.detail.request.author" :local-analysis-mode="localAnalysisMode"
                 @select-anchor="selectAnchor" @set-density="analysis.updateDensity"
                 @set-node-expanded="analysis.updateNodeExpanded" @select-stack="selectStack"
                 @analyze="analyze" @recover="recover"
-              />
+              >
+                <template #detail>
+                  <GcReviewDetailPane v-if="detailPaneVisible" ref="detailPane"
+                    :diff="analysis.selectedDiff" :anchor="analysis.selectedAnchor"
+                    :loading="analysis.diffLoading" :error="analysis.diffError"
+                    :viewer-key="tab.id" :recovery="analysis.active.recovery" :recovering="recovering"
+                    :review-tab-id="tab.id" :base-oid="record.detail.request.baseOid"
+                    :head-oid="record.detail.request.headOid" :comments="record.detail.comments.items"
+                    :pr-author="record.detail.request.author" :local-analysis-mode="localAnalysisMode"
+                    @close="closeDetailPane" @retry="retrySelectedAnchor" @recover="recover"
+                  />
+                </template>
+              </GcReviewConstellation>
             </template>
           </GcProviderReview>
           <GcReviewAnalysisPanel v-if="showAnalysis && mode === 'files'"
@@ -157,21 +238,18 @@ watch(() => record.value?.detail?.request.headOid, () => {
             @analyze="analyze" @select-anchor="selectFileAnchor" @set-density="analysis.updateDensity"
             @set-node-expanded="analysis.updateNodeExpanded" @select-stack="selectStack"
           />
-          <GcReviewAnalysisDiff v-if="analysis.selectedAnchor !== null"
-            :diff="analysis.selectedDiff" :anchor="analysis.selectedAnchor"
-            :loading="analysis.diffLoading" :error="analysis.diffError"
-          />
         </div>
       </template>
     </div>
     <GcCard v-else><GcButton @click="back">{{ PROVIDER_COPY.back }}</GcButton></GcCard>
+    <GcReviewShortcutSheet :open="shortcutSheetOpen" @close="shortcutSheetOpen = false" />
   </div>
 </template>
 <style scoped>
-.review-workspace { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.review-workspace { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .page-heading { position: absolute; width: var(--gc-size-1); height: var(--gc-size-1); overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .review-content { min-height: 0; overflow: hidden; display: flex; flex: 1; flex-direction: column; gap: var(--gc-island-gap); }
-.review-workspace-main { display: flex; min-width: 0; min-height: 0; flex: 1; gap: var(--gc-island-gap); overflow: hidden; }
+.review-workspace-main { display: grid; min-width: 0; min-height: 0; flex: 1; gap: var(--gc-island-gap); overflow: hidden; }
 .recovery { padding: var(--gc-size-16); }
-@media (max-width: 760px) { .review-workspace-main { flex-direction: column; overflow: auto; } }
+@media (max-width: 900px) { .review-workspace-main { grid-template-columns: minmax(0, 1fr) !important; overflow: auto; } }
 </style>

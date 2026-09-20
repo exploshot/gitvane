@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
 import GcReviewNodeCard from '@/components/molecules/GcReviewNodeCard.vue'
@@ -8,7 +9,7 @@ import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
-  REVIEW_DISCLOSURE_GLYPHS,
+  REVIEW_DISCLOSURE_ICONS,
   reviewLineCoverageLabel,
 } from '@/constants/reviewAnalysis'
 import type {
@@ -55,7 +56,7 @@ function nodeIsExpanded(nodeId: ReviewNodeId): boolean {
 const fileNode = computed<ReviewNodeId>(() => ({ kind: 'file', fileId: props.file.id }))
 const expanded = computed(() => nodeIsExpanded(fileNode.value))
 const unavailable = computed(() => reviewLineCoverageLabel(props.file.lineCoverage))
-const fileGlyph = computed(() => expanded.value ? REVIEW_DISCLOSURE_GLYPHS.expanded : REVIEW_DISCLOSURE_GLYPHS.collapsed)
+const fileDisclosureIcon = computed(() => expanded.value ? REVIEW_DISCLOSURE_ICONS.expanded : REVIEW_DISCLOSURE_ICONS.collapsed)
 
 const orderedSections = computed<readonly OrderedSection[]>(() => {
   const tree = props.file.sectionTree
@@ -106,7 +107,7 @@ function toggle(nodeId: ReviewNodeId): void {
         :aria-label="copy.toggleFile(file.path, expanded)"
         @click="toggle(fileNode)"
       >
-        <span aria-hidden="true">{{ fileGlyph }}</span>
+        <GcIcon :name="fileDisclosureIcon" size="branch" />
       </button>
       <div class="review-analysis-file-copy">
         <span class="review-analysis-file-path" :title="file.path">{{ file.path }}</span>

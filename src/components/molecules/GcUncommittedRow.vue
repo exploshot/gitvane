@@ -38,7 +38,7 @@ const emit = defineEmits<{ select: []; open: []; hover: [active: boolean] }>()
         <span class="text-red" :title="GRAPH_WORKSPACE_COPY.deleted(counts.deleted)">− {{ counts.deleted }}</span>
       </span>
       <span v-else class="truncate text-tx2">{{ SHELL_COPY.changes(changeCount) }}</span>
-      <button v-if="!current" type="button" data-open-worktree :disabled="pending" class="invisible shrink-0 rounded-gc-3 px-gc-4 text-gc-10 text-ac2 group-hover:visible group-focus-within:visible" @click.stop="emit('open')" @keydown.stop>{{ GRAPH_WORKSPACE_COPY.openWorktree }} ↗</button>
+      <button v-if="!current" type="button" data-open-worktree :disabled="pending" class="invisible shrink-0 rounded-gc-3 px-gc-4 text-gc-10 text-ac2 group-hover:visible group-focus-within:visible inline-flex items-center gap-gc-3" @click.stop="emit('open')" @keydown.stop><span>{{ GRAPH_WORKSPACE_COPY.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></button>
       <span v-if="current" class="truncate text-gc-10 text-tx3">{{ GRAPH_WORKSPACE_COPY.current }}</span>
     </span>
     <span :title="path" class="min-w-0 truncate px-gc-8 text-gc-10_5 text-tx3">{{ path }}</span>

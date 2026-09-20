@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcOidToken from '@/components/atoms/GcOidToken.vue'
 import GcSubtreeList from '@/components/molecules/GcSubtreeList.vue'
@@ -79,7 +80,7 @@ function confirmRemove(): void {
         <p v-if="entry?.metadata.kind === 'configured'" data-ui="submodule-inspector.name" class="text-tx3">{{ copy.declaredAs }}: {{ entry.metadata.name }}</p>
         <p v-else data-ui="submodule-inspector.undeclared" class="text-tx3">{{ copy.undeclared }}</p>
       </div>
-      <button type="button" data-ui="submodule-inspector.close" :aria-label="copy.close" class="shrink-0 rounded-gc-3 px-gc-4 text-tx3 hover:bg-elev hover:text-tx" @click="emit('close')">×</button>
+      <button type="button" data-ui="submodule-inspector.close" :aria-label="copy.close" class="shrink-0 rounded-gc-3 px-gc-4 text-tx3 hover:bg-elev hover:text-tx" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></button>
     </header>
 
     <p v-if="state === 'loading'" role="status" data-ui="submodule-inspector.loading">{{ copy.loadingInspection }}</p>
@@ -224,7 +225,7 @@ function confirmRemove(): void {
         :disabled="!openable"
         class="w-full rounded-gc-4 border border-bd px-gc-8 py-gc-4 text-tx hover:bg-elev focus-visible:outline focus-visible:outline-ac disabled:cursor-default disabled:opacity-40"
         @click="emit('open', available.workdirPath)"
-      >{{ copy.open }} ↗</button>
+      ><span class="inline-flex items-center gap-gc-4">{{ copy.open }}<GcIcon name="externalLink" aria-hidden="true" size="utility" /></span></button>
       <p v-else-if="state === 'ready'" data-ui="submodule-inspector.open-unavailable" class="text-tx3">{{ copy.openUnavailable }}</p>
       <small data-ui="submodule-inspector.notice" class="text-tx3">{{ copy.inspecting }}</small>
     </footer>

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useWindowChrome } from '@/composables/useWindowChrome'
 import { WINDOW_CHROME_COPY as copy } from '@/constants/windowChrome'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 
 const { enabled, maximized, error, minimize, close, toggleMaximize } = useWindowChrome()
 </script>
@@ -8,9 +9,9 @@ const { enabled, maximized, error, minimize, close, toggleMaximize } = useWindow
 <template>
   <div v-if="enabled" class="window-controls" role="group" :aria-label="copy.controls">
     <span v-if="error" role="alert" class="window-error" :title="error">{{ error }}</span>
-    <button type="button" :aria-label="copy.minimize" :title="copy.minimize" @click="minimize">−</button>
-    <button type="button" :aria-label="maximized ? copy.restore : copy.maximize" :title="maximized ? copy.restore : copy.maximize" @click="toggleMaximize">{{ maximized ? '❐' : '□' }}</button>
-    <button type="button" :aria-label="copy.close" :title="copy.close" @click="close">×</button>
+    <button type="button" :aria-label="copy.minimize" :title="copy.minimize" @click="minimize"><GcIcon name="minimize2" aria-hidden="true" /></button>
+    <button type="button" :aria-label="maximized ? copy.restore : copy.maximize" :title="maximized ? copy.restore : copy.maximize" @click="toggleMaximize"><GcIcon :name="maximized ? 'maximize2' : 'minimize2'" aria-hidden="true" /></button>
+    <button type="button" :aria-label="copy.close" :title="copy.close" @click="close"><GcIcon name="x" aria-hidden="true" /></button>
   </div>
 </template>
 

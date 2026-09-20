@@ -1,27 +1,51 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSkeleton from '@/components/atoms/GcSkeleton.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
+import GcReviewCanvasMinimap from '@/components/molecules/GcReviewCanvasMinimap.vue'
+import GcReviewCommentableDiff from '@/components/molecules/GcReviewCommentableDiff.vue'
+import GcReviewDensityControl from '@/components/molecules/GcReviewDensityControl.vue'
 import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
-import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
+import { reviewCanvasRectIntersects, useReviewCanvasViewport } from '@/composables/useReviewCanvasViewport'
 import { useReviewConstellationLayout } from '@/composables/useReviewConstellationLayout'
 import { useReviewDensity } from '@/composables/useReviewDensity'
-import type { ReviewCanvasCard, ReviewCanvasNode } from '@/composables/useReviewConstellationLayout'
+import type {
+  ReviewCanvasCard,
+  ReviewCanvasMinimapNode,
+  ReviewCanvasNode,
+  ReviewCanvasNodeSize,
+} from '@/composables/useReviewConstellationLayout'
+import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
-  REVIEW_CANVAS_WINDOW_MARGIN_PX,
-  REVIEW_CANVAS_WINDOW_THRESHOLD,
+  REVIEW_CANVAS_ARIA,
+  REVIEW_CANVAS_ICONS,
+  REVIEW_CANVAS_NODE_COPY as nodeCopy,
   REVIEW_CONSTELLATION_COPY as copy,
-  REVIEW_DENSITY_OPTIONS,
   REVIEW_RECOVERY_COPY,
 } from '@/constants/reviewAnalysis'
+import {
+  REVIEW_CANVAS_CULL_MARGIN_PX,
+  REVIEW_CANVAS_EDGE_DETAIL_ZOOM,
+  REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
+  REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
+  REVIEW_CANVAS_MAX_RENDERED_NODES,
+  REVIEW_CANVAS_MINIMAP,
+  REVIEW_CANVAS_SIMPLIFY_ZOOM,
+  REVIEW_CANVAS_WINDOW_THRESHOLD,
+  REVIEW_CANVAS_ZOOM_STEP,
+} from '@/constants/reviewCanvas'
+import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import type {
+  DiffFile,
+  ProviderReviewComment,
   ReviewAnalysis,
   ReviewAnchor,
   ReviewDensity,
@@ -37,6 +61,8 @@ interface PlacedCard {
   card: ReviewCanvasCard
 }
 
+const ESCAPE_KEY = 'Escape'
+
 const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
   density: ReviewDensity
@@ -47,6 +73,15 @@ const props = withDefaults(defineProps<{
   error?: string | null
   canRecover?: boolean
   recovering?: boolean
+  nodeDiff?: DiffFile | null
+  nodeDiffLoading?: boolean
+  nodeDiffError?: string | null
+  reviewTabId?: string | null
+  baseOid?: string | null
+  headOid?: string | null
+  comments?: readonly ProviderReviewComment[]
+  prAuthor?: string
+  localAnalysisMode?: boolean
 }>(), {
   expandedNodes: () => [],
   selectedStackId: null,
@@ -55,31 +90,53 @@ const props = withDefaults(defineProps<{
   error: null,
   canRecover: false,
   recovering: false,
+  nodeDiff: null,
+  nodeDiffLoading: false,
+  nodeDiffError: null,
+  reviewTabId: null,
+  baseOid: null,
+  headOid: null,
+  comments: () => [],
+  prAuthor: '',
+  localAnalysisMode: false,
 })
 
 const emit = defineEmits<{
   selectAnchor: [anchor: ReviewAnchor]
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
-  selectStack: [stack: ReviewStack]
+  selectStack: [stack: ReviewStack | null]
   analyze: []
   recover: []
 }>()
 
+defineSlots<{ detail?(): unknown }>()
+
+const expandedCardIds = ref<readonly string[]>([])
+const anchorIndexes = ref<ReadonlyMap<string, number>>(new Map())
+const retainedDiffs = ref<ReadonlyMap<string, DiffFile>>(new Map())
+const stepIndex = ref(0)
+const announcement = ref('')
+const sourceFileIds = ref<readonly string[]>([])
+const canvasRef = ref<HTMLElement | null>(null)
+
 const view = useReviewDensity(() => props.analysis, () => props.density, () => props.expandedNodes)
+const nodeSizes = computed<ReadonlyMap<string, ReviewCanvasNodeSize>>(() => {
+  const sizes = new Map<string, ReviewCanvasNodeSize>()
+  for (const id of expandedCardIds.value) {
+    sizes.set(id, { width: REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX, height: REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX })
+  }
+  return sizes
+})
 const { constellation, layout } = useReviewConstellationLayout(
   () => props.analysis,
   () => view.visibleFiles.value,
   () => view.visibleSections.value,
   () => view.foldGroups.value,
   () => props.selectedStackId,
+  () => nodeSizes.value,
 )
-
-const canvas = ref<HTMLElement | null>(null)
-const viewport = ref({ top: 0, left: 0, width: 0, height: 0 })
-const stepIndex = ref(0)
-const announcement = ref('')
-const sourceFileIds = ref<readonly string[]>([])
+const viewport = useReviewCanvasViewport(() => ({ width: layout.value.width, height: layout.value.height }))
 
 const steps = computed(() => constellation.value.steps)
 const stepTotal = computed(() => steps.value.length)
@@ -87,6 +144,21 @@ const stepNumber = computed(() => (stepTotal.value === 0 ? 0 : Math.min(stepInde
 const stepCounter = computed(() => copy.stepCounter(stepNumber.value, stepTotal.value))
 const busy = computed(() => props.loading || props.analyzing)
 const currentStepId = computed<string | null>(() => steps.value[stepIndex.value] ?? null)
+const stacks = computed<readonly ReviewStack[]>(() => props.analysis?.stacks ?? [])
+const stackNumber = computed(() => {
+  const index = stacks.value.findIndex((stack) => stack.id === props.selectedStackId)
+  return index >= 0 ? index + 1 : 0
+})
+const positionLabel = computed(() => REVIEW_CANVAS_ARIA.positionPill(
+  stepNumber.value,
+  stepTotal.value,
+  stackNumber.value,
+  stacks.value.length,
+))
+const zoomPercent = computed(() => Math.round(viewport.zoom.value * 100))
+const simplified = computed(() => viewport.zoom.value < REVIEW_CANVAS_SIMPLIFY_ZOOM)
+const detailedEdges = computed(() => viewport.zoom.value >= REVIEW_CANVAS_EDGE_DETAIL_ZOOM)
+
 const actionLabel = computed(() => {
   if (props.canRecover) return props.recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry
   if (props.error !== null) return REVIEW_ANALYSIS_COPY.retry
@@ -110,39 +182,47 @@ const sectionByStep = computed(() => {
   return sections
 })
 
-const fileStartIndexes = computed<readonly number[]>(() => {
-  const starts: number[] = []
-  let previous: string | null = null
-  steps.value.forEach((step, index) => {
-    const card = constellation.value.cards.get(step)
-    const fileId = card !== undefined && card.kind === 'section' ? card.fileId : null
-    if (fileId !== previous) starts.push(index)
-    previous = fileId
-  })
-  return starts
+const pathByFileId = computed(() => {
+  const paths = new Map<string, string>()
+  for (const file of props.analysis?.files ?? []) paths.set(file.id, file.path)
+  return paths
 })
 
-const currentFileStart = computed(() => {
-  let current = 0
-  for (const start of fileStartIndexes.value) if (start <= stepIndex.value) current = start
-  return current
+const priorityByNodeId = computed(() => {
+  const priorities = new Map<string, ReviewCanvasMinimapNode['priority']>()
+  for (const [id, card] of constellation.value.cards) {
+    if (card.kind === 'file') priorities.set(id, card.file.reviewPriority)
+    else if (card.kind === 'section') priorities.set(id, card.section.reviewPriority)
+    else priorities.set(id, card.group.reviewPriority)
+  }
+  return priorities
 })
 
-const atFirstStep = computed(() => stepTotal.value === 0 || stepIndex.value <= 0)
-const atLastStep = computed(() => stepTotal.value === 0 || stepIndex.value >= stepTotal.value - 1)
-const atFirstFile = computed(() => !fileStartIndexes.value.some((start) => start < currentFileStart.value))
-const atLastFile = computed(() => !fileStartIndexes.value.some((start) => start > currentFileStart.value))
+const nodePositions = computed(() => {
+  const positions = new Map<string, number>()
+  layout.value.nodes.forEach((node, index) => positions.set(node.id, index + 1))
+  return positions
+})
 
 const windowed = computed(() => layout.value.nodes.length > REVIEW_CANVAS_WINDOW_THRESHOLD)
+const measured = computed(() => viewport.visibleRect.value.width > 0 && viewport.visibleRect.value.height > 0)
+
+function nodeRect(node: ReviewCanvasNode): ReviewCanvasRect {
+  return { left: node.x, top: node.y, width: node.width, height: node.height }
+}
 
 const visibleNodes = computed<readonly ReviewCanvasNode[]>(() => {
-  if (!windowed.value || viewport.value.height === 0) return layout.value.nodes
-  const top = viewport.value.top - REVIEW_CANVAS_WINDOW_MARGIN_PX
-  const bottom = viewport.value.top + viewport.value.height + REVIEW_CANVAS_WINDOW_MARGIN_PX
-  const left = viewport.value.left - REVIEW_CANVAS_WINDOW_MARGIN_PX
-  const right = viewport.value.left + viewport.value.width + REVIEW_CANVAS_WINDOW_MARGIN_PX
-  return layout.value.nodes.filter((node) => node.y + node.height >= top && node.y <= bottom
-    && node.x + node.width >= left && node.x <= right)
+  if (!windowed.value) return layout.value.nodes
+  if (!measured.value) return []
+  const rect = viewport.visibleRect.value
+  const culled: ReviewCanvasRect = {
+    left: rect.left - REVIEW_CANVAS_CULL_MARGIN_PX,
+    top: rect.top - REVIEW_CANVAS_CULL_MARGIN_PX,
+    width: rect.width + REVIEW_CANVAS_CULL_MARGIN_PX * 2,
+    height: rect.height + REVIEW_CANVAS_CULL_MARGIN_PX * 2,
+  }
+  const kept = layout.value.nodes.filter((node) => reviewCanvasRectIntersects(culled, nodeRect(node)))
+  return kept.length > REVIEW_CANVAS_MAX_RENDERED_NODES ? kept.slice(0, REVIEW_CANVAS_MAX_RENDERED_NODES) : kept
 })
 
 const placedCards = computed<readonly PlacedCard[]>(() => {
@@ -154,12 +234,80 @@ const placedCards = computed<readonly PlacedCard[]>(() => {
   return placed
 })
 
+const visibleNodeIds = computed(() => new Set(visibleNodes.value.map((node) => node.id)))
+const visibleEdges = computed(() => layout.value.edges.filter((edge) =>
+  visibleNodeIds.value.has(edge.parentId) || visibleNodeIds.value.has(edge.childId)))
+
+const activeEdgeIds = computed(() => {
+  const active = new Set<string>()
+  const parents = new Map(layout.value.nodes.map((node) => [node.id, node.parentId]))
+  let cursor = currentStepId.value
+  while (cursor !== null) {
+    const parentId = parents.get(cursor) ?? null
+    if (parentId === null) break
+    active.add(`${parentId}->${cursor}`)
+    cursor = parentId
+  }
+  return active
+})
+
+const minimapNodes = computed<readonly ReviewCanvasMinimapNode[]>(() => layout.value.nodes.map((node) => ({
+  id: node.id,
+  x: node.x,
+  y: node.y,
+  width: node.width,
+  height: node.height,
+  priority: priorityByNodeId.value.get(node.id) ?? 'skim',
+})))
+const minimapVisible = computed(() => layout.value.nodes.length >= REVIEW_CANVAS_MINIMAP.minNodes)
+
+const stageStyle = computed(() => ({
+  width: `${layout.value.width}px`,
+  height: `${layout.value.height}px`,
+  transform: `translate3d(${viewport.offset.value.x}px, ${viewport.offset.value.y}px, 0) scale(${viewport.zoom.value})`,
+}))
+
 function nodeStyle(node: ReviewCanvasNode): Record<string, string> {
   return { left: `${node.x}px`, top: `${node.y}px`, width: `${node.width}px`, height: `${node.height}px` }
 }
 
 function anchorOf(section: ReviewSection): ReviewAnchor | null {
   return section.changedLineRanges[0] ?? null
+}
+
+function anchorIndexOf(nodeId: string): number {
+  return anchorIndexes.value.get(nodeId) ?? 0
+}
+
+function setAnchorIndex(nodeId: string, index: number): void {
+  anchorIndexes.value = new Map(anchorIndexes.value).set(nodeId, index)
+}
+
+function selectedAnchorFor(nodeId: string, section: ReviewSection): ReviewAnchor | null {
+  return section.changedLineRanges[anchorIndexOf(nodeId)] ?? anchorOf(section)
+}
+
+function isExpanded(nodeId: string): boolean {
+  return expandedCardIds.value.includes(nodeId)
+}
+
+function diffFor(fileId: string): DiffFile | null {
+  const path = pathByFileId.value.get(fileId)
+  if (path === undefined) return null
+  return retainedDiffs.value.get(path) ?? null
+}
+
+function commentCountFor(fileId: string): number {
+  const path = pathByFileId.value.get(fileId)
+  if (path === undefined) return 0
+  return props.comments.filter((comment) => comment.path === path).length
+}
+
+function focusNode(id: string): void {
+  void nextTick(() => {
+    const node = layout.value.nodes.find((candidate) => candidate.id === id)
+    if (node !== undefined) viewport.centerOn(nodeRect(node), true)
+  })
 }
 
 function goToStep(index: number): void {
@@ -170,33 +318,132 @@ function goToStep(index: number): void {
   if (id === undefined) return
   const section = sectionByStep.value.get(id)
   if (section === undefined) return
-  const anchor = anchorOf(section)
+  const anchor = selectedAnchorFor(id, section)
   if (anchor !== null) emit('selectAnchor', anchor)
   announcement.value = copy.movedTo(section.title, clamped + 1, stepTotal.value)
-  void nextTick(() => {
-    canvas.value
-      ?.querySelector(`[data-review-canvas-node="${CSS.escape(id)}"]`)
-      ?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  })
+  focusNode(id)
 }
 
-function nextStep(): void { goToStep(stepIndex.value + 1) }
-function previousStep(): void { goToStep(stepIndex.value - 1) }
-
-function nextFile(): void {
-  const next = fileStartIndexes.value.find((start) => start > currentFileStart.value)
-  if (next !== undefined) goToStep(next)
+function adjacentStack(direction: number): ReviewStack | null {
+  const index = stacks.value.findIndex((stack) => stack.id === props.selectedStackId)
+  if (index < 0) return null
+  return stacks.value[index + direction] ?? null
 }
 
-function previousFile(): void {
-  let previous: number | null = null
-  for (const start of fileStartIndexes.value) if (start < currentFileStart.value) previous = start
-  if (previous !== null) goToStep(previous)
+function remainingAnchors(nodeId: string, direction: number): boolean {
+  if (!isExpanded(nodeId)) return false
+  const section = sectionByStep.value.get(nodeId)
+  if (section === undefined) return false
+  const next = anchorIndexOf(nodeId) + direction
+  return next >= 0 && next < section.changedLineRanges.length
+}
+
+function neighbourStep(nodeId: string, direction: number): number | null {
+  const index = steps.value.indexOf(nodeId)
+  if (index < 0) return null
+  const target = index + direction
+  return target >= 0 && target < steps.value.length ? target : null
+}
+
+function stepFrom(nodeId: string, direction: number): void {
+  if (remainingAnchors(nodeId, direction)) {
+    const section = sectionByStep.value.get(nodeId)
+    if (section === undefined) return
+    const next = anchorIndexOf(nodeId) + direction
+    setAnchorIndex(nodeId, next)
+    const anchor = section.changedLineRanges[next]
+    if (anchor !== undefined) emit('selectAnchor', anchor)
+    announcement.value = nodeCopy.anchorPosition(next + 1, section.changedLineRanges.length)
+    return
+  }
+  const neighbour = neighbourStep(nodeId, direction)
+  if (neighbour !== null) {
+    goToStep(neighbour)
+    return
+  }
+  const stack = adjacentStack(direction)
+  if (stack === null) return
+  announcement.value = nodeCopy.crossToStack(stack.title)
+  emit('selectStack', stack)
+}
+
+function stepDisabled(nodeId: string, direction: number): boolean {
+  return !remainingAnchors(nodeId, direction)
+    && neighbourStep(nodeId, direction) === null
+    && adjacentStack(direction) === null
 }
 
 function activateSection(section: ReviewSection): void {
   const index = steps.value.findIndex((step) => sectionByStep.value.get(step)?.id === section.id)
   if (index >= 0) goToStep(index)
+}
+
+const fileStartIndexes = computed<readonly number[]>(() => {
+  const starts: number[] = []
+  let currentFileId: string | null = null
+  steps.value.forEach((step, index) => {
+    const card = constellation.value.cards.get(step)
+    if (card === undefined || card.kind !== 'section') return
+    if (card.fileId !== currentFileId) {
+      currentFileId = card.fileId
+      starts.push(index)
+    }
+  })
+  return starts
+})
+
+function nextStep(): void {
+  const id = currentStepId.value
+  if (id === null) return
+  stepFrom(id, 1)
+}
+
+function previousStep(): void {
+  const id = currentStepId.value
+  if (id === null) return
+  stepFrom(id, -1)
+}
+
+function nextFile(): void {
+  const next = fileStartIndexes.value.find((start) => start > stepIndex.value)
+  if (next === undefined) {
+    announcement.value = copy.atLastFile
+    return
+  }
+  goToStep(next)
+}
+
+function previousFile(): void {
+  const starts = fileStartIndexes.value
+  const currentStart = [...starts].reverse().find((start) => start <= stepIndex.value) ?? 0
+  const previous = [...starts].reverse().find((start) => start < currentStart)
+  if (previous === undefined) {
+    announcement.value = copy.atFirstFile
+    return
+  }
+  goToStep(previous)
+}
+
+function toggleExpanded(nodeId: string): void {
+  if (isExpanded(nodeId)) {
+    expandedCardIds.value = expandedCardIds.value.filter((candidate) => candidate !== nodeId)
+    return
+  }
+  expandedCardIds.value = [...expandedCardIds.value, nodeId]
+  const index = steps.value.indexOf(nodeId)
+  if (index >= 0) goToStep(index)
+}
+
+function onNodeKeydown(nodeId: string, event: KeyboardEvent): void {
+  if (REVIEW_SHORTCUT_KEYS.toggleExpandNode.includes(event.key)) {
+    event.preventDefault()
+    toggleExpanded(nodeId)
+    return
+  }
+  if (event.key === ESCAPE_KEY && isExpanded(nodeId)) {
+    event.preventDefault()
+    toggleExpanded(nodeId)
+  }
 }
 
 function unfold(group: ReviewFoldGroup): void {
@@ -227,62 +474,119 @@ function showTree(fileId: string): void {
   sourceFileIds.value = sourceFileIds.value.filter((candidate) => candidate !== fileId)
 }
 
-function onScroll(event: Event): void {
-  const element = event.target
-  if (!(element instanceof HTMLElement)) return
-  viewport.value = {
-    top: element.scrollTop,
-    left: element.scrollLeft,
-    width: element.clientWidth,
-    height: element.clientHeight,
-  }
+function canvasCenter(): { x: number; y: number } {
+  const bounds = canvasRef.value?.getBoundingClientRect()
+  if (bounds === undefined) return { x: 0, y: 0 }
+  return { x: bounds.left + bounds.width / 2, y: bounds.top + bounds.height / 2 }
 }
+
+function zoomIn(): void {
+  const center = canvasCenter()
+  viewport.zoomAt(REVIEW_CANVAS_ZOOM_STEP, center.x, center.y)
+}
+
+function zoomOut(): void {
+  const center = canvasCenter()
+  viewport.zoomAt(1 / REVIEW_CANVAS_ZOOM_STEP, center.x, center.y)
+}
+
+function centerFromMinimap(point: { x: number; y: number }): void {
+  viewport.centerOn({ left: point.x, top: point.y, width: 0, height: 0 }, false)
+}
+
+function chooseStack(stack: ReviewStack | null): void {
+  emit('selectStack', stack)
+}
+
+function moveStack(direction: number): void {
+  const stack = adjacentStack(direction)
+  if (stack === null) return
+  announcement.value = nodeCopy.crossToStack(stack.title)
+  emit('selectStack', stack)
+}
+
+function toggleExpandCurrent(): void {
+  const id = currentStepId.value
+  if (id === null) return
+  toggleExpanded(id)
+}
+
+watch(() => props.nodeDiff, (diff) => {
+  if (diff === null) return
+  const path = diff.newPath ?? diff.oldPath
+  if (path === null) return
+  retainedDiffs.value = new Map(retainedDiffs.value).set(path, diff)
+}, { immediate: true })
 
 watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density], () => {
   stepIndex.value = 0
   announcement.value = ''
+  expandedCardIds.value = []
+  anchorIndexes.value = new Map()
+  retainedDiffs.value = new Map()
 })
 
-defineExpose({ nextStep, previousStep, nextFile, previousFile })
+watch(() => props.analysis?.scope.headOid, () => {
+  void nextTick(() => viewport.fitToView())
+})
+
+onMounted(() => {
+  const element = canvasRef.value
+  if (element !== null) viewport.attach(element)
+})
+
+defineExpose({
+  nextStep,
+  previousStep,
+  nextFile,
+  previousFile,
+  nextStack: () => moveStack(1),
+  previousStack: () => moveStack(-1),
+  toggleExpandCurrent,
+  zoomIn,
+  zoomOut,
+  zoomToFit: () => viewport.fitToView(),
+})
 </script>
 
 <template>
   <section class="review-constellation" :aria-label="copy.canvas">
-    <div class="review-constellation-toolbar" role="group" :aria-label="copy.toolbar">
+    <aside class="review-rail" role="group" :aria-label="copy.toolbar">
+      <GcReviewDensityControl
+        :density="density"
+        :shown="view.visibleCount.value"
+        :folded="view.foldedCount.value"
+        :busy="analysis === null || busy"
+        @update:density="chooseDensity"
+      />
       <GcReviewStackRail
         v-if="analysis"
-        class="review-constellation-rail"
+        class="review-rail-stacks"
         :analysis="analysis"
         :selected-stack-id="selectedStackId"
-        @select="emit('selectStack', $event)"
+        @select="chooseStack"
       />
-      <div class="review-constellation-controls">
-        <p class="review-constellation-step" :aria-label="copy.stepLabel">{{ stepCounter }}</p>
-        <GcSettingsSegmented
-          :label="REVIEW_ANALYSIS_COPY.density"
-          :model-value="density"
-          :options="REVIEW_DENSITY_OPTIONS"
-          :disabled="analysis === null"
-          @update:model-value="chooseDensity"
-        />
+    </aside>
+
+    <section ref="canvasRef" class="review-canvas">
+      <div v-if="error" class="review-constellation-error" role="alert">
+        <p class="review-constellation-error-message">{{ error }}</p>
+        <GcButton variant="primary" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
       </div>
-    </div>
-    <div v-if="error" class="review-constellation-error" role="alert">
-      <p class="review-constellation-error-message">{{ error }}</p>
-      <GcButton variant="primary" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
-    </div>
-    <div v-if="busy" class="review-constellation-busy" role="status">
-      <GcSkeleton :lines="4" />
-    </div>
-    <div v-else-if="layout.nodes.length === 0" class="review-constellation-empty">
-      <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
-      <GcButton v-if="!error" variant="ghost" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
-    </div>
-    <div v-else class="review-constellation-stage">
-      <div ref="canvas" class="review-constellation-canvas" @scroll="onScroll">
+      <div v-if="busy" class="review-constellation-busy" role="status">
+        <GcSkeleton :lines="4" />
+      </div>
+      <div v-else-if="layout.nodes.length === 0" class="review-constellation-empty">
+        <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
+        <GcButton v-if="!error" variant="ghost" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
+      </div>
+      <template v-else>
         <div
-          class="review-constellation-surface"
-          :style="{ width: `${layout.width}px`, height: `${layout.height}px` }"
+          class="review-canvas-stage"
+          :class="{ panning: viewport.isPanning.value, simplified }"
+          role="tree"
+          :aria-label="REVIEW_CANVAS_ARIA.tree"
+          :style="stageStyle"
         >
           <svg
             class="review-constellation-edges"
@@ -304,19 +608,29 @@ defineExpose({ nextStep, previousStep, nextFile, previousFile })
               </marker>
             </defs>
             <path
-              v-for="edge in layout.edges"
+              v-for="edge in visibleEdges"
               :key="edge.id"
               class="review-constellation-edge"
-              :d="edge.path"
-              marker-end="url(#review-constellation-arrow)"
+              :class="{ active: activeEdgeIds.has(edge.id) }"
+              :d="detailedEdges ? edge.path : edge.straightPath"
+              :marker-end="detailedEdges ? 'url(#review-constellation-arrow)' : undefined"
             />
           </svg>
           <div
             v-for="placed in placedCards"
             :key="placed.node.id"
             class="review-constellation-node"
+            :class="{ expanded: isExpanded(placed.node.id), current: placed.node.id === currentStepId }"
+            role="treeitem"
             :data-review-canvas-node="placed.node.id"
+            :aria-level="placed.node.depth + 1"
+            :aria-setsize="layout.nodes.length"
+            :aria-posinset="nodePositions.get(placed.node.id)"
+            :aria-selected="placed.node.id === currentStepId"
+            :aria-expanded="placed.card.kind === 'section' ? isExpanded(placed.node.id) : undefined"
+            :tabindex="placed.node.id === currentStepId ? 0 : -1"
             :style="nodeStyle(placed.node)"
+            @keydown="onNodeKeydown(placed.node.id, $event)"
           >
             <div
               v-if="placed.card.kind === 'file'"
@@ -337,14 +651,52 @@ defineExpose({ nextStep, previousStep, nextFile, previousFile })
                 >{{ copy.sourceView }}</button>
               </div>
             </div>
-            <GcReviewCanvasCard
-              v-else-if="placed.card.kind === 'section'"
-              :section="placed.card.section"
-              :path="placed.card.fileId"
-              :active="placed.node.id === currentStepId"
-              :current="placed.node.id === currentStepId"
-              @activate="activateSection"
-            />
+            <template v-else-if="placed.card.kind === 'section'">
+              <span
+                v-if="simplified"
+                class="review-canvas-dot"
+                :class="`review-canvas-dot-${placed.card.section.reviewPriority}`"
+                :aria-label="placed.card.section.title"
+              />
+              <GcReviewCanvasCard
+                v-else
+                :section="placed.card.section"
+                :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
+                :active="placed.node.id === currentStepId"
+                :current="placed.node.id === currentStepId"
+                :expanded="isExpanded(placed.node.id)"
+                :comment-count="commentCountFor(placed.card.fileId)"
+                :step-prev-disabled="stepDisabled(placed.node.id, -1)"
+                :step-next-disabled="stepDisabled(placed.node.id, 1)"
+                @activate="activateSection"
+                @update:expanded="toggleExpanded(placed.node.id)"
+                @step-prev="stepFrom(placed.node.id, -1)"
+                @step-next="stepFrom(placed.node.id, 1)"
+              >
+                <template #expanded>
+                  <div class="review-canvas-node-diff" data-review-canvas-diff>
+                    <p v-if="nodeDiffError" role="alert" class="review-canvas-node-diff-error">{{ nodeDiffError }}</p>
+                    <p v-else-if="nodeDiffLoading && diffFor(placed.card.fileId) === null" role="status">{{ nodeCopy.diffLoading }}</p>
+                    <GcReviewCommentableDiff
+                      v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
+                      bounded
+                      :hunks="diffFor(placed.card.fileId)?.hunks ?? []"
+                      :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
+                      :context-key="placed.node.id"
+                      :selected-anchor="selectedAnchorFor(placed.node.id, placed.card.section)"
+                      :review-tab-id="reviewTabId"
+                      :base-oid="baseOid"
+                      :head-oid="headOid"
+                      :comments="comments"
+                      :pr-author="prAuthor"
+                      :local-analysis-mode="localAnalysisMode"
+                    />
+                    <p v-else-if="diffFor(placed.card.fileId) !== null">{{ nodeCopy.diffEmpty }}</p>
+                    <p v-else>{{ nodeCopy.diffUnavailable }}</p>
+                  </div>
+                </template>
+              </GcReviewCanvasCard>
+            </template>
             <GcReviewFoldCard
               v-else
               :group="placed.card.group"
@@ -353,69 +705,106 @@ defineExpose({ nextStep, previousStep, nextFile, previousFile })
             />
           </div>
         </div>
-      </div>
-      <div class="review-constellation-pager review-constellation-pager--start">
-        <GcButton
-          data-review-constellation-control="previous-file"
-          :disabled="atFirstFile"
-          :title="atFirstFile ? copy.atFirstFile : copy.previousFile"
-          :aria-label="copy.previousFile"
-          @click="previousFile"
-        >«</GcButton>
-        <GcButton
-          data-review-constellation-control="previous-step"
-          :disabled="atFirstStep"
-          :title="atFirstStep ? copy.atFirstStep : copy.previousStep"
-          :aria-label="copy.previousStep"
-          @click="previousStep"
-        >‹</GcButton>
-      </div>
-      <div class="review-constellation-pager review-constellation-pager--end">
-        <GcButton
-          data-review-constellation-control="next-step"
-          :disabled="atLastStep"
-          :title="atLastStep ? copy.atLastStep : copy.nextStep"
-          :aria-label="copy.nextStep"
-          @click="nextStep"
-        >›</GcButton>
-        <GcButton
-          data-review-constellation-control="next-file"
-          :disabled="atLastFile"
-          :title="atLastFile ? copy.atLastFile : copy.nextFile"
-          :aria-label="copy.nextFile"
-          @click="nextFile"
-        >»</GcButton>
-      </div>
-      <p class="review-constellation-announcement" aria-live="polite">{{ announcement }}</p>
-    </div>
+        <div class="review-canvas-overlay">
+          <div class="review-canvas-zoom" role="group" :aria-label="REVIEW_CANVAS_ARIA.zoomPercent(zoomPercent)">
+            <button type="button" :aria-label="REVIEW_CANVAS_ARIA.zoomOut" @click="zoomOut">
+              <GcIcon :name="REVIEW_CANVAS_ICONS.zoomOut" size="control" />
+            </button>
+            <button type="button" :aria-label="REVIEW_CANVAS_ARIA.zoomToFit" @click="viewport.fitToView">
+              <GcIcon :name="REVIEW_CANVAS_ICONS.fit" size="control" />
+            </button>
+            <button type="button" :aria-label="REVIEW_CANVAS_ARIA.zoomIn" @click="zoomIn">
+              <GcIcon :name="REVIEW_CANVAS_ICONS.zoomIn" size="control" />
+            </button>
+          </div>
+          <GcReviewCanvasMinimap
+            v-if="minimapVisible"
+            class="review-canvas-minimap-slot"
+            :nodes="minimapNodes"
+            :content-width="layout.width"
+            :content-height="layout.height"
+            :visible-rect="viewport.visibleRect.value"
+            @center="centerFromMinimap"
+          />
+          <p class="review-constellation-step" data-review-canvas-pill :aria-label="positionLabel">{{ stepCounter }}</p>
+        </div>
+      </template>
+    </section>
+
+    <div class="review-detail-column"><slot name="detail" /></div>
+    <p class="review-constellation-announcement" aria-live="polite">{{ announcement }}</p>
   </section>
 </template>
 
 <style scoped>
 .review-constellation {
+  display: grid;
+  height: 100%;
+  min-height: 0;
+  grid-template-columns: var(--gc-review-rail-width) minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr);
+}
+.review-rail {
   display: flex;
-  flex: 1;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
+  gap: var(--gc-size-8);
+  border-right: var(--gc-size-1) solid var(--gc-bd);
+  padding: var(--gc-size-8);
+  overflow-y: auto;
+}
+.review-rail-stacks { min-height: 0; }
+.review-canvas {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
   overflow: hidden;
+  background: var(--gc-review-canvas-bg);
+  background-image:
+    linear-gradient(to right, var(--gc-review-canvas-grid) var(--gc-size-1), transparent var(--gc-size-1)),
+    linear-gradient(to bottom, var(--gc-review-canvas-grid) var(--gc-size-1), transparent var(--gc-size-1));
+  background-size: var(--gc-review-canvas-grid-size) var(--gc-review-canvas-grid-size);
+  touch-action: none;
 }
-.review-constellation-toolbar {
-  display: flex;
-  flex: none;
+.review-canvas-stage {
+  position: absolute;
+  inset: 0 auto auto 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.review-canvas-stage.panning { cursor: grabbing; }
+.review-canvas-overlay {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  align-content: space-between;
+  justify-items: end;
+  padding: var(--gc-size-10);
+  pointer-events: none;
+}
+.review-canvas-zoom {
+  display: inline-flex;
+  gap: var(--gc-size-2);
+  border: var(--gc-size-1) solid var(--gc-bd);
+  border-radius: var(--gc-review-overlay-radius);
+  background: var(--gc-review-overlay-bg);
+  padding: var(--gc-size-2);
+  pointer-events: auto;
+}
+.review-canvas-zoom button {
+  display: inline-flex;
   align-items: center;
-  gap: var(--gc-size-12);
-  border-bottom: var(--gc-size-1) solid var(--gc-bd);
-  padding: var(--gc-size-8) var(--gc-size-16);
+  justify-content: center;
+  width: var(--gc-review-node-chrome-size);
+  height: var(--gc-review-node-chrome-size);
+  border-radius: var(--gc-size-6);
+  color: var(--gc-tx2);
+  cursor: pointer;
 }
-.review-constellation-rail { flex: 1; min-width: 0; max-width: var(--gc-review-rail-width); }
-.review-constellation-controls { display: flex; align-items: center; gap: var(--gc-size-12); margin-left: auto; }
-.review-constellation-step {
-  color: var(--gc-tx3);
-  font-family: var(--gc-font-mono);
-  font-size: var(--gc-size-11_5);
-  font-variant-numeric: tabular-nums;
-}
+.review-canvas-zoom button:hover { background: var(--gc-elev2); color: var(--gc-tx); }
+.review-canvas-zoom button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
+.review-canvas-minimap-slot { pointer-events: auto; }
 .review-constellation-error {
   display: flex;
   align-items: center;
@@ -433,7 +822,7 @@ defineExpose({ nextStep, previousStep, nextFile, previousFile })
 .review-constellation-busy { padding: var(--gc-size-24); }
 .review-constellation-empty {
   display: flex;
-  flex: 1;
+  height: 100%;
   flex-direction: column;
   align-items: center;
   justify-content: center;
@@ -443,18 +832,62 @@ defineExpose({ nextStep, previousStep, nextFile, previousFile })
   font-size: var(--gc-size-12_5);
   text-align: center;
 }
-.review-constellation-stage { position: relative; display: flex; flex: 1; min-width: 0; min-height: 0; }
-.review-constellation-canvas { flex: 1; min-width: 0; min-height: 0; overflow: auto; }
-.review-constellation-surface { position: relative; }
+.review-constellation-step {
+  justify-self: start;
+  border: var(--gc-size-1) solid var(--gc-bd);
+  border-radius: var(--gc-review-overlay-radius);
+  background: var(--gc-review-overlay-bg);
+  padding: var(--gc-size-2) var(--gc-size-8);
+  color: var(--gc-tx3);
+  font-family: var(--gc-font-mono);
+  font-size: var(--gc-size-11_5);
+  font-variant-numeric: tabular-nums;
+  pointer-events: auto;
+}
 .review-constellation-edges { position: absolute; inset: 0; pointer-events: none; }
 .review-constellation-edge {
   fill: none;
+  stroke: var(--gc-review-edge);
+  stroke-width: var(--gc-size-1);
+  stroke-linecap: round;
+  opacity: 0.5;
+}
+.review-constellation-edge.active {
   stroke: var(--gc-review-edge-active);
   stroke-width: var(--gc-size-1_5);
-  opacity: 0.55;
+  opacity: 1;
 }
-.review-constellation-arrow path { fill: var(--gc-review-edge-active); stroke: none; opacity: 0.55; }
-.review-constellation-node { position: absolute; }
+.review-constellation-arrow path { fill: var(--gc-review-edge); stroke: none; }
+.review-constellation-node {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  transition: left var(--gc-review-motion-pan) ease-out, top var(--gc-review-motion-pan) ease-out;
+}
+.review-constellation-node:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
+.review-constellation-node.current { z-index: 2; }
+.review-constellation-node.expanded {
+  z-index: 3;
+  border-radius: var(--gc-review-node-radius);
+  background: var(--gc-review-node-bg);
+  box-shadow: var(--gc-review-node-shadow-lift);
+}
+.review-canvas-node-diff {
+  display: flex;
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  color: var(--gc-tx3);
+  font-size: var(--gc-size-11);
+  user-select: text;
+}
+.review-canvas-node-diff-error { color: var(--gc-red); padding: var(--gc-size-8); }
+.review-canvas-dot { width: var(--gc-size-8); height: var(--gc-size-8); border-radius: var(--gc-size-8); }
+.review-canvas-dot-primary { background: var(--gc-review-primary); }
+.review-canvas-dot-secondary { background: var(--gc-review-secondary); }
+.review-canvas-dot-skim { background: var(--gc-review-skim); }
 .review-constellation-file {
   display: grid;
   width: 100%;
@@ -483,15 +916,7 @@ defineExpose({ nextStep, previousStep, nextFile, previousFile })
 }
 .review-constellation-view button[aria-pressed='true'] { background: var(--gc-acbg); color: var(--gc-ac2); font-weight: 600; }
 .review-constellation-view button:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
-.review-constellation-pager {
-  position: absolute;
-  top: 50%;
-  display: grid;
-  gap: var(--gc-size-6);
-  transform: translateY(-50%);
-}
-.review-constellation-pager--start { left: var(--gc-size-8); }
-.review-constellation-pager--end { right: var(--gc-size-8); }
+.review-detail-column { display: flex; min-width: 0; min-height: 0; }
 .review-constellation-announcement {
   position: absolute;
   width: var(--gc-size-1);
@@ -499,5 +924,10 @@ defineExpose({ nextStep, previousStep, nextFile, previousFile })
   overflow: hidden;
   clip: rect(0 0 0 0);
   white-space: nowrap;
+}
+@media (max-width: 900px) {
+  .review-constellation { grid-template-columns: minmax(0, 1fr); }
+  .review-rail { display: none; }
+  .review-detail-column { position: absolute; inset: 0; z-index: 4; }
 }
 </style>

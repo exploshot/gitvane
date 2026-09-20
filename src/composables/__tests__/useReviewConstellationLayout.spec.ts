@@ -7,8 +7,12 @@ import {
   reviewCanvasFileNodeId,
   reviewCanvasSectionNodeId,
 } from '@/composables/useReviewConstellationLayout'
-import type { ReviewCanvasNodeInput } from '@/composables/useReviewConstellationLayout'
-import { REVIEW_CANVAS_PADDING_PX } from '@/constants/reviewAnalysis'
+import type { ReviewCanvasNodeInput, ReviewCanvasNodeSizes } from '@/composables/useReviewConstellationLayout'
+import {
+  REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
+  REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
+  REVIEW_CANVAS_PADDING_PX,
+} from '@/constants/reviewCanvas'
 import type { ReviewAnalysis, ReviewChangeKind, ReviewDensity, ReviewPriority } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
@@ -65,10 +69,21 @@ function analysis(): ReviewAnalysis {
   }
 }
 
-function constellationAt(density: ReviewDensity, selectedStackId: string | null = null) {
+function constellationAt(
+  density: ReviewDensity,
+  selectedStackId: string | null = null,
+  nodeSizes: ReviewCanvasNodeSizes = new Map(),
+) {
   const plan = analysis()
   const view = useReviewDensity(() => plan, () => density, () => [])
-  return buildReviewConstellation(plan, view.visibleFiles.value, view.visibleSections.value, view.foldGroups.value, selectedStackId)
+  return buildReviewConstellation(
+    plan,
+    view.visibleFiles.value,
+    view.visibleSections.value,
+    view.foldGroups.value,
+    selectedStackId,
+    nodeSizes,
+  )
 }
 
 describe('buildReviewConstellation', () => {
@@ -150,6 +165,43 @@ describe('computeReviewCanvasLayout', () => {
     const layout = computeReviewCanvasLayout(inputs())
     const rows = new Map<number, { x: number; width: number }[]>()
     for (const node of layout.nodes) {
+      const row = rows.get(node.depth) ?? []
+      row.push({ x: node.x, width: node.width })
+      rows.set(node.depth, row)
+    }
+    expect(rows.size).toBeGreaterThan(1)
+    let compared = 0
+    for (const row of rows.values()) {
+      const sorted = [...row].sort((left, right) => left.x - right.x)
+      for (let index = 1; index < sorted.length; index += 1) {
+        const previous = sorted[index - 1]
+        const current = sorted[index]
+        if (previous === undefined || current === undefined) continue
+        expect(current.x).toBeGreaterThanOrEqual(previous.x + previous.width)
+        compared += 1
+      }
+    }
+    expect(compared).toBeGreaterThan(0)
+  })
+
+  it('reflows neighbours instead of overlapping when a node expands', () => {
+    const handlerId = reviewCanvasSectionNodeId('runtime', 'handler')
+    const before = computeReviewCanvasLayout(inputs())
+    expect(before.nodes.some((node) => node.id === handlerId)).toBe(true)
+    const sizes = new Map([[handlerId, {
+      width: REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
+      height: REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
+    }]])
+    const after = computeReviewCanvasLayout(constellationAt('10x', null, sizes).nodes)
+    expect(after.nodes).toHaveLength(before.nodes.length)
+    const grown = after.nodes.find((node) => node.id === handlerId)
+    expect(grown?.width).toBe(REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX)
+    expect(grown?.height).toBe(REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX)
+    expect(after.width).toBeGreaterThan(before.width)
+    expect(after.height).toBeGreaterThan(before.height)
+
+    const rows = new Map<number, { x: number; width: number }[]>()
+    for (const node of after.nodes) {
       const row = rows.get(node.depth) ?? []
       row.push({ x: node.x, width: node.width })
       rows.set(node.depth, row)

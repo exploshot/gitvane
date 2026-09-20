@@ -635,7 +635,7 @@ watch(tab, async value => {
 <template>
   <div ref="workspaceElement" class="repo-workspace" data-ui="repo.workspace" @scroll.capture="captureScroll" @pointerdown.capture="viewPersistence.interact" @keydown.capture="onWorkspaceKeydown">
     <GcWorkspaceToolbar class="repo-toolbar">
-      <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent">‹ {{ parentTab.label }}</button>
+      <button v-if="parentTab" data-ui="repo.back-to-parent" class="parent-link inline-flex items-center gap-gc-4" :aria-label="SUBMODULE_COPY.backToParent(parentTab.label)" :title="SUBMODULE_COPY.backToParent(parentTab.label)" @click="backToParent"><GcIcon name="chevronLeft" aria-hidden="true" /><span>{{ parentTab.label }}</span></button>
       <GcRepositorySwitchers @switched="sha => { surface = 'graph'; settingsOpen = false; if (sha !== null) selectRef(sha) }" />
       <div class="repo-tools">
         <button data-ui="repo.refresh" :disabled="repository.loadState === 'loading' || repoPath === null" @click="refresh">↻ {{ copy.refresh }}</button>
@@ -711,7 +711,7 @@ watch(tab, async value => {
         </GcIsland>
         <GcResizeHandle v-if="!rightCollapsed" v-model="rightWidth" :direction="-1" :min="REPO_LAYOUT.minInspector" :max="REPO_LAYOUT.maxInspector" :label="copy.resizeInspector" />
         <GcIsland as="aside" class="repo-inspector" :class="{ collapsed: rightCollapsed }" :style="{ width: `${rightCollapsed ? REPO_LAYOUT.rail : rightWidth}px` }">
-          <header><button data-ui="repo.inspector.toggle" :aria-expanded="!rightCollapsed" :aria-label="rightCollapsed ? copy.expandInspector : copy.collapseInspector" @click="rightCollapsed = !rightCollapsed">{{ rightCollapsed ? '«' : '»' }}</button><span v-if="!rightCollapsed">{{ submodulePath ? SUBMODULE_COPY.inspector : inspectionPath ? copy.worktree : copy.inspector }}</span></header>
+          <header><button data-ui="repo.inspector.toggle" :aria-expanded="!rightCollapsed" :aria-label="rightCollapsed ? copy.expandInspector : copy.collapseInspector" @click="rightCollapsed = !rightCollapsed"><GcIcon :name="rightCollapsed ? 'chevronsLeft' : 'chevronsRight'" aria-hidden="true" /></button><span v-if="!rightCollapsed">{{ submodulePath ? SUBMODULE_COPY.inspector : inspectionPath ? copy.worktree : copy.inspector }}</span></header>
           <div v-if="submodulePath !== null" v-show="!rightCollapsed" class="inspector-content" :aria-busy="submoduleInspectState === 'loading'">
             <GcSubmoduleInspector :path="submodulePath" :entry="submoduleEntry" :inspection="submoduleInspection"
               :state="submoduleInspectState" :error="submoduleInspectError" :issues="submodules.issuesFor(submodulePath)" :openable="submoduleOpenable"
@@ -725,7 +725,7 @@ watch(tab, async value => {
           </div>
           <div v-else ref="inspectorContent" v-show="!rightCollapsed" class="inspector-content" :class="{ 'changes-content': inspectionPath !== null || selectedSha === null }" :aria-busy="inspectionPath !== null ? inspectionLoading : diffLoadState === 'loading'">
             <template v-if="inspectionPath !== null">
-              <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button data-ui="inspection.open-worktree" @click="openInspectedWorktree()">{{ copy.openWorktree }} ↗</button><small>{{ copy.inspecting }}</small><p v-if="inspectedWorktreeOpenError" role="alert" data-ui="inspection.open-worktree-error" class="text-red">{{ inspectedWorktreeOpenError }}</p></template></div>
+              <div class="inspection-summary"><b>{{ inspectionRow?.worktree.branchName ?? copy.detached }}</b><p>{{ inspectionPath }}</p><template v-if="repoPath === null || canonicalRepositoryPath(inspectionPath) !== canonicalRepositoryPath(repoPath)"><button data-ui="inspection.open-worktree" class="inline-flex items-center gap-gc-3" @click="openInspectedWorktree()"><span>{{ copy.openWorktree }}</span><GcIcon name="externalLink" aria-hidden="true" size="utility" /></button><small>{{ copy.inspecting }}</small><p v-if="inspectedWorktreeOpenError" role="alert" data-ui="inspection.open-worktree-error" class="text-red">{{ inspectedWorktreeOpenError }}</p></template></div>
             </template>
             <GcCommitDetailPanel v-else-if="selectedSha !== null" :now="now" :inline-diff="false" :scroll-container="inspectorContent" @select-file="diffClosed = false" @navigate="selectRef" />
             <template v-if="inspectionPath !== null || selectedSha === null">

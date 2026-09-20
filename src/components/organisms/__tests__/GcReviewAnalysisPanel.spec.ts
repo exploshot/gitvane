@@ -135,8 +135,8 @@ describe('GcReviewAnalysisPanel', () => {
   it('announces the visible and folded node counts', () => {
     const detailed = panel('10x').get('[aria-live="polite"]').text()
     const balanced = panel('1x').get('[aria-live="polite"]').text()
-    expect(detailed).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('10×', 4, 0))
-    expect(balanced).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('1×', 3, 1))
+    expect(detailed).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('Everything', 4, 0))
+    expect(balanced).toBe(REVIEW_ANALYSIS_COPY.densityAnnouncement('Standard', 3, 1))
   })
 
   it('shows only the selected stack', () => {

@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, toRef, watch } fr
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcDiffLineSelector from '@/components/atoms/GcDiffLineSelector.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import { DiffRowHeights } from '@/composables/diffRowHeights'
 import { useDiffViewport, visibleDiffRows } from '@/composables/useDiffViewport'
 import { useDiffLineSelection } from '@/composables/useDiffLineSelection'
@@ -189,10 +190,10 @@ watch(() => props.activeLine, (line) => {
         </div>
         <div v-else-if="row.kind === 'gap' && row.gap" class="context-gap" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-context-gap="row.gap.id">
           <GcTooltip v-if="row.gap.allowUp && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.above">
-            <button type="button" data-context-up :aria-label="DIFF_CONTEXT_COPY.above" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'up')">↑</button>
+            <button type="button" data-context-up :aria-label="DIFF_CONTEXT_COPY.above" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'up')"><GcIcon name="chevronUp" aria-hidden="true" /></button>
           </GcTooltip>
           <GcTooltip v-if="row.gap.allowDown && row.gap.count > 0" v-slot="{ describedBy }" :text="DIFF_CONTEXT_COPY.below">
-            <button type="button" data-context-down :aria-label="DIFF_CONTEXT_COPY.below" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'down')">↓</button>
+            <button type="button" data-context-down :aria-label="DIFF_CONTEXT_COPY.below" :aria-describedby="describedBy" :disabled="preparing || row.gap.loading" @click="emit('expandContext', row.gap.id, 'down')"><GcIcon name="chevronDown" aria-hidden="true" /></button>
           </GcTooltip>
           <span>{{ row.gap.loading ? DIFF_CONTEXT_COPY.loading : row.gap.count > 0 ? `${row.gap.count} ${DIFF_CONTEXT_COPY.unchanged}` : DIFF_CONTEXT_COPY.allShown }}</span>
           <button v-if="row.gap.head.length + row.gap.tail.length > 0" type="button" data-context-less :disabled="preparing || row.gap.loading" @click="emit('lessContext', row.gap.id)">{{ DIFF_CONTEXT_COPY.less }}</button>

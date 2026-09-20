@@ -74,10 +74,14 @@ function ranking(value: unknown): value is InboxRanking {
     && Array.isArray(value.accounts) && typeof value.truncated === 'boolean'
 }
 
+function exactDiffContext(value: unknown): boolean {
+  return fields(value) && fields(value.target) && value.target.kind === 'treeToTree'
+    && text(value.target.oldSha) && text(value.target.newSha)
+}
+
 function exactDiff(value: unknown): value is DiffFile {
-  return fields(value) && fields(value.context) && fields(value.context.target)
-    && value.context.target.kind === 'treeToTree' && text(value.context.target.oldSha)
-    && text(value.context.target.newSha) && Array.isArray(value.hunks)
+  return fields(value) && Array.isArray(value.hunks)
+    && (value.context === null ? text(value.contextUnavailableReason) : exactDiffContext(value.context))
 }
 
 export class ReviewAnalysisApiError extends Error {

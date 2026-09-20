@@ -20,6 +20,12 @@ const emit = defineEmits<{ inspect: [path: string] }>()
     @click="emit('inspect', props.path)"
   >
     <GcIcon name="worktree" size="branch" />
-    <span>{{ compact ? missing ? '✕' : dirtyCount === null ? '…' : dirtyCount === 0 ? '✓' : dirtyCount : status }}</span>
+    <template v-if="compact">
+      <GcIcon v-if="missing" name="x" aria-hidden="true" size="branch" />
+      <span v-else-if="dirtyCount === null" aria-hidden="true">…</span>
+      <GcIcon v-else-if="dirtyCount === 0" name="check" aria-hidden="true" size="branch" />
+      <span v-else>{{ dirtyCount }}</span>
+    </template>
+    <span v-else>{{ status }}</span>
   </button>
 </template>

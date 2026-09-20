@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
 import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
 import {
   REVIEW_ANALYSIS_COPY as copy,
-  REVIEW_DISCLOSURE_GLYPHS,
+  REVIEW_DISCLOSURE_ICONS,
   REVIEW_NODE_PREVIEW_LINES,
 } from '@/constants/reviewAnalysis'
 import type { ReviewAnchor, ReviewSection } from '@/types/generated/bindings'
@@ -56,7 +57,7 @@ function isSelected(anchor: ReviewAnchor): boolean {
         :aria-label="copy.toggleSection(section.title, expanded)"
         @click="emit('toggle')"
       >
-        <span aria-hidden="true">{{ expanded ? REVIEW_DISCLOSURE_GLYPHS.expanded : REVIEW_DISCLOSURE_GLYPHS.collapsed }}</span>
+        <GcIcon :name="expanded ? REVIEW_DISCLOSURE_ICONS.expanded : REVIEW_DISCLOSURE_ICONS.collapsed" size="branch" />
       </button>
       <span class="review-node-title">{{ section.title }}</span>
     </header>

@@ -134,7 +134,7 @@ function updateAction(event: Event): void {
     <div v-if="detail.diagnostics.length" class="review-diagnostics" role="status">
       <p>{{ copy.partial }}</p><ul><li v-for="diagnostic in detail.diagnostics" :key="diagnostic">{{ diagnostic }}</li></ul>
     </div>
-    <nav v-if="section !== 'constellation'" class="review-tabs" :aria-label="copy.review">
+    <nav class="review-tabs" :aria-label="copy.review">
       <button type="button" :class="{ active: section === 'files' }" @click="section = 'files'">{{ copy.files }} ({{ filesCountLabel }})</button>
       <button type="button" :class="{ active: section === 'comments' }" @click="section = 'comments'">{{ copy.comments }} ({{ detail.comments.items.length }})</button>
       <button type="button" :class="{ active: section === 'checks' }" @click="section = 'checks'">{{ copy.checks }} ({{ checks.length }})</button>
@@ -189,30 +189,30 @@ function updateAction(event: Event): void {
 .review-toolbar { display: flex; align-items: center; flex-wrap: wrap; justify-content: flex-end; gap: var(--gc-size-6); }
 .review-constellation-host { display: flex; flex: 1; min-height: 0; min-width: 0; }
 .review-toolbar :deep(.stack-review) { padding: 0; }
-.discard-review-confirm { display: grid; gap: 8px; margin-top: 10px; padding: 12px; border: 1px solid var(--gc-bd); border-radius: 8px; font-size: 12px; }
-.discard-review-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
-.review-diagnostics { padding: 12px 24px; background: var(--gc-panel); font-size: 12px; }
-.review-diagnostics ul { margin-top: 6px; display: grid; gap: 4px; }
+.discard-review-confirm { display: grid; gap: var(--gc-size-8); margin-top: var(--gc-size-10); padding: var(--gc-size-12); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); font-size: var(--gc-size-12); }
+.discard-review-confirm-actions { display: flex; justify-content: flex-end; gap: var(--gc-size-8); }
+.review-diagnostics { padding: var(--gc-size-12) var(--gc-size-24); background: var(--gc-panel); font-size: var(--gc-size-12); }
+.review-diagnostics ul { margin-top: var(--gc-size-6); display: grid; gap: var(--gc-size-4); }
 .review-tabs { display: flex; flex: none; gap: var(--gc-size-14); padding: 0 var(--gc-size-12); border-block: var(--gc-size-1) solid var(--gc-bd); }
 .review-tabs button { padding: var(--gc-size-8) 0; color: var(--gc-tx3); font-size: var(--gc-size-12); border-bottom: var(--gc-size-2) solid transparent; }
 .review-tabs button.active { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
 .review-files { gap: var(--gc-size-6); padding: var(--gc-size-6); display: flex; flex: 1; flex-direction: column; min-height: 0; overflow: hidden; }
-.review-empty { padding: 28px; color: var(--gc-tx3); font-size: 13px; }
-.review-comments, .review-checks { display: grid; min-height: 0; flex: 1; align-content: start; gap: 12px; overflow: auto; padding: 20px 24px; }
-.review-comments article { padding: 14px; border: 1px solid var(--gc-bd); border-radius: 8px; }
-.review-comments header, .review-checks article { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 12px; }
-.review-comments header span, .review-comments code { color: var(--gc-tx3); font-size: 11px; }
-.review-comments p { margin-top: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
-.review-checks article { padding-block: 10px; border-bottom: 1px solid var(--gc-bd); }
+.review-empty { padding: var(--gc-size-28); color: var(--gc-tx3); font-size: var(--gc-size-13); }
+.review-comments, .review-checks { display: grid; min-height: 0; flex: 1; align-content: start; gap: var(--gc-size-12); overflow: auto; padding: var(--gc-size-20) var(--gc-size-24); }
+.review-comments article { padding: var(--gc-size-14); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-8); }
+.review-comments header, .review-checks article { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-12); font-size: var(--gc-size-12); }
+.review-comments header span, .review-comments code { color: var(--gc-tx3); font-size: var(--gc-size-11); }
+.review-comments p { margin-top: var(--gc-size-10); white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--gc-size-13); }
+.review-checks article { padding-block: var(--gc-size-10); border-bottom: var(--gc-size-1) solid var(--gc-bd); }
 .review-checks a { margin-left: auto; }
-.review-submit { padding: 20px 24px; border-top: 1px solid var(--gc-bd); display: grid; gap: 12px; }
-h3 { font-size: 14px; font-weight: 650; }
-label { display: grid; gap: 7px; font-size: 12px; }
-textarea, select { background: var(--gc-panel); border: 1px solid var(--gc-bd); border-radius: 7px; padding: 10px; color: var(--gc-tx); }
-textarea:focus, select:focus { outline: 2px solid var(--gc-ac); outline-offset: 1px; }
+.review-submit { padding: var(--gc-size-20) var(--gc-size-24); border-top: var(--gc-size-1) solid var(--gc-bd); display: grid; gap: var(--gc-size-12); }
+h3 { font-size: var(--gc-size-14); font-weight: 650; }
+label { display: grid; gap: var(--gc-size-7); font-size: var(--gc-size-12); }
+textarea, select { background: var(--gc-panel); border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-7); padding: var(--gc-size-10); color: var(--gc-tx); }
+textarea:focus, select:focus { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-1); }
 .review-submit-note { color: var(--gc-tx3); font-size: var(--gc-size-11_5); }
-.review-submit-actions { display: flex; gap: 10px; justify-content: flex-end; }
-.review-submit > p { font-size: 12px; }
+.review-submit-actions { display: flex; gap: var(--gc-size-10); justify-content: flex-end; }
+.review-submit > p { font-size: var(--gc-size-12); }
 .review-uncertain { color: var(--gc-ac); }
 @media (max-width: 700px) {
   .review-toolbar { justify-content: flex-start; }

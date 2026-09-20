@@ -1,0 +1,216 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue'
+import type { ComponentPublicInstance } from 'vue'
+
+import GcIcon from '@/components/atoms/GcIcon.vue'
+import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
+import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
+import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
+import { useReviewLineComments } from '@/composables/useReviewLineComments'
+import { REVIEW_CANVAS_ICONS } from '@/constants/reviewAnalysis'
+import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
+import type { DiffHunk, DiffLine, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
+
+const props = withDefaults(defineProps<{
+  hunks: readonly DiffHunk[]
+  path: string
+  bounded?: boolean
+  contextKey?: string
+  selectedAnchor?: ReviewAnchor | null
+  reviewTabId?: string | null
+  baseOid?: string | null
+  headOid?: string | null
+  comments?: readonly ProviderReviewComment[]
+  prAuthor?: string
+  localAnalysisMode?: boolean
+}>(), {
+  bounded: false,
+  contextKey: '',
+  selectedAnchor: null,
+  reviewTabId: null,
+  baseOid: null,
+  headOid: null,
+  comments: () => [],
+  prAuthor: '',
+  localAnalysisMode: false,
+})
+
+const lineComposer = ref<{ focus: () => void } | null>(null)
+const lineComments = useReviewLineComments({
+  reviewTabId: () => props.reviewTabId,
+  baseOid: () => props.baseOid,
+  headOid: () => props.headOid,
+  comments: () => props.comments,
+  prAuthor: () => props.prAuthor,
+  localAnalysisMode: () => props.localAnalysisMode,
+})
+const {
+  commentingLine,
+  commentingPath,
+  replyingKey,
+  editingCommentId,
+  actionError,
+  draftRecord,
+  draftsUnavailable,
+  draftsSaving,
+  draftLocked,
+  commentActionsDisabled,
+  lineKey,
+  commentLineLabel,
+  commentActionTitle,
+  commentsFor,
+  publishedThreadFor,
+  lineHasExpandedContent,
+  closeComposer,
+  openReply,
+  closeReply,
+  saveActiveComposerComment,
+  removeLineComment,
+  startEditComment,
+  cancelEditComment,
+  saveEditComment,
+} = lineComments
+
+const commentingEnabled = computed(() => props.reviewTabId !== null && props.baseOid !== null && props.headOid !== null)
+const activeLine = computed(() => commentingPath.value === props.path ? commentingLine.value : null)
+const replyDisabledReason = computed(() => draftsUnavailable.value
+  ? draftRecord.value?.error ?? draftCopy.unavailable
+  : draftCopy.unconfirmedTitle)
+const editDisabledReason = computed(() => draftsUnavailable.value
+  ? draftRecord.value?.error ?? draftCopy.unavailable
+  : draftLocked.value ? draftCopy.unconfirmedTitle : undefined)
+const composerStatusLabel = computed(() => draftsSaving.value
+  ? draftCopy.saving
+  : draftRecord.value?.syncState === 'saved' ? draftCopy.saved : undefined)
+
+function setLineComposerRef(instance: Element | ComponentPublicInstance | null): void {
+  lineComposer.value = instance as unknown as { focus: () => void } | null
+}
+function onAffordanceClick(line: DiffLine, event: MouseEvent): void {
+  lineComments.openComposer(
+    props.path,
+    line,
+    event.currentTarget instanceof HTMLElement ? event.currentTarget : null,
+    () => lineComposer.value?.focus(),
+  )
+}
+function activeComposerMatches(line: DiffLine): boolean {
+  return lineComments.activeComposerMatches(props.path, line)
+}
+function saveReply(line: DiffLine, body: string): void {
+  void lineComments.saveLineComment(props.path, line, body)
+}
+function publishedResolved(line: DiffLine): boolean {
+  return publishedThreadFor(props.path, line).some((comment) => comment.resolved === true)
+}
+</script>
+
+<template>
+  <GcVirtualDiff
+    class="review-commentable-diff"
+    :hunks="hunks"
+    :bounded="bounded"
+    :context-key="contextKey"
+    :selected-anchor="selectedAnchor"
+    :active-line="activeLine"
+  >
+    <template v-if="commentingEnabled" #line-affordance="{ line }">
+      <button
+        v-if="commentLineLabel(line)"
+        type="button"
+        class="line-comment-affordance"
+        :disabled="commentActionsDisabled"
+        :aria-label="commentLineLabel(line)"
+        :title="commentActionTitle()"
+        @click="onAffordanceClick(line, $event)"
+      >
+        <GcIcon :name="REVIEW_CANVAS_ICONS.comment" size="chip" />
+      </button>
+    </template>
+    <template v-if="commentingEnabled" #line-actions="{ line }">
+      <div v-if="line && lineHasExpandedContent(path, line)" class="rv-line-actions rv-line-actions--expanded">
+        <GcPrCommentThread
+          v-if="publishedThreadFor(path, line).length > 0"
+          :comments="publishedThreadFor(path, line).map(toReviewThreadComment)"
+          :pr-author="prAuthor"
+          :resolved="publishedResolved(line)"
+          resolve-disabled
+          :resolve-disabled-reason="draftCopy.resolveUnsupported"
+          :reply-disabled="commentActionsDisabled"
+          :reply-disabled-reason="replyDisabledReason"
+          :replying="replyingKey === lineKey(line)"
+          @start-reply="openReply(line)"
+          @cancel-reply="closeReply"
+          @reply="body => saveReply(line, body)"
+        />
+        <ul v-if="commentsFor(path, line).length > 0" class="rv-line-comments">
+          <li v-for="comment in commentsFor(path, line)" :key="comment.id">
+            <GcPrCommentComposer
+              v-if="editingCommentId === comment.id"
+              :initial-body="comment.body"
+              :saving="draftsSaving"
+              :save-label="draftCopy.saveDraft"
+              :disabled="commentActionsDisabled"
+              :disabled-reason="editDisabledReason"
+              @save="body => saveEditComment(comment.id, body)"
+              @cancel="cancelEditComment"
+            />
+            <template v-else>
+              <span class="rv-line-comment-pending">{{ draftCopy.pending }}</span>
+              <div class="rv-line-comment-body" v-html="renderSafeMarkdown(comment.body)" />
+              <button type="button" :disabled="commentActionsDisabled" @click="startEditComment(comment.id)">{{ draftCopy.editComment }}</button>
+              <button type="button" :disabled="commentActionsDisabled" @click="void removeLineComment(comment.id)">{{ draftCopy.cancel }}</button>
+            </template>
+          </li>
+        </ul>
+        <GcPrCommentComposer
+          v-if="activeComposerMatches(line)"
+          :ref="setLineComposerRef"
+          inline
+          :context-label="commentLineLabel(line)"
+          :context-path="path"
+          :status-label="composerStatusLabel"
+          :saving="draftsSaving"
+          :save-label="draftCopy.addComment"
+          :disabled="commentActionsDisabled"
+          :disabled-reason="commentActionTitle()"
+          @save="saveActiveComposerComment"
+          @cancel="closeComposer"
+        />
+        <p v-if="actionError && (activeComposerMatches(line) || replyingKey === lineKey(line))" role="alert" class="rv-line-error">{{ actionError }}</p>
+      </div>
+    </template>
+  </GcVirtualDiff>
+</template>
+
+<style scoped>
+.rv-line-actions { font-size: var(--gc-size-12); }
+.rv-line-actions--expanded {
+  display: grid;
+  gap: var(--gc-size-4);
+  padding: var(--gc-size-4) 0 var(--gc-size-6) var(--gc-review-gutter-width);
+}
+.rv-line-comments { display: grid; gap: var(--gc-size-4); }
+.rv-line-comments li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gc-size-8);
+  border: var(--gc-size-1) solid var(--gc-bd);
+  border-radius: var(--gc-size-6);
+  padding: var(--gc-size-4) var(--gc-size-8);
+}
+.rv-line-comment-pending {
+  font-size: var(--gc-size-10);
+  padding: var(--gc-size-1) var(--gc-size-6);
+  border-radius: var(--gc-size-14);
+  background: var(--gc-ac);
+  color: var(--gc-bg);
+}
+.rv-line-comment-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rv-line-comments button { text-decoration: underline; }
+.rv-line-error { color: var(--gc-red); }
+.line-comment-affordance { display: inline-flex; align-items: center; justify-content: center; }
+</style>

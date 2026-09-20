@@ -1,45 +1,124 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
 import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
-import { REVIEW_ANALYSIS_COPY as copy } from '@/constants/reviewAnalysis'
+import { reviewSectionDiffstat } from '@/composables/useReviewSectionStats'
+import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY } from '@/constants/reviewAnalysis'
+import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewSection } from '@/types/generated/bindings'
 
-const props = withDefaults(defineProps<{ section: ReviewSection; path: string; active?: boolean; current?: boolean }>(), {
+const props = withDefaults(defineProps<{
+  section: ReviewSection
+  path: string
+  active?: boolean
+  current?: boolean
+  expanded?: boolean
+  commentCount?: number
+  stepPrevDisabled?: boolean
+  stepNextDisabled?: boolean
+}>(), {
   active: false,
   current: false,
+  expanded: false,
+  commentCount: 0,
+  stepPrevDisabled: false,
+  stepNextDisabled: false,
 })
-const emit = defineEmits<{ activate: [section: ReviewSection] }>()
+
+const emit = defineEmits<{
+  activate: [section: ReviewSection]
+  'update:expanded': [expanded: boolean]
+  stepPrev: []
+  stepNext: []
+}>()
 
 const label = computed(() => copy.nodeCardLabel(props.path, props.section.title, props.section.explanation))
 const anchors = computed(() => copy.sectionAnchors(props.section.changedLineRanges.length))
+const diffstat = computed(() => reviewSectionDiffstat(props.section))
+const basename = computed(() => props.path.split('/').pop() ?? props.path)
+const dirname = computed(() => {
+  const segments = props.path.split('/')
+  segments.pop()
+  return segments.join('/')
+})
+const expandLabel = computed(() => copy.toggleSection(props.section.title, props.expanded))
 </script>
 
 <template>
-  <button
-    type="button"
+  <article
     class="review-canvas-card"
     :class="{ active, current }"
     :data-review-canvas-card="section.id"
-    :aria-label="label"
     :aria-current="current ? 'step' : undefined"
-    @click="emit('activate', section)"
   >
-    <span class="review-canvas-badges">
-      <GcReviewPriorityBadge :priority="section.reviewPriority" />
-      <GcReviewKindBadge :kind="section.changeKind" />
-    </span>
-    <span class="review-canvas-title">{{ section.explanation }}</span>
-    <span class="review-canvas-footer">
-      <span class="review-canvas-section">{{ section.title }}</span>
-      <span class="review-canvas-anchors">{{ anchors }}</span>
-    </span>
-  </button>
+    <button type="button" class="review-canvas-surface" :aria-label="label" @click="emit('activate', section)">
+      <span class="review-canvas-heading">
+        <span class="review-canvas-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
+        <span class="review-canvas-basename">{{ basename }}</span>
+        <GcReviewKindBadge :kind="section.changeKind" />
+      </span>
+      <span class="review-canvas-title">{{ section.title }}</span>
+      <span class="review-canvas-stats">
+        <GcReviewPriorityBadge :priority="section.reviewPriority" />
+        <span class="review-canvas-anchors">{{ anchors }}</span>
+        <span class="review-canvas-diffstat">
+          <span class="review-canvas-added">+{{ diffstat.added }}</span>
+          <span class="review-canvas-removed">&minus;{{ diffstat.removed }}</span>
+        </span>
+        <span v-if="commentCount > 0" class="review-canvas-comments">
+          <GcIcon name="messageSquare" size="tiny" />{{ commentCount }}
+        </span>
+      </span>
+      <span class="review-canvas-explanation">{{ section.explanation }}</span>
+      <span v-if="dirname" class="review-canvas-dirname">{{ dirname }}</span>
+    </button>
+    <button
+      type="button"
+      class="review-canvas-reviewed"
+      disabled
+      :aria-label="REVIEW_DETAIL_PANE_COPY.markReviewed"
+      :title="REVIEW_DETAIL_PANE_COPY.markReviewedBlocked"
+    >
+      <GcIcon name="check" size="tiny" />
+    </button>
+    <button
+      type="button"
+      class="review-canvas-step review-canvas-step-prev"
+      :aria-label="REVIEW_CONSTELLATION_COPY.previousStep"
+      :disabled="stepPrevDisabled"
+      @click="emit('stepPrev')"
+    >
+      <GcIcon name="chevronLeft" size="tiny" />
+    </button>
+    <button
+      type="button"
+      class="review-canvas-step review-canvas-step-next"
+      :aria-label="REVIEW_CONSTELLATION_COPY.nextStep"
+      :disabled="stepNextDisabled"
+      @click="emit('stepNext')"
+    >
+      <GcIcon name="chevronRight" size="tiny" />
+    </button>
+    <button
+      type="button"
+      class="review-canvas-expand"
+      :aria-label="expandLabel"
+      :aria-expanded="expanded"
+      @click="emit('update:expanded', !expanded)"
+    >
+      <GcIcon name="chevron" size="tiny" />
+    </button>
+    <div v-if="expanded" class="review-canvas-expanded">
+      <slot name="expanded" />
+    </div>
+  </article>
 </template>
 
 <style scoped>
 .review-canvas-card {
+  position: relative;
   display: grid;
   gap: var(--gc-size-8);
   align-content: start;
@@ -49,32 +128,112 @@ const anchors = computed(() => copy.sectionAnchors(props.section.changedLineRang
   border-radius: var(--gc-review-node-radius);
   background: var(--gc-review-node-bg);
   box-shadow: var(--gc-review-node-shadow);
-  padding: var(--gc-size-16) var(--gc-size-18);
-  text-align: left;
   transition: border-color var(--gc-review-motion) ease, background var(--gc-review-motion) ease;
 }
-.review-canvas-card:hover { border-color: var(--gc-ac); }
-.review-canvas-card:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: var(--gc-size-2); }
 .review-canvas-card.active { background: var(--gc-review-node-bg-active); border-color: var(--gc-ac); }
 .review-canvas-card.current { box-shadow: 0 0 0 var(--gc-size-2) var(--gc-review-anchor-ring); }
-.review-canvas-badges { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-4); }
+.review-canvas-surface {
+  display: grid;
+  gap: var(--gc-size-8);
+  align-content: start;
+  width: 100%;
+  padding: var(--gc-size-16) var(--gc-size-18);
+  text-align: left;
+}
+.review-canvas-surface:hover { background: var(--gc-elev); }
+.review-canvas-surface:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(var(--gc-size-2) * -1); }
+.review-canvas-heading { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-4); min-width: 0; }
+.review-canvas-dot { width: var(--gc-size-6); height: var(--gc-size-6); border-radius: 50%; }
+.review-canvas-dot[data-review-priority='primary'] { background: var(--gc-review-primary); }
+.review-canvas-dot[data-review-priority='secondary'] { background: var(--gc-review-secondary); }
+.review-canvas-dot[data-review-priority='skim'] { background: var(--gc-review-skim); }
+.review-canvas-basename {
+  overflow: hidden;
+  flex: 1 1 auto;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--gc-tx);
+  font-family: var(--gc-font-mono);
+  font-size: var(--gc-size-11_5);
+  font-weight: 600;
+}
 .review-canvas-title {
   display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
   overflow: hidden;
   color: var(--gc-tx);
   font-size: var(--gc-size-12_5);
-  line-height: var(--gc-line-body);
+  font-weight: 600;
+  line-height: var(--gc-line-identity);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
 }
-.review-canvas-footer { display: flex; align-items: baseline; justify-content: space-between; gap: var(--gc-size-8); }
-.review-canvas-section {
+.review-canvas-stats { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-6); }
+.review-canvas-anchors { color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
+.review-canvas-diffstat { display: flex; gap: var(--gc-size-4); font-family: var(--gc-font-mono); font-size: var(--gc-size-10_5); font-variant-numeric: tabular-nums; }
+.review-canvas-added { color: var(--gc-review-kind-code); }
+.review-canvas-removed { color: var(--gc-review-kind-noise); }
+.review-canvas-comments { display: inline-flex; align-items: center; gap: var(--gc-size-2); color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
+.review-canvas-explanation {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--gc-tx3);
+  font-size: var(--gc-size-11);
+  line-height: var(--gc-line-body);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.review-canvas-dirname {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--gc-tx2);
-  font-size: var(--gc-size-11);
-  font-weight: 600;
+  color: var(--gc-tx3);
+  font-size: var(--gc-size-10_5);
 }
-.review-canvas-anchors { flex: none; color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
+.review-canvas-reviewed {
+  position: absolute;
+  top: var(--gc-size-8);
+  right: var(--gc-size-8);
+  display: grid;
+  place-items: center;
+  width: var(--gc-size-18);
+  height: var(--gc-size-18);
+  border: var(--gc-size-1) solid var(--gc-bd2);
+  border-radius: 50%;
+  background: var(--gc-panel);
+  color: var(--gc-tx3);
+}
+.review-canvas-reviewed:disabled { opacity: 0.5; cursor: not-allowed; }
+.review-canvas-step {
+  position: absolute;
+  top: 50%;
+  display: grid;
+  place-items: center;
+  width: var(--gc-size-18);
+  height: var(--gc-size-18);
+  transform: translateY(-50%);
+  border: var(--gc-size-1) solid var(--gc-bd2);
+  border-radius: 50%;
+  background: var(--gc-panel);
+  color: var(--gc-tx2);
+}
+.review-canvas-step:disabled { opacity: 0.4; cursor: not-allowed; }
+.review-canvas-step-prev { left: calc(var(--gc-size-18) * -0.5); }
+.review-canvas-step-next { right: calc(var(--gc-size-18) * -0.5); }
+.review-canvas-expand {
+  position: absolute;
+  bottom: calc(var(--gc-size-18) * -0.5);
+  left: 50%;
+  display: grid;
+  place-items: center;
+  width: var(--gc-size-18);
+  height: var(--gc-size-18);
+  transform: translateX(-50%);
+  border: var(--gc-size-1) solid var(--gc-bd2);
+  border-radius: 50%;
+  background: var(--gc-panel);
+  color: var(--gc-tx2);
+}
+.review-canvas-expand[aria-expanded='true'] { transform: translateX(-50%) rotate(180deg); }
+.review-canvas-expanded { grid-column: 1 / -1; border-top: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) var(--gc-size-18); }
 </style>

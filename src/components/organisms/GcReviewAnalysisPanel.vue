@@ -51,7 +51,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   selectAnchor: [anchor: ReviewAnchor]
-  selectStack: [stack: ReviewStack]
+  selectStack: [stack: ReviewStack | null]
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
   analyze: []
@@ -221,7 +221,7 @@ function unfold(group: ReviewFoldGroup): void {
             v-if="selectedStack !== null"
             type="button"
             class="review-analysis-clear-stack"
-            @click="emit('selectStack', selectedStack)"
+            @click="emit('selectStack', null)"
           >{{ copy.clearStack }}</button>
         </div>
         <GcReviewStackRail

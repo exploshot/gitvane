@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, toRef, useId, watch } from 'vue'
 
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import { useDiffContext } from '@/composables/useDiffContext'
 import { useWorkingFileEditor } from '@/composables/useWorkingFileEditor'
@@ -65,7 +66,7 @@ function onInput(event: Event): void {
 <template>
   <section class="repo-diff" data-ui="repo.diff" :aria-label="path" :aria-busy="loading === true">
     <header>
-      <button data-ui="repo.diff.close" :aria-label="copy.closeDiff" @click="emit('close')">×</button>
+      <button data-ui="repo.diff.close" :aria-label="copy.closeDiff" @click="emit('close')"><GcIcon name="x" aria-hidden="true" /></button>
       <span class="path" :title="path">{{ path }}</span>
       <button :aria-pressed="mode === 'unified'" @click="mode = 'unified'">{{ copy.unified }}</button>
       <button :aria-pressed="mode === 'split'" @click="mode = 'split'">{{ copy.split }}</button>

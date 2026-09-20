@@ -10,12 +10,12 @@ import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
 import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
-import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
-import { parseProviderPatch } from '@/composables/useProviderPatch'
-import { patchDownloadFileName } from '@/composables/usePatchDownloadName'
 import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
+import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
+import { parseProviderPatch } from '@/composables/useProviderPatch'
+import { patchDownloadFileName } from '@/composables/usePatchDownloadName'
 import { DIFF_NEXT_HUNK_SHORTCUT, DIFF_PREVIOUS_HUNK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
 import {
   REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX,
@@ -24,7 +24,7 @@ import {
 } from '@/constants/reviewDiff'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
-import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import { useReviewLineComments } from '@/composables/useReviewLineComments'
 import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, ReviewAnchor, ReviewPriority } from '@/types/generated/bindings'
 
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
@@ -35,170 +35,59 @@ const emit = defineEmits<{ selectedPath: [value: string | null]; retryFiles: [] 
 
 const preferences = useReviewDiffPreferencesStore()
 const { mode } = storeToRefs(preferences)
-const drafts = useReviewDraftsStore()
 
-const commentingLine = ref<DiffLine | null>(null)
-const commentingPath = ref<string | null>(null)
-const commentingTrigger = ref<HTMLButtonElement | null>(null)
 const lineComposer = ref<{ focus: () => void } | null>(null)
-const replyingKey = ref<string | null>(null)
-const editingCommentId = ref<string | null>(null)
-const actionError = ref<string | null>(null)
-const draftRecord = computed(() => (props.reviewTabId ? drafts.records[props.reviewTabId] : undefined))
-const draftsUnavailable = computed(() => draftRecord.value?.syncState === 'unavailable')
-const draftsResolving = computed(() => draftRecord.value?.syncState === 'resolving')
-const draftsSaving = computed(() => draftRecord.value?.syncState === 'saving')
-// see NGG-232 M3: backend rejects content mutation outside Drafting
-// (draft_comment.rs ensure_content_mutable); mirror that in the UI gate.
-const draftLocked = computed(() => {
-  const state = draftRecord.value?.draft?.state
-  return state !== undefined && state !== 'drafting'
+const lineComments = useReviewLineComments({
+  reviewTabId: () => props.reviewTabId ?? null,
+  baseOid: () => props.baseOid ?? null,
+  headOid: () => props.headOid ?? null,
+  comments: () => props.comments ?? [],
+  prAuthor: () => props.prAuthor ?? '',
+  localAnalysisMode: () => props.localAnalysisMode ?? false,
 })
-const commentActionsDisabled = computed(() => props.localAnalysisMode || draftsUnavailable.value || draftsResolving.value || draftLocked.value)
-function lineKey(line: DiffLine): string {
-  const lineNumber = resolveLineNumber(line)
-  return lineNumber === null ? `${resolveDiffSide(line)}:none:${line.content}` : `${resolveDiffSide(line)}:${lineNumber}`
-}
-function commentLineLabel(line: DiffLine): string | undefined {
-  const lineNumber = resolveLineNumber(line)
-  return lineNumber === null ? undefined : draftCopy.addCommentAt(resolveDiffSide(line), lineNumber)
-}
-function commentActionTitle(): string | undefined {
-  if (draftsUnavailable.value) return draftRecord.value?.error ?? draftCopy.unavailable
-  return draftLocked.value ? draftCopy.unconfirmedTitle : undefined
-}
-function lineHasExpandedContent(path: string, line: DiffLine): boolean {
-  return commentsFor(path, line).length > 0
-    || publishedThreadFor(path, line).length > 0
-    || activeComposerMatches(line)
-    || replyingKey.value === lineKey(line)
-}
-function commentsFor(path: string, line: DiffLine): readonly { id: string; body: string }[] {
-  if (!props.reviewTabId) return []
-  const lineNumber = resolveLineNumber(line)
-  if (lineNumber === null) return []
-  const comments = drafts.records[props.reviewTabId]?.draft?.comments ?? []
-  const side = resolveDiffSide(line)
-  return comments.filter((comment) => comment.path === path && comment.side === side
-    && comment.lineStart <= lineNumber && lineNumber <= comment.lineEnd)
-}
-// see NGG-232 L1: ProviderReviewComment has no side field (shared-types
-// provider.rs), so a same-line old/new-side collision can't be split here.
-function publishedThreadFor(path: string, line: DiffLine): readonly ProviderReviewComment[] {
-  const lineNumber = resolveLineNumber(line)
-  if (lineNumber === null) return []
-  const all = props.comments ?? []
-  const roots = all.filter((comment) => comment.path === path && comment.line !== null && Number(comment.line) === lineNumber)
-  if (roots.length === 0) return []
-  const threadIds = new Set(roots.map((comment) => comment.threadId).filter((id): id is string => id !== null))
-  if (threadIds.size === 0) return roots
-  return all.filter((comment) => (comment.threadId !== null && threadIds.has(comment.threadId))
-    || (comment.path === path && comment.line !== null && Number(comment.line) === lineNumber))
-}
+const {
+  commentingLine,
+  replyingKey,
+  editingCommentId,
+  actionError,
+  draftRecord,
+  draftsUnavailable,
+  draftsSaving,
+  draftLocked,
+  commentActionsDisabled,
+  lineKey,
+  commentLineLabel,
+  commentActionTitle,
+  commentsFor,
+  publishedThreadFor,
+  lineHasExpandedContent,
+  closeComposer,
+  openReply,
+  closeReply,
+  saveActiveComposerComment: saveActiveLineComment,
+  removeLineComment,
+  startEditComment,
+  cancelEditComment,
+  saveEditComment,
+} = lineComments
 function openComposer(line: DiffLine, event: MouseEvent): void {
-  if (commentActionsDisabled.value) return
   const path = selectedFile.value?.path
   if (path === undefined) return
-  actionError.value = null
-  commentingLine.value = line
-  commentingPath.value = path
-  commentingTrigger.value = event.currentTarget instanceof HTMLButtonElement ? event.currentTarget : null
-  replyingKey.value = null
-  void nextTick(() => lineComposer.value?.focus())
+  lineComments.openComposer(path, line, event.currentTarget instanceof HTMLElement ? event.currentTarget : null, () => lineComposer.value?.focus())
 }
 function hunkContainsActiveLine(hunk: DiffHunk): boolean {
   const active = commentingLine.value
-  if (active === null || commentingPath.value !== selectedFile.value?.path) return false
+  if (active === null || lineComments.commentingPath.value !== selectedFile.value?.path) return false
   return hunk.lines.some(line => lineKey(line) === lineKey(active))
 }
 function activeComposerMatches(line: DiffLine): boolean {
-  return commentingLine.value !== null && commentingPath.value === selectedFile.value?.path
-    && lineKey(commentingLine.value) === lineKey(line)
-}
-function closeComposer(): void {
-  const trigger = commentingTrigger.value
-  commentingLine.value = null
-  commentingPath.value = null
-  commentingTrigger.value = null
-  void nextTick(() => {
-    if (trigger?.isConnected) trigger.focus()
-  })
-}
-function openReply(line: DiffLine): void {
-  if (commentActionsDisabled.value) return
-  actionError.value = null
-  replyingKey.value = lineKey(line)
-  closeComposer()
-}
-function closeReply(): void { replyingKey.value = null }
-// see NGG-232 M4/M5: refuse with a stated reason instead of silently
-// discarding — no placeholder hash, no anchoring at a fabricated line 0.
-async function saveLineComment(path: string, line: DiffLine, body: string): Promise<void> {
-  const reviewTabId = props.reviewTabId
-  const baseOid = props.baseOid
-  const headOid = props.headOid
-  if (!reviewTabId || !baseOid || !headOid) return
-  if (commentActionsDisabled.value) { actionError.value = draftCopy.unavailable; return }
-  const lineNumber = resolveLineNumber(line)
-  if (lineNumber === null) {
-    actionError.value = draftCopy.anchorUnavailable
-    return
-  }
-  const side = resolveDiffSide(line)
-  let contextHash: string | null
-  try {
-    contextHash = await drafts.resolveAnchorContextHash(reviewTabId, path, side, lineNumber, baseOid, headOid)
-  } catch {
-    // see NGG-232 round3: a thrown error is a real backend failure, distinct
-    // from the structural "cannot anchor yet" null case below.
-    actionError.value = draftCopy.anchorCheckFailed
-    return
-  }
-  if (contextHash === null) {
-    actionError.value = draftCopy.anchorUnavailable
-    return
-  }
-  const saved = drafts.upsertComment(reviewTabId, baseOid, headOid, contextHash, {
-    path,
-    side,
-    lineStart: lineNumber,
-    lineEnd: lineNumber,
-    anchorHeadOid: headOid,
-    body,
-  })
-  if (saved === null) {
-    actionError.value = draftsUnavailable.value ? (draftRecord.value?.error ?? draftCopy.unavailable) : draftCopy.saveFailed
-    return
-  }
-  actionError.value = null
-  closeComposer()
-  closeReply()
+  const path = selectedFile.value?.path
+  return path !== undefined && lineComments.activeComposerMatches(path, line)
 }
 function saveSelectedLineComment(line: DiffLine, body: string): void {
   const path = selectedFile.value?.path
   if (path === undefined) return
-  void saveLineComment(path, line, body)
-}
-function saveActiveLineComment(body: string): void {
-  const line = commentingLine.value
-  const path = commentingPath.value
-  if (line === null || path === null) return
-  void saveLineComment(path, line, body)
-}
-async function removeLineComment(commentId: string): Promise<void> {
-  if (!props.reviewTabId || commentActionsDisabled.value) return
-  const removed = await drafts.removeComment(props.reviewTabId, commentId)
-  actionError.value = removed ? null : draftCopy.deleteFailed
-}
-function startEditComment(commentId: string): void {
-  if (commentActionsDisabled.value) return
-  editingCommentId.value = commentId
-}
-function cancelEditComment(): void { editingCommentId.value = null }
-function saveEditComment(commentId: string, body: string): void {
-  if (!props.reviewTabId || commentActionsDisabled.value) return
-  drafts.updateCommentBody(props.reviewTabId, commentId, body)
-  editingCommentId.value = null
+  void lineComments.saveLineComment(path, line, body)
 }
 
 const resolvedIndex = computed(() => {

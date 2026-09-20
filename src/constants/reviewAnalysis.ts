@@ -59,6 +59,8 @@ export const REVIEW_ANALYSIS_COPY = {
     counted(sections, 'section', 'sections'),
     counted(lines, 'changed line', 'changed lines'),
   ].join(' · '),
+  foldCardSummary: (sections: number, lines: number) =>
+    `${counted(sections, 'section', 'sections')} · ${counted(lines, 'changed line', 'changed lines')}`,
   unfoldGroup: (priority: string, kind: string) => `Unfold ${priority} ${kind}`,
   densityAnnouncement: (label: string, visible: number, folded: number) => `${label} · ${counted(visible, 'node', 'nodes')} · ${folded} folded`,
   renamedFrom: (path: string) => `from ${path}`,
@@ -108,19 +110,28 @@ export const REVIEW_CONSTELLATION_COPY = {
   foldPreview: (title: string) => `First: ${title}`,
 } as const
 
-export const REVIEW_CANVAS_FILE_WIDTH_PX = 264
-export const REVIEW_CANVAS_FILE_HEIGHT_PX = 60
-export const REVIEW_CANVAS_CARD_WIDTH_PX = 288
-export const REVIEW_CANVAS_CARD_HEIGHT_PX = 152
-export const REVIEW_CANVAS_FOLD_WIDTH_PX = 240
-export const REVIEW_CANVAS_FOLD_HEIGHT_PX = 104
-export const REVIEW_CANVAS_COLUMN_GAP_PX = 28
-export const REVIEW_CANVAS_ROW_GAP_PX = 64
-export const REVIEW_CANVAS_PADDING_PX = 32
-export const REVIEW_CANVAS_EDGE_CURVATURE = 0.5
-export const REVIEW_CANVAS_ARROW_GAP_PX = 9
-export const REVIEW_CANVAS_WINDOW_THRESHOLD = 60
-export const REVIEW_CANVAS_WINDOW_MARGIN_PX = 480
+export const REVIEW_CANVAS_ARIA = {
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+  zoomToFit: 'Fit to view',
+  zoomPercent: (percent: number) => `Zoom ${percent}%`,
+  minimap: 'Constellation overview',
+  minimapToggle: 'Toggle overview map',
+  positionPill: (node: number, nodeTotal: number, stack: number, stackTotal: number) =>
+    `Node ${node} / ${nodeTotal} · Stack ${stack} of ${stackTotal}`,
+  tree: 'Review constellation',
+} as const
+
+export const REVIEW_SHORTCUT_SHEET_COPY = {
+  title: 'Keyboard shortcuts',
+  openLabel: 'Show keyboard shortcuts',
+  closeLabel: 'Close keyboard shortcuts',
+} as const
+
+export const REVIEW_WORKSPACE_GRID = {
+  withPlan: 'minmax(var(--gc-review-diff-min-width), 1fr) var(--gc-review-plan-width)',
+  withoutPlan: 'minmax(var(--gc-review-diff-min-width), 1fr)',
+} as const
 
 export const REVIEW_SCORE_FRACTION_DIGITS = 1
 export const REVIEW_SCORE_BAR_MAXIMUM_PERCENT = 100
@@ -201,7 +212,7 @@ export const REVIEW_INBOX_SIGNAL_COPY = {
   configuredTeammateAuthor: 'Teammate author',
 } as const
 
-export const REVIEW_DISCLOSURE_GLYPHS = { expanded: '⌄', collapsed: '›' } as const
+export const REVIEW_DISCLOSURE_ICONS = { expanded: 'chevronDown', collapsed: 'chevronRight' } as const satisfies Record<string, IconName>
 
 export const REVIEW_ANALYSIS_ICONS = { noPlan: 'search', allFolded: 'file', diffPlaceholder: 'file' } as const satisfies Record<string, IconName>
 
@@ -210,8 +221,6 @@ export const REVIEW_SKELETON_LINES = { panel: 5, diff: 12 } as const
 export const REVIEW_TREE_INDENT_PX = 12
 
 export const REVIEW_STACK_ROW_HEIGHT_PX = 56
-export const REVIEW_STACK_OVERSCAN_ROWS = 4
-export const REVIEW_STACK_VISIBLE_ROWS = 4
 export const REVIEW_NODE_PREVIEW_LINES = 3
 
 const REVIEW_LINE_UNAVAILABLE_DETAILS: Record<ReviewLineUnavailableReason, string> = {
@@ -228,10 +237,17 @@ const REVIEW_NO_TEXTUAL_CHANGE_DETAILS: Record<ReviewNoTextualChangeReason, stri
   empty: 'The textual diff is empty.',
 }
 
-export const REVIEW_DENSITY_OPTIONS: readonly { value: ReviewDensity; label: string; detail: string }[] = [
-  { value: '0.1x', label: '0.1×', detail: 'Essentials' },
-  { value: '1x', label: '1×', detail: 'Balanced' },
-  { value: '10x', label: '10×', detail: 'Detailed' },
+export const REVIEW_DENSITY_COPY = {
+  label: 'Detail',
+  groupLabel: 'How much of the change to show',
+  shownFolded: (shown: number, folded: number) => `${shown} shown · ${folded} folded`,
+  foldedNone: 'Nothing folded',
+} as const
+
+export const REVIEW_DENSITY_OPTIONS: readonly { value: ReviewDensity; label: string; hint: string }[] = [
+  { value: '0.1x', label: 'Skim', hint: 'Primary-priority files and sections only.' },
+  { value: '1x', label: 'Standard', hint: 'Folds noise: config, docs, generated, formatting, imports.' },
+  { value: '10x', label: 'Everything', hint: 'Nothing is folded.' },
 ]
 
 export const REVIEW_PRIORITY_ORDER: readonly ReviewPriority[] = ['primary', 'secondary', 'skim']
@@ -280,3 +296,19 @@ export function reviewLineCoverageLabel(coverage: ReviewFileLineCoverage): strin
     ? `${REVIEW_ANALYSIS_COPY.filesUnavailable} ${REVIEW_LINE_UNAVAILABLE_DETAILS[coverage.reason]}`
     : `${REVIEW_ANALYSIS_COPY.noTextualChanges} ${REVIEW_NO_TEXTUAL_CHANGE_DETAILS[coverage.reason]}`
 }
+
+export const REVIEW_CANVAS_NODE_COPY = {
+  diffLoading: 'Loading this diff',
+  diffEmpty: 'This section has no diff lines to show.',
+  diffUnavailable: 'Select this node to load its diff.',
+  crossToStack: (title: string) => `Continue into ${title}`,
+  anchorPosition: (index: number, total: number) => `Anchor ${index} of ${total}`,
+} as const
+
+export const REVIEW_CANVAS_ICONS = {
+  zoomIn: 'zoomIn',
+  zoomOut: 'zoomOut',
+  fit: 'scanSearch',
+  minimap: 'layers',
+  comment: 'messageSquarePlus',
+} as const satisfies Record<string, IconName>

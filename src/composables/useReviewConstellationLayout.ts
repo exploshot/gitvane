@@ -13,9 +13,18 @@ import {
   REVIEW_CANVAS_FOLD_WIDTH_PX,
   REVIEW_CANVAS_PADDING_PX,
   REVIEW_CANVAS_ROW_GAP_PX,
-} from '@/constants/reviewAnalysis'
+} from '@/constants/reviewCanvas'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
-import type { ReviewAnalysis, ReviewFile, ReviewSection } from '@/types/generated/bindings'
+import type { ReviewAnalysis, ReviewFile, ReviewPriority, ReviewSection } from '@/types/generated/bindings'
+
+export interface ReviewCanvasMinimapNode {
+  id: string
+  x: number
+  y: number
+  width: number
+  height: number
+  priority: ReviewPriority
+}
 
 export type ReviewCanvasNodeKind = 'file' | 'section' | 'fold'
 
@@ -39,7 +48,17 @@ export interface ReviewCanvasEdge {
   parentId: string
   childId: string
   path: string
+  straightPath: string
 }
+
+export interface ReviewCanvasNodeSize {
+  width: number
+  height: number
+}
+
+export type ReviewCanvasNodeSizes = ReadonlyMap<string, ReviewCanvasNodeSize>
+
+const NO_NODE_SIZE_OVERRIDES: ReviewCanvasNodeSizes = new Map<string, ReviewCanvasNodeSize>()
 
 export interface ReviewCanvasLayout {
   nodes: readonly ReviewCanvasNode[]
@@ -115,6 +134,14 @@ function edgePath(parent: ReviewCanvasNode, child: ReviewCanvasNode): string {
   const endY = child.y - REVIEW_CANVAS_ARROW_GAP_PX
   const curve = Math.max(REVIEW_CANVAS_ARROW_GAP_PX, (endY - startY) * REVIEW_CANVAS_EDGE_CURVATURE)
   return `M ${startX} ${startY} C ${startX} ${startY + curve} ${endX} ${endY - curve} ${endX} ${endY}`
+}
+
+function straightEdgePath(parent: ReviewCanvasNode, child: ReviewCanvasNode): string {
+  const startX = parent.x + parent.width / 2
+  const startY = parent.y + parent.height
+  const endX = child.x + child.width / 2
+  const endY = child.y - REVIEW_CANVAS_ARROW_GAP_PX
+  return `M ${startX} ${startY} L ${endX} ${endY}`
 }
 
 export function computeReviewCanvasLayout(inputs: readonly ReviewCanvasNodeInput[]): ReviewCanvasLayout {
@@ -200,7 +227,13 @@ export function computeReviewCanvasLayout(inputs: readonly ReviewCanvasNodeInput
     if (node.parentId === null) continue
     const parent = placed.get(node.parentId)
     if (parent === undefined) continue
-    edges.push({ id: `${parent.id}->${node.id}`, parentId: parent.id, childId: node.id, path: edgePath(parent, node) })
+    edges.push({
+      id: `${parent.id}->${node.id}`,
+      parentId: parent.id,
+      childId: node.id,
+      path: edgePath(parent, node),
+      straightPath: straightEdgePath(parent, node),
+    })
   }
   return { nodes, edges, width, height }
 }
@@ -223,7 +256,9 @@ export function buildReviewConstellation(
   visibleSections: ReadonlyMap<string, readonly ReviewSection[]>,
   foldGroups: readonly ReviewFoldGroup[],
   selectedStackId: string | null,
+  nodeSizes: ReviewCanvasNodeSizes = NO_NODE_SIZE_OVERRIDES,
 ): ReviewConstellation {
+  const sizeOf = (id: string, width: number, height: number): ReviewCanvasNodeSize => nodeSizes.get(id) ?? { width, height }
   const nodes: ReviewCanvasNodeInput[] = []
   const cards = new Map<string, ReviewCanvasCard>()
   const steps: string[] = []
@@ -238,7 +273,7 @@ export function buildReviewConstellation(
 
   files.forEach((file, index) => {
     const id = reviewCanvasFileNodeId(file.id)
-    nodes.push({ id, parentId: null, order: index, kind: 'file', width: REVIEW_CANVAS_FILE_WIDTH_PX, height: REVIEW_CANVAS_FILE_HEIGHT_PX })
+    nodes.push({ id, parentId: null, order: index, kind: 'file', ...sizeOf(id, REVIEW_CANVAS_FILE_WIDTH_PX, REVIEW_CANVAS_FILE_HEIGHT_PX) })
     cards.set(id, { kind: 'file', id, file })
     fileNodeIds.push(id)
 
@@ -257,8 +292,7 @@ export function buildReviewConstellation(
         parentId,
         order: orders.get(section.id) ?? sectionIndex,
         kind: 'section',
-        width: REVIEW_CANVAS_CARD_WIDTH_PX,
-        height: REVIEW_CANVAS_CARD_HEIGHT_PX,
+        ...sizeOf(sectionNodeId, REVIEW_CANVAS_CARD_WIDTH_PX, REVIEW_CANVAS_CARD_HEIGHT_PX),
       })
       cards.set(sectionNodeId, { kind: 'section', id: sectionNodeId, fileId: file.id, section })
       steps.push(sectionNodeId)
@@ -281,8 +315,7 @@ export function buildReviewConstellation(
       parentId: attachesToFile ? reviewCanvasFileNodeId(group.parentId) : null,
       order: attachesToFile ? Number.MAX_SAFE_INTEGER - index : files.length + index,
       kind: 'fold',
-      width: REVIEW_CANVAS_FOLD_WIDTH_PX,
-      height: REVIEW_CANVAS_FOLD_HEIGHT_PX,
+      ...sizeOf(id, REVIEW_CANVAS_FOLD_WIDTH_PX, REVIEW_CANVAS_FOLD_HEIGHT_PX),
     })
     cards.set(id, { kind: 'fold', id, group, previewTitle })
   })
@@ -301,6 +334,7 @@ export function useReviewConstellationLayout(
   visibleSections: () => ReadonlyMap<string, readonly ReviewSection[]>,
   foldGroups: () => readonly ReviewFoldGroup[],
   selectedStackId: () => string | null,
+  nodeSizes: () => ReviewCanvasNodeSizes = () => NO_NODE_SIZE_OVERRIDES,
 ): ReviewConstellationView {
   const constellation = computed(() => buildReviewConstellation(
     analysis(),
@@ -308,6 +342,7 @@ export function useReviewConstellationLayout(
     visibleSections(),
     foldGroups(),
     selectedStackId(),
+    nodeSizes(),
   ))
   return { constellation, layout: computed(() => computeReviewCanvasLayout(constellation.value.nodes)) }
 }

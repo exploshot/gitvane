@@ -1,0 +1,41 @@
+import type { IconName } from '@/constants/shell'
+
+export const REVIEW_DETAIL_PANE_STORAGE_PREFIX = 'gc.review.detailPane:'
+
+export const REVIEW_DETAIL_PANE_DEFAULT_WIDTH_PX = 480
+export const REVIEW_DETAIL_PANE_MIN_WIDTH_PX = 360
+export const REVIEW_DETAIL_PANE_MAX_WIDTH_PX = 1600
+export const REVIEW_DETAIL_PANE_MAX_FRACTION = 0.6
+export const REVIEW_DETAIL_PANE_COLLAPSED_WIDTH_PX = 32
+
+export const REVIEW_DETAIL_PANE_SPLITTER_STEP_PX = 16
+export const REVIEW_DETAIL_PANE_SPLITTER_SHIFT_STEP_PX = 64
+
+export const REVIEW_DETAIL_PANE_COPY = {
+  splitterLabel: 'Resize review pane',
+  markReviewed: 'Mark reviewed',
+  collapse: 'Collapse review pane',
+  reopen: 'Reopen review pane',
+  maximize: 'Maximize review pane',
+  restore: 'Restore review pane',
+  close: 'Close review pane',
+  collapsedRailLabel: 'Review pane collapsed',
+  loading: 'Loading diff…',
+  empty: 'Select a change to review its diff.',
+  markReviewedBlocked: 'Marking as reviewed is not available yet.',
+  retry: 'Retry',
+  errorTitle: 'This diff could not be loaded',
+  added: 'This file is new in this change.',
+  deleted: 'This file is removed by this change.',
+  renamed: (oldPath: string, newPath: string) => `Renamed from ${oldPath} to ${newPath}.`,
+  renameOnly: 'This file was renamed without a content change.',
+  contextUnavailable: (reason: string) => `Surrounding context is unavailable: ${reason}`,
+} as const
+
+export const REVIEW_DETAIL_PANE_ICONS = {
+  collapse: 'panelRightClose',
+  reopen: 'panelRightOpen',
+  maximize: 'maximize2',
+  restore: 'minimize2',
+  close: 'x',
+} as const satisfies Record<string, IconName>

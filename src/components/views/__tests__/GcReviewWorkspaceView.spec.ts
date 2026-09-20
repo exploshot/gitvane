@@ -4,9 +4,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
+import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
+import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
+import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { useProvidersStore } from '@/stores/providers'
+import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type {
@@ -95,6 +99,26 @@ function mountWorkspace() {
   return mount(GcReviewWorkspaceView, { global: { plugins: [pinia] } })
 }
 
+function shortcutKey(id: keyof typeof REVIEW_SHORTCUT_KEYS): string {
+  const key = REVIEW_SHORTCUT_KEYS[id][0]
+  if (key === undefined) throw new Error(`Shortcut ${id} declares no key`)
+  return key
+}
+
+function press(key: string): void {
+  window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+}
+
+async function mountConstellationWorkspace() {
+  commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: analysis() })
+  openReviewWorkspace()
+  const wrapper = mountWorkspace()
+  await flushPromises()
+  await wrapper.get('[data-review-mode="constellation"]').trigger('click')
+  await flushPromises()
+  return wrapper
+}
+
 describe('GcReviewWorkspaceView', () => {
   it('shows the branch comparison once the review loads', async () => {
     openReviewWorkspace()
@@ -173,6 +197,58 @@ describe('GcReviewWorkspaceView', () => {
     expect(wrapper.findAll('.review-constellation-host')).toHaveLength(1)
     expect(wrapper.find('.review-analysis-panel').exists()).toBe(false)
     expect(wrapper.get('[data-review-mode="constellation"]').attributes('aria-selected')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('selects the first stack of the plan and hands it to the constellation', async () => {
+    const plan = analysis()
+    expect(plan.stacks.length).toBeGreaterThan(0)
+    const wrapper = await mountConstellationWorkspace()
+    expect(wrapper.getComponent(GcReviewConstellation).props('selectedStackId')).toBe(plan.stacks[0]?.id)
+    wrapper.unmount()
+  })
+
+  it('mounts the detail pane inside the constellation detail column only once the pane shortcut asks for it', async () => {
+    const wrapper = await mountConstellationWorkspace()
+    expect(wrapper.findComponent(GcReviewDetailPane).exists()).toBe(false)
+
+    press(shortcutKey('toggleDetailPane'))
+    await flushPromises()
+
+    const tabId = useWorkspaceStore().activeTab?.id
+    expect(tabId).toBeDefined()
+    const pane = wrapper.getComponent(GcReviewDetailPane)
+    expect(pane.props('viewerKey')).toBe(tabId)
+    expect(wrapper.get('.review-detail-column').element.contains(pane.element)).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('drops the detail pane and the selected diff when the review leaves constellation mode', async () => {
+    const wrapper = await mountConstellationWorkspace()
+    press(shortcutKey('toggleDetailPane'))
+    await flushPromises()
+    expect(wrapper.findComponent(GcReviewDetailPane).exists()).toBe(true)
+
+    const cleared = vi.spyOn(useReviewAnalysisStore(), 'clearSelectedDiff')
+    await wrapper.get('[data-review-mode="files"]').trigger('click')
+    await flushPromises()
+
+    expect(cleared).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent(GcReviewDetailPane).exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('opens the shortcut sheet on its key and closes it on Escape', async () => {
+    const wrapper = await mountConstellationWorkspace()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+
+    press(shortcutKey('openShortcutSheet'))
+    await flushPromises()
+    expect(wrapper.findAll('[role="dialog"]')).toHaveLength(1)
+
+    press(shortcutKey('closePaneOrComposer'))
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
     wrapper.unmount()
   })
 })

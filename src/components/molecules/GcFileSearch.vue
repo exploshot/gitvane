@@ -14,7 +14,7 @@ function clear(): void { query.value = ''; input.value?.focus() }
     <div class="file-search-field">
       <GcIcon name="search" size="control" />
       <input ref="input" v-model="query" type="search" data-file-search :aria-label="copy.label" :placeholder="copy.placeholder" :title="copy.hint" autocomplete="off" spellcheck="false" @keydown.esc.stop.prevent="clear">
-      <button v-if="query" type="button" :aria-label="copy.clear" :title="copy.clear" @click="clear">×</button>
+      <button v-if="query" type="button" :aria-label="copy.clear" :title="copy.clear" @click="clear"><GcIcon name="x" aria-hidden="true" /></button>
     </div>
     <span v-if="query.trim()" role="status" class="file-search-count">{{ copy.count(matched, total) }}</span>
   </div>

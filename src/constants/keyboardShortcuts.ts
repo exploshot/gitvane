@@ -57,12 +57,12 @@ export const DIFF_NEXT_HUNK_SHORTCUT: KeyboardShortcut = {
 
 export const REVIEW_MODE_FILES_SHORTCUT: KeyboardShortcut = {
   id: 'review-mode-files', group: 'Review', label: 'Show the review files',
-  modifiers: ['Mod'], keys: ['1'],
+  modifiers: [], keys: ['1'],
 }
 
 export const REVIEW_MODE_CONSTELLATION_SHORTCUT: KeyboardShortcut = {
   id: 'review-mode-constellation', group: 'Review', label: 'Show the review constellation',
-  modifiers: ['Mod'], keys: ['2'],
+  modifiers: [], keys: ['3'],
 }
 
 export const REVIEW_NEXT_STEP_SHORTCUT: KeyboardShortcut = {
@@ -77,12 +77,17 @@ export const REVIEW_PREVIOUS_STEP_SHORTCUT: KeyboardShortcut = {
 
 export const REVIEW_NEXT_FILE_SHORTCUT: KeyboardShortcut = {
   id: 'review-next-file', group: 'Review', label: 'Go to the next reviewed file',
-  modifiers: ['Alt'], keys: ['ArrowDown'],
+  modifiers: [], keys: [']'],
 }
 
 export const REVIEW_PREVIOUS_FILE_SHORTCUT: KeyboardShortcut = {
   id: 'review-previous-file', group: 'Review', label: 'Go to the previous reviewed file',
-  modifiers: ['Alt'], keys: ['ArrowUp'],
+  modifiers: [], keys: ['['],
+}
+
+export const REVIEW_SHORTCUT_SHEET_SHORTCUT: KeyboardShortcut = {
+  id: 'review-shortcut-sheet', group: 'Review', label: 'Show every review shortcut',
+  modifiers: [], keys: ['?'],
 }
 
 export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcut[] = [
@@ -101,6 +106,7 @@ export const KEYBOARD_SHORTCUTS: readonly KeyboardShortcut[] = [
   REVIEW_NEXT_STEP_SHORTCUT,
   REVIEW_PREVIOUS_FILE_SHORTCUT,
   REVIEW_NEXT_FILE_SHORTCUT,
+  REVIEW_SHORTCUT_SHEET_SHORTCUT,
 ]
 
 export const KEYBOARD_SHORTCUT_GROUP_ORDER: readonly KeyboardShortcutGroup[] = [

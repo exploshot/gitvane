@@ -1,0 +1,319 @@
+import { computed, onScopeDispose, ref } from 'vue'
+import type { ComputedRef, Ref } from 'vue'
+
+import { DIFF_VIEWPORT } from '@/constants/diffViewport'
+import {
+  REVIEW_CANVAS_CENTER_MOTION_MS,
+  REVIEW_CANVAS_DRAG_THRESHOLD_PX,
+  REVIEW_CANVAS_FIT_PADDING_PX,
+  REVIEW_CANVAS_PAN_BLOCKED_SELECTOR,
+  REVIEW_CANVAS_PAN_WHEEL_FACTOR,
+  REVIEW_CANVAS_SCROLLABLE_SELECTOR,
+  REVIEW_CANVAS_ZOOM_MAX,
+  REVIEW_CANVAS_ZOOM_MIN,
+  REVIEW_CANVAS_ZOOM_STEP,
+} from '@/constants/reviewCanvas'
+
+const WHEEL_DELTA_MODE_LINE = 1
+const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+const PANNABLE_POINTER_BUTTONS: readonly number[] = [0, 1]
+
+export interface ReviewCanvasPoint { x: number; y: number }
+export interface ReviewCanvasRect { top: number; left: number; width: number; height: number }
+export interface ReviewCanvasContentSize { width: number; height: number }
+
+export interface ReviewCanvasViewport {
+  offset: Readonly<Ref<ReviewCanvasPoint>>
+  zoom: Readonly<Ref<number>>
+  isPanning: Readonly<Ref<boolean>>
+  visibleRect: ComputedRef<ReviewCanvasRect>
+  panBy(dx: number, dy: number): void
+  zoomAt(factor: number, clientX: number, clientY: number): void
+  setZoom(value: number): void
+  fitToView(): void
+  centerOn(target: ReviewCanvasRect, animate: boolean): void
+  attach(element: HTMLElement): void
+  detach(): void
+}
+
+export function isReviewCanvasPanStart(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false
+  return target.closest(REVIEW_CANVAS_PAN_BLOCKED_SELECTOR) === null
+}
+
+export function reviewCanvasRectIntersects(a: ReviewCanvasRect, b: ReviewCanvasRect): boolean {
+  return a.left < b.left + b.width && a.left + a.width > b.left && a.top < b.top + b.height && a.top + a.height > b.top
+}
+
+function reviewCanvasRectContains(outer: ReviewCanvasRect, inner: ReviewCanvasRect): boolean {
+  return inner.left >= outer.left
+    && inner.top >= outer.top
+    && inner.left + inner.width <= outer.left + outer.width
+    && inner.top + inner.height <= outer.top + outer.height
+}
+
+function prefersReducedMotionActive(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia(REDUCED_MOTION_QUERY).matches
+}
+
+function clampZoom(value: number): number {
+  return Math.min(REVIEW_CANVAS_ZOOM_MAX, Math.max(REVIEW_CANVAS_ZOOM_MIN, value))
+}
+
+function clampAxis(value: number, scaledContentSize: number, viewportSize: number): number {
+  const minValue = REVIEW_CANVAS_FIT_PADDING_PX - scaledContentSize
+  const maxValue = viewportSize - REVIEW_CANVAS_FIT_PADDING_PX
+  if (minValue > maxValue) return (minValue + maxValue) / 2
+  return Math.min(Math.max(value, minValue), maxValue)
+}
+
+function scrollableAncestor(target: EventTarget | null): HTMLElement | null {
+  if (!(target instanceof Element)) return null
+  return target.closest<HTMLElement>(REVIEW_CANVAS_SCROLLABLE_SELECTOR)
+}
+
+function wheelConsumedByScrollable(element: HTMLElement, deltaY: number): boolean {
+  if (deltaY < 0) return element.scrollTop > 0
+  if (deltaY > 0) return element.scrollTop + element.clientHeight < element.scrollHeight
+  return false
+}
+
+function wheelDelta(event: WheelEvent): ReviewCanvasPoint {
+  const scale = event.deltaMode === WHEEL_DELTA_MODE_LINE ? DIFF_VIEWPORT.rowHeight : REVIEW_CANVAS_PAN_WHEEL_FACTOR
+  return { x: event.deltaX * scale, y: event.deltaY * scale }
+}
+
+function easeOutCubic(t: number): number {
+  return 1 - Math.pow(1 - t, 3)
+}
+
+function now(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now()
+}
+
+export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSize): ReviewCanvasViewport {
+  const offset = ref<ReviewCanvasPoint>({ x: 0, y: 0 })
+  const zoom = ref(1)
+  const isPanning = ref(false)
+  const elementWidth = ref(0)
+  const elementHeight = ref(0)
+
+  let attachedElement: HTMLElement | null = null
+  let resizeObserver: ResizeObserver | null = null
+  let interactionGeneration = 0
+
+  let activePointerId: number | null = null
+  let dragOrigin: ReviewCanvasPoint | null = null
+  let dragStartOffset: ReviewCanvasPoint | null = null
+  let dragFrame: number | null = null
+  let dragPendingOffset: ReviewCanvasPoint | null = null
+
+  let centerFrame: number | null = null
+
+  function clampOffset(point: ReviewCanvasPoint, zoomValue: number = zoom.value): ReviewCanvasPoint {
+    const size = contentSize()
+    return {
+      x: clampAxis(point.x, size.width * zoomValue, elementWidth.value),
+      y: clampAxis(point.y, size.height * zoomValue, elementHeight.value),
+    }
+  }
+
+  const visibleRect = computed<ReviewCanvasRect>(() => ({
+    left: -offset.value.x / zoom.value,
+    top: -offset.value.y / zoom.value,
+    width: elementWidth.value / zoom.value,
+    height: elementHeight.value / zoom.value,
+  }))
+
+  function panBy(dx: number, dy: number): void {
+    interactionGeneration += 1
+    offset.value = clampOffset({ x: offset.value.x + dx, y: offset.value.y + dy })
+  }
+
+  function setZoom(value: number): void {
+    interactionGeneration += 1
+    const nextZoom = clampZoom(value)
+    zoom.value = nextZoom
+    offset.value = clampOffset(offset.value, nextZoom)
+  }
+
+  function zoomAt(factor: number, clientX: number, clientY: number): void {
+    interactionGeneration += 1
+    const rect = attachedElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
+    const screenX = clientX - rect.left
+    const screenY = clientY - rect.top
+    const currentZoom = zoom.value
+    const nextZoom = clampZoom(currentZoom * factor)
+    const layoutX = (screenX - offset.value.x) / currentZoom
+    const layoutY = (screenY - offset.value.y) / currentZoom
+    zoom.value = nextZoom
+    offset.value = clampOffset({ x: screenX - layoutX * nextZoom, y: screenY - layoutY * nextZoom }, nextZoom)
+  }
+
+  function fitToView(): void {
+    interactionGeneration += 1
+    const size = contentSize()
+    if (elementWidth.value === 0 || elementHeight.value === 0 || size.width === 0 || size.height === 0) {
+      zoom.value = 1
+      offset.value = { x: 0, y: 0 }
+      return
+    }
+    const availableWidth = elementWidth.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
+    const availableHeight = elementHeight.value - REVIEW_CANVAS_FIT_PADDING_PX * 2
+    const nextZoom = clampZoom(Math.min(availableWidth / size.width, availableHeight / size.height))
+    zoom.value = nextZoom
+    offset.value = {
+      x: (elementWidth.value - size.width * nextZoom) / 2,
+      y: (elementHeight.value - size.height * nextZoom) / 2,
+    }
+  }
+
+  function cancelCenterAnimation(): void {
+    if (centerFrame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(centerFrame)
+    centerFrame = null
+  }
+
+  function centerOn(target: ReviewCanvasRect, animate: boolean): void {
+    if (reviewCanvasRectContains(visibleRect.value, target)) return
+    const centerX = target.left + target.width / 2
+    const centerY = target.top + target.height / 2
+    const desired = clampOffset({
+      x: elementWidth.value / 2 - centerX * zoom.value,
+      y: elementHeight.value / 2 - centerY * zoom.value,
+    })
+    cancelCenterAnimation()
+    interactionGeneration += 1
+    const generation = interactionGeneration
+    if (!animate || prefersReducedMotionActive()) {
+      offset.value = desired
+      return
+    }
+    const start = { ...offset.value }
+    const startTime = now()
+    const step = (): void => {
+      if (generation !== interactionGeneration) return
+      const elapsed = now() - startTime
+      const t = Math.min(1, elapsed / REVIEW_CANVAS_CENTER_MOTION_MS)
+      const eased = easeOutCubic(t)
+      offset.value = { x: start.x + (desired.x - start.x) * eased, y: start.y + (desired.y - start.y) * eased }
+      if (t < 1) centerFrame = requestAnimationFrame(step)
+      else centerFrame = null
+    }
+    centerFrame = requestAnimationFrame(step)
+  }
+
+  function scheduleDragCommit(): void {
+    if (dragFrame !== null) return
+    dragFrame = requestAnimationFrame(() => {
+      dragFrame = null
+      if (dragPendingOffset !== null) {
+        offset.value = clampOffset(dragPendingOffset)
+        dragPendingOffset = null
+      }
+    })
+  }
+
+  function onPointerDown(event: PointerEvent): void {
+    if (!PANNABLE_POINTER_BUTTONS.includes(event.button)) return
+    if (!isReviewCanvasPanStart(event.target)) return
+    activePointerId = event.pointerId
+    dragOrigin = { x: event.clientX, y: event.clientY }
+    dragStartOffset = { ...offset.value }
+    cancelCenterAnimation()
+    if (event.currentTarget instanceof HTMLElement && typeof event.currentTarget.setPointerCapture === 'function') {
+      event.currentTarget.setPointerCapture(event.pointerId)
+    }
+  }
+
+  function onPointerMove(event: PointerEvent): void {
+    if (activePointerId === null || event.pointerId !== activePointerId || dragOrigin === null || dragStartOffset === null) return
+    const dx = event.clientX - dragOrigin.x
+    const dy = event.clientY - dragOrigin.y
+    if (!isPanning.value && Math.hypot(dx, dy) < REVIEW_CANVAS_DRAG_THRESHOLD_PX) return
+    isPanning.value = true
+    interactionGeneration += 1
+    dragPendingOffset = { x: dragStartOffset.x + dx, y: dragStartOffset.y + dy }
+    scheduleDragCommit()
+  }
+
+  function endDrag(event: PointerEvent): void {
+    if (activePointerId === null || event.pointerId !== activePointerId) return
+    activePointerId = null
+    dragOrigin = null
+    dragStartOffset = null
+    isPanning.value = false
+    if (dragFrame !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(dragFrame)
+      dragFrame = null
+    }
+    if (dragPendingOffset !== null) {
+      offset.value = clampOffset(dragPendingOffset)
+      dragPendingOffset = null
+    }
+  }
+
+  function onWheel(event: WheelEvent): void {
+    if (event.ctrlKey || event.metaKey) {
+      event.preventDefault()
+      const factor = event.deltaY < 0 ? REVIEW_CANVAS_ZOOM_STEP : 1 / REVIEW_CANVAS_ZOOM_STEP
+      zoomAt(factor, event.clientX, event.clientY)
+      return
+    }
+    const scrollable = scrollableAncestor(event.target)
+    if (scrollable !== null && wheelConsumedByScrollable(scrollable, event.deltaY)) return
+    event.preventDefault()
+    const delta = wheelDelta(event)
+    panBy(-delta.x, -delta.y)
+  }
+
+  function attach(element: HTMLElement): void {
+    detach()
+    attachedElement = element
+    elementWidth.value = 0
+    elementHeight.value = 0
+    if (typeof ResizeObserver === 'function') {
+      resizeObserver = new ResizeObserver((entries) => {
+        const entry = entries[0]
+        if (entry === undefined) return
+        elementWidth.value = entry.contentRect.width
+        elementHeight.value = entry.contentRect.height
+      })
+      resizeObserver.observe(element)
+    }
+    element.addEventListener('pointerdown', onPointerDown)
+    element.addEventListener('pointermove', onPointerMove)
+    element.addEventListener('pointerup', endDrag)
+    element.addEventListener('pointercancel', endDrag)
+    element.addEventListener('lostpointercapture', endDrag as EventListener)
+    element.addEventListener('wheel', onWheel, { passive: false })
+  }
+
+  function detach(): void {
+    resizeObserver?.disconnect()
+    resizeObserver = null
+    if (attachedElement !== null) {
+      attachedElement.removeEventListener('pointerdown', onPointerDown)
+      attachedElement.removeEventListener('pointermove', onPointerMove)
+      attachedElement.removeEventListener('pointerup', endDrag)
+      attachedElement.removeEventListener('pointercancel', endDrag)
+      attachedElement.removeEventListener('lostpointercapture', endDrag as EventListener)
+      attachedElement.removeEventListener('wheel', onWheel)
+    }
+    attachedElement = null
+    elementWidth.value = 0
+    elementHeight.value = 0
+    activePointerId = null
+    dragOrigin = null
+    dragStartOffset = null
+    isPanning.value = false
+    if (dragFrame !== null && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(dragFrame)
+    dragFrame = null
+    dragPendingOffset = null
+    cancelCenterAnimation()
+  }
+
+  onScopeDispose(detach)
+
+  return { offset, zoom, isPanning, visibleRect, panBy, zoomAt, setZoom, fitToView, centerOn, attach, detach }
+}

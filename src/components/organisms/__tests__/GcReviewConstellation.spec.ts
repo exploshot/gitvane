@@ -1,14 +1,97 @@
-import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { nextTick } from 'vue'
 
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
+import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
+import { diffFile, mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
 import { useReviewDensity } from '@/composables/useReviewDensity'
-import { REVIEW_ANALYSIS_COPY, REVIEW_CONSTELLATION_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
-import type { ReviewAnalysis, ReviewDensity, ReviewNodeId } from '@/types/generated/bindings'
+import {
+  REVIEW_ANALYSIS_COPY,
+  REVIEW_CANVAS_ARIA,
+  REVIEW_CANVAS_NODE_COPY,
+  REVIEW_CONSTELLATION_COPY,
+  REVIEW_DENSITY_COPY,
+  REVIEW_RECOVERY_COPY,
+} from '@/constants/reviewAnalysis'
+import {
+  REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
+  REVIEW_CANVAS_MAX_RENDERED_NODES,
+  REVIEW_CANVAS_WINDOW_THRESHOLD,
+  REVIEW_CANVAS_ZOOM_STEP,
+} from '@/constants/reviewCanvas'
+import type { DiffFile, ReviewAnalysis, ReviewDensity, ReviewFile, ReviewNodeId } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
 const digest = 'a'.repeat(64)
+
+const VIEWPORT_WIDTH_PX = 800
+const VIEWPORT_HEIGHT_PX = 600
+const POINTER_ID = 7
+const DRAG_ORIGIN_X = 100
+const DRAG_ORIGIN_Y = 100
+const DRAG_DISTANCE_X = 60
+const DRAG_DISTANCE_Y = 40
+const TREMBLE_PX = 2
+const WHEEL_DELTA_PX = 100
+const DIFF_SCROLL_HEIGHT_PX = 1000
+const DIFF_CLIENT_HEIGHT_PX = 200
+const LARGE_FILE_COUNT = 60
+const PERCENT = 100
+
+function resizeEntry(target: Element): ResizeObserverEntry {
+  return {
+    target,
+    contentRect: {
+      width: VIEWPORT_WIDTH_PX,
+      height: VIEWPORT_HEIGHT_PX,
+      top: 0,
+      left: 0,
+      right: VIEWPORT_WIDTH_PX,
+      bottom: VIEWPORT_HEIGHT_PX,
+      x: 0,
+      y: 0,
+    },
+  } as unknown as ResizeObserverEntry
+}
+
+class ResizeObserverStub {
+  constructor(private readonly callback: ResizeObserverCallback) {}
+  observe(target: Element): void {
+    this.callback([resizeEntry(target)], this as unknown as ResizeObserver)
+  }
+  unobserve(): void {}
+  disconnect(): void {}
+}
+
+const REDUCED_MOTION_TOKEN = 'reduce'
+
+function reducedMotionQuery(query: string): MediaQueryList {
+  return {
+    matches: query.includes(REDUCED_MOTION_TOKEN),
+    media: query,
+    onchange: null,
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    addListener: () => {},
+    removeListener: () => {},
+    dispatchEvent: () => false,
+  } as unknown as MediaQueryList
+}
+
+enableAutoUnmount(afterEach)
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.stubGlobal('ResizeObserver', ResizeObserverStub)
+  vi.stubGlobal('matchMedia', reducedMotionQuery)
+})
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 function range(filePath: string, lineStart: number, lineEnd: number) {
   return { filePath, side: 'new' as const, lineStart, lineEnd, baseOid, headOid, contextHash: digest, targetHash: digest }
@@ -33,7 +116,7 @@ function analysis(): ReviewAnalysis {
         lineCoverage: { kind: 'complete' },
         sectionTree: {
           sections: [
-            { id: 'handler', title: 'Request handler', reviewPriority: 'primary', changeKind: 'runtime', explanation: 'Check the changed validation branch.', changedLineRanges: [range('src/request.ts', 14, 16)] },
+            { id: 'handler', title: 'Request handler', reviewPriority: 'primary', changeKind: 'runtime', explanation: 'Check the changed validation branch.', changedLineRanges: [range('src/request.ts', 14, 16), range('src/request.ts', 30, 32)] },
             { id: 'validation', title: 'Validation', reviewPriority: 'secondary', changeKind: 'runtime', explanation: 'Check the validation outcome.', changedLineRanges: [range('src/request.ts', 21, 21)] },
           ],
           branches: [{ parentId: 'handler', childId: 'validation', order: 0, explanation: 'Review validation after the request handler.' }],
@@ -67,18 +150,97 @@ function analysis(): ReviewAnalysis {
   }
 }
 
+function largeFile(index: number): ReviewFile {
+  const path = `src/module-${index}.ts`
+  return {
+    id: `file-${index}`,
+    path,
+    previousPath: null,
+    reviewPriority: 'primary',
+    changeKind: 'runtime',
+    explanation: `Module ${index} changed.`,
+    lineCoverage: { kind: 'complete' },
+    sectionTree: {
+      sections: [{ id: `section-${index}`, title: `Section ${index}`, reviewPriority: 'primary', changeKind: 'runtime', explanation: `Inspect module ${index}.`, changedLineRanges: [range(path, 1, 4)] }],
+      branches: [],
+    },
+  }
+}
+
+function largeAnalysis(): ReviewAnalysis {
+  const files = Array.from({ length: LARGE_FILE_COUNT }, (_, index) => largeFile(index))
+  return {
+    ...analysis(),
+    stacks: [{ id: 'everything', title: 'Everything', explanation: 'All modules.', fileIds: files.map((file) => file.id) }],
+    files,
+    fileTree: [{ stackId: 'everything', tree: { branches: [] } }],
+  }
+}
+
+function diffOf(path: string): DiffFile {
+  return { ...diffFile, oldPath: path, newPath: path, hunks: [mixedHunk] }
+}
+
 function canvas(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNodeId[] = []) {
   return mount(GcReviewConstellation, { props: { analysis: analysis(), density, expandedNodes } })
 }
 
-function visible(density: ReviewDensity) {
-  const plan = analysis()
+type Canvas = ReturnType<typeof canvas>
+
+interface ConstellationApi {
+  nextFile(): void
+  previousFile(): void
+}
+
+function api(wrapper: Canvas): ConstellationApi {
+  return wrapper.vm as unknown as ConstellationApi
+}
+
+function visible(density: ReviewDensity, plan: ReviewAnalysis = analysis()) {
   const view = useReviewDensity(() => plan, () => density, () => [])
   const sections = [...view.visibleSections.value.values()].flat()
   return { files: view.visibleFiles.value, sections, foldGroups: view.foldGroups.value }
 }
 
 const sectionOf = (id: string) => analysis().files.flatMap((file) => file.sectionTree?.sections ?? []).find((section) => section.id === id)
+
+function canvasElement(wrapper: Canvas): HTMLElement {
+  return wrapper.get('.review-canvas').element as HTMLElement
+}
+
+function stageTransform(wrapper: Canvas): string {
+  return wrapper.get('.review-canvas-stage').attributes('style') ?? ''
+}
+
+function pointerEvent(type: string, clientX: number, clientY: number): MouseEvent {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, clientX, clientY, button: 0, buttons: 1 })
+  Object.defineProperty(event, 'pointerId', { value: POINTER_ID })
+  return event
+}
+
+function wheelEvent(deltaY: number, ctrlKey: boolean): WheelEvent {
+  return new WheelEvent('wheel', {
+    bubbles: true,
+    cancelable: true,
+    deltaY,
+    ctrlKey,
+    clientX: VIEWPORT_WIDTH_PX / 2,
+    clientY: VIEWPORT_HEIGHT_PX / 2,
+  })
+}
+
+function announcement(wrapper: Canvas): string {
+  return wrapper.get('.review-constellation-announcement').text()
+}
+
+function card(wrapper: Canvas, sectionId: string) {
+  return wrapper.get(`[data-review-canvas-card="${sectionId}"]`)
+}
+
+function lastAnchor(wrapper: Canvas) {
+  const emitted = wrapper.emitted('selectAnchor') ?? []
+  return emitted[emitted.length - 1]?.[0]
+}
 
 describe('GcReviewConstellation', () => {
   it('draws one card per visible section and one arrowed edge per parented node', () => {
@@ -126,27 +288,24 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.findAll('[aria-current="step"]')).toHaveLength(1)
   })
 
-  it('disables both backward controls on the first step and explains why', () => {
+  it('disables the backward card control on the first step and leaves the forward one usable', () => {
+    const expected = visible('10x')
+    expect(expected.sections.length).toBeGreaterThan(1)
     const wrapper = canvas()
-    const previousStep = wrapper.get('[data-review-constellation-control="previous-step"]')
-    const previousFile = wrapper.get('[data-review-constellation-control="previous-file"]')
-    expect(previousStep.attributes('disabled')).toBeDefined()
-    expect(previousStep.attributes('title')).toBe(REVIEW_CONSTELLATION_COPY.atFirstStep)
-    expect(previousFile.attributes('disabled')).toBeDefined()
-    expect(previousFile.attributes('title')).toBe(REVIEW_CONSTELLATION_COPY.atFirstFile)
-    expect(wrapper.get('[data-review-constellation-control="next-step"]').attributes('disabled')).toBeUndefined()
-    expect(wrapper.get('[data-review-constellation-control="next-step"]').attributes('title'))
-      .toBe(REVIEW_CONSTELLATION_COPY.nextStep)
+    const first = card(wrapper, 'handler')
+    expect(first.get('.review-canvas-step-prev').attributes('disabled')).toBeDefined()
+    expect(first.get('.review-canvas-step-prev').attributes('aria-label')).toBe(REVIEW_CONSTELLATION_COPY.previousStep)
+    expect(first.get('.review-canvas-step-next').attributes('disabled')).toBeUndefined()
+    expect(first.get('.review-canvas-step-next').attributes('aria-label')).toBe(REVIEW_CONSTELLATION_COPY.nextStep)
   })
 
-  it('steps forward, opens the diff and announces the move politely', async () => {
+  it('steps forward from the card, opens the diff and announces the move politely', async () => {
     const total = visible('10x').sections.length
     const wrapper = canvas()
-    await wrapper.get('[data-review-constellation-control="next-step"]').trigger('click')
-    expect(wrapper.emitted('selectAnchor')?.[0]?.[0]).toEqual(sectionOf('validation')?.changedLineRanges[0])
+    await card(wrapper, 'handler').get('.review-canvas-step-next').trigger('click')
+    expect(lastAnchor(wrapper)).toEqual(sectionOf('validation')?.changedLineRanges[0])
     expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(2, total))
-    expect(wrapper.get('[aria-live="polite"]').text())
-      .toBe(REVIEW_CONSTELLATION_COPY.movedTo('Validation', 2, total))
+    expect(announcement(wrapper)).toBe(REVIEW_CONSTELLATION_COPY.movedTo('Validation', 2, total))
   })
 
   it('jumps file by file and reports itself at the last one', async () => {
@@ -155,28 +314,25 @@ describe('GcReviewConstellation', () => {
     const filesWithSteps = expected.files.filter((file) => (file.sectionTree?.sections.length ?? 0) > 0)
     expect(filesWithSteps.length).toBeGreaterThan(2)
     const wrapper = canvas()
-    await wrapper.get('[data-review-constellation-control="next-file"]').trigger('click')
-    expect(wrapper.emitted('selectAnchor')?.[0]?.[0]).toEqual(sectionOf('guide')?.changedLineRanges[0])
-    expect(wrapper.get('[aria-live="polite"]').text())
-      .toBe(REVIEW_CONSTELLATION_COPY.movedTo('Guide', 3, total))
-    expect(wrapper.get('[data-review-constellation-control="next-file"]').attributes('disabled')).toBeUndefined()
-    await wrapper.get('[data-review-constellation-control="next-file"]').trigger('click')
-    expect(wrapper.get('[aria-live="polite"]').text())
-      .toBe(REVIEW_CONSTELLATION_COPY.movedTo('Output', total, total))
-    const nextFile = wrapper.get('[data-review-constellation-control="next-file"]')
-    expect(nextFile.attributes('disabled')).toBeDefined()
-    expect(nextFile.attributes('title')).toBe(REVIEW_CONSTELLATION_COPY.atLastFile)
-    const previousFile = wrapper.get('[data-review-constellation-control="previous-file"]')
-    expect(previousFile.attributes('disabled')).toBeUndefined()
-    await previousFile.trigger('click')
-    expect(wrapper.get('[aria-live="polite"]').text())
-      .toBe(REVIEW_CONSTELLATION_COPY.movedTo('Guide', 3, total))
+    api(wrapper).nextFile()
+    await nextTick()
+    expect(lastAnchor(wrapper)).toEqual(sectionOf('guide')?.changedLineRanges[0])
+    expect(announcement(wrapper)).toBe(REVIEW_CONSTELLATION_COPY.movedTo('Guide', 3, total))
+    api(wrapper).nextFile()
+    await nextTick()
+    expect(announcement(wrapper)).toBe(REVIEW_CONSTELLATION_COPY.movedTo('Output', total, total))
+    api(wrapper).nextFile()
+    await nextTick()
+    expect(announcement(wrapper)).toBe(REVIEW_CONSTELLATION_COPY.atLastFile)
+    api(wrapper).previousFile()
+    await nextTick()
+    expect(announcement(wrapper)).toBe(REVIEW_CONSTELLATION_COPY.movedTo('Guide', 3, total))
   })
 
   it('activates the card the reviewer clicks', async () => {
     const wrapper = canvas()
-    await wrapper.get('[data-review-canvas-card="guide"]').trigger('click')
-    expect(wrapper.emitted('selectAnchor')?.[0]?.[0]).toEqual(sectionOf('guide')?.changedLineRanges[0])
+    await card(wrapper, 'guide').get('.review-canvas-surface').trigger('click')
+    expect(lastAnchor(wrapper)).toEqual(sectionOf('guide')?.changedLineRanges[0])
     expect(wrapper.get('[aria-current="step"]').attributes('data-review-canvas-card')).toBe('guide')
   })
 
@@ -187,9 +343,9 @@ describe('GcReviewConstellation', () => {
     expect(group).toBeDefined()
     if (group === undefined) return
     const wrapper = canvas('1x')
-    const card = wrapper.get(`[data-review-fold="${group.id}"]`)
-    expect(card.text()).toContain(REVIEW_ANALYSIS_COPY.foldSummary(group.branchCount, group.sectionCount, group.changedLineCount))
-    await card.trigger('click')
+    const fold = wrapper.get(`[data-review-fold="${group.id}"]`)
+    expect(fold.text()).toContain(REVIEW_ANALYSIS_COPY.foldSummary(group.branchCount, group.sectionCount, group.changedLineCount))
+    await fold.trigger('click')
     expect(wrapper.emitted('setNodeExpanded')).toEqual(group.nodeIds.map((nodeId) => [
       { scope: analysis().scope, nodeId, expanded: true },
     ]))
@@ -197,8 +353,9 @@ describe('GcReviewConstellation', () => {
 
   it('changes density through the frozen request', async () => {
     const wrapper = canvas()
-    const balanced = wrapper.findAll(`[aria-label="${REVIEW_ANALYSIS_COPY.density}"] button`)
-      .find((button) => button.text() === '1×')
+    const options = wrapper.get(`[aria-label="${REVIEW_DENSITY_COPY.groupLabel}"]`).findAll('[role="radio"]')
+    expect(options.length).toBeGreaterThan(1)
+    const balanced = options.find((option) => option.text() === 'Standard')
     expect(balanced).toBeDefined()
     await balanced?.trigger('click')
     expect(wrapper.emitted('setDensity')?.[0]).toEqual([{ providerAccountId: 'account-1', density: '1x' }])
@@ -221,7 +378,7 @@ describe('GcReviewConstellation', () => {
   it('states the empty, busy and failed canvases', () => {
     const empty = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })
     expect(empty.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanBody)
-    expect(empty.find('.review-constellation-stage').exists()).toBe(false)
+    expect(empty.find('.review-canvas-stage').exists()).toBe(false)
     const busy = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', analyzing: true } })
     expect(busy.get('[role="status"]').find('.gc-skeleton').exists()).toBe(true)
     const failed = mount(GcReviewConstellation, { props: { analysis: null, density: '1x', error: 'The saved analysis is stale.' } })
@@ -258,5 +415,166 @@ describe('GcReviewConstellation', () => {
     await wrapper.setProps({ recovering: true })
     expect(wrapper.get('.review-constellation-error button').text()).toBe(REVIEW_RECOVERY_COPY.syncing)
     expect(wrapper.get('.review-constellation-error button').attributes('disabled')).toBeDefined()
+  })
+
+  it('mounts only the nodes near the viewport once the graph passes the windowing threshold', async () => {
+    const plan = largeAnalysis()
+    const expected = visible('10x', plan)
+    const total = expected.files.length + expected.sections.length
+    expect(total).toBeGreaterThan(REVIEW_CANVAS_WINDOW_THRESHOLD)
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: plan, density: '10x' } })
+    await nextTick()
+    const rendered = wrapper.findAll('[data-review-canvas-node]')
+    expect(rendered.length).toBeGreaterThan(0)
+    expect(rendered.length).toBeLessThan(total)
+    expect(rendered.length).toBeLessThanOrEqual(REVIEW_CANVAS_MAX_RENDERED_NODES)
+    expect(wrapper.find('[data-review-canvas-file="file-0"]').exists()).toBe(true)
+    expect(wrapper.find(`[data-review-canvas-file="file-${LARGE_FILE_COUNT - 1}"]`).exists()).toBe(false)
+    expect(wrapper.find('.review-canvas-minimap').exists()).toBe(true)
+  })
+
+  it('pans the stage from a canvas drag and captures the pointer', async () => {
+    const wrapper = canvas()
+    const element = canvasElement(wrapper)
+    const capture = vi.fn()
+    element.setPointerCapture = capture
+    expect(stageTransform(wrapper)).toContain('translate3d(0px, 0px, 0)')
+    element.dispatchEvent(pointerEvent('pointerdown', DRAG_ORIGIN_X, DRAG_ORIGIN_Y))
+    element.dispatchEvent(pointerEvent('pointermove', DRAG_ORIGIN_X + DRAG_DISTANCE_X, DRAG_ORIGIN_Y + DRAG_DISTANCE_Y))
+    element.dispatchEvent(pointerEvent('pointerup', DRAG_ORIGIN_X + DRAG_DISTANCE_X, DRAG_ORIGIN_Y + DRAG_DISTANCE_Y))
+    await nextTick()
+    expect(capture).toHaveBeenCalledWith(POINTER_ID)
+    expect(stageTransform(wrapper)).toContain(`translate3d(${DRAG_DISTANCE_X}px, ${DRAG_DISTANCE_Y}px, 0)`)
+  })
+
+  it('keeps a tremble under the drag threshold from stealing the card click', async () => {
+    const wrapper = canvas()
+    const element = canvasElement(wrapper)
+    element.dispatchEvent(pointerEvent('pointerdown', DRAG_ORIGIN_X, DRAG_ORIGIN_Y))
+    element.dispatchEvent(pointerEvent('pointermove', DRAG_ORIGIN_X + TREMBLE_PX, DRAG_ORIGIN_Y + TREMBLE_PX))
+    element.dispatchEvent(pointerEvent('pointerup', DRAG_ORIGIN_X + TREMBLE_PX, DRAG_ORIGIN_Y + TREMBLE_PX))
+    await nextTick()
+    expect(stageTransform(wrapper)).toContain('translate3d(0px, 0px, 0)')
+    await card(wrapper, 'guide').get('.review-canvas-surface').trigger('click')
+    expect(lastAnchor(wrapper)).toEqual(sectionOf('guide')?.changedLineRanges[0])
+  })
+
+  it('zooms on a modified wheel and pans on a plain one, never scrolling the canvas', async () => {
+    const wrapper = canvas()
+    const element = canvasElement(wrapper)
+    const zoom = wheelEvent(-WHEEL_DELTA_PX, true)
+    element.dispatchEvent(zoom)
+    await nextTick()
+    expect(zoom.defaultPrevented).toBe(true)
+    expect(element.scrollTop).toBe(0)
+    expect(stageTransform(wrapper)).toContain(`scale(${REVIEW_CANVAS_ZOOM_STEP})`)
+    expect(wrapper.get('.review-canvas-zoom').attributes('aria-label'))
+      .toBe(REVIEW_CANVAS_ARIA.zoomPercent(Math.round(REVIEW_CANVAS_ZOOM_STEP * PERCENT)))
+    const pan = wheelEvent(WHEEL_DELTA_PX, false)
+    element.dispatchEvent(pan)
+    await nextTick()
+    expect(pan.defaultPrevented).toBe(true)
+    expect(element.scrollTop).toBe(0)
+    expect(stageTransform(wrapper)).toContain(`, ${-WHEEL_DELTA_PX}px, 0)`)
+  })
+
+  it('carries no glyph pager and no floating step cluster', () => {
+    const wrapper = canvas()
+    const text = wrapper.text()
+    expect(text.length).toBeGreaterThan(0)
+    for (const glyph of ['‹', '›', '«', '»', '⌄', '▾', '✕', '✓']) expect(text).not.toContain(glyph)
+    expect(wrapper.findAll('[data-review-constellation-control]')).toHaveLength(0)
+    const stepper = card(wrapper, 'handler').get('.review-canvas-step-next')
+    expect(stepper.text()).toBe('')
+    expect(stepper.find('svg').exists()).toBe(true)
+  })
+
+  it('expands a node in place and renders the shared diff inside the card', async () => {
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: analysis(), density: '10x', nodeDiff: diffOf('docs/request.md') },
+    })
+    const guide = card(wrapper, 'guide')
+    expect(guide.find('[data-review-canvas-diff]').exists()).toBe(false)
+    await guide.get('.review-canvas-expand').trigger('click')
+    const expanded = card(wrapper, 'guide')
+    expect(expanded.get('.review-canvas-expand').attributes('aria-expanded')).toBe('true')
+    expect(expanded.find('[data-review-canvas-diff]').exists()).toBe(true)
+    expect(expanded.find('.diff-viewport').exists()).toBe(true)
+    expect(expanded.findAllComponents(GcDiffLine).length).toBeGreaterThan(0)
+    const node = wrapper.get('[data-review-canvas-node="section:docs:guide"]')
+    expect(node.attributes('style')).toContain(`width: ${REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX}px`)
+    expect(node.classes()).toContain('expanded')
+  })
+
+  it('opens the comment composer from a line inside the expanded card', async () => {
+    const wrapper = mount(GcReviewConstellation, {
+      props: {
+        analysis: analysis(),
+        density: '10x',
+        nodeDiff: diffOf('docs/request.md'),
+        reviewTabId: 'tab-1',
+        baseOid,
+        headOid,
+      },
+    })
+    await card(wrapper, 'guide').get('.review-canvas-expand').trigger('click')
+    const affordances = card(wrapper, 'guide').findAll('.line-comment-affordance')
+    expect(affordances.length).toBeGreaterThan(0)
+    await affordances[0]?.trigger('click')
+    expect(card(wrapper, 'guide').find('[data-ui="pr-comment-composer"]').exists()).toBe(true)
+  })
+
+  it('lets the expanded diff consume the wheel before the canvas pans', async () => {
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: analysis(), density: '10x', nodeDiff: diffOf('docs/request.md') },
+    })
+    await card(wrapper, 'guide').get('.review-canvas-expand').trigger('click')
+    const viewport = card(wrapper, 'guide').get('.diff-viewport').element as HTMLElement
+    Object.defineProperty(viewport, 'scrollHeight', { value: DIFF_SCROLL_HEIGHT_PX, configurable: true })
+    Object.defineProperty(viewport, 'clientHeight', { value: DIFF_CLIENT_HEIGHT_PX, configurable: true })
+    const resting = stageTransform(wrapper)
+    const consumed = wheelEvent(WHEEL_DELTA_PX, false)
+    viewport.dispatchEvent(consumed)
+    await nextTick()
+    expect(consumed.defaultPrevented).toBe(false)
+    expect(stageTransform(wrapper)).toBe(resting)
+    viewport.scrollTop = DIFF_SCROLL_HEIGHT_PX - DIFF_CLIENT_HEIGHT_PX
+    const overflowing = wheelEvent(WHEEL_DELTA_PX, false)
+    viewport.dispatchEvent(overflowing)
+    await nextTick()
+    expect(overflowing.defaultPrevented).toBe(true)
+    expect(stageTransform(wrapper)).not.toBe(resting)
+  })
+
+  it('steps through the anchors of an expanded node before it moves to the next node', async () => {
+    const handler = sectionOf('handler')
+    expect(handler?.changedLineRanges.length).toBeGreaterThan(1)
+    const total = visible('10x').sections.length
+    const wrapper = canvas()
+    await card(wrapper, 'handler').get('.review-canvas-expand').trigger('click')
+    await card(wrapper, 'handler').get('.review-canvas-step-next').trigger('click')
+    expect(lastAnchor(wrapper)).toEqual(handler?.changedLineRanges[1])
+    expect(announcement(wrapper)).toBe(REVIEW_CANVAS_NODE_COPY.anchorPosition(2, handler?.changedLineRanges.length ?? 0))
+    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(1, total))
+    await card(wrapper, 'handler').get('.review-canvas-step-next').trigger('click')
+    expect(lastAnchor(wrapper)).toEqual(sectionOf('validation')?.changedLineRanges[0])
+    expect(wrapper.get('.review-constellation-step').text()).toBe(REVIEW_CONSTELLATION_COPY.stepCounter(2, total))
+  })
+
+  it('crosses into the next stack when the last node of the selected one is stepped past', async () => {
+    const plan = analysis()
+    const stacks = [
+      { id: 'docs-only', title: 'Docs', explanation: 'Only the guide.', fileIds: ['docs'] },
+      { id: 'bundle-only', title: 'Bundle', explanation: 'Only the bundle.', fileIds: ['bundle'] },
+    ]
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: { ...plan, stacks }, density: '10x', selectedStackId: 'docs-only' },
+    })
+    expect(wrapper.findAll('[data-review-canvas-card]')).toHaveLength(1)
+    const guide = card(wrapper, 'guide')
+    expect(guide.get('.review-canvas-step-prev').attributes('disabled')).toBeDefined()
+    await guide.get('.review-canvas-step-next').trigger('click')
+    expect(wrapper.emitted('selectStack')?.[0]).toEqual([stacks[1]])
+    expect(announcement(wrapper)).toBe(REVIEW_CANVAS_NODE_COPY.crossToStack('Bundle'))
   })
 })

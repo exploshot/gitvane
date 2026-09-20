@@ -196,6 +196,17 @@ class LaneWiring(unittest.TestCase):
         self.assertEqual(len(targets), len(set(targets)))
         self.assertIn('sql_schema_conformance', targets)
 
+    def test_repository_lease_lane_executes_one_populated_feature_harness(self):
+        lane = re.search(r'async repositoryLeaseTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(lane)
+        body = lane.group(1)
+        self.assertEqual(body.count('.withExec('), 1)
+        self.assertIn('LANE_POPULATION, LANE_POPULATION_HEADERS', body)
+        self.assertIn("'--locked', '-p', 'workspace-runtime'", body)
+        self.assertIn("'--features', 'lease-test-support'", body)
+        self.assertIn("'--test', 'repository_leases'", body)
+        self.assertIn("'--no-fail-fast'", body)
+
     def test_every_verify_lane_is_run_id_threaded(self):
         body = ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE)
         names = ts_source.lane_names(ROOT)

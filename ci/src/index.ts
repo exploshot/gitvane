@@ -401,7 +401,6 @@ export class Ci {
     const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'repository_leases', '--no-fail-fast']
     return this.withLaneRunId(this.rustToolchainContainer(source), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
-      .withExec([...CARGO_SNAPSHOT, 'test', ...leaseTestArguments])
       .stdout()
   }
 

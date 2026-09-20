@@ -1,5 +1,7 @@
+use std::cell::Cell;
 use std::path::{Component, Path};
 
+use git2::{Repository, Tree};
 use shared_errors::Error;
 
 use crate::diff::resolve_tree;
@@ -77,39 +79,64 @@ fn repository_relative_path(candidate: &str) -> Result<&Path, Error> {
     Ok(path)
 }
 
-pub fn read_blob_text_at(
-    repo_path: &str,
-    commit_oid: &str,
-    repo_relative_path: &str,
-) -> Result<Option<String>, Error> {
-    let relative_path = repository_relative_path(repo_relative_path)?;
-    let repository = open_repository(repo_path)?;
-    let tree = resolve_tree(&repository, commit_oid)?;
-    let entry = match tree.get_path(relative_path) {
-        Ok(entry) => entry,
-        Err(err)
-            if matches!(err.code(), git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec) =>
-        {
+pub struct RevisionBlobSource {
+    repository: Repository,
+    tree_resolutions: Cell<usize>,
+}
+
+impl RevisionBlobSource {
+    pub fn open(repo_path: &str) -> Result<Self, Error> {
+        Ok(Self { repository: open_repository(repo_path)?, tree_resolutions: Cell::new(0) })
+    }
+
+    pub fn revision(&self, commit_oid: &str) -> Result<RevisionBlobReader<'_>, Error> {
+        let tree = resolve_tree(&self.repository, commit_oid)?;
+        self.tree_resolutions.set(self.tree_resolutions.get() + 1);
+        Ok(RevisionBlobReader { repository: &self.repository, tree })
+    }
+
+    pub fn tree_resolution_count(&self) -> usize {
+        self.tree_resolutions.get()
+    }
+}
+
+pub struct RevisionBlobReader<'source> {
+    repository: &'source Repository,
+    tree: Tree<'source>,
+}
+
+impl RevisionBlobReader<'_> {
+    pub fn read_blob_text(&self, repo_relative_path: &str) -> Result<Option<String>, Error> {
+        let relative_path = repository_relative_path(repo_relative_path)?;
+        let entry = match self.tree.get_path(relative_path) {
+            Ok(entry) => entry,
+            Err(err)
+                if matches!(
+                    err.code(),
+                    git2::ErrorCode::NotFound | git2::ErrorCode::InvalidSpec
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(err) => return Err(git_err("anchor_source_tree_path", err)),
+        };
+        let mode = entry.filemode();
+        if mode != REGULAR_FILE_MODE && mode != EXECUTABLE_FILE_MODE {
             return Ok(None);
         }
-        Err(err) => return Err(git_err("anchor_source_tree_path", err)),
-    };
-    let mode = entry.filemode();
-    if mode != REGULAR_FILE_MODE && mode != EXECUTABLE_FILE_MODE {
-        return Ok(None);
+        let object = entry
+            .to_object(self.repository)
+            .map_err(|err| git_err("anchor_source_tree_entry_object", err))?;
+        let blob = match object.as_blob() {
+            Some(blob) => blob,
+            None => return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() }),
+        };
+        if blob.is_binary() {
+            return Ok(None);
+        }
+        if blob.content().len() > MAX_BLOB_TEXT_BYTES {
+            return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
+        }
+        Ok(Some(String::from_utf8_lossy(blob.content()).into_owned()))
     }
-    let object = entry
-        .to_object(&repository)
-        .map_err(|err| git_err("anchor_source_tree_entry_object", err))?;
-    let blob = match object.as_blob() {
-        Some(blob) => blob,
-        None => return Err(Error::Validation { reason: TREE_ENTRY_NOT_BLOB.to_string() }),
-    };
-    if blob.is_binary() {
-        return Ok(None);
-    }
-    if blob.content().len() > MAX_BLOB_TEXT_BYTES {
-        return Err(Error::Validation { reason: BLOB_TOO_LARGE.to_string() });
-    }
-    Ok(Some(String::from_utf8_lossy(blob.content()).into_owned()))
 }

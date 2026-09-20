@@ -2,7 +2,7 @@ pub mod common;
 
 use common::commit_all;
 use git2::Repository;
-use git_engine::{read_blob_text_at, MAX_BLOB_TEXT_BYTES};
+use git_engine::{RevisionBlobSource, MAX_BLOB_TEXT_BYTES};
 use shared_errors::Error;
 
 const TEXT_PATH: &str = "notes/alpha.txt";
@@ -55,7 +55,9 @@ fn reading_a_path_present_at_a_commit_returns_its_text() {
     let (directory, oid) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
     let path = directory.path().to_str().expect("UTF-8 path");
 
-    let text = read_blob_text_at(path, &oid, TEXT_PATH).expect("blob read");
+    let source = RevisionBlobSource::open(path).expect("open source");
+    let revision = source.revision(&oid).expect("resolve revision");
+    let text = revision.read_blob_text(TEXT_PATH).expect("blob read");
     assert_eq!(text, Some(TEXT_BODY.to_string()));
 }
 
@@ -64,7 +66,9 @@ fn reading_a_path_absent_at_a_commit_returns_none() {
     let (directory, oid) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
     let path = directory.path().to_str().expect("UTF-8 path");
 
-    let text = read_blob_text_at(path, &oid, MISSING_PATH).expect("missing blob read");
+    let source = RevisionBlobSource::open(path).expect("open source");
+    let revision = source.revision(&oid).expect("resolve revision");
+    let text = revision.read_blob_text(MISSING_PATH).expect("missing blob read");
     assert_eq!(text, None);
 }
 
@@ -73,7 +77,9 @@ fn reading_a_binary_blob_returns_none() {
     let (directory, oid) = commit_fixture(&[(BINARY_PATH, b"\0binary\xff".as_slice())]);
     let path = directory.path().to_str().expect("UTF-8 path");
 
-    let text = read_blob_text_at(path, &oid, BINARY_PATH).expect("binary blob read");
+    let source = RevisionBlobSource::open(path).expect("open source");
+    let revision = source.revision(&oid).expect("resolve revision");
+    let text = revision.read_blob_text(BINARY_PATH).expect("binary blob read");
     assert_eq!(text, None);
 }
 
@@ -84,7 +90,9 @@ fn reading_an_oversized_blob_is_refused() {
     let (directory, oid) = commit_fixture(&[(OVERSIZED_PATH, body.as_slice())]);
     let path = directory.path().to_str().expect("UTF-8 path");
 
-    let result = read_blob_text_at(path, &oid, OVERSIZED_PATH);
+    let source = RevisionBlobSource::open(path).expect("open source");
+    let revision = source.revision(&oid).expect("resolve revision");
+    let result = revision.read_blob_text(OVERSIZED_PATH);
     assert!(matches!(result, Err(Error::Validation { .. })));
 }
 
@@ -93,14 +101,17 @@ fn a_traversing_or_absolute_path_does_not_resolve_as_a_tree_entry() {
     let (directory, oid) = commit_fixture(&[(TEXT_PATH, TEXT_BODY.as_bytes())]);
     let path = directory.path().to_str().expect("UTF-8 path");
 
+    let source = RevisionBlobSource::open(path).expect("open source");
+    let revision = source.revision(&oid).expect("resolve revision");
+
     for rejected in REJECTED_PATHS {
-        let result = read_blob_text_at(path, &oid, rejected);
+        let result = revision.read_blob_text(rejected);
         assert!(
             matches!(result, Err(Error::Validation { .. })),
             "path must be refused before any tree lookup: {rejected:?}"
         );
     }
 
-    let accepted = read_blob_text_at(path, &oid, TEXT_PATH).expect("safe path read");
+    let accepted = revision.read_blob_text(TEXT_PATH).expect("safe path read");
     assert_eq!(accepted, Some(TEXT_BODY.to_string()));
 }

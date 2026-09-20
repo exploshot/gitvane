@@ -10,8 +10,8 @@ pub use reconciliation::{
 };
 
 use git_engine::{
-    build_anchor, exact_tree_to_tree_review_evidence, read_blob_text_at, AnchorRequest,
-    ReviewDiffEofMarkerEvidence, ReviewDiffFileEvidence, RevisionText,
+    build_anchor, exact_tree_to_tree_review_evidence, AnchorRequest, ReviewDiffEofMarkerEvidence,
+    ReviewDiffFileEvidence, RevisionBlobReader, RevisionBlobSource, RevisionText,
 };
 
 use crate::phase::PhaseTimer;
@@ -438,30 +438,35 @@ fn kind_name(kind: ReviewChangeKind) -> &'static str {
     }
 }
 
-fn source_text(repo_path: &str, oid: &str, path: &str, side: &'static str) -> Result<RevisionText> {
-    let text = read_blob_text_at(repo_path, oid, path)?
+fn source_text(
+    reader: &RevisionBlobReader<'_>,
+    path: &str,
+    side: &'static str,
+) -> Result<RevisionText> {
+    let text = reader
+        .read_blob_text(path)?
         .ok_or_else(|| invalid(format!("review analysis {side} revision text is unavailable")))?;
     RevisionText::from_text(&text)
 }
 
-struct FileRevisions<'file> {
-    repo_path: &'file str,
-    scope: &'file ReviewAnalysisScope,
+struct FileRevisions<'file, 'source> {
+    base_reader: &'file RevisionBlobReader<'source>,
+    head_reader: &'file RevisionBlobReader<'source>,
     old_path: Option<&'file str>,
     new_path: Option<&'file str>,
     old_revision: Option<RevisionText>,
     new_revision: Option<RevisionText>,
 }
 
-impl<'file> FileRevisions<'file> {
+impl<'file, 'source> FileRevisions<'file, 'source> {
     fn for_file(
-        repo_path: &'file str,
-        scope: &'file ReviewAnalysisScope,
+        base_reader: &'file RevisionBlobReader<'source>,
+        head_reader: &'file RevisionBlobReader<'source>,
         file: &'file DiffFile,
     ) -> Self {
         Self {
-            repo_path,
-            scope,
+            base_reader,
+            head_reader,
             old_path: file.old_path.as_deref().or(file.new_path.as_deref()),
             new_path: file.new_path.as_deref().or(file.old_path.as_deref()),
             old_revision: None,
@@ -477,25 +482,20 @@ impl<'file> FileRevisions<'file> {
     }
 
     fn revision(&mut self, side: DiffSide) -> Result<&RevisionText> {
-        let repo_path = self.repo_path;
         let path = self.path(side).ok_or_else(|| invalid(ANCHOR_PATH_UNAVAILABLE))?;
-        let (oid, label) = match side {
-            DiffSide::Old => (self.scope.base_oid.as_str(), BASE_REVISION_SIDE),
-            DiffSide::New => (self.scope.head_oid.as_str(), HEAD_REVISION_SIDE),
-        };
-        let slot = match side {
-            DiffSide::Old => &mut self.old_revision,
-            DiffSide::New => &mut self.new_revision,
+        let (reader, label, slot) = match side {
+            DiffSide::Old => (self.base_reader, BASE_REVISION_SIDE, &mut self.old_revision),
+            DiffSide::New => (self.head_reader, HEAD_REVISION_SIDE, &mut self.new_revision),
         };
         if slot.is_none() {
-            *slot = Some(source_text(repo_path, oid, path, label)?);
+            *slot = Some(source_text(reader, path, label)?);
         }
         slot.as_ref().ok_or_else(|| invalid(ANCHOR_REVISION_UNAVAILABLE))
     }
 }
 
 fn ranges_for_hunk(
-    revisions: &mut FileRevisions<'_>,
+    revisions: &mut FileRevisions<'_, '_>,
     scope: &ReviewAnalysisScope,
     file: &DiffFile,
     hunk: &DiffHunk,
@@ -564,8 +564,9 @@ fn ranges_for_hunk(
     Ok(anchors)
 }
 
-fn build_file(
-    repo_path: &str,
+fn build_file<'source>(
+    base_reader: &RevisionBlobReader<'source>,
+    head_reader: &RevisionBlobReader<'source>,
     scope: &ReviewAnalysisScope,
     inventory_file: &shared_types::ReviewInventoryFile,
     diff_file: Option<&DiffFile>,
@@ -578,7 +579,7 @@ fn build_file(
             if diff_file.binary || diff_file.hunks.is_empty() {
                 return Err(invalid("complete review coverage has no textual hunks"));
             }
-            let mut revisions = FileRevisions::for_file(repo_path, scope, diff_file);
+            let mut revisions = FileRevisions::for_file(base_reader, head_reader, diff_file);
             let mut sections = Vec::new();
             for (index, hunk) in diff_file.hunks.iter().enumerate() {
                 let kind = classify_hunk(path_classification, hunk);
@@ -710,6 +711,9 @@ pub fn analyze_pull_request(
     let diff_phase = PhaseTimer::start();
     let diff = authoritative_diff(repo_path, inventory)?;
     diff_phase.finish(AUTHORITATIVE_DIFF_PHASE, diff.len());
+    let source = RevisionBlobSource::open(repo_path)?;
+    let base_reader = source.revision(&inventory.scope.base_oid)?;
+    let head_reader = source.revision(&inventory.scope.head_oid)?;
     let build_phase = PhaseTimer::start();
     let mut files = Vec::with_capacity(inventory.files.len());
     for inventory_file in &inventory.files {
@@ -717,7 +721,8 @@ pub fn analyze_pull_request(
             invalid("review inventory file is absent from the authoritative diff")
         })?;
         files.push(build_file(
-            repo_path,
+            &base_reader,
+            &head_reader,
             &inventory.scope,
             inventory_file,
             diff_file.compatible.as_ref(),
@@ -741,7 +746,8 @@ pub fn analyze_pull_request(
     };
     let validation_phase = PhaseTimer::start();
     validate_analysis_against_diff(
-        repo_path,
+        &base_reader,
+        &head_reader,
         &analysis,
         inventory,
         &diff,
@@ -874,8 +880,12 @@ pub fn validate_review_analysis(
     inventory: &ReviewAnalysisInventory,
 ) -> Result<()> {
     let diff = authoritative_diff(repo_path, inventory)?;
+    let source = RevisionBlobSource::open(repo_path)?;
+    let base_reader = source.revision(&analysis.scope.base_oid)?;
+    let head_reader = source.revision(&analysis.scope.head_oid)?;
     validate_analysis_against_diff(
-        repo_path,
+        &base_reader,
+        &head_reader,
         analysis,
         inventory,
         &diff,
@@ -884,7 +894,8 @@ pub fn validate_review_analysis(
 }
 
 fn validate_analysis_against_diff(
-    repo_path: &str,
+    base_reader: &RevisionBlobReader<'_>,
+    head_reader: &RevisionBlobReader<'_>,
     analysis: &ReviewAnalysis,
     inventory: &ReviewAnalysisInventory,
     diff: &BTreeMap<String, AuthoritativeDiffFile>,
@@ -910,8 +921,7 @@ fn validate_analysis_against_diff(
                     && expected.keys().any(|(side, _)| *side == side_key(DiffSide::Old))
                 {
                     Some(source_text(
-                        repo_path,
-                        &analysis.scope.base_oid,
+                        base_reader,
                         old_path.ok_or_else(|| invalid("review base path is unavailable"))?,
                         BASE_REVISION_SIDE,
                     )?)
@@ -922,8 +932,7 @@ fn validate_analysis_against_diff(
                     && expected.keys().any(|(side, _)| *side == side_key(DiffSide::New))
                 {
                     Some(source_text(
-                        repo_path,
-                        &analysis.scope.head_oid,
+                        head_reader,
                         new_path.ok_or_else(|| invalid("review head path is unavailable"))?,
                         HEAD_REVISION_SIDE,
                     )?)

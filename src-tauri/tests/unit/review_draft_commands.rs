@@ -392,15 +392,20 @@ fn resolve_anchor_plan(
     repo_path: &str,
     plan: &AnchorReconciliationPlan,
 ) -> Vec<shared_types::AnchorResolution> {
+    let blobs = git_engine::RevisionBlobSource::open(repo_path).unwrap();
+    let head_revision = blobs.revision(&plan.head_oid).unwrap();
     plan.stale_requests()
         .iter()
         .map(|request| {
-            let previous_source =
-                git_engine::read_blob_text_at(repo_path, &request.anchor_head_oid, &request.path)
-                    .unwrap()
-                    .unwrap();
+            let previous_source = blobs
+                .revision(&request.anchor_head_oid)
+                .unwrap()
+                .read_blob_text(&request.path)
+                .unwrap()
+                .unwrap();
             let previous_text = git_engine::RevisionText::from_text(&previous_source).unwrap();
-            let next_text = git_engine::read_blob_text_at(repo_path, &plan.head_oid, &request.path)
+            let next_text = head_revision
+                .read_blob_text(&request.path)
                 .unwrap()
                 .map(|text| git_engine::RevisionText::from_text(&text).unwrap());
             let anchor = git_engine::build_anchor(

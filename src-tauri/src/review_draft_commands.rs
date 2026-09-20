@@ -1,3 +1,5 @@
+use std::collections::hash_map::Entry;
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -631,18 +633,27 @@ pub async fn reconcile_review_draft_anchors(
         repo_path,
         GitOperationKind::Read,
         move || -> shared_errors::Result<Vec<shared_types::AnchorResolution>> {
+            let source = git_engine::RevisionBlobSource::open(&workdir)?;
+            let head_reader = source.revision(&head_oid)?;
+            let mut anchor_readers: HashMap<String, git_engine::RevisionBlobReader<'_>> =
+                HashMap::new();
             let mut resolved = Vec::with_capacity(requests.len());
             for request in &requests {
-                let previous_source = git_engine::read_blob_text_at(
-                    &workdir,
-                    &request.anchor_head_oid,
-                    &request.path,
-                )?
-                .ok_or_else(|| Error::Validation {
-                    reason: format!("{MISSING_PREVIOUS_TEXT}: {}", request.path),
-                })?;
+                let previous_reader = match anchor_readers.entry(request.anchor_head_oid.clone()) {
+                    Entry::Occupied(entry) => entry.into_mut(),
+                    Entry::Vacant(entry) => {
+                        entry.insert(source.revision(&request.anchor_head_oid)?)
+                    }
+                };
+                let previous_source =
+                    previous_reader.read_blob_text(&request.path)?.ok_or_else(|| {
+                        Error::Validation {
+                            reason: format!("{MISSING_PREVIOUS_TEXT}: {}", request.path),
+                        }
+                    })?;
                 let previous_text = git_engine::RevisionText::from_text(&previous_source)?;
-                let next_text = git_engine::read_blob_text_at(&workdir, &head_oid, &request.path)?
+                let next_text = head_reader
+                    .read_blob_text(&request.path)?
                     .map(|text| git_engine::RevisionText::from_text(&text))
                     .transpose()?;
                 let anchor = git_engine::build_anchor(
@@ -704,11 +715,12 @@ pub async fn compute_anchor_context_hash(
         repo_path,
         GitOperationKind::Read,
         move || -> shared_errors::Result<String> {
-            let source = git_engine::read_blob_text_at(&workdir, &revision_oid, &file_path)?
-                .ok_or_else(|| Error::Validation {
-                    reason: format!("{MISSING_ANCHOR_SOURCE}: {file_path}"),
-                })?;
-            let revision = git_engine::RevisionText::from_text(&source)?;
+            let source = git_engine::RevisionBlobSource::open(&workdir)?;
+            let reader = source.revision(&revision_oid)?;
+            let blob_text = reader.read_blob_text(&file_path)?.ok_or_else(|| {
+                Error::Validation { reason: format!("{MISSING_ANCHOR_SOURCE}: {file_path}") }
+            })?;
+            let revision = git_engine::RevisionText::from_text(&blob_text)?;
             let anchor = git_engine::build_anchor(
                 &git_engine::AnchorRequest {
                     file_path: &file_path,

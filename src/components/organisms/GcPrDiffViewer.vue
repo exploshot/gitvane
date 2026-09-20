@@ -287,7 +287,7 @@ function toggleAllHunks(): void {
   openHunks.value = collapsedHunkCount.value > 0 ? new Set(hunks.value.map((_, index) => index)) : new Set()
 }
 function isHunkOpen(index: number): boolean { return openHunks.value.has(index) }
-function setLineComposerRef(instance: ComponentPublicInstance | null): void {
+function setLineComposerRef(instance: Element | ComponentPublicInstance | null): void {
   lineComposer.value = instance as unknown as { focus: () => void } | null
 }
 function onHunkToggle(index: number, event: Event): void {

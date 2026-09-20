@@ -8,6 +8,7 @@ pub mod remote_protocol;
 pub mod repository_configuration;
 pub mod review_anchor;
 pub mod review_capture;
+pub mod review_order_rules;
 pub mod saved_pr_view;
 pub mod stack;
 pub mod stash;
@@ -22,6 +23,7 @@ pub use remote_protocol::RemoteProtocolRefusal;
 pub use repository_configuration::RepositoryConfigurationRejection;
 pub use review_anchor::ReviewAnchorRejection;
 pub use review_capture::ReviewCaptureRejection;
+pub use review_order_rules::ReviewOrderRulesRejection;
 pub use saved_pr_view::SavedPrViewRejection;
 pub use stack::StackRejection;
 pub use stash::StashMutationRefusal;
@@ -288,6 +290,9 @@ pub enum Error {
 
     #[error("review capture rejected: {reason}")]
     ReviewCapture { reason: ReviewCaptureRejection },
+
+    #[error("review order rules rejected: {reason}")]
+    ReviewOrderRules { reason: ReviewOrderRulesRejection },
 
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },

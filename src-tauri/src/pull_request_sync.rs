@@ -180,6 +180,7 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         | Error::WorktreeRemovalPartiallySucceeded { .. }
         | Error::ReviewAnchor { .. }
         | Error::ReviewCapture { .. }
+        | Error::ReviewOrderRules { .. }
         | Error::Stack { .. }
         | Error::BranchHygiene { .. }
         | Error::BranchRemoval { .. }

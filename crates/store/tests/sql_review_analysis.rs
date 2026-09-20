@@ -6,9 +6,10 @@ use shared_types::provider::ProviderKind;
 use shared_types::{
     DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewAnchor,
     ReviewChangeKind, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
-    ReviewInventoryFile, ReviewLineUnavailableReason, ReviewNodeId, ReviewPriority, ReviewSection,
-    ReviewSectionTree, ReviewStack, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    ReviewInventoryFile, ReviewLineUnavailableReason, ReviewNodeId, ReviewNodeRanking,
+    ReviewOrderRuleTable, ReviewPriority, ReviewSection, ReviewSectionTree, ReviewStack,
+    ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION,
 };
 use store::{
     advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
@@ -114,17 +115,24 @@ fn inventory() -> ReviewAnalysisInventory {
     }
 }
 
+fn ranking(order_rank: u32) -> ReviewNodeRanking {
+    ReviewNodeRanking::unmeasured(order_rank, &ReviewOrderRuleTable::default())
+}
+
 fn analysis() -> ReviewAnalysis {
     ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
+        order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
         scope: scope(),
         intent: "Review unavailable provider file".to_string(),
         summary: "The complete inventory retains unavailable line evidence.".to_string(),
         confidence: Some(0.5),
+        relations: Vec::new(),
         stacks: vec![ReviewStack {
             id: "unavailable-stack".to_string(),
             title: "Unavailable".to_string(),
             explanation: "The provider did not expose line coverage.".to_string(),
+            cohesion: ReviewStackCohesion::PathAffinity { shared_prefix: "src".to_string() },
             file_ids: vec!["file-unavailable".to_string()],
         }],
         files: vec![ReviewFile {
@@ -134,6 +142,7 @@ fn analysis() -> ReviewAnalysis {
             review_priority: ReviewPriority::Skim,
             change_kind: ReviewChangeKind::Runtime,
             explanation: "Keep the file visible without synthetic anchors.".to_string(),
+            ranking: ranking(0),
             line_coverage: ReviewFileLineCoverage::Unavailable {
                 reason: ReviewLineUnavailableReason::ProviderTooLarge,
             },
@@ -162,14 +171,17 @@ fn section_inventory() -> ReviewAnalysisInventory {
 fn section_analysis() -> ReviewAnalysis {
     ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
+        order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
         scope: scope(),
         intent: "Review section expansion".to_string(),
         summary: "The section has a complete anchor.".to_string(),
         confidence: None,
+        relations: Vec::new(),
         stacks: vec![ReviewStack {
             id: "section-stack".to_string(),
             title: "Section".to_string(),
             explanation: "One complete file.".to_string(),
+            cohesion: ReviewStackCohesion::PathAffinity { shared_prefix: "src".to_string() },
             file_ids: vec!["file-section".to_string()],
         }],
         files: vec![ReviewFile {
@@ -179,6 +191,7 @@ fn section_analysis() -> ReviewAnalysis {
             review_priority: ReviewPriority::Primary,
             change_kind: ReviewChangeKind::Runtime,
             explanation: "Complete source evidence.".to_string(),
+            ranking: ranking(0),
             line_coverage: ReviewFileLineCoverage::Complete,
             section_tree: Some(ReviewSectionTree {
                 sections: vec![ReviewSection {
@@ -187,6 +200,7 @@ fn section_analysis() -> ReviewAnalysis {
                     review_priority: ReviewPriority::Primary,
                     change_kind: ReviewChangeKind::Runtime,
                     explanation: "Anchor range.".to_string(),
+                    ranking: ranking(0),
                     changed_line_ranges: vec![ReviewAnchor {
                         file_path: "src/section.rs".to_string(),
                         side: DiffSide::New,

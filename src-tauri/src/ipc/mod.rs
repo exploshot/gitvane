@@ -1299,6 +1299,7 @@ pub async fn save_app_settings(
     settings: AppSettings,
     sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<(), IpcError> {
+    settings.review_order.validated()?;
     let sql_store = Arc::clone(sql_store.inner());
     blocking_store(move || store::put_app_settings(sql_store.as_ref(), &settings)).await
 }

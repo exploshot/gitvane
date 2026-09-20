@@ -30,6 +30,7 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
     let settings = AppSettings {
         general: shared_types::GeneralSettings { restore_session_on_launch: true },
         appearance: shared_types::AppearanceSettings { density: SurfaceDensity::Compact },
+        review_order: shared_types::ReviewOrderRules::default(),
     };
     let mut saved = session();
     saved.tabs.push(WorkspaceTab {

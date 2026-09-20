@@ -5,12 +5,18 @@ use std::io::Write;
 use shared_errors::{Error, Result};
 use specta::Type;
 
+use crate::review_order::{
+    ReviewNodeRanking, ReviewOrderReason, ReviewRelation, ReviewRelationEvidence, ReviewRole,
+    ReviewSignalValue, ReviewStackCohesion, MAX_REVIEW_GLOB_BYTES, MAX_REVIEW_RELATIONS,
+    MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION,
+    REVIEW_SIGNALS, REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID,
+};
 use crate::{
     provider::ProviderKind, DiffSide, PrInboxAccountStatus, PrInboxRow, ReviewAnchor,
     PR_INBOX_LIST_LIMIT,
 };
 
-pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v1";
+pub const REVIEW_ANALYSIS_SCHEMA_VERSION: &str = "pr-review-analysis/v2";
 pub const INBOX_RANKING_POLICY_VERSION: u32 = 1;
 pub const MAX_REVIEW_ANALYSIS_JSON_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_REVIEW_ANALYSIS_FILES: usize = 2_000;
@@ -154,6 +160,8 @@ pub struct ReviewAnalysis {
     pub stacks: Vec<ReviewStack>,
     pub files: Vec<ReviewFile>,
     pub file_tree: Vec<ReviewStackTree>,
+    pub order_rule_version: u32,
+    pub relations: Vec<ReviewRelation>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -163,6 +171,7 @@ pub struct ReviewStack {
     pub title: String,
     pub explanation: String,
     pub file_ids: Vec<String>,
+    pub cohesion: ReviewStackCohesion,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -183,6 +192,7 @@ pub struct ReviewFile {
     pub explanation: String,
     pub line_coverage: ReviewFileLineCoverage,
     pub section_tree: Option<ReviewSectionTree>,
+    pub ranking: ReviewNodeRanking,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -201,6 +211,7 @@ pub struct ReviewSection {
     pub change_kind: ReviewChangeKind,
     pub explanation: String,
     pub changed_line_ranges: Vec<ReviewAnchor>,
+    pub ranking: ReviewNodeRanking,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -468,6 +479,95 @@ fn validate_anchor(
     validate_digest(&anchor.target_hash, "anchor target hash")
 }
 
+fn validate_relation_evidence(evidence: &ReviewRelationEvidence) -> Result<()> {
+    match evidence {
+        ReviewRelationEvidence::SharedSymbol { symbol } => {
+            validate_text(symbol, MAX_REVIEW_SYMBOL_BYTES, "relation symbol")
+        }
+        ReviewRelationEvidence::ImportSpecifier { specifier } => {
+            validate_text(specifier, MAX_REVIEW_PATH_BYTES, "relation import specifier")
+        }
+        ReviewRelationEvidence::PathAffinity { shared_prefix } => {
+            validate_path_prefix(shared_prefix, "relation path affinity prefix")
+        }
+        ReviewRelationEvidence::DerivationRule { source_glob, derived_glob } => {
+            validate_text(source_glob, MAX_REVIEW_GLOB_BYTES, "relation source glob")?;
+            validate_text(derived_glob, MAX_REVIEW_GLOB_BYTES, "relation derived glob")
+        }
+    }
+}
+
+fn validate_path_prefix(prefix: &str, field: &str) -> Result<()> {
+    if prefix.is_empty() {
+        return Ok(());
+    }
+    validate_repository_path(prefix, field)
+}
+
+fn validate_ranking(
+    ranking: &ReviewNodeRanking,
+    nodes: &BTreeMap<ReviewNodeId, &ReviewNodeRanking>,
+    field: &str,
+) -> Result<()> {
+    if ranking.score_breakdown.len() != REVIEW_SIGNAL_COUNT {
+        return Err(invalid(format!("review analysis {field} breakdown is incomplete")));
+    }
+    let mut score = 0i64;
+    for (component, expected_signal) in ranking.score_breakdown.iter().zip(REVIEW_SIGNALS) {
+        if component.signal != expected_signal || !expected_signal.accepts_weight(component.weight)
+        {
+            return Err(invalid(format!("review analysis {field} breakdown is not canonical")));
+        }
+        let expected_contribution = match component.value {
+            ReviewSignalValue::Available { raw_value }
+                if (0..=expected_signal.maximum_raw_value()).contains(&raw_value) =>
+            {
+                raw_value.checked_mul(component.weight).ok_or_else(|| {
+                    invalid(format!("review analysis {field} contribution overflowed"))
+                })?
+            }
+            ReviewSignalValue::Unavailable => 0,
+            ReviewSignalValue::Available { .. } => {
+                return Err(invalid(format!("review analysis {field} signal value is invalid")));
+            }
+        };
+        if component.contribution != expected_contribution {
+            return Err(invalid(format!("review analysis {field} contribution is invalid")));
+        }
+        score = score
+            .checked_add(component.contribution)
+            .ok_or_else(|| invalid(format!("review analysis {field} score overflowed")))?;
+    }
+    if score != ranking.score {
+        return Err(invalid(format!("review analysis {field} score does not match its breakdown")));
+    }
+    match &ranking.order_reason {
+        ReviewOrderReason::NoRelationEvidence => Ok(()),
+        ReviewOrderReason::RoleRank { role } if *role == ranking.role => Ok(()),
+        ReviewOrderReason::RoleRank { .. } => {
+            Err(invalid(format!("review analysis {field} order reason role is inconsistent")))
+        }
+        ReviewOrderReason::DefinesSharedSymbol { symbol, dependent_count } => {
+            validate_text(symbol, MAX_REVIEW_SYMBOL_BYTES, "order reason symbol")?;
+            if *dependent_count == 0 {
+                return Err(invalid(format!(
+                    "review analysis {field} order reason names no dependents"
+                )));
+            }
+            Ok(())
+        }
+        ReviewOrderReason::FollowsDependency { node_id, .. }
+        | ReviewOrderReason::CycleBroken { node_id, .. } => {
+            if !nodes.contains_key(node_id) {
+                return Err(invalid(format!(
+                    "review analysis {field} order reason names an unknown node"
+                )));
+            }
+            Ok(())
+        }
+    }
+}
+
 struct BoundedJsonWriter {
     bytes: Vec<u8>,
 }
@@ -509,6 +609,9 @@ impl ReviewAnalysis {
     pub fn validated_against(&self, inventory: &ReviewAnalysisInventory) -> Result<&Self> {
         if self.schema_version != REVIEW_ANALYSIS_SCHEMA_VERSION {
             return Err(invalid("review analysis schema version is unsupported"));
+        }
+        if self.order_rule_version != REVIEW_ORDER_RULE_TABLE_VERSION {
+            return Err(invalid("review analysis order rule version is unsupported"));
         }
         validate_scope(&self.scope)?;
         if self.scope != inventory.scope {
@@ -627,6 +730,41 @@ impl ReviewAnalysis {
         if self.stacks.is_empty() || self.stacks.len() > MAX_REVIEW_STACKS {
             return Err(invalid("review analysis stack count is invalid"));
         }
+        let mut nodes = BTreeMap::new();
+        for file in &self.files {
+            nodes.insert(ReviewNodeId::File { file_id: file.id.clone() }, &file.ranking);
+            if let Some(section_tree) = &file.section_tree {
+                for section in &section_tree.sections {
+                    nodes.insert(
+                        ReviewNodeId::Section {
+                            file_id: file.id.clone(),
+                            section_id: section.id.clone(),
+                        },
+                        &section.ranking,
+                    );
+                }
+            }
+        }
+        for file in &self.files {
+            validate_ranking(&file.ranking, &nodes, "file ranking")?;
+            let Some(section_tree) = &file.section_tree else {
+                continue;
+            };
+            let mut section_ranks = BTreeSet::new();
+            for section in &section_tree.sections {
+                validate_ranking(&section.ranking, &nodes, "section ranking")?;
+                if !section_ranks.insert(section.ranking.order_rank) {
+                    return Err(invalid("review analysis section repeats an order rank"));
+                }
+            }
+            let section_count = u32::try_from(section_tree.sections.len())
+                .map_err(|_| invalid("review analysis section count overflowed"))?;
+            if section_ranks.iter().copied().ne(0..section_count) {
+                return Err(invalid("review analysis section order ranks are not contiguous"));
+            }
+        }
+        self.validate_relations(&nodes)?;
+
         let mut stacks = BTreeMap::new();
         let mut assigned_files = BTreeSet::new();
         for stack in &self.stacks {
@@ -636,11 +774,31 @@ impl ReviewAnalysis {
             if stack.file_ids.is_empty() || stacks.insert(stack.id.as_str(), stack).is_some() {
                 return Err(invalid("review analysis stack inventory is invalid"));
             }
+            if (stack.cohesion == ReviewStackCohesion::Unrelated)
+                != (stack.id == UNRELATED_STACK_ID)
+            {
+                return Err(invalid(
+                    "review analysis unrelated stack marker does not match its stack id",
+                ));
+            }
+            if let ReviewStackCohesion::PathAffinity { shared_prefix } = &stack.cohesion {
+                validate_path_prefix(shared_prefix, "stack cohesion prefix")?;
+            }
+            let mut file_ranks = BTreeSet::new();
             for file_id in &stack.file_ids {
-                if !files.contains_key(file_id.as_str()) || !assigned_files.insert(file_id.as_str())
+                let Some(file) = files.get(file_id.as_str()) else {
+                    return Err(invalid("review analysis file is not assigned exactly once"));
+                };
+                if !assigned_files.insert(file_id.as_str())
+                    || !file_ranks.insert(file.ranking.order_rank)
                 {
                     return Err(invalid("review analysis file is not assigned exactly once"));
                 }
+            }
+            let stack_file_count = u32::try_from(stack.file_ids.len())
+                .map_err(|_| invalid("review analysis stack file count overflowed"))?;
+            if file_ranks.iter().copied().ne(0..stack_file_count) {
+                return Err(invalid("review analysis file order ranks are not contiguous"));
             }
         }
         if assigned_files.len() != files.len() {
@@ -664,6 +822,46 @@ impl ReviewAnalysis {
             validate_tree(&node_ids, &stack_tree.tree.branches, "file tree")?;
         }
         Ok(self)
+    }
+
+    fn validate_relations(&self, nodes: &BTreeMap<ReviewNodeId, &ReviewNodeRanking>) -> Result<()> {
+        if self.relations.len() > MAX_REVIEW_RELATIONS {
+            return Err(invalid("review analysis relation count exceeds its limit"));
+        }
+        let mut incident = BTreeSet::new();
+        let mut previous = None;
+        for relation in &self.relations {
+            if relation.from_node_id == relation.to_node_id {
+                return Err(invalid("review analysis relation connects a node to itself"));
+            }
+            if !nodes.contains_key(&relation.from_node_id)
+                || !nodes.contains_key(&relation.to_node_id)
+            {
+                return Err(invalid("review analysis relation endpoint is not a known node"));
+            }
+            if relation.weight < 1 || relation.weight > MAX_REVIEW_RELATION_WEIGHT {
+                return Err(invalid("review analysis relation weight is outside its range"));
+            }
+            if !relation.kind.admits(&relation.evidence) {
+                return Err(invalid("review analysis relation evidence does not match its kind"));
+            }
+            validate_relation_evidence(&relation.evidence)?;
+            let key = (&relation.from_node_id, &relation.to_node_id, relation.kind);
+            if previous.is_some_and(|last| last >= key) {
+                return Err(invalid("review analysis relations are not in canonical order"));
+            }
+            previous = Some(key);
+            incident.insert(&relation.from_node_id);
+            incident.insert(&relation.to_node_id);
+        }
+        for (node_id, ranking) in nodes {
+            if (ranking.role == ReviewRole::Isolated) == incident.contains(node_id) {
+                return Err(invalid(
+                    "review analysis node role does not match its relation evidence",
+                ));
+            }
+        }
+        Ok(())
     }
 
     pub fn to_validated_json(&self, inventory: &ReviewAnalysisInventory) -> Result<String> {

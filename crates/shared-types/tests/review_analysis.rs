@@ -1,13 +1,21 @@
+use std::collections::BTreeSet;
+
 use shared_types::provider::ProviderKind;
 use shared_types::{
     DiffSide, InboxRanking, InboxRankingSignal, InboxScoreComponent, InboxSignalValue,
     NormalizedPullRequest, PrInboxRow, PrQueryState, RankedInboxRow, ReviewAnalysis,
     ReviewAnalysisInventory, ReviewAnalysisScope, ReviewBranch, ReviewChangeKind, ReviewDensity,
-    ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
-    ReviewInventoryTruncationReason, ReviewLineUnavailableReason, ReviewNoTextualChangeReason,
-    ReviewNodeId, ReviewPriority, ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackTree,
-    ReviewTree, SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_JSON_BYTES,
-    MAX_REVIEW_EXPLANATION_BYTES, MAX_REVIEW_PATH_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    ReviewDerivationRule, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
+    ReviewInventoryFile, ReviewInventoryTruncationReason, ReviewLineUnavailableReason,
+    ReviewNoTextualChangeReason, ReviewNodeId, ReviewNodeRanking, ReviewOrderReason,
+    ReviewOrderRuleOverride, ReviewOrderRuleTable, ReviewOrderRules, ReviewPriority,
+    ReviewRelation, ReviewRelationEvidence, ReviewRelationKind, ReviewRole, ReviewScoreComponent,
+    ReviewSection, ReviewSectionTree, ReviewSignal, ReviewSignalValue, ReviewStack,
+    ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewNodeExpandedRequest,
+    MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_EXPLANATION_BYTES, MAX_REVIEW_PATH_BYTES,
+    REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KINDS,
+    REVIEW_RELATION_KIND_COUNT, REVIEW_ROLES, REVIEW_ROLE_COUNT, REVIEW_SIGNALS,
+    REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID,
 };
 
 const BASE_OID: &str = "1111111111111111111111111111111111111111";
@@ -55,17 +63,24 @@ fn inventory() -> ReviewAnalysisInventory {
     }
 }
 
+fn ranking(order_rank: u32) -> ReviewNodeRanking {
+    ReviewNodeRanking::unmeasured(order_rank, &ReviewOrderRuleTable::default())
+}
+
 fn analysis() -> ReviewAnalysis {
     ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_owned(),
+        order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
         scope: scope(),
         intent: "Make review ordering deterministic".to_owned(),
         summary: "The runtime change is reviewed before the binary asset.".to_owned(),
         confidence: None,
+        relations: Vec::new(),
         stacks: vec![ReviewStack {
             id: "runtime-stack".to_owned(),
             title: "Runtime".to_owned(),
             explanation: "The runtime file owns the behavior.".to_owned(),
+            cohesion: ReviewStackCohesion::PathAffinity { shared_prefix: String::new() },
             file_ids: vec!["file-runtime".to_owned(), "file-logo".to_owned()],
         }],
         files: vec![
@@ -76,6 +91,7 @@ fn analysis() -> ReviewAnalysis {
                 review_priority: ReviewPriority::Primary,
                 change_kind: ReviewChangeKind::Runtime,
                 explanation: "This file changes runtime behavior.".to_owned(),
+                ranking: ranking(0),
                 line_coverage: ReviewFileLineCoverage::Complete,
                 section_tree: Some(ReviewSectionTree {
                     sections: vec![ReviewSection {
@@ -84,6 +100,7 @@ fn analysis() -> ReviewAnalysis {
                         review_priority: ReviewPriority::Primary,
                         change_kind: ReviewChangeKind::Runtime,
                         explanation: "This range contains the behavior change.".to_owned(),
+                        ranking: ranking(0),
                         changed_line_ranges: vec![shared_types::ReviewAnchor {
                             file_path: "src/runtime.rs".to_owned(),
                             side: DiffSide::New,
@@ -105,6 +122,7 @@ fn analysis() -> ReviewAnalysis {
                 review_priority: ReviewPriority::Skim,
                 change_kind: ReviewChangeKind::Generated,
                 explanation: "This is a binary asset.".to_owned(),
+                ranking: ranking(1),
                 line_coverage: ReviewFileLineCoverage::NoTextualChanges {
                     reason: ReviewNoTextualChangeReason::Binary,
                 },
@@ -139,6 +157,20 @@ fn review_analysis_validates_exact_inventory_and_serializes_the_frozen_shape() {
     assert_eq!(value["confidence"], serde_json::Value::Null);
     assert_eq!(value["files"][1]["lineCoverage"]["kind"], "noTextualChanges");
     assert_eq!(value["files"][1]["lineCoverage"]["reason"], "binary");
+    assert_eq!(value["orderRuleVersion"], REVIEW_ORDER_RULE_TABLE_VERSION);
+    assert_eq!(value["relations"], serde_json::json!([]));
+    assert_eq!(value["stacks"][0]["cohesion"]["kind"], "pathAffinity");
+    assert_eq!(value["stacks"][0]["cohesion"]["sharedPrefix"], "");
+    assert_eq!(value["files"][0]["ranking"]["role"], "isolated");
+    assert_eq!(value["files"][0]["ranking"]["orderRank"], 0);
+    assert_eq!(value["files"][0]["ranking"]["orderReason"]["kind"], "noRelationEvidence");
+    assert_eq!(value["files"][1]["ranking"]["orderRank"], 1);
+    let breakdown = value["files"][0]["ranking"]["scoreBreakdown"]
+        .as_array()
+        .expect("score breakdown is an array");
+    assert_eq!(breakdown.len(), REVIEW_SIGNAL_COUNT);
+    assert_eq!(breakdown[0]["signal"], "definesChangedSymbol");
+    assert_eq!(breakdown[0]["value"]["kind"], "unavailable");
 }
 
 #[test]
@@ -374,6 +406,7 @@ fn validation_rejects_incomplete_inventory_and_duplicate_file_membership() {
         id: "second-stack".to_owned(),
         title: "Second".to_owned(),
         explanation: "This invalid stack repeats a file.".to_owned(),
+        cohesion: ReviewStackCohesion::PathAffinity { shared_prefix: String::new() },
         file_ids: vec!["file-runtime".to_owned()],
     });
     duplicate.file_tree.push(ReviewStackTree {
@@ -726,6 +759,7 @@ fn three_file_tree() -> (ReviewAnalysis, ReviewAnalysisInventory) {
         review_priority: ReviewPriority::Secondary,
         change_kind: ReviewChangeKind::Docs,
         explanation: "This file documents the review flow.".to_owned(),
+        ranking: ranking(2),
         line_coverage: ReviewFileLineCoverage::NoTextualChanges {
             reason: ReviewNoTextualChangeReason::Empty,
         },
@@ -820,6 +854,7 @@ fn analysis_above_json_limit() -> (ReviewAnalysis, ReviewAnalysisInventory) {
             review_priority: ReviewPriority::Primary,
             change_kind: ReviewChangeKind::Runtime,
             explanation: "x".repeat(MAX_REVIEW_EXPLANATION_BYTES),
+            ranking: ranking(u32::try_from(index).expect("section index fits a rank")),
             changed_line_ranges: vec![shared_types::ReviewAnchor {
                 file_path: "src/runtime.rs".to_owned(),
                 side: DiffSide::New,
@@ -872,4 +907,505 @@ fn validated_json_accepts_the_limit_and_rejects_limit_plus_one() {
 
     candidate.intent.push('x');
     assert!(candidate.to_validated_json(&expected).is_err());
+}
+
+const RELATED_FILE_COUNT: usize = 30;
+const RELATED_STACK_ID: &str = "related-stack";
+const RELATED_KINDS: [ReviewRelationKind; 4] = [
+    ReviewRelationKind::SymbolDefUse,
+    ReviewRelationKind::ModuleImport,
+    ReviewRelationKind::TestSubject,
+    ReviewRelationKind::SiblingPath,
+];
+
+fn related_file_id(index: usize) -> String {
+    format!("file-{index:02}")
+}
+
+fn related_node(index: usize) -> ReviewNodeId {
+    ReviewNodeId::File { file_id: related_file_id(index) }
+}
+
+fn related_evidence(kind: ReviewRelationKind) -> ReviewRelationEvidence {
+    match kind {
+        ReviewRelationKind::SymbolDefUse => {
+            ReviewRelationEvidence::SharedSymbol { symbol: "render_graph".to_owned() }
+        }
+        ReviewRelationKind::ModuleImport => {
+            ReviewRelationEvidence::ImportSpecifier { specifier: "src/module-00.rs".to_owned() }
+        }
+        ReviewRelationKind::TestSubject | ReviewRelationKind::SiblingPath => {
+            ReviewRelationEvidence::PathAffinity { shared_prefix: "src".to_owned() }
+        }
+        ReviewRelationKind::GeneratedFrom | ReviewRelationKind::ConfigConsumer => {
+            ReviewRelationEvidence::DerivationRule {
+                source_glob: "src/*.rs".to_owned(),
+                derived_glob: "generated/*.rs".to_owned(),
+            }
+        }
+    }
+}
+
+fn related_ranking(order_rank: u32) -> ReviewNodeRanking {
+    ReviewNodeRanking {
+        role: ReviewRole::Core,
+        order_reason: ReviewOrderReason::RoleRank { role: ReviewRole::Core },
+        ..ranking(order_rank)
+    }
+}
+
+fn related_relations() -> Vec<ReviewRelation> {
+    let mut relations = Vec::new();
+    for index in 0..RELATED_FILE_COUNT {
+        for step in 1..=2usize {
+            let Some(target) = index.checked_add(step).filter(|to| *to < RELATED_FILE_COUNT) else {
+                continue;
+            };
+            let kind = RELATED_KINDS[(index + step) % RELATED_KINDS.len()];
+            relations.push(ReviewRelation {
+                from_node_id: related_node(index),
+                to_node_id: related_node(target),
+                kind,
+                weight: kind.default_weight(),
+                evidence: related_evidence(kind),
+            });
+        }
+    }
+    relations
+}
+
+fn related_analysis() -> (ReviewAnalysis, ReviewAnalysisInventory) {
+    let mut candidate = analysis();
+    let mut expected = inventory();
+    candidate.files.clear();
+    expected.files.clear();
+    let mut file_ids = Vec::with_capacity(RELATED_FILE_COUNT);
+    for index in 0..RELATED_FILE_COUNT {
+        let id = related_file_id(index);
+        let path = format!("src/module-{index:02}.rs");
+        let line_coverage =
+            ReviewFileLineCoverage::NoTextualChanges { reason: ReviewNoTextualChangeReason::Empty };
+        candidate.files.push(ReviewFile {
+            id: id.clone(),
+            path: path.clone(),
+            previous_path: None,
+            review_priority: ReviewPriority::Primary,
+            change_kind: ReviewChangeKind::Runtime,
+            explanation: "This file participates in the relation graph.".to_owned(),
+            ranking: related_ranking(u32::try_from(index).expect("file index fits an order rank")),
+            line_coverage,
+            section_tree: None,
+        });
+        expected.files.push(ReviewInventoryFile {
+            id: id.clone(),
+            path,
+            previous_path: None,
+            line_coverage,
+        });
+        file_ids.push(id);
+    }
+    candidate.relations = related_relations();
+    let relation_count =
+        u32::try_from(candidate.relations.len()).expect("relation count fits a cohesion count");
+    candidate.stacks = vec![ReviewStack {
+        id: RELATED_STACK_ID.to_owned(),
+        title: "Related".to_owned(),
+        explanation: "Every file is connected by relation evidence.".to_owned(),
+        cohesion: ReviewStackCohesion::RelationComponent { relation_count },
+        file_ids: file_ids.clone(),
+    }];
+    let branches = file_ids
+        .iter()
+        .skip(1)
+        .enumerate()
+        .map(|(order, child_id)| ReviewBranch {
+            parent_id: related_file_id(0),
+            child_id: child_id.clone(),
+            order: u32::try_from(order).expect("branch order fits"),
+            explanation: "This file follows the first changed module.".to_owned(),
+        })
+        .collect();
+    candidate.file_tree = vec![ReviewStackTree {
+        stack_id: RELATED_STACK_ID.to_owned(),
+        tree: ReviewTree { branches },
+    }];
+    (candidate, expected)
+}
+
+#[test]
+fn relation_graph_requires_known_endpoints_canonical_order_and_matching_roles() {
+    let (valid, expected) = related_analysis();
+    assert_eq!(valid.files.len(), RELATED_FILE_COUNT);
+    assert!(valid.relations.len() >= 50);
+    let observed_kinds =
+        valid.relations.iter().map(|relation| relation.kind).collect::<BTreeSet<_>>();
+    assert!(observed_kinds.len() >= 4);
+    valid.validated_against(&expected).expect("valid relation graph");
+
+    let mut unknown_endpoint = valid.clone();
+    unknown_endpoint.relations.push(ReviewRelation {
+        from_node_id: related_node(RELATED_FILE_COUNT - 1),
+        to_node_id: ReviewNodeId::File { file_id: "file-absent".to_owned() },
+        kind: ReviewRelationKind::SymbolDefUse,
+        weight: ReviewRelationKind::SymbolDefUse.default_weight(),
+        evidence: related_evidence(ReviewRelationKind::SymbolDefUse),
+    });
+    assert!(unknown_endpoint.validated_against(&expected).is_err());
+
+    let mut self_relation = valid.clone();
+    self_relation.relations.push(ReviewRelation {
+        from_node_id: related_node(RELATED_FILE_COUNT - 1),
+        to_node_id: related_node(RELATED_FILE_COUNT - 1),
+        kind: ReviewRelationKind::SiblingPath,
+        weight: ReviewRelationKind::SiblingPath.default_weight(),
+        evidence: related_evidence(ReviewRelationKind::SiblingPath),
+    });
+    assert!(self_relation.validated_against(&expected).is_err());
+
+    let mut reordered = valid.clone();
+    reordered.relations.swap(0, 1);
+    assert!(reordered.validated_against(&expected).is_err());
+
+    let mut mismatched_evidence = valid.clone();
+    mismatched_evidence.relations[0].evidence =
+        ReviewRelationEvidence::PathAffinity { shared_prefix: "src".to_owned() };
+    assert!(mismatched_evidence.validated_against(&expected).is_err());
+
+    let mut unweighted = valid.clone();
+    unweighted.relations[0].weight = 0;
+    assert!(unweighted.validated_against(&expected).is_err());
+
+    let mut isolated_role = valid.clone();
+    isolated_role.files[0].ranking.role = ReviewRole::Isolated;
+    isolated_role.files[0].ranking.order_reason =
+        ReviewOrderReason::RoleRank { role: ReviewRole::Isolated };
+    assert!(isolated_role.validated_against(&expected).is_err());
+
+    let mut connected_isolate = analysis();
+    connected_isolate.relations.push(ReviewRelation {
+        from_node_id: ReviewNodeId::File { file_id: "file-logo".to_owned() },
+        to_node_id: ReviewNodeId::File { file_id: "file-runtime".to_owned() },
+        kind: ReviewRelationKind::SiblingPath,
+        weight: ReviewRelationKind::SiblingPath.default_weight(),
+        evidence: ReviewRelationEvidence::PathAffinity { shared_prefix: String::new() },
+    });
+    assert!(connected_isolate.validated_against(&inventory()).is_err());
+}
+
+#[test]
+fn rankings_must_sum_their_breakdown_and_cover_contiguous_order_ranks() {
+    let baseline = analysis();
+    assert_eq!(baseline.files[0].ranking.score_breakdown.len(), REVIEW_SIGNAL_COUNT);
+    assert_eq!(baseline.files.len(), 2);
+
+    let mut wrong_total = analysis();
+    wrong_total.files[0].ranking.score = 1;
+    assert!(wrong_total.validated_against(&inventory()).is_err());
+
+    let mut wrong_contribution = analysis();
+    wrong_contribution.files[0].ranking.score_breakdown[0] = ReviewScoreComponent {
+        signal: ReviewSignal::DefinesChangedSymbol,
+        value: ReviewSignalValue::Available { raw_value: 1 },
+        weight: ReviewSignal::DefinesChangedSymbol.default_weight(),
+        contribution: 0,
+    };
+    assert!(wrong_contribution.validated_against(&inventory()).is_err());
+
+    let mut out_of_range = analysis();
+    out_of_range.files[0].ranking.score_breakdown[0].value = ReviewSignalValue::Available {
+        raw_value: ReviewSignal::DefinesChangedSymbol.maximum_raw_value() + 1,
+    };
+    assert!(out_of_range.validated_against(&inventory()).is_err());
+
+    let mut reversed_sign = analysis();
+    reversed_sign.files[0].ranking.score_breakdown[REVIEW_SIGNAL_COUNT - 1].weight = 1;
+    assert!(reversed_sign.validated_against(&inventory()).is_err());
+
+    let mut non_canonical = analysis();
+    non_canonical.files[0].ranking.score_breakdown.swap(0, 1);
+    assert!(non_canonical.validated_against(&inventory()).is_err());
+
+    let mut repeated_rank = analysis();
+    repeated_rank.files[1].ranking.order_rank = 0;
+    assert!(repeated_rank.validated_against(&inventory()).is_err());
+
+    let mut gapped_rank = analysis();
+    gapped_rank.files[1].ranking.order_rank = 2;
+    assert!(gapped_rank.validated_against(&inventory()).is_err());
+
+    let mut unknown_reason = analysis();
+    unknown_reason.files[0].ranking.order_reason = ReviewOrderReason::FollowsDependency {
+        relation_kind: ReviewRelationKind::SymbolDefUse,
+        node_id: ReviewNodeId::File { file_id: "file-absent".to_owned() },
+    };
+    assert!(unknown_reason.validated_against(&inventory()).is_err());
+
+    let mut dependentless_symbol = analysis();
+    dependentless_symbol.files[0].ranking.order_reason = ReviewOrderReason::DefinesSharedSymbol {
+        symbol: "render_graph".to_owned(),
+        dependent_count: 0,
+    };
+    assert!(dependentless_symbol.validated_against(&inventory()).is_err());
+}
+
+#[test]
+fn unrelated_stack_marker_is_reserved_for_the_unrelated_stack_id() {
+    let mut marked = analysis();
+    marked.stacks[0].id = UNRELATED_STACK_ID.to_owned();
+    marked.stacks[0].cohesion = ReviewStackCohesion::Unrelated;
+    marked.file_tree[0].stack_id = UNRELATED_STACK_ID.to_owned();
+    marked.validated_against(&inventory()).expect("the unrelated stack is accepted");
+
+    let mut unmarked = analysis();
+    unmarked.stacks[0].id = UNRELATED_STACK_ID.to_owned();
+    unmarked.file_tree[0].stack_id = UNRELATED_STACK_ID.to_owned();
+    assert!(unmarked.validated_against(&inventory()).is_err());
+
+    let mut misapplied = analysis();
+    misapplied.stacks[0].cohesion = ReviewStackCohesion::Unrelated;
+    assert!(misapplied.validated_against(&inventory()).is_err());
+
+    let mut unsafe_prefix = analysis();
+    unsafe_prefix.stacks[0].cohesion =
+        ReviewStackCohesion::PathAffinity { shared_prefix: "../escape".to_owned() };
+    assert!(unsafe_prefix.validated_against(&inventory()).is_err());
+}
+
+#[test]
+fn every_review_order_enum_variant_has_the_exact_wire_shape() {
+    let relation_kinds = [
+        (ReviewRelationKind::SymbolDefUse, serde_json::json!("symbolDefUse")),
+        (ReviewRelationKind::ModuleImport, serde_json::json!("moduleImport")),
+        (ReviewRelationKind::TestSubject, serde_json::json!("testSubject")),
+        (ReviewRelationKind::GeneratedFrom, serde_json::json!("generatedFrom")),
+        (ReviewRelationKind::ConfigConsumer, serde_json::json!("configConsumer")),
+        (ReviewRelationKind::SiblingPath, serde_json::json!("siblingPath")),
+    ];
+    assert_eq!(relation_kinds.len(), REVIEW_RELATION_KIND_COUNT);
+    assert_eq!(REVIEW_RELATION_KINDS.len(), REVIEW_RELATION_KIND_COUNT);
+    assert_wire_matrix(&relation_kinds);
+
+    let roles = [
+        (ReviewRole::Contract, serde_json::json!("contract")),
+        (ReviewRole::Core, serde_json::json!("core")),
+        (ReviewRole::Caller, serde_json::json!("caller")),
+        (ReviewRole::Test, serde_json::json!("test")),
+        (ReviewRole::Derived, serde_json::json!("derived")),
+        (ReviewRole::Isolated, serde_json::json!("isolated")),
+    ];
+    assert_eq!(roles.len(), REVIEW_ROLE_COUNT);
+    assert_eq!(REVIEW_ROLES.len(), REVIEW_ROLE_COUNT);
+    assert_wire_matrix(&roles);
+
+    let signals = [
+        (ReviewSignal::DefinesChangedSymbol, serde_json::json!("definesChangedSymbol")),
+        (ReviewSignal::PublicSurface, serde_json::json!("publicSurface")),
+        (ReviewSignal::FanOut, serde_json::json!("fanOut")),
+        (ReviewSignal::ChangeKindRank, serde_json::json!("changeKindRank")),
+        (ReviewSignal::ChangedLineBucket, serde_json::json!("changedLineBucket")),
+        (ReviewSignal::IsolatedNode, serde_json::json!("isolatedNode")),
+        (ReviewSignal::TestOnly, serde_json::json!("testOnly")),
+        (ReviewSignal::FormattingOnly, serde_json::json!("formattingOnly")),
+        (ReviewSignal::GeneratedOrLockfile, serde_json::json!("generatedOrLockfile")),
+    ];
+    assert_eq!(signals.len(), REVIEW_SIGNAL_COUNT);
+    assert_eq!(REVIEW_SIGNALS.len(), REVIEW_SIGNAL_COUNT);
+    assert_wire_matrix(&signals);
+
+    let evidence = [
+        (
+            ReviewRelationEvidence::SharedSymbol { symbol: "render_graph".to_owned() },
+            serde_json::json!({ "kind": "sharedSymbol", "symbol": "render_graph" }),
+        ),
+        (
+            ReviewRelationEvidence::ImportSpecifier { specifier: "src/runtime.rs".to_owned() },
+            serde_json::json!({ "kind": "importSpecifier", "specifier": "src/runtime.rs" }),
+        ),
+        (
+            ReviewRelationEvidence::PathAffinity { shared_prefix: "src".to_owned() },
+            serde_json::json!({ "kind": "pathAffinity", "sharedPrefix": "src" }),
+        ),
+        (
+            ReviewRelationEvidence::DerivationRule {
+                source_glob: "src/*.rs".to_owned(),
+                derived_glob: "generated/*.rs".to_owned(),
+            },
+            serde_json::json!({
+                "kind": "derivationRule",
+                "sourceGlob": "src/*.rs",
+                "derivedGlob": "generated/*.rs",
+            }),
+        ),
+    ];
+    assert_eq!(evidence.len(), 4);
+    assert_wire_matrix(&evidence);
+
+    let reasons = [
+        (
+            ReviewOrderReason::NoRelationEvidence,
+            serde_json::json!({ "kind": "noRelationEvidence" }),
+        ),
+        (
+            ReviewOrderReason::RoleRank { role: ReviewRole::Core },
+            serde_json::json!({ "kind": "roleRank", "role": "core" }),
+        ),
+        (
+            ReviewOrderReason::DefinesSharedSymbol {
+                symbol: "render_graph".to_owned(),
+                dependent_count: 3,
+            },
+            serde_json::json!({
+                "kind": "definesSharedSymbol",
+                "symbol": "render_graph",
+                "dependentCount": 3,
+            }),
+        ),
+        (
+            ReviewOrderReason::FollowsDependency {
+                relation_kind: ReviewRelationKind::SymbolDefUse,
+                node_id: ReviewNodeId::File { file_id: "file-runtime".to_owned() },
+            },
+            serde_json::json!({
+                "kind": "followsDependency",
+                "relationKind": "symbolDefUse",
+                "nodeId": { "kind": "file", "fileId": "file-runtime" },
+            }),
+        ),
+        (
+            ReviewOrderReason::CycleBroken {
+                relation_kind: ReviewRelationKind::ModuleImport,
+                node_id: ReviewNodeId::File { file_id: "file-logo".to_owned() },
+            },
+            serde_json::json!({
+                "kind": "cycleBroken",
+                "relationKind": "moduleImport",
+                "nodeId": { "kind": "file", "fileId": "file-logo" },
+            }),
+        ),
+    ];
+    assert_eq!(reasons.len(), 5);
+    assert_wire_matrix(&reasons);
+
+    let cohesions = [
+        (
+            ReviewStackCohesion::RelationComponent { relation_count: 7 },
+            serde_json::json!({ "kind": "relationComponent", "relationCount": 7 }),
+        ),
+        (
+            ReviewStackCohesion::PathAffinity { shared_prefix: "src".to_owned() },
+            serde_json::json!({ "kind": "pathAffinity", "sharedPrefix": "src" }),
+        ),
+        (ReviewStackCohesion::Unrelated, serde_json::json!({ "kind": "unrelated" })),
+    ];
+    assert_eq!(cohesions.len(), 3);
+    assert_wire_matrix(&cohesions);
+
+    let signal_values = [
+        (
+            ReviewSignalValue::Available { raw_value: 4 },
+            serde_json::json!({ "kind": "available", "rawValue": 4 }),
+        ),
+        (ReviewSignalValue::Unavailable, serde_json::json!({ "kind": "unavailable" })),
+    ];
+    assert_eq!(signal_values.len(), 2);
+    assert_wire_matrix(&signal_values);
+}
+
+#[test]
+fn review_order_rules_round_trip_and_reject_every_broken_table() {
+    let defaults = ReviewOrderRules::default();
+    assert_eq!(defaults.version, REVIEW_ORDER_RULE_TABLE_VERSION);
+    assert_eq!(defaults.global.relation_weights.len(), REVIEW_RELATION_KIND_COUNT);
+    assert_eq!(defaults.global.signal_weights.len(), REVIEW_SIGNAL_COUNT);
+    defaults.validated().expect("default review order rules are valid");
+
+    let encoded = serde_json::to_value(&defaults).expect("serialize review order rules");
+    assert_eq!(encoded["version"], REVIEW_ORDER_RULE_TABLE_VERSION);
+    assert_eq!(encoded["global"]["relationWeights"][0]["kind"], "symbolDefUse");
+    assert_eq!(encoded["global"]["signalWeights"][0]["signal"], "definesChangedSymbol");
+    assert_eq!(encoded["global"]["primaryScoreFloor"], defaults.global.primary_score_floor);
+    assert_eq!(encoded["overrides"], serde_json::json!([]));
+    let decoded =
+        serde_json::from_value::<ReviewOrderRules>(encoded).expect("decode review order rules");
+    assert_eq!(decoded, defaults);
+
+    let mut overridden = ReviewOrderRules::default();
+    overridden.overrides.push(ReviewOrderRuleOverride {
+        repository_remote_id: "github:owner/repo".to_owned(),
+        table: ReviewOrderRuleTable { primary_score_floor: 40, ..ReviewOrderRuleTable::default() },
+    });
+    overridden.validated().expect("an override table replaces the global table");
+    assert_eq!(overridden.table_for("github:owner/repo").primary_score_floor, 40);
+    assert_eq!(overridden.table_for("github:owner/other"), &overridden.global);
+
+    let wrong_version = ReviewOrderRules {
+        version: REVIEW_ORDER_RULE_TABLE_VERSION + 1,
+        ..ReviewOrderRules::default()
+    };
+    let mut reversed_relations = ReviewOrderRules::default();
+    reversed_relations.global.relation_weights.reverse();
+    let mut unbounded_relation = ReviewOrderRules::default();
+    unbounded_relation.global.relation_weights[0].weight = 0;
+    let mut reversed_signals = ReviewOrderRules::default();
+    reversed_signals.global.signal_weights.reverse();
+    let mut reversed_sign = ReviewOrderRules::default();
+    reversed_sign.global.signal_weights[REVIEW_SIGNAL_COUNT - 1].weight = 5;
+    let mut unordered_floors = ReviewOrderRules::default();
+    unordered_floors.global.primary_score_floor = unordered_floors.global.secondary_score_floor;
+    let mut inverted_stack_bounds = ReviewOrderRules::default();
+    inverted_stack_bounds.global.minimum_stack_files =
+        inverted_stack_bounds.global.maximum_stack_files + 1;
+    let mut no_fanout = ReviewOrderRules::default();
+    no_fanout.global.maximum_symbol_fanout = 0;
+    let mut escaping_glob = ReviewOrderRules::default();
+    escaping_glob.global.derivations.push(ReviewDerivationRule {
+        kind: ReviewRelationKind::GeneratedFrom,
+        source_glob: "../escape/*.rs".to_owned(),
+        derived_glob: "generated/*.rs".to_owned(),
+    });
+    let repeated_override = ReviewOrderRules {
+        overrides: vec![
+            ReviewOrderRuleOverride {
+                repository_remote_id: "github:owner/repo".to_owned(),
+                table: ReviewOrderRuleTable::default(),
+            },
+            ReviewOrderRuleOverride {
+                repository_remote_id: "github:owner/repo".to_owned(),
+                table: ReviewOrderRuleTable::default(),
+            },
+        ],
+        ..ReviewOrderRules::default()
+    };
+    let mut nameless_override = ReviewOrderRules::default();
+    nameless_override.overrides.push(ReviewOrderRuleOverride {
+        repository_remote_id: String::new(),
+        table: ReviewOrderRuleTable::default(),
+    });
+    let mut broken_override_table = ReviewOrderRules::default();
+    broken_override_table.overrides.push(ReviewOrderRuleOverride {
+        repository_remote_id: "github:owner/repo".to_owned(),
+        table: ReviewOrderRuleTable { maximum_symbol_fanout: 0, ..ReviewOrderRuleTable::default() },
+    });
+
+    let broken = [
+        wrong_version,
+        reversed_relations,
+        unbounded_relation,
+        reversed_signals,
+        reversed_sign,
+        unordered_floors,
+        inverted_stack_bounds,
+        no_fanout,
+        escaping_glob,
+        repeated_override,
+        nameless_override,
+        broken_override_table,
+    ];
+    const DISTINCT_RULE_TABLE_REJECTIONS: usize = 11;
+    let rejections: BTreeSet<String> = broken
+        .iter()
+        .map(|rules| rules.validated().expect_err("a broken rule table is rejected").to_string())
+        .collect();
+    assert_eq!(rejections.len(), DISTINCT_RULE_TABLE_REJECTIONS);
+    assert_eq!(broken.len(), DISTINCT_RULE_TABLE_REJECTIONS + 1);
 }

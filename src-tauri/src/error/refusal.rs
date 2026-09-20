@@ -15,6 +15,76 @@ pub enum IpcRefusal {
     BranchHygiene { reason: IpcBranchHygieneRefusal },
     BranchUpstream { reason: IpcBranchUpstreamRefusal },
     ReviewCapture { reason: IpcReviewCaptureRefusal },
+    ReviewOrderRules { reason: IpcReviewOrderRulesRefusal },
+}
+
+// see NGG-323: mirrors shared_errors::ReviewOrderRulesRejection variant-for-variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcReviewOrderRulesRefusal {
+    UnsupportedVersion,
+    RelationWeightsNotCanonical,
+    SignalWeightsNotCanonical,
+    RelationWeightOutOfRange,
+    SignalWeightOutOfRange,
+    SignalWeightSignReversed,
+    ScoreFloorsNotOrdered,
+    StackSizeBoundsInvalid,
+    SymbolFanoutOutOfRange,
+    DerivationRuleCountExceeded,
+    DerivationGlobRejected,
+    OverrideCountExceeded,
+    OverrideRepositoryRepeated,
+    OverrideRepositoryInvalid,
+}
+
+impl From<&shared_errors::ReviewOrderRulesRejection> for IpcReviewOrderRulesRefusal {
+    fn from(reason: &shared_errors::ReviewOrderRulesRejection) -> Self {
+        match reason {
+            shared_errors::ReviewOrderRulesRejection::UnsupportedVersion { .. } => {
+                Self::UnsupportedVersion
+            }
+            shared_errors::ReviewOrderRulesRejection::RelationWeightsNotCanonical => {
+                Self::RelationWeightsNotCanonical
+            }
+            shared_errors::ReviewOrderRulesRejection::SignalWeightsNotCanonical => {
+                Self::SignalWeightsNotCanonical
+            }
+            shared_errors::ReviewOrderRulesRejection::RelationWeightOutOfRange { .. } => {
+                Self::RelationWeightOutOfRange
+            }
+            shared_errors::ReviewOrderRulesRejection::SignalWeightOutOfRange { .. } => {
+                Self::SignalWeightOutOfRange
+            }
+            shared_errors::ReviewOrderRulesRejection::SignalWeightSignReversed { .. } => {
+                Self::SignalWeightSignReversed
+            }
+            shared_errors::ReviewOrderRulesRejection::ScoreFloorsNotOrdered { .. } => {
+                Self::ScoreFloorsNotOrdered
+            }
+            shared_errors::ReviewOrderRulesRejection::StackSizeBoundsInvalid { .. } => {
+                Self::StackSizeBoundsInvalid
+            }
+            shared_errors::ReviewOrderRulesRejection::SymbolFanoutOutOfRange { .. } => {
+                Self::SymbolFanoutOutOfRange
+            }
+            shared_errors::ReviewOrderRulesRejection::DerivationRuleCountExceeded { .. } => {
+                Self::DerivationRuleCountExceeded
+            }
+            shared_errors::ReviewOrderRulesRejection::DerivationGlobRejected { .. } => {
+                Self::DerivationGlobRejected
+            }
+            shared_errors::ReviewOrderRulesRejection::OverrideCountExceeded { .. } => {
+                Self::OverrideCountExceeded
+            }
+            shared_errors::ReviewOrderRulesRejection::OverrideRepositoryRepeated { .. } => {
+                Self::OverrideRepositoryRepeated
+            }
+            shared_errors::ReviewOrderRulesRejection::OverrideRepositoryInvalid { .. } => {
+                Self::OverrideRepositoryInvalid
+            }
+        }
+    }
 }
 
 // see NGG-323: mirrors shared_errors::ReviewCaptureRejection variant-for-variant.
@@ -663,6 +733,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::ReviewCapture { reason } => {
             Some(IpcRefusal::ReviewCapture { reason: reason.into() })
+        }
+        shared_errors::Error::ReviewOrderRules { reason } => {
+            Some(IpcRefusal::ReviewOrderRules { reason: reason.into() })
         }
         shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
         shared_errors::Error::BranchHygiene { reason } => {

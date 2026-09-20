@@ -31,6 +31,7 @@ pub struct AppearanceSettings {
 pub struct AppSettings {
     pub general: GeneralSettings,
     pub appearance: AppearanceSettings,
+    pub review_order: crate::review_order::ReviewOrderRules,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

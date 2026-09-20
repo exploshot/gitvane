@@ -105,6 +105,7 @@ pub use recovery::{
 
 pub mod review_analysis;
 pub mod review_anchor;
+pub mod review_order;
 
 pub use review_analysis::{
     InboxRanking, InboxRankingSignal, InboxScoreComponent, InboxSignalValue, RankedInboxRow,
@@ -121,6 +122,19 @@ pub use review_analysis::{
 pub use review_anchor::{
     AnchorConfidence, AnchorOrphanReason, AnchorPathMapping, AnchorResolution, AnchorSnippet,
     DiffSide, HeadTransition, ReviewAnchor, ANCHOR_CONTEXT_LINES,
+};
+pub use review_order::{
+    ReviewDerivationRule, ReviewNodeRanking, ReviewOrderReason, ReviewOrderRuleOverride,
+    ReviewOrderRuleTable, ReviewOrderRules, ReviewRelation, ReviewRelationEvidence,
+    ReviewRelationKind, ReviewRelationWeight, ReviewRole, ReviewScoreComponent, ReviewSignal,
+    ReviewSignalValue, ReviewSignalWeight, ReviewStackCohesion, DEFAULT_MAX_STACK_FILES,
+    DEFAULT_MAX_SYMBOL_FANOUT, DEFAULT_MIN_STACK_FILES, DEFAULT_PRIMARY_SCORE_FLOOR,
+    DEFAULT_SECONDARY_SCORE_FLOOR, MAX_REVIEW_DERIVATION_RULES, MAX_REVIEW_GLOB_BYTES,
+    MAX_REVIEW_GLOB_WILDCARDS, MAX_REVIEW_ORDER_RULE_OVERRIDES, MAX_REVIEW_RELATIONS,
+    MAX_REVIEW_RELATION_WEIGHT, MAX_REVIEW_REPOSITORY_ID_BYTES, MAX_REVIEW_SIGNAL_WEIGHT_MAGNITUDE,
+    MAX_REVIEW_SYMBOL_BYTES, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_RELATION_KINDS,
+    REVIEW_RELATION_KIND_COUNT, REVIEW_ROLES, REVIEW_ROLE_COUNT, REVIEW_SIGNALS,
+    REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
 };
 
 pub mod branch_hygiene;

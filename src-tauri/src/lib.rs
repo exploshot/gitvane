@@ -18,6 +18,7 @@ pub mod remote_connections;
 pub mod remote_consent;
 pub mod repository_provider_link_commands;
 pub mod repository_watch;
+pub mod review_analysis_commands;
 pub mod review_draft_commands;
 pub mod saved_pr_view_commands;
 pub mod stack_commands;
@@ -75,6 +76,14 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             review_draft_commands::submit_review_draft,
             review_draft_commands::reconcile_review_draft_anchors,
             review_draft_commands::compute_anchor_context_hash,
+            review_analysis_commands::analyze_pull_request,
+            review_analysis_commands::get_review_analysis,
+            review_analysis_commands::set_review_density,
+            review_analysis_commands::get_review_density,
+            review_analysis_commands::set_review_node_expanded,
+            review_analysis_commands::get_review_node_expansions,
+            review_analysis_commands::rank_pull_request_inbox,
+            review_analysis_commands::get_review_file_diff,
             oauth_commands::get_provider_oauth_availability,
             oauth_commands::begin_provider_sign_in,
             oauth_commands::poll_provider_sign_in,

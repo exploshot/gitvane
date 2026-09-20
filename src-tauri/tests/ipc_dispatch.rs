@@ -65,6 +65,26 @@ const REMOTE_WORKER_EXPORT_TYPES: [&str; 7] = [
     "RemoteWorkerOutputUpdate",
     "RemoteWorkerOutcome",
 ];
+const REVIEW_ANALYSIS_COMMANDS: [&str; 8] = [
+    "analyze_pull_request",
+    "get_review_analysis",
+    "set_review_density",
+    "get_review_density",
+    "set_review_node_expanded",
+    "get_review_node_expansions",
+    "rank_pull_request_inbox",
+    "get_review_file_diff",
+];
+const REVIEW_ANALYSIS_EXPORT_NAMES: [&str; 8] = [
+    "analyzePullRequest",
+    "getReviewAnalysis",
+    "setReviewDensity",
+    "getReviewDensity",
+    "setReviewNodeExpanded",
+    "getReviewNodeExpansions",
+    "rankPullRequestInbox",
+    "getReviewFileDiff",
+];
 
 #[derive(Default)]
 struct RegisteredCommandPaths {
@@ -164,6 +184,33 @@ fn remote_worker_commands_and_output_channel_are_exported() {
         .filter(|name| exported.contains(&format!("export type {name} =")))
         .collect();
     assert_eq!(types, REMOTE_WORKER_EXPORT_TYPES, "expected vs exported worker types");
+}
+
+#[test]
+fn review_analysis_commands_are_registered_and_exported() {
+    let paths = registered_command_paths();
+    let registered: BTreeSet<String> = paths
+        .iter()
+        .filter(|path| path.first().map(String::as_str) == Some("review_analysis_commands"))
+        .filter_map(|path| path.last().cloned())
+        .collect();
+    assert_eq!(
+        registered,
+        REVIEW_ANALYSIS_COMMANDS
+            .iter()
+            .map(|command| (*command).to_owned())
+            .collect::<BTreeSet<_>>(),
+        "review analysis commands must remain in the Tauri dispatcher"
+    );
+    let exported = ngg::specta_builder()
+        .export_str(ngg::specta_typescript_config())
+        .unwrap_or_else(|error| panic!("specta export failed: {error}"));
+    for command in REVIEW_ANALYSIS_EXPORT_NAMES {
+        assert!(
+            exported.contains(&format!("async {command}(")),
+            "specta did not export the `{command}` review analysis binding"
+        );
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

@@ -6,20 +6,31 @@ use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::PULL_REQUEST_LIST_LIMIT;
 use crate::sql::records::PullRequestRecord;
 use crate::sql::tables::PULL_REQUEST_TABLE;
-use crate::sql::types::{AnchorState, CommitOid, RecordId, ReviewDraftState};
+use crate::sql::types::{AnchorState, CommitOid, PullRequestState, RecordId, ReviewDraftState};
 
 const UPSERT_OPERATION: &str = "pull_request_upsert";
 const LIST_OPERATION: &str = "pull_request_list";
 const FIND_OPERATION: &str = "pull_request_find";
+const FIND_BY_NUMBER_OPERATION: &str = "pull_request_find_by_provider_repository_number";
 const RECONCILE_OPERATION: &str = "pull_request_reconcile_head";
 const KEY_OWNED_ELSEWHERE: &str =
     "pull request natural key is already recorded against another record";
 const UNKNOWN_PULL_REQUEST: &str = "pull request does not exist";
+const AMBIGUOUS_PULL_REQUEST_NUMBER: &str =
+    "provider repository has multiple pull requests with the requested number";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct HeadReconciliation {
     pub advanced_drafts: usize,
     pub staled_comments: usize,
+    pub head_changed: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct PullRequestMetadataChange {
+    pub inserted: bool,
+    pub closed_changed: bool,
+    pub base_changed: bool,
 }
 
 pub(crate) struct PullRequestRepository;
@@ -28,7 +39,7 @@ impl PullRequestRepository {
     pub(crate) fn upsert_metadata(
         conn: &mut SqliteConnection,
         record: &PullRequestRecord,
-    ) -> Result<()> {
+    ) -> Result<PullRequestMetadataChange> {
         use crate::sql::schema::pull_request::dsl as pull_request_dsl;
 
         record.validated()?;
@@ -53,6 +64,13 @@ impl PullRequestRepository {
             None => None,
         };
 
+        let previous: Option<(PullRequestState, Option<CommitOid>)> =
+            pull_request_dsl::pull_request
+                .find(&record.id)
+                .select((pull_request_dsl::state, pull_request_dsl::base_oid))
+                .first(conn)
+                .optional()
+                .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
         let updated = diesel::update(pull_request_dsl::pull_request.find(&record.id))
             .set((
                 pull_request_dsl::provider_repository_id.eq(&record.provider_repository_id),
@@ -75,7 +93,16 @@ impl PullRequestRepository {
                 .execute(conn)
                 .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
         }
-        Ok(())
+        Ok(PullRequestMetadataChange {
+            inserted: previous.is_none(),
+            closed_changed: previous
+                .as_ref()
+                .is_some_and(|(state, _)| state == &PullRequestState::Open)
+                && record.state != PullRequestState::Open,
+            base_changed: previous
+                .as_ref()
+                .is_some_and(|(_, base_oid)| base_oid.as_ref() != record.base_oid.as_ref()),
+        })
     }
 
     pub(crate) fn reconcile_head(
@@ -88,6 +115,16 @@ impl PullRequestRepository {
         use crate::sql::schema::pull_request::dsl as pull_request_dsl;
         use crate::sql::schema::review_draft::dsl as review_draft_dsl;
 
+        let previous_head: Option<CommitOid> = pull_request_dsl::pull_request
+            .find(pull_request_id)
+            .select(pull_request_dsl::head_oid)
+            .first(conn)
+            .optional()
+            .map_err(|error| map_backend_error(RECONCILE_OPERATION, PULL_REQUEST_TABLE, error))?;
+        let previous_head = previous_head.ok_or_else(|| Error::Validation {
+            reason: format!("{UNKNOWN_PULL_REQUEST}: {pull_request_id}"),
+        })?;
+        let head_changed = previous_head != *head_oid;
         let touched = diesel::update(pull_request_dsl::pull_request.find(pull_request_id))
             .set((
                 pull_request_dsl::head_oid.eq(head_oid),
@@ -134,7 +171,7 @@ impl PullRequestRepository {
         .execute(conn)
         .map_err(|error| map_backend_error(RECONCILE_OPERATION, PULL_REQUEST_TABLE, error))?;
 
-        Ok(HeadReconciliation { advanced_drafts, staled_comments })
+        Ok(HeadReconciliation { advanced_drafts, staled_comments, head_changed })
     }
 
     pub(crate) fn list_for_provider_repository(
@@ -166,5 +203,31 @@ impl PullRequestRepository {
             .optional()
             .map_err(|error| map_backend_error(FIND_OPERATION, PULL_REQUEST_TABLE, error))?;
         row.map(DbPullRequest::into_record).transpose()
+    }
+
+    pub(crate) fn find_by_provider_repository_and_number(
+        conn: &mut SqliteConnection,
+        provider_repository_id: &RecordId,
+        number: i32,
+    ) -> Result<Option<PullRequestRecord>> {
+        use crate::sql::schema::pull_request::dsl as pull_request_dsl;
+
+        let mut rows: Vec<DbPullRequest> = pull_request_dsl::pull_request
+            .filter(pull_request_dsl::provider_repository_id.eq(provider_repository_id))
+            .filter(pull_request_dsl::number.eq(number))
+            .select(DbPullRequest::as_select())
+            .load(conn)
+            .map_err(|error| {
+                map_backend_error(FIND_BY_NUMBER_OPERATION, PULL_REQUEST_TABLE, error)
+            })?;
+        if rows.len() > 1 {
+            return Err(Error::Validation {
+                reason: format!("{AMBIGUOUS_PULL_REQUEST_NUMBER}: {number}"),
+            });
+        }
+        match rows.pop() {
+            Some(row) => Ok(Some(row.into_record()?)),
+            None => Ok(None),
+        }
     }
 }

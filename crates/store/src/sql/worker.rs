@@ -47,7 +47,9 @@ use crate::sql::records::{
 };
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
-use crate::sql::repositories::review_analysis::ReviewComparisonCapture;
+use crate::sql::repositories::review_analysis::{
+    ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
+};
 use crate::sql::stack;
 use crate::sql::stack::StackImportApplication;
 use crate::sql::stack_operation;
@@ -232,26 +234,25 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
 }
 
 impl SqlStore {
-    pub async fn replace_current_review_comparison(
+    pub async fn snapshot_review_publication(
         &self,
-        scope: ReviewAnalysisScope,
-        capture: ReviewComparisonCapture,
-    ) -> Result<()> {
-        self.call(move |connection| {
-            store::replace_current_review_comparison(connection, &scope, &capture)
-        })
-        .await
+        selector: ReviewPublicationSelector,
+    ) -> Result<ReviewPublicationBaseline> {
+        self.call(move |connection| store::snapshot_review_publication(connection, &selector)).await
     }
 
-    pub async fn save_review_analysis(
+    pub async fn publish_review_analysis(
         &self,
+        baseline: ReviewPublicationBaseline,
         analysis: ReviewAnalysis,
         inventory: ReviewAnalysisInventory,
         capture: ReviewComparisonCapture,
         saved_at: i64,
     ) -> Result<()> {
         self.call(move |connection| {
-            store::save_review_analysis(connection, &analysis, &inventory, &capture, saved_at)
+            store::publish_review_analysis(
+                connection, &baseline, &analysis, &inventory, &capture, saved_at,
+            )
         })
         .await
     }
@@ -261,6 +262,14 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
     ) -> Result<Option<ReviewAnalysis>> {
         self.call(move |connection| store::get_review_analysis(connection, &scope)).await
+    }
+
+    pub async fn current_review_analysis_scope(
+        &self,
+        selector: ReviewPublicationSelector,
+    ) -> Result<Option<ReviewAnalysisScope>> {
+        self.call(move |connection| store::current_review_analysis_scope(connection, &selector))
+            .await
     }
 
     pub async fn load_review_node_expansions(
@@ -515,6 +524,21 @@ impl SqlStore {
 
     pub async fn find_pull_request(&self, id: RecordId) -> Result<Option<PullRequestRecord>> {
         self.call(move |connection| store::find_pull_request(connection, &id)).await
+    }
+
+    pub async fn find_pull_request_by_provider_repository_and_number(
+        &self,
+        provider_repository_id: RecordId,
+        number: i32,
+    ) -> Result<Option<PullRequestRecord>> {
+        self.call(move |connection| {
+            store::find_pull_request_by_provider_repository_and_number(
+                connection,
+                &provider_repository_id,
+                number,
+            )
+        })
+        .await
     }
 
     pub async fn save_review_draft(

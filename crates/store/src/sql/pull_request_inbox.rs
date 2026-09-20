@@ -542,21 +542,26 @@ fn apply_item(
             review_decision: observation.review_decision,
             provider_updated_at: observation.provider_updated_at,
         };
-        PullRequestRepository::upsert_metadata(conn, &record)?;
-        PullRequestRepository::reconcile_head(conn, &record.id, &record.head_oid, observed_at)?;
+        let metadata_change = PullRequestRepository::upsert_metadata(conn, &record)?;
+        review_analysis::register_review_publication_for_pull_request(
+            conn,
+            &record.id,
+            metadata_change.inserted,
+        )?;
+        let reconciliation =
+            PullRequestRepository::reconcile_head(conn, &record.id, &record.head_oid, observed_at)?;
         review_analysis::invalidate_review_comparison_for_head_change(
             conn,
             &record.id,
-            &record.head_oid,
+            reconciliation.head_changed || metadata_change.base_changed,
             observed_at,
         )?;
-        if record.state != PullRequestState::Open {
-            review_analysis::invalidate_review_comparison_for_closed_pull_request(
-                conn,
-                &record.id,
-                observed_at,
-            )?;
-        }
+        review_analysis::invalidate_review_comparison_for_closed_pull_request(
+            conn,
+            &record.id,
+            metadata_change.closed_changed,
+            observed_at,
+        )?;
         if let Some(reviewers) = &observation.reviewers {
             PullRequestReviewerRepository::replace_for_pull_request(conn, &record.id, reviewers)?;
         }

@@ -2,11 +2,12 @@ mod sql_support;
 
 use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
+use diesel_migrations::MigrationHarness;
 use store::{open_migrated, sql_database_path};
 
 use crate::sql_support::{
-    added_names, apply_next_migration, open_before_review_analysis, revert_through, scratch,
-    seed_chain, seeded_oid, user_table_names,
+    added_names, applied_migration_versions, apply_next_migration, open_before_review_analysis,
+    revert_through, scratch, seed_chain, seeded_oid, user_table_names,
 };
 
 #[derive(diesel::QueryableByName)]
@@ -16,6 +17,13 @@ struct Count {
 }
 
 const REVIEW_ANALYSIS_VERSION: &str = "00000000000025";
+const REVIEW_PUBLICATION_VERSION: &str = "00000000000026";
+const REVIEW_PUBLICATION_STATE_TABLE: &str = "pull_request_review_publication_state";
+const REVIEW_PUBLICATION_TRIGGERS: [&str; 3] = [
+    "pull_request_review_comparison_projection_insert",
+    "pull_request_review_comparison_projection_update",
+    "pull_request_review_comparison_projection_delete",
+];
 const REVIEW_ANALYSIS_TABLES: [&str; 5] = [
     "pull_request_review_comparison",
     "review_analysis",
@@ -39,14 +47,24 @@ fn index_names(connection: &mut diesel::SqliteConnection) -> Vec<String> {
         .expect("index names")
 }
 
+fn trigger_names(connection: &mut diesel::SqliteConnection) -> Vec<String> {
+    use crate::sql_support::catalog::sqlite_master::dsl;
+
+    dsl::sqlite_master
+        .filter(dsl::object_type.eq("trigger"))
+        .select(dsl::name)
+        .load(connection)
+        .expect("trigger names")
+}
+
 #[test]
 fn review_analysis_migration_adds_the_five_private_projection_tables() {
     let directory = scratch();
     let mut connection = open_before_review_analysis(directory.path());
-    let head = seeded_oid("b2");
-    seed_chain(&mut connection, &head);
+    let seeded_head = seeded_oid("b2");
+    seed_chain(&mut connection, &seeded_head);
     let before = user_table_names(&mut connection);
-    assert!(before.len() >= 1, "the migration seam must begin with application tables");
+    assert!(!before.is_empty(), "the migration seam must begin with application tables");
     let existing_before: Vec<&str> = REVIEW_ANALYSIS_TABLES
         .iter()
         .filter(|name| before.iter().any(|existing| existing == **name))
@@ -288,4 +306,163 @@ fn review_analysis_migration_adds_the_five_private_projection_tables() {
     drop(reopened);
     let reopened_again = open_migrated(&path).expect("up-down-up database reopens");
     drop(reopened_again);
+}
+
+#[test]
+fn review_publication_migration_round_trips_nonempty_and_refuses_lossy_down() {
+    let directory = scratch();
+    let mut connection = open_before_review_analysis(directory.path());
+    let seeded_head = seeded_oid("b2");
+    seed_chain(&mut connection, &seeded_head);
+    let head = seeded_head.as_str();
+    assert_eq!(apply_next_migration(&mut connection), REVIEW_ANALYSIS_VERSION);
+
+    let account = crate::sql_support::seeded_id("c3");
+    let repository = crate::sql_support::seeded_id("d4");
+    let pull_request = crate::sql_support::seeded_id("e5");
+    let source_id = "11".repeat(32);
+    let successor_id = "22".repeat(32);
+    let base = "10".repeat(20);
+    let digest = "a".repeat(64);
+    let source_analysis = format!(
+        "INSERT INTO review_analysis (id, provider_account_id, provider_repository_id, \
+         pull_request_id, effective_base_oid, head_oid, schema_version, is_valid, payload, \
+         payload_bytes, reconciliation_digest, candidate_metadata, saved_at, invalidated_at) \
+         VALUES ('{source_id}', '{account}', '{repository}', '{pull_request}', '{base}', \
+         '{head}', '1', 1, x'01', 1, '{digest}', '{{}}', 1700000000, NULL)"
+    );
+    connection.batch_execute(&source_analysis).expect("v25 analysis fixture");
+    connection
+        .batch_execute(&format!(
+            "INSERT INTO review_analysis_node_expansion \
+             (id, review_analysis_id, node_kind, file_id, section_id) \
+             VALUES (1, '{source_id}', 'file', 'source-file', NULL)"
+        ))
+        .expect("v25 expansion fixture");
+
+    assert_eq!(apply_next_migration(&mut connection), REVIEW_PUBLICATION_VERSION);
+    let publication_triggers = trigger_names(&mut connection);
+    for trigger in REVIEW_PUBLICATION_TRIGGERS {
+        assert!(
+            publication_triggers.iter().any(|existing| existing == trigger),
+            "missing {trigger}"
+        );
+    }
+    let published_states =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM pull_request_review_publication_state")
+            .get_result::<Count>(&mut connection)
+            .expect("publication state count")
+            .count;
+    assert_eq!(published_states, 1);
+    let migrated_rows = diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis")
+        .get_result::<Count>(&mut connection)
+        .expect("migrated analysis count")
+        .count;
+    let migrated_expansions =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis_node_expansion")
+            .get_result::<Count>(&mut connection)
+            .expect("migrated expansion count")
+            .count;
+    assert_eq!(migrated_rows, 1);
+    assert_eq!(migrated_expansions, 1);
+
+    connection
+        .batch_execute(&format!(
+            "UPDATE review_analysis SET is_valid = 0, invalidated_at = 1700000001 \
+             WHERE id = '{source_id}'"
+        ))
+        .expect("source analysis invalidated");
+    connection
+        .batch_execute(&format!(
+            "INSERT INTO review_analysis (id, provider_account_id, provider_repository_id, \
+             pull_request_id, effective_base_oid, head_oid, schema_version, is_valid, payload, \
+             payload_bytes, reconciliation_digest, candidate_metadata, saved_at, invalidated_at) \
+             VALUES ('{successor_id}', '{account}', '{repository}', '{pull_request}', '{base}', \
+             '{head}', '1', 0, x'01', 1, '{digest}', '{{}}', 1700000002, 1700000002)"
+        ))
+        .expect("v26 retained duplicate fixture");
+    connection
+        .batch_execute(&format!(
+            "INSERT INTO review_analysis_node_expansion \
+             (id, review_analysis_id, node_kind, file_id, section_id) \
+             VALUES (2, '{successor_id}', 'file', 'successor-file', NULL)"
+        ))
+        .expect("v26 successor expansion fixture");
+
+    assert!(connection.revert_last_migration(store::MIGRATIONS).is_err());
+    assert!(applied_migration_versions(&mut connection)
+        .iter()
+        .any(|version| version == REVIEW_PUBLICATION_VERSION));
+    assert!(user_table_names(&mut connection)
+        .iter()
+        .any(|name| name == REVIEW_PUBLICATION_STATE_TABLE));
+    let retained_rows = diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis")
+        .get_result::<Count>(&mut connection)
+        .expect("retained analysis count after failed down")
+        .count;
+    let retained_expansions =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis_node_expansion")
+            .get_result::<Count>(&mut connection)
+            .expect("retained expansion count after failed down")
+            .count;
+    assert_eq!(retained_rows, 2);
+    assert_eq!(retained_expansions, 2);
+
+    connection
+        .batch_execute(&format!("DELETE FROM review_analysis WHERE id = '{successor_id}'"))
+        .expect("successor removed for representable down");
+    assert_eq!(
+        connection
+            .revert_last_migration(store::MIGRATIONS)
+            .expect("representable v26 down")
+            .to_string(),
+        REVIEW_PUBLICATION_VERSION
+    );
+    assert!(user_table_names(&mut connection)
+        .iter()
+        .all(|name| name != REVIEW_PUBLICATION_STATE_TABLE));
+    let downgraded_triggers = trigger_names(&mut connection);
+    for trigger in REVIEW_PUBLICATION_TRIGGERS {
+        assert!(
+            downgraded_triggers.iter().all(|existing| existing != trigger),
+            "retained {trigger} after down migration"
+        );
+    }
+    let downgraded_rows = diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis")
+        .get_result::<Count>(&mut connection)
+        .expect("downgraded analysis count")
+        .count;
+    let downgraded_expansions =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis_node_expansion")
+            .get_result::<Count>(&mut connection)
+            .expect("downgraded expansion count")
+            .count;
+    assert_eq!(downgraded_rows, 1);
+    assert_eq!(downgraded_expansions, 1);
+
+    assert_eq!(apply_next_migration(&mut connection), REVIEW_PUBLICATION_VERSION);
+    let remigrated_triggers = trigger_names(&mut connection);
+    for trigger in REVIEW_PUBLICATION_TRIGGERS {
+        assert!(
+            remigrated_triggers.iter().any(|existing| existing == trigger),
+            "missing remigrated {trigger}"
+        );
+    }
+    let remigrated_states =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM pull_request_review_publication_state")
+            .get_result::<Count>(&mut connection)
+            .expect("remigrated publication state count")
+            .count;
+    let remigrated_rows = diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis")
+        .get_result::<Count>(&mut connection)
+        .expect("remigrated analysis count")
+        .count;
+    let remigrated_expansions =
+        diesel::sql_query("SELECT COUNT(*) AS count FROM review_analysis_node_expansion")
+            .get_result::<Count>(&mut connection)
+            .expect("remigrated expansion count")
+            .count;
+    assert_eq!(remigrated_states, 1);
+    assert_eq!(remigrated_rows, 1);
+    assert_eq!(remigrated_expansions, 1);
 }

@@ -28,7 +28,9 @@ use crate::sql::repositories::pull_request::{HeadReconciliation, PullRequestRepo
 use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerRepository;
 use crate::sql::repositories::repository::RepositoryRepository;
 use crate::sql::repositories::repository_provider_link::RepositoryProviderLinkRepository;
-use crate::sql::repositories::review_analysis::{self, ReviewComparisonCapture};
+use crate::sql::repositories::review_analysis::{
+    self, ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
+};
 use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
@@ -40,8 +42,8 @@ use crate::sql::tables::{
     REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
 };
 use crate::sql::types::{
-    AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestState,
-    PullRequestSyncFailure, RecordId, ReviewDraftState, StoredProviderKind,
+    AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
+    ReviewDraftState, StoredProviderKind,
 };
 
 const UPSERT_REPOSITORY_OPERATION: &str = "store_upsert_repository";
@@ -68,6 +70,7 @@ const SAVED_PR_VIEW_LIMIT_UNREPRESENTABLE: &str =
     "saved view account limit is unrepresentable as usize";
 const REPLACE_REVIEW_COMPARISON_OPERATION: &str = "store_replace_review_comparison";
 const SAVE_REVIEW_ANALYSIS_OPERATION: &str = "store_save_review_analysis";
+const PUBLISH_REVIEW_ANALYSIS_OPERATION: &str = "store_publish_review_analysis";
 const SET_REVIEW_DENSITY_OPERATION: &str = "store_set_review_density";
 const REPLACE_REVIEW_TEAMMATES_OPERATION: &str = "store_replace_review_teammates";
 const SET_REVIEW_NODE_EXPANDED_OPERATION: &str = "store_set_review_node_expanded";
@@ -104,11 +107,45 @@ pub fn save_review_analysis(
     )
 }
 
+pub fn snapshot_review_publication(
+    connection: &mut SqliteConnection,
+    selector: &ReviewPublicationSelector,
+) -> Result<ReviewPublicationBaseline> {
+    review_analysis::snapshot_review_publication(connection, selector)
+}
+
+pub fn publish_review_analysis(
+    connection: &mut SqliteConnection,
+    baseline: &ReviewPublicationBaseline,
+    analysis: &ReviewAnalysis,
+    inventory: &ReviewAnalysisInventory,
+    capture: &ReviewComparisonCapture,
+    saved_at: i64,
+) -> Result<()> {
+    write_transaction(
+        connection,
+        PUBLISH_REVIEW_ANALYSIS_OPERATION,
+        REVIEW_ANALYSIS_TABLE,
+        |connection| {
+            review_analysis::publish_review_analysis(
+                connection, baseline, analysis, inventory, capture, saved_at,
+            )
+        },
+    )
+}
+
 pub fn get_review_analysis(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<ReviewAnalysis>> {
     review_analysis::get_review_analysis(connection, scope)
+}
+
+pub fn current_review_analysis_scope(
+    connection: &mut SqliteConnection,
+    selector: &ReviewPublicationSelector,
+) -> Result<Option<ReviewAnalysisScope>> {
+    review_analysis::current_review_analysis_scope(connection, selector)
 }
 
 pub fn load_review_node_expansions(
@@ -408,7 +445,12 @@ pub fn upsert_pull_request(
         UPSERT_PULL_REQUEST_OPERATION,
         PULL_REQUEST_TABLE,
         connection.transaction::<HeadReconciliation, SqlTransactionError, _>(|connection| {
-            PullRequestRepository::upsert_metadata(connection, record)?;
+            let metadata_change = PullRequestRepository::upsert_metadata(connection, record)?;
+            review_analysis::register_review_publication_for_pull_request(
+                connection,
+                &record.id,
+                metadata_change.inserted,
+            )?;
             let reconciliation = PullRequestRepository::reconcile_head(
                 connection,
                 &record.id,
@@ -418,16 +460,15 @@ pub fn upsert_pull_request(
             review_analysis::invalidate_review_comparison_for_head_change(
                 connection,
                 &record.id,
-                &record.head_oid,
+                reconciliation.head_changed || metadata_change.base_changed,
                 record.fetched_at,
             )?;
-            if record.state != PullRequestState::Open {
-                review_analysis::invalidate_review_comparison_for_closed_pull_request(
-                    connection,
-                    &record.id,
-                    record.fetched_at,
-                )?;
-            }
+            review_analysis::invalidate_review_comparison_for_closed_pull_request(
+                connection,
+                &record.id,
+                metadata_change.closed_changed,
+                record.fetched_at,
+            )?;
             Ok(reconciliation)
         }),
     )
@@ -452,7 +493,7 @@ pub fn advance_pull_request_head(
             review_analysis::invalidate_review_comparison_for_head_change(
                 connection,
                 pull_request_id,
-                head_oid,
+                reconciliation.head_changed,
                 observed_at,
             )?;
             Ok(reconciliation)
@@ -494,6 +535,18 @@ pub fn find_pull_request(
     id: &RecordId,
 ) -> Result<Option<PullRequestRecord>> {
     PullRequestRepository::find(connection, id)
+}
+
+pub fn find_pull_request_by_provider_repository_and_number(
+    connection: &mut SqliteConnection,
+    provider_repository_id: &RecordId,
+    number: i32,
+) -> Result<Option<PullRequestRecord>> {
+    PullRequestRepository::find_by_provider_repository_and_number(
+        connection,
+        provider_repository_id,
+        number,
+    )
 }
 
 pub fn save_review_draft(

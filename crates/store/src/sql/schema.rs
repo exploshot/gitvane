@@ -192,6 +192,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    pull_request_review_publication_state (pull_request_id) {
+        pull_request_id -> Text,
+        lifetime_epoch -> BigInt,
+        publication_generation -> BigInt,
+        projection_generation -> BigInt,
+    }
+}
+
+diesel::table! {
     pull_request_inbox_entry (provider_account_id, bucket, pull_request_id) {
         provider_account_id -> Text,
         bucket -> Text,
@@ -503,6 +512,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     provider_repository,
     pull_request,
     pull_request_review_comparison,
+    pull_request_review_publication_state,
     pull_request_inbox_entry,
     pull_request_inbox_state,
     pull_request_reviewer,

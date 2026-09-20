@@ -15,14 +15,15 @@ use crate::sql::repositories::provider_account::ProviderAccountRepository;
 use crate::sql::repositories::provider_repository::ProviderRepositoryRepository;
 use crate::sql::repositories::pull_request::PullRequestRepository;
 use crate::sql::schema::{
-    pull_request_review_comparison, review_analysis, review_analysis_configured_teammate,
-    review_analysis_node_expansion, review_analysis_settings,
+    pull_request_review_comparison, pull_request_review_publication_state, review_analysis,
+    review_analysis_configured_teammate, review_analysis_node_expansion, review_analysis_settings,
 };
 use crate::sql::tables::{
-    PULL_REQUEST_REVIEW_COMPARISON_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
-    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
+    PULL_REQUEST_REVIEW_COMPARISON_TABLE, PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE,
+    REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
+    REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
 };
-use crate::sql::types::{CommitOid, RecordId, StoredProviderKind};
+use crate::sql::types::{CommitOid, PullRequestState, RecordId, StoredProviderKind};
 
 const REPLACE_OPERATION: &str = "review_analysis_replace_comparison";
 const SAVE_OPERATION: &str = "review_analysis_save";
@@ -32,8 +33,13 @@ const TEAMMATES_OPERATION: &str = "review_analysis_configured_teammates";
 const EXPANSION_OPERATION: &str = "review_analysis_node_expansion";
 const STALE_COMPARISON: &str = "review analysis comparison capture is stale";
 const UNKNOWN_OWNERSHIP: &str = "review analysis scope does not name an owned pull request";
+const MISSING_PUBLICATION_STATE: &str = "review publication state does not exist";
+const PUBLICATION_GENERATION_OVERFLOW: &str = "review publication generation overflowed";
+const PUBLICATION_EPOCH_OVERFLOW: &str = "review publication lifetime epoch overflowed";
+const PROJECTION_GENERATION_OVERFLOW: &str = "review publication projection generation overflowed";
 const INVALID_CAPTURE: &str = "review analysis comparison capture is invalid";
 const INVALID_PROVENANCE: &str = "review analysis provenance is invalid";
+const INELIGIBLE_PULL_REQUEST: &str = "review analysis pull request is not open";
 const RETENTION_DAYS: i64 = 90;
 const INVALID_RETENTION_DAYS: i64 = 7;
 const SECONDS_PER_DAY: i64 = 86_400;
@@ -53,12 +59,62 @@ pub struct ReviewComparisonCapture {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewPublicationSelector {
+    pub provider_account_id: String,
+    pub provider_repository_id: String,
+    pub pull_request_id: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReviewPublicationBaseline {
+    selector: ReviewPublicationSelector,
+    head_oid: CommitOid,
+    registered_base_oid: Option<CommitOid>,
+    lifetime_epoch: i64,
+    publication_generation: i64,
+    projection_generation: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct OwnedScope {
     account_id: RecordId,
     repository_id: RecordId,
     pull_request_id: RecordId,
     base_oid: CommitOid,
     head_oid: CommitOid,
+    registered_base_oid: Option<CommitOid>,
+    pull_request_state: PullRequestState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OwnedPullRequest {
+    account_id: RecordId,
+    repository_id: RecordId,
+    pull_request_id: RecordId,
+    head_oid: CommitOid,
+    registered_base_oid: Option<CommitOid>,
+    pull_request_state: PullRequestState,
+    provider_kind: StoredProviderKind,
+}
+
+#[derive(Debug, Clone, Queryable, Selectable)]
+#[diesel(table_name = pull_request_review_publication_state)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbPublicationState {
+    pull_request_id: RecordId,
+    lifetime_epoch: i64,
+    publication_generation: i64,
+    projection_generation: i64,
+}
+
+#[derive(Debug, Insertable)]
+#[diesel(table_name = pull_request_review_publication_state)]
+#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
+struct DbNewPublicationState<'a> {
+    pull_request_id: &'a RecordId,
+    lifetime_epoch: i64,
+    publication_generation: i64,
+    projection_generation: i64,
 }
 
 #[derive(Debug, Clone, Queryable, Selectable)]
@@ -146,6 +202,13 @@ fn provider_kind(kind: ProviderKind) -> StoredProviderKind {
     }
 }
 
+fn review_provider_kind(kind: StoredProviderKind) -> ProviderKind {
+    match kind {
+        StoredProviderKind::GitHub => ProviderKind::GitHub,
+        StoredProviderKind::GitLab => ProviderKind::GitLab,
+    }
+}
+
 fn validate_digest(value: &str) -> Result<()> {
     let valid = value.len() == 64
         && value.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase());
@@ -187,15 +250,13 @@ fn capture_values(
     ))
 }
 
-fn resolve_scope(
+fn resolve_publication_selector(
     connection: &mut SqliteConnection,
-    scope: &ReviewAnalysisScope,
-) -> Result<OwnedScope> {
-    let account_id = RecordId::parse(&scope.provider_account_id)?;
-    let repository_id = RecordId::parse(&scope.provider_repository_id)?;
-    let pull_request_id = RecordId::parse(&scope.pull_request_id)?;
-    let base_oid = CommitOid::parse(&scope.base_oid)?;
-    let head_oid = CommitOid::parse(&scope.head_oid)?;
+    selector: &ReviewPublicationSelector,
+) -> Result<OwnedPullRequest> {
+    let account_id = RecordId::parse(&selector.provider_account_id)?;
+    let repository_id = RecordId::parse(&selector.provider_repository_id)?;
+    let pull_request_id = RecordId::parse(&selector.pull_request_id)?;
     let account = ProviderAccountRepository::find(connection, &account_id)?
         .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
     let repository = ProviderRepositoryRepository::find(connection, &repository_id)?
@@ -204,12 +265,195 @@ fn resolve_scope(
         .ok_or_else(|| invalid(UNKNOWN_OWNERSHIP))?;
     if repository.provider_account_id != account_id
         || pull_request.provider_repository_id != repository_id
-        || account.provider_kind != provider_kind(scope.provider_kind)
-        || pull_request.head_oid != head_oid
     {
         return Err(invalid(UNKNOWN_OWNERSHIP));
     }
-    Ok(OwnedScope { account_id, repository_id, pull_request_id, base_oid, head_oid })
+    Ok(OwnedPullRequest {
+        account_id,
+        repository_id,
+        pull_request_id,
+        head_oid: pull_request.head_oid,
+        registered_base_oid: pull_request.base_oid,
+        pull_request_state: pull_request.state,
+        provider_kind: account.provider_kind,
+    })
+}
+
+fn resolve_scope(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<OwnedScope> {
+    let base_oid = CommitOid::parse(&scope.base_oid)?;
+    let head_oid = CommitOid::parse(&scope.head_oid)?;
+    let selector = ReviewPublicationSelector {
+        provider_account_id: scope.provider_account_id.clone(),
+        provider_repository_id: scope.provider_repository_id.clone(),
+        pull_request_id: scope.pull_request_id.clone(),
+    };
+    let owned = resolve_publication_selector(connection, &selector)?;
+    if owned.provider_kind != provider_kind(scope.provider_kind) || owned.head_oid != head_oid {
+        return Err(invalid(UNKNOWN_OWNERSHIP));
+    }
+    Ok(OwnedScope {
+        account_id: owned.account_id,
+        repository_id: owned.repository_id,
+        pull_request_id: owned.pull_request_id,
+        base_oid,
+        head_oid,
+        registered_base_oid: owned.registered_base_oid,
+        pull_request_state: owned.pull_request_state,
+    })
+}
+
+fn publication_state(
+    connection: &mut SqliteConnection,
+    pull_request_id: &RecordId,
+) -> Result<DbPublicationState> {
+    pull_request_review_publication_state::table
+        .find(pull_request_id)
+        .select(DbPublicationState::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| {
+            map_backend_error(SAVE_OPERATION, PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE, error)
+        })?
+        .ok_or_else(|| invalid(MISSING_PUBLICATION_STATE))
+}
+
+pub(crate) fn register_review_publication_for_pull_request(
+    connection: &mut SqliteConnection,
+    pull_request_id: &RecordId,
+    inserted: bool,
+) -> Result<()> {
+    if !inserted {
+        return Ok(());
+    }
+    let current: Option<DbPublicationState> = pull_request_review_publication_state::table
+        .find(pull_request_id)
+        .select(DbPublicationState::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| {
+            map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE, error)
+        })?;
+    match current {
+        Some(current) => {
+            let lifetime_epoch = current
+                .lifetime_epoch
+                .checked_add(1)
+                .ok_or_else(|| invalid(PUBLICATION_EPOCH_OVERFLOW))?;
+            let publication_generation = current
+                .publication_generation
+                .checked_add(1)
+                .ok_or_else(|| invalid(PUBLICATION_GENERATION_OVERFLOW))?;
+            diesel::update(pull_request_review_publication_state::table.find(pull_request_id))
+                .set((
+                    pull_request_review_publication_state::lifetime_epoch.eq(lifetime_epoch),
+                    pull_request_review_publication_state::publication_generation
+                        .eq(publication_generation),
+                ))
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(
+                        REPLACE_OPERATION,
+                        PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE,
+                        error,
+                    )
+                })?;
+        }
+        None => {
+            diesel::insert_into(pull_request_review_publication_state::table)
+                .values(DbNewPublicationState {
+                    pull_request_id,
+                    lifetime_epoch: 1,
+                    publication_generation: 1,
+                    projection_generation: 0,
+                })
+                .execute(connection)
+                .map_err(|error| {
+                    map_backend_error(
+                        REPLACE_OPERATION,
+                        PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE,
+                        error,
+                    )
+                })?;
+        }
+    }
+    Ok(())
+}
+
+fn advance_publication_generation(
+    connection: &mut SqliteConnection,
+    state: &DbPublicationState,
+    expected_projection_generation: i64,
+) -> Result<()> {
+    let next = state
+        .publication_generation
+        .checked_add(1)
+        .ok_or_else(|| invalid(PUBLICATION_GENERATION_OVERFLOW))?;
+    let updated = diesel::update(
+        pull_request_review_publication_state::table
+            .find(&state.pull_request_id)
+            .filter(pull_request_review_publication_state::lifetime_epoch.eq(state.lifetime_epoch))
+            .filter(
+                pull_request_review_publication_state::publication_generation
+                    .eq(state.publication_generation),
+            ),
+    )
+    .filter(
+        pull_request_review_publication_state::projection_generation
+            .eq(expected_projection_generation),
+    )
+    .set(pull_request_review_publication_state::publication_generation.eq(next))
+    .execute(connection)
+    .map_err(|error| {
+        map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEW_PUBLICATION_STATE_TABLE, error)
+    })?;
+    if updated != 1 {
+        return Err(invalid(STALE_COMPARISON));
+    }
+    Ok(())
+}
+
+fn next_projection_generation(state: &DbPublicationState) -> Result<i64> {
+    state
+        .projection_generation
+        .checked_add(1)
+        .ok_or_else(|| invalid(PROJECTION_GENERATION_OVERFLOW))
+}
+
+pub(crate) fn snapshot_review_publication(
+    connection: &mut SqliteConnection,
+    selector: &ReviewPublicationSelector,
+) -> Result<ReviewPublicationBaseline> {
+    let owned = resolve_publication_selector(connection, selector)?;
+    if owned.pull_request_state != PullRequestState::Open {
+        return Err(invalid(INELIGIBLE_PULL_REQUEST));
+    }
+    let state = publication_state(connection, &owned.pull_request_id)?;
+    Ok(ReviewPublicationBaseline {
+        selector: selector.clone(),
+        head_oid: owned.head_oid,
+        registered_base_oid: owned.registered_base_oid,
+        lifetime_epoch: state.lifetime_epoch,
+        publication_generation: state.publication_generation,
+        projection_generation: state.projection_generation,
+    })
+}
+
+fn baseline_matches(
+    baseline: &ReviewPublicationBaseline,
+    owned: &OwnedScope,
+    state: &DbPublicationState,
+) -> bool {
+    baseline.selector.provider_account_id == owned.account_id.as_str()
+        && baseline.selector.provider_repository_id == owned.repository_id.as_str()
+        && baseline.selector.pull_request_id == owned.pull_request_id.as_str()
+        && baseline.head_oid == owned.head_oid
+        && baseline.registered_base_oid == owned.registered_base_oid
+        && baseline.lifetime_epoch == state.lifetime_epoch
+        && baseline.publication_generation == state.publication_generation
+        && baseline.projection_generation == state.projection_generation
 }
 
 fn verify_capture(
@@ -295,31 +539,31 @@ fn invalidate_for_pull_request(
 pub(crate) fn invalidate_review_comparison_for_head_change(
     connection: &mut SqliteConnection,
     pull_request_id: &RecordId,
-    head_oid: &CommitOid,
+    head_changed: bool,
     observed_at: i64,
 ) -> Result<()> {
-    let current: Option<CommitOid> = pull_request_review_comparison::table
-        .find(pull_request_id)
-        .select(pull_request_review_comparison::head_oid)
-        .first(connection)
-        .optional()
-        .map_err(|error| {
-            map_backend_error(REPLACE_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error)
-        })?;
-    if current.is_some_and(|current| current != *head_oid) {
-        invalidate_for_pull_request(connection, pull_request_id, observed_at)?;
-        prune(connection, pull_request_id, observed_at)?;
+    if !head_changed {
+        return Ok(());
     }
-    Ok(())
+    let state = publication_state(connection, pull_request_id)?;
+    invalidate_for_pull_request(connection, pull_request_id, observed_at)?;
+    prune(connection, pull_request_id, observed_at)?;
+    advance_publication_generation(connection, &state, state.projection_generation)
 }
 
 pub(crate) fn invalidate_review_comparison_for_closed_pull_request(
     connection: &mut SqliteConnection,
     pull_request_id: &RecordId,
+    closed_changed: bool,
     observed_at: i64,
 ) -> Result<()> {
+    if !closed_changed {
+        return Ok(());
+    }
+    let state = publication_state(connection, pull_request_id)?;
     invalidate_for_pull_request(connection, pull_request_id, observed_at)?;
-    prune(connection, pull_request_id, observed_at)
+    prune(connection, pull_request_id, observed_at)?;
+    advance_publication_generation(connection, &state, state.projection_generation)
 }
 
 fn prune(connection: &mut SqliteConnection, pull_request_id: &RecordId, now: i64) -> Result<()> {
@@ -467,53 +711,78 @@ pub(crate) fn save_review_analysis(
         .filter(review_analysis::pull_request_id.eq(&owned.pull_request_id))
         .filter(review_analysis::effective_base_oid.eq(&owned.base_oid))
         .filter(review_analysis::head_oid.eq(&owned.head_oid))
+        .filter(review_analysis::is_valid.eq(true))
         .select(review_analysis::id)
         .first(connection)
         .optional()
         .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
-    let id = match existing {
-        Some(existing) => existing,
-        None => RecordId::generate()?,
-    };
-    let row = DbNewReviewAnalysis {
-        id: &id,
-        provider_account_id: &owned.account_id,
-        provider_repository_id: &owned.repository_id,
-        pull_request_id: &owned.pull_request_id,
-        effective_base_oid: &owned.base_oid,
-        head_oid: &owned.head_oid,
-        schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION,
-        is_valid: true,
-        payload: &payload,
-        payload_bytes,
-        reconciliation_digest: &capture.reconciliation_digest,
-        candidate_metadata: &capture.candidate_metadata,
-        saved_at,
-        invalidated_at: None,
-    };
-    diesel::insert_into(review_analysis::table)
-        .values(&row)
-        .on_conflict((
-            review_analysis::provider_account_id,
-            review_analysis::provider_repository_id,
-            review_analysis::pull_request_id,
-            review_analysis::effective_base_oid,
-            review_analysis::head_oid,
-        ))
-        .do_update()
-        .set((
-            review_analysis::schema_version.eq(REVIEW_ANALYSIS_SCHEMA_VERSION),
-            review_analysis::is_valid.eq(true),
-            review_analysis::payload.eq(&payload),
-            review_analysis::payload_bytes.eq(payload_bytes),
-            review_analysis::reconciliation_digest.eq(&capture.reconciliation_digest),
-            review_analysis::candidate_metadata.eq(&capture.candidate_metadata),
-            review_analysis::saved_at.eq(saved_at),
-            review_analysis::invalidated_at.eq::<Option<i64>>(None),
-        ))
-        .execute(connection)
-        .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+    match existing {
+        Some(existing) => {
+            diesel::update(review_analysis::table.find(existing))
+                .set((
+                    review_analysis::schema_version.eq(REVIEW_ANALYSIS_SCHEMA_VERSION),
+                    review_analysis::payload.eq(&payload),
+                    review_analysis::payload_bytes.eq(payload_bytes),
+                    review_analysis::reconciliation_digest.eq(&capture.reconciliation_digest),
+                    review_analysis::candidate_metadata.eq(&capture.candidate_metadata),
+                    review_analysis::saved_at.eq(saved_at),
+                ))
+                .execute(connection)
+                .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+        }
+        None => {
+            let id = RecordId::generate()?;
+            let row = DbNewReviewAnalysis {
+                id: &id,
+                provider_account_id: &owned.account_id,
+                provider_repository_id: &owned.repository_id,
+                pull_request_id: &owned.pull_request_id,
+                effective_base_oid: &owned.base_oid,
+                head_oid: &owned.head_oid,
+                schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION,
+                is_valid: true,
+                payload: &payload,
+                payload_bytes,
+                reconciliation_digest: &capture.reconciliation_digest,
+                candidate_metadata: &capture.candidate_metadata,
+                saved_at,
+                invalidated_at: None,
+            };
+            diesel::insert_into(review_analysis::table)
+                .values(&row)
+                .execute(connection)
+                .map_err(|error| map_backend_error(SAVE_OPERATION, REVIEW_ANALYSIS_TABLE, error))?;
+        }
+    }
     prune(connection, &owned.pull_request_id, saved_at)
+}
+
+pub(crate) fn publish_review_analysis(
+    connection: &mut SqliteConnection,
+    baseline: &ReviewPublicationBaseline,
+    analysis: &ReviewAnalysis,
+    inventory: &ReviewAnalysisInventory,
+    capture: &ReviewComparisonCapture,
+    saved_at: i64,
+) -> Result<()> {
+    if saved_at < 0 {
+        return Err(invalid("review analysis saved timestamp is invalid"));
+    }
+    analysis.validated_against(inventory)?;
+    if inventory.scope != analysis.scope {
+        return Err(invalid("review analysis inventory scope does not match analysis"));
+    }
+    let owned = resolve_scope(connection, &analysis.scope)?;
+    if owned.pull_request_state != PullRequestState::Open {
+        return Err(invalid(INELIGIBLE_PULL_REQUEST));
+    }
+    let state = publication_state(connection, &owned.pull_request_id)?;
+    if !baseline_matches(baseline, &owned, &state) {
+        return Err(invalid(STALE_COMPARISON));
+    }
+    replace_current_review_comparison(connection, &analysis.scope, capture)?;
+    save_review_analysis(connection, analysis, inventory, capture, saved_at)?;
+    advance_publication_generation(connection, &state, next_projection_generation(&state)?)
 }
 
 pub(crate) fn get_review_analysis(
@@ -591,6 +860,41 @@ pub(crate) fn get_review_analysis(
     };
     analysis.validated_against(&inventory)?;
     Ok(Some(analysis))
+}
+
+pub(crate) fn current_review_analysis_scope(
+    connection: &mut SqliteConnection,
+    selector: &ReviewPublicationSelector,
+) -> Result<Option<ReviewAnalysisScope>> {
+    let owned = resolve_publication_selector(connection, selector)?;
+    if owned.pull_request_state != PullRequestState::Open {
+        return Ok(None);
+    }
+    let comparison: Option<DbComparison> = pull_request_review_comparison::table
+        .find(&owned.pull_request_id)
+        .select(DbComparison::as_select())
+        .first(connection)
+        .optional()
+        .map_err(|error| {
+            map_backend_error(GET_OPERATION, PULL_REQUEST_REVIEW_COMPARISON_TABLE, error)
+        })?;
+    let Some(comparison) = comparison else { return Ok(None) };
+    if comparison.pull_request_id != owned.pull_request_id
+        || comparison.captured_at < 0
+        || comparison.provider_account_id != owned.account_id
+        || comparison.provider_repository_id != owned.repository_id
+        || comparison.head_oid != owned.head_oid
+    {
+        return Ok(None);
+    }
+    Ok(Some(ReviewAnalysisScope {
+        provider_kind: review_provider_kind(owned.provider_kind),
+        provider_account_id: owned.account_id.as_str().to_string(),
+        provider_repository_id: owned.repository_id.as_str().to_string(),
+        pull_request_id: owned.pull_request_id.as_str().to_string(),
+        base_oid: comparison.effective_base_oid.as_str().to_string(),
+        head_oid: comparison.head_oid.as_str().to_string(),
+    }))
 }
 
 pub(crate) fn load_review_node_expansions(

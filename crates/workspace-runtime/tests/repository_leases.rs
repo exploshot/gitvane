@@ -168,7 +168,7 @@ fn crash_child(
             GrantSource::UserDialog,
         )
         .unwrap();
-    let backend = backend(scope, path).with_test_hook(Arc::new(PauseAt(phase)));
+    let backend = lease_backend(scope, path).with_test_hook(Arc::new(PauseAt(phase)));
     match action {
         CHILD_ACQUIRE => {
             let _permit = backend.try_acquire(request(path)).unwrap();
@@ -257,7 +257,7 @@ fn child_hold(path: &std::path::Path) {
             GrantSource::UserDialog,
         )
         .unwrap();
-    let backend = backend(scope, path);
+    let backend = lease_backend(scope, path);
     let permit = backend.try_acquire(request(path)).unwrap();
     println!("ready");
     use std::io::{Read, Write};
@@ -267,7 +267,10 @@ fn child_hold(path: &std::path::Path) {
     permit.release().unwrap();
 }
 
-fn backend(scope: Arc<RepositoryScope>, path: &std::path::Path) -> RepositoryLocalLeaseBackend {
+fn lease_backend(
+    scope: Arc<RepositoryScope>,
+    path: &std::path::Path,
+) -> RepositoryLocalLeaseBackend {
     RepositoryLocalLeaseBackend::new(scope.clone(), Arc::new(scope.admit(path).unwrap())).unwrap()
 }
 
@@ -289,8 +292,8 @@ fn request(path: &std::path::Path) -> RepositoryLeaseAcquire {
 #[test]
 fn repository_backends_contend_and_successor_fence_advances() {
     let (_root, scope, path) = setup();
-    let first = backend(scope.clone(), &path);
-    let second = backend(scope, &path);
+    let first = lease_backend(scope.clone(), &path);
+    let second = lease_backend(scope, &path);
     let permit = first.try_acquire(request(&path)).unwrap();
     assert!(matches!(
         second.try_acquire(request(&path)),
@@ -320,7 +323,7 @@ fn two_process_linked_worktrees_have_one_permit_and_one_typed_refusal() {
     let mut child =
         child("two_process_linked_worktrees_have_one_permit_and_one_typed_refusal", &linked);
     wait_ready(&mut child);
-    let contender = backend(scope, &path);
+    let contender = lease_backend(scope, &path);
     let outcomes = [
         true,
         matches!(
@@ -345,7 +348,7 @@ fn sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds() {
     let mut child =
         child("sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds", &path);
     wait_ready(&mut child);
-    let contender = backend(scope, &path);
+    let contender = lease_backend(scope, &path);
     assert!(matches!(
         contender.try_acquire(request(&path)),
         Err(LeaseError::RepositoryLeaseOccupied { .. })
@@ -372,8 +375,8 @@ fn sigkill_reap_allows_explicit_retry_with_higher_fence_within_four_seconds() {
 #[test]
 fn break_is_pending_during_publication_and_fences_later_entry() {
     let (_root, scope, path) = setup();
-    let first = backend(scope.clone(), &path);
-    let second = backend(scope, &path);
+    let first = lease_backend(scope.clone(), &path);
+    let second = lease_backend(scope, &path);
     let permit = first.try_acquire(request(&path)).unwrap();
     let publication = permit.enter_publication().unwrap();
     assert!(matches!(
@@ -390,7 +393,7 @@ fn break_is_pending_during_publication_and_fences_later_entry() {
 fn revoked_admission_refuses_before_a_new_lease_is_opened() {
     let (_root, scope, path) = setup();
     let identity = repository_identity_from_directory(&path).unwrap();
-    let backend = backend(scope.clone(), &path);
+    let backend = lease_backend(scope.clone(), &path);
     scope.remove_repository_grant(identity.as_str()).unwrap();
     assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::AuthorityRefused)));
 }
@@ -398,7 +401,7 @@ fn revoked_admission_refuses_before_a_new_lease_is_opened() {
 #[test]
 fn revoked_release_closes_held_lock_and_fresh_admission_advances_fence() {
     let (_root, scope, path) = setup();
-    let backend = backend(scope.clone(), &path);
+    let backend = lease_backend(scope.clone(), &path);
     let permit = backend.try_acquire(request(&path)).unwrap();
     let first_fence = permit.grant().record().fence().get();
     let identity = repository_identity_from_directory(&path).unwrap();
@@ -406,14 +409,14 @@ fn revoked_release_closes_held_lock_and_fresh_admission_advances_fence() {
     permit.release().unwrap();
     let successor_scope = Arc::new(RepositoryScope::default());
     successor_scope.grant_repository_identity(identity, &path, GrantSource::UserDialog).unwrap();
-    let successor = backend(successor_scope, &path).try_acquire(request(&path)).unwrap();
+    let successor = lease_backend(successor_scope, &path).try_acquire(request(&path)).unwrap();
     assert!(successor.grant().record().fence().get() > first_fence);
 }
 
 #[test]
 fn substituted_admission_refuses_before_creating_lease_files() {
     let (_root, scope, path) = setup();
-    let backend = backend(scope, &path);
+    let backend = lease_backend(scope, &path);
     let moved = path.with_extension("substituted");
     std::fs::rename(&path, &moved).unwrap();
     assert!(matches!(backend.try_acquire(request(&moved)), Err(LeaseError::AuthorityRefused)));
@@ -424,7 +427,7 @@ fn substituted_admission_refuses_before_creating_lease_files() {
 fn retained_backend_refuses_a_swapped_common_directory_without_replacement_writes() {
     let (root, scope, path) = setup();
     let request = request(&path);
-    let backend = backend(scope, &path);
+    let backend = lease_backend(scope, &path);
     let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
     let retained = root.path().join("retained-common-directory");
     let marker = b"foreign replacement directory bytes";
@@ -441,7 +444,7 @@ fn retained_backend_refuses_a_swapped_common_directory_without_replacement_write
 #[test]
 fn revoked_admission_refuses_publication_entry_and_checkpoint_without_control_writes() {
     let (_root, scope, path) = setup();
-    let backend = backend(scope.clone(), &path);
+    let backend = lease_backend(scope.clone(), &path);
     let permit = backend.try_acquire(request(&path)).unwrap();
     let control = git_engine::repository_identity(path.to_str().unwrap())
         .unwrap()
@@ -453,7 +456,7 @@ fn revoked_admission_refuses_publication_entry_and_checkpoint_without_control_wr
     assert_eq!(std::fs::read(&control).unwrap(), before_entry);
 
     let (_root, scope, path) = setup();
-    let backend = backend(scope.clone(), &path);
+    let backend = lease_backend(scope.clone(), &path);
     let permit = backend.try_acquire(request(&path)).unwrap();
     let publication = permit.enter_publication().unwrap();
     let control = git_engine::repository_identity(path.to_str().unwrap())
@@ -473,7 +476,7 @@ fn symlinked_control_record_refuses_and_preserves_foreign_bytes() {
     std::fs::write(&foreign, b"foreign bytes").unwrap();
     let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
     std::os::unix::fs::symlink(&foreign, common.join("gitvane-lease-control")).unwrap();
-    let backend = backend(scope, &path);
+    let backend = lease_backend(scope, &path);
     assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::StateUnavailable)));
     assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign bytes");
 }
@@ -485,7 +488,7 @@ fn symlinked_lock_refuses_and_preserves_foreign_bytes() {
     std::fs::write(&foreign, b"foreign bytes").unwrap();
     let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
     std::os::unix::fs::symlink(&foreign, common.join("gitvane-lease.lock")).unwrap();
-    let backend = backend(scope, &path);
+    let backend = lease_backend(scope, &path);
     assert!(matches!(backend.try_acquire(request(&path)), Err(LeaseError::StateUnavailable)));
     assert_eq!(std::fs::read(&foreign).unwrap(), b"foreign bytes");
 }
@@ -493,12 +496,12 @@ fn symlinked_lock_refuses_and_preserves_foreign_bytes() {
 #[test]
 fn missing_established_control_refuses_without_resetting_the_lock_state() {
     let (_root, scope, path) = setup();
-    let first = backend(scope.clone(), &path).try_acquire(request(&path)).unwrap();
+    let first = lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap();
     first.release().unwrap();
     let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
     std::fs::remove_file(common.join("gitvane-lease-control")).unwrap();
     assert!(matches!(
-        backend(scope, &path).try_acquire(request(&path)),
+        lease_backend(scope, &path).try_acquire(request(&path)),
         Err(LeaseError::StateUnavailable | LeaseError::RepositoryLeaseMalformedControlRecord { .. })
     ));
 }
@@ -506,14 +509,14 @@ fn missing_established_control_refuses_without_resetting_the_lock_state() {
 #[test]
 fn replaced_established_control_refuses_and_preserves_foreign_bytes() {
     let (root, scope, path) = setup();
-    let permit = backend(scope.clone(), &path).try_acquire(request(&path)).unwrap();
+    let permit = lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap();
     permit.release().unwrap();
     let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
     let control = common.join("gitvane-lease-control");
     std::fs::remove_file(&control).unwrap();
     std::fs::write(&control, b"foreign replacement").unwrap();
     assert!(matches!(
-        backend(scope, &path).try_acquire(request(&path)),
+        lease_backend(scope, &path).try_acquire(request(&path)),
         Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
     ));
     assert_eq!(std::fs::read(&control).unwrap(), b"foreign replacement");
@@ -523,7 +526,7 @@ fn replaced_established_control_refuses_and_preserves_foreign_bytes() {
 #[test]
 fn substituted_directory_refuses_before_lease_io() {
     let (_root, scope, path) = setup();
-    let backend = backend(scope, &path);
+    let backend = lease_backend(scope, &path);
     let replacement = path.with_extension("replacement");
     std::fs::rename(&path, &replacement).unwrap();
     assert!(matches!(
@@ -539,7 +542,7 @@ fn retry_after_crash(
 ) -> Result<u64, LeaseError> {
     let deadline = Instant::now() + Duration::from_secs(4);
     loop {
-        match backend(scope.clone(), path).try_acquire(request(path)) {
+        match lease_backend(scope.clone(), path).try_acquire(request(path)) {
             Ok(permit) => {
                 let fence = permit.grant().record().fence().get();
                 permit.release().unwrap();
@@ -663,7 +666,7 @@ fn self_exec_transition_crash_matrix_advances_without_foreign_reset() {
     assert_eq!(inactive.len(), 3);
     for phase in inactive {
         let (_root, scope, path) = setup();
-        backend(scope.clone(), &path).try_acquire(request(&path)).unwrap().release().unwrap();
+        lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap().release().unwrap();
         kill_at_phase(
             "self_exec_transition_crash_matrix_advances_without_foreign_reset",
             &path,

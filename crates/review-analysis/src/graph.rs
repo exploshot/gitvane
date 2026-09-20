@@ -1,0 +1,665 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use shared_errors::{Error, Result};
+use shared_types::{
+    ReviewChangeKind, ReviewDerivationRule, ReviewNodeId, ReviewOrderRuleTable, ReviewRelation,
+    ReviewRelationEvidence, ReviewRelationKind, ReviewRole, MAX_REVIEW_RELATIONS,
+};
+
+use crate::tokens::{path_directory, path_stem, HunkTokens};
+
+const RUST_MODULE_SEPARATOR: &str = "::";
+const RUST_MODULE_ROOTS: [&str; 3] = ["crate", "self", "super"];
+const RUST_MODULE_FILE_SUFFIX: &str = ".rs";
+const RUST_MODULE_DIRECTORY_SUFFIX: &str = "/mod.rs";
+const SCRIPT_INDEX_SUFFIX: &str = "/index";
+const RELATIVE_SELF: &str = ".";
+const RELATIVE_PARENT: &str = "..";
+const MAX_IMPORT_SEGMENTS: usize = 16;
+const MAX_DERIVATION_PAIRS: usize = 4_096;
+const GLOB_ANY: char = '*';
+const GLOB_ONE: char = '?';
+const SCRIPT_STRIPPED_EXTENSIONS: [&str; 8] =
+    ["ts", "tsx", "js", "jsx", "mjs", "cjs", "vue", "json"];
+
+fn invalid(reason: impl Into<String>) -> Error {
+    Error::Validation { reason: reason.into() }
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct SectionFacts {
+    pub id: String,
+    pub change_kind: ReviewChangeKind,
+    pub tokens: HunkTokens,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct FileFacts {
+    pub id: String,
+    pub path: String,
+    pub change_kind: ReviewChangeKind,
+    pub sections: Vec<SectionFacts>,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct NodeFacts {
+    pub node_id: ReviewNodeId,
+    pub file_index: usize,
+    pub section_index: Option<usize>,
+    pub path: String,
+    pub change_kind: ReviewChangeKind,
+    pub changed_lines: u64,
+    pub additions: u64,
+    pub deletions: u64,
+    pub public_surface: bool,
+    pub function_context: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Edge {
+    pub target: usize,
+    pub kind: ReviewRelationKind,
+    pub weight: i64,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct RelationGraph {
+    pub nodes: Vec<NodeFacts>,
+    pub relations: Vec<ReviewRelation>,
+    pub out_edges: Vec<BTreeSet<Edge>>,
+    pub in_edges: Vec<BTreeSet<Edge>>,
+    pub roles: Vec<ReviewRole>,
+    pub shared_symbols: Vec<BTreeMap<String, u32>>,
+    pub evidence: BTreeMap<(usize, usize, ReviewRelationKind), ReviewRelationEvidence>,
+    pub file_nodes: usize,
+}
+
+impl RelationGraph {
+    pub fn facts(&self, index: usize) -> Result<&NodeFacts> {
+        self.nodes.get(index).ok_or_else(|| invalid("review relation graph node is unavailable"))
+    }
+
+    pub fn role(&self, index: usize) -> Result<ReviewRole> {
+        self.roles
+            .get(index)
+            .copied()
+            .ok_or_else(|| invalid("review relation graph role is unavailable"))
+    }
+
+    pub fn incoming(&self, index: usize) -> Result<&BTreeSet<Edge>> {
+        self.in_edges
+            .get(index)
+            .ok_or_else(|| invalid("review relation graph adjacency is unavailable"))
+    }
+
+    pub fn outgoing(&self, index: usize) -> Result<&BTreeSet<Edge>> {
+        self.out_edges
+            .get(index)
+            .ok_or_else(|| invalid("review relation graph adjacency is unavailable"))
+    }
+
+    pub fn symbols(&self, index: usize) -> Result<&BTreeMap<String, u32>> {
+        self.shared_symbols
+            .get(index)
+            .ok_or_else(|| invalid("review relation graph symbol evidence is unavailable"))
+    }
+
+    pub fn evidence_for(
+        &self,
+        from: usize,
+        to: usize,
+        kind: ReviewRelationKind,
+    ) -> Result<&ReviewRelationEvidence> {
+        self.evidence
+            .get(&(from, to, kind))
+            .ok_or_else(|| invalid("review relation evidence is unavailable"))
+    }
+}
+
+type EvidenceKey = (ReviewNodeId, ReviewNodeId, ReviewRelationKind);
+
+struct RelationBuilder {
+    entries: BTreeMap<EvidenceKey, (String, ReviewRelationEvidence)>,
+}
+
+impl RelationBuilder {
+    fn new() -> Self {
+        Self { entries: BTreeMap::new() }
+    }
+
+    fn insert(
+        &mut self,
+        from: &ReviewNodeId,
+        to: &ReviewNodeId,
+        kind: ReviewRelationKind,
+        discriminator: String,
+        evidence: ReviewRelationEvidence,
+    ) {
+        if from == to {
+            return;
+        }
+        let key = (from.clone(), to.clone(), kind);
+        match self.entries.get(&key) {
+            Some((existing, _)) if existing.as_str() <= discriminator.as_str() => {}
+            _ => {
+                self.entries.insert(key, (discriminator, evidence));
+            }
+        }
+    }
+}
+
+fn relation_weight(table: &ReviewOrderRuleTable, kind: ReviewRelationKind) -> Result<i64> {
+    table
+        .relation_weights
+        .iter()
+        .find(|entry| entry.kind == kind)
+        .map(|entry| entry.weight)
+        .ok_or_else(|| invalid("review order rule table omits a relation weight"))
+}
+
+fn shared_directory(left: &str, right: &str) -> String {
+    let mut prefix = Vec::new();
+    let mut right_components = path_directory(right).split('/');
+    for component in path_directory(left).split('/') {
+        match right_components.next() {
+            Some(other) if other == component && !component.is_empty() => prefix.push(component),
+            _ => break,
+        }
+    }
+    prefix.join("/")
+}
+
+pub(crate) fn glob_matches(pattern: &str, value: &str) -> bool {
+    let pattern = pattern.chars().collect::<Vec<_>>();
+    let value = value.chars().collect::<Vec<_>>();
+    let mut pattern_index = 0usize;
+    let mut value_index = 0usize;
+    let mut star = None;
+    let mut resume = 0usize;
+    while value_index < value.len() {
+        match pattern.get(pattern_index) {
+            Some(&GLOB_ANY) => {
+                star = Some(pattern_index);
+                resume = value_index;
+                pattern_index += 1;
+            }
+            Some(&GLOB_ONE) => {
+                pattern_index += 1;
+                value_index += 1;
+            }
+            Some(character) if *character == value[value_index] => {
+                pattern_index += 1;
+                value_index += 1;
+            }
+            _ => match star {
+                Some(position) => {
+                    pattern_index = position + 1;
+                    resume += 1;
+                    value_index = resume;
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[pattern_index..].iter().all(|character| *character == GLOB_ANY)
+}
+
+fn rust_import_candidates(importer: &str, specifier: &str) -> Vec<String> {
+    let mut segments = specifier
+        .split(RUST_MODULE_SEPARATOR)
+        .filter(|segment| !segment.is_empty())
+        .take(MAX_IMPORT_SEGMENTS)
+        .collect::<Vec<_>>();
+    let rooted = segments.first().is_some_and(|first| RUST_MODULE_ROOTS.contains(first));
+    if rooted {
+        segments.remove(0);
+    }
+    let mut candidates = Vec::new();
+    for length in (1..=segments.len()).rev() {
+        let joined = segments[..length].join("/");
+        candidates.push(format!("{joined}{RUST_MODULE_FILE_SUFFIX}"));
+        candidates.push(format!("{joined}{RUST_MODULE_DIRECTORY_SUFFIX}"));
+    }
+    if !rooted {
+        let directory = path_directory(importer);
+        if !directory.is_empty() {
+            let local = candidates
+                .iter()
+                .map(|candidate| format!("{directory}/{candidate}"))
+                .collect::<Vec<_>>();
+            candidates.extend(local);
+        }
+    }
+    candidates
+}
+
+fn script_import_candidate(importer: &str, specifier: &str) -> Option<String> {
+    if !specifier.starts_with(RELATIVE_SELF) {
+        return None;
+    }
+    let mut components = path_directory(importer)
+        .split('/')
+        .filter(|component| !component.is_empty())
+        .map(str::to_string)
+        .collect::<Vec<_>>();
+    for segment in specifier.split('/').take(MAX_IMPORT_SEGMENTS) {
+        match segment {
+            RELATIVE_SELF => {}
+            RELATIVE_PARENT => {
+                components.pop()?;
+            }
+            _ => components.push(segment.to_string()),
+        }
+    }
+    Some(components.join("/"))
+}
+
+fn script_resolution_key(path: &str) -> String {
+    let stripped = match path.rsplit_once('.') {
+        Some((head, extension)) if SCRIPT_STRIPPED_EXTENSIONS.contains(&extension) => head,
+        _ => path,
+    };
+    stripped.to_string()
+}
+
+fn derivation_evidence(rule: &ReviewDerivationRule) -> ReviewRelationEvidence {
+    ReviewRelationEvidence::DerivationRule {
+        source_glob: rule.source_glob.clone(),
+        derived_glob: rule.derived_glob.clone(),
+    }
+}
+
+fn test_kind(kind: ReviewChangeKind) -> bool {
+    matches!(kind, ReviewChangeKind::Test | ReviewChangeKind::Storybook)
+}
+
+fn derived_kind(kind: ReviewChangeKind) -> bool {
+    matches!(
+        kind,
+        ReviewChangeKind::Docs
+            | ReviewChangeKind::Generated
+            | ReviewChangeKind::Snapshot
+            | ReviewChangeKind::Formatting
+    )
+}
+
+fn build_nodes(files: &[FileFacts]) -> Vec<NodeFacts> {
+    let mut nodes = Vec::new();
+    for (file_index, file) in files.iter().enumerate() {
+        let mut additions = 0u64;
+        let mut deletions = 0u64;
+        let mut public_surface = false;
+        for section in &file.sections {
+            additions = additions.saturating_add(section.tokens.additions);
+            deletions = deletions.saturating_add(section.tokens.deletions);
+            public_surface = public_surface || section.tokens.public_surface;
+        }
+        nodes.push(NodeFacts {
+            node_id: ReviewNodeId::File { file_id: file.id.clone() },
+            file_index,
+            section_index: None,
+            path: file.path.clone(),
+            change_kind: file.change_kind,
+            changed_lines: additions.saturating_add(deletions),
+            additions,
+            deletions,
+            public_surface,
+            function_context: None,
+        });
+    }
+    for (file_index, file) in files.iter().enumerate() {
+        for (section_index, section) in file.sections.iter().enumerate() {
+            nodes.push(NodeFacts {
+                node_id: ReviewNodeId::Section {
+                    file_id: file.id.clone(),
+                    section_id: section.id.clone(),
+                },
+                file_index,
+                section_index: Some(section_index),
+                path: file.path.clone(),
+                change_kind: section.change_kind,
+                changed_lines: section.tokens.additions.saturating_add(section.tokens.deletions),
+                additions: section.tokens.additions,
+                deletions: section.tokens.deletions,
+                public_surface: section.tokens.public_surface,
+                function_context: section.tokens.function_context.clone(),
+            });
+        }
+    }
+    nodes
+}
+
+fn symbol_relations(
+    files: &[FileFacts],
+    nodes: &[NodeFacts],
+    file_nodes: usize,
+    table: &ReviewOrderRuleTable,
+    builder: &mut RelationBuilder,
+) -> Result<()> {
+    let fanout = usize::try_from(table.maximum_symbol_fanout)
+        .map_err(|_| invalid("review symbol fanout bound is invalid"))?;
+    let mut definitions: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    let mut references: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (offset, node) in nodes.iter().enumerate().skip(file_nodes) {
+        let Some(section_index) = node.section_index else {
+            continue;
+        };
+        let Some(section) =
+            files.get(node.file_index).and_then(|file| file.sections.get(section_index))
+        else {
+            continue;
+        };
+        for symbol in &section.tokens.definitions {
+            definitions.entry(symbol.as_str()).or_default().push(offset);
+        }
+        for symbol in &section.tokens.references {
+            references.entry(symbol.as_str()).or_default().push(offset);
+        }
+    }
+    for (symbol, definers) in &definitions {
+        let Some(referrers) = references.get(symbol) else {
+            continue;
+        };
+        if definers.len() > fanout || referrers.len() > fanout {
+            continue;
+        }
+        for definer in definers {
+            for referrer in referrers {
+                if definer == referrer {
+                    continue;
+                }
+                let evidence =
+                    ReviewRelationEvidence::SharedSymbol { symbol: (*symbol).to_owned() };
+                builder.insert(
+                    &nodes[*definer].node_id,
+                    &nodes[*referrer].node_id,
+                    ReviewRelationKind::SymbolDefUse,
+                    (*symbol).to_owned(),
+                    evidence.clone(),
+                );
+                let definer_file = nodes[*definer].file_index;
+                let referrer_file = nodes[*referrer].file_index;
+                if definer_file != referrer_file {
+                    builder.insert(
+                        &nodes[definer_file].node_id,
+                        &nodes[referrer_file].node_id,
+                        ReviewRelationKind::SymbolDefUse,
+                        (*symbol).to_owned(),
+                        evidence,
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn path_suffixes(path: &str) -> Vec<&str> {
+    let mut suffixes = vec![path];
+    let mut remainder = path;
+    while let Some((_, tail)) = remainder.split_once('/') {
+        suffixes.push(tail);
+        remainder = tail;
+    }
+    suffixes
+}
+
+fn import_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
+    let mut by_suffix: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut by_script_key: BTreeMap<String, usize> = BTreeMap::new();
+    for (index, file) in files.iter().enumerate() {
+        for suffix in path_suffixes(file.path.as_str()) {
+            by_suffix.entry(suffix).or_insert(index);
+        }
+        by_script_key.entry(script_resolution_key(&file.path)).or_insert(index);
+    }
+    for (importer_index, file) in files.iter().enumerate() {
+        for section in &file.sections {
+            for specifier in &section.tokens.import_specifiers {
+                let mut target = None;
+                for candidate in rust_import_candidates(&file.path, specifier) {
+                    let matched = by_suffix.get(candidate.as_str()).copied();
+                    if matched.is_some() {
+                        target = matched;
+                        break;
+                    }
+                }
+                if target.is_none() {
+                    if let Some(resolved) = script_import_candidate(&file.path, specifier) {
+                        target = by_script_key
+                            .get(&resolved)
+                            .or_else(|| {
+                                by_script_key.get(&format!("{resolved}{SCRIPT_INDEX_SUFFIX}"))
+                            })
+                            .copied();
+                    }
+                }
+                let Some(target) = target.filter(|index| *index != importer_index) else {
+                    continue;
+                };
+                builder.insert(
+                    &nodes[target].node_id,
+                    &nodes[importer_index].node_id,
+                    ReviewRelationKind::ModuleImport,
+                    specifier.clone(),
+                    ReviewRelationEvidence::ImportSpecifier { specifier: specifier.clone() },
+                );
+            }
+        }
+    }
+}
+
+fn test_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
+    let mut subjects: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, file) in files.iter().enumerate() {
+        if test_kind(file.change_kind) {
+            continue;
+        }
+        if let Some(stem) = path_stem(&file.path) {
+            subjects.entry(stem).or_default().push(index);
+        }
+    }
+    for (test_index, file) in files.iter().enumerate() {
+        if !test_kind(file.change_kind) {
+            continue;
+        }
+        let Some(stem) = path_stem(&file.path) else {
+            continue;
+        };
+        let Some(candidates) = subjects.get(stem) else {
+            continue;
+        };
+        let Some(subject_index) = candidates
+            .iter()
+            .min_by_key(|index| (shared_directory(&files[**index].path, &file.path).len(), *index))
+        else {
+            continue;
+        };
+        let shared_prefix = shared_directory(&files[*subject_index].path, &file.path);
+        builder.insert(
+            &nodes[*subject_index].node_id,
+            &nodes[test_index].node_id,
+            ReviewRelationKind::TestSubject,
+            stem.to_owned(),
+            ReviewRelationEvidence::PathAffinity { shared_prefix },
+        );
+    }
+}
+
+fn derivation_relations(
+    files: &[FileFacts],
+    nodes: &[NodeFacts],
+    table: &ReviewOrderRuleTable,
+    builder: &mut RelationBuilder,
+) {
+    for rule in &table.derivations {
+        if !matches!(
+            rule.kind,
+            ReviewRelationKind::GeneratedFrom | ReviewRelationKind::ConfigConsumer
+        ) {
+            continue;
+        }
+        let sources = files
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| glob_matches(&rule.source_glob, &file.path))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let derived = files
+            .iter()
+            .enumerate()
+            .filter(|(_, file)| glob_matches(&rule.derived_glob, &file.path))
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let mut emitted = 0usize;
+        for source in &sources {
+            for target in &derived {
+                if emitted >= MAX_DERIVATION_PAIRS {
+                    break;
+                }
+                emitted = emitted.saturating_add(1);
+                builder.insert(
+                    &nodes[*source].node_id,
+                    &nodes[*target].node_id,
+                    rule.kind,
+                    format!("{}\u{1f}{}", rule.source_glob, rule.derived_glob),
+                    derivation_evidence(rule),
+                );
+            }
+        }
+    }
+}
+
+fn sibling_relations(files: &[FileFacts], nodes: &[NodeFacts], builder: &mut RelationBuilder) {
+    let incident = builder
+        .entries
+        .keys()
+        .flat_map(|(from, to, _)| [from.clone(), to.clone()])
+        .collect::<BTreeSet<_>>();
+    let mut by_directory: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+    for (index, file) in files.iter().enumerate() {
+        by_directory.entry(path_directory(&file.path)).or_default().push(index);
+    }
+    let mut pending = Vec::new();
+    for (index, file) in files.iter().enumerate() {
+        if incident.contains(&nodes[index].node_id) {
+            continue;
+        }
+        let directory = path_directory(&file.path);
+        let Some(partner) = by_directory
+            .get(directory)
+            .and_then(|group| group.iter().find(|candidate| **candidate != index))
+        else {
+            continue;
+        };
+        let (from, to) = match files[*partner].path < file.path {
+            true => (*partner, index),
+            false => (index, *partner),
+        };
+        pending.push((from, to, directory.to_owned()));
+    }
+    for (from, to, directory) in pending {
+        builder.insert(
+            &nodes[from].node_id,
+            &nodes[to].node_id,
+            ReviewRelationKind::SiblingPath,
+            directory.clone(),
+            ReviewRelationEvidence::PathAffinity { shared_prefix: directory },
+        );
+    }
+}
+
+fn derive_role(
+    facts: &NodeFacts,
+    incident: bool,
+    has_out: bool,
+    has_in: bool,
+    test_target: bool,
+) -> ReviewRole {
+    if !incident {
+        return ReviewRole::Isolated;
+    }
+    if test_kind(facts.change_kind) || test_target {
+        return ReviewRole::Test;
+    }
+    if derived_kind(facts.change_kind) {
+        return ReviewRole::Derived;
+    }
+    match (has_out, has_in) {
+        (true, false) => ReviewRole::Contract,
+        (false, true) => ReviewRole::Caller,
+        _ => ReviewRole::Core,
+    }
+}
+
+pub(crate) fn build(files: &[FileFacts], table: &ReviewOrderRuleTable) -> Result<RelationGraph> {
+    let nodes = build_nodes(files);
+    let file_nodes = files.len();
+    let mut builder = RelationBuilder::new();
+    symbol_relations(files, &nodes, file_nodes, table, &mut builder)?;
+    import_relations(files, &nodes, &mut builder);
+    test_relations(files, &nodes, &mut builder);
+    derivation_relations(files, &nodes, table, &mut builder);
+    sibling_relations(files, &nodes, &mut builder);
+
+    let index_of = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| (node.node_id.clone(), index))
+        .collect::<BTreeMap<_, _>>();
+    let mut relations = Vec::new();
+    let mut out_edges = vec![BTreeSet::new(); nodes.len()];
+    let mut in_edges = vec![BTreeSet::new(); nodes.len()];
+    let mut shared_symbols = vec![BTreeMap::new(); nodes.len()];
+    let mut evidence_by_edge = BTreeMap::new();
+    let mut test_targets = BTreeSet::new();
+    let mut incident = BTreeSet::new();
+    for ((from_node_id, to_node_id, kind), (_, evidence)) in builder.entries {
+        if relations.len() >= MAX_REVIEW_RELATIONS {
+            break;
+        }
+        let weight = relation_weight(table, kind)?;
+        let from = *index_of
+            .get(&from_node_id)
+            .ok_or_else(|| invalid("review relation source node is unavailable"))?;
+        let to = *index_of
+            .get(&to_node_id)
+            .ok_or_else(|| invalid("review relation target node is unavailable"))?;
+        out_edges[from].insert(Edge { target: to, kind, weight });
+        in_edges[to].insert(Edge { target: from, kind, weight });
+        incident.insert(from);
+        incident.insert(to);
+        if kind == ReviewRelationKind::TestSubject {
+            test_targets.insert(to);
+        }
+        if let ReviewRelationEvidence::SharedSymbol { symbol } = &evidence {
+            let counter = shared_symbols[from].entry(symbol.clone()).or_insert(0u32);
+            *counter = counter.saturating_add(1);
+        }
+        evidence_by_edge.insert((from, to, kind), evidence.clone());
+        relations.push(ReviewRelation { from_node_id, to_node_id, kind, weight, evidence });
+    }
+    let roles = nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            derive_role(
+                node,
+                incident.contains(&index),
+                !out_edges[index].is_empty(),
+                !in_edges[index].is_empty(),
+                test_targets.contains(&index),
+            )
+        })
+        .collect::<Vec<_>>();
+    Ok(RelationGraph {
+        nodes,
+        relations,
+        out_edges,
+        in_edges,
+        roles,
+        shared_symbols,
+        evidence: evidence_by_edge,
+        file_nodes,
+    })
+}

@@ -1,5 +1,8 @@
 use rusqlite::params;
-use shared_types::{AppSettings, SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab};
+use shared_types::{
+    AppSettings, ReviewOrderRuleOverride, ReviewOrderRuleTable, ReviewOrderRules, SurfaceDensity,
+    WorkspaceReview, WorkspaceSession, WorkspaceTab,
+};
 use store::{
     get_app_settings, get_workspace_session, open_app_sql_store, put_app_settings,
     put_workspace_session, sql_database_path, APP_SETTINGS_CURRENT_KEY,
@@ -55,6 +58,50 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
     let store = open_app_sql_store(root.path()).unwrap();
     assert_eq!(get_app_settings(&store).unwrap(), Some(settings));
     assert_eq!(get_workspace_session(&store).unwrap(), Some(saved));
+}
+
+fn populated_review_order_rules() -> ReviewOrderRules {
+    let global = ReviewOrderRuleTable {
+        maximum_symbol_fanout: ReviewOrderRuleTable::default().maximum_symbol_fanout + 1,
+        ..ReviewOrderRuleTable::default()
+    };
+    let override_table = ReviewOrderRuleTable {
+        minimum_stack_files: ReviewOrderRuleTable::default().minimum_stack_files + 1,
+        ..ReviewOrderRuleTable::default()
+    };
+    ReviewOrderRules {
+        global,
+        overrides: vec![ReviewOrderRuleOverride {
+            repository_remote_id: "owner/repo".to_string(),
+            table: override_table,
+        }],
+        ..ReviewOrderRules::default()
+    }
+}
+
+#[test]
+fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
+    let root = tempfile::tempdir().unwrap();
+    let settings = AppSettings {
+        general: shared_types::GeneralSettings { restore_session_on_launch: false },
+        appearance: shared_types::AppearanceSettings { density: SurfaceDensity::Comfortable },
+        review_order: populated_review_order_rules(),
+    };
+    {
+        let store = open_app_sql_store(root.path()).unwrap();
+        assert!(get_app_settings(&store).unwrap().is_none());
+        put_app_settings(&store, &settings).unwrap();
+    }
+    let store = open_app_sql_store(root.path()).unwrap();
+    let loaded = get_app_settings(&store).unwrap().unwrap();
+    assert_eq!(loaded, settings);
+    assert_eq!(loaded.review_order.overrides.len(), 1);
+    assert_eq!(loaded.review_order.overrides[0].repository_remote_id, "owner/repo".to_string());
+    assert_ne!(
+        loaded.review_order.global.digest(),
+        ReviewOrderRuleTable::default().digest(),
+        "the fixture must actually differ from the default global table"
+    );
 }
 
 #[test]

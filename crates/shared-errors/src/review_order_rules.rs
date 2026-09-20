@@ -1,4 +1,12 @@
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum ReviewOrderRuleSource {
+    #[error("the global review order rule table")]
+    Global,
+    #[error("the review order rule override for repository '{repository_remote_id}'")]
+    RepositoryOverride { repository_remote_id: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ReviewOrderRulesRejection {
     #[error("review order rule table version {version} is unsupported")]
     UnsupportedVersion { version: u32 },

@@ -11,7 +11,7 @@ use shared_errors::{Error, Result};
 use shared_types::{
     ConditionalValidatorRecord, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter,
     PrQuery, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
+    ReviewOrderRuleTable, SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
 };
 use tokio::sync::{mpsc, oneshot};
 
@@ -305,6 +305,17 @@ impl SqlStore {
         scope: ReviewAnalysisScope,
     ) -> Result<Option<ReviewAnalysis>> {
         self.call(move |connection| store::get_review_analysis(connection, &scope)).await
+    }
+
+    pub async fn get_review_analysis_for_rule_table(
+        &self,
+        scope: ReviewAnalysisScope,
+        table: ReviewOrderRuleTable,
+    ) -> Result<Option<ReviewAnalysis>> {
+        self.call(move |connection| {
+            store::get_review_analysis_for_rule_table(connection, &scope, &table)
+        })
+        .await
     }
 
     pub async fn current_review_analysis_scope(

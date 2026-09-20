@@ -1,0 +1,695 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use git2::{IndexAddOption, Repository, Signature};
+use review_analysis::{
+    analyze_pull_request, analyze_pull_request_with_rules, validate_review_analysis,
+    validate_review_analysis_with_rules,
+};
+use shared_errors::{Error, ReviewOrderRuleSource, ReviewOrderRulesRejection};
+use shared_types::{
+    provider::ProviderKind, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope,
+    ReviewDerivationRule, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
+    ReviewInventoryFile, ReviewNodeId, ReviewOrderReason, ReviewOrderRuleOverride,
+    ReviewOrderRuleTable, ReviewOrderRules, ReviewRelationKind, ReviewRole, ReviewSignalValue,
+    ReviewStack, ReviewStackCohesion, REVIEW_ORDER_RULE_TABLE_VERSION, REVIEW_SIGNALS,
+    REVIEW_SIGNAL_COUNT, UNRELATED_STACK_ID, UNRELATED_STACK_TITLE,
+};
+use tempfile::TempDir;
+
+const DOCS_PATH: &str = "docs/notes.md";
+const CALLER_ONE_PATH: &str = "src/caller_one.rs";
+const CALLER_TWO_PATH: &str = "src/caller_two.rs";
+const ENGINE_PATH: &str = "src/engine.rs";
+const TEST_PATH: &str = "tests/engine.rs";
+
+const FIXTURE_FILE_COUNT: usize = 5;
+const EXPECTED_RELATION_COUNT: usize = 7;
+const EXPECTED_FILE_RELATION_COUNT: usize = 5;
+const EXPECTED_SECTION_RELATION_COUNT: usize = 2;
+const EXPECTED_STACK_COUNT: usize = 2;
+const EXPECTED_RELATED_FILE_COUNT: usize = 4;
+const EXPECTED_SECTION_COUNT: usize = 6;
+const ENGINE_SECTION_COUNT: usize = 2;
+const ENGINE_PADDING_LINES: usize = 16;
+const SHARED_SYMBOL: &str = "compute_total";
+const SHARED_SYMBOL_DEPENDENTS: u32 = 2;
+const ENGINE_OUTGOING_RELATIONS: usize = 5;
+const SPECIFIC_SECTION_TITLES: usize = 3;
+
+const REPOSITORY_ID: &str = "repository-1";
+const OTHER_REPOSITORY_ID: &str = "repository-2";
+const SPLIT_STACK_MAXIMUM: u32 = 2;
+const SPLIT_STACK_COUNT: usize = 3;
+const SINGLE_FANOUT: u32 = 1;
+const REJECTED_FANOUT: u32 = 0;
+const UNMATCHED_SOURCE_GLOB: &str = "nothing/*.in";
+const UNMATCHED_DERIVED_GLOB: &str = "nothing/*.out";
+const DIGEST_MISMATCH: &str = "review analysis rule digest does not match the effective rules";
+
+struct Fixture {
+    directory: TempDir,
+    inventory: ReviewAnalysisInventory,
+}
+
+fn engine_source(first: &str, last: &str) -> String {
+    let mut lines = vec![first.to_string()];
+    for index in 0..ENGINE_PADDING_LINES {
+        lines.push(format!("    let padding_{index:02} = {index};"));
+    }
+    lines.push(last.to_string());
+    lines.push(String::new());
+    lines.join("\n")
+}
+
+fn sources(head: bool) -> Vec<(&'static str, String)> {
+    let docs = match head {
+        true => "New release note.\n",
+        false => "Old release note.\n",
+    };
+    let caller_one = match head {
+        true => "use crate::engine::compute_total;\npub fn run_one() -> u32 { compute_total(1) }\n",
+        false => "pub fn run_one() -> u32 { 0 }\n",
+    };
+    let caller_two = match head {
+        true => "use crate::engine::compute_total;\npub fn run_two() -> u32 { compute_total(2) }\n",
+        false => "pub fn run_two() -> u32 { 0 }\n",
+    };
+    let engine = match head {
+        true => engine_source(
+            "pub fn describe_total() -> u32 { 1 }",
+            "pub fn compute_total(count: u32) -> u32 { count }",
+        ),
+        false => engine_source(
+            "pub fn describe_total() -> u32 { 0 }",
+            "pub fn legacy_total(count: u32) -> u32 { count }",
+        ),
+    };
+    let engine_test = match head {
+        true => "fn total_is_stable() { assert_eq!(1, 1); }\n",
+        false => "fn total_was_stable() { assert_eq!(0, 0); }\n",
+    };
+    vec![
+        (DOCS_PATH, docs.to_string()),
+        (CALLER_ONE_PATH, caller_one.to_string()),
+        (CALLER_TWO_PATH, caller_two.to_string()),
+        (ENGINE_PATH, engine),
+        (TEST_PATH, engine_test.to_string()),
+    ]
+}
+
+fn write_files(root: &Path, files: &[(&'static str, String)]) {
+    for (path, content) in files {
+        let target = root.join(path);
+        fs::create_dir_all(target.parent().expect("fixture file has a parent"))
+            .expect("create fixture directory");
+        fs::write(target, content).expect("write fixture file");
+    }
+}
+
+fn commit(repository: &Repository, message: &str) -> String {
+    let mut index = repository.index().expect("open fixture index");
+    index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture files");
+    index.write().expect("write fixture index");
+    let tree_oid = index.write_tree().expect("write fixture tree");
+    let tree = repository.find_tree(tree_oid).expect("find fixture tree");
+    let signature = Signature::now("Fixture", "fixture@example.com").expect("fixture signature");
+    let parent = repository
+        .head()
+        .ok()
+        .and_then(|head| head.target())
+        .map(|oid| repository.find_commit(oid).expect("find fixture parent"));
+    let parents = parent.iter().collect::<Vec<_>>();
+    repository
+        .commit(Some("HEAD"), &signature, &signature, message, &tree, &parents)
+        .expect("commit fixture")
+        .to_string()
+}
+
+fn fixture() -> Fixture {
+    let directory = tempfile::tempdir().expect("create fixture directory");
+    let repository = Repository::init(directory.path()).expect("initialize fixture repository");
+    write_files(directory.path(), &sources(false));
+    let base_oid = commit(&repository, "base");
+    write_files(directory.path(), &sources(true));
+    let head_oid = commit(&repository, "head");
+    let files = sources(true)
+        .iter()
+        .enumerate()
+        .map(|(index, (path, _))| ReviewInventoryFile {
+            id: format!("file-{:04}", index + 1),
+            path: (*path).to_string(),
+            previous_path: None,
+            line_coverage: ReviewFileLineCoverage::Complete,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(files.len(), FIXTURE_FILE_COUNT);
+    Fixture {
+        directory,
+        inventory: ReviewAnalysisInventory {
+            scope: ReviewAnalysisScope {
+                provider_kind: ProviderKind::GitHub,
+                provider_account_id: "account-1".to_string(),
+                provider_repository_id: REPOSITORY_ID.to_string(),
+                pull_request_id: "pull-request-1".to_string(),
+                base_oid,
+                head_oid,
+            },
+            completeness: ReviewInventoryCompleteness::Complete,
+            files,
+        },
+    }
+}
+
+fn repository_path(fixture: &Fixture) -> String {
+    fixture.directory.path().to_string_lossy().into_owned()
+}
+
+fn analyze(fixture: &Fixture) -> ReviewAnalysis {
+    analyze_pull_request(&repository_path(fixture), &fixture.inventory)
+        .expect("analyze fixture pull request")
+}
+
+fn analyze_with(fixture: &Fixture, rules: &ReviewOrderRules) -> ReviewAnalysis {
+    let (table, source) = rules.resolve(REPOSITORY_ID);
+    analyze_pull_request_with_rules(&repository_path(fixture), &fixture.inventory, table, &source)
+        .expect("analyze fixture pull request with rules")
+}
+
+fn file_of<'a>(analysis: &'a ReviewAnalysis, path: &str) -> &'a ReviewFile {
+    analysis
+        .files
+        .iter()
+        .find(|file| file.path == path)
+        .unwrap_or_else(|| panic!("fixture analysis covers {path}"))
+}
+
+fn file_id(analysis: &ReviewAnalysis, path: &str) -> String {
+    file_of(analysis, path).id.clone()
+}
+
+fn file_node(analysis: &ReviewAnalysis, path: &str) -> ReviewNodeId {
+    ReviewNodeId::File { file_id: file_id(analysis, path) }
+}
+
+fn section_titles(analysis: &ReviewAnalysis, path: &str) -> Vec<String> {
+    file_of(analysis, path)
+        .section_tree
+        .as_ref()
+        .map(|tree| tree.sections.iter().map(|section| section.title.clone()).collect())
+        .unwrap_or_else(|| panic!("fixture analysis sections {path}"))
+}
+
+fn stack_of<'a>(analysis: &'a ReviewAnalysis, path: &str) -> &'a ReviewStack {
+    let id = file_id(analysis, path);
+    analysis
+        .stacks
+        .iter()
+        .find(|stack| stack.file_ids.contains(&id))
+        .unwrap_or_else(|| panic!("fixture analysis places {path} in a stack"))
+}
+
+fn defines_title() -> String {
+    format!("Defines {SHARED_SYMBOL} - used by {SHARED_SYMBOL_DEPENDENTS} changed hunks")
+}
+
+fn calls_title() -> String {
+    format!("Calls {SHARED_SYMBOL}, defined in engine.rs")
+}
+
+fn split_stack_table() -> ReviewOrderRuleTable {
+    ReviewOrderRuleTable { maximum_stack_files: SPLIT_STACK_MAXIMUM, ..Default::default() }
+}
+
+fn rules_with(
+    global: ReviewOrderRuleTable,
+    overrides: Vec<ReviewOrderRuleOverride>,
+) -> ReviewOrderRules {
+    ReviewOrderRules { version: REVIEW_ORDER_RULE_TABLE_VERSION, global, overrides }
+}
+
+#[test]
+fn relation_extraction_links_definition_import_and_test_edges() {
+    let fixture = fixture();
+    let analysis = analyze(&fixture);
+    let engine = file_node(&analysis, ENGINE_PATH);
+    let caller_one = file_node(&analysis, CALLER_ONE_PATH);
+    let caller_two = file_node(&analysis, CALLER_TWO_PATH);
+    let engine_test = file_node(&analysis, TEST_PATH);
+
+    assert_eq!(analysis.relations.len(), EXPECTED_RELATION_COUNT);
+    let file_relations = analysis
+        .relations
+        .iter()
+        .filter(|relation| {
+            matches!(relation.from_node_id, ReviewNodeId::File { .. })
+                && matches!(relation.to_node_id, ReviewNodeId::File { .. })
+        })
+        .count();
+    assert_eq!(file_relations, EXPECTED_FILE_RELATION_COUNT);
+    assert_eq!(
+        analysis.relations.len() - file_relations,
+        EXPECTED_SECTION_RELATION_COUNT,
+        "section level symbol edges are missing"
+    );
+
+    let triples = analysis
+        .relations
+        .iter()
+        .map(|relation| (relation.from_node_id.clone(), relation.to_node_id.clone(), relation.kind))
+        .collect::<BTreeSet<_>>();
+    assert_eq!(triples.len(), EXPECTED_RELATION_COUNT, "relations repeat a triple");
+    let expected = [
+        (engine.clone(), caller_one.clone(), ReviewRelationKind::SymbolDefUse),
+        (engine.clone(), caller_two.clone(), ReviewRelationKind::SymbolDefUse),
+        (engine.clone(), caller_one, ReviewRelationKind::ModuleImport),
+        (engine.clone(), caller_two, ReviewRelationKind::ModuleImport),
+        (engine, engine_test, ReviewRelationKind::TestSubject),
+    ];
+    assert_eq!(expected.len(), EXPECTED_FILE_RELATION_COUNT);
+    for triple in expected {
+        assert!(triples.contains(&triple), "an expected file relation is absent");
+    }
+
+    for relation in &analysis.relations {
+        assert!(
+            relation.kind.admits(&relation.evidence),
+            "relation evidence does not match its kind"
+        );
+        assert_ne!(relation.from_node_id, relation.to_node_id);
+        assert!(relation.weight > 0);
+    }
+
+    let mut previous: Option<(&ReviewNodeId, &ReviewNodeId, ReviewRelationKind)> = None;
+    let mut compared = 0usize;
+    for relation in &analysis.relations {
+        let current = (&relation.from_node_id, &relation.to_node_id, relation.kind);
+        if let Some(previous) = previous {
+            assert!(previous < current, "relations are not strictly increasing");
+            compared += 1;
+        }
+        previous = Some(current);
+    }
+    assert_eq!(compared, EXPECTED_RELATION_COUNT - 1);
+}
+
+#[test]
+fn roles_follow_the_surviving_relation_set() {
+    let fixture = fixture();
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.files.len(), FIXTURE_FILE_COUNT);
+    let expected = [
+        (ENGINE_PATH, ReviewRole::Contract),
+        (CALLER_ONE_PATH, ReviewRole::Caller),
+        (CALLER_TWO_PATH, ReviewRole::Caller),
+        (TEST_PATH, ReviewRole::Test),
+        (DOCS_PATH, ReviewRole::Isolated),
+    ];
+    assert_eq!(expected.len(), FIXTURE_FILE_COUNT);
+    for (path, role) in expected {
+        assert_eq!(file_of(&analysis, path).ranking.role, role, "unexpected role for {path}");
+    }
+}
+
+#[test]
+fn stack_grouping_separates_the_related_component_from_singletons() {
+    let fixture = fixture();
+    let analysis = analyze(&fixture);
+    assert_eq!(analysis.stacks.len(), EXPECTED_STACK_COUNT);
+
+    let related = stack_of(&analysis, ENGINE_PATH);
+    assert_eq!(related.file_ids.len(), EXPECTED_RELATED_FILE_COUNT);
+    assert_eq!(
+        related.title,
+        format!("{SHARED_SYMBOL} and its {SHARED_SYMBOL_DEPENDENTS} consumers")
+    );
+    match related.cohesion {
+        ReviewStackCohesion::RelationComponent { relation_count } => assert_eq!(
+            usize::try_from(relation_count).expect("relation count fits"),
+            EXPECTED_FILE_RELATION_COUNT
+        ),
+        _ => panic!("the related stack is not a relation component"),
+    }
+
+    let unrelated = stack_of(&analysis, DOCS_PATH);
+    assert_eq!(unrelated.id, UNRELATED_STACK_ID);
+    assert_eq!(unrelated.title, UNRELATED_STACK_TITLE);
+    assert_eq!(unrelated.cohesion, ReviewStackCohesion::Unrelated);
+    assert_eq!(unrelated.file_ids, vec![file_id(&analysis, DOCS_PATH)]);
+    assert_eq!(
+        analysis.stacks.last().map(|stack| stack.id.as_str()),
+        Some(UNRELATED_STACK_ID),
+        "the unrelated stack is not last"
+    );
+}
+
+#[test]
+fn dependency_order_places_the_definition_before_its_consumers() {
+    let fixture = fixture();
+    let analysis = analyze(&fixture);
+    let related = stack_of(&analysis, ENGINE_PATH);
+    assert_eq!(
+        related.file_ids,
+        vec![
+            file_id(&analysis, ENGINE_PATH),
+            file_id(&analysis, CALLER_ONE_PATH),
+            file_id(&analysis, CALLER_TWO_PATH),
+            file_id(&analysis, TEST_PATH),
+        ]
+    );
+
+    let expected = [
+        (
+            ENGINE_PATH,
+            0u32,
+            ReviewOrderReason::DefinesSharedSymbol {
+                symbol: SHARED_SYMBOL.to_string(),
+                dependent_count: SHARED_SYMBOL_DEPENDENTS,
+            },
+        ),
+        (
+            CALLER_ONE_PATH,
+            1,
+            ReviewOrderReason::FollowsDependency {
+                relation_kind: ReviewRelationKind::SymbolDefUse,
+                node_id: file_node(&analysis, ENGINE_PATH),
+            },
+        ),
+        (
+            CALLER_TWO_PATH,
+            2,
+            ReviewOrderReason::FollowsDependency {
+                relation_kind: ReviewRelationKind::SymbolDefUse,
+                node_id: file_node(&analysis, ENGINE_PATH),
+            },
+        ),
+        (
+            TEST_PATH,
+            3,
+            ReviewOrderReason::FollowsDependency {
+                relation_kind: ReviewRelationKind::TestSubject,
+                node_id: file_node(&analysis, ENGINE_PATH),
+            },
+        ),
+        (DOCS_PATH, 0, ReviewOrderReason::NoRelationEvidence),
+    ];
+    assert_eq!(expected.len(), FIXTURE_FILE_COUNT);
+    for (path, rank, reason) in expected {
+        let ranking = &file_of(&analysis, path).ranking;
+        assert_eq!(ranking.order_rank, rank, "unexpected rank for {path}");
+        assert_eq!(ranking.order_reason, reason, "unexpected reason for {path}");
+    }
+
+    let tree = analysis
+        .file_tree
+        .iter()
+        .find(|entry| entry.stack_id == related.id)
+        .expect("the related stack has a tree");
+    assert_eq!(tree.tree.branches.len(), EXPECTED_RELATED_FILE_COUNT - 1);
+    let engine_id = file_id(&analysis, ENGINE_PATH);
+    for branch in &tree.tree.branches {
+        assert_eq!(branch.parent_id, engine_id, "a branch does not root at the definition");
+    }
+}
+
+#[test]
+fn review_order_diverges_from_hunk_order_inside_a_file() {
+    let fixture = fixture();
+    let analysis = analyze(&fixture);
+    let sections = file_of(&analysis, ENGINE_PATH)
+        .section_tree
+        .as_ref()
+        .expect("the engine has a section tree");
+    assert_eq!(sections.sections.len(), ENGINE_SECTION_COUNT);
+    assert_eq!(
+        sections.sections.iter().map(|section| section.id.as_str()).collect::<Vec<_>>(),
+        vec!["section-0001", "section-0002"],
+        "sections are not in hunk order"
+    );
+    assert_eq!(
+        sections.sections.iter().map(|section| section.ranking.order_rank).collect::<Vec<_>>(),
+        vec![1, 0],
+        "review order does not diverge from hunk order"
+    );
+    assert_eq!(sections.branches.len(), ENGINE_SECTION_COUNT - 1);
+    let branch = sections.branches.first().expect("the engine section tree has a branch");
+    assert_eq!(branch.parent_id, "section-0002");
+    assert_eq!(branch.child_id, "section-0001");
+}
+
+#[test]
+fn titles_and_explanations_name_the_relation_that_placed_each_node() {
+    let fixture = fixture();
+    let analysis = analyze(&fixture);
+    let titles = [
+        (ENGINE_PATH, vec![None, Some(defines_title())]),
+        (CALLER_ONE_PATH, vec![Some(calls_title())]),
+        (CALLER_TWO_PATH, vec![Some(calls_title())]),
+        (TEST_PATH, vec![None]),
+        (DOCS_PATH, vec![None]),
+    ];
+    assert_eq!(titles.len(), FIXTURE_FILE_COUNT);
+    let mut population = 0usize;
+    let mut specific = 0usize;
+    for (path, expected) in titles {
+        let observed = section_titles(&analysis, path);
+        assert_eq!(observed.len(), expected.len(), "unexpected section count for {path}");
+        for (title, expectation) in observed.iter().zip(expected) {
+            population += 1;
+            match expectation {
+                Some(expectation) => {
+                    assert_eq!(*title, expectation, "unexpected section title for {path}");
+                    specific += 1;
+                }
+                None => assert!(
+                    title.starts_with('+'),
+                    "an unrelated section did not fall back to a line summary"
+                ),
+            }
+        }
+    }
+    assert_eq!(population, EXPECTED_SECTION_COUNT);
+    assert_eq!(specific, SPECIFIC_SECTION_TITLES);
+
+    assert_eq!(
+        file_of(&analysis, ENGINE_PATH).explanation,
+        format!("Read engine.rs first: {ENGINE_OUTGOING_RELATIONS} changed hunks depend on it.")
+    );
+    assert_eq!(
+        file_of(&analysis, DOCS_PATH).explanation,
+        "notes.md has no relation to the rest of the change (2 lines)."
+    );
+    assert_eq!(
+        file_of(&analysis, TEST_PATH).explanation,
+        "engine.rs states the expected behavior of the change."
+    );
+}
+
+#[test]
+fn score_breakdowns_are_canonical_and_sum_to_the_score() {
+    let fixture = fixture();
+    let analysis = analyze(&fixture);
+    let mut population = 0usize;
+    for file in &analysis.files {
+        population += 1;
+        assert_eq!(file.ranking.score_breakdown.len(), REVIEW_SIGNAL_COUNT);
+        let mut total = 0i64;
+        for (component, signal) in file.ranking.score_breakdown.iter().zip(REVIEW_SIGNALS) {
+            assert_eq!(component.signal, signal, "score breakdown is not canonical");
+            match component.value {
+                ReviewSignalValue::Available { raw_value } => {
+                    assert!((0..=signal.maximum_raw_value()).contains(&raw_value));
+                    assert_eq!(component.contribution, raw_value * component.weight);
+                }
+                ReviewSignalValue::Unavailable => assert_eq!(component.contribution, 0),
+            }
+            total += component.contribution;
+        }
+        assert_eq!(total, file.ranking.score, "score does not match its breakdown");
+    }
+    assert_eq!(population, FIXTURE_FILE_COUNT);
+}
+
+#[test]
+fn analysis_is_deterministic_across_runs_and_inventory_order() {
+    let fixture = fixture();
+    let first = analyze(&fixture);
+    let second = analyze(&fixture);
+    assert_eq!(first, second, "two runs over one input disagree");
+    assert_eq!(first.files.len(), FIXTURE_FILE_COUNT);
+    assert_eq!(first.relations.len(), EXPECTED_RELATION_COUNT);
+
+    let mut reversed = fixture.inventory.clone();
+    reversed.files.reverse();
+    assert_eq!(reversed.files.len(), FIXTURE_FILE_COUNT);
+    assert_ne!(reversed.files, fixture.inventory.files);
+    let shuffled = analyze_pull_request(&repository_path(&fixture), &reversed)
+        .expect("analyze the reordered inventory");
+    assert_eq!(first, shuffled, "inventory order changed the analysis");
+
+    validate_review_analysis(&repository_path(&fixture), &first, &fixture.inventory)
+        .expect("the analysis validates against its inventory");
+}
+
+#[test]
+fn a_repository_override_replaces_the_global_table() {
+    let fixture = fixture();
+    let global_only = rules_with(split_stack_table(), Vec::new());
+    let split = analyze_with(&fixture, &global_only);
+    assert_eq!(split.stacks.len(), SPLIT_STACK_COUNT);
+
+    let overridden = rules_with(
+        split_stack_table(),
+        vec![ReviewOrderRuleOverride {
+            repository_remote_id: REPOSITORY_ID.to_string(),
+            table: ReviewOrderRuleTable::default(),
+        }],
+    );
+    let restored = analyze_with(&fixture, &overridden);
+    assert_eq!(restored.stacks.len(), EXPECTED_STACK_COUNT);
+    assert_eq!(
+        overridden.resolve(REPOSITORY_ID).0.digest(),
+        ReviewOrderRuleTable::default().digest(),
+        "the override did not replace the global table"
+    );
+
+    let other_repository = rules_with(
+        split_stack_table(),
+        vec![ReviewOrderRuleOverride {
+            repository_remote_id: OTHER_REPOSITORY_ID.to_string(),
+            table: ReviewOrderRuleTable::default(),
+        }],
+    );
+    let unaffected = analyze_with(&fixture, &other_repository);
+    assert_eq!(unaffected.stacks.len(), SPLIT_STACK_COUNT);
+    assert_eq!(unaffected.stacks, split.stacks);
+    assert_eq!(
+        other_repository.resolve(REPOSITORY_ID).0.digest(),
+        split_stack_table().digest(),
+        "an override for another repository displaced the global table"
+    );
+}
+
+#[test]
+fn the_symbol_fanout_cap_drops_over_shared_symbols() {
+    let fixture = fixture();
+    let capped = rules_with(
+        ReviewOrderRuleTable { maximum_symbol_fanout: SINGLE_FANOUT, ..Default::default() },
+        Vec::new(),
+    );
+    let analysis = analyze_with(&fixture, &capped);
+    assert!(!analysis.relations.is_empty(), "the capped analysis produced no relations");
+    assert!(analysis.relations.len() < EXPECTED_RELATION_COUNT, "the fanout cap dropped nothing");
+    assert!(
+        !analysis
+            .relations
+            .iter()
+            .any(|relation| relation.kind == ReviewRelationKind::SymbolDefUse),
+        "an over-shared symbol survived the fanout cap"
+    );
+    assert!(
+        analysis.relations.iter().any(|relation| relation.kind == ReviewRelationKind::ModuleImport),
+        "the fanout cap removed unrelated relation kinds"
+    );
+}
+
+#[test]
+fn a_rejection_names_the_table_it_came_from() {
+    let fixture = fixture();
+    let path = repository_path(&fixture);
+    let rejected_table =
+        ReviewOrderRuleTable { maximum_symbol_fanout: REJECTED_FANOUT, ..Default::default() };
+
+    let invalid_global = rules_with(rejected_table.clone(), Vec::new());
+    let (global_table, global_source) = invalid_global.resolve(REPOSITORY_ID);
+    match analyze_pull_request_with_rules(&path, &fixture.inventory, global_table, &global_source) {
+        Err(Error::ReviewOrderRules { table_source, reason }) => {
+            assert_eq!(table_source, ReviewOrderRuleSource::Global);
+            assert_eq!(
+                reason,
+                ReviewOrderRulesRejection::SymbolFanoutOutOfRange { maximum: REJECTED_FANOUT }
+            );
+        }
+        other => panic!("an invalid global table was not rejected as global: {other:?}"),
+    }
+
+    let invalid_override = rules_with(
+        ReviewOrderRuleTable::default(),
+        vec![ReviewOrderRuleOverride {
+            repository_remote_id: REPOSITORY_ID.to_string(),
+            table: rejected_table,
+        }],
+    );
+    let (override_table, override_source) = invalid_override.resolve(REPOSITORY_ID);
+    match analyze_pull_request_with_rules(
+        &path,
+        &fixture.inventory,
+        override_table,
+        &override_source,
+    ) {
+        Err(Error::ReviewOrderRules { table_source, reason }) => {
+            assert_eq!(
+                table_source,
+                ReviewOrderRuleSource::RepositoryOverride {
+                    repository_remote_id: REPOSITORY_ID.to_string()
+                }
+            );
+            assert_eq!(
+                reason,
+                ReviewOrderRulesRejection::SymbolFanoutOutOfRange { maximum: REJECTED_FANOUT }
+            );
+        }
+        other => panic!("an invalid override was not rejected as an override: {other:?}"),
+    }
+}
+
+#[test]
+fn cache_validation_keys_on_the_rule_digest_not_the_rule_version() {
+    let fixture = fixture();
+    let path = repository_path(&fixture);
+    let defaults = ReviewOrderRules::default();
+    let analysis = analyze_with(&fixture, &defaults);
+    let (defaults_table, defaults_source) = defaults.resolve(REPOSITORY_ID);
+    validate_review_analysis_with_rules(
+        &path,
+        &analysis,
+        &fixture.inventory,
+        defaults_table,
+        &defaults_source,
+    )
+    .expect("the analysis validates against the rules that produced it");
+
+    let inert_rule = rules_with(
+        ReviewOrderRuleTable {
+            derivations: vec![ReviewDerivationRule {
+                kind: ReviewRelationKind::GeneratedFrom,
+                source_glob: UNMATCHED_SOURCE_GLOB.to_string(),
+                derived_glob: UNMATCHED_DERIVED_GLOB.to_string(),
+            }],
+            ..Default::default()
+        },
+        Vec::new(),
+    );
+    let rebuilt = analyze_with(&fixture, &inert_rule);
+    assert_eq!(rebuilt.order_rule_version, analysis.order_rule_version);
+    assert_ne!(
+        rebuilt.order_rule_digest, analysis.order_rule_digest,
+        "an inert rule change left the digest unchanged"
+    );
+    assert_eq!(rebuilt.relations.len(), EXPECTED_RELATION_COUNT);
+    assert_eq!(rebuilt.stacks, analysis.stacks);
+    assert_eq!(rebuilt.relations, analysis.relations);
+
+    let (inert_table, inert_source) = inert_rule.resolve(REPOSITORY_ID);
+    match validate_review_analysis_with_rules(
+        &path,
+        &analysis,
+        &fixture.inventory,
+        inert_table,
+        &inert_source,
+    ) {
+        Err(Error::Validation { reason }) => assert_eq!(reason, DIGEST_MISMATCH),
+        other => panic!("a stale rule digest was accepted: {other:?}"),
+    }
+}

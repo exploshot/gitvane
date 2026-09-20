@@ -1,0 +1,2 @@
+-- see NGG-323
+SELECT 1;

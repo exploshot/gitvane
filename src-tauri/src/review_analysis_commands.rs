@@ -12,21 +12,22 @@ use providers::review_capture::{
     ReviewComparisonBaseSource, ReviewInventoryTruncation, ReviewPatchCoverage,
 };
 use review_analysis::{
-    analyze_pull_request as analyze, rank_pull_request_inbox as rank_cached_pull_request_inbox,
+    analyze_pull_request_with_rules, rank_pull_request_inbox as rank_cached_pull_request_inbox,
     reconcile_review_capture, InboxRankingContext, InboxRankingInput, InboxRankingWeights,
     ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
     ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
 };
-use shared_errors::{Error, ReviewCaptureRejection};
+use shared_errors::{Error, ReviewCaptureRejection, ReviewOrderRuleSource};
 use shared_types::{
     DiffFile, InboxRanking, PrInboxBucket, PrInboxRow, ReviewAnalysis, ReviewAnalysisScope,
     ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, ReviewNodeId, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
+    ReviewNoTextualChangeReason, ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
 };
 use tauri::State;
 
 use crate::error::IpcError;
+use crate::ipc::blocking_store;
 use crate::ipc::dispatch::{
     admitted_worktree_for_common_directory, run_repository_operation, GitOperationKind,
 };
@@ -85,6 +86,25 @@ fn selector(target: &ResolvedReviewTarget) -> store::ReviewPublicationSelector {
         provider_repository_id: target.repository.id.as_str().to_string(),
         pull_request_id: target.pull_request.id.as_str().to_string(),
     }
+}
+
+async fn stored_review_order_rules(
+    store: &Arc<store::SqlStore>,
+) -> Result<ReviewOrderRules, IpcError> {
+    let store = Arc::clone(store);
+    match blocking_store(move || store::get_app_settings(store.as_ref())).await? {
+        Some(settings) => Ok(settings.review_order),
+        None => Ok(ReviewOrderRules::default()),
+    }
+}
+
+async fn review_order_table_for(
+    target: &ResolvedReviewTarget,
+    store: &Arc<store::SqlStore>,
+) -> Result<(ReviewOrderRuleTable, ReviewOrderRuleSource), IpcError> {
+    let stored = stored_review_order_rules(store).await?;
+    let (table, source) = stored.resolve(&target.repository.remote_repository_id);
+    Ok((table.clone(), source))
 }
 
 async fn resolve_review_target(
@@ -422,17 +442,26 @@ async fn publish_captured_review(
     baseline: store::ReviewPublicationBaseline,
     connection: Arc<crate::provider_commands::Connection>,
     captured: CapturedReview,
+    table: &ReviewOrderRuleTable,
+    table_source: &ReviewOrderRuleSource,
     store: &store::SqlStore,
 ) -> Result<ReviewAnalysis, IpcError> {
     let (capture, mut comparison) =
         captured_review(&target, &connection, captured).map_err(IpcError::from)?;
     let workdir = target.local_repo_path.clone();
+    let table = table.clone();
+    let table_source = table_source.clone();
     let (analysis, inventory, reconciliation_digest) = run_repository_operation(
         target.local_repo_path,
         GitOperationKind::Read,
         move || -> shared_errors::Result<_> {
             let reconciled = reconcile_review_capture(&workdir, capture)?;
-            let analysis = analyze(&workdir, &reconciled.inventory)?;
+            let analysis = analyze_pull_request_with_rules(
+                &workdir,
+                &reconciled.inventory,
+                &table,
+                &table_source,
+            )?;
             Ok((analysis, reconciled.inventory, reconciled.proof.digest))
         },
     )
@@ -617,7 +646,7 @@ async fn require_review_commits_present(
 
 pub(crate) async fn analyze_pull_request_impl(
     review: WorkspaceReview,
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     credentials: &Arc<dyn git_engine::CredentialSource>,
 ) -> Result<ReviewAnalysis, IpcError> {
@@ -625,8 +654,11 @@ pub(crate) async fn analyze_pull_request_impl(
     let connection =
         provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
     require_current_connection_ownership(provider, &review.connection_id, &target).await?;
-    if let Some(published) = published_review_analysis(&target, store).await? {
-        return Ok(published);
+    let (table, table_source) = review_order_table_for(&target, store).await?;
+    if let CachedReviewAnalysis::Fresh(published) =
+        published_review_analysis(&target, &table, store).await?
+    {
+        return Ok(*published);
     }
     let repository = identity::RepositoryIdentity::new(
         connection.adapter.scope().clone(),
@@ -670,19 +702,37 @@ pub(crate) async fn analyze_pull_request_impl(
         .await?;
     let baseline =
         store.snapshot_review_publication(selector(&target)).await.map_err(IpcError::from)?;
-    publish_captured_review(target, baseline, connection, captured, store).await
+    publish_captured_review(target, baseline, connection, captured, &table, &table_source, store)
+        .await
+}
+
+pub(crate) enum CachedReviewAnalysis {
+    Fresh(Box<ReviewAnalysis>),
+    Stale,
+    Absent,
 }
 
 async fn published_review_analysis(
     target: &ResolvedReviewTarget,
+    table: &ReviewOrderRuleTable,
     store: &store::SqlStore,
-) -> Result<Option<ReviewAnalysis>, IpcError> {
+) -> Result<CachedReviewAnalysis, IpcError> {
     let Some(scope) =
         store.current_review_analysis_scope(selector(target)).await.map_err(IpcError::from)?
     else {
-        return Ok(None);
+        return Ok(CachedReviewAnalysis::Absent);
     };
-    store.get_review_analysis(scope).await.map_err(IpcError::from)
+    let digest = table.digest();
+    match store.get_review_analysis_for_rule_table(scope.clone(), table.clone()).await {
+        Ok(Some(analysis)) => Ok(CachedReviewAnalysis::Fresh(Box::new(analysis))),
+        Ok(None) => Ok(CachedReviewAnalysis::Absent),
+        Err(error) => match store.get_review_analysis(scope).await.map_err(IpcError::from)? {
+            Some(published) if published.order_rule_digest != digest => {
+                Ok(CachedReviewAnalysis::Stale)
+            }
+            _ => Err(IpcError::from(error)),
+        },
+    }
 }
 
 #[tauri::command]
@@ -693,16 +743,20 @@ pub async fn analyze_pull_request(
     provider: State<'_, Arc<ProviderService>>,
     credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
 ) -> Result<ReviewAnalysis, IpcError> {
-    analyze_pull_request_impl(review, &store, &provider, &credentials).await
+    analyze_pull_request_impl(review, store.inner(), &provider, &credentials).await
 }
 
 pub(crate) async fn get_review_analysis_impl(
     review: WorkspaceReview,
-    store: &store::SqlStore,
+    store: &Arc<store::SqlStore>,
     provider: &ProviderService,
 ) -> Result<Option<ReviewAnalysis>, IpcError> {
     let target = resolve_review_target(&review, store, provider).await?;
-    published_review_analysis(&target, store).await
+    let (table, _table_source) = review_order_table_for(&target, store).await?;
+    match published_review_analysis(&target, &table, store).await? {
+        CachedReviewAnalysis::Fresh(analysis) => Ok(Some(*analysis)),
+        CachedReviewAnalysis::Stale | CachedReviewAnalysis::Absent => Ok(None),
+    }
 }
 
 #[tauri::command]
@@ -712,7 +766,7 @@ pub async fn get_review_analysis(
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
 ) -> Result<Option<ReviewAnalysis>, IpcError> {
-    get_review_analysis_impl(review, &store, &provider).await
+    get_review_analysis_impl(review, store.inner(), &provider).await
 }
 
 async fn store_review_density(

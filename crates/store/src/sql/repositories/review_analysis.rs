@@ -5,8 +5,9 @@ use shared_errors::{Error, Result};
 use shared_types::provider::ProviderKind;
 use shared_types::{
     ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
-    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewNodeId, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_JSON_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewNodeId, ReviewOrderRuleTable,
+    SetReviewDensityRequest, SetReviewNodeExpandedRequest, MAX_REVIEW_ANALYSIS_JSON_BYTES,
+    REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 
 use crate::sql::error::{bounded_value, map_backend_error};
@@ -39,6 +40,7 @@ const PUBLICATION_EPOCH_OVERFLOW: &str = "review publication lifetime epoch over
 const PROJECTION_GENERATION_OVERFLOW: &str = "review publication projection generation overflowed";
 const INVALID_CAPTURE: &str = "review analysis comparison capture is invalid";
 const INVALID_PROVENANCE: &str = "review analysis provenance is invalid";
+const STALE_ORDER_RULE_DIGEST: &str = "review analysis order rule digest no longer matches";
 const INELIGIBLE_PULL_REQUEST: &str = "review analysis pull request is not open";
 const RETENTION_DAYS: i64 = 90;
 const INVALID_RETENTION_DAYS: i64 = 7;
@@ -786,6 +788,27 @@ pub(crate) fn publish_review_analysis(
 }
 
 pub(crate) fn get_review_analysis(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+) -> Result<Option<ReviewAnalysis>> {
+    fetch_valid_review_analysis(connection, scope)
+}
+
+pub(crate) fn get_review_analysis_for_rule_table(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    table: &ReviewOrderRuleTable,
+) -> Result<Option<ReviewAnalysis>> {
+    let Some(analysis) = fetch_valid_review_analysis(connection, scope)? else {
+        return Ok(None);
+    };
+    if analysis.order_rule_digest != table.digest() {
+        return Err(invalid(STALE_ORDER_RULE_DIGEST));
+    }
+    Ok(Some(analysis))
+}
+
+fn fetch_valid_review_analysis(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<ReviewAnalysis>> {

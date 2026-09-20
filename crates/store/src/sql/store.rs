@@ -2,7 +2,8 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result, SavedPrViewRejection};
 use shared_types::{
     LocalPullRequestId, LocalRepositoryIdentity, PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
-    ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    ReviewAnalysisScope, ReviewDensity, ReviewOrderRuleTable, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest,
 };
 
 use crate::sql::error::{unwrap_transaction, write_transaction, SqlTransactionError};
@@ -186,6 +187,14 @@ pub fn get_review_analysis(
     scope: &ReviewAnalysisScope,
 ) -> Result<Option<ReviewAnalysis>> {
     review_analysis::get_review_analysis(connection, scope)
+}
+
+pub fn get_review_analysis_for_rule_table(
+    connection: &mut SqliteConnection,
+    scope: &ReviewAnalysisScope,
+    table: &ReviewOrderRuleTable,
+) -> Result<Option<ReviewAnalysis>> {
+    review_analysis::get_review_analysis_for_rule_table(connection, scope, table)
 }
 
 pub fn current_review_analysis_scope(

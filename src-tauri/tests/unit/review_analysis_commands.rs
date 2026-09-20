@@ -26,8 +26,9 @@ use serde_json::{json, Value};
 use shared_errors::{Error, ReviewCaptureRejection};
 use shared_types::{
     provider::{ProviderAccount, ProviderDeployment, ProviderKind as DtoProviderKind},
-    InboxSignalValue, ReviewAnalysisScope, ReviewDensity, ReviewNodeId, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest,
+    AppSettings, InboxSignalValue, ReviewAnalysisScope, ReviewDensity, ReviewNodeId,
+    ReviewOrderRuleOverride, ReviewOrderRuleTable, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, DEFAULT_MAX_SYMBOL_FANOUT,
 };
 use store::{
     CommitOid, CredentialReference, LocalDirectoryPath, ProviderAccountRecord, ProviderHost,
@@ -41,12 +42,15 @@ use crate::ipc::dispatch::{
     GrantSource,
 };
 
-use crate::error::refusal::{IpcRefusal, IpcReviewCaptureRefusal};
+use crate::error::refusal::{
+    IpcRefusal, IpcReviewCaptureRefusal, IpcReviewOrderRuleSource, IpcReviewOrderRulesRefusal,
+};
 use crate::error::{IpcError, IpcErrorCode};
 use crate::provider_commands::{Adapter, Connection};
 
 const ACCOUNT_ID: &str = "fixture-account";
 const REMOTE_REPOSITORY_ID: &str = "42";
+const UNRELATED_REMOTE_REPOSITORY_ID: &str = "43";
 const REMOTE_PULL_REQUEST_ID: &str = "900";
 const REMOTE_PULL_REQUEST_NUMERIC_ID: u64 = 900;
 const PULL_REQUEST_NUMBER: i32 = 7;
@@ -509,8 +513,15 @@ async fn a_capture_failing_the_target_guard_creates_no_comparison_or_analysis_ro
     let baseline = store.snapshot_review_publication(selector.clone()).await.unwrap();
     let mut foreign = capture(scope());
     foreign.identity.change_request_id = "wrong-pr".to_owned();
-    let result =
-        publish_captured_review(target, baseline, connection(&scope()), foreign, &store).await;
+    let result = publish_captured_review(
+        target,
+        baseline,
+        connection(&scope()),
+        foreign,
+        &ReviewOrderRules::default(),
+        &store,
+    )
+    .await;
     match result {
         Err(error) => {
             assert_eq!(ipc_capture_refusal(&error), IpcReviewCaptureRefusal::ChangeRequestMismatch)
@@ -1109,4 +1120,184 @@ async fn ranking_command_impl_uses_only_the_registered_cached_account_set() {
     let ranking = rank_pull_request_inbox_impl(&store, &provider).await.unwrap();
     assert!(ranking.rows.is_empty(), "an empty registered account set has no cached ranking rows");
     assert!(ranking.accounts.is_empty(), "an empty registered account set has no provider state");
+}
+
+fn rule_table_with_fanout(maximum_symbol_fanout: u32) -> ReviewOrderRuleTable {
+    ReviewOrderRuleTable { maximum_symbol_fanout, ..ReviewOrderRuleTable::default() }
+}
+
+fn rules_with_repository_override(
+    repository_remote_id: &str,
+    table: ReviewOrderRuleTable,
+) -> ReviewOrderRules {
+    ReviewOrderRules {
+        overrides: vec![ReviewOrderRuleOverride {
+            repository_remote_id: repository_remote_id.to_owned(),
+            table,
+        }],
+        ..ReviewOrderRules::default()
+    }
+}
+
+fn settings_with_global_fanout(maximum_symbol_fanout: u32) -> AppSettings {
+    AppSettings {
+        review_order: ReviewOrderRules {
+            global: rule_table_with_fanout(maximum_symbol_fanout),
+            ..ReviewOrderRules::default()
+        },
+        ..AppSettings::default()
+    }
+}
+
+fn ipc_order_rules_refusal(
+    error: &IpcError,
+) -> (IpcReviewOrderRuleSource, IpcReviewOrderRulesRefusal) {
+    assert_eq!(error.code, IpcErrorCode::ReviewOrderRulesRejected);
+    match error.refusal {
+        Some(IpcRefusal::ReviewOrderRules { table_source, reason }) => (table_source, reason),
+        ref other => panic!("expected a review order rules refusal payload, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_effective_rule_table_prefers_a_repository_override_over_the_global_table() {
+    let unconfigured = ReviewOrderRules::default();
+    assert!(unconfigured.overrides.is_empty(), "the unconfigured table carries no override");
+    let global_only = ReviewOrderRules {
+        global: rule_table_with_fanout(DEFAULT_MAX_SYMBOL_FANOUT + 1),
+        ..ReviewOrderRules::default()
+    };
+    let overridden = rules_with_repository_override(
+        REMOTE_REPOSITORY_ID,
+        rule_table_with_fanout(DEFAULT_MAX_SYMBOL_FANOUT + 2),
+    );
+    assert_eq!(overridden.overrides.len(), 1, "override resolution needs a populated override set");
+    let cases = [
+        (&unconfigured, DEFAULT_MAX_SYMBOL_FANOUT),
+        (&global_only, DEFAULT_MAX_SYMBOL_FANOUT + 1),
+        (&overridden, DEFAULT_MAX_SYMBOL_FANOUT + 2),
+    ];
+    assert_eq!(cases.len(), 3, "resolution must cover unconfigured, global and override tables");
+    for (rules, expected_fanout) in cases {
+        let (table, _source) = rules.resolve(REMOTE_REPOSITORY_ID);
+        assert_eq!(table.maximum_symbol_fanout, expected_fanout);
+    }
+    let (unrelated_table, _source) = overridden.resolve(UNRELATED_REMOTE_REPOSITORY_ID);
+    assert_eq!(
+        unrelated_table.maximum_symbol_fanout, DEFAULT_MAX_SYMBOL_FANOUT,
+        "an override must not reach a repository it does not name"
+    );
+}
+
+#[test]
+fn an_invalid_rule_table_refuses_and_names_the_source_it_came_from() {
+    let cases = [
+        (
+            ReviewOrderRules { global: rule_table_with_fanout(0), ..ReviewOrderRules::default() },
+            IpcReviewOrderRuleSource::Global,
+        ),
+        (
+            rules_with_repository_override(REMOTE_REPOSITORY_ID, rule_table_with_fanout(0)),
+            IpcReviewOrderRuleSource::RepositoryOverride,
+        ),
+    ];
+    assert_eq!(
+        cases.len(),
+        source_variant_count(
+            include_str!("../../src/error/refusal.rs"),
+            "IpcReviewOrderRuleSource"
+        ),
+        "every rule table source must have a refusal case"
+    );
+    for (rules, expected_source) in cases {
+        let (table, source) = rules.resolve(REMOTE_REPOSITORY_ID);
+        let rejection =
+            table.validated(&source).expect_err("a table outside the fanout bounds must refuse");
+        assert_eq!(
+            ipc_order_rules_refusal(&IpcError::from(rejection)),
+            (expected_source, IpcReviewOrderRulesRefusal::SymbolFanoutOutOfRange)
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_published_analysis() {
+    let directory = tempfile::tempdir().unwrap();
+    let worktree = directory.path().join("worktree");
+    std::fs::create_dir(&worktree).unwrap();
+    let (base, head) = committed_pair(&worktree);
+    let store = Arc::new(store::open_app_sql_store(&directory.path().join("app")).unwrap());
+    let target = target_with_head(head.clone());
+    store.upsert_provider_account(target.account.clone()).await.unwrap();
+    store.upsert_provider_repository(target.repository.clone()).await.unwrap();
+    store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
+    let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
+
+    let capture_script = || {
+        vec![
+            response(github_repository_for_capture()),
+            response(github_pull_for_capture(&head, 1)),
+            response(json!({"merge_base_commit":{"sha":base}})),
+            response(json!([github_changed_file()])),
+            response(github_pull_for_capture(&head, 1)),
+        ]
+    };
+    let capture_paths = vec![
+        "/repos/fixture/repository".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        "/repositories/42/pulls/7/files".to_owned(),
+        "/repositories/42/pulls/7".to_owned(),
+    ];
+    assert_eq!(capture_paths.len(), 5, "one capture must make every fenced request");
+    let transport = ScriptedTransport::new([capture_script(), capture_script()].concat());
+    let account_scope = scope();
+    let provider = connected_service(
+        Arc::clone(&store),
+        &target.account,
+        connection_with_transport(&account_scope, Arc::clone(&transport)),
+    )
+    .await;
+    let review = WorkspaceReview {
+        connection_id: "fixture-connection".to_owned(),
+        remote_id: REMOTE_REPOSITORY_ID.to_owned(),
+        full_path: "fixture/repository".to_owned(),
+        number: PULL_REQUEST_NUMBER as u64,
+    };
+
+    let published =
+        analyze_pull_request_impl(review.clone(), &store, &provider, &credentials()).await.unwrap();
+    assert_eq!(
+        published.order_rule_digest,
+        ReviewOrderRuleTable::default().digest(),
+        "an unconfigured repository publishes under the default table digest"
+    );
+    let warm =
+        analyze_pull_request_impl(review.clone(), &store, &provider, &credentials()).await.unwrap();
+    assert_eq!(warm, published, "an unchanged digest must serve the published analysis");
+    assert_eq!(
+        transport.requests.lock().unwrap().as_slice(),
+        capture_paths.as_slice(),
+        "a cache hit must not re-capture the review"
+    );
+
+    let changed = settings_with_global_fanout(DEFAULT_MAX_SYMBOL_FANOUT + 1);
+    assert_ne!(
+        changed.review_order.global.digest(),
+        published.order_rule_digest,
+        "the test settings must move the rule digest"
+    );
+    store::put_app_settings(&store, &changed).unwrap();
+    assert_eq!(
+        get_review_analysis_impl(review.clone(), &store, &provider).await.unwrap(),
+        None,
+        "a stale digest must not be served from the cache"
+    );
+    let recomputed =
+        analyze_pull_request_impl(review, &store, &provider, &credentials()).await.unwrap();
+    assert_eq!(recomputed.order_rule_digest, changed.review_order.global.digest());
+    assert_ne!(recomputed.order_rule_digest, published.order_rule_digest);
+    let recompute_paths = [capture_paths.clone(), capture_paths].concat();
+    assert_eq!(recompute_paths.len(), 10, "a recompute must repeat every fenced request");
+    transport.assert_paths(&recompute_paths);
 }

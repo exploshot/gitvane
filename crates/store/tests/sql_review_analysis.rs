@@ -7,16 +7,17 @@ use shared_types::{
     DiffSide, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewAnchor,
     ReviewChangeKind, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
     ReviewInventoryFile, ReviewLineUnavailableReason, ReviewNodeId, ReviewNodeRanking,
-    ReviewOrderRuleTable, ReviewPriority, ReviewSection, ReviewSectionTree, ReviewStack,
-    ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
+    ReviewOrderReason, ReviewOrderRuleTable, ReviewPriority, ReviewRelation,
+    ReviewRelationEvidence, ReviewRelationKind, ReviewRole, ReviewSection, ReviewSectionTree,
+    ReviewStack, ReviewStackCohesion, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
     SetReviewNodeExpandedRequest, REVIEW_ANALYSIS_SCHEMA_VERSION, REVIEW_ORDER_RULE_TABLE_VERSION,
 };
 use store::{
     advance_pull_request_head, apply_pull_request_inbox_page, begin_pull_request_inbox_sweep,
     begin_pull_request_refresh, current_review_analysis_scope,
     find_pull_request_by_provider_repository_and_number, get_review_analysis,
-    ingest_pull_request_page, list_configured_review_teammates, load_review_node_expansions,
-    publish_review_analysis, replace_configured_review_teammates,
+    get_review_analysis_for_rule_table, ingest_pull_request_page, list_configured_review_teammates,
+    load_review_node_expansions, publish_review_analysis, replace_configured_review_teammates,
     replace_current_review_comparison, review_density, save_review_analysis, set_review_density,
     set_review_node_expanded, snapshot_review_publication, upsert_pull_request,
     ProviderAccountRecord, ProviderRepositoryRecord, PullRequestInboxBucket,
@@ -123,6 +124,7 @@ fn analysis() -> ReviewAnalysis {
     ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
         order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
+        order_rule_digest: ReviewOrderRuleTable::default().digest(),
         scope: scope(),
         intent: "Review unavailable provider file".to_string(),
         summary: "The complete inventory retains unavailable line evidence.".to_string(),
@@ -172,6 +174,7 @@ fn section_analysis() -> ReviewAnalysis {
     ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_string(),
         order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
+        order_rule_digest: ReviewOrderRuleTable::default().digest(),
         scope: scope(),
         intent: "Review section expansion".to_string(),
         summary: "The section has a complete anchor.".to_string(),
@@ -219,6 +222,38 @@ fn section_analysis() -> ReviewAnalysis {
             stack_id: "section-stack".to_string(),
             tree: ReviewTree { branches: vec![] },
         }],
+    }
+}
+
+fn related_ranking(order_rank: u32) -> ReviewNodeRanking {
+    let mut value = ranking(order_rank);
+    value.role = ReviewRole::Core;
+    value.order_reason = ReviewOrderReason::RoleRank { role: ReviewRole::Core };
+    value
+}
+
+fn related_analysis() -> ReviewAnalysis {
+    let mut value = section_analysis();
+    value.relations = vec![ReviewRelation {
+        from_node_id: ReviewNodeId::File { file_id: "file-section".to_string() },
+        to_node_id: ReviewNodeId::Section {
+            file_id: "file-section".to_string(),
+            section_id: "section-main".to_string(),
+        },
+        kind: ReviewRelationKind::SiblingPath,
+        weight: 3,
+        evidence: ReviewRelationEvidence::PathAffinity { shared_prefix: "src".to_string() },
+    }];
+    value.files[0].ranking = related_ranking(0);
+    let section_tree = value.files[0].section_tree.as_mut().expect("section tree present");
+    section_tree.sections[0].ranking = related_ranking(0);
+    value
+}
+
+fn mutated_order_rule_table() -> ReviewOrderRuleTable {
+    ReviewOrderRuleTable {
+        maximum_symbol_fanout: ReviewOrderRuleTable::default().maximum_symbol_fanout + 1,
+        ..ReviewOrderRuleTable::default()
     }
 }
 
@@ -1897,5 +1932,78 @@ fn valid_open_analysis_retains_exactly_ninety_days_then_cascades_after_boundary(
             .expect("post-boundary valid-retention expansion lookup")
             .is_none(),
         "the unchanged open scope must lose expansions only after the row cascade"
+    );
+}
+
+#[test]
+fn v2_analysis_round_trips_relations_cohesion_ranking_and_order_rule_digest() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison projection saved");
+    let saved = related_analysis();
+    assert!(!saved.relations.is_empty(), "fixture must exercise a non-empty relation list");
+    save_review_analysis(
+        &mut connection,
+        &saved,
+        &section_inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("v2 analysis saved");
+    let loaded = get_review_analysis(&mut connection, &scope())
+        .expect("v2 analysis decoded")
+        .expect("v2 analysis present");
+    assert_eq!(loaded, saved, "every v2 field must round-trip through the SQL store unchanged");
+    assert_eq!(loaded.order_rule_digest, ReviewOrderRuleTable::default().digest());
+    assert_eq!(loaded.relations, saved.relations);
+    assert_eq!(
+        loaded.stacks[0].cohesion,
+        ReviewStackCohesion::PathAffinity { shared_prefix: "src".to_string() }
+    );
+    assert_eq!(loaded.files[0].ranking, saved.files[0].ranking);
+    assert_eq!(
+        loaded.files[0].section_tree.as_ref().expect("section tree present").sections[0].ranking,
+        related_ranking(0)
+    );
+}
+
+#[test]
+fn rule_table_digest_mismatch_is_a_stale_error_not_a_cache_miss() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let head = seeded_oid("b2");
+    seed_chain(&mut connection, &head);
+    replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
+        .expect("comparison projection saved");
+    save_review_analysis(
+        &mut connection,
+        &analysis(),
+        &inventory(),
+        &capture("main"),
+        BASE_TIMESTAMP,
+    )
+    .expect("analysis saved under the default order rule table");
+
+    let effective_table = ReviewOrderRuleTable::default();
+    assert_eq!(
+        get_review_analysis_for_rule_table(&mut connection, &scope(), &effective_table)
+            .expect("matching digest is served")
+            .expect("analysis present for the matching table"),
+        analysis()
+    );
+
+    let stale_table = mutated_order_rule_table();
+    assert_ne!(
+        stale_table.digest(),
+        effective_table.digest(),
+        "the fixture must actually change the digest to exercise staleness"
+    );
+    let result = get_review_analysis_for_rule_table(&mut connection, &scope(), &stale_table);
+    assert!(
+        result.is_err(),
+        "a digest mismatch must surface as a typed error, never Ok(None) or a silently served row"
     );
 }

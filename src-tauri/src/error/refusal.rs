@@ -2,7 +2,7 @@ use serde::Serialize;
 use specta::Type;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
-#[serde(tag = "kind", rename_all = "camelCase")]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
     Stash { reason: IpcStashRefusal },
     SubmoduleUrl { reason: IpcSubmoduleUrlRefusal },
@@ -15,7 +15,26 @@ pub enum IpcRefusal {
     BranchHygiene { reason: IpcBranchHygieneRefusal },
     BranchUpstream { reason: IpcBranchUpstreamRefusal },
     ReviewCapture { reason: IpcReviewCaptureRefusal },
-    ReviewOrderRules { reason: IpcReviewOrderRulesRefusal },
+    ReviewOrderRules { table_source: IpcReviewOrderRuleSource, reason: IpcReviewOrderRulesRefusal },
+}
+
+// see NGG-323: names which table a rule rejection came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcReviewOrderRuleSource {
+    Global,
+    RepositoryOverride,
+}
+
+impl From<&shared_errors::ReviewOrderRuleSource> for IpcReviewOrderRuleSource {
+    fn from(table_source: &shared_errors::ReviewOrderRuleSource) -> Self {
+        match table_source {
+            shared_errors::ReviewOrderRuleSource::Global => Self::Global,
+            shared_errors::ReviewOrderRuleSource::RepositoryOverride { .. } => {
+                Self::RepositoryOverride
+            }
+        }
+    }
 }
 
 // see NGG-323: mirrors shared_errors::ReviewOrderRulesRejection variant-for-variant.
@@ -734,8 +753,11 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::ReviewCapture { reason } => {
             Some(IpcRefusal::ReviewCapture { reason: reason.into() })
         }
-        shared_errors::Error::ReviewOrderRules { reason } => {
-            Some(IpcRefusal::ReviewOrderRules { reason: reason.into() })
+        shared_errors::Error::ReviewOrderRules { table_source, reason } => {
+            Some(IpcRefusal::ReviewOrderRules {
+                table_source: table_source.into(),
+                reason: reason.into(),
+            })
         }
         shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
         shared_errors::Error::BranchHygiene { reason } => {

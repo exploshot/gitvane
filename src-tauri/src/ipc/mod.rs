@@ -47,7 +47,7 @@ const REPOSITORY_SELECTION_NOT_A_PATH: &str =
 const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
-async fn blocking_store<T: Send + 'static>(
+pub(crate) async fn blocking_store<T: Send + 'static>(
     work: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
 ) -> Result<T, IpcError> {
     tokio::task::spawn_blocking(work)

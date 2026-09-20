@@ -499,3 +499,87 @@ fn review_capture_refusals_preserve_codes_and_serialize_only_discriminants() {
         );
     }
 }
+
+#[test]
+fn review_order_rule_refusals_preserve_codes_and_name_the_table_they_came_from() {
+    use shared_errors::{ReviewOrderRuleSource as Source, ReviewOrderRulesRejection as Reason};
+    let cases = [
+        (Reason::UnsupportedVersion { version: 2 }, "unsupportedVersion"),
+        (Reason::RelationWeightsNotCanonical, "relationWeightsNotCanonical"),
+        (Reason::SignalWeightsNotCanonical, "signalWeightsNotCanonical"),
+        (
+            Reason::RelationWeightOutOfRange { relation_kind: "sameSymbol".to_owned(), weight: 0 },
+            "relationWeightOutOfRange",
+        ),
+        (
+            Reason::SignalWeightOutOfRange { signal: "churn".to_owned(), weight: 0 },
+            "signalWeightOutOfRange",
+        ),
+        (
+            Reason::SignalWeightSignReversed { signal: "churn".to_owned(), weight: -1 },
+            "signalWeightSignReversed",
+        ),
+        (Reason::ScoreFloorsNotOrdered { primary: 1, secondary: 2 }, "scoreFloorsNotOrdered"),
+        (Reason::StackSizeBoundsInvalid { minimum: 9, maximum: 2 }, "stackSizeBoundsInvalid"),
+        (Reason::SymbolFanoutOutOfRange { maximum: 0 }, "symbolFanoutOutOfRange"),
+        (Reason::DerivationRuleCountExceeded { count: 2, limit: 1 }, "derivationRuleCountExceeded"),
+        (Reason::DerivationGlobRejected { glob: "../escape".to_owned() }, "derivationGlobRejected"),
+        (Reason::OverrideCountExceeded { count: 2, limit: 1 }, "overrideCountExceeded"),
+        (
+            Reason::OverrideRepositoryRepeated { repository_remote_id: "42".to_owned() },
+            "overrideRepositoryRepeated",
+        ),
+        (
+            Reason::OverrideRepositoryInvalid { repository_remote_id: String::new() },
+            "overrideRepositoryInvalid",
+        ),
+    ];
+    let rejection_count = source_variant_count(
+        include_str!("../../crates/shared-errors/src/review_order_rules.rs"),
+        "ReviewOrderRulesRejection",
+    );
+    assert!(rejection_count > 1, "a single-clause rule rejection cannot diagnose a refusal");
+    assert_eq!(cases.len(), rejection_count);
+    assert_eq!(
+        rejection_count,
+        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcReviewOrderRulesRefusal")
+    );
+    let sources = [
+        (Source::Global, "global"),
+        (
+            Source::RepositoryOverride { repository_remote_id: "42".to_owned() },
+            "repositoryOverride",
+        ),
+    ];
+    assert_eq!(
+        sources.len(),
+        source_variant_count(
+            include_str!("../../crates/shared-errors/src/review_order_rules.rs"),
+            "ReviewOrderRuleSource"
+        )
+    );
+    assert_eq!(
+        sources.len(),
+        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcReviewOrderRuleSource")
+    );
+    for (table_source, wire_source) in sources {
+        for (reason, wire_reason) in cases.clone() {
+            let error = Error::ReviewOrderRules { table_source: table_source.clone(), reason };
+            let message = error.to_string();
+            let ipc = IpcError::from(error);
+            assert_eq!(ipc.code, IpcErrorCode::ReviewOrderRulesRejected);
+            assert_eq!(
+                serde_json::to_value(ipc).unwrap(),
+                json!({
+                    "code": IpcErrorCode::ReviewOrderRulesRejected,
+                    "message": message,
+                    "refusal": {
+                        "kind": "reviewOrderRules",
+                        "tableSource": wire_source,
+                        "reason": wire_reason,
+                    },
+                })
+            );
+        }
+    }
+}

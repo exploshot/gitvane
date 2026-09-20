@@ -71,6 +71,7 @@ fn analysis() -> ReviewAnalysis {
     ReviewAnalysis {
         schema_version: REVIEW_ANALYSIS_SCHEMA_VERSION.to_owned(),
         order_rule_version: REVIEW_ORDER_RULE_TABLE_VERSION,
+        order_rule_digest: ReviewOrderRuleTable::default().digest(),
         scope: scope(),
         intent: "Make review ordering deterministic".to_owned(),
         summary: "The runtime change is reviewed before the binary asset.".to_owned(),
@@ -1335,8 +1336,8 @@ fn review_order_rules_round_trip_and_reject_every_broken_table() {
         table: ReviewOrderRuleTable { primary_score_floor: 40, ..ReviewOrderRuleTable::default() },
     });
     overridden.validated().expect("an override table replaces the global table");
-    assert_eq!(overridden.table_for("github:owner/repo").primary_score_floor, 40);
-    assert_eq!(overridden.table_for("github:owner/other"), &overridden.global);
+    assert_eq!(overridden.resolve("github:owner/repo").0.primary_score_floor, 40);
+    assert_eq!(overridden.resolve("github:owner/other").0, &overridden.global);
 
     let wrong_version = ReviewOrderRules {
         version: REVIEW_ORDER_RULE_TABLE_VERSION + 1,

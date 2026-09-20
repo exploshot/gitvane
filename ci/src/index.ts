@@ -381,7 +381,8 @@ export class Ci {
         '--test', 'sql_schema', '--test', 'sql_pull_request_sync', '--test', 'sql_migrations',
         '--test', 'sql_roundtrip', '--test', 'sql_types', '--test', 'sql_permissions',
         '--test', 'sql_worker', '--test', 'sql_backup', '--test', 'sql_invariants',
-        '--test', 'sql_schema_conformance', '--no-fail-fast'])
+        '--test', 'sql_schema_conformance', '--test', 'sql_review_analysis',
+        '--test', 'sql_migration_review_analysis', '--no-fail-fast'])
       .stdout()
   }
 

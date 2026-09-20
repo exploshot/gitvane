@@ -44,7 +44,8 @@ use crate::provider_commands::{Adapter, Connection};
 
 const ACCOUNT_ID: &str = "fixture-account";
 const REMOTE_REPOSITORY_ID: &str = "42";
-const REMOTE_PULL_REQUEST_ID: &str = "remote-pr";
+const REMOTE_PULL_REQUEST_ID: &str = "900";
+const REMOTE_PULL_REQUEST_NUMERIC_ID: u64 = 900;
 const PULL_REQUEST_NUMBER: i32 = 7;
 const BASE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_OID: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -72,16 +73,24 @@ impl HttpTransport for FixtureTransport {
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<TransportResult>>,
+    requests: Mutex<Vec<String>>,
 }
 
 impl ScriptedTransport {
     fn new(replies: Vec<TransportResult>) -> Arc<Self> {
-        Arc::new(Self { replies: Mutex::new(replies.into()) })
+        Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
+    }
+
+    fn assert_paths(&self, expected: &[String]) {
+        let actual = self.requests.lock().unwrap();
+        assert_eq!(actual.as_slice(), expected);
+        assert!(self.replies.lock().unwrap().is_empty(), "provider script not fully consumed");
     }
 }
 
 impl HttpTransport for ScriptedTransport {
-    fn send(&self, _request: Request) -> ResponseFuture<'_> {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        self.requests.lock().unwrap().push(request.url().path().to_owned());
         Box::pin(async move {
             self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
         })
@@ -258,7 +267,7 @@ async fn link_admitted_repository(
 
 fn github_pull_for_capture(head: &str, changed_files: u64) -> Value {
     json!({
-        "id": REMOTE_PULL_REQUEST_ID, "number": PULL_REQUEST_NUMBER,
+        "id": REMOTE_PULL_REQUEST_NUMERIC_ID, "number": PULL_REQUEST_NUMBER,
         "changed_files": changed_files, "title":"fixture review", "body":"fixture",
         "state":"open", "draft":false, "user":{"login":"fixture"},
         "head":{"repo":{"id":99,"full_name":"fork/repository"},"ref":"topic","sha":head},
@@ -438,6 +447,11 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
         Ok(_) => panic!("provider inventory refusal must not publish an analysis"),
     }
     assert_eq!(store.current_review_analysis_scope(selector(&target)).await.unwrap(), None);
+    transport.assert_paths(&vec![
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7".into(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+    ]);
 }
 
 #[tokio::test]
@@ -485,6 +499,15 @@ async fn analyze_command_capture_head_mismatch_writes_no_analysis() {
         Ok(_) => panic!("capture head mismatch must not publish an analysis"),
     }
     assert_eq!(store.current_review_analysis_scope(selector(&target)).await.unwrap(), None);
+    transport.assert_paths(&vec![
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7".into(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7/files".into(),
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7".into(),
+    ]);
 }
 
 #[tokio::test]
@@ -526,6 +549,15 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     assert_eq!(analysis.scope.base_oid, base);
     assert_eq!(analysis.scope.head_oid, head);
     assert_ne!(analysis.scope.base_oid, TARGET_TIP_OID);
+    transport.assert_paths(&vec![
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7".into(),
+        format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, head),
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7/files".into(),
+        "/repos/fixture/repository".into(),
+        "/repositories/42/pulls/7".into(),
+    ]);
     assert_eq!(
         get_review_analysis_impl(review, &store, &provider).await.unwrap(),
         Some(analysis.clone())

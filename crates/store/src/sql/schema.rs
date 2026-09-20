@@ -286,6 +286,20 @@ diesel::table! {
 }
 
 diesel::table! {
+    local_pull_request_projection (repository_identity, local_pull_request_id) {
+        repository_identity -> Text,
+        local_pull_request_id -> Text,
+        title -> Text,
+        state -> Text,
+        base_oid -> Text,
+        head_oid -> Text,
+        revision -> BigInt,
+        revision_oid -> Text,
+        projected_at -> BigInt,
+    }
+}
+
+diesel::table! {
     review_analysis (id) {
         id -> Text,
         provider_account_id -> Text,
@@ -520,6 +534,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     repository,
     repository_provider_link,
     review_draft,
+    local_pull_request_projection,
     review_analysis,
     review_analysis_configured_teammate,
     review_analysis_node_expansion,

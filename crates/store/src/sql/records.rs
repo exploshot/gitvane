@@ -11,6 +11,8 @@ use crate::sql::types::{
     StoredProviderKind, WorktreePresence,
 };
 
+use shared_types::LocalPullRequestRecord;
+
 pub const MAX_TEXT_FIELD_BYTES: usize = shared_types::PR_QUERY_MAX_TEXT_BYTES;
 pub const MAX_BODY_BYTES: usize = 65_536;
 pub const MIN_LINE_NUMBER: i32 = 1;
@@ -42,6 +44,12 @@ pub struct RepositoryRecord {
     pub display_name: String,
     pub last_opened_at: i64,
     pub pinned_rank: Option<i32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalPullRequestProjectionRecord {
+    pub record: LocalPullRequestRecord,
+    pub projected_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

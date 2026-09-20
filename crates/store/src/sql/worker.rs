@@ -9,7 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::{
-    ConditionalValidatorRecord, PrInboxFilter, PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
+    ConditionalValidatorRecord, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter,
+    PrQuery, ReviewAnalysis, ReviewAnalysisInventory,
     ReviewAnalysisScope, ReviewDensity, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
     ViewerTeams,
 };
@@ -41,7 +42,8 @@ use crate::sql::pull_request_sync::{
     PullRequestPage, PullRequestPageOutcome, PullRequestSyncScope, PullRequestSyncState,
 };
 use crate::sql::records::{
-    DraftCommentRecord, ProviderAccountRecord, ProviderRepositoryListing, ProviderRepositoryRecord,
+    DraftCommentRecord, LocalPullRequestProjectionRecord, ProviderAccountRecord,
+    ProviderRepositoryListing, ProviderRepositoryRecord,
     PullRequestRecord, RepositoryProviderLinkOutcome, RepositoryProviderLinkRecord,
     RepositoryRecord, ReviewDraftRecord, StoredDraftComment, WorktreeRecord,
 };
@@ -234,6 +236,46 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
 }
 
 impl SqlStore {
+    pub async fn upsert_local_pull_request_projection(
+        &self,
+        projection: LocalPullRequestProjectionRecord,
+    ) -> Result<()> {
+        self.call(move |connection| store::upsert_local_pull_request_projection(connection, &projection))
+            .await
+    }
+
+    pub async fn get_local_pull_request_projection(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        id: LocalPullRequestId,
+    ) -> Result<Option<LocalPullRequestProjectionRecord>> {
+        self.call(move |connection| {
+            store::get_local_pull_request_projection(connection, &repository_identity, &id)
+        })
+        .await
+    }
+
+    pub async fn list_local_pull_request_projections(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+    ) -> Result<Vec<LocalPullRequestProjectionRecord>> {
+        self.call(move |connection| {
+            store::list_local_pull_request_projections(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn delete_local_pull_request_projection(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        id: LocalPullRequestId,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::delete_local_pull_request_projection(connection, &repository_identity, &id)
+        })
+        .await
+    }
+
     pub async fn snapshot_review_publication(
         &self,
         selector: ReviewPublicationSelector,

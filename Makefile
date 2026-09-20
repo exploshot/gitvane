@@ -33,7 +33,7 @@ GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 
-.PHONY: fmt lint test test-fe verify-fast verify generate-types generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release
+.PHONY: fmt lint test test-fe verify-fast verify generate-types generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases
 
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
@@ -124,6 +124,11 @@ test-watch-recovery: gate-lock-acquire
 test-lease-contracts: gate-lock-acquire
 	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
 	$(DAGGER_RUN) lease-contracts --source=.
+
+.PHONY: test-repository-leases
+test-repository-leases: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) repository-lease-tests --source=. --run-id="$(LANE_RUN_ID)"
 
 .PHONY: test-daemon-lifecycle
 test-daemon-lifecycle: gate-lock-acquire

@@ -4,12 +4,17 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+lease-test-support = []
+
 [dependencies]
 agents = { workspace = true }
 notify = { workspace = true }
+rustix = { workspace = true, features = ["fs"] }
 specta = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+sha2 = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt"] }
 git-engine = { workspace = true }
 shared-errors = { workspace = true }

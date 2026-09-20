@@ -75,7 +75,7 @@ class SourceFilters(unittest.TestCase):
             arguments for arguments in public_source
             if '@argument({ ignore: SOURCE_IGNORE }) source: Directory' in arguments
         ]
-        self.assertEqual(len(public_source), 40)
+        self.assertEqual(len(public_source), 41)
         self.assertEqual(len(public_source), len(decorated))
         for argument in public_source:
             self.assertIn('@argument({ ignore: SOURCE_IGNORE }) source: Directory', argument)
@@ -89,8 +89,8 @@ class SourceFilters(unittest.TestCase):
             arguments for arguments in public_source
             if '@argument({ ignore: SOURCE_IGNORE }) source: Directory' in arguments
         ]
-        self.assertEqual(len(public_source), 40)
-        self.assertEqual(len(decorated), 39)
+        self.assertEqual(len(public_source), 41)
+        self.assertEqual(len(decorated), 40)
 
     def test_eslint_mount_preserves_all_config_exclusions(self):
         ignores = self.read_array((ROOT / 'eslint.config.js').read_text(), r'ignores:\s*(\[[^\]]*\])')
@@ -120,12 +120,16 @@ class SourceFilters(unittest.TestCase):
         runners = ts_source.lane_runners(body)
         self.assertGreater(len(runners), 0)
         self.assertEqual(runners.get('ciTests'), 'this.ciTests(source, runId)')
+        self.assertEqual(runners.get('repositoryLeaseTests'), 'this.repositoryLeaseTests(source, runId)')
+        self.assertIn("'--features', 'lease-test-support'", source)
+        self.assertIn("LANE_POPULATION, LANE_POPULATION_HEADERS", source)
         includes = self.ci_array('CI_TEST_SOURCE')
         self.assertIn('ci/tests/**', includes)
         self.assertIn('ci/src/index.ts', includes)
         self.assertIn('eslint.config.js', includes)
         self.assertIn('Makefile', includes)
         self.assertIn('ci-tests --source=.', (ROOT / 'Makefile').read_text())
+        self.assertIn('repository-lease-tests --source=.', (ROOT / 'Makefile').read_text())
 
     def test_missing_or_empty_ignore_lists_fail_the_regression(self):
         samples = ['', 'const SOURCE_IGNORE = []']

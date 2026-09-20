@@ -9,7 +9,7 @@ const stuck = () => new Promise(() => {})
 
 test('the production lane list runs the two longest lanes first', () => {
   assert.ok(VERIFY_LANE_NAMES.length > 0)
-  assert.equal(VERIFY_LANE_NAMES.length, 11)
+  assert.equal(VERIFY_LANE_NAMES.length, 12)
   assert.equal(VERIFY_LANE_NAMES[0], 'rust')
   assert.equal(VERIFY_LANE_NAMES[1], 'muslClippy')
 })

@@ -396,6 +396,15 @@ export class Ci {
       .stdout()
   }
 
+  @func()
+  async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+    const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'repository_leases', '--no-fail-fast']
+    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+      .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
+      .withExec([...CARGO_SNAPSHOT, 'test', ...leaseTestArguments])
+      .stdout()
+  }
+
   // NGG-302
   @func()
   async watchRecoveryTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
@@ -600,6 +609,7 @@ export class Ci {
       agentqWeb: () => this.agentqWeb(source, runId),
       tauriMcp: () => this.tauriMcpTests(source, runId),
       ciTests: () => this.ciTests(source, runId),
+      repositoryLeaseTests: () => this.repositoryLeaseTests(source, runId),
     }
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
       ? VERIFY_LANE_NAMES

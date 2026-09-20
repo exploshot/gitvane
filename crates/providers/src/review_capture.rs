@@ -132,7 +132,7 @@ pub enum ReviewCaptureRefusal {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReviewCaptureOutcome {
-    Captured(ProviderReviewCapture),
+    Captured(Box<ProviderReviewCapture>),
     Refused(ReviewCaptureRefusal),
 }
 
@@ -239,7 +239,7 @@ fn capture_outcome(
 ) -> ReviewCaptureOutcome {
     match collected.refusal {
         Some(refusal) => ReviewCaptureOutcome::Refused(refusal),
-        None => ReviewCaptureOutcome::Captured(ProviderReviewCapture {
+        None => ReviewCaptureOutcome::Captured(Box::new(ProviderReviewCapture {
             identity: before.identity,
             before: before.tuple,
             after,
@@ -248,7 +248,7 @@ fn capture_outcome(
             inventory_completeness: ReviewInventoryCompleteness::Complete,
             inventory_provenance: collected.provenance,
             files: collected.files,
-        }),
+        })),
     }
 }
 

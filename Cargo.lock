@@ -4336,6 +4336,7 @@ version = "0.1.0"
 dependencies = [
  "git-engine",
  "git2",
+ "sha2",
  "shared-errors",
  "shared-types",
  "tempfile",

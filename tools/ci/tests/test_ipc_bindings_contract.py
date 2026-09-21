@@ -9,7 +9,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "tools" / "ci" / "ipc_bindings_contract.py"
-COMMAND_COUNT = 203
+COMMAND_COUNT = 209
 MIN_BINDINGS_BYTES = 100_000
 BASELINE_COMMIT = "a" * 40
 REBASELINE_TICKET = "NGG-323"
@@ -128,13 +128,13 @@ class IpcBindingsContractTests(unittest.TestCase):
         self.artifact([f"command_{index:03}" for index in range(COMMAND_COUNT - 1)])
         result = self.capture()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("202 commands; expected 203", result.stderr)
+        self.assertIn("208 commands; expected 209", result.stderr)
 
     def test_historical_197_command_population_is_refused(self):
         self.artifact([f"command_{index:03}" for index in range(197)])
         result = self.capture()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("197 commands; expected 203", result.stderr)
+        self.assertIn("197 commands; expected 209", result.stderr)
 
     def test_abbreviated_baseline_commit_is_refused(self):
         self.artifact()
@@ -262,7 +262,7 @@ class IpcBindingsContractTests(unittest.TestCase):
         self.contract.write_text(json.dumps(value))
         result = self.check()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("commandCount must be 203", result.stderr)
+        self.assertIn("commandCount must be 209", result.stderr)
 
     def test_wrong_length_digest_and_inventory_are_refused(self):
         self.artifact()

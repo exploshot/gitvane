@@ -2,10 +2,11 @@
 
 NGG-475 freezes the full generated Tauri binding while command bodies move.
 Generated TypeScript remains ignored under NGG-32; the committed contract is a
-203-command inventory, byte length, and SHA-256 digest, captured from the
+209-command inventory, byte length, and SHA-256 digest, captured from the
 revision its `baselineCommit` names. The 203-command surface was approved at
 `f38bcf08035b423d53b72dfe67ecc980b34ed674`, including the five NGG-304
-local-review commands and the NGG-218 remote-branch resolver.
+local-review commands and the NGG-218 remote-branch resolver; NGG-178 adds
+the six dependency-insights commands.
 
 Capture against an explicit local ancestor:
 

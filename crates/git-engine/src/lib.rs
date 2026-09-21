@@ -19,6 +19,7 @@ mod history_edit;
 mod local_pull_request;
 #[cfg(unix)]
 pub mod managed_review;
+pub mod network_timeouts;
 mod patch;
 mod pull;
 mod rebase;

@@ -90,6 +90,10 @@ async fn release_remote_window(app: tauri::AppHandle, label: String) {
 }
 
 fn main() {
+    if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
+        eprintln!("fatal: {error}");
+        std::process::exit(1);
+    }
     #[cfg(target_os = "linux")]
     if let Err(error) = ngg::linux_display::initialize() {
         eprintln!("fatal: {error}");

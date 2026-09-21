@@ -514,3 +514,82 @@ fn failed_new_pair_preserves_published_pair() {
     );
     assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
 }
+
+#[test]
+fn stalled_repository_does_not_block_another_repository() {
+    const CHANNEL_TIMEOUT: Duration = Duration::from_secs(10);
+    const INDEPENDENT_FETCH_DEADLINE: Duration = Duration::from_secs(2);
+    let fixture = Arc::new(Fixture::new());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let first = Arc::clone(&fixture);
+    let worker = std::thread::spawn(move || {
+        ensure(
+            &first.root,
+            &first.request,
+            &ManagedReviewControl::new(),
+            &|repo, wanted, control| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(CHANNEL_TIMEOUT).unwrap();
+                first.fetch(repo, wanted, control)
+            },
+        )
+    });
+    entered_rx.recv_timeout(CHANNEL_TIMEOUT).unwrap();
+    let mut other = fixture.request.clone();
+    other.key = ManagedReviewKey::parse("github.com", "456").unwrap();
+    let result = ensure(
+        &fixture.root,
+        &other,
+        &ManagedReviewControl::with_deadline(Instant::now() + INDEPENDENT_FETCH_DEADLINE),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    );
+    release_tx.send(()).unwrap();
+    worker.join().unwrap().unwrap();
+    assert!(result.is_ok());
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 2);
+}
+
+#[test]
+fn pack_rollback_attempts_every_unlink_and_preserves_original_error() {
+    use git_engine::managed_review::managed_review_finish_pack_install;
+
+    let temp = tempfile::tempdir().unwrap();
+    fs::create_dir(temp.path().join("blocked.pack")).unwrap();
+    fs::write(temp.path().join("removable.idx"), b"index").unwrap();
+    let installed = vec!["blocked.pack".to_owned(), "removable.idx".to_owned()];
+    let mut attempted = Vec::new();
+    let result = managed_review_finish_pack_install(
+        Err(Error::ReviewRepository { reason: Rejection::CorruptRepository }),
+        &installed,
+        |name| {
+            attempted.push(name.to_owned());
+            fs::remove_file(temp.path().join(name))
+                .map_err(|_| Error::ReviewRepository { reason: Rejection::StorageUnavailable })
+        },
+    );
+    assert!(attempted.len() >= 2);
+    assert_eq!(attempted, installed);
+    assert_eq!(reason(result), Rejection::CorruptRepository);
+    assert!(temp.path().join("blocked.pack").is_dir());
+    assert!(!temp.path().join("removable.idx").exists());
+}
+
+#[test]
+fn first_advertisement_rejects_excessive_ref_count_and_name_bytes() {
+    use git_engine::managed_review::managed_review_check_advertisement;
+
+    const EXCESSIVE_REF_COUNT: usize = 100_001;
+    const EXCESSIVE_REF_BYTES: usize = 1025;
+    let names: Vec<_> =
+        (0..EXCESSIVE_REF_COUNT).map(|index| format!("refs/heads/branch-{index}")).collect();
+    assert!(names.len() >= 100_000);
+    assert_eq!(
+        reason(managed_review_check_advertisement(&names)),
+        Rejection::OverBudget { resource: Budget::ObjectCount }
+    );
+    let oversized = vec!["x".repeat(EXCESSIVE_REF_BYTES)];
+    assert!(!oversized.is_empty());
+    assert_eq!(reason(managed_review_check_advertisement(&oversized)), Rejection::InvalidLocator);
+    assert!(managed_review_check_advertisement(&names[..1]).is_ok());
+}

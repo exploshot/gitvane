@@ -15,8 +15,8 @@ use std::{
 };
 
 use git2::{
-    AutotagOption, Config, ErrorCode, FetchOptions, FetchPrune, ObjectType, Oid, ProxyOptions,
-    RemoteRedirect, Repository, RepositoryInitOptions,
+    AutotagOption, Config, Direction, ErrorCode, FetchOptions, FetchPrune, ObjectType, Oid,
+    ProxyOptions, RemoteRedirect, Repository, RepositoryInitOptions,
 };
 use rustix::fs::{
     flock, fstat, mkdirat, open, openat, statat, unlinkat, AtFlags, Dir, FileType, FlockOperation,
@@ -441,6 +441,14 @@ impl Lock {
             }
         }
     }
+    fn try_acquire(directory: &OwnedFd) -> Result<Option<Self>> {
+        let fd = openat(directory, ".", DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
+        match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => Ok(Some(Self(fd))),
+            Err(Errno::WOULDBLOCK) => Ok(None),
+            Err(error) => Err(storage(error)),
+        }
+    }
     fn descriptor(&self) -> &OwnedFd {
         &self.0
     }
@@ -562,18 +570,28 @@ fn prepare(
     control: &ManagedReviewControl,
     driver: &FetchDriver<'_>,
 ) -> Result<ManagedReviewLease> {
-    let lock = Lock::acquire(&root.directory, control)?;
-    verify_binding(&root.path, &root.directory)?;
-    let host = child_directory(&root.directory, request.key.host(), true)?;
     let path = root.path.join(request.key.host()).join(request.key.remote_id());
     let stage_name = format!("{}{STAGING_SUFFIX}", request.key.remote_id());
-    cleanup_stage(&host, &stage_name)?;
-    let before = usage(lock.descriptor())?;
-    if before.repositories >= MAX_SANDBOX_REPOSITORIES && !exists(&host, request.key.remote_id())? {
-        return Err(budget(Budget::RepositoryCount));
-    }
-    let directory = child_directory(&host, request.key.remote_id(), true)?;
-    verify_binding(&path, &directory)?;
+    let (root_lock, host, directory, _repository_lock, before) = loop {
+        let root_lock = Lock::acquire(&root.directory, control)?;
+        verify_binding(&root.path, &root.directory)?;
+        let host = child_directory(&root.directory, request.key.host(), true)?;
+        let before = usage(root_lock.descriptor())?;
+        if before.repositories >= MAX_SANDBOX_REPOSITORIES
+            && !exists(&host, request.key.remote_id())?
+        {
+            return Err(budget(Budget::RepositoryCount));
+        }
+        let directory = child_directory(&host, request.key.remote_id(), true)?;
+        verify_binding(&path, &directory)?;
+        if let Some(repository_lock) = Lock::try_acquire(&directory)? {
+            cleanup_stage(&host, &stage_name)?;
+            let before = usage(root_lock.descriptor())?;
+            break (root_lock, host, directory, repository_lock, before);
+        }
+        drop(root_lock);
+        std::thread::sleep(LOCK_POLL_INTERVAL);
+    };
     let repo = open_or_init(&directory, &path, request)?;
     if pinned(&repo, request)? {
         verify_pair(&repo, request, control)?;
@@ -589,6 +607,7 @@ fn prepare(
     }
     let stage = child_directory(&host, &stage_name, true)?;
     let stage_path = root.path.join(request.key.host()).join(&stage_name);
+    drop(root_lock);
     let staged = open_or_init(&stage, &stage_path, request)?;
     let outcome = (|| {
         let mut missing = Vec::new();
@@ -666,13 +685,15 @@ pub fn open_managed_review_repository(
 ) -> Result<ManagedReviewLease> {
     request.kind()?;
     let control = ManagedReviewControl::new();
-    let _lock = Lock::acquire(&root.directory, &control)?;
+    let root_lock = Lock::acquire(&root.directory, &control)?;
     verify_binding(&root.path, &root.directory)?;
     let host = child_directory(&root.directory, request.key.host(), false)?;
     let directory = child_directory(&host, request.key.remote_id(), false)?;
     let path = root.path.join(request.key.host()).join(request.key.remote_id());
     verify_binding(&path, &directory)?;
-    usage(&root.directory)?;
+    drop(root_lock);
+    let _repository_lock = Lock::acquire(&directory, &control)?;
+    usage(&directory)?;
     let repo = open_verified(&directory, &path, request)?;
     if !pinned(&repo, request)? {
         return Err(refused(Rejection::MissingCommit));
@@ -1020,12 +1041,32 @@ fn install_verified_pack(
         verify_pair(to, request, control)?;
         Ok(())
     })();
-    if outcome.is_err() {
-        for filename in installed {
-            unlinkat(&target_directory, filename.as_str(), AtFlags::empty()).map_err(storage)?;
-        }
+    finish_pack_install(outcome, &installed, |filename| {
+        unlinkat(&target_directory, filename, AtFlags::empty()).map_err(storage)
+    })
+}
+
+fn finish_pack_install(
+    outcome: Result<()>,
+    installed: &[String],
+    mut unlink: impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    if let Err(original) = outcome {
+        let failures: Vec<_> =
+            installed.iter().filter_map(|filename| unlink(filename).err()).collect();
+        drop(failures);
+        return Err(original);
     }
-    outcome
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_finish_pack_install(
+    outcome: Result<()>,
+    installed: &[String],
+    unlink: impl FnMut(&str) -> Result<()>,
+) -> Result<()> {
+    finish_pack_install(outcome, installed, unlink)
 }
 
 fn fetch(
@@ -1074,6 +1115,23 @@ fn fetch(
                 false
             }
         });
+        let mut connection = remote
+            .connect_auth_with_redirects(
+                Direction::Fetch,
+                session.callbacks(RemoteIntent::Fetch),
+                RemoteRedirect::None,
+            )
+            .map_err(|error| managed_fetch_error(session.error("managed_review_fetch", error)))?;
+        control.check()?;
+        let advertised = connection.list().map_err(|_| refused(Rejection::FetchRefused))?;
+        check_advertised_ref_count(advertised.len())?;
+        let mut bounded = Vec::with_capacity(advertised.len());
+        for reference in advertised {
+            let name = catch_unwind(AssertUnwindSafe(|| reference.name()))
+                .map_err(|_| refused(Rejection::InvalidLocator))?;
+            check_advertised_ref_name(name)?;
+            bounded.push((name.to_owned(), reference.oid()));
+        }
         let mut options = FetchOptions::new();
         options
             .remote_callbacks(callbacks)
@@ -1083,7 +1141,7 @@ fn fetch(
             .update_fetchhead(false)
             .follow_redirects(RemoteRedirect::None)
             .proxy_options(ProxyOptions::new());
-        let outcome = remote.download(&refs, Some(&mut options));
+        let outcome = connection.remote().download(&refs, Some(&mut options));
         drop(options);
         control.check()?;
         if let Some(reason) = failure.get() {
@@ -1107,22 +1165,43 @@ fn fetch(
                 }
             }
         }
-        let advertised = remote.list().map_err(|_| refused(Rejection::FetchRefused))?;
-        if advertised.len() > MAX_ADVERTISED_REFS {
-            return Err(budget(Budget::ObjectCount));
-        }
-        let mut bounded = Vec::with_capacity(advertised.len());
-        for reference in advertised {
-            let name = catch_unwind(AssertUnwindSafe(|| reference.name()))
-                .map_err(|_| refused(Rejection::InvalidLocator))?;
-            if name.len() > MAX_REF_BYTES {
-                return Err(refused(Rejection::InvalidLocator));
-            }
-            bounded.push((name.to_owned(), reference.oid()));
-        }
         refs = matching_fallback_refs(request, wanted, &bounded)?;
     }
     Err(refused(Rejection::FetchRefused))
+}
+
+fn check_advertised_ref_count(count: usize) -> Result<()> {
+    if count > MAX_ADVERTISED_REFS {
+        return Err(budget(Budget::ObjectCount));
+    }
+    Ok(())
+}
+
+fn check_advertised_ref_name(name: &str) -> Result<()> {
+    if name.len() > MAX_REF_BYTES {
+        return Err(refused(Rejection::InvalidLocator));
+    }
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_check_advertisement(names: &[String]) -> Result<()> {
+    check_advertised_ref_count(names.len())?;
+    for name in names {
+        check_advertised_ref_name(name)?;
+    }
+    Ok(())
+}
+
+fn managed_fetch_error(error: Error) -> Error {
+    match error {
+        Error::ReviewRepository { .. } => error,
+        Error::Authentication { .. } | Error::MissingCredential { .. } => {
+            refused(Rejection::CredentialUnavailable)
+        }
+        Error::Transport { .. } => refused(Rejection::Offline),
+        _ => refused(Rejection::FetchRefused),
+    }
 }
 
 fn matching_fallback_refs(

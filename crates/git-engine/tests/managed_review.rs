@@ -595,8 +595,15 @@ fn active_preparations_are_counted_before_fetch_starts() {
 
     let _hook_reset = HookReset;
     let (observed_tx, observed_rx) = std::sync::mpsc::channel();
+    const FIRST_INDEX: usize = 900001;
+    const SECOND_INDEX: usize = 900002;
+    const THIRD_INDEX: usize = 900003;
+    let first_remote_id = (STORAGE_FIXTURE_REMOTE_ID + FIRST_INDEX).to_string();
+    let second_remote_id = (STORAGE_FIXTURE_REMOTE_ID + SECOND_INDEX).to_string();
+    let expected_first = first_remote_id.clone();
+    let expected_second = second_remote_id.clone();
     managed_review_set_pre_stage_hook(Some(Arc::new(move |root, key| {
-        if !matches!(key.remote_id(), "900001" | "900002") {
+        if key.remote_id() != first_remote_id && key.remote_id() != second_remote_id {
             return;
         }
         let stage_exists =
@@ -614,7 +621,7 @@ fn active_preparations_are_counted_before_fetch_starts() {
     let first_release = Arc::clone(&release_rx);
     let first_entered = entered_tx.clone();
     let first_worker = std::thread::spawn(move || {
-        let request = storage_request(&first, 900001);
+        let request = storage_request(&first, FIRST_INDEX);
         ensure(&first.root, &request, &ManagedReviewControl::new(), &|repo, wanted, control| {
             first_entered.send(()).unwrap();
             first_release.lock().unwrap().recv().unwrap();
@@ -625,7 +632,7 @@ fn active_preparations_are_counted_before_fetch_starts() {
     let second_release = Arc::clone(&release_rx);
     let second_entered = entered_tx;
     let second_worker = std::thread::spawn(move || {
-        let request = storage_request(&second, 900002);
+        let request = storage_request(&second, SECOND_INDEX);
         ensure(&second.root, &request, &ManagedReviewControl::new(), &|repo, wanted, control| {
             second_entered.send(()).unwrap();
             second_release.lock().unwrap().recv().unwrap();
@@ -637,8 +644,8 @@ fn active_preparations_are_counted_before_fetch_starts() {
         observed_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap(),
     ];
     observed.sort_by(|left, right| left.0.cmp(&right.0));
-    assert_eq!(observed[0].0, "900001");
-    assert_eq!(observed[1].0, "900002");
+    assert_eq!(observed[0].0, expected_first);
+    assert_eq!(observed[1].0, expected_second);
     assert!(observed
         .iter()
         .all(|(_, stage_exists, root_lock_available)| { *stage_exists && !*root_lock_available }));
@@ -646,7 +653,7 @@ fn active_preparations_are_counted_before_fetch_starts() {
     let third_called = Arc::new(AtomicUsize::new(0));
     let third_called_in_driver = Arc::clone(&third_called);
     let third_worker = std::thread::spawn(move || {
-        let request = storage_request(&third, 900003);
+        let request = storage_request(&third, THIRD_INDEX);
         ensure(&third.root, &request, &ManagedReviewControl::new(), &|repo, wanted, control| {
             third_called_in_driver.fetch_add(1, Ordering::SeqCst);
             third.fetch(repo, wanted, control)

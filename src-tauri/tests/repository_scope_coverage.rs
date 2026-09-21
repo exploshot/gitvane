@@ -187,7 +187,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 32] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 33] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
@@ -227,6 +227,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 32] = [
     // see NGG-474
     ("../crates/workspace-runtime/src/transport.rs", "execute_admitted_guarded_transport"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "run_review_sandbox"),
+    (MANAGED_REVIEW_DISPATCH_SOURCE, "use"),
     // see NGG-323
     ("src/repository_provider_link_commands.rs", "snapshot_remote_branch_review_at"),
     // see NGG-323

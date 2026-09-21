@@ -1788,3 +1788,28 @@ async fn offline_preparation_retains_link_local_recovery() {
         ResolvedReviewRepository::Linked { .. }
     ));
 }
+
+#[test]
+fn managed_identity_normalizes_default_https_port_before_validation() {
+    let target = target();
+    let connection = connection(&scope());
+    let identity = managed_identity(&connection, &target.account, &target.repository).unwrap();
+    assert_eq!(identity.remote().url(), "https://github.com/fixture/repository.git");
+    assert_eq!(identity.key().host(), "github.com");
+    assert_eq!(identity.key().remote_id(), REMOTE_REPOSITORY_ID);
+    assert_eq!(identity.scope(), connection.adapter.scope());
+}
+
+#[test]
+fn managed_identity_rejects_foreign_account_before_preparation() {
+    let mut target = target();
+    target.account.remote_account_id = "foreign-account".to_owned();
+    let connection = connection(&scope());
+    let error = managed_identity(&connection, &target.account, &target.repository)
+        .map(|_| ())
+        .expect_err("foreign account must not receive a managed repository capability");
+    assert!(matches!(
+        error,
+        Error::ReviewRepository { reason: ReviewRepositoryRejection::IdentityMismatch }
+    ));
+}

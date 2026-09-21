@@ -1,4 +1,5 @@
 mod jobs;
+pub mod managed_review;
 use crate::error::IpcError;
 use crate::remote_connections::routing::{self as remote_routing, RemoteRoute};
 pub use jobs::{GitScheduler, JobContext, MutationInterruption, SchedulerLimits};
@@ -113,7 +114,6 @@ where
     scheduler().run(kind, None, None, move |_| operation()).await
 }
 
-// Budget only paths; the authority snapshot never becomes a wire capability.
 #[derive(Serialize)]
 struct AdmissionIdentity {
     local: PathBuf,

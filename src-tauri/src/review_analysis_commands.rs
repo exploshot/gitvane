@@ -31,6 +31,7 @@ use tauri::{ipc::Channel, State};
 
 use crate::error::IpcError;
 use crate::ipc::blocking_store;
+use crate::ipc::dispatch::managed_review::managed_request;
 use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
 use crate::provider_commands::{ConnectedAccountIdentity, ProviderService};
 use crate::pull_request_commands::normalize_pull_request;
@@ -38,7 +39,7 @@ use crate::pull_request_inbox_commands::{
     account_statuses, every_bucket_filter, provider_account_ids, PR_INBOX_BUCKETS,
 };
 use crate::review_repository::{
-    linked_repository, managed_identity, managed_request, progress as send_review_progress,
+    linked_repository, managed_identity, progress as send_review_progress,
     refused as repository_refused, ResolvedReviewRepository, ReviewRepositoryService,
 };
 
@@ -787,6 +788,7 @@ pub(crate) async fn analyze_pull_request_impl(
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysis, IpcError> {
+    send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
     let mut target = resolve_review_target(&review, store, provider).await?;
     let connection =
         provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
@@ -847,12 +849,13 @@ pub(crate) async fn analyze_pull_request_impl(
     {
         if published_scope_matches_capture(&published.scope, &captured).map_err(IpcError::from)? {
             revalidate_repository(&review, &target, store, provider).await?;
+            send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
             return Ok(*published);
         }
     }
     let baseline =
         store.snapshot_review_publication(selector(&target)).await.map_err(IpcError::from)?;
-    publish_captured_review(
+    let analysis = publish_captured_review(
         &target,
         baseline,
         connection,
@@ -861,7 +864,9 @@ pub(crate) async fn analyze_pull_request_impl(
         &table_source,
         ReviewPublicationContext { review: &review, store, provider },
     )
-    .await
+    .await?;
+    send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
+    Ok(analysis)
 }
 
 pub(crate) enum CachedReviewAnalysis {
@@ -912,18 +917,8 @@ pub async fn analyze_pull_request(
     credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<ReviewAnalysis, IpcError> {
-    send_review_progress(&progress, ReviewRepositoryPhase::Resolving)?;
-    let analysis = analyze_pull_request_impl(
-        review,
-        store.inner(),
-        &provider,
-        &credentials,
-        &service,
-        &progress,
-    )
-    .await?;
-    send_review_progress(&progress, ReviewRepositoryPhase::Complete)?;
-    Ok(analysis)
+    analyze_pull_request_impl(review, store.inner(), &provider, &credentials, &service, &progress)
+        .await
 }
 
 pub(crate) async fn get_review_analysis_impl(
@@ -933,6 +928,7 @@ pub(crate) async fn get_review_analysis_impl(
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<Option<ReviewAnalysis>, IpcError> {
+    send_review_progress(progress, ReviewRepositoryPhase::Resolving)?;
     let mut target = resolve_review_target(&review, store, provider).await?;
     let (table, _table_source) = review_order_table_for(&target, store).await?;
     let cached = published_review_analysis(&target, &table, store).await?;
@@ -953,6 +949,7 @@ pub(crate) async fn get_review_analysis_impl(
         provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
     prepare_repository(&mut target, &connection, scope, service, progress).await?;
     revalidate_repository(&review, &target, store, provider).await?;
+    send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
     match cached {
         CachedReviewAnalysis::Fresh(analysis) => Ok(Some(*analysis)),
         CachedReviewAnalysis::Stale | CachedReviewAnalysis::Absent => Ok(None),
@@ -968,11 +965,7 @@ pub async fn get_review_analysis(
     provider: State<'_, Arc<ProviderService>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<Option<ReviewAnalysis>, IpcError> {
-    send_review_progress(&progress, ReviewRepositoryPhase::Resolving)?;
-    let analysis =
-        get_review_analysis_impl(review, store.inner(), &provider, &service, &progress).await?;
-    send_review_progress(&progress, ReviewRepositoryPhase::Complete)?;
-    Ok(analysis)
+    get_review_analysis_impl(review, store.inner(), &provider, &service, &progress).await
 }
 
 async fn store_review_density(

@@ -72,6 +72,7 @@ const REMOTE_ROUTING_SOURCE: &str = "src/remote_routing.rs";
 const REMOTE_SERVICE_SOURCE: &str = "src/remote_connection_service.rs";
 const IPC_COMMAND_MODULE: &str = "src/ipc/mod.rs";
 const REVIEW_ANALYSIS_SOURCE: &str = "src/review_analysis_commands.rs";
+const MANAGED_REVIEW_DISPATCH_SOURCE: &str = "src/ipc/dispatch/managed_review.rs";
 const DELEGATED_ENGINE_COMMANDS: [(&str, &str, &str, &str); 1] = [(
     "analyze_pull_request",
     "analyze_pull_request_impl",
@@ -181,7 +182,14 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 26] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 33] = [
+    (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
+    (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
+    (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
+    (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_sandbox"),
+    (MANAGED_REVIEW_DISPATCH_SOURCE, "find_review_sandbox"),
+    (MANAGED_REVIEW_DISPATCH_SOURCE, "prepare_review_sandbox"),
+    (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     // see NGG-285
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
@@ -1517,8 +1525,8 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
         library.sites, expected,
         "{GIT_ENGINE} may only be named inside a closure passed to run_repository_operation or \
          run_repository_job. Every other site is listed in ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT and \
-         must be reached only from inside such a closure; a new entry means a Git path that the \
-         session grant check does not cover"
+         must retain their audited capability boundary; managed review uses a verified sandbox \
+         root and pinned request instead of a user checkout grant"
     );
 
     let helpers = engine_helper_names();
@@ -3225,4 +3233,60 @@ fn stack_reparent_exception_remains_a_pure_dto_transformation() {
     );
     let io: Block = syn::parse_quote!({ git_engine::StackRepository::open(repo, limit) });
     assert!(EngineScan::of_block(&io).engine_sites > 0);
+}
+
+#[test]
+fn managed_review_dispatch_requires_root_request_and_control_capabilities() {
+    const MINIMUM_MANAGED_DISPATCH_FUNCTIONS: usize = 5;
+    let source = parse(MANAGED_REVIEW_DISPATCH_SOURCE);
+    let functions = free_functions(&source);
+    assert!(functions.len() >= MINIMUM_MANAGED_DISPATCH_FUNCTIONS);
+    for (helper, engine, bindings) in [
+        ("open_review_sandbox", "open_managed_review_repository", vec!["root", "request"]),
+        ("find_review_sandbox", "find_managed_review_repository", vec!["root", "request"]),
+        (
+            "prepare_review_sandbox",
+            "ensure_managed_review_repository",
+            vec!["root", "request", "credentials", "control"],
+        ),
+    ] {
+        let function = functions.get(helper).expect("managed dispatch helper must exist");
+        assert_eq!(typed_parameter_names(&function.sig), bindings);
+        let parameters: Vec<_> = function.sig.inputs.iter().collect();
+        for (parameter, expected) in
+            parameters.iter().zip(["ManagedReviewRoot", "ManagedReviewRequest"])
+        {
+            let FnArg::Typed(argument) = parameter else { panic!("explicit capability required") };
+            let Type::Reference(reference) = argument.ty.as_ref() else {
+                panic!("borrowed capability required")
+            };
+            let Type::Path(path) = reference.elem.as_ref() else {
+                panic!("named capability required")
+            };
+            assert_eq!(path.path.segments.first().unwrap().ident, GIT_ENGINE);
+            assert_eq!(path.path.segments.last().unwrap().ident, expected);
+        }
+        assert_eq!(function.block.stmts.len(), 1);
+        let syn::Stmt::Expr(Expr::Call(call), None) = &function.block.stmts[0] else {
+            panic!("managed dispatcher must return the verified engine result directly")
+        };
+        let Expr::Path(path) = call.func.as_ref() else { panic!("engine function required") };
+        assert_eq!(path.path.segments.first().unwrap().ident, GIT_ENGINE);
+        assert_eq!(called_name(&call.func).as_deref(), Some(engine));
+        assert_eq!(call.args.len(), bindings.len());
+        for (argument, binding) in call.args.iter().zip(bindings) {
+            assert!(is_ident(argument, binding));
+        }
+    }
+    let startup = parse(BINARY_ROOT);
+    let startup_functions = free_functions(&startup);
+    let main = startup_functions.get("main").expect("startup must exist");
+    let syn::Stmt::Expr(Expr::If(initialization), _) = &main.block.stmts[0] else {
+        panic!("network globals must be initialized before runtime startup")
+    };
+    let calls = history_call_names(&Block {
+        brace_token: Default::default(),
+        stmts: vec![syn::Stmt::Expr((*initialization.cond).clone(), None)],
+    });
+    assert!(calls.contains("initialize_git_network"));
 }

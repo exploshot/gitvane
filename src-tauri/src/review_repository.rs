@@ -1,9 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use git_engine::{
-    ManagedReviewControl, ManagedReviewLease, ManagedReviewRequest, ManagedReviewRoot,
-};
 use providers::review_repository::{CachedReviewRepository, ReviewRepositoryIdentity};
 use shared_errors::{Error, ReviewRepositoryRejection};
 use shared_types::{ReviewAnalysisScope, ReviewRepositoryPhase, ReviewRepositoryProgress};
@@ -11,6 +8,10 @@ use tauri::ipc::Channel;
 use workspace_runtime::repository_scope::RepositoryAdmission;
 
 use crate::error::IpcError;
+use crate::ipc::dispatch::managed_review::{
+    find_review_sandbox, new_review_control, open_review_root, open_review_sandbox,
+    prepare_review_sandbox,
+};
 use crate::ipc::dispatch::{
     admitted_worktree_for_common_directory, repository_scope, run_repository_operation,
     GitOperationKind,
@@ -19,10 +20,10 @@ use crate::provider_commands::Connection;
 
 #[cfg(debug_assertions)]
 pub type PreparationDriver = dyn Fn(
-        &ManagedReviewRoot,
-        &ManagedReviewRequest,
-        &ManagedReviewControl,
-    ) -> shared_errors::Result<ManagedReviewLease>
+        &git_engine::ManagedReviewRoot,
+        &git_engine::ManagedReviewRequest,
+        &git_engine::ManagedReviewControl,
+    ) -> shared_errors::Result<git_engine::ManagedReviewLease>
     + Send
     + Sync;
 
@@ -39,7 +40,7 @@ pub(crate) struct ReviewLinkIdentity {
     canonical_git_dir: String,
 }
 
-struct PreparationCancellation(ManagedReviewControl);
+struct PreparationCancellation(git_engine::ManagedReviewControl);
 
 impl Drop for PreparationCancellation {
     fn drop(&mut self) {
@@ -53,9 +54,9 @@ pub(crate) enum ResolvedReviewRepository {
         link_identity: ReviewLinkIdentity,
     },
     Managed {
-        lease: Arc<ManagedReviewLease>,
-        root: Arc<ManagedReviewRoot>,
-        request: Arc<ManagedReviewRequest>,
+        lease: Arc<git_engine::ManagedReviewLease>,
+        root: Arc<git_engine::ManagedReviewRoot>,
+        request: Arc<git_engine::ManagedReviewRequest>,
         scope: ReviewAnalysisScope,
     },
 }
@@ -133,37 +134,10 @@ pub(crate) fn managed_identity(
         providers::contract::identity::RemoteRepositoryId::new(&cached.remote_id)?,
         providers::contract::identity::RepositoryLocator::parse(&cached.full_path)?,
     );
-    let web_url = format!(
-        "{}/{}",
-        scope.instance().web_origin().canonical().trim_end_matches('/'),
-        cached.full_path
-    );
-    ReviewRepositoryIdentity::derive(&cached, scope, &identity, &web_url)
-}
-
-pub(crate) fn managed_request(
-    identity: &ReviewRepositoryIdentity,
-    scope: &ReviewAnalysisScope,
-    number: u64,
-) -> shared_errors::Result<ManagedReviewRequest> {
-    let base = store::CommitOid::parse(&scope.base_oid)?;
-    let head = store::CommitOid::parse(&scope.head_oid)?;
-    Ok(ManagedReviewRequest {
-        key: identity.key().clone(),
-        remote: identity.remote().clone(),
-        base: base
-            .as_str()
-            .parse()
-            .map_err(|_| refused(ReviewRepositoryRejection::MissingCommit))?,
-        head: head
-            .as_str()
-            .parse()
-            .map_err(|_| refused(ReviewRepositoryRejection::MissingCommit))?,
-        head_ref: providers::review_capture::change_request_head_ref(
-            identity.scope().instance().kind(),
-            number,
-        ),
-    })
+    let full_path = identity.locator().full_path();
+    let segments: Vec<_> = full_path.split('/').collect();
+    let web_url = scope.instance().web_origin().resolve(&segments, &[])?;
+    ReviewRepositoryIdentity::derive(&cached, scope, &identity, web_url.as_str())
 }
 
 impl ReviewRepositoryService {
@@ -182,13 +156,13 @@ impl ReviewRepositoryService {
 
     pub(crate) async fn open(
         &self,
-        request: ManagedReviewRequest,
+        request: git_engine::ManagedReviewRequest,
         scope: ReviewAnalysisScope,
     ) -> Result<ResolvedReviewRepository, IpcError> {
         let app_data_dir = self.app_data_dir.clone();
         blocking(move || {
-            let root = Arc::new(ManagedReviewRoot::open(&app_data_dir)?);
-            let lease = git_engine::open_managed_review_repository(&root, &request)?;
+            let root = Arc::new(open_review_root(&app_data_dir)?);
+            let lease = open_review_sandbox(&root, &request)?;
             Ok(ResolvedReviewRepository::Managed {
                 lease: Arc::new(lease),
                 root,
@@ -201,15 +175,13 @@ impl ReviewRepositoryService {
 
     pub(crate) async fn find(
         &self,
-        request: ManagedReviewRequest,
+        request: git_engine::ManagedReviewRequest,
         scope: ReviewAnalysisScope,
     ) -> Result<Option<ResolvedReviewRepository>, IpcError> {
         let app_data_dir = self.app_data_dir.clone();
         blocking(move || {
-            let root = Arc::new(ManagedReviewRoot::open(&app_data_dir)?);
-            let Some(lease) =
-                git_engine::managed_review::find_managed_review_repository(&root, &request)?
-            else {
+            let root = Arc::new(open_review_root(&app_data_dir)?);
+            let Some(lease) = find_review_sandbox(&root, &request)? else {
                 return Ok(None);
             };
             Ok(Some(ResolvedReviewRepository::Managed {
@@ -224,34 +196,24 @@ impl ReviewRepositoryService {
 
     pub(crate) async fn prepare(
         &self,
-        request: ManagedReviewRequest,
+        request: git_engine::ManagedReviewRequest,
         scope: ReviewAnalysisScope,
         credentials: Arc<dyn git_engine::CredentialSource>,
     ) -> Result<ResolvedReviewRepository, IpcError> {
         let app_data_dir = self.app_data_dir.clone();
-        let cancellation = PreparationCancellation(ManagedReviewControl::new());
+        let cancellation = PreparationCancellation(new_review_control());
         let control = cancellation.0.clone();
         #[cfg(debug_assertions)]
         let preparer = self.preparer.clone();
         let result = blocking(move || {
-            let root = Arc::new(ManagedReviewRoot::open(&app_data_dir)?);
+            let root = Arc::new(open_review_root(&app_data_dir)?);
             #[cfg(debug_assertions)]
             let lease = match preparer {
                 Some(driver) => driver(&root, &request, &control)?,
-                None => git_engine::ensure_managed_review_repository(
-                    &root,
-                    &request,
-                    credentials.as_ref(),
-                    &control,
-                )?,
+                None => prepare_review_sandbox(&root, &request, credentials.as_ref(), &control)?,
             };
             #[cfg(not(debug_assertions))]
-            let lease = git_engine::ensure_managed_review_repository(
-                &root,
-                &request,
-                credentials.as_ref(),
-                &control,
-            )?;
+            let lease = prepare_review_sandbox(&root, &request, credentials.as_ref(), &control)?;
             Ok(ResolvedReviewRepository::Managed {
                 lease: Arc::new(lease),
                 root,
@@ -328,7 +290,7 @@ impl ResolvedReviewRepository {
                     repository_scope().validate_repository_admission(admission)?
                 }
                 Self::Managed { root, request, .. } => {
-                    let verified = git_engine::open_managed_review_repository(root, request)?;
+                    let verified = open_review_sandbox(root, request)?;
                     if verified.path() != repository.path() {
                         return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
                     }

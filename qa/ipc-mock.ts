@@ -1,8 +1,15 @@
 import { acknowledgeWorker, launchWorker, resetWorkerFixture, subscribeWorker, workerProfiles, deliverWorkerFixture } from './worker-ipc-fixture'
-import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
+import {
+  DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES,
+  DEPENDENCY_INSIGHTS_DEFAULT_ENABLED_ECOSYSTEMS,
+  DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
+  defaultDependencyInsightSettings,
+} from '@/constants/dependencyInsights'
 import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/constants/reviewOrder'
 import type {
   AccountRegistry,
+  AdvisoryCorpusStatus,
+  AdvisoryProvenance,
   AgentWorktreeLease,
   AppSettings,
   ApplicationIdentity,
@@ -16,6 +23,9 @@ import type {
   CommitNode,
   CommitOutcome,
   CommitRange,
+  DependencyComparison,
+  DependencyInsight,
+  DependencyInsightReport,
   DiffFile,
   DiffFileStats,
   DiffFileSummary,
@@ -340,6 +350,47 @@ function providerChangeRequest(): ProviderChangeRequest {
     id: '', number: 0, title: '', body: '', state: 'open', draft: false, author: '',
     sourceBranch: '', targetBranch: '', headOid: HEAD_SHA, baseOid: null, fromFork: false,
     webUrl: '', updatedAt: '',
+  }
+}
+const DEPENDENCY_INSIGHTS_PROVENANCE: AdvisoryProvenance = {
+  source: 'osvBulkExport', bundleRevisionSha256: null, fetchedAtMillis: null, freshness: 'absent',
+}
+function dependencyInsight(): DependencyInsight {
+  return {
+    identity: {
+      ecosystem: 'npm', name: 'left-pad', aliasOf: null, source: 'registry',
+      manifestPath: 'package.json', workspaceRoot: '.',
+    },
+    declared: { raw: '^1.3.0', span: null, kind: 'caret' },
+    resolved: { version: '1.3.0', span: null, lockfilePath: 'pnpm-lock.yaml' },
+    resolutionState: 'resolved',
+    findings: [],
+    releases: {
+      latestWithinConstraint: null, latestStableOverall: null, majorUpgrade: false, state: 'unknown',
+    },
+    provenance: DEPENDENCY_INSIGHTS_PROVENANCE,
+    status: 'offline',
+  }
+}
+function dependencyInsightReport(): DependencyInsightReport {
+  return {
+    schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
+    scope: {
+      headRevision: HEAD_SHA, baseRevision: null,
+      ecosystems: [...DEPENDENCY_INSIGHTS_DEFAULT_ENABLED_ECOSYSTEMS],
+    },
+    insights: [dependencyInsight()],
+    provenance: DEPENDENCY_INSIGHTS_PROVENANCE,
+    truncated: false,
+  }
+}
+function advisoryCorpusStatus(): AdvisoryCorpusStatus {
+  return {
+    provenance: DEPENDENCY_INSIGHTS_PROVENANCE,
+    recordCount: 0,
+    occupiedBytes: 0,
+    budgetBytes: DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES,
+    countsByEcosystem: [],
   }
 }
 function submoduleEntry(): SubmoduleEntry {
@@ -770,6 +821,14 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     dependencyInsights: defaultDependencyInsightSettings(),
   }),
   save_app_settings: (): null => null,
+  analyze_dependencies: (): DependencyInsightReport => dependencyInsightReport(),
+  get_dependency_insight: (): DependencyInsight => dependencyInsight(),
+  compare_dependencies: (): DependencyComparison => ({
+    introduced: [], fixed: [], unchanged: [], added: [], removed: [], incomparable: [],
+  }),
+  get_advisory_corpus_status: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
+  sync_advisory_corpus: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
+  scan_dependencies_online: (): DependencyInsightReport => dependencyInsightReport(),
   get_workspace_session: (): null => null,
   save_workspace_session: (): null => null,
   get_store_identity: (): StoreIdentity => ({

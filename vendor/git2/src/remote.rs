@@ -99,7 +99,7 @@ impl<'repo> Remote<'repo> {
             try_call!(raw::git_remote_set_advertisement_limits(
                 self.raw,
                 max_bytes,
-                max_refs,
+                max_refs
             ));
         }
         Ok(())

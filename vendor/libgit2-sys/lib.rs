@@ -2575,6 +2575,11 @@ extern "C" {
     pub fn git_remote_pushurl(remote: *const git_remote) -> *const c_char;
     pub fn git_remote_refspec_count(remote: *const git_remote) -> size_t;
     pub fn git_remote_url(remote: *const git_remote) -> *const c_char;
+    pub fn git_remote_set_advertisement_limits(
+        remote: *mut git_remote,
+        max_bytes: size_t,
+        max_refs: size_t,
+    ) -> c_int;
     pub fn git_remote_connect_ext(
         remote: *mut git_remote,
         direction: git_direction,

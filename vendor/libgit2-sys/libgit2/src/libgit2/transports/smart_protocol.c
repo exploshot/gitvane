@@ -74,6 +74,16 @@ int git_smart__store_refs(transport_smart *t, int flushes)
 			return -1;
 		}
 
+		if (t->advertisement_active && pkt->type == GIT_PKT_REF &&
+			t->advertisement_refs >= t->advertisement_max_refs) {
+			git_pkt_free(pkt);
+			git_error_set(GIT_ERROR_NET, "remote advertisement exceeds ref limit");
+			return GIT_EUSER;
+		}
+
+		if (t->advertisement_active && pkt->type == GIT_PKT_REF)
+			t->advertisement_refs++;
+
 		if (pkt->type != GIT_PKT_FLUSH && git_vector_insert(refs, pkt) < 0)
 			return -1;
 

@@ -258,6 +258,9 @@ GIT_EXTERN(const char *) git_remote_name(const git_remote *remote);
  */
 GIT_EXTERN(const char *) git_remote_url(const git_remote *remote);
 
+GIT_EXTERN(int) git_remote_set_advertisement_limits(
+	git_remote *remote, size_t max_bytes, size_t max_refs);
+
 /**
  * Get the remote's url for pushing.
  *

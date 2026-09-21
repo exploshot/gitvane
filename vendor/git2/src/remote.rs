@@ -94,6 +94,16 @@ pub fn remote_into_raw(remote: Remote<'_>) -> *mut raw::git_remote {
 }
 
 impl<'repo> Remote<'repo> {
+    pub fn set_advertisement_limits(&mut self, max_bytes: usize, max_refs: usize) -> Result<(), Error> {
+        unsafe {
+            try_call!(raw::git_remote_set_advertisement_limits(
+                self.raw,
+                max_bytes,
+                max_refs,
+            ));
+        }
+        Ok(())
+    }
     /// Ensure the remote name is well-formed.
     pub fn is_valid_name(remote_name: &str) -> bool {
         crate::init();

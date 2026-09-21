@@ -2,6 +2,8 @@
 
 use std::{
     fs,
+    io::{Read, Write},
+    net::TcpListener,
     os::unix::fs::{symlink, PermissionsExt},
     path::PathBuf,
     sync::{
@@ -11,7 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use git2::{Oid, Repository, Signature};
+use git2::{Direction, Oid, RemoteCallbacks, RemoteRedirect, Repository, Signature};
 use git_engine::{
     checked_review_file_diff,
     managed_review::{
@@ -581,6 +583,90 @@ fn stalled_repository_does_not_block_another_repository() {
 }
 
 #[test]
+fn active_preparations_are_counted_before_fetch_starts() {
+    use git_engine::managed_review::managed_review_set_pre_stage_hook;
+
+    struct HookReset;
+    impl Drop for HookReset {
+        fn drop(&mut self) {
+            let _ = managed_review_set_pre_stage_hook(None);
+        }
+    }
+
+    let _hook_reset = HookReset;
+    let (observed_tx, observed_rx) = std::sync::mpsc::channel();
+    managed_review_set_pre_stage_hook(Some(Arc::new(move |root, key| {
+        if !matches!(key.remote_id(), "900001" | "900002") {
+            return;
+        }
+        let stage_exists =
+            git_engine::managed_review::managed_review_stage_exists(root, key).unwrap();
+        let root_lock_available =
+            git_engine::managed_review::managed_review_root_lock_available(root).unwrap();
+        observed_tx.send((key.remote_id().to_owned(), stage_exists, root_lock_available)).unwrap();
+    })))
+    .unwrap();
+    let fixture = Arc::new(Fixture::new());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let release_rx = Arc::new(Mutex::new(release_rx));
+    let first = Arc::clone(&fixture);
+    let first_release = Arc::clone(&release_rx);
+    let first_entered = entered_tx.clone();
+    let first_worker = std::thread::spawn(move || {
+        let request = storage_request(&first, 900001);
+        ensure(&first.root, &request, &ManagedReviewControl::new(), &|repo, wanted, control| {
+            first_entered.send(()).unwrap();
+            first_release.lock().unwrap().recv().unwrap();
+            first.fetch(repo, wanted, control)
+        })
+    });
+    let second = Arc::clone(&fixture);
+    let second_release = Arc::clone(&release_rx);
+    let second_entered = entered_tx;
+    let second_worker = std::thread::spawn(move || {
+        let request = storage_request(&second, 900002);
+        ensure(&second.root, &request, &ManagedReviewControl::new(), &|repo, wanted, control| {
+            second_entered.send(()).unwrap();
+            second_release.lock().unwrap().recv().unwrap();
+            second.fetch(repo, wanted, control)
+        })
+    });
+    let mut observed = vec![
+        observed_rx.recv_timeout(CHANNEL_TIMEOUT).unwrap(),
+        observed_rx.recv_timeout(CHANNEL_TIMEOUT).unwrap(),
+    ];
+    observed.sort_by(|left, right| left.0.cmp(&right.0));
+    assert_eq!(observed[0].0, "900001");
+    assert_eq!(observed[1].0, "900002");
+    assert!(observed
+        .iter()
+        .all(|(_, stage_exists, root_lock_available)| { *stage_exists && !*root_lock_available }));
+    let third = Arc::clone(&fixture);
+    let third_called = Arc::new(AtomicUsize::new(0));
+    let third_called_in_driver = Arc::clone(&third_called);
+    let third_worker = std::thread::spawn(move || {
+        let request = storage_request(&third, 900003);
+        ensure(&third.root, &request, &ManagedReviewControl::new(), &|repo, wanted, control| {
+            third_called_in_driver.fetch_add(1, Ordering::SeqCst);
+            third.fetch(repo, wanted, control)
+        })
+    });
+    let third_result = third_worker.join().unwrap();
+    assert_eq!(
+        reason(third_result),
+        Rejection::OverBudget { resource: Budget::ConcurrentPreparations }
+    );
+    assert_eq!(third_called.load(Ordering::SeqCst), 0);
+    entered_rx.recv_timeout(CHANNEL_TIMEOUT).unwrap();
+    entered_rx.recv_timeout(CHANNEL_TIMEOUT).unwrap();
+    release_tx.send(()).unwrap();
+    release_tx.send(()).unwrap();
+    first_worker.join().unwrap().unwrap();
+    second_worker.join().unwrap().unwrap();
+}
+
+#[test]
 fn pack_rollback_attempts_every_unlink_and_preserves_original_error() {
     use git_engine::managed_review::managed_review_finish_pack_install;
 
@@ -644,8 +730,24 @@ fn first_advertisement_rejects_excessive_ref_count_and_name_bytes() {
     assert!(boundary.downloads > 0);
     assert_eq!(boundary.unguarded, 0);
     use git_engine::managed_review::{
-        managed_review_download_after_advertisement, MAX_ADVERTISED_REFS, MAX_REF_BYTES,
+        managed_review_download_after_advertisement, MAX_ADVERTISED_REFS, MAX_ADVERTISEMENT_BYTES,
+        MAX_REF_BYTES,
     };
+    let normal_fixture = Fixture::new();
+    assert!(MAX_ADVERTISEMENT_BYTES > MAX_REF_BYTES);
+    let normal = vec![("refs/heads/main".to_owned(), normal_fixture.request.base)];
+    let result = ensure(
+        &normal_fixture.root,
+        &normal_fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| {
+            managed_review_download_after_advertisement(&normal, || {
+                normal_fixture.fetch(repo, wanted, control)
+            })
+        },
+    );
+    assert!(result.is_ok());
+    assert_eq!(normal_fixture.calls.load(Ordering::SeqCst), 1);
     let fixture = Fixture::new();
     let advertised: Vec<_> = (0..=MAX_ADVERTISED_REFS)
         .map(|index| (format!("refs/heads/branch-{index}"), fixture.request.base))
@@ -679,6 +781,64 @@ fn first_advertisement_rejects_excessive_ref_count_and_name_bytes() {
         reason(open_managed_review_repository(&fixture.root, &fixture.request)),
         Rejection::MissingCommit
     );
+}
+
+#[test]
+fn vendor_advertisement_limits_bound_connect_receive() {
+    fn packet(value: &[u8]) -> Vec<u8> {
+        let length = value.len() + 4;
+        let mut packet = format!("{length:04x}").into_bytes();
+        packet.extend_from_slice(value);
+        packet
+    }
+    fn response(ref_count: usize) -> Vec<u8> {
+        let mut body = b"001e# service=git-upload-pack\n0000".to_vec();
+        for index in 0..ref_count {
+            let value = format!("{} refs/heads/branch-{index}\0report-status\n", "0".repeat(40));
+            body.extend(packet(value.as_bytes()));
+        }
+        body.extend_from_slice(b"0000");
+        let header = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/x-git-upload-pack-advertisement\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        );
+        let mut response = header.into_bytes();
+        response.extend(body);
+        response
+    }
+    fn remote_with_response(ref_count: usize) -> (TempDir, git2::Remote<'static>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let response = response(ref_count);
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0; 4096];
+            let _ = stream.read(&mut request);
+            let _ = stream.write_all(&response);
+        });
+        let temp = TempDir::new().unwrap();
+        let repo = Box::leak(Box::new(Repository::init(temp.path()).unwrap()));
+        let url = format!("http://{address}/repo.git");
+        let remote = repo.remote_anonymous(&url).unwrap();
+        (temp, remote)
+    }
+
+    let (_normal_temp, mut normal) = remote_with_response(1);
+    normal.set_advertisement_limits(1024, 2).unwrap();
+    let connection = normal
+        .connect_auth_with_redirects(Direction::Fetch, RemoteCallbacks::new(), RemoteRedirect::None)
+        .unwrap();
+    assert_eq!(connection.list().unwrap().len(), 1);
+    drop(connection);
+
+    let (_oversized_temp, mut oversized) = remote_with_response(8);
+    oversized.set_advertisement_limits(128, 100).unwrap();
+    let result = oversized.connect_auth_with_redirects(
+        Direction::Fetch,
+        RemoteCallbacks::new(),
+        RemoteRedirect::None,
+    );
+    assert!(result.is_err());
 }
 
 const STORAGE_FIXTURE_REMOTE_ID: usize = 1000;

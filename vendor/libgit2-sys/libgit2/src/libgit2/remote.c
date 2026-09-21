@@ -1005,6 +1005,15 @@ int git_remote_connect(
 	return git_remote_connect_ext(remote, direction, &opts);
 }
 
+int git_remote_set_advertisement_limits(
+	git_remote *remote, size_t max_bytes, size_t max_refs)
+{
+	GIT_ASSERT_ARG(remote);
+	remote->advertisement_max_bytes = max_bytes;
+	remote->advertisement_max_refs = max_refs;
+	return 0;
+}
+
 int git_remote_ls(const git_remote_head ***out, size_t *size, git_remote *remote)
 {
 	GIT_ASSERT_ARG(remote);

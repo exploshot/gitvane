@@ -171,6 +171,11 @@ typedef struct {
 	git_atomic32 cancelled;
 	packetsize_cb packetsize_cb;
 	void *packetsize_payload;
+	size_t advertisement_max_bytes;
+	size_t advertisement_max_refs;
+	size_t advertisement_bytes;
+	size_t advertisement_refs;
+	unsigned advertisement_active : 1;
 	unsigned rpc : 1,
 	         have_refs : 1,
 	         connected : 1;

@@ -56,6 +56,7 @@ const MAX_DIRECTORY_DEPTH: usize = 72;
 const MAX_CONFIG_BYTES: u64 = 4096;
 pub const MAX_ADVERTISED_REFS: usize = 100_000;
 pub const MAX_REF_BYTES: usize = 1024;
+pub const MAX_ADVERTISEMENT_BYTES: usize = 16 * 1024 * 1024;
 const PAIR_REF_SEGMENTS: usize = 3;
 const PACK_FILE_MODE: u32 = 0o600;
 const PACK_THREADS: u32 = 1;
@@ -488,6 +489,46 @@ struct Flight {
     changed: Condvar,
 }
 static FLIGHTS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<Flight>>>> = OnceLock::new();
+#[cfg(debug_assertions)]
+static PRE_STAGE_HOOK: OnceLock<
+    Mutex<Option<Arc<dyn Fn(&ManagedReviewRoot, &ManagedReviewKey) + Send + Sync>>>,
+> = OnceLock::new();
+
+#[cfg(debug_assertions)]
+pub fn managed_review_set_pre_stage_hook(
+    hook: Option<Arc<dyn Fn(&ManagedReviewRoot, &ManagedReviewKey) + Send + Sync>>,
+) -> Result<()> {
+    let mut current = PRE_STAGE_HOOK.get_or_init(|| Mutex::new(None)).lock().map_err(storage)?;
+    *current = hook;
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_root_lock_available(root: &ManagedReviewRoot) -> Result<bool> {
+    Ok(Lock::try_acquire(&root.directory)?.is_some())
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_stage_exists(
+    root: &ManagedReviewRoot,
+    key: &ManagedReviewKey,
+) -> Result<bool> {
+    Ok(exists(&root.path.join(key.host()).join(key.remote_id()).with_file_name(format!(
+        "{}{}",
+        key.remote_id(),
+        STAGING_SUFFIX
+    )))?)
+}
+
+#[cfg(debug_assertions)]
+fn observe_after_stage(root: &ManagedReviewRoot, key: &ManagedReviewKey) -> Result<()> {
+    let hook = PRE_STAGE_HOOK.get_or_init(|| Mutex::new(None)).lock().map_err(storage)?.clone();
+    if let Some(hook) = hook {
+        hook(root, key);
+    }
+    Ok(())
+}
+
 fn flight(path: PathBuf) -> Result<Arc<Flight>> {
     let mut flights =
         FLIGHTS.get_or_init(|| Mutex::new(BTreeMap::new())).lock().map_err(storage)?;
@@ -605,6 +646,9 @@ fn prepare(
         verify_binding(&path, &directory)?;
         if let Some(repository_lock) = Lock::try_acquire(&directory)? {
             cleanup_stage(root, &host, request.key.host(), &stage_name)?;
+            child_directory(&host, &stage_name, true)?;
+            #[cfg(debug_assertions)]
+            observe_after_stage(root, request.key)?;
             drop(root_lock);
             break (host, directory, repository_lock);
         }
@@ -619,6 +663,10 @@ fn prepare(
     }
     if pinned(&repo, request)? {
         verify_pair(&repo, request, control)?;
+        let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
+        let cleanup = cleanup_stage(root, &host, request.key.host(), &stage_name);
+        drop(cleanup_lock);
+        cleanup?;
         return lease(root, path, directory);
     }
     let root_lock = Lock::acquire(&root.directory, control)?;
@@ -1166,6 +1214,9 @@ fn fetch(
         .map_err(|_| refused(Rejection::CredentialUnavailable))?;
     let mut remote = repo
         .remote_anonymous(request.remote.url())
+        .map_err(|_| refused(Rejection::FetchRefused))?;
+    remote
+        .set_advertisement_limits(MAX_ADVERTISEMENT_BYTES, MAX_ADVERTISED_REFS)
         .map_err(|_| refused(Rejection::FetchRefused))?;
     let failure = Cell::new(None);
     let totals = Cell::new((0_usize, 0_usize));

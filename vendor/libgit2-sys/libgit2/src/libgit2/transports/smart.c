@@ -26,9 +26,20 @@ int git_smart__recv(transport_smart *t)
 		return -1;
 	}
 
+	size_t limit = git_staticstr_remain(&t->buffer);
+	if (t->advertisement_active) {
+		if (t->advertisement_bytes >= t->advertisement_max_bytes) {
+			git_error_set(GIT_ERROR_NET, "remote advertisement exceeds byte limit");
+			return GIT_EUSER;
+		}
+		size_t remaining = t->advertisement_max_bytes - t->advertisement_bytes;
+		if (remaining < limit)
+			limit = remaining;
+	}
+
 	ret = t->current_stream->read(t->current_stream,
 		git_staticstr_offset(&t->buffer),
-		git_staticstr_remain(&t->buffer),
+		limit,
 		&bytes_read);
 
 	if (ret < 0)
@@ -38,6 +49,8 @@ int git_smart__recv(transport_smart *t)
 	GIT_ASSERT(bytes_read <= git_staticstr_remain(&t->buffer));
 
 	git_staticstr_increase(&t->buffer, bytes_read);
+	if (t->advertisement_active)
+		t->advertisement_bytes += bytes_read;
 
 	if (t->packetsize_cb && !t->cancelled.val) {
 		ret = t->packetsize_cb(bytes_read, t->packetsize_payload);
@@ -151,6 +164,14 @@ static int git_smart__connect(
 	GIT_ERROR_CHECK_ALLOC(t->url);
 
 	t->direction = direction;
+	t->advertisement_active = (direction == GIT_DIRECTION_FETCH &&
+		t->advertisement_max_bytes != 0 && t->advertisement_max_refs != 0);
+	t->advertisement_bytes = t->buffer.len;
+	t->advertisement_refs = 0;
+	if (t->advertisement_active && t->advertisement_bytes > t->advertisement_max_bytes) {
+		git_error_set(GIT_ERROR_NET, "remote advertisement exceeds byte limit");
+		return GIT_EUSER;
+	}
 
 	if (GIT_DIRECTION_FETCH == t->direction) {
 		service = GIT_SERVICE_UPLOADPACK_LS;
@@ -222,6 +243,7 @@ static int git_smart__connect(
 
 	/* We're now logically connected. */
 	t->connected = 1;
+	t->advertisement_active = 0;
 
 cleanup:
 	free_symrefs(&symrefs);
@@ -519,6 +541,8 @@ int git_transport_smart(git_transport **out, git_remote *owner, void *param)
 	t->parent.cancel = git_smart__cancel;
 
 	t->owner = owner;
+	t->advertisement_max_bytes = owner->advertisement_max_bytes;
+	t->advertisement_max_refs = owner->advertisement_max_refs;
 	t->rpc = definition->rpc;
 
 	if (git_vector_init(&t->refs, 16, ref_name_cmp) < 0 ||

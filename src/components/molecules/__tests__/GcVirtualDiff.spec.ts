@@ -60,7 +60,6 @@ describe('GcVirtualDiff', () => {
         span.textContent = field.text === null ? '' : String(field.text)
         expected.append(span)
       }
-      expected.append(document.createComment('['), document.createComment(']'))
       const code = document.createElement('code')
       for (const attribute of expected.attributes) {
         if (attribute.name.startsWith('data-v-')) code.setAttribute(attribute.name, '')

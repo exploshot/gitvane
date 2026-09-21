@@ -5,7 +5,10 @@ import { h, nextTick } from 'vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import { mixedHunk } from '@/components/molecules/__tests__/diffFixtures'
-import { DIFF_ORIGINS } from '@/constants/diff'
+import { dependencyLineKey, dependencySegments, DEPENDENCY_DECORATION_LIMITS, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
+import type { DecorationSpan, DependencyDecorations } from '@/constants/dependencyInsights'
+import type { AdvisoryFreshness } from '@/types/generated/bindings'
+import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
 import type { DiffContextGap } from '@/constants/diffContext'
 import { DIFF_VIEWPORT, DIFF_VIEWPORT_COPY } from '@/constants/diffViewport'
 import type { DiffHunk } from '@/types/generated/bindings'
@@ -18,6 +21,149 @@ function largeHunk(): DiffHunk {
 }
 
 describe('GcVirtualDiff', () => {
+  it('undecorated_line_text_is_identical_to_the_plain_path', async () => {
+    const modes: ('unified' | 'split')[] = ['unified', 'split']
+    expect(mixedHunk.lines.length).toBeGreaterThan(0)
+    for (const mode of modes) {
+      const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], mode } })
+      const original = wrapper.element.outerHTML
+      const codes = wrapper.findAll('code')
+      expect(codes.length).toBeGreaterThan(0)
+      for (const code of codes) {
+        expect(code.element.childNodes.length).toBeLessThanOrEqual(1)
+        expect(code.element.innerHTML).toBe(code.element.textContent?.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;'))
+      }
+      await wrapper.setProps({ hunks: [{ ...mixedHunk, lines: [...mixedHunk.lines] }] })
+      expect(wrapper.element.outerHTML).toBe(original)
+    }
+    for (const line of mixedHunk.lines) {
+      const wrapper = mount(GcDiffLine, { props: { line } })
+      const expected = document.createElement('div')
+      for (const attribute of wrapper.element.attributes) {
+        if (attribute.name.startsWith('data-v-')) expected.setAttribute(attribute.name, '')
+      }
+      expected.setAttribute('data-origin', line.origin)
+      expected.className = `${DIFF_ORIGINS[line.origin].classes} diff-line-body flex min-w-0 font-mono text-gc-12 leading-gc-body`
+      const fields = [
+        { label: DIFF_COPY.oldLine, data: 'data-old-line', classes: 'diff-gutter shrink-0 select-none px-gc-6 text-right text-tx3', text: line.oldLineno },
+        { label: DIFF_COPY.newLine, data: 'data-new-line', classes: 'diff-gutter shrink-0 select-none px-gc-6 text-right text-tx3', text: line.newLineno },
+        { label: DIFF_COPY.origins[line.origin], data: 'data-origin-marker', classes: 'w-gc-20 shrink-0 select-none whitespace-pre text-center', text: DIFF_ORIGINS[line.origin].marker },
+      ]
+      for (const field of fields) {
+        const span = document.createElement('span')
+        for (const attribute of expected.attributes) {
+          if (attribute.name.startsWith('data-v-')) span.setAttribute(attribute.name, '')
+        }
+        span.setAttribute('aria-label', field.label)
+        span.setAttribute(field.data, '')
+        span.className = field.classes
+        span.textContent = field.text === null ? '' : String(field.text)
+        expected.append(span)
+      }
+      expected.append(document.createComment('['), document.createComment(']'))
+      const code = document.createElement('code')
+      for (const attribute of expected.attributes) {
+        if (attribute.name.startsWith('data-v-')) code.setAttribute(attribute.name, '')
+      }
+      code.setAttribute('data-content', '')
+      code.className = 'min-w-0 flex-1 whitespace-pre-wrap break-words pr-gc-12'
+      code.setAttribute('style', 'overflow-wrap: anywhere;')
+      code.textContent = line.content
+      expected.append(code)
+      expect(wrapper.element.outerHTML).toBe(expected.outerHTML)
+    }
+  })
+
+  it('decorated_spans_render_only_when_decorations_are_supplied', async () => {
+    const modes: ('unified' | 'split')[] = ['unified', 'split']
+    for (const mode of modes) {
+      const line = mixedHunk.lines[1]!
+      const decoration = dependencyDecoration(line.content)
+      const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], mode } })
+      const original = wrapper.element.outerHTML
+      expect(wrapper.findAll('code').length).toBeGreaterThan(0)
+      expect(wrapper.find('[data-dependency-token]').exists()).toBe(false)
+      const decorations: DependencyDecorations = new Map([[dependencyLineKey(line), [decoration]]])
+      await wrapper.setProps({ decorations })
+      const token = wrapper.get('[data-dependency-token]')
+      expect(token.text()).toBe('removed')
+      expect(token.attributes('data-dependency-name')).toBe('removed')
+      expect(token.element.parentElement?.textContent).toBe(line.content)
+      await token.trigger('mouseenter')
+      await token.trigger('focus')
+      await token.trigger('keydown', { key: 'ArrowDown' })
+      await token.trigger('click')
+      const events = wrapper.emitted('dependencyInteraction')
+      expect(events?.length).toBe(4)
+      expect(events?.[0]?.[0]).toMatchObject({ decoration, anchor: token.element })
+      await wrapper.setProps({ decorations: undefined })
+      expect(wrapper.element.outerHTML).toBe(original)
+      await wrapper.setProps({ decorations: new Map() })
+      expect(wrapper.element.outerHTML).toBe(original)
+    }
+  })
+
+  it('decoration_survives_row_recycling_at_the_same_index', async () => {
+    const modes: ('unified' | 'split')[] = ['unified', 'split']
+    for (const mode of modes) {
+      const line = mixedHunk.lines[1]!
+      const original = dependencyDecoration(line.content)
+      const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk], mode, decorations: new Map([[dependencyLineKey(line), [original]]]) } })
+      const before = wrapper.get('[data-dependency-token]').element.closest('[data-row-index]')
+      const replacement = { ...line, content: 'changed\n' }
+      const next = { ...dependencyDecoration(replacement.content), identity: { ...original.identity, name: 'changed' } }
+      const hunks = [{ ...mixedHunk, lines: mixedHunk.lines.map(item => item === line ? replacement : item) }]
+      await wrapper.setProps({ hunks })
+      expect(wrapper.findAll('code').length).toBeGreaterThan(0)
+      expect(wrapper.find('[data-dependency-token]').exists()).toBe(false)
+      await wrapper.setProps({ decorations: new Map([[dependencyLineKey(replacement), [next]]]) })
+      const token = wrapper.get('[data-dependency-token]')
+      expect(token.element.closest('[data-row-index]')).toBe(before)
+      expect(token.text()).toBe('changed')
+      await token.trigger('click')
+      expect(wrapper.emitted('dependencyInteraction')?.[0]?.[0]).toMatchObject({ decoration: next, anchor: token.element })
+    }
+  })
+
+  it('never_uses_green_for_uncertain_decoration_states', async () => {
+    const line = mixedHunk.lines[1]!
+    const decoration = dependencyDecoration(line.content)
+    const wrapper = mount(GcVirtualDiff, { props: { hunks: [mixedHunk] } })
+    const statuses: DecorationSpan['status'][] = ['clear', 'vulnerable', 'unknown', 'unsupported', 'stale', 'offline', 'failed', 'loading', undefined]
+    const freshnesses: (AdvisoryFreshness | undefined)[] = ['fresh', 'stale', 'absent', 'invalid', undefined]
+    let inspected = 0
+    for (const status of statuses) {
+      for (const freshness of freshnesses) {
+        await wrapper.setProps({ decorations: new Map([[dependencyLineKey(line), [{ ...decoration, status, freshness }]]]) })
+        const token = wrapper.get('[data-dependency-token]')
+        expect(token.classes().includes('text-green')).toBe(status === 'clear' && freshness === 'fresh')
+        expect(token.attributes('aria-label')).toContain(decoration.identity.name)
+        inspected += 1
+      }
+    }
+    expect(inspected).toBeGreaterThan(Object.keys(DEPENDENCY_STATUS_COPY).length)
+  })
+
+  it('validates_utf8_boundaries_overlap_stale_content_and_decoration_budgets', () => {
+    const line = { ...mixedHunk.lines[1]!, content: 'é🙂removed\n' }
+    const decoration = { ...dependencyDecoration(line.content), span: { byteStart: 106, byteEnd: 113, line: 9, column: 7 } }
+    expect(dependencySegments(line, new Map([[dependencyLineKey(line), [decoration]]]))?.map(segment => segment.text)).toEqual(['é🙂', 'removed', '\n'])
+    const invalid: DecorationSpan[][] = [
+      [{ ...decoration, span: { ...decoration.span, byteStart: 101 } }],
+      [{ ...decoration, span: { ...decoration.span, byteEnd: 999 } }],
+      [{ ...decoration, content: 'stale' }],
+      [{ ...decoration, span: { ...decoration.span, line: 10 } }],
+      [decoration, decoration],
+      Array.from({ length: DEPENDENCY_DECORATION_LIMITS.spansPerLine + 1 }, () => decoration),
+    ]
+    let rejected = 0
+    for (const spans of invalid) {
+      expect(dependencySegments(line, new Map([[dependencyLineKey(line), spans]]))).toBeNull()
+      rejected += 1
+    }
+    expect(rejected).toBeGreaterThan(1)
+  })
+
   it.each(['unified', 'split'] as const)('selects original changed-line indexes in %s mode without selecting expanded context', async (mode) => {
     const action = vi.fn()
     const gap: DiffContextGap = { id: 0, oldStart: 1, newStart: 1, count: 6, head: [], tail: [mixedHunk.lines[0]!], loading: false, error: null, allowUp: true, allowDown: false }
@@ -320,5 +466,16 @@ function installRowObservers() {
       expect(matching.length).toBeGreaterThan(0)
       for (const observer of matching) observer.callback([{ target } as ResizeObserverEntry], observer as unknown as ResizeObserver)
     },
+  }
+}
+
+function dependencyDecoration(content: string): DecorationSpan {
+  return {
+    span: { byteStart: 100, byteEnd: 107, line: 9, column: 1 },
+    lineByteStart: 100,
+    content,
+    identity: { ecosystem: 'npm', name: 'removed', aliasOf: null, source: 'registry', manifestPath: 'package.json', workspaceRoot: '' },
+    status: 'unknown',
+    freshness: 'absent',
   }
 }

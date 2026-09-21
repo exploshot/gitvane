@@ -1,3 +1,4 @@
+import type { SettingsSectionId } from '@/constants/settings'
 import type { DependencyInsightSettings, Ecosystem, AdvisoryFreshness, DependencyIdentity, DependencyInsightStatus, DiffLine, SourceSpan } from '@/types/generated/bindings'
 
 export const DEPENDENCY_DECORATION_LIMITS = { spansPerLine: 128, lineCodeUnits: 65_536, packageNameCodeUnits: 512 } as const
@@ -154,3 +155,4 @@ export const DEPENDENCY_INTEGRATION_COPY = {
 export const DEPENDENCY_SOURCE_FILES = ['package.json', 'Cargo.toml', 'pnpm-lock.yaml', 'Cargo.lock'] as const
 export const DEPENDENCY_SOURCE_POSITION_BASE = 1
 export const DEPENDENCY_DIFF_LINE_LIMIT = 100_000
+export const DEPENDENCY_SETTINGS_SECTION: SettingsSectionId = 'general'

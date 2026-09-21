@@ -42,20 +42,34 @@ describe('dependencyInsights store', () => {
     expect(store.comparison.status).toBe('absent')
   })
   it('typed refusals surface as modelled states never as success', async () => {
-    const cases: { reason: IpcDependencyInsightsRefusal; status: string }[] = [
-      { reason: 'advisoryRecordInvalid', status: 'invalid' }, { reason: 'corpusAbsent', status: 'absent' },
-      { reason: 'corpusStaleBeyondHorizon', status: 'stale' }, { reason: 'onlineScanDisabled', status: 'offline' },
-      { reason: 'privateSourceNotTransmittable', status: 'unsupported' }, { reason: 'requestSuperseded', status: 'failed' },
-    ]
-    expect(cases.length).toBeGreaterThan(0)
-    for (const item of cases) {
-      vi.mocked(api.getDependencyInsight).mockRejectedValue(new api.DependencyInsightsApiError({ code: 'dependency_insights_rejected', message: item.reason, refusal: { kind: 'dependencyInsights', reason: item.reason } }))
+    const cases = {
+      bundleOverBudget: 'failed', bundleOriginRejected: 'failed', bundleDigestMismatch: 'failed',
+      archiveEntryPathRejected: 'failed', archiveEntryOverCap: 'failed', advisoryRecordInvalid: 'invalid',
+      manifestParseFailed: 'failed', lockfileParseFailed: 'failed', workspaceRootNotResolvable: 'failed',
+      onlineScanDisabled: 'offline', corpusAbsent: 'absent', corpusStaleBeyondHorizon: 'stale',
+      tokenRequiredButAbsent: 'failed', requestSuperseded: 'failed', advisorySourceUnconfigured: 'absent',
+      ecosystemDisabled: 'unsupported', enabledEcosystemsNotCanonical: 'failed', corpusBudgetOutOfRange: 'failed',
+      syncCadenceOutOfRange: 'failed', unsupportedSchemaVersion: 'failed', privateSourceNotTransmittable: 'unsupported',
+      dependencyNameTooLong: 'failed', releasePackageNameInvalid: 'failed', releaseOriginRejected: 'failed',
+      releaseResponseOverCap: 'failed', releasePayloadInvalid: 'invalid', releaseRequestFailed: 'failed',
+      releaseHttpStatusRejected: 'failed', releaseRateLimited: 'failed',
+    } satisfies Record<IpcDependencyInsightsRefusal, string>
+    async function check(reason: IpcDependencyInsightsRefusal, status: string): Promise<void> {
+      vi.mocked(api.getDependencyInsight).mockRejectedValue(new api.DependencyInsightsApiError({ code: 'dependency_insights_rejected', message: reason, refusal: { kind: 'dependencyInsights', reason } }))
       const store = useDependencyInsightsStore()
       await store.select(dependencySelection())
-      expect(store.detail.status).toBe(item.status)
-      expect(store.detail.refusal).toBe(item.reason)
+      expect(store.detail.status).toBe(status)
+      expect(store.detail.refusal).toBe(reason)
       expect(store.detail.data).toBeNull()
     }
+    function isRefusal(reason: string): reason is IpcDependencyInsightsRefusal {
+      return Object.hasOwn(cases, reason)
+    }
+    for (const [reason, status] of Object.entries(cases)) {
+      if (!isRefusal(reason)) throw new Error('Missing refusal fixture')
+      await check(reason, status)
+    }
+    expect(vi.mocked(api.getDependencyInsight).mock.calls.length).toBeGreaterThanOrEqual(29)
   })
   it('rejects a response for another manifest of the same package', async () => {
     const data = dependencyInsight()

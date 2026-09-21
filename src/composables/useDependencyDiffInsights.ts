@@ -8,12 +8,12 @@ import {
   DEPENDENCY_SOURCE_POSITION_BASE, DEPENDENCY_PAYLOAD_LIMITS, dependencyLineKey, dependencySegments,
 } from '@/constants/dependencyInsights'
 import type { DecorationSpan, DependencyDecorations } from '@/constants/dependencyInsights'
-import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { sameDependencyIdentity, useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import type { DependencyViewStatus } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
-import type { DependencyAnalysisScope, DependencyIdentity, DependencyInsightReport, DiffHunk, DiffLine } from '@/types/generated/bindings'
+import type { DependencyAnalysisScope, DependencyIdentity, DependencyInsight, DependencyInsightReport, DiffHunk, DiffLine } from '@/types/generated/bindings'
 
 export interface DependencyDiffContext {
   repoPath: string | null
@@ -59,13 +59,30 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   ]))
   const onlineEnabled = computed(() => settings.loaded && !settings.busy
     && !settings.settings.dependencyInsights.offlineOnly && settings.settings.dependencyInsights.onlineScanEnabled)
+  function selectedInsight(identity: DependencyIdentity): DependencyInsight | null {
+    if (report.value === null) return null
+    let selected: DependencyInsight | null = null
+    for (const insight of report.value.insights) {
+      if (!sameDependencyIdentity(insight.identity, identity)) continue
+      if (selected !== null) return null
+      selected = insight
+    }
+    if (selected === null) return null
+    return {
+      ...selected,
+      status: report.value.truncated ? 'unknown' : selected.status,
+      provenance: {
+        ...selected.provenance,
+        freshness: report.value.provenance.freshness === 'fresh' ? selected.provenance.freshness : report.value.provenance.freshness,
+      },
+    }
+  }
   const popover = useDependencyPopover(contextKey, async identity => {
-    const path = repoPath.value
-    const selectedScope = scope.value
-    if (path === null || selectedScope === null) {
+    const selected = selectedInsight(identity)
+    if (selected === null) {
       throw new api.DependencyInsightsApiError({ code: 'validation', message: COPY.repositoryUnavailable })
     }
-    return api.getDependencyInsight(path, selectedScope, identity.ecosystem, identity.name)
+    return selected
   })
   async function analyze(online = false): Promise<void> {
     const token = generation + DEPENDENCY_GENERATION_STEP
@@ -164,23 +181,35 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     const decorations: DependencyDecorations | undefined = result.size === 0 ? undefined : result
     return { decorations, incomplete }
   })
-  async function openDetails(identity: DependencyIdentity): Promise<void> {
+  async function openDetails(identity: DependencyIdentity): Promise<boolean> {
     const path = repoPath.value
     const selectedScope = scope.value
-    if (path === null || selectedScope === null) return
+    const selected = selectedInsight(identity)
+    if (path === null || selectedScope === null || selected === null) return false
     returnFocusTo.value = popover.target.value?.anchor ?? null
     detailsOpen.value = true
     popover.dismiss()
-    const pending = store.select({ repoPath: path, scope: selectedScope, identity })
-    selectionGeneration = store.requestGeneration
+    const pending = store.select({ repoPath: path, scope: selectedScope, identity }, selected)
+    const selectedGeneration = store.requestGeneration
+    selectionGeneration = selectedGeneration
     await pending
+    return detailsOpen.value && selectedGeneration === store.requestGeneration
   }
   function closeDetails(): void {
+    const anchor = detailsOpen.value && selectionGeneration === store.requestGeneration ? returnFocusTo.value : null
+    returnFocusTo.value = null
     if (detailsOpen.value && selectionGeneration === store.requestGeneration) store.clearSelection()
     selectionGeneration = null
     detailsOpen.value = false
-    returnFocusTo.value?.focus({ preventScroll: true })
+    if (anchor?.isConnected) anchor.focus({ preventScroll: true })
   }
+  watch(() => store.requestGeneration, () => {
+    if (selectionGeneration !== null && selectionGeneration !== store.requestGeneration) {
+      selectionGeneration = null
+      detailsOpen.value = false
+      returnFocusTo.value = null
+    }
+  })
   watch(contextKey, () => { closeDetails(); void analyze() }, { immediate: true, flush: 'sync' })
   onScopeDispose(() => { generation += DEPENDENCY_GENERATION_STEP; if (!preserveSelectionOnDispose()) closeDetails() })
   return { eligible, status, message, report, mapped, popover, contextKey, onlineEnabled, analyze, openDetails, closeDetails, detailsOpen, returnFocusTo }

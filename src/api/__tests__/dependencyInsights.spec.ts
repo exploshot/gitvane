@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/dependencyInsights'
 import { dependencyInsight, dependencyScope } from './dependencyInsightsFixtures'
 import { DEPENDENCY_PAYLOAD_LIMITS } from '@/constants/dependencyInsights'
-import type { IpcError } from '@/types/generated/bindings'
+import type { AdvisoryFreshness, IpcError } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({
   getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), analyzeDependencies: vi.fn(),
@@ -28,12 +28,13 @@ describe('dependencyInsights API', () => {
   })
   it('rejects clear when provenance is stale, absent, or invalid', async () => {
     const fixture = dependencyInsight()
-    const variants = Object.keys({ stale: true, absent: true, invalid: true })
-    expect(variants.length).toBeGreaterThan(0)
-    for (const freshness of variants) {
+    const variants = { fresh: true, stale: false, absent: false, invalid: false } satisfies Record<AdvisoryFreshness, boolean>
+    for (const [freshness, valid] of Object.entries(variants)) {
       mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: { ...fixture, provenance: { ...fixture.provenance, freshness } } })
-      await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+      if (valid) await expect(load()).resolves.toEqual(fixture)
+      else await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
     }
+    expect(mocks.getDependencyInsight.mock.calls.length).toBeGreaterThanOrEqual(4)
   })
   it('rejects malformed nested advisory fields and oversized collections', async () => {
     const fixture = dependencyInsight()
@@ -56,7 +57,8 @@ describe('dependencyInsights API', () => {
     mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: {} })
     mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: {} })
     const requests = [api.analyzeDependencies('/repo', dependencyScope), api.scanDependenciesOnline('/repo', dependencyScope), api.compareDependencies('/repo', dependencyScope), api.getAdvisoryCorpusStatus(), api.syncAdvisoryCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })]
-    expect(requests.length).toBeGreaterThan(0)
     await Promise.all(requests.map((request) => expect(request).rejects.toBeInstanceOf(api.DependencyInsightsApiError)))
+    const observedCalls = Object.values(mocks).reduce((count, command) => count + command.mock.calls.length, 0)
+    expect(observedCalls).toBeGreaterThanOrEqual(5)
   })
 })

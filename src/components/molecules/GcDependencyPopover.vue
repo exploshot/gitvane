@@ -14,12 +14,10 @@ const props = defineProps<{
   insight: DependencyInsight | null
   failure?: DependencyPopoverFailure
   pinned: boolean
-  advisoryOpeningAvailable?: boolean
   visibleRect?: ReviewCanvasRect
 }>()
 const emit = defineEmits<{
   details: [identity: DependencyIdentity]
-  openAdvisory: [url: string]
   dismiss: []
   close: []
   enter: []
@@ -63,15 +61,6 @@ const fetchedAt = computed(() => {
   if (!Number.isFinite(date.getTime())) return copy.invalidDate
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(date)
 })
-function advisoryLinks(links: string[]): string[] {
-  return links.slice(0, DEPENDENCY_POPOVER.maxLinks).filter(link => {
-    if (link.length > DEPENDENCY_POPOVER.maxLinkLength) return false
-    try {
-      const url = new URL(link)
-      return url.protocol === 'https:' && url.username === '' && url.password === ''
-    } catch { return false }
-  })
-}
 let positioning = 0
 let lastAnchorRect = props.target.anchorRect
 async function position(): Promise<void> {
@@ -263,22 +252,9 @@ onBeforeUnmount(() => {
                 </dd>
               </div>
             </dl>
-            <button
-              v-for="link in advisoryLinks(finding.links)"
-              :key="link"
-              type="button"
-              :aria-label="`${copy.link}: ${finding.identifier.primary}`"
-              :disabled="advisoryOpeningAvailable === false"
-              :title="advisoryOpeningAvailable === false ? DEPENDENCY_INTEGRATION_COPY.linkUnavailable : undefined"
-              class="text-ac2 underline"
-              @click="emit('openAdvisory', link)"
-            >
-              {{ copy.link }}
-              <GcIcon
-                name="externalLink"
-                size="utility"
-              />
-            </button>
+            <p class="text-tx3">
+              {{ DEPENDENCY_INTEGRATION_COPY.linkUnavailable }}
+            </p>
           </li>
         </ul>
         <dl class="text-tx3">

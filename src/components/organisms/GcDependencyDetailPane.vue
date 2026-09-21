@@ -41,6 +41,7 @@ function close(): void {
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Escape') return
   event.preventDefault()
+  event.stopPropagation()
   close()
 }
 onMounted(() => header.value?.focus({ preventScroll: true }))

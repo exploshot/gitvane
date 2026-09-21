@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -68,6 +68,7 @@ const dependencyInsights = useDependencyInsightsStore()
 watch(() => [props.viewerKey, props.baseOid, props.headOid, props.diff?.context?.id], () => {
   if (dependencyContent.value) dependencyInsights.clearSelection()
   dependencyContent.value = false
+  dependencyReturnFocus.value = null
 })
 const paneId = 'gc-review-detail-pane'
 const headerRef = ref<HTMLElement | null>(null)
@@ -102,12 +103,20 @@ function onSplitterWidth(px: number): void {
   layout.setWidth(px, containerRef.value?.parentElement?.clientWidth ?? REVIEW_DETAIL_PANE_MAX_WIDTH_PX)
 }
 
+async function closeDependencyContent(): Promise<void> {
+  const anchor = dependencyReturnFocus.value
+  dependencyReturnFocus.value = null
+  dependencyContent.value = false
+  dependencyInsights.clearSelection()
+  await nextTick()
+  if (anchor?.isConnected) anchor.focus({ preventScroll: true })
+}
+
 function onClose(): void {
   if (dependencyContent.value) {
-    dependencyInsights.clearSelection()
-    dependencyReturnFocus.value?.focus({ preventScroll: true })
+    void closeDependencyContent()
+    return
   }
-  dependencyContent.value = false
   emit('close')
   props.returnFocusTo?.focus({ preventScroll: true })
 }
@@ -221,117 +230,116 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
           />
         </button>
       </header>
+      <GcDependencyDetailPane
+        v-if="dependencyContent"
+        class="flex-1"
+        @close="closeDependencyContent"
+      />
       <div
+        v-show="!dependencyContent"
         class="review-detail-pane-body"
         :aria-busy="loading"
       >
         <slot name="content">
-          <GcDependencyDetailPane
-            v-if="dependencyContent"
-            :return-focus-to="dependencyReturnFocus"
-            @close="dependencyContent = false"
+          <div
+            v-if="loading"
+            class="review-detail-pane-busy"
+            role="status"
+            :aria-label="REVIEW_DETAIL_PANE_COPY.loading"
+          >
+            <p>
+              {{ REVIEW_DETAIL_PANE_COPY.loading }}
+            </p>
+            <GcSkeleton
+              :lines="REVIEW_SKELETON_LINES.diff"
+              mono
+            />
+          </div>
+          <div
+            v-else-if="error !== null"
+            class="review-detail-pane-error"
+            role="alert"
+          >
+            <p class="review-detail-pane-error-title">
+              {{ REVIEW_DETAIL_PANE_COPY.errorTitle }}
+            </p>
+            <p class="review-detail-pane-error-detail">
+              {{ error }}
+            </p>
+            <div class="review-detail-pane-error-actions">
+              <GcButton
+                v-if="recovery === 'syncAndRetry'"
+                size="row"
+                variant="primary"
+                :disabled="recovering"
+                @click="emit('recover')"
+              >
+                {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
+              </GcButton>
+              <GcButton
+                size="row"
+                variant="secondary"
+                :disabled="recovering"
+                @click="emit('retry')"
+              >
+                {{ REVIEW_DETAIL_PANE_COPY.retry }}
+              </GcButton>
+            </div>
+          </div>
+          <GcEmptyState
+            v-else-if="diff === null"
+            :icon="REVIEW_ANALYSIS_ICONS.diffPlaceholder"
+            :line="REVIEW_ANALYSIS_COPY.exactDiffUnavailable"
+            :detail="REVIEW_DETAIL_PANE_COPY.empty"
           />
           <template v-else>
-            <div
-              v-if="loading"
-              class="review-detail-pane-busy"
-              role="status"
-              :aria-label="REVIEW_DETAIL_PANE_COPY.loading"
+            <GcDiffFileHeader :file="diff" />
+            <p
+              v-if="renamedFrom !== null"
+              class="review-detail-pane-note"
             >
-              <p>
-                {{ REVIEW_DETAIL_PANE_COPY.loading }}
-              </p>
-              <GcSkeleton
-                :lines="REVIEW_SKELETON_LINES.diff"
-                mono
-              />
-            </div>
-            <div
-              v-else-if="error !== null"
-              class="review-detail-pane-error"
-              role="alert"
+              {{ renamedFrom }}
+            </p>
+            <p
+              v-if="statusNote !== null"
+              class="review-detail-pane-note"
             >
-              <p class="review-detail-pane-error-title">
-                {{ REVIEW_DETAIL_PANE_COPY.errorTitle }}
-              </p>
-              <p class="review-detail-pane-error-detail">
-                {{ error }}
-              </p>
-              <div class="review-detail-pane-error-actions">
-                <GcButton
-                  v-if="recovery === 'syncAndRetry'"
-                  size="row"
-                  variant="primary"
-                  :disabled="recovering"
-                  @click="emit('recover')"
-                >
-                  {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
-                </GcButton>
-                <GcButton
-                  size="row"
-                  variant="secondary"
-                  :disabled="recovering"
-                  @click="emit('retry')"
-                >
-                  {{ REVIEW_DETAIL_PANE_COPY.retry }}
-                </GcButton>
-              </div>
-            </div>
-            <GcEmptyState
-              v-else-if="diff === null"
-              :icon="REVIEW_ANALYSIS_ICONS.diffPlaceholder"
-              :line="REVIEW_ANALYSIS_COPY.exactDiffUnavailable"
-              :detail="REVIEW_DETAIL_PANE_COPY.empty"
+              {{ statusNote }}
+            </p>
+            <p
+              v-if="contextNote !== null"
+              class="review-detail-pane-note"
+            >
+              {{ contextNote }}
+            </p>
+            <p
+              v-if="diff.binary"
+              class="review-detail-pane-note"
+            >
+              {{ DIFF_COPY.binary }}
+            </p>
+            <p
+              v-else-if="!hasHunks"
+              class="review-detail-pane-note"
+            >
+              {{ DIFF_COPY.noHunks }}
+            </p>
+            <GcReviewCommentableDiff
+              v-else
+              class="review-detail-pane-diff"
+              :hunks="diff.hunks"
+              embedded-dependency-pane
+              :path="diff.newPath ?? diff.oldPath ?? ''"
+              :selected-anchor="anchor"
+              :context-key="diff.context?.id ?? ''"
+              :review-tab-id="reviewTabId"
+              :base-oid="baseOid"
+              :head-oid="headOid"
+              :comments="comments"
+              :pr-author="prAuthor"
+              :local-analysis-mode="localAnalysisMode"
+              @dependency-details="openDependencyContent"
             />
-            <template v-else>
-              <GcDiffFileHeader :file="diff" />
-              <p
-                v-if="renamedFrom !== null"
-                class="review-detail-pane-note"
-              >
-                {{ renamedFrom }}
-              </p>
-              <p
-                v-if="statusNote !== null"
-                class="review-detail-pane-note"
-              >
-                {{ statusNote }}
-              </p>
-              <p
-                v-if="contextNote !== null"
-                class="review-detail-pane-note"
-              >
-                {{ contextNote }}
-              </p>
-              <p
-                v-if="diff.binary"
-                class="review-detail-pane-note"
-              >
-                {{ DIFF_COPY.binary }}
-              </p>
-              <p
-                v-else-if="!hasHunks"
-                class="review-detail-pane-note"
-              >
-                {{ DIFF_COPY.noHunks }}
-              </p>
-              <GcReviewCommentableDiff
-                v-else
-                class="review-detail-pane-diff"
-                :hunks="diff.hunks"
-                embedded-dependency-pane
-                :path="filePath"
-                :selected-anchor="anchor"
-                :context-key="diff.context?.id ?? ''"
-                :review-tab-id="reviewTabId"
-                :base-oid="baseOid"
-                :head-oid="headOid"
-                :comments="comments"
-                :pr-author="prAuthor"
-                :local-analysis-mode="localAnalysisMode"
-                @dependency-details="openDependencyContent"
-              />
-            </template>
           </template>
         </slot>
       </div>

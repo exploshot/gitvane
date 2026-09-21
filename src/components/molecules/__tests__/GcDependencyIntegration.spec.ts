@@ -11,6 +11,9 @@ import GcDependencyPopover from '@/components/molecules/GcDependencyPopover.vue'
 import { dependencyInsight, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
 import { DEPENDENCY_INTEGRATION_COPY as COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION } from '@/constants/dependencyInsights'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
+import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
+import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { useSettingsStore } from '@/stores/settings'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
@@ -159,4 +162,124 @@ describe('dependency integration', () => {
     await flushPromises()
     expect(wrapper.get('[role="status"]').attributes('data-state')).toBe('stale')
   })
+  it('selects duplicate package names by full report identity without another lookup', async () => {
+    const data = report()
+    const other = dependencyInsight()
+    other.identity = { ...other.identity, manifestPath: 'packages/other/package.json', workspaceRoot: 'packages/other' }
+    other.declared.raw = '^2.0.0'
+    data.insights.unshift(other)
+    commands.analyzeDependencies.mockResolvedValueOnce({ status: 'ok', data })
+    commands.getDependencyInsight.mockResolvedValue({ status: 'error', error: { code: 'validation', message: 'ambiguous' } })
+    const wrapper = history()
+    await flushPromises()
+    expect(wrapper.findAll('[data-dependency-token]').length).toBeGreaterThanOrEqual(1)
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    const popover = wrapper.getComponent(GcDependencyPopover)
+    expect(popover.props('insight')?.identity.manifestPath).toBe(PATH)
+    expect(popover.props('insight')?.declared.raw).toBe('^1.0.0')
+    popover.vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    const store = useDependencyInsightsStore()
+    expect(store.detail.data?.identity.manifestPath).toBe(PATH)
+    expect(store.detail.status).toBe('clear')
+    expect(commands.getDependencyInsight).not.toHaveBeenCalled()
+  })
+  it('does not emit details while the pinned selection report is refreshing', async () => {
+    const settings = useSettingsStore()
+    settings.loaded = true
+    settings.settings.dependencyInsights.onlineScanEnabled = true
+    settings.settings.dependencyInsights.offlineOnly = false
+    const pending = deferred<{ status: 'ok'; data: DependencyInsightReport }>()
+    commands.scanDependenciesOnline.mockReturnValueOnce(pending.promise)
+    const wrapper = history()
+    await flushPromises()
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    const popover = wrapper.getComponent(GcDependencyPopover)
+    const scan = wrapper.findAll('button').find(button => button.text() === COPY.onlineScan)
+    expect(scan).toBeDefined()
+    await scan?.trigger('click')
+    popover.vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(wrapper.getComponent(GcDependencyDiffInsights).emitted('details')).toBeUndefined()
+    expect(useDependencyInsightsStore().selection).toBeNull()
+    expect(wrapper.findComponent(GcDependencyDetailPane).exists()).toBe(false)
+    pending.resolve({ status: 'ok', data: report() })
+    await flushPromises()
+  })
+  it('does not restore closed detail focus again on context changes or disposal', async () => {
+    const wrapper = history()
+    await flushPromises()
+    const token = wrapper.get('[data-dependency-token]')
+    await token.trigger('click')
+    await flushPromises()
+    wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    await wrapper.get(`[aria-label="${DEPENDENCY_DETAIL_COPY.close}"]`).trigger('click')
+    await flushPromises()
+    expect(document.activeElement).toBe(token.element)
+    const editor = document.createElement('textarea')
+    document.body.append(editor)
+    editor.focus()
+    useSettingsStore().settings.dependencyInsights.onlineScanEnabled = true
+    await flushPromises()
+    expect(document.activeElement).toBe(editor)
+    wrapper.unmount()
+    expect(document.activeElement).toBe(editor)
+  })
+  it.each(['escape', 'detailButton', 'shellButton'])('restores the mounted review token after %s closes dependency content', async action => {
+    const wrapper = mount(GcReviewDetailPane, {
+      props: { diff: historyFile, anchor: null, loading: false, error: null,
+        viewerKey: TAB, reviewTabId: TAB, baseOid: BASE, headOid: HEAD },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    const token = wrapper.get('[data-dependency-token]')
+    const viewport = wrapper.get('.diff-viewport').element
+    const scrollPosition = 37
+    viewport.scrollTop = scrollPosition
+    await token.trigger('click')
+    await flushPromises()
+    wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(token.element.isConnected).toBe(true)
+    if (action === 'escape') await wrapper.getComponent(GcDependencyDetailPane).trigger('keydown', { key: 'Escape' })
+    else {
+      const label = action === 'detailButton' ? DEPENDENCY_DETAIL_COPY.close : REVIEW_DETAIL_PANE_COPY.close
+      await wrapper.get(`[aria-label="${label}"]`).trigger('click')
+    }
+    await flushPromises()
+    expect(wrapper.findComponent(GcDependencyDetailPane).exists()).toBe(false)
+    expect(wrapper.get('[data-dependency-token]').element).toBe(token.element)
+    expect(wrapper.get('.diff-viewport').element).toBe(viewport)
+    expect(viewport.scrollTop).toBe(scrollPosition)
+    expect(document.activeElement).toBe(token.element)
+    expect(wrapper.emitted('close')).toBeUndefined()
+    const editor = document.createElement('textarea')
+    document.body.append(editor)
+    editor.focus()
+    useSettingsStore().settings.dependencyInsights.onlineScanEnabled = true
+    await flushPromises()
+    expect(document.activeElement).toBe(editor)
+  })
+
+  it.each(['stale', 'truncated'])('keeps cached %s report selections non-green', async state => {
+    const data = report()
+    if (state === 'stale') data.provenance = { ...data.provenance, freshness: 'stale' }
+    else data.truncated = true
+    commands.analyzeDependencies.mockResolvedValueOnce({ status: 'ok', data })
+    const wrapper = history()
+    await flushPromises()
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    const popover = wrapper.getComponent(GcDependencyPopover)
+    expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe(state === 'stale' ? 'stale' : 'unknown')
+    expect(document.querySelector('[data-security-status]')?.classList.contains('text-green')).toBe(false)
+    popover.vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(useDependencyInsightsStore().detail.status).toBe(state === 'stale' ? 'stale' : 'unknown')
+    expect(wrapper.getComponent(GcDependencyDetailPane).find('.text-green').exists()).toBe(false)
+  })
+
 })

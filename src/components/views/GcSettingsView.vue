@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { DEPENDENCY_SETTINGS_SECTION } from '@/constants/dependencyInsights'
 import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
@@ -99,7 +100,7 @@ onMounted(() => {
           </p>
         </header>
         <GcSettingsSectionContent :section="current" />
-        <GcDependencySettings v-if="section === 'general'" />
+        <GcDependencySettings v-if="section === DEPENDENCY_SETTINGS_SECTION" />
       </div>
       <GcSettingsLiveEffect :section="current" />
     </div>

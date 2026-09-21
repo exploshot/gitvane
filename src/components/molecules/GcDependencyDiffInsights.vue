@@ -19,9 +19,7 @@ const emit = defineEmits<{ details: [anchor: HTMLElement | null] }>()
 const insights = useDependencyDiffInsights(computed(() => props.context), () => props.embeddedPane === true)
 const { popover } = insights
 async function details(identity: DependencyIdentity): Promise<void> {
-  const request = insights.openDetails(identity)
-  emit('details', insights.returnFocusTo.value)
-  await request
+  if (await insights.openDetails(identity)) emit('details', insights.returnFocusTo.value)
 }
 </script>
 
@@ -75,7 +73,6 @@ async function details(identity: DependencyIdentity): Promise<void> {
     :failure="popover.failure.value"
     :pinned="popover.pinned.value"
     :visible-rect="visibleRect"
-    :advisory-opening-available="false"
     @element="popover.card.value = $event"
     @enter="popover.cardEnter"
     @leave="popover.leave"

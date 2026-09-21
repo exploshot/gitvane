@@ -86,6 +86,8 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     const token = generation + DEPENDENCY_GENERATION_STEP
     generation = token
     const current = () => token === generation
+    popover.dismiss()
+    closeDetails()
     report.value = null
     message.value = null
     repoPath.value = null

@@ -24,10 +24,14 @@ function list(value: unknown, maximum: number, guard: (item: unknown) => boolean
 function ecosystem(value: unknown): value is Ecosystem {
   return value === 'npm' || value === 'cratesIo'
 }
+function relativePath(value: unknown, empty = false): boolean {
+  return text(value, LIMIT.path, empty) && (empty && value === '' || !/[\\:]/.test(value) && !/\p{Cc}/u.test(value)
+    && value.split('/').every(part => part !== '' && part !== '.' && part !== '..'))
+}
 function identity(value: unknown): value is DependencyIdentity {
   return fields(value) && ecosystem(value.ecosystem) && text(value.name, LIMIT.name)
-    && optionalText(value.aliasOf, LIMIT.name) && text(value.manifestPath, LIMIT.path)
-    && text(value.workspaceRoot, LIMIT.path, true)
+    && optionalText(value.aliasOf, LIMIT.name) && relativePath(value.manifestPath)
+    && relativePath(value.workspaceRoot, true)
     && ['registry', 'git', 'path', 'privateRegistry', 'unsupported'].includes(String(value.source))
 }
 function span(value: unknown): boolean {
@@ -143,6 +147,10 @@ function validated<T>(value: unknown, guard: (candidate: unknown) => candidate i
   if (!guard(value)) throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.invalidPayload })
   return value
 }
+function requestedScope(value: DependencyAnalysisScope): DependencyAnalysisScope {
+  validated(value, scope)
+  return { ...value, ecosystems: [...value.ecosystems] }
+}
 function selectedReport(value: unknown, expected: DependencyAnalysisScope): DependencyInsightReport {
   const result = validated(value, report)
   const actual = result.scope
@@ -154,27 +162,33 @@ function selectedReport(value: unknown, expected: DependencyAnalysisScope): Depe
   return result
 }
 export async function analyzeDependencies(repoPath: string, analysisScope: DependencyAnalysisScope): Promise<DependencyInsightReport> {
-  validated(analysisScope, scope)
-  return selectedReport(unwrap(await commands.analyzeDependencies(repoPath, analysisScope)), analysisScope)
+  const requested = requestedScope(analysisScope)
+  return selectedReport(unwrap(await commands.analyzeDependencies(repoPath, requested)), requested)
 }
 export async function getDependencyInsight(repoPath: string, analysisScope: DependencyAnalysisScope, selector: DependencyInsightSelector): Promise<DependencyInsight> {
-  validated(analysisScope, scope)
+  const requested = requestedScope(analysisScope)
   if (!identity(selector.identity) || !optionalText(selector.version, LIMIT.version)) {
     throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.invalidPayload })
   }
-  const result = validated(unwrap(await commands.getDependencyInsight(repoPath, analysisScope, selector)), insight)
-  const selected = selector.identity
+  const selection = { identity: { ...selector.identity }, version: selector.version }
+  const result = validated(unwrap(await commands.getDependencyInsight(repoPath, requested, selection)), insight)
+  const selected = selection.identity
   const actual = result.identity
   if (actual.ecosystem !== selected.ecosystem || actual.name !== selected.name || actual.aliasOf !== selected.aliasOf
     || actual.source !== selected.source || actual.manifestPath !== selected.manifestPath || actual.workspaceRoot !== selected.workspaceRoot
-    || (result.resolved?.version ?? null) !== selector.version) {
+    || (result.resolved?.version ?? null) !== selection.version) {
     throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.identityMismatch })
   }
   return result
 }
 export async function compareDependencies(repoPath: string, analysisScope: DependencyAnalysisScope): Promise<DependencyComparison> {
-  validated(analysisScope, scope)
-  return validated(unwrap(await commands.compareDependencies(repoPath, analysisScope)), comparison)
+  const requested = requestedScope(analysisScope)
+  const result = validated(unwrap(await commands.compareDependencies(repoPath, requested)), comparison)
+  if ([...result.baseProvenance, ...result.headProvenance, ...result.added, ...result.removed, ...result.incomparable]
+    .some(item => !requested.ecosystems.includes(item.ecosystem))) {
+    throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.invalidPayload })
+  }
+  return result
 }
 export async function getAdvisoryCorpusStatus(): Promise<AdvisoryCorpusStatus> {
   return validated(unwrap(await commands.getAdvisoryCorpusStatus()), corpus)
@@ -183,6 +197,6 @@ export async function syncAdvisoryCorpus(request: SyncAdvisoryCorpusRequest): Pr
   return validated(unwrap(await commands.syncAdvisoryCorpus(request)), corpus)
 }
 export async function scanDependenciesOnline(repoPath: string, analysisScope: DependencyAnalysisScope): Promise<DependencyInsightReport> {
-  validated(analysisScope, scope)
-  return selectedReport(unwrap(await commands.scanDependenciesOnline(repoPath, analysisScope)), analysisScope)
+  const requested = requestedScope(analysisScope)
+  return selectedReport(unwrap(await commands.scanDependenciesOnline(repoPath, requested)), requested)
 }

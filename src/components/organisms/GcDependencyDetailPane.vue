@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import {
-  DEPENDENCY_DETAIL_COPY as COPY, DEPENDENCY_DETAIL_ICONS, DEPENDENCY_RELEASE_COPY,
+  DEPENDENCY_DETAIL_COPY as COPY, DEPENDENCY_DETAIL_ICONS, DEPENDENCY_RELEASE_COPY, DEPENDENCY_INTEGRATION_COPY,
   DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY,
 } from '@/constants/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
@@ -14,6 +14,9 @@ const store = useDependencyInsightsStore()
 const settings = useSettingsStore()
 const header = ref<HTMLElement | null>(null)
 const insight = computed(() => store.detail.data)
+const onlineEnabled = computed(() => settings.loaded && !settings.busy
+  && !settings.settings.dependencyInsights.offlineOnly && settings.settings.dependencyInsights.onlineScanEnabled)
+const refreshDisabled = computed(() => store.selection === null || store.detail.status === 'loading')
 const security = computed(() => {
   const data = insight.value
   if (store.detail.status !== 'clear') return store.detail.status
@@ -30,9 +33,9 @@ const comparisonRows = computed(() => {
     { label: COPY.introduced, values: data.introduced.map((item) => item.primary) },
     { label: COPY.fixed, values: data.fixed.map((item) => item.primary) },
     { label: COPY.unchanged, values: data.unchanged.map((item) => item.primary) },
-    { label: COPY.added, values: data.added.map((item) => item.name) },
-    { label: COPY.removed, values: data.removed.map((item) => item.name) },
-    { label: COPY.incomparable, values: data.incomparable.map((item) => item.name) },
+    { label: COPY.added, values: data.added.map((item) => `${item.name} — ${item.manifestPath} (${item.source})`) },
+    { label: COPY.removed, values: data.removed.map((item) => `${item.name} — ${item.manifestPath} (${item.source})`) },
+    { label: COPY.incomparable, values: data.incomparable.map((item) => `${item.name} — ${item.manifestPath} (${item.source})`) },
   ]
 })
 const comparisonEvidence = computed(() => {
@@ -110,7 +113,54 @@ onMounted(() => header.value?.focus({ preventScroll: true }))
       <GcIcon :name="insight?.releases.state === 'offline' ? 'remote' : 'tag'" />
       {{ COPY.releases }}: {{ DEPENDENCY_RELEASE_COPY[insight?.releases.state ?? 'unknown'] }}
     </div>
+    <button
+      type="button"
+      data-refresh-dependency
+      :disabled="refreshDisabled"
+      @click="store.analyze()"
+    >
+      {{ COPY.refresh }}
+    </button>
+    <button
+      type="button"
+      data-scan-dependency
+      :disabled="refreshDisabled || !onlineEnabled"
+      @click="store.analyze(true)"
+    >
+      {{ DEPENDENCY_INTEGRATION_COPY.onlineScan }}
+    </button>
+    <p>
+      {{ onlineEnabled ? DEPENDENCY_INTEGRATION_COPY.onlineEnabled : DEPENDENCY_INTEGRATION_COPY.onlineDisabled }}
+    </p>
     <template v-if="insight !== null">
+      <dl data-dependency-identity>
+        <dt>
+          {{ COPY.manifest }}
+        </dt>
+        <dd>
+          {{ insight.identity.manifestPath }}
+        </dd>
+        <dt>
+          {{ COPY.workspace }}
+        </dt>
+        <dd>
+          {{ insight.identity.workspaceRoot || COPY.repositoryRoot }}
+        </dd>
+        <dt>
+          {{ COPY.packageSource }}
+        </dt>
+        <dd>
+          {{ insight.identity.ecosystem }} / {{ insight.identity.source }}
+        </dd>
+        <template v-if="insight.identity.aliasOf !== null">
+          <dt>
+            {{ COPY.alias }}
+          </dt>
+          <dd>
+            {{ insight.identity.aliasOf }}
+          </dd>
+        </template>
+      </dl>
       <dl class="grid gap-gc-8">
         <dt>
           {{ COPY.declared }}

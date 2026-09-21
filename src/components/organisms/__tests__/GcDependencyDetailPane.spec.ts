@@ -14,7 +14,7 @@ import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
 
 vi.mock('@/api/dependencyInsights', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/dependencyInsights')>(),
-  getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
+  analyzeDependencies: vi.fn(), scanDependenciesOnline: vi.fn(), getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
 }))
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -203,4 +203,41 @@ it('renders both comparison sides with distinct bundle revisions and freshness',
     wrapper.unmount()
   })
 
+})
+
+
+it('refreshes selected details explicitly and keeps online scan gated by settings', async () => {
+  const store = useDependencyInsightsStore()
+  await store.select(dependencySelection(), dependencyInsight())
+  const scope = store.selection?.scope
+  if (scope === undefined) throw new Error('Selection required')
+  const row = dependencyInsight()
+  row.releases = { state: 'known', latestWithinConstraint: '1.8.0', latestStableOverall: '2.0.0', majorUpgrade: true }
+  const data = { schemaVersion: 1, scope, insights: [row],
+    provenance: [{ ecosystem: row.identity.ecosystem, provenance: row.provenance }], truncated: false }
+  vi.mocked(api.scanDependenciesOnline).mockResolvedValue(data)
+  vi.mocked(api.analyzeDependencies).mockResolvedValue(data)
+  const wrapper = mount(GcDependencyDetailPane)
+  expect(api.analyzeDependencies).not.toHaveBeenCalled()
+  expect(api.scanDependenciesOnline).not.toHaveBeenCalled()
+  expect(wrapper.get('[data-scan-dependency]').attributes('disabled')).toBeDefined()
+  await wrapper.get('[data-scan-dependency]').trigger('click')
+  expect(api.scanDependenciesOnline).not.toHaveBeenCalled()
+  const settings = useSettingsStore()
+  settings.loaded = true
+  settings.settings.dependencyInsights.offlineOnly = false
+  settings.settings.dependencyInsights.onlineScanEnabled = true
+  await flushPromises()
+  await wrapper.get('[data-scan-dependency]').trigger('click')
+  await flushPromises()
+  expect(api.scanDependenciesOnline).toHaveBeenCalledTimes(1)
+  expect(wrapper.text()).toContain('1.8.0')
+  expect(wrapper.text()).toContain('Major upgrade available')
+  expect(wrapper.get('[data-dependency-identity]').text()).toContain('package.json')
+  expect(wrapper.get('[data-dependency-identity]').text()).toContain('registry')
+  await wrapper.get('[data-refresh-dependency]').trigger('click')
+  await flushPromises()
+  expect(api.analyzeDependencies).toHaveBeenCalledTimes(1)
+  expect(store.detail.data).toEqual(row)
+  wrapper.unmount()
 })

@@ -178,6 +178,37 @@ onBeforeUnmount(() => {
             </dd>
           </div>
         </dl>
+        <dl
+          data-dependency-identity
+          class="text-tx3"
+        >
+          <dt>
+            {{ DEPENDENCY_DETAIL_COPY.manifest }}
+          </dt>
+          <dd>
+            {{ target.identity.manifestPath }}
+          </dd>
+          <dt>
+            {{ DEPENDENCY_DETAIL_COPY.workspace }}
+          </dt>
+          <dd>
+            {{ target.identity.workspaceRoot || DEPENDENCY_DETAIL_COPY.repositoryRoot }}
+          </dd>
+          <dt>
+            {{ DEPENDENCY_DETAIL_COPY.packageSource }}
+          </dt>
+          <dd>
+            {{ target.identity.source }}
+          </dd>
+          <template v-if="target.identity.aliasOf !== null">
+            <dt>
+              {{ DEPENDENCY_DETAIL_COPY.alias }}
+            </dt>
+            <dd>
+              {{ target.identity.aliasOf }}
+            </dd>
+          </template>
+        </dl>
         <div
           data-release-status
           class="space-y-gc-4 text-tx2"
@@ -266,6 +297,22 @@ onBeforeUnmount(() => {
           </li>
         </ul>
         <dl class="text-tx3">
+          <div>
+            <dt>
+              {{ DEPENDENCY_DETAIL_COPY.revision }}
+            </dt>
+            <dd data-bundle-revision>
+              {{ insight?.provenance.bundleRevisionSha256 ?? copy.unknown }}
+            </dd>
+          </div>
+          <div>
+            <dt>
+              {{ DEPENDENCY_DETAIL_COPY.freshness }}
+            </dt>
+            <dd data-bundle-freshness>
+              {{ insight ? DEPENDENCY_DETAIL_COPY[insight.provenance.freshness] : copy.unknown }}
+            </dd>
+          </div>
           <div>
             <dt>
               {{ copy.source }}

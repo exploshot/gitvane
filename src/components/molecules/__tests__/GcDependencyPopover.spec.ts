@@ -129,3 +129,20 @@ it('every_state_renders_a_non_green_label_when_not_clear', async () => {
   details.click()
   expect(wrapper.emitted('details')).toEqual([[insight.identity]])
 })
+
+
+it('shows the pinned selector and its bundle without treating stale evidence as clear', async () => {
+  const { wrapper } = fixture()
+  const selected = { ...insight, identity: { ...insight.identity, manifestPath: 'packages/app/package.json',
+    workspaceRoot: 'packages/app', aliasOf: 'real-package' }, status: 'stale' as const,
+    provenance: { ...insight.provenance, freshness: 'stale' as const, bundleRevisionSha256: 'b'.repeat(64) } }
+  await wrapper.setProps({ insight: selected, target: { ...wrapper.props('target'), identity: selected.identity }, pinned: true })
+  await flushPromises()
+  const identity = panel().querySelector('[data-dependency-identity]')
+  expect(identity?.textContent).toContain('packages/app/package.json')
+  expect(identity?.textContent).toContain('real-package')
+  expect(panel().querySelector('[data-bundle-revision]')?.textContent).toContain('b'.repeat(64))
+  expect(panel().querySelector('[data-bundle-freshness]')?.textContent).toContain('Stale')
+  expect(panel().querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('stale')
+  expect(panel().querySelector('[data-security-status]')?.classList.contains('text-green')).toBe(false)
+})

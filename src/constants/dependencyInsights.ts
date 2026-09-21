@@ -116,9 +116,12 @@ export const DEPENDENCY_PAYLOAD_LIMITS = {
 } as const
 export const DEPENDENCY_GENERATION_INITIAL = 0
 export const DEPENDENCY_GENERATION_STEP = 1
+export const DEPENDENCY_EXACT_MATCH_COUNT = 1
 export const DEPENDENCY_DETAIL_COPY = {
   title: 'Dependency details', close: 'Close dependency details', empty: 'Select a dependency to inspect',
   security: 'Security', releases: 'Update availability', declared: 'Declared constraint', resolved: 'Resolved version',
+  manifest: 'Manifest', workspace: 'Workspace root', repositoryRoot: 'Repository root',
+  packageSource: 'Package source', alias: 'Alias target', refresh: 'Refresh local analysis',
   unknown: 'Unknown', compare: 'Compare revisions', comparison: 'Revision comparison',
   comparisonUnavailable: 'Version selection is unavailable; comparison uses the selected repository revisions.',
   comparisonEvidence: 'Results use the advisory evidence shown for each revision; they are not a security verdict.',

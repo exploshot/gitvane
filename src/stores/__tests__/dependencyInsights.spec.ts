@@ -218,3 +218,96 @@ it('retains comparison evidence without the obsolete missing-provenance warning'
   expect(store.comparison.status).toBe('invalid')
   expect(store.comparison.data).toEqual(data)
 })
+
+
+it('refreshes only the exact selected row from online results and preserves its bundle', async () => {
+  const store = useDependencyInsightsStore()
+  await store.select(dependencySelection(), dependencyInsight())
+  const selected = store.selection
+  if (selected === null) throw new Error('Selection required')
+  const wrong = dependencyInsight()
+  wrong.identity.manifestPath = 'other/package.json'
+  const refreshed = dependencyInsight()
+  refreshed.releases = { state: 'known', latestWithinConstraint: '1.9.0', latestStableOverall: '2.0.0', majorUpgrade: true }
+  refreshed.provenance.bundleRevisionSha256 = 'b'.repeat(64)
+  const rows = [wrong, refreshed]
+  vi.mocked(api.scanDependenciesOnline).mockResolvedValue({ schemaVersion: 1, scope: selected.scope, insights: rows,
+    provenance: rows.map(row => ({ ecosystem: row.identity.ecosystem, provenance: row.provenance })), truncated: false })
+  const scanning = store.analyze(true)
+  expect(store.detail.status).toBe('loading')
+  expect(store.detail.data).toBeNull()
+  await scanning
+  expect(store.report.data?.insights.length).toBeGreaterThanOrEqual(2)
+  expect(store.detail.data).toEqual(refreshed)
+  expect(store.detail.status).toBe('clear')
+  expect(api.getDependencyInsight).not.toHaveBeenCalled()
+})
+
+it('refresh refusals missing duplicate and truncated selections cannot retain an earlier clear verdict', async () => {
+  const store = useDependencyInsightsStore()
+  await store.select(dependencySelection(), dependencyInsight())
+  const selected = store.selection
+  if (selected === null) throw new Error('Selection required')
+  for (const rows of [[], [dependencyInsight(), dependencyInsight()]]) {
+    vi.mocked(api.analyzeDependencies).mockResolvedValue({ schemaVersion: 1, scope: selected.scope, insights: rows,
+      provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: false })
+    await store.analyze()
+    expect(store.detail.status).toBe('invalid')
+    expect(store.detail.data).toBeNull()
+  }
+  expect(vi.mocked(api.analyzeDependencies).mock.calls.length).toBeGreaterThanOrEqual(2)
+  vi.mocked(api.analyzeDependencies).mockResolvedValue({ schemaVersion: 1, scope: selected.scope, insights: [dependencyInsight()],
+    provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: true })
+  await store.analyze()
+  expect(store.detail.status).toBe('unknown')
+  expect(store.detail.data?.status).toBe('unknown')
+  vi.mocked(api.analyzeDependencies).mockRejectedValue(new Error('Refresh failed'))
+  await store.analyze()
+  expect(store.detail.status).toBe('failed')
+  expect(store.detail.data).toBeNull()
+})
+
+it('an earlier refresh cannot overwrite a later selection or refresh refusal', async () => {
+  const store = useDependencyInsightsStore()
+  await store.select(dependencySelection(), dependencyInsight())
+  const scope = store.selection?.scope
+  if (scope === undefined) throw new Error('Selection required')
+  const pending = deferred<DependencyInsightReport>()
+  vi.mocked(api.scanDependenciesOnline).mockReturnValueOnce(pending.promise)
+  const scanning = store.analyze(true)
+  vi.mocked(api.analyzeDependencies).mockRejectedValue(new Error('Later refresh failed'))
+  await store.analyze()
+  pending.resolve({ schemaVersion: 1, scope, insights: [dependencyInsight()],
+    provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: false })
+  await scanning
+  expect(store.detail.status).toBe('failed')
+  expect(store.detail.data).toBeNull()
+  const later = deferred<DependencyInsightReport>()
+  vi.mocked(api.scanDependenciesOnline).mockReturnValueOnce(later.promise)
+  const refreshing = store.analyze(true)
+  await store.select(dependencySelection('later'), dependencyInsight('later'))
+  later.reject(new Error('Old selection failed'))
+  await refreshing
+  expect(store.detail.data?.identity.name).toBe('later')
+  expect(store.detail.status).toBe('clear')
+})
+
+
+it('a pending exact lookup cannot overwrite refreshed selected evidence', async () => {
+  const pending = deferred<DependencyInsight>()
+  vi.mocked(api.getDependencyInsight).mockReturnValueOnce(pending.promise)
+  const store = useDependencyInsightsStore()
+  const selecting = store.select(dependencySelection())
+  const scope = store.selection?.scope
+  if (scope === undefined) throw new Error('Selection required')
+  const row = dependencyInsight()
+  row.status = 'stale'
+  row.provenance.freshness = 'stale'
+  vi.mocked(api.analyzeDependencies).mockResolvedValue({ schemaVersion: 1, scope, insights: [row],
+    provenance: [{ ecosystem: 'npm', provenance: row.provenance }], truncated: false })
+  await store.analyze()
+  pending.resolve(dependencyInsight())
+  await selecting
+  expect(store.detail.data).toEqual(row)
+  expect(store.detail.status).toBe('stale')
+})

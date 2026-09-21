@@ -366,3 +366,44 @@ it('keeps each bundle freshness on its token popover and cached detail selection
   expect(useDependencyInsightsStore().detail.data?.provenance).toEqual(dependencyInsight().provenance)
   expect(commands.getDependencyInsight).not.toHaveBeenCalled()
 })
+
+
+it('dismisses earlier pinned evidence during a rescan and reopens the new bundle without a lookup', async () => {
+  const settings = useSettingsStore()
+  settings.loaded = true
+  settings.settings.dependencyInsights.onlineScanEnabled = true
+  settings.settings.dependencyInsights.offlineOnly = false
+  const pending = deferred<{ status: 'ok'; data: DependencyInsightReport }>()
+  let requested: DependencyAnalysisScope | null = null
+  commands.scanDependenciesOnline.mockImplementationOnce((_repo: string, scope: DependencyAnalysisScope) => {
+    requested = scope
+    return pending.promise
+  })
+  const wrapper = history()
+  await flushPromises()
+  expect(wrapper.findAll('[data-dependency-token]').length).toBeGreaterThanOrEqual(1)
+  await wrapper.get('[data-dependency-token]').trigger('click')
+  await flushPromises()
+  expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('clear')
+  const scan = wrapper.findAll('button').find(button => button.text() === COPY.onlineScan)
+  if (scan === undefined) throw new Error('Scan control required')
+  await scan.trigger('click')
+  await flushPromises()
+  expect(document.querySelector('[data-dependency-popover]')).toBeNull()
+  const data = report()
+  if (requested === null) throw new Error('Scan request required')
+  data.scope = requested
+  expect(data.insights.length).toBeGreaterThanOrEqual(1)
+  for (const row of data.insights) {
+    row.provenance.bundleRevisionSha256 = 'c'.repeat(64)
+    row.provenance.freshness = 'stale'
+    row.status = 'stale'
+  }
+  pending.resolve({ status: 'ok', data })
+  await flushPromises()
+  await wrapper.get('[data-dependency-token]').trigger('click')
+  await flushPromises()
+  expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('stale')
+  expect(document.querySelector('[data-bundle-revision]')?.textContent).toContain('c'.repeat(64))
+  expect(commands.getDependencyInsight).not.toHaveBeenCalled()
+})

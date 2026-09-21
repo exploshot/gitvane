@@ -1,7 +1,8 @@
 import { defineStore } from 'pinia'
 import * as api from '@/api/dependencyInsights'
 import {
-  dependencyEvidenceStatus, DEPENDENCY_DETAIL_COPY, DEPENDENCY_GENERATION_INITIAL, DEPENDENCY_GENERATION_STEP,
+  dependencyEvidenceStatus, DEPENDENCY_INTEGRATION_COPY, DEPENDENCY_DETAIL_COPY,
+  DEPENDENCY_GENERATION_INITIAL, DEPENDENCY_GENERATION_STEP, DEPENDENCY_EXACT_MATCH_COUNT,
 } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
 import type {
@@ -77,13 +78,14 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.clearSelection()
       const selected = snapshot(selection)
       const generation = this.requestGeneration
+      const reportGeneration = this.reportGeneration
       selected.scope.selectionId = this.selectionId
       selected.scope.generation = generation
       this.selection = selected
       this.detail = empty('loading')
       try {
         const data = cachedInsight ?? await api.getDependencyInsight(selected.repoPath, selected.scope, { identity: selected.identity, version: selected.version })
-        if (generation !== this.requestGeneration) return
+        if (generation !== this.requestGeneration || reportGeneration !== this.reportGeneration) return
         if (!sameDependencyIdentity(data.identity, selected.identity) || (data.resolved?.version ?? null) !== selected.version) {
           this.detail = { ...empty<DependencyInsight>('invalid'), message: DEPENDENCY_DETAIL_COPY.identityMismatch }
           return
@@ -91,7 +93,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         const status = data.status === 'clear' && data.provenance.freshness !== 'fresh' ? data.provenance.freshness : data.status
         this.detail = { status, data, message: null, refusal: null }
       } catch (reason: unknown) {
-        if (generation === this.requestGeneration) this.detail = failed(reason)
+        if (generation === this.requestGeneration && reportGeneration === this.reportGeneration) this.detail = failed(reason)
       }
     },
     async selectFromInteraction(repoPath: string, scope: DependencyAnalysisScope, interaction: DependencyTokenInteraction): Promise<void> {
@@ -122,12 +124,27 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       const generation = this.reportGeneration + DEPENDENCY_GENERATION_STEP
       this.reportGeneration = generation
       this.report = empty('loading')
+      this.detail = empty('loading')
       try {
         const data = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(selected.repoPath, selected.scope)
         if (selectionGeneration !== this.requestGeneration || generation !== this.reportGeneration) return
-        this.report = { status: dependencyEvidenceStatus(data.provenance), data, message: null, refusal: null }
+        this.report = { status: dependencyEvidenceStatus(data.provenance), data,
+          message: data.truncated ? DEPENDENCY_INTEGRATION_COPY.truncated : null, refusal: null }
+        const matches = data.insights.filter(row => sameDependencyIdentity(row.identity, selected.identity)
+          && (row.resolved?.version ?? null) === selected.version)
+        const row = matches[0]
+        if (matches.length !== DEPENDENCY_EXACT_MATCH_COUNT || row === undefined) {
+          this.detail = { ...empty<DependencyInsight>('invalid'), message: DEPENDENCY_DETAIL_COPY.identityMismatch }
+          return
+        }
+        const detail = data.truncated ? { ...row, status: 'unknown' as const } : row
+        const status = detail.status === 'clear' && detail.provenance.freshness !== 'fresh' ? detail.provenance.freshness : detail.status
+        this.detail = { status, data: detail, message: this.report.message, refusal: null }
       } catch (reason: unknown) {
-        if (selectionGeneration === this.requestGeneration && generation === this.reportGeneration) this.report = failed(reason)
+        if (selectionGeneration === this.requestGeneration && generation === this.reportGeneration) {
+          this.report = failed(reason)
+          this.detail = failed(reason)
+        }
       }
     },
     async loadCorpus(request: SyncAdvisoryCorpusRequest | null = null): Promise<void> {

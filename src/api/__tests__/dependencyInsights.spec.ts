@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/dependencyInsights'
-import { dependencyComparison, dependencyInsight, dependencyScope } from './dependencyInsightsFixtures'
+import { dependencyComparison, dependencyInsight, dependencyScope, deferred } from './dependencyInsightsFixtures'
 import { DEPENDENCY_PAYLOAD_LIMITS } from '@/constants/dependencyInsights'
-import type { AdvisoryFreshness, DependencyInsightReport, IpcError } from '@/types/generated/bindings'
+import type { AdvisoryFreshness, DependencyInsight, DependencyInsightReport, IpcError } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({
   getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), analyzeDependencies: vi.fn(),
@@ -210,4 +210,38 @@ it('accepts an empty report only with empty provenance', async () => {
     await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
   })
 
+})
+
+
+it('snapshots requested selectors and report scope before awaiting responses', async () => {
+  const detail = deferred<{ status: 'ok'; data: DependencyInsight }>()
+  mocks.getDependencyInsight.mockReturnValueOnce(detail.promise)
+  const selector = { identity: dependencyInsight().identity, version: '1.0.0' }
+  const selected = api.getDependencyInsight('/repo', dependencyScope, selector)
+  selector.identity.manifestPath = 'other/package.json'
+  selector.version = '2.0.0'
+  detail.resolve({ status: 'ok', data: dependencyInsight() })
+  await expect(selected).resolves.toEqual(dependencyInsight())
+  const pending = deferred<{ status: 'ok'; data: DependencyInsightReport }>()
+  mocks.analyzeDependencies.mockReturnValueOnce(pending.promise)
+  const scope = { ...dependencyScope, ecosystems: [...dependencyScope.ecosystems] }
+  const requested = { ...scope, ecosystems: [...scope.ecosystems] }
+  const analyzing = api.analyzeDependencies('/repo', scope)
+  scope.generation += 1
+  scope.ecosystems.push('cratesIo')
+  pending.resolve({ status: 'ok', data: { schemaVersion: 1, scope: requested,
+    insights: [dependencyInsight()], provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: false } })
+  await expect(analyzing).resolves.toMatchObject({ scope: requested })
+  expect(mocks.analyzeDependencies).toHaveBeenCalledWith('/repo', requested)
+})
+
+it('refuses escaping selector paths before IPC and comparison evidence outside requested ecosystems', async () => {
+  const selector = { identity: { ...dependencyInsight().identity, manifestPath: '../package.json' }, version: '1.0.0' }
+  await expect(api.getDependencyInsight('/repo', dependencyScope, selector)).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+  expect(mocks.getDependencyInsight).not.toHaveBeenCalled()
+  const data = dependencyComparison()
+  expect(data.headProvenance.length).toBeGreaterThanOrEqual(1)
+  for (const bundle of data.headProvenance) bundle.ecosystem = 'cratesIo'
+  mocks.compareDependencies.mockResolvedValue({ status: 'ok', data })
+  await expect(api.compareDependencies('/repo', dependencyScope)).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
 })

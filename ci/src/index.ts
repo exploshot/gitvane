@@ -21,9 +21,10 @@ const PNPM_STORE_SETTING = 'pnpm_config_store_dir'
 const CARGO_BUILD_JOBS = '1'
 const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
 const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
+const CARGO_GIT_PATH = '/usr/local/cargo/git'
+const CARGO_GIT_VOLUME = 'ngg-cargo-git'
 const CARGO_TARGET_PATH = '/src/target'
 const CARGO_TARGET_VOLUME = 'ngg-cargo-target'
-const GENERATED_TYPES_TARGET_VOLUME = 'ngg-cargo-target-generated-types'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_snapshot.py']
 const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
@@ -118,6 +119,7 @@ export class Ci {
       .withEnvVariable('CC', 'gcc')
       .withEnvVariable('AR', 'ar')
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withDirectory('/src', source, { include: RUST_SOURCE })
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
       .withWorkdir('/src')
@@ -236,7 +238,7 @@ export class Ci {
       .withMountedDirectory('/src', source)
   }
 
-  private rustToolchainContainer(source: Directory, targetVolume: string = CARGO_TARGET_VOLUME): Container {
+  private rustToolchainContainer(source: Directory): Container {
     return dag
       .container()
       .from(RUST_IMAGE)
@@ -258,13 +260,14 @@ export class Ci {
         'python3',
       ])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(targetVolume))
+      .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_TARGET_VOLUME))
   }
 
   private rawGeneratedTypes(source: Directory): Container {
-    return this.rustToolchainContainer(source, GENERATED_TYPES_TARGET_VOLUME)
+    return this.rustToolchainContainer(source)
       .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
   }
 
@@ -368,13 +371,13 @@ export class Ci {
   @func()
   async clippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     return this.rustToolchainContainer(source)
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
       .stdout()
   }
 
   @func()
   async test(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source).withExec([...CARGO_SNAPSHOT, 'test', '--workspace', '--no-fail-fast']).stdout()
+    return this.rustToolchainContainer(source).withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast']).stdout()
   }
 
   @func()
@@ -626,7 +629,7 @@ export class Ci {
       .withExec(['python3', 'tools/ci/resource_observation.py', '--cargo-jobs', CARGO_BUILD_JOBS, '--lane-concurrency', String(MAX_CONCURRENT_LANES)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
-      .withExec([...CARGO_SNAPSHOT, 'clippy', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
+      .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
 
     if (tests) {
       await this.generatedTypes(source).sync()
@@ -634,7 +637,7 @@ export class Ci {
       rust = rust.withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
         .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
-        .withExec([...CARGO_SNAPSHOT, 'test', '--workspace', '--no-fail-fast'])
+        .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast'])
         .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
     }
 
@@ -674,6 +677,7 @@ export class Ci {
     return this.withLaneRunId(this.frontendContainer(source), runId)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'typecheck'])
+      .withExec(['pnpm', 'exec', 'vite', 'build'])
       .stdout()
   }
 
@@ -749,6 +753,7 @@ export class Ci {
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .withExec(['cargo', 'zigbuild', '--locked', '-p', 'gitvane-cli', '--bin', 'gv', '--features', 'macos-cross', '--target', CLI_MACOS_TARGET])
@@ -827,6 +832,7 @@ export class Ci {
       .withMountedDirectory('/opt/macos-sdk', macosSdk)
       .withExec(['sh', '-ec', 'test -f "$SDKROOT/usr/include/stdio.h" && test -f "$SDKROOT/usr/lib/libSystem.tbd"'])
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
+      .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_TARGET_VOLUME))

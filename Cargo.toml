@@ -82,6 +82,12 @@ libc = "=0.2.189"
 syn = { version = "2", features = ["full", "visit", "extra-traits", "parsing", "proc-macro"] }
 proc-macro2 = { version = "1", features = ["span-locations"] }
 
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.test]
+debug = "line-tables-only"
+
 [profile.release]
 lto = true
 

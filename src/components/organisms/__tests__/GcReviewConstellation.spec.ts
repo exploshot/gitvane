@@ -159,7 +159,7 @@ const RELATION_EDGE_TEST_KIND = 'siblingPath'
 
 function analysisWithRelation(): ReviewAnalysis {
   const plan = analysis()
-  const relations: readonly ReviewRelation[] = [{
+  const relations: ReviewRelation[] = [{
     fromNodeId: { kind: 'file', fileId: 'runtime' },
     toNodeId: { kind: 'file', fileId: 'docs' },
     kind: RELATION_EDGE_TEST_KIND,
@@ -188,7 +188,7 @@ function largeFile(index: number): ReviewFile {
 
 function droppedRelationAnalysis(): ReviewAnalysis {
   const plan = analysis()
-  const relations: readonly ReviewRelation[] = [{
+  const relations: ReviewRelation[] = [{
     fromNodeId: { kind: 'file', fileId: 'runtime' },
     toNodeId: { kind: 'file', fileId: 'missing' },
     kind: RELATION_EDGE_TEST_KIND,

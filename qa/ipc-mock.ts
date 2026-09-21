@@ -1,4 +1,5 @@
 import { acknowledgeWorker, launchWorker, resetWorkerFixture, subscribeWorker, workerProfiles, deliverWorkerFixture } from './worker-ipc-fixture'
+import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { REVIEW_ORDER_RULE_TABLE_VERSION, defaultReviewOrderRules } from '@/constants/reviewOrder'
 import type {
   AccountRegistry,
@@ -766,6 +767,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_app_settings: (): AppSettings => ({
     general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' },
     reviewOrder: defaultReviewOrderRules(),
+    dependencyInsights: defaultDependencyInsightSettings(),
   }),
   save_app_settings: (): null => null,
   get_workspace_session: (): null => null,

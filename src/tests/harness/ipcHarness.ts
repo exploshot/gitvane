@@ -242,6 +242,13 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   grantRemoteDeploymentConsent: notFixtured('grantRemoteDeploymentConsent'),
   revokeRemoteDeploymentConsent: notFixtured('revokeRemoteDeploymentConsent'),
   listRemoteDeploymentConsent: notFixtured('listRemoteDeploymentConsent'),
+
+  analyzeDependencies: notFixtured('analyzeDependencies'),
+  getDependencyInsight: notFixtured('getDependencyInsight'),
+  compareDependencies: notFixtured('compareDependencies'),
+  getAdvisoryCorpusStatus: notFixtured('getAdvisoryCorpusStatus'),
+  syncAdvisoryCorpus: notFixtured('syncAdvisoryCorpus'),
+  scanDependenciesOnline: notFixtured('scanDependenciesOnline'),
 }
 
 // NGG-62: population floor independent of DEFAULT_FIXTURES itself - see

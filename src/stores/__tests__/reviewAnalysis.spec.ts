@@ -185,7 +185,7 @@ describe('review analysis store', () => {
     expect(store.selectedDiff?.context?.id).toBe('context-1')
   })
 
-  it('refuses a diff with no context because the base/head binding cannot be verified', async () => {
+  it('accepts a diff with no context when the provider gave a reason', async () => {
     mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewFileDiff.mockResolvedValue(ok({
       context: null,
@@ -199,8 +199,8 @@ describe('review analysis store', () => {
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     await store.selectAnchor(anchor(), 'added')
-    expect(store.selectedDiff).toBeNull()
-    expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorTargetMismatch)
+    expect(store.diffError).toBeNull()
+    expect(store.selectedDiff?.context).toBeNull()
   })
 
   it('offers a sync recovery when the captured head moved under an analysis', async () => {

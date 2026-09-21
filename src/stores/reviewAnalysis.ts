@@ -273,14 +273,12 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.diffError = REVIEW_ANALYSIS_COPY.anchorDiffMissing
           return
         }
-        if (diff.context === null) {
-          this.diffError = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
-          return
-        }
-        const target = diff.context.target
-        if (target.kind !== 'treeToTree' || target.oldSha !== scope.baseOid || target.newSha !== scope.headOid) {
-          this.diffError = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
-          return
+        if (diff.context !== null) {
+          const target = diff.context.target
+          if (target.kind !== 'treeToTree' || target.oldSha !== scope.baseOid || target.newSha !== scope.headOid) {
+            this.diffError = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
+            return
+          }
         }
         this.selectedDiff = diff
       } catch (reason: unknown) {

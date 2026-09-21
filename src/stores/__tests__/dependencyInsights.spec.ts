@@ -156,3 +156,23 @@ it('keeps fresh synced corpus metadata separate from a clear dependency verdict'
   expect(store.detail.data).toBeNull()
   expect(api.getDependencyInsight).not.toHaveBeenCalled()
 })
+
+it('forwards exact selectors and advances a stable detail selection generation', async () => {
+  vi.mocked(api.getDependencyInsight).mockResolvedValue(dependencyInsight())
+  const store = useDependencyInsightsStore()
+  await store.select(dependencySelection())
+  const first = vi.mocked(api.getDependencyInsight).mock.calls[0]
+  expect(first).toBeDefined()
+  expect(first?.[2]).toEqual({ identity: dependencyInsight().identity, version: '1.0.0' })
+  await store.select(dependencySelection())
+  const second = vi.mocked(api.getDependencyInsight).mock.calls[1]
+  expect(second).toBeDefined()
+  expect(second?.[1].selectionId).toBe(first?.[1].selectionId)
+  expect(second?.[1].generation).toBeGreaterThan(first?.[1].generation ?? Number.MAX_SAFE_INTEGER)
+  const wrong = dependencyInsight()
+  if (wrong.resolved === null) throw new Error('Resolved fixture required')
+  wrong.resolved.version = '2.0.0'
+  await store.select(dependencySelection(), wrong)
+  expect(store.detail.status).toBe('invalid')
+  expect(store.detail.data).toBeNull()
+})

@@ -1,7 +1,7 @@
 import type { DependencyComparison, DependencyInsight, DependencyAnalysisScope } from '@/types/generated/bindings'
 import type { DependencySelection } from '@/stores/dependencyInsights'
 
-export const dependencyScope: DependencyAnalysisScope = { headRevision: 'head', baseRevision: 'base', ecosystems: ['npm'] }
+export const dependencyScope: DependencyAnalysisScope = { selectionId: 'test-selection', generation: 1, headRevision: 'head', baseRevision: 'base', ecosystems: ['npm'] }
 export function dependencyInsight(name = 'example'): DependencyInsight {
   return {
     identity: { ecosystem: 'npm', name, aliasOf: null, source: 'registry', manifestPath: 'package.json', workspaceRoot: '' },
@@ -14,7 +14,7 @@ export function dependencyInsight(name = 'example'): DependencyInsight {
   }
 }
 export function dependencySelection(name = 'example'): DependencySelection {
-  return { repoPath: '/repo', scope: dependencyScope, identity: dependencyInsight(name).identity }
+  return { version: '1.0.0', repoPath: '/repo', scope: dependencyScope, identity: dependencyInsight(name).identity }
 }
 export function dependencyComparison(): DependencyComparison {
   return { introduced: [{ primary: 'OSV-1', aliases: [] }], fixed: [], unchanged: [], added: [], removed: [], incomparable: [] }

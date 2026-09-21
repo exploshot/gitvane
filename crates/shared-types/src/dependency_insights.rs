@@ -15,6 +15,9 @@ pub const DEFAULT_ADVISORY_SYNC_CADENCE_HOURS: u32 = 24;
 pub const MIN_ADVISORY_SYNC_CADENCE_HOURS: u32 = 1;
 pub const MAX_ADVISORY_SYNC_CADENCE_HOURS: u32 = 720;
 pub const MAX_DEPENDENCY_INSIGHTS: usize = 20_000;
+pub const MAX_DEPENDENCY_SELECTION_ID_BYTES: usize = 128;
+const INVALID_SELECTION: &str = "invalid dependency selection identity or generation";
+const INVALID_SELECTOR: &str = "invalid dependency lookup selector";
 pub const MAX_DEPENDENCY_NAME_BYTES: usize = 512;
 pub const MAX_DEPENDENCY_VERSION_BYTES: usize = 256;
 pub const MAX_DEPENDENCY_PATH_BYTES: usize = 4_096;
@@ -501,9 +504,57 @@ pub struct DependencyComparison {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyAnalysisScope {
+    pub selection_id: String,
+    pub generation: u32,
     pub head_revision: String,
     pub base_revision: Option<String>,
     pub ecosystems: Vec<Ecosystem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyInsightSelector {
+    pub identity: DependencyIdentity,
+    pub version: Option<String>,
+}
+
+impl DependencyInsightSelector {
+    pub fn validated(&self) -> Result<&Self> {
+        let identity = &self.identity;
+        let bounded = |value: &str, limit: usize| {
+            !value.is_empty() && value.len() <= limit && !value.chars().any(char::is_control)
+        };
+        let relative = |value: &str, empty: bool| {
+            (empty && value.is_empty())
+                || (bounded(value, MAX_DEPENDENCY_PATH_BYTES)
+                    && !value.contains(['\\', ':'])
+                    && value.split('/').all(|part| !part.is_empty() && part != "." && part != ".."))
+        };
+        if !bounded(&identity.name, MAX_DEPENDENCY_NAME_BYTES)
+            || identity
+                .alias_of
+                .as_ref()
+                .is_some_and(|name| !bounded(name, MAX_DEPENDENCY_NAME_BYTES))
+            || !relative(&identity.manifest_path, false)
+            || !relative(&identity.workspace_root, true)
+            || self
+                .version
+                .as_ref()
+                .is_some_and(|version| !bounded(version, MAX_DEPENDENCY_VERSION_BYTES))
+        {
+            return Err(rejected(DependencyInsightsRejection::AdvisoryRecordInvalid {
+                identifier: INVALID_SELECTOR.to_owned(),
+                detail: INVALID_SELECTOR.to_owned(),
+            }));
+        }
+        Ok(self)
+    }
+
+    pub fn matches(&self, insight: &DependencyInsight) -> bool {
+        self.identity == insight.identity
+            && self.version.as_deref()
+                == insight.resolved.as_ref().map(|resolved| resolved.version.as_str())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
@@ -609,12 +660,30 @@ impl DependencyInsightSettings {
 }
 
 impl DependencyAnalysisScope {
+    pub fn validate_selection(&self) -> Result<()> {
+        if self.selection_id.is_empty()
+            || self.selection_id.len() > MAX_DEPENDENCY_SELECTION_ID_BYTES
+            || !self
+                .selection_id
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+            || self.generation == 0
+        {
+            return Err(rejected(DependencyInsightsRejection::AdvisoryRecordInvalid {
+                identifier: INVALID_SELECTION.to_owned(),
+                detail: INVALID_SELECTION.to_owned(),
+            }));
+        }
+        Ok(())
+    }
+
     pub fn validated(&self, schema_version: u32) -> Result<&Self> {
         if schema_version != DEPENDENCY_INSIGHTS_SCHEMA_VERSION {
             return Err(rejected(DependencyInsightsRejection::UnsupportedSchemaVersion {
                 version: schema_version,
             }));
         }
+        self.validate_selection()?;
         let canonical = self
             .ecosystems
             .iter()

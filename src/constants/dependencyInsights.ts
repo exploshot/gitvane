@@ -26,6 +26,7 @@ export interface DecorationSpan {
   lineByteStart: number
   content: string
   identity: DependencyIdentity
+  version: string | null
   status?: DependencyInsightStatus | 'loading'
   freshness?: AdvisoryFreshness
 }
@@ -108,6 +109,7 @@ export function defaultDependencyInsightSettings(): DependencyInsightSettings {
 }
 
 export const DEPENDENCY_PAYLOAD_LIMITS = {
+  selectionId: 128, generation: 4_294_967_295,
   insights: 20_000, name: 512, version: 256, path: 4_096, summary: 4_096,
   findings: 256, aliases: 64, links: 32, ecosystems: 2, digest: 64,
   revision: 256, ranges: 256, affectedVersions: 4_096, url: 8_192,

@@ -13,13 +13,13 @@ vi.mock('@/types/generated/bindings', async () => {
   return { commands: buildIpcCommands(mocks) }
 })
 beforeEach(() => vi.resetAllMocks())
-const load = () => api.getDependencyInsight('/repo', dependencyScope, 'npm', 'example')
+const load = () => api.getDependencyInsight('/repo', dependencyScope, { identity: dependencyInsight().identity, version: '1.0.0' })
 
 describe('dependencyInsights API', () => {
   it('validates camelCase payloads and forwards the exact selection command arguments', async () => {
     mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: dependencyInsight() })
     await expect(load()).resolves.toEqual(dependencyInsight())
-    expect(mocks.getDependencyInsight).toHaveBeenCalledWith('/repo', dependencyScope, 'npm', 'example')
+    expect(mocks.getDependencyInsight).toHaveBeenCalledWith('/repo', dependencyScope, { identity: dependencyInsight().identity, version: '1.0.0' })
   })
   it('preserves typed refusals without converting them to a successful payload', async () => {
     const error: IpcError = { code: 'dependency_insights_rejected', message: 'invalid corpus', refusal: { kind: 'dependencyInsights', reason: 'advisoryRecordInvalid' } }
@@ -104,4 +104,30 @@ it('accepts coherent corpus snapshots and rejects incomplete fresh coverage or c
   mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: { ...data, provenance: { ...data.provenance, freshness: 'absent' },
     countsByEcosystem: [{ ecosystem: 'npm', count: 3 }, { ecosystem: 'cratesIo', count: 0 }] } })
   await expect(api.getAdvisoryCorpusStatus()).resolves.toMatchObject({ provenance: { freshness: 'absent' } })
+})
+
+it('rejects the wrong exact version and selection generation', async () => {
+  const wrong = dependencyInsight()
+  if (wrong.resolved === null) throw new Error('Resolved fixture required')
+  wrong.resolved.version = '2.0.0'
+  mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: wrong })
+  await expect(load()).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: {
+    schemaVersion: 1, scope: { ...dependencyScope, generation: 0 }, insights: [dependencyInsight()],
+    provenance: dependencyInsight().provenance, truncated: false,
+  } })
+  await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  expect(mocks.getDependencyInsight).toHaveBeenCalledTimes(1)
+  expect(mocks.analyzeDependencies).toHaveBeenCalledTimes(1)
+})
+
+it('refuses reports for another selection even when revisions match', async () => {
+  const data = { schemaVersion: 1, scope: { ...dependencyScope, selectionId: 'other-view' },
+    insights: [dependencyInsight()], provenance: dependencyInsight().provenance, truncated: false }
+  mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data })
+  mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
+  await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  await expect(api.scanDependenciesOnline('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  expect(mocks.analyzeDependencies).toHaveBeenCalledTimes(1)
+  expect(mocks.scanDependenciesOnline).toHaveBeenCalledTimes(1)
 })

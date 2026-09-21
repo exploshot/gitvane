@@ -14,6 +14,7 @@ export interface DependencySelection {
   repoPath: string
   scope: DependencyAnalysisScope
   identity: DependencyIdentity
+  version: string | null
 }
 export interface DependencyLoad<T> {
   status: DependencyViewStatus
@@ -22,6 +23,7 @@ export interface DependencyLoad<T> {
   refusal: IpcDependencyInsightsRefusal | null
 }
 interface DependencyState {
+  selectionId: string
   selection: DependencySelection | null
   requestGeneration: number
   comparisonGeneration: number
@@ -52,11 +54,11 @@ export function sameDependencyIdentity(left: DependencyIdentity, right: Dependen
     && left.source === right.source && left.manifestPath === right.manifestPath && left.workspaceRoot === right.workspaceRoot
 }
 function snapshot(selection: DependencySelection): DependencySelection {
-  return { repoPath: selection.repoPath, scope: { ...selection.scope, ecosystems: [...selection.scope.ecosystems] }, identity: { ...selection.identity } }
+  return { version: selection.version, repoPath: selection.repoPath, scope: { ...selection.scope, ecosystems: [...selection.scope.ecosystems] }, identity: { ...selection.identity } }
 }
 export const useDependencyInsightsStore = defineStore('dependencyInsights', {
   state: (): DependencyState => ({
-    selection: null, requestGeneration: DEPENDENCY_GENERATION_INITIAL,
+    selectionId: crypto.randomUUID(), selection: null, requestGeneration: DEPENDENCY_GENERATION_INITIAL,
     comparisonGeneration: DEPENDENCY_GENERATION_INITIAL, reportGeneration: DEPENDENCY_GENERATION_INITIAL,
     corpusGeneration: DEPENDENCY_GENERATION_INITIAL,
     detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
@@ -75,12 +77,14 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.clearSelection()
       const selected = snapshot(selection)
       const generation = this.requestGeneration
+      selected.scope.selectionId = this.selectionId
+      selected.scope.generation = generation
       this.selection = selected
       this.detail = empty('loading')
       try {
-        const data = cachedInsight ?? await api.getDependencyInsight(selected.repoPath, selected.scope, selected.identity.ecosystem, selected.identity.name)
+        const data = cachedInsight ?? await api.getDependencyInsight(selected.repoPath, selected.scope, { identity: selected.identity, version: selected.version })
         if (generation !== this.requestGeneration) return
-        if (!sameDependencyIdentity(data.identity, selected.identity)) {
+        if (!sameDependencyIdentity(data.identity, selected.identity) || (data.resolved?.version ?? null) !== selected.version) {
           this.detail = { ...empty<DependencyInsight>('invalid'), message: DEPENDENCY_DETAIL_COPY.identityMismatch }
           return
         }
@@ -91,7 +95,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       }
     },
     async selectFromInteraction(repoPath: string, scope: DependencyAnalysisScope, interaction: DependencyTokenInteraction): Promise<void> {
-      await this.select({ repoPath, scope, identity: interaction.decoration.identity })
+      await this.select({ repoPath, scope, identity: interaction.decoration.identity, version: interaction.decoration.version })
     },
     async compare(): Promise<void> {
       if (this.selection === null || this.selection.scope.baseRevision === null) {

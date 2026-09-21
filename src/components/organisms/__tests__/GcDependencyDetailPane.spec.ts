@@ -30,7 +30,7 @@ describe('GcDependencyDetailPane', () => {
       lines: Array.from({ length: 80 }, (_, index) => ({ ...line, oldLineno: index + 1, newLineno: index + 1 })) }
     const decorations: DependencyDecorations = new Map([[dependencyLineKey(line), [{
       span: { byteStart: 0, byteEnd: 7, line: 1, column: 1 }, lineByteStart: 0, content: line.content,
-      identity: dependencyInsight().identity,
+      identity: dependencyInsight().identity, version: '1.0.0',
     }]]])
     const store = useDependencyInsightsStore()
     const Host = defineComponent({
@@ -73,7 +73,7 @@ describe('GcDependencyDetailPane', () => {
     await wrapper.get('[data-compare]').trigger('click')
     await flushPromises()
     expect(api.compareDependencies).toHaveBeenCalledTimes(1)
-    expect(api.compareDependencies).toHaveBeenCalledWith('/repo', dependencyScope)
+    expect(api.compareDependencies).toHaveBeenCalledWith('/repo', store.selection?.scope)
     expect(store.comparison.status).toBe('unknown')
     expect(wrapper.text()).toContain('OSV-1')
     expect(wrapper.text()).toContain('Version selection is unavailable')

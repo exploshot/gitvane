@@ -6,6 +6,7 @@ import { DEPENDENCY_POPOVER } from '@/constants/dependencyPopover'
 
 export interface DependencyPopoverTarget {
   identity: DependencyIdentity
+  version: string | null
   anchor: HTMLElement
   anchorText: string | null
   anchorRect: DOMRect
@@ -26,7 +27,7 @@ function sameIdentity(left: DependencyIdentity, right: DependencyIdentity): bool
     && left.source === right.source && left.manifestPath === right.manifestPath && left.workspaceRoot === right.workspaceRoot
 }
 
-export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsight: (identity: DependencyIdentity) => Promise<DependencyInsight>) {
+export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsight: (identity: DependencyIdentity, version: string | null) => Promise<DependencyInsight>) {
   const id = `dependency-popover-${useId()}`
   const target = shallowRef<DependencyPopoverTarget | null>(null)
   const insight = shallowRef<DependencyInsight | null>(null)
@@ -77,14 +78,14 @@ export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsigh
   function scroll(event: Event): void {
     if (!pinned.value && (!(event.target instanceof Node) || !card.value?.contains(event.target))) dismiss()
   }
-  function enter(identity: DependencyIdentity, anchor: HTMLElement): void {
+  function enter(identity: DependencyIdentity, anchor: HTMLElement, version: string | null): void {
     cancelClose()
     if (pinned.value) return
-    if (target.value?.anchor === anchor && sameIdentity(target.value.identity, identity)) return
+    if (target.value?.anchor === anchor && sameIdentity(target.value.identity, identity) && target.value.version === version) return
     dismiss()
     if (!availableAnchor(anchor)) return
     const request: DependencyPopoverTarget = {
-      identity: { ...identity }, anchor, anchorText: anchor.textContent, anchorRect: anchor.getBoundingClientRect(),
+      identity: { ...identity }, version, anchor, anchorText: anchor.textContent, anchorRect: anchor.getBoundingClientRect(),
     }
     target.value = request
     const token = generation
@@ -108,9 +109,9 @@ export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsigh
       visible.value = true
       loading.value = true
       try {
-        const result = await fetchInsight({ ...request.identity })
+        const result = await fetchInsight({ ...request.identity }, request.version)
         if (!current()) return
-        if (sameIdentity(result.identity, request.identity)) insight.value = result
+        if (sameIdentity(result.identity, request.identity) && (result.resolved?.version ?? null) === request.version) insight.value = result
         else failure.value = 'invalid'
       } catch {
         if (current()) failure.value = 'failed'
@@ -121,16 +122,16 @@ export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsigh
     openPending = () => { void load() }
     openTimer = setTimeout(openPending, DEPENDENCY_POPOVER.delayMs)
   }
-  function openNow(identity: DependencyIdentity, anchor: HTMLElement): void {
-    enter(identity, anchor)
+  function openNow(identity: DependencyIdentity, anchor: HTMLElement, version: string | null): void {
+    enter(identity, anchor, version)
     if (openTimer !== null) clearTimeout(openTimer)
     openTimer = null
     openPending?.()
   }
-  function pin(identity: DependencyIdentity, anchor: HTMLElement): void {
+  function pin(identity: DependencyIdentity, anchor: HTMLElement, version: string | null): void {
     if (pinned.value && target.value !== null
-      && (target.value.anchor !== anchor || !sameIdentity(target.value.identity, identity))) dismiss()
-    openNow(identity, anchor)
+      && (target.value.anchor !== anchor || !sameIdentity(target.value.identity, identity) || target.value.version !== version)) dismiss()
+    openNow(identity, anchor, version)
     if (target.value !== null) pinned.value = true
   }
   function leave(event: MouseEvent | FocusEvent): void {
@@ -150,13 +151,13 @@ export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsigh
     }
   }
   function interact({ decoration, anchor, event }: DependencyTokenInteraction): void {
-    if (event.type === 'click') pin(decoration.identity, anchor)
-    else if (event.type === 'mouseenter' || event.type === 'focus') enter(decoration.identity, anchor)
+    if (event.type === 'click') pin(decoration.identity, anchor, decoration.version)
+    else if (event.type === 'mouseenter' || event.type === 'focus') enter(decoration.identity, anchor, decoration.version)
     else if (event instanceof MouseEvent || event instanceof FocusEvent) leave(event)
     else if (event instanceof KeyboardEvent) {
       if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault()
-        pin(decoration.identity, anchor)
+        pin(decoration.identity, anchor, decoration.version)
       } else focusCard(event)
     }
   }

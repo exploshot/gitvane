@@ -472,6 +472,7 @@ function dependencyDecoration(content: string): DecorationSpan {
   return {
     span: { byteStart: 100, byteEnd: 107, line: 9, column: 1 },
     lineByteStart: 100,
+    version: '1.0.0',
     content,
     identity: { ecosystem: 'npm', name: 'removed', aliasOf: null, source: 'registry', manifestPath: 'package.json', workspaceRoot: '' },
     status: 'unknown',

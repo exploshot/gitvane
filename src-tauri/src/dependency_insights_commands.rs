@@ -2,7 +2,7 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::{self, GitOperationKind};
 use shared_types::{
     AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyInsight,
-    DependencyInsightReport, Ecosystem, SyncAdvisoryCorpusRequest,
+    DependencyInsightReport, DependencyInsightSelector, SyncAdvisoryCorpusRequest,
 };
 #[path = "ipc/dependency_insights.rs"]
 pub mod implementation;
@@ -14,7 +14,7 @@ pub async fn analyze_dependencies(
     repo_path: String,
     scope: DependencyAnalysisScope,
 ) -> Result<DependencyInsightReport, IpcError> {
-    let request = begin_request(&repo_path, ANALYSIS_LANE)?;
+    let request = begin_request(&scope)?;
     dispatch::run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, |_| {
         Ok(())
     })
@@ -27,15 +27,14 @@ pub async fn analyze_dependencies(
 pub async fn get_dependency_insight(
     repo_path: String,
     scope: DependencyAnalysisScope,
-    ecosystem: Ecosystem,
-    name: String,
+    selector: DependencyInsightSelector,
 ) -> Result<DependencyInsight, IpcError> {
-    let request = begin_request(&repo_path, INSIGHT_LANE)?;
+    let request = begin_request(&scope)?;
     dispatch::run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, |_| {
         Ok(())
     })
     .await?;
-    get_dependency_insight_impl(repo_path, scope, ecosystem, name, request).await
+    get_dependency_insight_impl(repo_path, scope, selector, request).await
 }
 
 #[tauri::command]
@@ -44,7 +43,7 @@ pub async fn compare_dependencies(
     repo_path: String,
     scope: DependencyAnalysisScope,
 ) -> Result<DependencyComparison, IpcError> {
-    let request = begin_request(&repo_path, COMPARISON_LANE)?;
+    let request = begin_request(&scope)?;
     dispatch::run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, |_| {
         Ok(())
     })
@@ -72,7 +71,7 @@ pub async fn scan_dependencies_online(
     repo_path: String,
     scope: DependencyAnalysisScope,
 ) -> Result<DependencyInsightReport, IpcError> {
-    let request = begin_request(&repo_path, ONLINE_LANE)?;
+    let request = begin_request(&scope)?;
     dispatch::run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, |_| {
         Ok(())
     })

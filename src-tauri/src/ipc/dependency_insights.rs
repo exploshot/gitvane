@@ -4,7 +4,7 @@ pub use corpus::AdvisoryCorpusSync;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::IpcError;
@@ -16,15 +16,9 @@ const OPERATION: &str = "dependency insights";
 const SERVICE_UNAVAILABLE: &str = "dependency insights service is not initialized";
 const SERVICE_DUPLICATE: &str = "dependency insights service was initialized twice";
 const REQUEST_LOCK: &str = "dependency request registry lock is poisoned";
-const REQUEST_BUDGET: &str = "dependency request concurrency exceeds its bound";
-const LOOKUP_AMBIGUOUS: &str =
-    "dependency lookup requires exactly one matching identity and version";
+const REQUEST_BUDGET: &str = "dependency selection registry exceeds its bound";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
-const MAX_ACTIVE_REQUESTS: usize = 128;
-pub const ANALYSIS_LANE: &str = "analysis";
-pub const INSIGHT_LANE: &str = "insight";
-pub const COMPARISON_LANE: &str = "comparison";
-pub const ONLINE_LANE: &str = "online";
+pub const MAX_REQUEST_SELECTIONS: usize = 4096;
 
 struct Service {
     directory: PathBuf,
@@ -55,51 +49,55 @@ fn invalid(detail: &str) -> Error {
 
 #[derive(Default)]
 pub struct RequestGenerations {
-    requests: Mutex<BTreeMap<String, Weak<()>>>,
+    requests: Mutex<BTreeMap<String, u32>>,
 }
 
+#[derive(Debug)]
 pub struct RequestGeneration {
-    key: String,
-    identity: Arc<()>,
+    selection_id: String,
+    generation: u32,
 }
 
 impl RequestGenerations {
-    pub fn begin(&self, key: String) -> shared_errors::Result<RequestGeneration> {
-        if key.len() > MAX_DEPENDENCY_PATH_BYTES {
-            return Err(invalid(REQUEST_BUDGET));
-        }
+    pub fn begin(
+        &self,
+        scope: &DependencyAnalysisScope,
+    ) -> shared_errors::Result<RequestGeneration> {
+        scope.validate_selection()?;
         let mut requests = self.requests.lock().map_err(|_| invalid(REQUEST_LOCK))?;
-        requests.retain(|_, value| value.strong_count() > 0);
-        if !requests.contains_key(&key) && requests.len() >= MAX_ACTIVE_REQUESTS {
+        if let Some(current) = requests.get(&scope.selection_id) {
+            if scope.generation < *current {
+                return Err(superseded(&scope.selection_id));
+            }
+        } else if requests.len() >= MAX_REQUEST_SELECTIONS {
             return Err(invalid(REQUEST_BUDGET));
         }
-        let identity = Arc::new(());
-        requests.insert(key.clone(), Arc::downgrade(&identity));
-        Ok(RequestGeneration { key, identity })
+        requests.insert(scope.selection_id.clone(), scope.generation);
+        Ok(RequestGeneration {
+            selection_id: scope.selection_id.clone(),
+            generation: scope.generation,
+        })
     }
 
     pub fn checkpoint(&self, request: &RequestGeneration) -> shared_errors::Result<()> {
         let requests = self.requests.lock().map_err(|_| invalid(REQUEST_LOCK))?;
-        if requests
-            .get(&request.key)
-            .is_some_and(|current| current.ptr_eq(&Arc::downgrade(&request.identity)))
-        {
+        if requests.get(&request.selection_id) == Some(&request.generation) {
             Ok(())
         } else {
-            Err(Error::DependencyInsights {
-                reason: DependencyInsightsRejection::RequestSuperseded {
-                    request: request.key.clone(),
-                },
-            })
+            Err(superseded(&request.selection_id))
         }
     }
 }
 
-pub fn begin_request(repo_path: &str, lane: &str) -> shared_errors::Result<RequestGeneration> {
-    if repo_path.len() > MAX_DEPENDENCY_PATH_BYTES {
-        return Err(invalid(REQUEST_BUDGET));
+fn superseded(selection_id: &str) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::RequestSuperseded { request: selection_id.to_owned() },
     }
-    requests().begin(format!("{lane}:{repo_path}"))
+}
+
+pub fn begin_request(scope: &DependencyAnalysisScope) -> shared_errors::Result<RequestGeneration> {
+    scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
+    requests().begin(scope)
 }
 
 fn requests() -> &'static RequestGenerations {
@@ -206,27 +204,12 @@ pub async fn analyze_dependencies_impl(
 pub async fn get_dependency_insight_impl(
     repo_path: String,
     scope: DependencyAnalysisScope,
-    ecosystem: Ecosystem,
-    name: String,
+    selector: DependencyInsightSelector,
     request: RequestGeneration,
 ) -> Result<DependencyInsight, IpcError> {
-    if name.len() > MAX_DEPENDENCY_NAME_BYTES {
-        return Err(Error::DependencyInsights {
-            reason: DependencyInsightsRejection::DependencyNameTooLong {
-                length: name.len(),
-                limit: MAX_DEPENDENCY_NAME_BYTES,
-            },
-        }
-        .into());
-    }
+    selector.validated()?;
     let (_, head) = analyze_pair(repo_path, scope, &request).await?;
-    let mut matches = head
-        .into_iter()
-        .filter(|row| row.identity.ecosystem == ecosystem && row.identity.name == name);
-    let row = matches.next().ok_or_else(|| invalid(LOOKUP_AMBIGUOUS))?;
-    if matches.next().is_some() {
-        return Err(invalid(LOOKUP_AMBIGUOUS).into());
-    }
+    let row = ::dependency_insights::selection::select(head, &selector)?;
     requests().checkpoint(&request)?;
     Ok(row)
 }

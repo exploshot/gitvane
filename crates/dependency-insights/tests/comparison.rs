@@ -380,3 +380,48 @@ fn invalid_last_affected_and_oversized_exact_versions_are_refused() {
     match_insight(&dependency(PACKAGE, BASE_VERSION), &[advisory], &provenance())
         .expect_err("exact version population bound");
 }
+
+#[test]
+fn exact_selector_distinguishes_manifest_workspace_source_alias_and_version() {
+    use dependency_insights::selection::select;
+    let selected = dependency(PACKAGE, BASE_VERSION);
+    let mut rows = vec![selected.clone(), dependency(PACKAGE, HEAD_VERSION)];
+    let mut other = selected.clone();
+    other.identity.manifest_path = "member/Cargo.toml".to_owned();
+    rows.push(other);
+    let mut other = selected.clone();
+    other.identity.workspace_root = "workspace".to_owned();
+    rows.push(other);
+    let mut other = selected.clone();
+    other.identity.source = PackageSource::PrivateRegistry;
+    rows.push(other);
+    let mut other = selected.clone();
+    other.identity.alias_of = Some("renamed".to_owned());
+    rows.push(other);
+    assert!(rows.len() >= 6);
+    for row in &rows {
+        let selector = DependencyInsightSelector {
+            identity: row.identity.clone(),
+            version: row.resolved.as_ref().map(|resolved| resolved.version.clone()),
+        };
+        assert_eq!(select(rows.clone(), &selector).expect("exact selected row"), *row);
+    }
+}
+
+#[test]
+fn exact_selector_refuses_missing_duplicate_and_unresolved_version_matches() {
+    use dependency_insights::selection::select;
+    let resolved = dependency(PACKAGE, BASE_VERSION);
+    let mut unresolved = resolved.clone();
+    unresolved.resolved = None;
+    unresolved.resolution_state = ResolutionState::Unresolved;
+    let rows = vec![resolved.clone(), unresolved.clone()];
+    assert!(rows.len() >= 2);
+    let mut selector =
+        DependencyInsightSelector { identity: resolved.identity.clone(), version: None };
+    assert_eq!(select(rows.clone(), &selector).expect("null selects unresolved"), unresolved);
+    selector.version = Some(HEAD_VERSION.to_owned());
+    select(rows, &selector).expect_err("no exact version must not fall back");
+    selector.version = Some(BASE_VERSION.to_owned());
+    select(vec![resolved.clone(), resolved], &selector).expect_err("duplicate exact rows refused");
+}

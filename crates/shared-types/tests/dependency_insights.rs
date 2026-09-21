@@ -261,6 +261,8 @@ fn only_a_public_registry_dependency_yields_a_transmittable_name() {
 #[test]
 fn an_analysis_scope_refuses_a_foreign_schema_version_and_uncanonical_ecosystems() {
     let scope = DependencyAnalysisScope {
+        selection_id: "test-selection".to_owned(),
+        generation: 1,
         head_revision: "b".repeat(40),
         base_revision: Some("c".repeat(40)),
         ecosystems: DEPENDENCY_ECOSYSTEMS.to_vec(),
@@ -336,6 +338,8 @@ fn a_report_round_trips_in_camel_case_and_refuses_snake_case_keys() {
     let report = DependencyInsightReport {
         schema_version: DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
         scope: DependencyAnalysisScope {
+            selection_id: "test-selection".to_owned(),
+            generation: 1,
             head_revision: "d".repeat(40),
             base_revision: None,
             ecosystems: vec![Ecosystem::Npm],
@@ -530,4 +534,57 @@ fn an_empty_comparison_round_trips_and_the_ingest_limits_bound_one_another() {
         serde_json::from_value::<DependencyComparison>(encoded).expect("decode comparison"),
         comparison
     );
+}
+
+#[test]
+fn selection_identity_and_generation_are_required_bounded_and_round_trip() {
+    let scope = DependencyAnalysisScope {
+        selection_id: "view-123".to_owned(),
+        generation: 7,
+        head_revision: "a".repeat(40),
+        base_revision: None,
+        ecosystems: vec![Ecosystem::Npm],
+    };
+    let encoded = serde_json::to_value(&scope).expect("encode scope");
+    assert_eq!(encoded["selectionId"], json!("view-123"));
+    assert_eq!(encoded["generation"], json!(7));
+    assert_eq!(
+        serde_json::from_value::<DependencyAnalysisScope>(encoded.clone()).expect("decode"),
+        scope
+    );
+    let mut missing = encoded;
+    missing.as_object_mut().expect("object").remove("selectionId");
+    assert!(serde_json::from_value::<DependencyAnalysisScope>(missing).is_err());
+    let mut invalid = scope.clone();
+    invalid.generation = 0;
+    invalid.validate_selection().expect_err("zero refused");
+    invalid = scope.clone();
+    invalid.selection_id = "x".repeat(shared_types::MAX_DEPENDENCY_SELECTION_ID_BYTES + 1);
+    invalid.validate_selection().expect_err("oversized identity refused");
+    invalid = scope;
+    invalid.selection_id = "view/path".to_owned();
+    invalid.validate_selection().expect_err("invalid identity refused");
+}
+
+#[test]
+fn full_selector_rejects_unbounded_and_escaping_paths() {
+    let mut selector = shared_types::DependencyInsightSelector {
+        identity: registry_identity(),
+        version: Some("1.0.0".to_owned()),
+    };
+    selector.validated().expect("valid selector");
+    let encoded = serde_json::to_value(&selector).expect("encode selector");
+    assert_eq!(
+        serde_json::from_value::<shared_types::DependencyInsightSelector>(encoded)
+            .expect("decode selector"),
+        selector
+    );
+    selector.identity.manifest_path = "../package.json".to_owned();
+    selector.validated().expect_err("traversal refused");
+    selector.identity = registry_identity();
+    selector.identity.workspace_root = "/outside".to_owned();
+    selector.validated().expect_err("absolute root refused");
+    selector.identity = registry_identity();
+    selector.version = Some("v".repeat(MAX_DEPENDENCY_VERSION_BYTES + 1));
+    selector.validated().expect_err("version cap");
 }

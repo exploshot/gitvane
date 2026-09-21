@@ -21,7 +21,7 @@ function fixture() {
   document.body.append(anchor)
   const wrapper = mount(GcDependencyPopover, {
     props: {
-      id: 'dependency-test', target: { identity: { ...insight.identity }, anchor, anchorText: anchor.textContent, anchorRect: anchor.getBoundingClientRect() },
+      id: 'dependency-test', target: { version: '1.0.0', identity: { ...insight.identity }, anchor, anchorText: anchor.textContent, anchorRect: anchor.getBoundingClientRect() },
       loading: false, pinned: false, insight,
     }, attachTo: document.body,
   })

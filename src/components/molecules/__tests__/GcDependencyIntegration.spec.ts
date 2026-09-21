@@ -34,7 +34,7 @@ const BASE = 'b'.repeat(40)
 const TAB = 'review-dependencies'
 const CONTENT = '{"dependencies":{"example":"^1.0.0"}}'
 const PATCH = `@@ -1,1 +1,1 @@\n-${CONTENT}\n+${CONTENT}\n`
-const scope: DependencyAnalysisScope = { headRevision: HEAD, baseRevision: BASE, ecosystems: ['npm', 'cratesIo'] }
+const scope: DependencyAnalysisScope = { selectionId: 'test-selection', generation: 1, headRevision: HEAD, baseRevision: BASE, ecosystems: ['npm', 'cratesIo'] }
 const providerFile: ProviderChangedFile = {
   path: PATH, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false, patch: PATCH,
 }
@@ -64,7 +64,7 @@ beforeEach(() => {
   expect(historyFile.hunks.length).toBeGreaterThanOrEqual(1)
   setActivePinia(createPinia())
   vi.clearAllMocks()
-  commands.analyzeDependencies.mockResolvedValue({ status: 'ok', data: report() })
+  commands.analyzeDependencies.mockImplementation((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({ status: 'ok', data: { ...report(), scope: requestScope } }))
   commands.getDependencyInsight.mockResolvedValue({ status: 'ok', data: report().insights[0] })
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: REPO } })
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
@@ -81,14 +81,14 @@ describe('dependency integration', () => {
       attachTo: document.body,
     })
     await flushPromises()
-    expect(commands.analyzeDependencies).toHaveBeenCalledWith(REPO, scope)
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(REPO, expect.objectContaining({ ...scope, selectionId: expect.any(String) }))
     expect(pr.findAll('[data-dependency-token]').length).toBeGreaterThanOrEqual(1)
     pr.unmount()
     commands.analyzeDependencies.mockClear()
     const committed = history()
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
-    expect(commands.analyzeDependencies).toHaveBeenCalledWith(REPO, scope)
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(REPO, expect.objectContaining({ ...scope, selectionId: expect.any(String) }))
     expect(committed.findAll('[data-dependency-token]').length).toBeGreaterThanOrEqual(1)
     const viewport = committed.get('.diff-viewport').element
     await committed.get('[data-dependency-token]').trigger('click')
@@ -155,7 +155,7 @@ describe('dependency integration', () => {
     const nextReport = report()
     nextReport.scope = { ...scope, headRevision: nextHead }
     nextReport.provenance = { ...nextReport.provenance, freshness: 'stale' }
-    commands.analyzeDependencies.mockResolvedValueOnce({ status: 'ok', data: nextReport })
+    commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({ status: 'ok', data: { ...nextReport, scope: requestScope } }))
     await wrapper.setProps({ context: { ...context, headRevision: nextHead } })
     await flushPromises()
     pending.resolve({ status: 'ok', data: report() })
@@ -168,7 +168,7 @@ describe('dependency integration', () => {
     other.identity = { ...other.identity, manifestPath: 'packages/other/package.json', workspaceRoot: 'packages/other' }
     other.declared.raw = '^2.0.0'
     data.insights.unshift(other)
-    commands.analyzeDependencies.mockResolvedValueOnce({ status: 'ok', data })
+    commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({ status: 'ok', data: { ...data, scope: requestScope } }))
     commands.getDependencyInsight.mockResolvedValue({ status: 'error', error: { code: 'validation', message: 'ambiguous' } })
     const wrapper = history()
     await flushPromises()
@@ -268,7 +268,7 @@ describe('dependency integration', () => {
     const data = report()
     if (state === 'stale') data.provenance = { ...data.provenance, freshness: 'stale' }
     else data.truncated = true
-    commands.analyzeDependencies.mockResolvedValueOnce({ status: 'ok', data })
+    commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({ status: 'ok', data: { ...data, scope: requestScope } }))
     const wrapper = history()
     await flushPromises()
     await wrapper.get('[data-dependency-token]').trigger('click')
@@ -282,4 +282,55 @@ describe('dependency integration', () => {
     expect(wrapper.getComponent(GcDependencyDetailPane).find('.text-green').exists()).toBe(false)
   })
 
+})
+
+it('independent views use distinct selection identities and reject a mismatched response generation', async () => {
+  const first = history()
+  const second = history()
+  await flushPromises()
+  expect(commands.analyzeDependencies.mock.calls.length).toBeGreaterThanOrEqual(2)
+  const firstScope = commands.analyzeDependencies.mock.calls[0]?.[1] as DependencyAnalysisScope
+  const secondScope = commands.analyzeDependencies.mock.calls[1]?.[1] as DependencyAnalysisScope
+  expect(firstScope.selectionId).not.toBe(secondScope.selectionId)
+  expect(first.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('unknown')
+  expect(second.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('unknown')
+  commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({
+    status: 'ok', data: { ...report(), scope: { ...requestScope, generation: requestScope.generation + 1 } },
+  }))
+  const third = history()
+  await flushPromises()
+  expect(third.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('invalid')
+  expect(third.findAll('[data-dependency-token]')).toHaveLength(0)
+})
+
+it('a lockfile token selects its exact version through popover and details', async () => {
+  const first = dependencyInsight()
+  const second = dependencyInsight()
+  if (first.resolved === null || second.resolved === null) throw new Error('Resolved fixtures required')
+  second.resolved.version = '2.0.0'
+  const content = '1.0.0 2.0.0'
+  first.resolved.span = { byteStart: 0, byteEnd: 5, line: 1, column: 1 }
+  second.resolved.span = { byteStart: 6, byteEnd: 11, line: 1, column: 7 }
+  commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({
+    status: 'ok', data: { ...report(), scope: requestScope, insights: [first, second] },
+  }))
+  const file = { ...historyFile, oldPath: 'pnpm-lock.yaml', newPath: 'pnpm-lock.yaml',
+    hunks: parseProviderPatch(`@@ -1,1 +1,1 @@\n-${content}\n+${content}\n`) }
+  const wrapper = mount(GcRepositoryDiffPanel, { props: {
+    file, path: 'pnpm-lock.yaml', repoPath: REPO, comparison: 'versions', focused: false,
+  }, attachTo: document.body })
+  await flushPromises()
+  const tokens = wrapper.findAll('[data-dependency-token]')
+  expect(tokens.length).toBeGreaterThanOrEqual(2)
+  const token = tokens.find(item => item.text() === '2.0.0')
+  if (token === undefined) throw new Error('Version token required')
+  await token.trigger('click')
+  await flushPromises()
+  const popover = wrapper.getComponent(GcDependencyPopover)
+  expect(popover.props('insight')?.resolved?.version).toBe('2.0.0')
+  popover.vm.$emit('details', second.identity)
+  await flushPromises()
+  expect(useDependencyInsightsStore().selection?.version).toBe('2.0.0')
+  expect(useDependencyInsightsStore().detail.data?.resolved?.version).toBe('2.0.0')
+  expect(commands.getDependencyInsight).not.toHaveBeenCalled()
 })

@@ -37,6 +37,7 @@ function matchesConstraint(token: string, constraint: string, ecosystem: string)
 }
 
 export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffContext>>, preserveSelectionOnDispose: () => boolean = () => false) {
+  const selectionId = crypto.randomUUID()
   const settings = useSettingsStore()
   const workspace = useWorkspaceStore()
   const store = useDependencyInsightsStore()
@@ -50,6 +51,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   let generation = DEPENDENCY_GENERATION_INITIAL
   const eligible = computed(() => DEPENDENCY_SOURCE_FILES.some(name => input.value.path === name || input.value.path.endsWith(`/${name}`)))
   const scope = computed<DependencyAnalysisScope | null>(() => input.value.headRevision === null ? null : {
+    selectionId, generation: DEPENDENCY_GENERATION_STEP,
     headRevision: input.value.headRevision, baseRevision: input.value.baseRevision,
     ecosystems: [...settings.settings.dependencyInsights.enabledEcosystems],
   })
@@ -59,11 +61,11 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   ]))
   const onlineEnabled = computed(() => settings.loaded && !settings.busy
     && !settings.settings.dependencyInsights.offlineOnly && settings.settings.dependencyInsights.onlineScanEnabled)
-  function selectedInsight(identity: DependencyIdentity): DependencyInsight | null {
+  function selectedInsight(identity: DependencyIdentity, version: string | null): DependencyInsight | null {
     if (report.value === null) return null
     let selected: DependencyInsight | null = null
     for (const insight of report.value.insights) {
-      if (!sameDependencyIdentity(insight.identity, identity)) continue
+      if (!sameDependencyIdentity(insight.identity, identity) || (insight.resolved?.version ?? null) !== version) continue
       if (selected !== null) return null
       selected = insight
     }
@@ -77,8 +79,8 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       },
     }
   }
-  const popover = useDependencyPopover(contextKey, async identity => {
-    const selected = selectedInsight(identity)
+  const popover = useDependencyPopover(contextKey, async (identity, version) => {
+    const selected = selectedInsight(identity, version)
     if (selected === null) {
       throw new api.DependencyInsightsApiError({ code: 'validation', message: COPY.repositoryUnavailable })
     }
@@ -93,7 +95,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     repoPath.value = null
     if (!eligible.value) { status.value = 'absent'; return }
     if (online && !onlineEnabled.value) { status.value = 'offline'; message.value = COPY.onlineDisabled; return }
-    const selectedScope = scope.value
+    const selectedScope = scope.value === null ? null : { ...scope.value, generation: token }
     if (selectedScope === null) { status.value = 'unsupported'; message.value = COPY.repositoryUnavailable; return }
     status.value = 'loading'
     try {
@@ -116,7 +118,8 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       repoPath.value = path
       const result = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(path, selectedScope)
       if (!current()) return
-      if (result.scope.headRevision !== selectedScope.headRevision || result.scope.baseRevision !== selectedScope.baseRevision
+      if (result.scope.selectionId !== selectedScope.selectionId || result.scope.generation !== selectedScope.generation
+        || result.scope.headRevision !== selectedScope.headRevision || result.scope.baseRevision !== selectedScope.baseRevision
         || result.scope.ecosystems.join() !== selectedScope.ecosystems.join()) {
         status.value = 'invalid'
         message.value = COPY.repositoryUnavailable
@@ -155,7 +158,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       const spans = result.get(key) ?? []
       const decoration: DecorationSpan = {
         span, lineByteStart: span.byteStart - span.column + DEPENDENCY_SOURCE_POSITION_BASE,
-        content: line.content, identity: insight.identity, status: data.truncated ? 'unknown' : insight.status,
+        content: line.content, identity: insight.identity, version: insight.resolved?.version ?? null, status: data.truncated ? 'unknown' : insight.status,
         freshness: data.provenance.freshness === 'fresh' ? insight.provenance.freshness : data.provenance.freshness,
       }
       if (span.column < DEPENDENCY_SOURCE_POSITION_BASE || spans.length >= DEPENDENCY_DECORATION_LIMITS.spansPerLine) {
@@ -184,12 +187,14 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   async function openDetails(identity: DependencyIdentity): Promise<boolean> {
     const path = repoPath.value
     const selectedScope = scope.value
-    const selected = selectedInsight(identity)
+    const target = popover.target.value
+    if (target === null || !sameDependencyIdentity(target.identity, identity)) return false
+    const selected = selectedInsight(identity, target.version)
     if (path === null || selectedScope === null || selected === null) return false
     returnFocusTo.value = popover.target.value?.anchor ?? null
     detailsOpen.value = true
     popover.dismiss()
-    const pending = store.select({ repoPath: path, scope: selectedScope, identity }, selected)
+    const pending = store.select({ repoPath: path, scope: selectedScope, identity, version: selected.resolved?.version ?? null }, selected)
     const selectedGeneration = store.requestGeneration
     selectionGeneration = selectedGeneration
     await pending

@@ -12,7 +12,7 @@ const insight: DependencyInsight = {
   findings: [], releases: { state: 'offline', latestWithinConstraint: null, latestStableOverall: null, majorUpgrade: false },
   provenance: { source: 'osvBulkExport', bundleRevisionSha256: null, fetchedAtMillis: null, freshness: 'absent' }, status: 'offline',
 }
-const decoration: DecorationSpan = { identity, content: 'example', lineByteStart: 0, span: { byteStart: 0, byteEnd: 7, line: 1, column: 1 } }
+const decoration: DecorationSpan = { identity, version: '1.0.0', content: 'example', lineByteStart: 0, span: { byteStart: 0, byteEnd: 7, line: 1, column: 1 } }
 const cleanups: Array<() => void> = []
 afterEach(() => {
   for (const cleanup of cleanups.splice(0)) cleanup()
@@ -69,7 +69,7 @@ it('click_pins_and_outside_click_dismisses', async () => {
 
 it('escape_restores_focus_to_the_anchor', () => {
   const { popover, anchor, card } = fixture()
-  popover.pin(identity, anchor)
+  popover.pin(identity, anchor, '1.0.0')
   card.focus()
   card.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   expect(popover.visible.value).toBe(false)
@@ -94,7 +94,7 @@ it('keyboard_enter_opens_and_arrowdown_moves_into_the_card', () => {
 it('unpinned_popover_dismisses_when_its_anchor_unmounts', async () => {
   let resolve!: (value: DependencyInsight) => void
   const { popover, anchor } = fixture(vi.fn(() => new Promise<DependencyInsight>(done => { resolve = done })))
-  popover.enter(identity, anchor)
+  popover.enter(identity, anchor, '1.0.0')
   await vi.advanceTimersByTimeAsync(DEPENDENCY_POPOVER.delayMs)
   expect(popover.loading.value).toBe(true)
   anchor.remove()
@@ -110,10 +110,10 @@ it('pinned_card_keeps_its_package_identity_when_the_row_recycles', async () => {
   let resolve!: (value: DependencyInsight) => void
   const { popover, anchor, context, fetchInsight } = fixture(vi.fn(() => new Promise<DependencyInsight>(done => { resolve = done })))
   const original = { ...identity }
-  popover.pin(original, anchor)
+  popover.pin(original, anchor, '1.0.0')
   original.name = 'mutated-input'
   anchor.textContent = 'recycled-package'
-  popover.enter({ ...identity, name: 'recycled-package' }, anchor)
+  popover.enter({ ...identity, name: 'recycled-package' }, anchor, '1.0.0')
   await Promise.resolve()
   resolve(insight)
   await Promise.resolve()
@@ -127,13 +127,13 @@ it('pinned_card_keeps_its_package_identity_when_the_row_recycles', async () => {
   expect(popover.target.value).toBeNull()
   expect(popover.insight.value).toBeNull()
   document.body.append(anchor)
-  popover.pin(identity, anchor)
+  popover.pin(identity, anchor, '1.0.0')
   context.value = 'superseding-revision'
   resolve(insight)
   await Promise.resolve()
   expect(popover.insight.value).toBeNull()
   expect(popover.target.value).toBeNull()
-  popover.pin(identity, anchor)
+  popover.pin(identity, anchor, '1.0.0')
   resolve({ ...insight, identity: { ...identity, name: 'wrong-response' } })
   await Promise.resolve()
   expect(popover.failure.value).toBe('invalid')

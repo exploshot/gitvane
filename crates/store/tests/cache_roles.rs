@@ -8,6 +8,11 @@ const CHILD_ROOT: &str = "NGG473_CACHE_CHILD_ROOT";
 const CHILD_ROLE: &str = "NGG473_CACHE_CHILD_ROLE";
 const CHILD_OPERATION: &str = "NGG473_CACHE_CHILD_OPERATION";
 
+const _: () = assert!(
+    store::COMMIT_INDEX_MAX_BYTES * store::COMMIT_INDEX_MAX_NAMESPACES
+        > store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
+);
+
 #[derive(serde::Serialize, serde::Deserialize)]
 struct ColdReceipt {
     nodes: Vec<CommitNode>,
@@ -259,10 +264,7 @@ fn cold_rebuild_matches_warm_graph_and_removes_closed_instance() {
     assert_graph_matches(&cold.nodes, &expected);
     assert_eq!(cold.diagnostics.len(), 1, "a distinct cache file must reconstruct cold state");
     assert_eq!(store::CACHE_RETENTION_POLICY, "drop-inactive");
-    assert_eq!(
-        store::CACHE_FILE_LOGICAL_BUDGET_BYTES,
-        8 * 2 * 1024 * 1024 * 1024 + 64 * 1024 * 1024
-    );
+    assert_eq!(store::CACHE_FILE_LOGICAL_BUDGET_BYTES, 1536 * 1024 * 1024 + 64 * 1024 * 1024);
     assert_eq!(
         store::cache_aggregate_logical_budget_bytes(3).unwrap(),
         3 * store::CACHE_FILE_LOGICAL_BUDGET_BYTES

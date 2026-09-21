@@ -2,12 +2,14 @@ mod commit_index;
 pub use commit_index::{
     append_indexed_commits, begin_commit_index, begin_commit_index_with_checkpoint,
     cleanup_commit_index_batch, commit_index_identity, finish_commit_index,
-    get_commit_index_status, get_commit_position, get_commit_range, COMMIT_INDEX_MAX_BYTES,
-    COMMIT_INDEX_MAX_CHUNK, COMMIT_INDEX_MAX_NAMESPACES, COMMIT_INDEX_MAX_RANGE,
+    get_commit_index_status, get_commit_position, get_commit_range,
+    COMMIT_INDEX_AGGREGATE_BUDGET_BYTES, COMMIT_INDEX_MAX_BYTES, COMMIT_INDEX_MAX_CHUNK,
+    COMMIT_INDEX_MAX_NAMESPACES, COMMIT_INDEX_MAX_RANGE, COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES,
 };
 
 mod account_registry;
 mod authorized_repository;
+mod cache_compaction;
 mod cache_retention;
 mod cache_roles;
 mod commit_graph;
@@ -33,10 +35,13 @@ pub use authorized_repository::{
     AUTHORIZED_REPOSITORY_ENCODING_VERSION, AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES,
     AUTHORIZED_REPOSITORY_MAX_PATH_BYTES, AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES,
 };
+pub use cache_compaction::{
+    CacheCompaction, CACHE_COMPACTION_FLOOR_BYTES, CACHE_COMPACTION_LIVE_RATIO_PERCENT,
+};
 pub use cache_roles::{
-    cache_aggregate_logical_budget_bytes, open_cache_store, open_gui_cache_store, CacheCleanup,
-    CacheCleanupResidue, CacheInstance, CacheRole, CACHE_FILE_LOGICAL_BUDGET_BYTES,
-    CACHE_RETENTION_POLICY,
+    cache_aggregate_logical_budget_bytes, open_cache_store, open_cache_store_report,
+    open_gui_cache_store, open_gui_cache_store_report, CacheCleanup, CacheCleanupResidue,
+    CacheInstance, CacheRole, CACHE_FILE_LOGICAL_BUDGET_BYTES, CACHE_RETENTION_POLICY,
 };
 pub use commit_graph::{
     get_commit_graph, put_commit_graph, GLOBAL_CACHE_BUDGET_BYTES, REPOSITORY_CACHE_BUDGET_BYTES,

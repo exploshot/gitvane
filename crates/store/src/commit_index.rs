@@ -10,8 +10,11 @@ use crate::schema::{
     COMMIT_INDEX_BYTES as BYTES, COMMIT_INDEX_META as META, COMMIT_INDEX_POSITIONS as POSITIONS,
     COMMIT_INDEX_ROWS as ROWS, OLD_COMMIT_INDEX_META, OLD_COMMIT_INDEX_ROWS,
 };
-pub const COMMIT_INDEX_MAX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const COMMIT_INDEX_MAX_BYTES: u64 = 512 * 1024 * 1024;
 pub const COMMIT_INDEX_MAX_NAMESPACES: u64 = 8;
+pub const COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES: u64 = 192 * 1024 * 1024;
+pub const COMMIT_INDEX_AGGREGATE_BUDGET_BYTES: u64 =
+    COMMIT_INDEX_MAX_NAMESPACES * COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES;
 const MAX_RANGE_JSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODE_JSON_BYTES: usize = 1024 * 1024;
 pub const COMMIT_INDEX_MAX_RANGE: u32 = 5_000;
@@ -100,6 +103,7 @@ where
     let bytes = encode(&status, MAX_METADATA_BYTES)?;
     checkpoint()?;
     evict_commit_index_if_full(db, &key, &mut checkpoint)?;
+    evict_commit_index_over_aggregate(db, &key, &mut checkpoint)?;
     checkpoint()?;
     let write = db.begin_write().map_err(failure)?;
     {
@@ -177,6 +181,7 @@ pub fn append_indexed_commits(
             .map_err(failure)?
             .ok_or_else(|| failure("commit index byte accounting missing"))?
             .value();
+        let reserved = other_namespace_bytes(&budgets, key.as_slice())?;
         let mut total = used;
         let mut rows = write.open_table(ROWS).map_err(failure)?;
         let mut positions = write.open_table(POSITIONS).map_err(failure)?;
@@ -210,6 +215,12 @@ pub fn append_indexed_commits(
                 .checked_add(added)
                 .filter(|total| *total <= COMMIT_INDEX_MAX_BYTES)
                 .ok_or_else(|| failure("commit index namespace exceeds byte budget"))?;
+            let aggregate = total
+                .checked_add(reserved)
+                .ok_or_else(|| failure("commit index aggregate byte accounting overflow"))?;
+            if aggregate > COMMIT_INDEX_AGGREGATE_BUDGET_BYTES {
+                return Err(failure("commit index cache exceeds aggregate byte budget"));
+            }
         }
         if start == 0 || covered == Some(start) {
             positions.insert((key.as_slice(), ""), end).map_err(failure)?;
@@ -509,11 +520,100 @@ fn cleanup_commit_index_key(
     Ok(more)
 }
 
+#[derive(Clone, Copy)]
+enum CommitIndexPressure {
+    NamespaceCount,
+    AggregateBytes,
+}
+
+fn other_namespace_bytes<T>(budgets: &T, excluded: &[u8]) -> Result<u64, Error>
+where
+    T: ReadableTable<&'static [u8], u64>,
+{
+    let mut total = 0_u64;
+    for record in budgets.iter().map_err(failure)? {
+        let (namespace, used) = record.map_err(failure)?;
+        if namespace.value() == excluded {
+            continue;
+        }
+        total = total
+            .checked_add(used.value())
+            .ok_or_else(|| failure("commit index aggregate byte accounting overflow"))?;
+    }
+    Ok(total)
+}
+
+fn namespace_bytes<T>(budgets: &T, namespace: &[u8]) -> Result<u64, Error>
+where
+    T: ReadableTable<&'static [u8], u64>,
+{
+    Ok(budgets.get(namespace).map_err(failure)?.map_or(0, |used| used.value()))
+}
+
+fn namespace_count_victim<T>(metadata: &T) -> Result<[u8; 32], Error>
+where
+    T: ReadableTable<&'static [u8], &'static [u8]>,
+{
+    let mut entries = metadata.iter().map_err(failure)?;
+    let (key, _) = entries
+        .next()
+        .ok_or_else(|| failure("commit index namespace accounting is inconsistent"))?
+        .map_err(failure)?;
+    <[u8; 32]>::try_from(key.value()).map_err(failure)
+}
+
+fn aggregate_bytes_victim<T>(metadata: &T, incoming: &[u8; 32]) -> Result<Option<[u8; 32]>, Error>
+where
+    T: ReadableTable<&'static [u8], &'static [u8]>,
+{
+    let mut incomplete = None;
+    for record in metadata.iter().map_err(failure)? {
+        let (namespace, value) = record.map_err(failure)?;
+        if namespace.value() == incoming.as_slice() {
+            continue;
+        }
+        let candidate = <[u8; 32]>::try_from(namespace.value()).map_err(failure)?;
+        let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
+        if status.is_complete {
+            return Ok(Some(candidate));
+        }
+        if incomplete.is_none() {
+            incomplete = Some(candidate);
+        }
+    }
+    Ok(incomplete)
+}
+
 fn evict_commit_index_if_full<C>(
     db: &Database,
     incoming: &[u8; 32],
     checkpoint: &mut C,
 ) -> Result<(), Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    while evict_one_commit_index(db, incoming, CommitIndexPressure::NamespaceCount, checkpoint)? {}
+    Ok(())
+}
+
+fn evict_commit_index_over_aggregate<C>(
+    db: &Database,
+    incoming: &[u8; 32],
+    checkpoint: &mut C,
+) -> Result<(), Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    while evict_one_commit_index(db, incoming, CommitIndexPressure::AggregateBytes, checkpoint)? {}
+    Ok(())
+}
+
+fn evict_one_commit_index<C>(
+    db: &Database,
+    incoming: &[u8; 32],
+    pressure: CommitIndexPressure,
+    checkpoint: &mut C,
+) -> Result<bool, Error>
 where
     C: FnMut() -> Result<(), Error>,
 {
@@ -533,19 +633,30 @@ where
         if let Some(orphan) = orphan {
             victim = orphan;
         } else {
-            if metadata.get(incoming.as_slice()).map_err(failure)?.is_some()
-                || metadata.len().map_err(failure)? < COMMIT_INDEX_MAX_NAMESPACES
-            {
-                return Ok(());
+            match pressure {
+                CommitIndexPressure::NamespaceCount => {
+                    if metadata.get(incoming.as_slice()).map_err(failure)?.is_some()
+                        || metadata.len().map_err(failure)? < COMMIT_INDEX_MAX_NAMESPACES
+                    {
+                        return Ok(false);
+                    }
+                    victim = namespace_count_victim(&metadata)?;
+                }
+                CommitIndexPressure::AggregateBytes => {
+                    let reserved = other_namespace_bytes(&budgets, incoming.as_slice())?;
+                    let incoming_bytes = namespace_bytes(&budgets, incoming.as_slice())?;
+                    let projected = reserved
+                        .checked_add(incoming_bytes.max(COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES))
+                        .ok_or_else(|| failure("commit index aggregate projection overflow"))?;
+                    if projected <= COMMIT_INDEX_AGGREGATE_BUDGET_BYTES {
+                        return Ok(false);
+                    }
+                    let Some(candidate) = aggregate_bytes_victim(&metadata, incoming)? else {
+                        return Ok(false);
+                    };
+                    victim = candidate;
+                }
             }
-            victim = {
-                let mut entries = metadata.iter().map_err(failure)?;
-                let (key, _) = entries
-                    .next()
-                    .ok_or_else(|| failure("commit index namespace accounting is inconsistent"))?
-                    .map_err(failure)?;
-                <[u8; 32]>::try_from(key.value()).map_err(failure)?
-            };
         }
         metadata.remove(victim.as_slice()).map_err(failure)?;
     }
@@ -571,5 +682,5 @@ where
         write.open_table(BYTES).map_err(failure)?.remove(victim.as_slice()).map_err(failure)?;
     }
     write.commit().map_err(failure)?;
-    evict_commit_index_if_full(db, incoming, checkpoint)
+    Ok(true)
 }

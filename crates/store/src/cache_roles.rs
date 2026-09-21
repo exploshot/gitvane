@@ -8,6 +8,9 @@ use redb::{Database, ReadableTable, TableHandle};
 use rustix::fs::{linkat, mkdirat, openat, renameat, unlinkat, AtFlags, Dir, Mode, OFlags};
 use shared_errors::{Error, Result};
 
+use crate::cache_compaction::{
+    compact_if_fragmented, report as report_compaction, CacheCompaction,
+};
 use crate::schema::{CACHE_IDENTITY_TABLE, STORE_FILE_NAME};
 use crate::secure_fs::open_private_directory;
 use crate::{SqlStore, StoreHandle};
@@ -108,6 +111,7 @@ pub struct CacheCleanup {
     pub retained_active: usize,
     pub retained_invalid: usize,
     pub residues: Vec<CacheCleanupResidue>,
+    pub compaction: CacheCompaction,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -117,9 +121,8 @@ pub enum CacheCleanupResidue {
 }
 
 pub const CACHE_RETENTION_POLICY: &str = "drop-inactive";
-pub const CACHE_FILE_LOGICAL_BUDGET_BYTES: u64 = crate::COMMIT_INDEX_MAX_BYTES
-    * crate::COMMIT_INDEX_MAX_NAMESPACES
-    + crate::GLOBAL_CACHE_BUDGET_BYTES as u64;
+pub const CACHE_FILE_LOGICAL_BUDGET_BYTES: u64 =
+    crate::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES + crate::GLOBAL_CACHE_BUDGET_BYTES as u64;
 
 pub fn cache_aggregate_logical_budget_bytes(active_instances: u64) -> Result<u64> {
     CACHE_FILE_LOGICAL_BUDGET_BYTES
@@ -131,35 +134,75 @@ pub fn open_cache_store(
     app_data_dir: &Path,
     instance: &CacheInstance,
 ) -> Result<(StoreHandle, CacheCleanup)> {
+    let (database, cleanup) = open_cache_store_report(app_data_dir, instance)?;
+    report_compaction(&cleanup.compaction)?;
+    Ok((database, cleanup))
+}
+
+pub fn open_cache_store_report(
+    app_data_dir: &Path,
+    instance: &CacheInstance,
+) -> Result<(StoreHandle, CacheCleanup)> {
     std::fs::create_dir_all(app_data_dir)
         .map_err(|error| failure("create_directory", CACHE_PATH_SUBJECT, error))?;
     let parent = canonical_parent(app_data_dir)?;
     let directory = open_private_directory(&parent)?;
-    let cleanup = cleanup_inactive(&directory, instance)?;
-    let database = open_cache_database(&directory, instance)?;
+    let mut cleanup = cleanup_inactive(&directory, instance)?;
+    let (database, compaction) = open_cache_database(&directory, instance)?;
+    cleanup.compaction = compaction;
     Ok((database, cleanup))
 }
 
-fn open_cache_database(directory: &File, instance: &CacheInstance) -> Result<StoreHandle> {
+fn open_cache_database(
+    directory: &File,
+    instance: &CacheInstance,
+) -> Result<(StoreHandle, CacheCompaction)> {
     let name = instance.file_name();
     if let Some(file) = try_create_cache_file(directory, &name)? {
         let database = crate::db::open_cache_file(file)?;
         write_or_validate_identity(&database, instance)?;
-        return Ok(database);
+        return Ok((database, CacheCompaction::NotAttempted));
     }
-    let database = crate::db::open_file(open_existing_cache_file(directory, &name)?)?;
+    let file = open_existing_cache_file(directory, &name)?;
+    let measured = duplicate_for_measurement(&file)?;
+    let mut database = crate::db::open_file(file)?;
     validate_identity(&database, instance)?;
     crate::db::ensure_cache_schema(&database)?;
-    Ok(database)
+    let file_bytes = file_length(&measured)?;
+    let compaction = compact_if_fragmented(&mut database, file_bytes)?;
+    Ok((database, compaction))
+}
+
+fn duplicate_for_measurement(file: &File) -> Result<File> {
+    file.try_clone().map_err(|error| failure("measure_cache", CACHE_PATH_SUBJECT, error))
+}
+
+fn file_length(file: &File) -> Result<u64> {
+    let metadata =
+        file.metadata().map_err(|error| failure("metadata", CACHE_PATH_SUBJECT, error))?;
+    if !metadata.is_file() {
+        return Err(cache_error("metadata", "cache is not a regular file"));
+    }
+    Ok(metadata.len())
 }
 
 pub fn open_gui_cache_store(app_data_dir: &Path, sql_store: &SqlStore) -> Result<StoreHandle> {
+    let (database, compaction) = open_gui_cache_store_report(app_data_dir, sql_store)?;
+    report_compaction(&compaction)?;
+    Ok(database)
+}
+
+pub fn open_gui_cache_store_report(
+    app_data_dir: &Path,
+    sql_store: &SqlStore,
+) -> Result<(StoreHandle, CacheCompaction)> {
     let source = app_data_dir.join(STORE_FILE_NAME);
     let destination_instance = CacheInstance::gui();
     let original_directory = open_private_directory(app_data_dir)?;
     if let Some(source_file) = try_open_existing_cache_file(&original_directory, STORE_FILE_NAME)? {
         let source_identity = file_identity_from_file(&source_file)?;
-        let database = crate::db::open_file(source_file)?;
+        let measured = duplicate_for_measurement(&source_file)?;
+        let mut database = crate::db::open_file(source_file)?;
         crate::migrate_legacy_durable_state(&database, sql_store, &source)?;
         let parent = canonical_parent(app_data_dir)?;
         let destination_directory = open_private_directory(&parent)?;
@@ -172,7 +215,9 @@ pub fn open_gui_cache_store(app_data_dir: &Path, sql_store: &SqlStore) -> Result
             &destination_instance.file_name(),
             source_identity,
         )?;
-        return Ok(database);
+        let file_bytes = file_length(&measured)?;
+        let compaction = compact_if_fragmented(&mut database, file_bytes)?;
+        return Ok((database, compaction));
     }
 
     let durable_completion = crate::has_valid_legacy_durable_completion(sql_store, &source)?;
@@ -182,9 +227,12 @@ pub fn open_gui_cache_store(app_data_dir: &Path, sql_store: &SqlStore) -> Result
     if durable_completion {
         if let Some(destination_file) = try_open_existing_cache_file(&directory, &destination_name)?
         {
-            let database = crate::db::open_file(destination_file)?;
+            let measured = duplicate_for_measurement(&destination_file)?;
+            let mut database = crate::db::open_file(destination_file)?;
             validate_identity(&database, &destination_instance)?;
-            return Ok(database);
+            let file_bytes = file_length(&measured)?;
+            let compaction = compact_if_fragmented(&mut database, file_bytes)?;
+            return Ok((database, compaction));
         }
         return Err(cache_error("adoption_recovery", "durable completion has no cache file"));
     }
@@ -192,8 +240,8 @@ pub fn open_gui_cache_store(app_data_dir: &Path, sql_store: &SqlStore) -> Result
         return Err(cache_error("adoption_conflict", "cache exists without durable completion"));
     }
     crate::initialize_fresh_durable_state(sql_store, &source)?;
-    let (database, _) = open_cache_store(&parent, &destination_instance)?;
-    Ok(database)
+    let (database, cleanup) = open_cache_store_report(&parent, &destination_instance)?;
+    Ok((database, cleanup.compaction))
 }
 
 #[cfg(unix)]
@@ -204,6 +252,7 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
             retained_active: 0,
             retained_invalid: 0,
             residues: Vec::new(),
+            compaction: CacheCompaction::NotAttempted,
         });
     }
     let mut removed_inactive = 0;
@@ -311,7 +360,13 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
             .map_err(|error| failure("remove_quarantine", CACHE_PATH_SUBJECT, error))?;
         removed_inactive += 1;
     }
-    Ok(CacheCleanup { removed_inactive, retained_active, retained_invalid, residues })
+    Ok(CacheCleanup {
+        removed_inactive,
+        retained_active,
+        retained_invalid,
+        residues,
+        compaction: CacheCompaction::NotAttempted,
+    })
 }
 
 #[cfg(unix)]

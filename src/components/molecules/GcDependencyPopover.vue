@@ -4,7 +4,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import type { DependencyIdentity, DependencyInsight } from '@/types/generated/bindings'
 import type { DependencyPopoverFailure, DependencyPopoverTarget } from '@/composables/useDependencyPopover'
 import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
-import { DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_INTEGRATION_COPY } from '@/constants/dependencyInsights'
+import { DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_INTEGRATION_COPY, DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { DEPENDENCY_POPOVER, DEPENDENCY_POPOVER_COPY as copy, DEPENDENCY_POPOVER_ICONS } from '@/constants/dependencyPopover'
 
 const props = defineProps<{
@@ -241,6 +241,14 @@ onBeforeUnmount(() => {
                 </dt>
                 <dd>
                   {{ finding.fixedVersions.length ? finding.fixedVersions.join(', ') : copy.unknown }}
+                </dd>
+              </div>
+              <div>
+                <dt class="text-tx3">
+                  {{ DEPENDENCY_DETAIL_COPY.affectedVersions }}
+                </dt>
+                <dd>
+                  {{ finding.affectedVersions.join(', ') || copy.unknown }}
                 </dd>
               </div>
               <div>

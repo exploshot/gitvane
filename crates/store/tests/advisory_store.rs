@@ -31,7 +31,11 @@ fn package(index: usize, large: bool) -> AdvisoryPackage {
                 primary: format!("GHSA-fixture-{index}"),
                 aliases: vec![format!("CVE-fixture-{index}")],
             },
+            affected_versions: Vec::new(),
             affected_ranges: vec![AdvisoryVersionRange {
+                kind: shared_types::AdvisoryRangeKind::Semver,
+                last_affected: None,
+                limit: None,
                 introduced: "0".into(),
                 fixed: Some("1.2.3".into()),
             }],
@@ -391,4 +395,55 @@ fn shared_ingestion_records_are_consumed_without_provider_dependency() {
     let found = lookup(&mut store, Ecosystem::Npm, &record.name, FETCHED_AT).expect("lookup");
     assert!(!found.is_empty());
     assert_eq!(found[0], record.finding);
+}
+
+#[test]
+fn osv_range_migration_preserves_existing_corpus_and_round_trips_new_evidence() {
+    use diesel::connection::SimpleConnection;
+    let dir = TempDir::new().expect("tempdir");
+    let path = dir.path().join(ADVISORY_DATABASE_FILE_NAME);
+    let mut connection =
+        SqliteConnection::establish(path.to_str().expect("path")).expect("old database");
+    connection
+        .batch_execute(include_str!("../migrations_advisory/00000000000001_corpus/up.sql"))
+        .expect("old schema");
+    connection.batch_execute("CREATE TABLE __diesel_schema_migrations (version VARCHAR(50) PRIMARY KEY NOT NULL, run_on TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP); INSERT INTO __diesel_schema_migrations (version) VALUES ('00000000000001');").expect("old history");
+    diesel::sql_query("INSERT INTO sync_provenance VALUES ('npm', ?, ?)")
+        .bind::<diesel::sql_types::Text, _>(revision(FIRST_DIGEST_BYTE))
+        .bind::<diesel::sql_types::BigInt, _>(FETCHED_AT)
+        .execute(&mut connection)
+        .expect("old provenance");
+    connection.batch_execute(r#"INSERT INTO advisories VALUES ('npm', 'OSV-old', 'old advisory', '{"kind":"unavailable"}', '[]', 'CC0-1.0', 0); INSERT INTO affected_packages VALUES ('npm', 'OSV-old', 'old-package', '["2.0.0"]'); INSERT INTO affected_ranges VALUES ('npm', 'OSV-old', 'old-package', 0, '0', '2.0.0');"#).expect("old records");
+    drop(connection);
+    let mut store = AdvisoryStore::open(dir.path()).expect("migrate");
+    let old = lookup(&mut store, Ecosystem::Npm, "old-package", FETCHED_AT).expect("old lookup");
+    assert!(!old.is_empty());
+    assert_eq!(old[0].identifier.primary, "OSV-old");
+    assert!(!old[0].affected_ranges.is_empty());
+    assert_eq!(old[0].affected_ranges[0].kind, shared_types::AdvisoryRangeKind::Semver);
+    assert_eq!(old[0].affected_ranges[0].fixed.as_deref(), Some("2.0.0"));
+    assert!(old[0].affected_versions.is_empty());
+    let mut next = package(0, false);
+    next.finding.affected_versions = vec!["9.0.0".into()];
+    next.finding.affected_ranges[0] = AdvisoryVersionRange {
+        kind: shared_types::AdvisoryRangeKind::Ecosystem,
+        introduced: "1.0.0".into(),
+        fixed: None,
+        last_affected: Some("2.0.0".into()),
+        limit: Some("3.0.0".into()),
+    };
+    next.finding.fixed_versions.clear();
+    store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(SECOND_DIGEST_BYTE),
+            FETCHED_AT,
+            [Ok(next.clone())],
+        )
+        .expect("new evidence");
+    drop(store);
+    let mut store = AdvisoryStore::open(dir.path()).expect("reopen migrated database");
+    let found = lookup(&mut store, Ecosystem::Npm, &next.name, FETCHED_AT).expect("new lookup");
+    assert!(!found.is_empty());
+    assert_eq!(found[0], next.finding);
 }

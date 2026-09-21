@@ -1,14 +1,15 @@
 use shared_errors::Result;
 use shared_types::{
-    AdvisorySeverity, ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS,
-    MAX_ADVISORY_SUMMARY_BYTES, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
+    AdvisorySeverity, ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, MAX_ADVISORY_AFFECTED_VERSIONS,
+    MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
+    MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
 
 use super::invalid;
 
 pub const MAX_CORPUS_PACKAGES: usize = 1_000_000;
 pub const MAX_PACKAGE_RANGES: usize = 256;
-pub(super) const MAX_METADATA_BYTES: usize = 524_288;
+pub(super) const MAX_METADATA_BYTES: usize = 4_194_304;
 const MAX_LINK_BYTES: usize = 2_048;
 const MAX_LICENCE_BYTES: usize = 4_096;
 const MAX_IDENTIFIER_BYTES: usize = 256;
@@ -45,6 +46,7 @@ pub(super) fn validate(package: &AdvisoryPackage) -> Result<()> {
         || finding.identifier.aliases.len() > MAX_ADVISORY_ALIASES
         || finding.links.len() > MAX_ADVISORY_LINKS
         || finding.affected_ranges.len() > MAX_PACKAGE_RANGES
+        || finding.affected_versions.len() > MAX_ADVISORY_AFFECTED_VERSIONS
         || finding.fixed_versions.len() > MAX_PACKAGE_RANGES
     {
         return Err(invalid(COUNT_EXCEEDED));
@@ -55,13 +57,16 @@ pub(super) fn validate(package: &AdvisoryPackage) -> Result<()> {
     for link in &finding.links {
         text(link, MAX_LINK_BYTES)?;
     }
-    for version in &finding.fixed_versions {
+    for version in finding.fixed_versions.iter().chain(&finding.affected_versions) {
         text(version, MAX_DEPENDENCY_VERSION_BYTES)?;
     }
     for range in &finding.affected_ranges {
         text(&range.introduced, MAX_DEPENDENCY_VERSION_BYTES)?;
-        if let Some(fixed) = &range.fixed {
-            text(fixed, MAX_DEPENDENCY_VERSION_BYTES)?;
+        if range.fixed.is_some() && range.last_affected.is_some() {
+            return Err(invalid(TEXT_INVALID));
+        }
+        for endpoint in [&range.fixed, &range.last_affected, &range.limit].into_iter().flatten() {
+            text(endpoint, MAX_DEPENDENCY_VERSION_BYTES)?;
         }
     }
     if let AdvisorySeverity::Known { vector, .. } = &finding.severity {

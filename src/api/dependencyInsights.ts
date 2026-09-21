@@ -49,7 +49,11 @@ function identifier(value: unknown): boolean {
 function finding(value: unknown): boolean {
   return fields(value) && identifier(value.identifier)
     && list(value.affectedRanges, LIMIT.ranges, (item) => fields(item)
-      && text(item.introduced, LIMIT.version) && optionalText(item.fixed, LIMIT.version))
+      && ['semver', 'ecosystem'].includes(String(item.kind))
+      && text(item.introduced, LIMIT.version) && optionalText(item.fixed, LIMIT.version)
+      && optionalText(item.lastAffected, LIMIT.version) && optionalText(item.limit, LIMIT.version)
+      && (item.fixed === null || item.lastAffected === null))
+    && list(value.affectedVersions, LIMIT.affectedVersions, (item) => text(item, LIMIT.version))
     && list(value.fixedVersions, LIMIT.ranges, (item) => text(item, LIMIT.version))
     && fields(value.severity) && (value.severity.kind === 'unavailable'
       || value.severity.kind === 'known' && text(value.severity.vector, LIMIT.summary)

@@ -9,6 +9,7 @@ use store::advisory::AdvisoryStore;
 pub const MAX_MATCH_RANGES: usize = 256;
 pub const MAX_MATCH_TEXT_BYTES: usize = 4_096;
 const OSV_ALL_VERSIONS: &str = "0";
+const OSV_UNBOUNDED_LIMIT: &str = "*";
 const INVALID_INPUT: &str = "invalid or oversized dependency matching input";
 const INVALID_RANGE: &str = "unsupported or invalid advisory version range";
 const REVISION_CHANGED: &str = "advisory corpus changed during comparison";
@@ -103,26 +104,12 @@ pub fn match_insight(
         if record.withdrawn {
             continue;
         }
-        if record.affected_ranges.is_empty() {
+        if record.affected_ranges.is_empty() && record.affected_versions.is_empty() {
             return Err(invalid(INVALID_RANGE));
         }
-        let mut affected = false;
+        let mut affected = record.affected_versions.iter().any(|exact| exact == &resolved.version);
         for range in &record.affected_ranges {
-            let introduced = if range.introduced == OSV_ALL_VERSIONS {
-                None
-            } else {
-                Some(parse_version(&range.introduced)?)
-            };
-            let fixed = range.fixed.as_deref().map(parse_version).transpose()?;
-            if let (Some(start), Some(end)) = (&introduced, &fixed) {
-                if start.cmp_precedence(end).is_ge() {
-                    return Err(invalid(INVALID_RANGE));
-                }
-            }
-            let after_start =
-                introduced.as_ref().is_none_or(|start| version.cmp_precedence(start).is_ge());
-            let before_end = fixed.as_ref().is_none_or(|end| version.cmp_precedence(end).is_lt());
-            affected |= after_start && before_end;
+            affected |= range_contains(range, &version)?;
         }
         if affected {
             output.findings.push(record.clone());
@@ -135,6 +122,34 @@ pub fn match_insight(
         DependencyInsightStatus::Vulnerable
     };
     Ok(output)
+}
+
+fn range_contains(range: &AdvisoryVersionRange, version: &Version) -> Result<bool> {
+    if range.fixed.is_some() && range.last_affected.is_some() {
+        return Err(invalid(INVALID_RANGE));
+    }
+    let introduced = if range.introduced == OSV_ALL_VERSIONS {
+        None
+    } else {
+        Some(parse_version(&range.introduced)?)
+    };
+    let fixed = range.fixed.as_deref().map(parse_version).transpose()?;
+    let last = range.last_affected.as_deref().map(parse_version).transpose()?;
+    let limit = match range.limit.as_deref() {
+        None | Some(OSV_UNBOUNDED_LIMIT) => None,
+        Some(value) => Some(parse_version(value)?),
+    };
+    if let Some(start) = &introduced {
+        if fixed.as_ref().is_some_and(|end| start.cmp_precedence(end).is_ge())
+            || last.as_ref().is_some_and(|end| start.cmp_precedence(end).is_gt())
+        {
+            return Err(invalid(INVALID_RANGE));
+        }
+    }
+    Ok(introduced.as_ref().is_none_or(|start| version.cmp_precedence(start).is_ge())
+        && fixed.as_ref().is_none_or(|end| version.cmp_precedence(end).is_lt())
+        && last.as_ref().is_none_or(|end| version.cmp_precedence(end).is_le())
+        && limit.as_ref().is_none_or(|end| version.cmp_precedence(end).is_lt()))
 }
 
 pub(crate) fn invalid(detail: &str) -> Error {
@@ -227,6 +242,7 @@ pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
     text(&finding.identifier.primary, MAX_DEPENDENCY_VERSION_BYTES)?;
     if finding.identifier.aliases.len() > MAX_ADVISORY_ALIASES
         || finding.affected_ranges.len() > MAX_MATCH_RANGES
+        || finding.affected_versions.len() > MAX_ADVISORY_AFFECTED_VERSIONS
         || finding.fixed_versions.len() > MAX_MATCH_RANGES
         || finding.links.len() > MAX_ADVISORY_LINKS
         || finding.summary.len() > MAX_ADVISORY_SUMMARY_BYTES
@@ -242,9 +258,12 @@ pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
     }
     for range in &finding.affected_ranges {
         text(&range.introduced, MAX_DEPENDENCY_VERSION_BYTES)?;
-        if let Some(fixed) = &range.fixed {
-            text(fixed, MAX_DEPENDENCY_VERSION_BYTES)?;
+        for endpoint in [&range.fixed, &range.last_affected, &range.limit].into_iter().flatten() {
+            text(endpoint, MAX_DEPENDENCY_VERSION_BYTES)?;
         }
+    }
+    for version in &finding.affected_versions {
+        text(version, MAX_DEPENDENCY_VERSION_BYTES)?;
     }
     for version in &finding.fixed_versions {
         parse_version(version)?;
@@ -305,6 +324,11 @@ fn deduplicate_findings(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryFind
                     merged.affected_ranges.push(range.clone());
                 }
             }
+            for version in &member.affected_versions {
+                if !merged.affected_versions.contains(version) {
+                    merged.affected_versions.push(version.clone());
+                }
+            }
             for fixed in &member.fixed_versions {
                 if !merged.fixed_versions.contains(fixed) {
                     merged.fixed_versions.push(fixed.clone());
@@ -322,6 +346,7 @@ fn deduplicate_findings(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryFind
                 return Err(invalid(INVALID_INPUT));
             }
         }
+        merged.affected_versions.sort();
         merged.fixed_versions.sort();
         merged.links.sort();
         validate_finding(&merged)?;

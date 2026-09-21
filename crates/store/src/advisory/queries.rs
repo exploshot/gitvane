@@ -18,12 +18,12 @@ const PROVENANCE_SQL: &str = "SELECT revision, fetched_at FROM sync_provenance W
 const OLDEST_ECOSYSTEM_SQL: &str = "SELECT ecosystem FROM sync_provenance WHERE ecosystem <> ? ORDER BY fetched_at, ecosystem LIMIT 1";
 const INSERT_ADVISORY_SQL: &str = "INSERT INTO advisories (ecosystem, identifier, summary, severity_json, links_json, source_licence, withdrawn) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (ecosystem, identifier) DO NOTHING";
 const MATCH_METADATA_SQL: &str = "SELECT count(*) AS value FROM advisories WHERE ecosystem = ? AND identifier = ? AND summary = ? AND severity_json = ? AND links_json = ? AND source_licence = ? AND withdrawn = ?";
-const INSERT_PACKAGE_SQL: &str = "INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json) VALUES (?, ?, ?, ?)";
-const INSERT_RANGE_SQL: &str = "INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, fixed) VALUES (?, ?, ?, ?, ?, ?)";
+const INSERT_PACKAGE_SQL: &str = "INSERT INTO affected_packages (ecosystem, identifier, name, fixed_versions_json, affected_versions_json) VALUES (?, ?, ?, ?, ?)";
+const INSERT_RANGE_SQL: &str = "INSERT INTO affected_ranges (ecosystem, identifier, name, ordinal, introduced, fixed, kind, last_affected, range_limit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
 const INSERT_ALIAS_SQL: &str =
     "INSERT INTO aliases (ecosystem, identifier, alias) VALUES (?, ?, ?) ON CONFLICT DO NOTHING";
-const FINDINGS_SQL: &str = "SELECT a.identifier, a.summary, a.severity_json, a.links_json, a.source_licence, a.withdrawn, p.fixed_versions_json FROM advisories a JOIN affected_packages p USING (ecosystem, identifier) WHERE p.ecosystem = ? AND p.name = ? ORDER BY a.identifier LIMIT ?";
-const RANGES_SQL: &str = "SELECT introduced, fixed FROM affected_ranges WHERE ecosystem = ? AND identifier = ? AND name = ? ORDER BY ordinal LIMIT ?";
+const FINDINGS_SQL: &str = "SELECT a.identifier, a.summary, a.severity_json, a.links_json, a.source_licence, a.withdrawn, p.fixed_versions_json, p.affected_versions_json FROM advisories a JOIN affected_packages p USING (ecosystem, identifier) WHERE p.ecosystem = ? AND p.name = ? ORDER BY a.identifier LIMIT ?";
+const RANGES_SQL: &str = "SELECT introduced, fixed, kind, last_affected, range_limit FROM affected_ranges WHERE ecosystem = ? AND identifier = ? AND name = ? ORDER BY ordinal LIMIT ?";
 const ALIASES_SQL: &str =
     "SELECT alias FROM aliases WHERE ecosystem = ? AND identifier = ? ORDER BY alias LIMIT ?";
 const BYTES_SQL: &str =
@@ -71,6 +71,8 @@ struct FindingRow {
     withdrawn: bool,
     #[diesel(sql_type = Text)]
     fixed_versions_json: String,
+    #[diesel(sql_type = Text)]
+    affected_versions_json: String,
 }
 
 #[derive(QueryableByName)]
@@ -79,6 +81,12 @@ struct RangeRow {
     introduced: String,
     #[diesel(sql_type = Nullable<Text>)]
     fixed: Option<String>,
+    #[diesel(sql_type = Text)]
+    kind: String,
+    #[diesel(sql_type = Nullable<Text>)]
+    last_affected: Option<String>,
+    #[diesel(sql_type = Nullable<Text>)]
+    range_limit: Option<String>,
 }
 
 #[derive(QueryableByName)]
@@ -193,6 +201,7 @@ pub(super) fn insert_package(
     let id = &finding.identifier.primary;
     let severity = serde_json::to_string(&finding.severity).map_err(database_error)?;
     let links = serde_json::to_string(&finding.links).map_err(database_error)?;
+    let versions = serde_json::to_string(&finding.affected_versions).map_err(database_error)?;
     let fixed = serde_json::to_string(&finding.fixed_versions).map_err(database_error)?;
     diesel::sql_query(INSERT_ADVISORY_SQL)
         .bind::<Text, _>(eco)
@@ -222,6 +231,7 @@ pub(super) fn insert_package(
         .bind::<Text, _>(id)
         .bind::<Text, _>(&package.name)
         .bind::<Text, _>(fixed)
+        .bind::<Text, _>(versions)
         .execute(connection)
         .map_err(database_error)?;
     for (ordinal, range) in finding.affected_ranges.iter().enumerate() {
@@ -232,6 +242,9 @@ pub(super) fn insert_package(
             .bind::<BigInt, _>(i64::try_from(ordinal).map_err(database_error)?)
             .bind::<Text, _>(&range.introduced)
             .bind::<Nullable<Text>, _>(range.fixed.as_deref())
+            .bind::<Text, _>(serde_json::to_string(&range.kind).map_err(database_error)?)
+            .bind::<Nullable<Text>, _>(range.last_affected.as_deref())
+            .bind::<Nullable<Text>, _>(range.limit.as_deref())
             .execute(connection)
             .map_err(database_error)?;
     }
@@ -286,11 +299,17 @@ pub(super) fn lookup(
                 },
                 affected_ranges: ranges
                     .into_iter()
-                    .map(|row| AdvisoryVersionRange {
-                        introduced: row.introduced,
-                        fixed: row.fixed,
+                    .map(|row| {
+                        Ok(AdvisoryVersionRange {
+                            kind: decode(&row.kind)?,
+                            introduced: row.introduced,
+                            fixed: row.fixed,
+                            last_affected: row.last_affected,
+                            limit: row.range_limit,
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<Vec<_>>>()?,
+                affected_versions: decode(&row.affected_versions_json)?,
                 fixed_versions: decode(&row.fixed_versions_json)?,
                 severity: decode(&row.severity_json)?,
                 summary: row.summary,

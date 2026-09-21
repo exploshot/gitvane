@@ -418,11 +418,11 @@ async fn verified_archive_yields_shared_ingestion_records() {
 }
 
 #[tokio::test]
-async fn unrepresentable_ranges_and_missing_licences_refuse_ingestion() {
+async fn invalid_ranges_and_missing_licences_refuse_ingestion() {
     let mut population = 0;
     for extra in [
         serde_json::json!({}),
-        serde_json::json!({"license": "CC0-1.0", "affected": [{"package": {"ecosystem": "npm", "name": "public-package"}, "versions": ["1.0.0"]}]}),
+        serde_json::json!({"license": "CC0-1.0", "affected": [{"package": {"ecosystem": "npm", "name": "public-package"}, "ranges": [{"type": "SEMVER", "events": [{"fixed": "1.0.0"}]}]}]}),
     ] {
         let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
         for (key, value) in extra.as_object().expect("object") {
@@ -453,4 +453,65 @@ async fn unrepresentable_ranges_and_missing_licences_refuse_ingestion() {
         population += 1;
     }
     assert!(population > 0);
+}
+
+#[tokio::test]
+async fn normalized_osv_records_preserve_exact_versions_last_affected_and_limits() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["license"] = serde_json::json!("CC0-1.0");
+    record["affected"][0]["versions"] = serde_json::json!(["9.0.0"]);
+    record["affected"][0]["ranges"] = serde_json::json!([
+        {"type": "ECOSYSTEM", "events": [{"last_affected": "2.0.0"}, {"introduced": "1.0.0"}]},
+        {"type": "SEMVER", "events": [{"limit": "4.0.0"}, {"introduced": "0"}, {"limit": "3.0.0"}]}
+    ]);
+    let bytes = bundle(
+        RECORD_NAME,
+        &serde_json::to_vec(&record).expect("json"),
+        zip::CompressionMethod::Stored,
+    );
+    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
+    let downloaded =
+        download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
+            .await
+            .expect("download");
+    let AdvisoryDownload::Staged(mut staged) = downloaded else {
+        panic!("expected staged archive");
+    };
+    let packages: Vec<_> =
+        staged.packages().expect("iterator").collect::<Result<_>>().expect("normalized");
+    assert!(packages.len() as u64 >= MIN_FIXTURE_RECORDS);
+    let finding = &packages[0].finding;
+    assert_eq!(finding.affected_versions, ["9.0.0"]);
+    assert!(finding.affected_ranges.len() >= 3);
+    assert_eq!(finding.affected_ranges[0].kind, shared_types::AdvisoryRangeKind::Ecosystem);
+    assert_eq!(finding.affected_ranges[0].last_affected.as_deref(), Some("2.0.0"));
+    assert_eq!(finding.affected_ranges[1].limit.as_deref(), Some("4.0.0"));
+    assert_eq!(finding.affected_ranges[2].limit.as_deref(), Some("3.0.0"));
+    assert!(finding.fixed_versions.is_empty());
+}
+
+#[tokio::test]
+async fn exact_version_only_record_is_ingested_without_inventing_a_range() {
+    let mut record: serde_json::Value = serde_json::from_slice(RECORD).expect("record");
+    record["license"] = serde_json::json!("CC0-1.0");
+    record["affected"][0]["versions"] = serde_json::json!(["1.0.0"]);
+    record["affected"][0]["ranges"] = serde_json::json!([]);
+    let bytes = bundle(
+        RECORD_NAME,
+        &serde_json::to_vec(&record).expect("json"),
+        zip::CompressionMethod::Stored,
+    );
+    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
+    let downloaded =
+        download_bundle(&transport, &ValidatorCache::new().expect("cache"), request(None))
+            .await
+            .expect("download");
+    let AdvisoryDownload::Staged(mut staged) = downloaded else {
+        panic!("expected staged archive");
+    };
+    let packages: Vec<_> =
+        staged.packages().expect("iterator").collect::<Result<_>>().expect("normalized");
+    assert!(packages.len() as u64 >= MIN_FIXTURE_RECORDS);
+    assert_eq!(packages[0].finding.affected_versions, ["1.0.0"]);
+    assert!(packages[0].finding.affected_ranges.is_empty());
 }

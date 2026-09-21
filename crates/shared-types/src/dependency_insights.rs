@@ -22,6 +22,7 @@ pub const MAX_ADVISORY_ALIASES: usize = 64;
 pub const MAX_ADVISORY_LINKS: usize = 32;
 pub const MAX_ADVISORY_SUMMARY_BYTES: usize = 4_096;
 pub const MAX_ADVISORY_FINDINGS: usize = 256;
+pub const MAX_ADVISORY_AFFECTED_VERSIONS: usize = 4_096;
 pub const ADVISORY_BUNDLE_DIGEST_HEX_LENGTH: usize = 64;
 pub const DEPENDENCY_CLEAR_STATUS_COPY: &str = "No known vulnerabilities found";
 pub const OSV_BULK_EXPORT_SOURCE_NAME: &str = "osvBulkExport";
@@ -282,9 +283,19 @@ pub enum AdvisorySeverity {
     Unavailable,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum AdvisoryRangeKind {
+    Semver,
+    Ecosystem,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryVersionRange {
+    pub kind: AdvisoryRangeKind,
+    pub last_affected: Option<String>,
+    pub limit: Option<String>,
     pub introduced: String,
     pub fixed: Option<String>,
 }
@@ -294,6 +305,7 @@ pub struct AdvisoryVersionRange {
 pub struct AdvisoryFinding {
     pub identifier: AdvisoryIdentifier,
     pub affected_ranges: Vec<AdvisoryVersionRange>,
+    pub affected_versions: Vec<String>,
     pub fixed_versions: Vec<String>,
     pub severity: AdvisorySeverity,
     pub summary: String,

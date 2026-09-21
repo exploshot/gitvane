@@ -114,7 +114,7 @@ it('every_state_renders_a_non_green_label_when_not_clear', async () => {
   await wrapper.setProps({ insight: { ...insight, identity: { ...insight.identity, source: 'privateRegistry' } } })
   await check('unsupported')
   await wrapper.setProps({ insight: { ...insight, findings: [{
-    identifier: { primary: 'GHSA-example', aliases: ['CVE-example'] }, affectedRanges: [], fixedVersions: [],
+    identifier: { primary: 'GHSA-example', aliases: ['CVE-example'] }, affectedRanges: [], affectedVersions: [], fixedVersions: [],
     severity: { kind: 'unavailable' }, summary: '<script>untrusted</script>', sourceLicence: 'CC-BY-4.0', withdrawn: false,
     links: ['javascript:alert(1)', 'https://osv.dev/vulnerability/GHSA-example'],
   }] } })

@@ -105,12 +105,15 @@ describe('GcDependencyDetailPane', () => {
   it('separates unknown releases from clear security and shows per-record attribution', async () => {
     const data = dependencyInsight()
     data.status = 'vulnerable'
-    data.findings = [{ identifier: { primary: 'OSV-1', aliases: ['CVE-1'] }, affectedRanges: [{ introduced: '0', fixed: null }],
+    data.findings = [{ identifier: { primary: 'OSV-1', aliases: ['CVE-1'] }, affectedVersions: ['3.0.0'], affectedRanges: [{ kind: 'semver', introduced: '0', fixed: null, lastAffected: '2.0.0', limit: '2.1.0' }],
       fixedVersions: [], severity: { kind: 'unavailable' }, summary: 'Finding', links: [], sourceLicence: 'CC-BY-4.0', withdrawn: false }]
     vi.mocked(api.getDependencyInsight).mockResolvedValue(data)
     await useDependencyInsightsStore().select(dependencySelection())
     const wrapper = mount(GcDependencyDetailPane)
     expect(wrapper.text()).toContain('CC-BY-4.0')
+    expect(wrapper.text()).toContain('3.0.0')
+    expect(wrapper.text()).toContain('Last affected (inclusive): 2.0.0')
+    expect(wrapper.text()).toContain('Upper limit (exclusive): 2.1.0')
     expect(wrapper.text()).toContain('Unknown')
     expect(wrapper.get('[data-release-status]').text()).toContain('unavailable offline')
     expect(wrapper.get('[data-release-status]').classes()).not.toContain('text-green')

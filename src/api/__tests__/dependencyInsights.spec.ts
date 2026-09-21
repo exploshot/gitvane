@@ -61,4 +61,25 @@ describe('dependencyInsights API', () => {
     const observedCalls = Object.values(mocks).reduce((count, command) => count + command.mock.calls.length, 0)
     expect(observedCalls).toBeGreaterThanOrEqual(5)
   })
+  it('preserves exact versions and rejects missing or contradictory range endpoints', async () => {
+    const fixture = dependencyInsight()
+    fixture.status = 'vulnerable'
+    fixture.findings = [{ identifier: { primary: 'OSV-1', aliases: [] },
+      affectedVersions: ['3.0.0'], affectedRanges: [{ kind: 'semver', introduced: '0', fixed: null, lastAffected: '2.0.0', limit: '2.1.0' }],
+      fixedVersions: [], severity: { kind: 'unavailable' }, summary: '', links: [], sourceLicence: 'CC0-1.0', withdrawn: false }]
+    mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: fixture })
+    const result = await load()
+    expect(result.findings.length).toBeGreaterThan(0)
+    expect(result.findings[0]?.affectedVersions).toEqual(['3.0.0'])
+    for (const range of [
+      { kind: 'semver', introduced: '0', fixed: null },
+      { kind: 'semver', introduced: '0', fixed: '2.1.0', lastAffected: '2.0.0', limit: null },
+      { kind: 'unknown', introduced: '0', fixed: null, lastAffected: null, limit: null },
+    ]) {
+      mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: { ...fixture, findings: [{ ...fixture.findings[0], affectedRanges: [range] }] } })
+      await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+    }
+    expect(mocks.getDependencyInsight.mock.calls.length).toBeGreaterThanOrEqual(4)
+  })
+
 })

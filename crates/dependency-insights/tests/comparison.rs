@@ -41,7 +41,11 @@ fn dependency(name: &str, version: &str) -> DependencyInsight {
 fn finding(id: &str, introduced: &str, fixed: Option<&str>) -> AdvisoryFinding {
     AdvisoryFinding {
         identifier: AdvisoryIdentifier::canonical(id, []),
+        affected_versions: Vec::new(),
         affected_ranges: vec![AdvisoryVersionRange {
+            kind: AdvisoryRangeKind::Semver,
+            last_affected: None,
+            limit: None,
             introduced: introduced.into(),
             fixed: fixed.map(str::to_owned),
         }],
@@ -299,4 +303,80 @@ fn matching_rejects_oversized_evidence_and_inverted_ranges() {
     bad_provenance.bundle_revision_sha256 = None;
     match_insight(&input, &[], &bad_provenance)
         .expect_err("freshness alone cannot establish coverage");
+}
+
+#[test]
+fn last_affected_ranges_include_the_endpoint_without_claiming_a_fix() {
+    let mut advisory = finding(UNCHANGED_ID, BASE_VERSION, None);
+    advisory.affected_ranges[0].last_affected = Some(HEAD_VERSION.into());
+    let at_end = matched(HEAD_VERSION, std::slice::from_ref(&advisory));
+    assert!(!at_end.findings.is_empty());
+    assert_eq!(at_end.status, DependencyInsightStatus::Vulnerable);
+    assert!(at_end.findings[0].fixed_versions.is_empty());
+    assert_eq!(matched("2.0.1", &[advisory]).status, DependencyInsightStatus::Clear);
+}
+
+#[test]
+fn limit_ranges_exclude_the_endpoint_without_claiming_a_fix() {
+    let mut advisory = finding(UNCHANGED_ID, BASE_VERSION, None);
+    advisory.affected_ranges[0].limit = Some(HEAD_VERSION.into());
+    let before = matched(BASE_VERSION, std::slice::from_ref(&advisory));
+    assert!(!before.findings.is_empty());
+    assert!(before.findings[0].fixed_versions.is_empty());
+    assert_eq!(
+        matched(HEAD_VERSION, std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Clear
+    );
+    advisory.affected_ranges[0].limit = Some("*".into());
+    assert_eq!(matched(HEAD_VERSION, &[advisory]).status, DependencyInsightStatus::Vulnerable);
+}
+
+#[test]
+fn exact_affected_versions_are_a_union_with_ranges() {
+    let mut advisory = finding(UNCHANGED_ID, "0", Some(BASE_VERSION));
+    advisory.affected_versions.push(HEAD_VERSION.into());
+    let exact = matched(HEAD_VERSION, std::slice::from_ref(&advisory));
+    assert!(!exact.findings.is_empty());
+    assert_eq!(
+        matched(BASE_VERSION, std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Clear
+    );
+    advisory.affected_ranges.clear();
+    assert_eq!(
+        matched(HEAD_VERSION, std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Vulnerable
+    );
+    assert_eq!(matched(BASE_VERSION, &[advisory]).status, DependencyInsightStatus::Clear);
+}
+
+#[test]
+fn range_endpoints_preserve_prerelease_order_and_ignore_build_metadata() {
+    let mut advisory = finding(UNCHANGED_ID, "1.0.0-alpha", None);
+    advisory.affected_ranges[0].kind = AdvisoryRangeKind::Ecosystem;
+    advisory.affected_ranges[0].last_affected = Some("1.0.0+publisher".into());
+    let result = matched("1.0.0+installed", std::slice::from_ref(&advisory));
+    assert!(!result.findings.is_empty());
+    assert_eq!(
+        matched("1.0.0-beta", std::slice::from_ref(&advisory)).status,
+        DependencyInsightStatus::Vulnerable
+    );
+    advisory.affected_ranges[0].limit = Some("1.0.0".into());
+    assert_eq!(matched("1.0.0+installed", &[advisory]).status, DependencyInsightStatus::Clear);
+}
+
+#[test]
+fn invalid_last_affected_and_oversized_exact_versions_are_refused() {
+    let mut advisory = finding(UNCHANGED_ID, HEAD_VERSION, None);
+    advisory.affected_ranges[0].last_affected = Some(BASE_VERSION.into());
+    match_insight(
+        &dependency(PACKAGE, BASE_VERSION),
+        std::slice::from_ref(&advisory),
+        &provenance(),
+    )
+    .expect_err("inverted inclusive endpoint");
+    advisory.affected_ranges[0].last_affected = Some(HEAD_VERSION.into());
+    assert!(!matched(HEAD_VERSION, std::slice::from_ref(&advisory)).findings.is_empty());
+    advisory.affected_versions = vec![BASE_VERSION.into(); MAX_ADVISORY_AFFECTED_VERSIONS + 1];
+    match_insight(&dependency(PACKAGE, BASE_VERSION), &[advisory], &provenance())
+        .expect_err("exact version population bound");
 }

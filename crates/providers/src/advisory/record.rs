@@ -1,7 +1,8 @@
 use serde::Deserialize;
 use shared_errors::Result;
 use shared_types::dependency_insights::{
-    Ecosystem, MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
+    AdvisoryRangeKind, AdvisoryVersionRange, Ecosystem, MAX_ADVISORY_AFFECTED_VERSIONS,
+    MAX_ADVISORY_ALIASES, MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES,
     MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
 
@@ -269,16 +270,16 @@ const MAX_NORMALIZED_RANGES: usize = 256;
 const MAX_NORMALIZED_BATCH_BYTES: usize = 16 * 1024 * 1024;
 const MAX_LICENCE_BYTES: usize = 4_096;
 const MISSING_LICENCE: &str = "record has no explicit licence attribution";
-const UNREPRESENTABLE_RANGE: &str = "shared range contract cannot represent exact versions, last_affected, limit, or non-SEMVER ranges";
+const INVALID_RANGE_EVENTS: &str = "invalid or unsupported advisory range events";
+const OSV_ALL_VERSIONS: &str = "0";
+const OSV_UNBOUNDED_LIMIT: &str = "*";
 
 pub(super) fn normalize_record(
     name: &str,
     bytes: &[u8],
     ecosystem: Ecosystem,
 ) -> Result<Vec<shared_types::dependency_insights::AdvisoryPackage>> {
-    use shared_types::dependency_insights::{
-        AdvisoryFinding, AdvisoryIdentifier, AdvisoryPackage, AdvisoryVersionRange,
-    };
+    use shared_types::dependency_insights::{AdvisoryFinding, AdvisoryIdentifier, AdvisoryPackage};
     validate_record(name, bytes, ecosystem)?;
     let record: Record = serde_json::from_slice(bytes).map_err(|error| invalid(name, error))?;
     let normalized_bound = record
@@ -310,41 +311,21 @@ pub(super) fn normalize_record(
         if !seen.insert(affected.package.name.clone()) {
             return Err(invalid(name, "duplicate affected package"));
         }
-        if affected.versions.as_ref().is_some_and(|versions| !versions.is_empty()) {
-            return Err(invalid(name, UNREPRESENTABLE_RANGE));
-        }
+        let affected_versions: Vec<_> = affected.versions.into_iter().flatten().collect();
+        count(name, affected_versions.len(), MAX_ADVISORY_AFFECTED_VERSIONS)?;
         let mut ranges = Vec::new();
         let mut fixed_versions = Vec::new();
         for range in affected.ranges.into_iter().flatten() {
-            if range.kind != "SEMVER" {
-                return Err(invalid(name, UNREPRESENTABLE_RANGE));
-            }
-            let mut introduced = None;
-            for event in range.events {
-                if event.last_affected.is_some() || event.limit.is_some() {
-                    return Err(invalid(name, UNREPRESENTABLE_RANGE));
-                }
-                if let Some(version) = event.introduced {
-                    if introduced.replace(version).is_some() {
-                        return Err(invalid(name, "overlapping introduced events"));
-                    }
-                }
-                if let Some(fixed) = event.fixed {
-                    let start = introduced
-                        .take()
-                        .ok_or_else(|| invalid(name, "fixed event without introduced event"))?;
+            for interval in normalized_ranges(name, range)? {
+                if let Some(fixed) = &interval.fixed {
                     fixed_versions.push(fixed.clone());
-                    ranges.push(AdvisoryVersionRange { introduced: start, fixed: Some(fixed) });
                 }
+                ranges.push(interval);
                 count(name, ranges.len(), MAX_NORMALIZED_RANGES)?;
             }
-            if let Some(start) = introduced {
-                ranges.push(AdvisoryVersionRange { introduced: start, fixed: None });
-            }
-            count(name, ranges.len(), MAX_NORMALIZED_RANGES)?;
         }
-        if ranges.is_empty() {
-            return Err(invalid(name, "missing representable affected ranges"));
+        if ranges.is_empty() && affected_versions.is_empty() {
+            return Err(invalid(name, INVALID_RANGE_EVENTS));
         }
         fixed_versions.sort();
         fixed_versions.dedup();
@@ -358,6 +339,7 @@ pub(super) fn normalize_record(
                     aliases: aliases.clone(),
                 },
                 affected_ranges: ranges,
+                affected_versions,
                 fixed_versions,
                 severity,
                 summary: summary.clone(),
@@ -389,4 +371,99 @@ fn normalized_severity(
         result = next;
     }
     Ok(result)
+}
+
+fn normalized_ranges(name: &str, range: Range) -> Result<Vec<AdvisoryVersionRange>> {
+    let kind = match range.kind.as_str() {
+        "SEMVER" => AdvisoryRangeKind::Semver,
+        "ECOSYSTEM" => AdvisoryRangeKind::Ecosystem,
+        _ => return Err(invalid(name, INVALID_RANGE_EVENTS)),
+    };
+    let mut limits = Vec::new();
+    let mut events = Vec::new();
+    let mut has_fixed = false;
+    let mut has_last_affected = false;
+    for event in range.events {
+        if let Some(limit) = &event.limit {
+            if limit != OSV_UNBOUNDED_LIMIT {
+                semver::Version::parse(limit).map_err(|_| invalid(name, INVALID_RANGE_EVENTS))?;
+            }
+            limits.push(Some(limit.clone()));
+            continue;
+        }
+        has_fixed |= event.fixed.is_some();
+        has_last_affected |= event.last_affected.is_some();
+        let raw = event
+            .introduced
+            .as_ref()
+            .or(event.fixed.as_ref())
+            .or(event.last_affected.as_ref())
+            .ok_or_else(|| invalid(name, INVALID_RANGE_EVENTS))?;
+        let version = if event.introduced.as_deref() == Some(OSV_ALL_VERSIONS) {
+            None
+        } else {
+            Some(semver::Version::parse(raw).map_err(|_| invalid(name, INVALID_RANGE_EVENTS))?)
+        };
+        events.push((version, event));
+    }
+    if has_fixed && has_last_affected {
+        return Err(invalid(name, INVALID_RANGE_EVENTS));
+    }
+    if limits.is_empty() {
+        limits.push(None);
+    }
+    events.sort_by(|(left, left_event), (right, right_event)| {
+        let ordering = match (left, right) {
+            (Some(left), Some(right)) => left.cmp_precedence(right),
+            (None, Some(_)) => std::cmp::Ordering::Less,
+            (Some(_), None) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        };
+        ordering
+            .then_with(|| right_event.introduced.is_some().cmp(&left_event.introduced.is_some()))
+    });
+    let mut introduced = None;
+    let mut intervals = Vec::new();
+    for (_, event) in events {
+        if let Some(start) = event.introduced {
+            if introduced.replace(start).is_some() {
+                return Err(invalid(name, INVALID_RANGE_EVENTS));
+            }
+        } else {
+            let start = introduced.take().ok_or_else(|| invalid(name, INVALID_RANGE_EVENTS))?;
+            intervals.push(AdvisoryVersionRange {
+                kind,
+                introduced: start,
+                fixed: event.fixed,
+                last_affected: event.last_affected,
+                limit: None,
+            });
+        }
+    }
+    if let Some(start) = introduced {
+        intervals.push(AdvisoryVersionRange {
+            kind,
+            introduced: start,
+            fixed: None,
+            last_affected: None,
+            limit: None,
+        });
+    }
+    if intervals.is_empty() {
+        return Err(invalid(name, INVALID_RANGE_EVENTS));
+    }
+    let population = intervals
+        .len()
+        .checked_mul(limits.len())
+        .ok_or_else(|| invalid(name, INVALID_RANGE_EVENTS))?;
+    count(name, population, MAX_NORMALIZED_RANGES)?;
+    let mut bounded = Vec::with_capacity(population);
+    for interval in intervals {
+        for limit in &limits {
+            let mut interval = interval.clone();
+            interval.limit = limit.clone();
+            bounded.push(interval);
+        }
+    }
+    Ok(bounded)
 }

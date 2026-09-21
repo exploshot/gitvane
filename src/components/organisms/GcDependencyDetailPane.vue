@@ -189,13 +189,23 @@ onMounted(() => header.value?.focus({ preventScroll: true }))
             {{ finding.sourceLicence || COPY.unknown }}
           </dd>
           <dt>
+            {{ COPY.affectedVersions }}
+          </dt>
+          <dd>
+            {{ finding.affectedVersions.join(', ') || COPY.unknown }}
+          </dd>
+          <dt>
             {{ COPY.ranges }}
           </dt>
           <dd
             v-for="(range, index) in finding.affectedRanges"
             :key="index"
           >
-            {{ range.introduced }} — {{ range.fixed ?? COPY.unknown }}
+            {{ COPY.rangeKind }}: {{ COPY[range.kind] }};
+            {{ COPY.introduced }}: {{ range.introduced }};
+            {{ COPY.fixed }}: {{ range.fixed ?? COPY.unknown }};
+            {{ COPY.lastAffected }}: {{ range.lastAffected ?? COPY.unknown }};
+            {{ COPY.limit }}: {{ range.limit ?? COPY.unknown }}
           </dd>
         </dl>
         <p

@@ -82,7 +82,11 @@ fn sample_insight() -> DependencyInsight {
                 "GHSA-aaaa-bbbb-cccc",
                 ["CVE-2024-0001".to_owned()],
             ),
+            affected_versions: Vec::new(),
             affected_ranges: vec![AdvisoryVersionRange {
+                kind: shared_types::AdvisoryRangeKind::Semver,
+                last_affected: None,
+                limit: None,
                 introduced: "1.0.0".to_owned(),
                 fixed: Some("1.3.5".to_owned()),
             }],

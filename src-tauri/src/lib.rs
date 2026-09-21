@@ -22,6 +22,7 @@ pub mod repository_provider_link_commands;
 pub mod repository_watch;
 pub mod review_analysis_commands;
 pub mod review_draft_commands;
+pub mod review_repository;
 pub mod saved_pr_view_commands;
 pub mod stack_commands;
 pub mod stack_convert;

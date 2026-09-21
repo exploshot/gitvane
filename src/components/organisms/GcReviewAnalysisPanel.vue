@@ -13,11 +13,13 @@ import { useReviewDensity } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
   REVIEW_ANALYSIS_ICONS,
+  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_DENSITY_OPTIONS,
   REVIEW_SKELETON_LINES,
   REVIEW_TREE_INDENT_PX,
 } from '@/constants/reviewAnalysis'
 import type {
+  ReviewRepositoryPhase,
   ReviewAnalysis,
   ReviewAnchor,
   ReviewBranch,
@@ -39,6 +41,7 @@ const props = withDefaults(defineProps<{
   selectedAnchor?: ReviewAnchor | null
   error?: string | null
   loading?: boolean
+  phase?: ReviewRepositoryPhase | null
   analyzing?: boolean
 }>(), {
   expandedNodes: () => [],
@@ -47,6 +50,7 @@ const props = withDefaults(defineProps<{
   error: null,
   loading: false,
   analyzing: false,
+  phase: null,
 })
 
 const emit = defineEmits<{
@@ -80,6 +84,9 @@ const confidence = computed(() => props.analysis?.confidence === null || props.a
   : `${Math.round(props.analysis.confidence * 100)}%`)
 const panelTitle = computed(() => props.analysis?.intent ?? (props.error === null ? copy.noPlanTitle : copy.unavailableTitle))
 const busy = computed(() => props.loading || props.analyzing)
+const busyLabel = computed(() => props.phase === null
+  ? (props.analyzing ? copy.analyzing : copy.loading)
+  : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
 const actionLabel = computed(() => {
   if (props.error !== null) return copy.retry
   return props.analysis === null ? copy.analyze : copy.reanalyze
@@ -197,8 +204,8 @@ function unfold(group: ReviewFoldGroup): void {
       <p class="review-analysis-announcement" aria-live="polite">{{ analysis === null ? '' : announcement }}</p>
     </div>
     <p v-if="error" class="review-analysis-error" role="alert">{{ error }}</p>
-    <div v-if="busy" class="review-analysis-busy" role="status" :aria-label="analyzing ? copy.analyzing : copy.loading">
-      <p class="review-analysis-busy-line">{{ analyzing ? copy.analyzing : copy.loading }}</p>
+    <div v-if="busy" class="review-analysis-busy" role="status" :aria-label="busyLabel">
+      <p class="review-analysis-busy-line">{{ busyLabel }}</p>
       <progress class="review-analysis-progress" />
       <GcSkeleton :lines="REVIEW_SKELETON_LINES.panel" />
     </div>

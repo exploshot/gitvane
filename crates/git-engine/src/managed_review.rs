@@ -1,0 +1,1170 @@
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    fs::File,
+    io::{Read, Write},
+    net::IpAddr,
+    os::fd::OwnedFd,
+    panic::{catch_unwind, AssertUnwindSafe},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Condvar, Mutex, OnceLock,
+    },
+    time::{Duration, Instant},
+};
+
+use git2::{
+    AutotagOption, Config, ErrorCode, FetchOptions, FetchPrune, ObjectType, Oid, ProxyOptions,
+    RemoteRedirect, Repository, RepositoryInitOptions,
+};
+use rustix::fs::{
+    flock, fstat, mkdirat, open, openat, statat, unlinkat, AtFlags, Dir, FileType, FlockOperation,
+    Mode, OFlags,
+};
+use rustix::io::Errno;
+use shared_errors::{
+    Error, Result, ReviewRepositoryBudget as Budget, ReviewRepositoryRejection as Rejection,
+};
+
+use crate::{remotes::RemoteSession, CredentialSource, RemoteIntent};
+
+pub const MAX_HOST_BYTES: usize = 253;
+pub const MAX_REMOTE_ID_BYTES: usize = 20;
+pub const MAX_LOCATOR_BYTES: usize = 2048;
+pub const MAX_LOCATOR_DEPTH: usize = 32;
+pub const MAX_LOCATOR_SEGMENT_BYTES: usize = 255;
+pub const MAX_REQUESTED_COMMITS: usize = 2;
+pub const FETCH_DEPTH: i32 = 1;
+pub const MAX_REF_FALLBACKS: usize = 1;
+pub const MAX_FETCH_BYTES: usize = 128 * 1024 * 1024;
+pub const MAX_FETCH_OBJECTS: usize = 100_000;
+pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_TREE_ENTRIES: usize = 100_000;
+pub const MAX_TREE_DEPTH: usize = 64;
+pub const MAX_REPOSITORY_BYTES: u64 = 512 * 1024 * 1024;
+pub const MAX_SANDBOX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const MAX_SANDBOX_REPOSITORIES: usize = 32;
+pub const MAX_ACTIVE_PREPARATIONS: usize = 2;
+pub const FETCH_DEADLINE: Duration = Duration::from_secs(120);
+pub const ROOT_DIRECTORY_MODE: u32 = 0o700;
+const MAX_HOST_LABEL_BYTES: usize = 63;
+const MIN_LOCATOR_DEPTH: usize = 2;
+const MAX_DIRECTORY_ENTRIES: usize = 250_000;
+const MAX_DIRECTORY_DEPTH: usize = 72;
+const MAX_CONFIG_BYTES: u64 = 4096;
+const MAX_ADVERTISED_REFS: usize = 100_000;
+const MAX_REF_BYTES: usize = 1024;
+const HOST_DIRECTORY_DEPTH: usize = 1;
+const PAIR_REF_SEGMENTS: usize = 3;
+const PACK_FILE_MODE: u32 = 0o600;
+const PACK_THREADS: u32 = 1;
+const VERIFIED_PACK_DIRECTORY: &str = "verified-pack";
+const PACK_NAME_PREFIX: &str = "pack-";
+const PACK_EXTENSIONS: [&str; 2] = ["pack", "idx"];
+const COPY_BUFFER_BYTES: usize = 64 * 1024;
+const OID_HEX_BYTES: usize = 40;
+const STAGING_RESERVATION_BYTES: u64 = MAX_REPOSITORY_BYTES * 2;
+const PROVIDER_GITHUB: &str = "github";
+const PROVIDER_GITLAB: &str = "gitlab";
+const HEADS_PREFIX: &str = "refs/heads/";
+const MAX_TRACKED_FLIGHTS: usize = 128;
+const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const ROOT_NAME: &str = "review-sandboxes-v1";
+const STAGING_SUFFIX: &str = ".staging";
+const PAIR_REF_PREFIX: &str = "refs/gitvane/review/";
+const GITHUB_HEAD_PREFIX: &str = "refs/pull/";
+const GITLAB_HEAD_PREFIX: &str = "refs/merge-requests/";
+const HEAD_SUFFIX: &str = "/head";
+const CONFIG_NAME: &str = "config";
+const HTTPS_PREFIX: &str = "https://";
+const HTTPS_PORT_SUFFIX: &str = ":443";
+const GIT_SUFFIX: &str = ".git";
+const DIRECTORY_FLAGS: OFlags =
+    OFlags::RDONLY.union(OFlags::DIRECTORY).union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+const FILE_FLAGS: OFlags = OFlags::RDONLY.union(OFlags::NOFOLLOW).union(OFlags::CLOEXEC);
+const FILE_MODE: Mode = Mode::RUSR.union(Mode::WUSR);
+const DIRECTORY_MODE: Mode = Mode::RUSR.union(Mode::WUSR).union(Mode::XUSR);
+const GROUP_OTHER_PERMISSIONS: rustix::fs::RawMode = 0o077;
+const INITIAL_CONFIG: &str = "[core]\n\trepositoryformatversion = 0\n\tbare = true\n\tfilemode = true\n\tlogallrefupdates = false\n";
+const GITLINK_MODE: i32 = 0o160000;
+const EMPTY_REF_MESSAGE: &str = "";
+const PIN_SIGNATURE_NAME: &str = "GitVane";
+const PIN_SIGNATURE_EMAIL: &str = "managed-review@gitvane.invalid";
+const _: () = assert!(MAX_ACTIVE_PREPARATIONS <= MAX_SANDBOX_REPOSITORIES);
+const _: () = assert!(MAX_REPOSITORY_BYTES <= MAX_SANDBOX_BYTES);
+const _: () = assert!(MAX_REQUESTED_COMMITS == 2);
+
+fn refused(reason: Rejection) -> Error {
+    Error::ReviewRepository { reason }
+}
+fn storage(_: impl std::fmt::Debug) -> Error {
+    refused(Rejection::StorageUnavailable)
+}
+fn corrupt(_: impl std::fmt::Debug) -> Error {
+    refused(Rejection::CorruptRepository)
+}
+fn budget(resource: Budget) -> Error {
+    refused(Rejection::OverBudget { resource })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ManagedReviewKey {
+    host: String,
+    remote_id: String,
+}
+impl ManagedReviewKey {
+    pub fn parse(host: &str, remote_id: &str) -> Result<Self> {
+        validate_host(host)?;
+        if remote_id.is_empty()
+            || remote_id.len() > MAX_REMOTE_ID_BYTES
+            || remote_id.starts_with('0')
+            || !remote_id.bytes().all(|b| b.is_ascii_digit())
+            || remote_id.parse::<u64>().is_err()
+        {
+            return Err(refused(Rejection::InvalidRemoteId));
+        }
+        Ok(Self { host: host.to_owned(), remote_id: remote_id.to_owned() })
+    }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+    pub fn remote_id(&self) -> &str {
+        &self.remote_id
+    }
+}
+fn validate_host(host: &str) -> Result<()> {
+    if host.is_empty()
+        || host.len() > MAX_HOST_BYTES
+        || host.parse::<IpAddr>().is_ok()
+        || !host.contains('.')
+        || host.bytes().any(|b| b.is_ascii_uppercase())
+        || !host.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= MAX_HOST_LABEL_BYTES
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+    {
+        return Err(refused(Rejection::InvalidHost));
+    }
+    Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ManagedReviewRemote {
+    url: String,
+    host: String,
+}
+impl ManagedReviewRemote {
+    pub fn parse(url: &str, expected_host: &str) -> Result<Self> {
+        validate_host(expected_host)?;
+        if url.len() > MAX_LOCATOR_BYTES || !url.starts_with(HTTPS_PREFIX) {
+            return Err(refused(Rejection::UnsafeTransport));
+        }
+        let remainder =
+            url.strip_prefix(HTTPS_PREFIX).ok_or_else(|| refused(Rejection::UnsafeTransport))?;
+        let (authority, path) =
+            remainder.split_once('/').ok_or_else(|| refused(Rejection::InvalidLocator))?;
+        let host = match authority.strip_suffix(HTTPS_PORT_SUFFIX) {
+            Some(host) => host,
+            None => authority,
+        };
+        if host != expected_host {
+            return Err(refused(Rejection::OriginMismatch));
+        }
+        let parts: Vec<_> = path.split('/').collect();
+        if !(MIN_LOCATOR_DEPTH..=MAX_LOCATOR_DEPTH).contains(&parts.len())
+            || !path.ends_with(GIT_SUFFIX)
+            || !parts.iter().all(|s| {
+                !s.is_empty()
+                    && s.len() <= MAX_LOCATOR_SEGMENT_BYTES
+                    && *s != "."
+                    && *s != ".."
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            })
+        {
+            return Err(refused(Rejection::InvalidLocator));
+        }
+        Ok(Self { url: format!("{HTTPS_PREFIX}{host}/{path}"), host: host.to_owned() })
+    }
+    pub fn url(&self) -> &str {
+        &self.url
+    }
+    pub fn host(&self) -> &str {
+        &self.host
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ManagedReviewRequest {
+    pub key: ManagedReviewKey,
+    pub remote: ManagedReviewRemote,
+    pub base: Oid,
+    pub head: Oid,
+    pub head_ref: String,
+}
+impl ManagedReviewRequest {
+    fn kind(&self) -> Result<&'static str> {
+        if self.remote.host != self.key.host || self.base.is_zero() || self.head.is_zero() {
+            return Err(refused(Rejection::IdentityMismatch));
+        }
+        let (kind, number) = if let Some(value) = self.head_ref.strip_prefix(GITHUB_HEAD_PREFIX) {
+            (PROVIDER_GITHUB, value)
+        } else if let Some(value) = self.head_ref.strip_prefix(GITLAB_HEAD_PREFIX) {
+            (PROVIDER_GITLAB, value)
+        } else {
+            return Err(refused(Rejection::InvalidLocator));
+        };
+        let number =
+            number.strip_suffix(HEAD_SUFFIX).ok_or_else(|| refused(Rejection::InvalidLocator))?;
+        ManagedReviewKey::parse(self.key.host(), number)?;
+        Ok(kind)
+    }
+    fn config(&self) -> Result<String> {
+        Ok(format!(
+            "{INITIAL_CONFIG}[gitvane]\n\tmanagedurl = {}\n\tprovider = {}\n",
+            self.remote.url(),
+            self.kind()?
+        ))
+    }
+    fn pair_refs(&self) -> [String; MAX_REQUESTED_COMMITS] {
+        let prefix = format!("{PAIR_REF_PREFIX}{}/{}/", self.base, self.head);
+        [format!("{prefix}base"), format!("{prefix}head")]
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ManagedReviewTransferProgress {
+    pub received_bytes: usize,
+    pub total_objects: usize,
+}
+
+#[derive(Clone)]
+pub struct ManagedReviewControl {
+    cancelled: Arc<AtomicBool>,
+    deadline: Instant,
+    progress: Arc<Mutex<ManagedReviewTransferProgress>>,
+}
+impl Default for ManagedReviewControl {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl ManagedReviewControl {
+    pub fn new() -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            deadline: Instant::now() + FETCH_DEADLINE,
+            progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
+        }
+    }
+    pub fn with_deadline(deadline: Instant) -> Self {
+        Self {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            deadline: deadline.min(Instant::now() + FETCH_DEADLINE),
+            progress: Arc::new(Mutex::new(ManagedReviewTransferProgress::default())),
+        }
+    }
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+    }
+    pub fn check(&self) -> Result<()> {
+        if self.cancelled.load(Ordering::Acquire) {
+            return Err(refused(Rejection::Interrupted));
+        }
+        if Instant::now() >= self.deadline {
+            return Err(refused(Rejection::DeadlineExceeded));
+        }
+        Ok(())
+    }
+    pub fn progress(&self) -> Result<ManagedReviewTransferProgress> {
+        Ok(*self.progress.lock().map_err(storage)?)
+    }
+    pub fn check_progress(&self, bytes: usize, objects: usize) -> Result<()> {
+        self.check()?;
+        if bytes > MAX_FETCH_BYTES {
+            return Err(budget(Budget::TransferBytes));
+        }
+        if objects > MAX_FETCH_OBJECTS {
+            return Err(budget(Budget::ObjectCount));
+        }
+        *self.progress.lock().map_err(storage)? =
+            ManagedReviewTransferProgress { received_bytes: bytes, total_objects: objects };
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ManagedReviewRoot {
+    path: PathBuf,
+    directory: Arc<OwnedFd>,
+}
+impl ManagedReviewRoot {
+    pub fn open(app_data_dir: &Path) -> Result<Self> {
+        let parent_path = app_data_dir.canonicalize().map_err(storage)?;
+        let parent = open(&parent_path, DIRECTORY_FLAGS, Mode::empty())
+            .map_err(|_| refused(Rejection::UnsafeDirectory))?;
+        let directory = child_directory(&parent, ROOT_NAME, true)?;
+        let path = parent_path.join(ROOT_NAME);
+        verify_binding(&path, &directory)?;
+        Ok(Self { path, directory: Arc::new(directory) })
+    }
+}
+
+#[derive(Debug)]
+pub struct ManagedReviewLease {
+    path: PathBuf,
+    _directory: OwnedFd,
+    _root: ManagedReviewRoot,
+}
+impl ManagedReviewLease {
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+fn child_directory(parent: &OwnedFd, name: &str, create: bool) -> Result<OwnedFd> {
+    if create {
+        match mkdirat(parent, name, DIRECTORY_MODE) {
+            Ok(()) | Err(Errno::EXIST) => {}
+            Err(error) => return Err(storage(error)),
+        }
+    }
+    let directory = openat(parent, name, DIRECTORY_FLAGS, Mode::empty()).map_err(|error| {
+        if !create && error == Errno::NOENT {
+            refused(Rejection::MissingCommit)
+        } else {
+            refused(Rejection::UnsafeDirectory)
+        }
+    })?;
+    let info = fstat(&directory).map_err(storage)?;
+    if info.st_mode & GROUP_OTHER_PERMISSIONS != 0
+        || info.st_uid != rustix::process::geteuid().as_raw()
+    {
+        return Err(refused(Rejection::UnsafeDirectory));
+    }
+    Ok(directory)
+}
+fn verify_binding(path: &Path, directory: &OwnedFd) -> Result<()> {
+    let actual = open(path, DIRECTORY_FLAGS, Mode::empty())
+        .map_err(|_| refused(Rejection::UnsafeDirectory))?;
+    let expected = fstat(directory).map_err(storage)?;
+    let actual = fstat(&actual).map_err(storage)?;
+    if actual.st_dev != expected.st_dev || actual.st_ino != expected.st_ino {
+        return Err(refused(Rejection::UnsafeDirectory));
+    }
+    Ok(())
+}
+
+struct DiskUsage {
+    bytes: u64,
+    entries: usize,
+    repositories: usize,
+}
+fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) -> Result<()> {
+    if depth > MAX_DIRECTORY_DEPTH {
+        return Err(budget(Budget::TreeDepth));
+    }
+    for entry in Dir::read_from(directory).map_err(storage)? {
+        let entry = entry.map_err(storage)?;
+        let name = entry.file_name();
+        if matches!(name.to_bytes(), b"." | b"..") {
+            continue;
+        }
+        usage.entries += 1;
+        if usage.entries > MAX_DIRECTORY_ENTRIES {
+            return Err(budget(Budget::TreeEntries));
+        }
+        let info = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW).map_err(storage)?;
+        let kind = FileType::from_raw_mode(info.st_mode);
+        if kind == FileType::Directory {
+            let child = openat(directory, name, DIRECTORY_FLAGS, Mode::empty())
+                .map_err(|_| refused(Rejection::UnsafeDirectory))?;
+            if depth == HOST_DIRECTORY_DEPTH
+                && !name.to_bytes().ends_with(STAGING_SUFFIX.as_bytes())
+            {
+                usage.repositories += 1;
+            }
+            scan(&child, depth + 1, usage, remove)?;
+            if remove {
+                unlinkat(directory, name, AtFlags::REMOVEDIR).map_err(storage)?;
+            }
+        } else if kind == FileType::RegularFile
+            && info.st_nlink == 1
+            && info.st_uid == rustix::process::geteuid().as_raw()
+        {
+            usage.bytes = usage
+                .bytes
+                .checked_add(u64::try_from(info.st_size).map_err(storage)?)
+                .ok_or_else(|| budget(Budget::DiskBytes))?;
+            if usage.bytes > MAX_SANDBOX_BYTES {
+                return Err(budget(Budget::DiskBytes));
+            }
+            if remove {
+                unlinkat(directory, name, AtFlags::empty()).map_err(storage)?;
+            }
+        } else {
+            return Err(refused(Rejection::UnsafeDirectory));
+        }
+    }
+    Ok(())
+}
+fn usage(directory: &OwnedFd) -> Result<DiskUsage> {
+    let mut usage = DiskUsage { bytes: 0, entries: 0, repositories: 0 };
+    scan(directory, 0, &mut usage, false)?;
+    Ok(usage)
+}
+fn cleanup_stage(host: &OwnedFd, stage_name: &str) -> Result<()> {
+    let directory = match openat(host, stage_name, DIRECTORY_FLAGS, Mode::empty()) {
+        Ok(directory) => directory,
+        Err(Errno::NOENT) => return Ok(()),
+        Err(_) => return Err(refused(Rejection::UnsafeDirectory)),
+    };
+    let mut usage = DiskUsage { bytes: 0, entries: 0, repositories: 0 };
+    scan(&directory, 0, &mut usage, true)?;
+    unlinkat(host, stage_name, AtFlags::REMOVEDIR).map_err(storage)
+}
+
+struct Lock(OwnedFd);
+impl Lock {
+    fn acquire(directory: &OwnedFd, control: &ManagedReviewControl) -> Result<Self> {
+        let fd = openat(directory, ".", DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
+        loop {
+            control.check()?;
+            match flock(&fd, FlockOperation::NonBlockingLockExclusive) {
+                Ok(()) => return Ok(Self(fd)),
+                Err(Errno::WOULDBLOCK) => std::thread::sleep(LOCK_POLL_INTERVAL),
+                Err(error) => return Err(storage(error)),
+            }
+        }
+    }
+    fn descriptor(&self) -> &OwnedFd {
+        &self.0
+    }
+}
+
+#[derive(Default)]
+struct FlightState {
+    running: bool,
+    generation: u64,
+    failures: BTreeMap<u64, Rejection>,
+    waiters: usize,
+}
+struct Flight {
+    state: Mutex<FlightState>,
+    changed: Condvar,
+}
+static FLIGHTS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<Flight>>>> = OnceLock::new();
+fn flight(path: PathBuf) -> Result<Arc<Flight>> {
+    let mut flights =
+        FLIGHTS.get_or_init(|| Mutex::new(BTreeMap::new())).lock().map_err(storage)?;
+    if let Some(flight) = flights.get(&path) {
+        return Ok(Arc::clone(flight));
+    }
+    flights.retain(|_, flight| Arc::strong_count(flight) > 1);
+    if flights.len() >= MAX_TRACKED_FLIGHTS {
+        return Err(budget(Budget::ConcurrentPreparations));
+    }
+    let flight =
+        Arc::new(Flight { state: Mutex::new(FlightState::default()), changed: Condvar::new() });
+    flights.insert(path, Arc::clone(&flight));
+    Ok(flight)
+}
+
+pub fn ensure_managed_review_repository(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    credentials: &dyn CredentialSource,
+    control: &ManagedReviewControl,
+) -> Result<ManagedReviewLease> {
+    ensure_with_driver(root, request, control, &|repo, wanted, control| {
+        fetch(repo, request, credentials, wanted, control)
+    })
+}
+
+type FetchDriver<'a> = dyn Fn(&Repository, &[Oid], &ManagedReviewControl) -> Result<()> + 'a;
+#[cfg(debug_assertions)]
+pub fn ensure_managed_review_repository_with_driver(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+    driver: &FetchDriver<'_>,
+) -> Result<ManagedReviewLease> {
+    ensure_with_driver(root, request, control, driver)
+}
+fn ensure_with_driver(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+    driver: &FetchDriver<'_>,
+) -> Result<ManagedReviewLease> {
+    request.kind()?;
+    control.check()?;
+    let path = root.path.join(request.key.host()).join(request.key.remote_id());
+    let flight = flight(path)?;
+    let mut state = flight.state.lock().map_err(storage)?;
+    while state.running {
+        let generation = state.generation;
+        if state.waiters >= MAX_TRACKED_FLIGHTS {
+            return Err(budget(Budget::ConcurrentPreparations));
+        }
+        state.waiters += 1;
+        loop {
+            let waited = flight.changed.wait_timeout(state, LOCK_POLL_INTERVAL).map_err(storage)?;
+            state = waited.0;
+            if let Err(error) = control.check() {
+                state.waiters -= 1;
+                return Err(error);
+            }
+            if !state.running || state.generation != generation {
+                break;
+            }
+        }
+        state.waiters -= 1;
+        if let Some(reason) = state.failures.get(&generation) {
+            return Err(refused(*reason));
+        }
+    }
+    if state.waiters == 0 {
+        state.failures.clear();
+    }
+    if state.failures.len() >= MAX_TRACKED_FLIGHTS {
+        return Err(budget(Budget::ConcurrentPreparations));
+    }
+    state.generation =
+        state.generation.checked_add(1).ok_or_else(|| refused(Rejection::StorageUnavailable))?;
+    let generation = state.generation;
+    state.running = true;
+    drop(state);
+    let outcome = match catch_unwind(AssertUnwindSafe(|| prepare(root, request, control, driver))) {
+        Ok(outcome) => outcome,
+        Err(_) => Err(refused(Rejection::CorruptRepository)),
+    };
+    let mut state = flight.state.lock().map_err(storage)?;
+    state.running = false;
+    if let Err(error) = &outcome {
+        let reason = match error {
+            Error::ReviewRepository { reason } => *reason,
+            _ => Rejection::FetchRefused,
+        };
+        state.failures.insert(generation, reason);
+    }
+    flight.changed.notify_all();
+    outcome
+}
+
+fn prepare(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+    driver: &FetchDriver<'_>,
+) -> Result<ManagedReviewLease> {
+    let lock = Lock::acquire(&root.directory, control)?;
+    verify_binding(&root.path, &root.directory)?;
+    let host = child_directory(&root.directory, request.key.host(), true)?;
+    let path = root.path.join(request.key.host()).join(request.key.remote_id());
+    let stage_name = format!("{}{STAGING_SUFFIX}", request.key.remote_id());
+    cleanup_stage(&host, &stage_name)?;
+    let before = usage(lock.descriptor())?;
+    if before.repositories >= MAX_SANDBOX_REPOSITORIES && !exists(&host, request.key.remote_id())? {
+        return Err(budget(Budget::RepositoryCount));
+    }
+    let directory = child_directory(&host, request.key.remote_id(), true)?;
+    verify_binding(&path, &directory)?;
+    let repo = open_or_init(&directory, &path, request)?;
+    if pinned(&repo, request)? {
+        verify_pair(&repo, request, control)?;
+        return lease(root, path, directory);
+    }
+    if before
+        .bytes
+        .checked_add(STAGING_RESERVATION_BYTES)
+        .ok_or_else(|| budget(Budget::DiskBytes))?
+        > MAX_SANDBOX_BYTES
+    {
+        return Err(budget(Budget::DiskBytes));
+    }
+    let stage = child_directory(&host, &stage_name, true)?;
+    let stage_path = root.path.join(request.key.host()).join(&stage_name);
+    let staged = open_or_init(&stage, &stage_path, request)?;
+    let outcome = (|| {
+        let mut missing = Vec::new();
+        for oid in [request.base, request.head] {
+            if missing.contains(&oid) {
+                continue;
+            }
+            if published_commit(&repo, oid)? {
+                copy_commit(&repo, &staged, oid, control)?;
+            } else {
+                missing.push(oid);
+            }
+        }
+        if !missing.is_empty() {
+            driver(&staged, &missing, control)?;
+        }
+        control.check()?;
+        verify_pair(&staged, request, control)?;
+        if usage(&stage)?.bytes > MAX_REPOSITORY_BYTES {
+            return Err(budget(Budget::DiskBytes));
+        }
+        usage(&root.directory)?;
+        verify_binding(&path, &directory)?;
+        verify_binding(&stage_path, &stage)?;
+        install_verified_pack(&staged, &repo, &stage, &directory, request, control)?;
+        if usage(&directory)?.bytes > MAX_REPOSITORY_BYTES {
+            return Err(budget(Budget::DiskBytes));
+        }
+        usage(&root.directory)?;
+        verify_pair(&repo, request, control)?;
+        pin(&repo, request)?;
+        Ok(())
+    })();
+    drop(staged);
+    let cleanup = cleanup_stage(&host, &stage_name);
+    outcome?;
+    cleanup?;
+    lease(root, path, directory)
+}
+fn lease(
+    root: &ManagedReviewRoot,
+    path: PathBuf,
+    directory: OwnedFd,
+) -> Result<ManagedReviewLease> {
+    verify_binding(&path, &directory)?;
+    Ok(ManagedReviewLease { path, _directory: directory, _root: root.clone() })
+}
+pub fn find_managed_review_repository(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+) -> Result<Option<ManagedReviewLease>> {
+    request.kind()?;
+    {
+        let control = ManagedReviewControl::new();
+        let _lock = Lock::acquire(&root.directory, &control)?;
+        verify_binding(&root.path, &root.directory)?;
+        if !exists(&root.directory, request.key.host())? {
+            return Ok(None);
+        }
+        let host = child_directory(&root.directory, request.key.host(), false)?;
+        if !exists(&host, request.key.remote_id())? {
+            return Ok(None);
+        }
+    }
+    match open_managed_review_repository(root, request) {
+        Ok(lease) => Ok(Some(lease)),
+        Err(Error::ReviewRepository { reason: Rejection::MissingCommit }) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn open_managed_review_repository(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+) -> Result<ManagedReviewLease> {
+    request.kind()?;
+    let control = ManagedReviewControl::new();
+    let _lock = Lock::acquire(&root.directory, &control)?;
+    verify_binding(&root.path, &root.directory)?;
+    let host = child_directory(&root.directory, request.key.host(), false)?;
+    let directory = child_directory(&host, request.key.remote_id(), false)?;
+    let path = root.path.join(request.key.host()).join(request.key.remote_id());
+    verify_binding(&path, &directory)?;
+    usage(&root.directory)?;
+    let repo = open_verified(&directory, &path, request)?;
+    if !pinned(&repo, request)? {
+        return Err(refused(Rejection::MissingCommit));
+    }
+    verify_pair(&repo, request, &control)?;
+    lease(root, path, directory)
+}
+fn exists(directory: &OwnedFd, name: &str) -> Result<bool> {
+    match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(_) => Ok(true),
+        Err(Errno::NOENT) => Ok(false),
+        Err(error) => Err(storage(error)),
+    }
+}
+fn open_or_init(
+    directory: &OwnedFd,
+    path: &Path,
+    request: &ManagedReviewRequest,
+) -> Result<Repository> {
+    if exists(directory, CONFIG_NAME)? {
+        return open_verified(directory, path, request);
+    }
+    let measured = usage(directory)?;
+    if measured.entries != 0 {
+        return Err(refused(Rejection::CorruptRepository));
+    }
+    let mut options = RepositoryInitOptions::new();
+    options.bare(true).no_reinit(true).external_template(false);
+    let repo = Repository::init_opts(path, &options).map_err(corrupt)?;
+    let fd = openat(
+        directory,
+        CONFIG_NAME,
+        OFlags::WRONLY | OFlags::TRUNC | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        FILE_MODE,
+    )
+    .map_err(storage)?;
+    let mut file = File::from(fd);
+    file.write_all(request.config()?.as_bytes()).map_err(storage)?;
+    file.sync_all().map_err(storage)?;
+    drop(repo);
+    open_verified(directory, path, request)
+}
+fn open_verified(
+    directory: &OwnedFd,
+    path: &Path,
+    request: &ManagedReviewRequest,
+) -> Result<Repository> {
+    let measured = usage(directory)?;
+    if measured.bytes > MAX_REPOSITORY_BYTES {
+        return Err(budget(Budget::DiskBytes));
+    }
+    let fd = openat(directory, CONFIG_NAME, FILE_FLAGS, Mode::empty()).map_err(storage)?;
+    let mut content = String::new();
+    File::from(fd).take(MAX_CONFIG_BYTES + 1).read_to_string(&mut content).map_err(corrupt)?;
+    if content != request.config()? {
+        return Err(refused(Rejection::IdentityMismatch));
+    }
+    let objects = child_directory_relaxed(directory, "objects")?;
+    let info = child_directory_relaxed(&objects, "info")?;
+    if exists(&info, "alternates")? || exists(&info, "http-alternates")? {
+        return Err(refused(Rejection::UnsafeDirectory));
+    }
+    if exists(directory, "commondir")? || exists(directory, "gitdir")? {
+        return Err(refused(Rejection::UnsafeDirectory));
+    }
+    verify_binding(path, directory)?;
+    let repo = Repository::open_bare(path).map_err(corrupt)?;
+    repo.set_config(&Config::new().map_err(corrupt)?).map_err(corrupt)?;
+    if !repo.is_bare() {
+        return Err(refused(Rejection::CorruptRepository));
+    }
+    Ok(repo)
+}
+fn child_directory_relaxed(parent: &OwnedFd, name: &str) -> Result<OwnedFd> {
+    openat(parent, name, DIRECTORY_FLAGS, Mode::empty())
+        .map_err(|_| refused(Rejection::UnsafeDirectory))
+}
+fn pinned(repo: &Repository, request: &ManagedReviewRequest) -> Result<bool> {
+    for (name, expected) in request.pair_refs().iter().zip([request.base, request.head]) {
+        match repo.find_reference(name) {
+            Ok(reference) if reference.target() == Some(expected) => {}
+            Ok(_) => return Err(refused(Rejection::CorruptRepository)),
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(false),
+            Err(error) => return Err(corrupt(error)),
+        }
+    }
+    Ok(true)
+}
+fn published_commit(repo: &Repository, oid: Oid) -> Result<bool> {
+    let mut count = 0;
+    for reference in repo.references_glob(&format!("{PAIR_REF_PREFIX}*/*/*")).map_err(corrupt)? {
+        count += 1;
+        if count > MAX_FETCH_OBJECTS {
+            return Err(budget(Budget::ObjectCount));
+        }
+        let reference = reference.map_err(corrupt)?;
+        if reference.target() != Some(oid) {
+            continue;
+        }
+        let name = reference.name().map_err(corrupt)?;
+        let parts: Vec<_> = name
+            .strip_prefix(PAIR_REF_PREFIX)
+            .ok_or_else(|| refused(Rejection::CorruptRepository))?
+            .split('/')
+            .collect();
+        if parts.len() != PAIR_REF_SEGMENTS {
+            return Err(refused(Rejection::CorruptRepository));
+        }
+        let base = Oid::from_str(parts[0]).map_err(corrupt)?;
+        let head = Oid::from_str(parts[1]).map_err(corrupt)?;
+        let base_name = format!("{PAIR_REF_PREFIX}{base}/{head}/base");
+        let head_name = format!("{PAIR_REF_PREFIX}{base}/{head}/head");
+        let pair = [(base_name, base), (head_name, head)];
+        let mut complete = true;
+        for (name, target) in pair {
+            match repo.find_reference(&name) {
+                Ok(value) => complete &= value.target() == Some(target),
+                Err(error) if error.code() == ErrorCode::NotFound => complete = false,
+                Err(error) => return Err(corrupt(error)),
+            }
+        }
+        if complete {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+fn pin(repo: &Repository, request: &ManagedReviewRequest) -> Result<()> {
+    let names = request.pair_refs();
+    let signature =
+        git2::Signature::now(PIN_SIGNATURE_NAME, PIN_SIGNATURE_EMAIL).map_err(corrupt)?;
+    let mut transaction = repo.transaction().map_err(corrupt)?;
+    for name in &names {
+        transaction.lock_ref(name).map_err(corrupt)?;
+    }
+    for (name, oid) in names.iter().zip([request.base, request.head]) {
+        transaction.set_target(name, oid, Some(&signature), EMPTY_REF_MESSAGE).map_err(corrupt)?;
+    }
+    transaction.commit().map_err(corrupt)
+}
+
+fn collect_commit(
+    repo: &Repository,
+    oid: Oid,
+    control: &ManagedReviewControl,
+) -> Result<BTreeSet<Oid>> {
+    let odb = repo.odb().map_err(corrupt)?;
+    let mut seen = BTreeSet::new();
+    let mut tree_depths = BTreeMap::new();
+    let mut pending = vec![(oid, ObjectType::Commit, 0)];
+    let mut entries = 0_usize;
+    let mut bytes = 0_u64;
+    while let Some((oid, kind, depth)) = pending.pop() {
+        control.check()?;
+        if depth > MAX_TREE_DEPTH {
+            return Err(budget(Budget::TreeDepth));
+        }
+        let fresh = seen.insert(oid);
+        if kind == ObjectType::Tree {
+            if tree_depths.get(&oid).is_some_and(|previous| *previous >= depth) {
+                continue;
+            }
+            tree_depths.insert(oid, depth);
+        } else if !fresh {
+            continue;
+        }
+        if seen.len() > MAX_FETCH_OBJECTS {
+            return Err(budget(Budget::ObjectCount));
+        }
+        let (size, actual_kind) =
+            odb.read_header(oid).map_err(|_| refused(Rejection::MissingCommit))?;
+        if size > MAX_OBJECT_BYTES {
+            return Err(budget(Budget::ObjectBytes));
+        }
+        if fresh {
+            bytes = bytes.checked_add(size as u64).ok_or_else(|| budget(Budget::DiskBytes))?;
+        }
+        if bytes > MAX_REPOSITORY_BYTES {
+            return Err(budget(Budget::DiskBytes));
+        }
+        if actual_kind != kind {
+            return Err(refused(Rejection::CorruptRepository));
+        }
+        let object = odb.read(oid).map_err(corrupt)?;
+        if Oid::hash_object(actual_kind, object.data()).map_err(corrupt)? != oid {
+            return Err(refused(Rejection::CorruptRepository));
+        }
+        drop(object);
+        match kind {
+            ObjectType::Commit => {
+                let commit = repo.find_commit(oid).map_err(corrupt)?;
+                pending.push((commit.tree_id(), ObjectType::Tree, depth));
+            }
+            ObjectType::Tree => {
+                let tree = repo.find_tree(oid).map_err(corrupt)?;
+                entries =
+                    entries.checked_add(tree.len()).ok_or_else(|| budget(Budget::TreeEntries))?;
+                if entries > MAX_TREE_ENTRIES {
+                    return Err(budget(Budget::TreeEntries));
+                }
+                for entry in tree.iter() {
+                    if entry.filemode() == GITLINK_MODE {
+                        continue;
+                    }
+                    let kind = entry.kind().ok_or_else(|| refused(Rejection::CorruptRepository))?;
+                    if !matches!(kind, ObjectType::Tree | ObjectType::Blob) {
+                        return Err(refused(Rejection::CorruptRepository));
+                    }
+                    pending.push((entry.id(), kind, depth + usize::from(kind == ObjectType::Tree)));
+                }
+            }
+            ObjectType::Blob => {}
+            _ => return Err(refused(Rejection::CorruptRepository)),
+        }
+    }
+    Ok(seen)
+}
+fn verify_pair(
+    repo: &Repository,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+) -> Result<()> {
+    for oid in [request.base, request.head] {
+        collect_commit(repo, oid, control)?;
+    }
+    Ok(())
+}
+fn copy_commit(
+    from: &Repository,
+    to: &Repository,
+    oid: Oid,
+    control: &ManagedReviewControl,
+) -> Result<()> {
+    let objects = collect_commit(from, oid, control)?;
+    let from = from.odb().map_err(corrupt)?;
+    let to = to.odb().map_err(corrupt)?;
+    for oid in objects {
+        control.check()?;
+        let object = from.read(oid).map_err(corrupt)?;
+        let copied = to.write(object.kind(), object.data()).map_err(corrupt)?;
+        if copied != oid {
+            return Err(refused(Rejection::CorruptRepository));
+        }
+    }
+    Ok(())
+}
+
+fn install_verified_pack(
+    from: &Repository,
+    to: &Repository,
+    stage: &OwnedFd,
+    destination: &OwnedFd,
+    request: &ManagedReviewRequest,
+    control: &ManagedReviewControl,
+) -> Result<()> {
+    let mut objects = collect_commit(from, request.base, control)?;
+    objects.extend(collect_commit(from, request.head, control)?);
+    if objects.len() > MAX_FETCH_OBJECTS {
+        return Err(budget(Budget::ObjectCount));
+    }
+    let pack_directory = child_directory(stage, VERIFIED_PACK_DIRECTORY, true)?;
+    let mut builder = from.packbuilder().map_err(corrupt)?;
+    builder.set_threads(PACK_THREADS);
+    builder.set_progress_callback(|_, _, _| control.check().is_ok()).map_err(corrupt)?;
+    for oid in objects {
+        control.check()?;
+        builder.insert_object(oid, None).map_err(corrupt)?;
+    }
+    let outcome = builder.write(&from.path().join(VERIFIED_PACK_DIRECTORY), PACK_FILE_MODE);
+    control.check()?;
+    outcome.map_err(corrupt)?;
+    let name =
+        builder.name().map_err(corrupt)?.ok_or_else(|| refused(Rejection::CorruptRepository))?;
+    if name.len() != OID_HEX_BYTES || !name.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(refused(Rejection::CorruptRepository));
+    }
+    let added = usage(&pack_directory)?.bytes;
+    if usage(stage)?.bytes > MAX_REPOSITORY_BYTES
+        || usage(destination)?.bytes.checked_add(added).ok_or_else(|| budget(Budget::DiskBytes))?
+            > MAX_REPOSITORY_BYTES
+    {
+        return Err(budget(Budget::DiskBytes));
+    }
+    let object_directory = child_directory_relaxed(destination, "objects")?;
+    let target_directory = child_directory_relaxed(&object_directory, "pack")?;
+    let mut installed = Vec::new();
+    let outcome = (|| {
+        for extension in PACK_EXTENSIONS {
+            let filename = format!("{PACK_NAME_PREFIX}{name}.{extension}");
+            let source = openat(&pack_directory, filename.as_str(), FILE_FLAGS, Mode::empty())
+                .map_err(storage)?;
+            let mut source = File::from(source);
+            if exists(&target_directory, &filename)? {
+                let target =
+                    openat(&target_directory, filename.as_str(), FILE_FLAGS, Mode::empty())
+                        .map_err(storage)?;
+                let mut target = File::from(target);
+                let mut source_buffer = [0; COPY_BUFFER_BYTES];
+                let mut target_buffer = [0; COPY_BUFFER_BYTES];
+                loop {
+                    control.check()?;
+                    let count = source.read(&mut source_buffer).map_err(storage)?;
+                    target.read_exact(&mut target_buffer[..count]).map_err(corrupt)?;
+                    if source_buffer[..count] != target_buffer[..count] {
+                        return Err(refused(Rejection::CorruptRepository));
+                    }
+                    if count == 0 {
+                        if target.read(&mut target_buffer).map_err(storage)? != 0 {
+                            return Err(refused(Rejection::CorruptRepository));
+                        }
+                        break;
+                    }
+                }
+                continue;
+            }
+            let temporary = format!("{filename}.incoming");
+            if exists(&target_directory, &temporary)? {
+                unlinkat(&target_directory, temporary.as_str(), AtFlags::empty())
+                    .map_err(storage)?;
+            }
+            let fd = openat(
+                &target_directory,
+                temporary.as_str(),
+                OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+                FILE_MODE,
+            )
+            .map_err(storage)?;
+            let mut target = File::from(fd);
+            let copied = std::io::copy(&mut source.take(MAX_REPOSITORY_BYTES + 1), &mut target)
+                .map_err(storage)?;
+            if copied > MAX_REPOSITORY_BYTES {
+                return Err(budget(Budget::DiskBytes));
+            }
+            target.sync_all().map_err(storage)?;
+            rustix::fs::renameat(
+                &target_directory,
+                temporary.as_str(),
+                &target_directory,
+                filename.as_str(),
+            )
+            .map_err(storage)?;
+            installed.push(filename);
+        }
+        to.odb().map_err(corrupt)?.refresh().map_err(corrupt)?;
+        verify_pair(to, request, control)?;
+        Ok(())
+    })();
+    if outcome.is_err() {
+        for filename in installed {
+            unlinkat(&target_directory, filename.as_str(), AtFlags::empty()).map_err(storage)?;
+        }
+    }
+    outcome
+}
+
+fn fetch(
+    repo: &Repository,
+    request: &ManagedReviewRequest,
+    credentials: &dyn CredentialSource,
+    wanted: &[Oid],
+    control: &ManagedReviewControl,
+) -> Result<()> {
+    let session = RemoteSession::open(request.remote.url(), credentials)
+        .map_err(|_| refused(Rejection::CredentialUnavailable))?;
+    let mut remote = repo
+        .remote_anonymous(request.remote.url())
+        .map_err(|_| refused(Rejection::FetchRefused))?;
+    let failure = Cell::new(None);
+    let totals = Cell::new((0_usize, 0_usize));
+    let mut refs: Vec<String> = wanted.iter().map(Oid::to_string).collect();
+    for attempt in 0..=MAX_REF_FALLBACKS {
+        control.check()?;
+        let previous = totals.get();
+        let mut callbacks = session.callbacks(RemoteIntent::Fetch);
+        callbacks.transfer_progress(|progress| {
+            let bytes = previous.0.saturating_add(progress.received_bytes());
+            let objects = previous.1.saturating_add(progress.total_objects());
+            totals.set((bytes, objects));
+            match control.check_progress(bytes, objects) {
+                Ok(()) => true,
+                Err(Error::ReviewRepository { reason }) => {
+                    failure.set(Some(reason));
+                    false
+                }
+                Err(_) => {
+                    failure.set(Some(Rejection::FetchRefused));
+                    false
+                }
+            }
+        });
+        callbacks.sideband_progress(|_| match control.check() {
+            Ok(()) => true,
+            Err(Error::ReviewRepository { reason }) => {
+                failure.set(Some(reason));
+                false
+            }
+            Err(_) => {
+                failure.set(Some(Rejection::FetchRefused));
+                false
+            }
+        });
+        let mut options = FetchOptions::new();
+        options
+            .remote_callbacks(callbacks)
+            .depth(FETCH_DEPTH)
+            .download_tags(AutotagOption::None)
+            .prune(FetchPrune::Off)
+            .update_fetchhead(false)
+            .follow_redirects(RemoteRedirect::None)
+            .proxy_options(ProxyOptions::new());
+        let outcome = remote.download(&refs, Some(&mut options));
+        drop(options);
+        control.check()?;
+        if let Some(reason) = failure.get() {
+            return Err(refused(reason));
+        }
+        match outcome {
+            Ok(()) => return verify_pair(repo, request, control),
+            Err(error) => {
+                let error = session.error("managed_review_fetch", error);
+                match error {
+                    Error::ReviewRepository { .. } => return Err(error),
+                    Error::Authentication { .. } | Error::MissingCredential { .. } => {
+                        return Err(refused(Rejection::CredentialUnavailable))
+                    }
+                    Error::Transport { .. } => return Err(refused(Rejection::Offline)),
+                    Error::Git { .. } => {}
+                    _ => return Err(refused(Rejection::FetchRefused)),
+                }
+                if attempt == MAX_REF_FALLBACKS {
+                    return Err(refused(Rejection::FetchRefused));
+                }
+            }
+        }
+        let advertised = remote.list().map_err(|_| refused(Rejection::FetchRefused))?;
+        if advertised.len() > MAX_ADVERTISED_REFS {
+            return Err(budget(Budget::ObjectCount));
+        }
+        let mut bounded = Vec::with_capacity(advertised.len());
+        for reference in advertised {
+            let name = catch_unwind(AssertUnwindSafe(|| reference.name()))
+                .map_err(|_| refused(Rejection::InvalidLocator))?;
+            if name.len() > MAX_REF_BYTES {
+                return Err(refused(Rejection::InvalidLocator));
+            }
+            bounded.push((name.to_owned(), reference.oid()));
+        }
+        refs = matching_fallback_refs(request, wanted, &bounded)?;
+    }
+    Err(refused(Rejection::FetchRefused))
+}
+
+fn matching_fallback_refs(
+    request: &ManagedReviewRequest,
+    wanted: &[Oid],
+    advertised: &[(String, Oid)],
+) -> Result<Vec<String>> {
+    request.kind()?;
+    if wanted.is_empty()
+        || wanted.len() > MAX_REQUESTED_COMMITS
+        || advertised.len() > MAX_ADVERTISED_REFS
+    {
+        return Err(budget(Budget::ObjectCount));
+    }
+    let mut refs = Vec::with_capacity(wanted.len());
+    for oid in wanted {
+        if *oid != request.base && *oid != request.head {
+            return Err(refused(Rejection::IdentityMismatch));
+        }
+        let candidate = advertised
+            .iter()
+            .find(|(name, advertised_oid)| {
+                *advertised_oid == *oid
+                    && name.len() <= MAX_REF_BYTES
+                    && git2::Reference::is_valid_name(name)
+                    && if *oid == request.head {
+                        name == &request.head_ref
+                    } else {
+                        name.starts_with(HEADS_PREFIX)
+                    }
+            })
+            .ok_or_else(|| refused(Rejection::MissingCommit))?;
+        refs.push(candidate.0.clone());
+    }
+    Ok(refs)
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_matching_fallback_refs(
+    request: &ManagedReviewRequest,
+    wanted: &[Oid],
+    advertised: &[(String, Oid)],
+) -> Result<Vec<String>> {
+    matching_fallback_refs(request, wanted, advertised)
+}

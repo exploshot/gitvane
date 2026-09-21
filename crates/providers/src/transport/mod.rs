@@ -674,6 +674,34 @@ impl ApiClient {
         self.credential.save(store)
     }
 
+    pub async fn review_repository_credentials(
+        &self,
+        identity: &crate::review_repository::ReviewRepositoryIdentity,
+        login: &str,
+    ) -> Result<crate::review_repository::ReviewRepositoryCredentialSource> {
+        use shared_errors::ReviewRepositoryRejection;
+
+        if identity.scope() != self.scope() {
+            return Err(Error::ReviewRepository {
+                reason: ReviewRepositoryRejection::IdentityMismatch,
+            });
+        }
+        let token = match &self.session {
+            Some(session) => session.access_token().await,
+            None => self.credential.review_token(),
+        }
+        .map_err(|_| Error::ReviewRepository {
+            reason: ReviewRepositoryRejection::CredentialUnavailable,
+        })?;
+        crate::review_repository::ReviewRepositoryCredentialSource::new(
+            identity,
+            login,
+            self.session.is_some()
+                || self.credential.scheme() == crate::contract::auth::AuthScheme::Bearer,
+            token,
+        )
+    }
+
     pub fn scope(&self) -> &AccountScope {
         self.credential.scope()
     }

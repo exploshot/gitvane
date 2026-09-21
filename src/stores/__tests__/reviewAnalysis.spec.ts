@@ -25,6 +25,8 @@ const mockCommands = vi.hoisted(() => ({
   getReviewFileDiff: vi.fn(),
 }))
 
+vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
+
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
   return { commands: buildIpcCommands(mockCommands) }
@@ -84,7 +86,7 @@ describe('review analysis store', () => {
     mockCommands.getReviewNodeExpansions.mockResolvedValue(ok([{ kind: 'file', fileId: 'request' }]))
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
-    expect(mockCommands.getReviewAnalysis).toHaveBeenCalledWith(review)
+    expect(mockCommands.getReviewAnalysis).toHaveBeenCalledWith(review, expect.objectContaining({ onmessage: expect.any(Function) }))
     expect(mockCommands.getReviewDensity).toHaveBeenCalledWith('account-1')
     expect(mockCommands.getReviewNodeExpansions).toHaveBeenCalledWith(analysis().scope)
     expect(store.active.density).toBe('10x')

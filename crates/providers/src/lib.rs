@@ -17,6 +17,7 @@ pub mod oauth;
 mod provider_link;
 pub mod release;
 pub mod review_capture;
+pub mod review_repository;
 pub mod stack_markers;
 pub mod transport;
 mod wire;

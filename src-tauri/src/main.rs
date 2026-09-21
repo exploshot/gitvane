@@ -143,6 +143,9 @@ fn main() {
                 .path()
                 .app_data_dir()
                 .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
+            app.manage(Arc::new(ngg::review_repository::ReviewRepositoryService::new(
+                app_data_dir.clone(),
+            )));
             let event_app = app.handle().clone();
             app.manage(std::sync::Arc::new(ngg::repository_watch::RepositoryWatchService::new(
                 move |event| {

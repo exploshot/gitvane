@@ -97,7 +97,7 @@ pub enum TransportCheckpointPhase {
     PushBeforeUpload,
 }
 
-struct RemoteSession<'a> {
+pub(crate) struct RemoteSession<'a> {
     endpoint: RemoteEndpoint,
     url: String,
     source: &'a dyn CredentialSource,
@@ -107,7 +107,7 @@ struct RemoteSession<'a> {
 }
 
 impl<'a> RemoteSession<'a> {
-    fn open(url: &str, source: &'a dyn CredentialSource) -> Result<Self, Error> {
+    pub(crate) fn open(url: &str, source: &'a dyn CredentialSource) -> Result<Self, Error> {
         Ok(Self {
             endpoint: classify_remote_url(url)?,
             url: url.to_string(),
@@ -125,7 +125,7 @@ impl<'a> RemoteSession<'a> {
         }
     }
 
-    fn callbacks(&self, intent: RemoteIntent) -> RemoteCallbacks<'_> {
+    pub(crate) fn callbacks(&self, intent: RemoteIntent) -> RemoteCallbacks<'_> {
         let endpoint = &self.endpoint;
         let identity = self.identity();
         let source = self.source;
@@ -159,7 +159,7 @@ impl<'a> RemoteSession<'a> {
         callbacks
     }
 
-    fn error(&self, operation: &'static str, err: git2::Error) -> Error {
+    pub(crate) fn error(&self, operation: &'static str, err: git2::Error) -> Error {
         if let Some(failure) = self.failure.take() {
             return failure;
         }

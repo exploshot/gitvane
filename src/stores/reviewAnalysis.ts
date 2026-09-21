@@ -13,6 +13,8 @@ import {
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import {
   REVIEW_ANALYSIS_COPY,
+  REVIEW_REPOSITORY_REFUSAL_COPY,
+  REVIEW_REPOSITORY_RECOVERY_COPY,
   REVIEW_CAPTURE_COPY,
   REVIEW_CAPTURE_REFUSAL_FIELDS,
   REVIEW_CAPTURE_REFUSAL_KIND,
@@ -20,6 +22,9 @@ import {
 } from '@/constants/reviewAnalysis'
 import type { ReviewCaptureRefusal } from '@/constants/reviewAnalysis'
 import type {
+  IpcReviewRepositoryRefusal,
+  ReviewRepositoryPhase,
+  ReviewRepositoryProgress,
   ReviewAnalysis,
   DiffFile,
   ReviewAnchor,
@@ -46,6 +51,8 @@ export interface ReviewAnalysisRecord {
   expandedNodes: ReviewNodeId[]
   loading: boolean
   analyzing: boolean
+  phase: ReviewRepositoryPhase | null
+  repositoryRefusal: IpcReviewRepositoryRefusal | null
   error: string | null
   recovery: ReviewAnalysisRecovery | null
 }
@@ -74,7 +81,20 @@ function captureRefusal(reason: unknown): ReviewCaptureRefusal | null {
   return Object.hasOwn(REVIEW_CAPTURE_COPY, variant) ? variant as ReviewCaptureRefusal : null
 }
 
+function repositoryRefusal(reason: unknown): IpcReviewRepositoryRefusal | null {
+  return reason instanceof ReviewAnalysisApiError && reason.ipcError.refusal?.kind === 'reviewRepository'
+    ? reason.ipcError.refusal.reason
+    : null
+}
+
 export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
+  const preparationRefusal = repositoryRefusal(reason)
+  if (preparationRefusal !== null) {
+    return {
+      message: `${REVIEW_REPOSITORY_REFUSAL_COPY[preparationRefusal.kind]} ${REVIEW_REPOSITORY_RECOVERY_COPY}`,
+      recovery: 'linkLocalRepository',
+    }
+  }
   const refusal = captureRefusal(reason)
   if (refusal !== null) {
     return {
@@ -89,9 +109,12 @@ function fail(record: ReviewAnalysisRecord, reason: unknown): void {
   const failure = reviewAnalysisMessage(reason)
   record.error = failure.message
   record.recovery = failure.recovery
+  record.repositoryRefusal = repositoryRefusal(reason)
 }
 
 function failTarget(record: ReviewAnalysisRecord, reason: unknown): void {
+  record.phase = null
+  record.analysis = null
   if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
     record.error = REVIEW_REPOSITORY_UNAVAILABLE
     record.recovery = 'linkLocalRepository'
@@ -121,6 +144,8 @@ function emptyRecord(): ReviewAnalysisRecord {
     expandedNodes: [],
     loading: false,
     analyzing: false,
+    phase: null,
+    repositoryRefusal: null,
     error: null,
     recovery: null,
   }
@@ -155,6 +180,11 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     isCurrent(key: string, generation: number): boolean {
       return this.activeKey === key && this.requestGeneration === generation
     },
+    updateProgress(key: string, generation: number, progress: ReviewRepositoryProgress): void {
+      if (!this.isCurrent(key, generation) || !this.active.loading && !this.active.analyzing) return
+      if (progress.phase === 'complete') return
+      this.active.phase = progress.phase
+    },
     activate(scope: ReviewAnalysisScope): ReviewAnalysisRecord {
       const key = reviewAnalysisScopeKey(scope)
       if (this.activeScopeKey !== null && this.activeScopeKey !== key) this.clearSelectedDiff()
@@ -182,21 +212,25 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.activeKey = key
       this.activeScopeKey = null
       this.clearSelectedDiff()
-      this.transient = { ...emptyRecord(), loading: true }
+      this.transient = { ...emptyRecord(), loading: true, phase: 'resolving' }
       try {
-        const analysis = await getReviewAnalysis(review)
+        const analysis = await getReviewAnalysis(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
         if (analysis === null) {
           this.transient.loading = false
+          this.transient.phase = null
           return
         }
         if (headOid !== null && analysis.scope.headOid !== headOid) {
           this.transient.loading = false
+          this.transient.phase = null
           this.transient.error = REVIEW_ANALYSIS_COPY.stale
           this.transient.recovery = 'syncAndRetry'
           return
         }
         const record = this.activate(analysis.scope)
+        record.phase = null
+        record.repositoryRefusal = null
         record.analysis = analysis
         record.loading = false
         record.error = null
@@ -205,6 +239,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
           this.transient.loading = false
+          this.transient.phase = null
           failTarget(this.transient, reason)
         }
       }
@@ -216,18 +251,21 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       this.activeKey = key
       this.activeScopeKey = null
       this.clearSelectedDiff()
-      this.transient = { ...emptyRecord(), analyzing: true }
+      this.transient = { ...emptyRecord(), analyzing: true, phase: 'resolving' }
       const pending = this.transient
       try {
-        const analysis = await analyzePullRequest(review)
+        const analysis = await analyzePullRequest(review, (progress) => this.updateProgress(key, generation, progress))
         if (!this.isCurrent(key, generation)) return
         if (analysis.scope.headOid !== headOid) {
           pending.analyzing = false
+          pending.phase = null
           pending.error = REVIEW_ANALYSIS_COPY.stale
           pending.recovery = 'syncAndRetry'
           return
         }
         const record = this.activate(analysis.scope)
+        record.phase = null
+        record.repositoryRefusal = null
         record.analysis = analysis
         record.error = null
         record.recovery = null
@@ -237,6 +275,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         if (this.isCurrent(key, generation)) {
           failTarget(pending, reason)
           pending.analyzing = false
+          pending.phase = null
         }
       }
     },

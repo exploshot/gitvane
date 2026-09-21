@@ -26,6 +26,7 @@ import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_ANALYSIS_ICONS,
+  REVIEW_REPOSITORY_PHASE_COPY,
   REVIEW_CANVAS_ARIA,
   REVIEW_CANVAS_ICONS,
   REVIEW_CANVAS_NODE_COPY as nodeCopy,
@@ -50,6 +51,7 @@ import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import type {
   DiffFile,
   ProviderReviewComment,
+  ReviewRepositoryPhase,
   ReviewAnalysis,
   ReviewAnchor,
   ReviewDensity,
@@ -73,6 +75,7 @@ const props = withDefaults(defineProps<{
   expandedNodes?: readonly ReviewNodeId[]
   selectedStackId?: string | null
   loading?: boolean
+  phase?: ReviewRepositoryPhase | null
   analyzing?: boolean
   error?: string | null
   canRecover?: boolean
@@ -91,6 +94,7 @@ const props = withDefaults(defineProps<{
   selectedStackId: null,
   loading: false,
   analyzing: false,
+  phase: null,
   error: null,
   canRecover: false,
   recovering: false,
@@ -148,6 +152,9 @@ const stepTotal = computed(() => steps.value.length)
 const stepNumber = computed(() => (stepTotal.value === 0 ? 0 : Math.min(stepIndex.value + 1, stepTotal.value)))
 const stepCounter = computed(() => copy.stepCounter(stepNumber.value, stepTotal.value))
 const busy = computed(() => props.loading || props.analyzing)
+const busyLabel = computed(() => props.phase === null
+  ? (props.analyzing ? REVIEW_ANALYSIS_COPY.analyzing : REVIEW_ANALYSIS_COPY.loading)
+  : REVIEW_REPOSITORY_PHASE_COPY[props.phase])
 const currentStepId = computed<string | null>(() => steps.value[stepIndex.value] ?? null)
 const stacks = computed<readonly ReviewStack[]>(() => props.analysis?.stacks ?? [])
 const stackNumber = computed(() => {
@@ -611,6 +618,7 @@ defineExpose({
         <GcButton variant="primary" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
       </div>
       <div v-if="busy" class="review-constellation-busy" role="status">
+        <p>{{ busyLabel }}</p>
         <GcSkeleton :lines="4" />
       </div>
       <div v-else-if="layout.nodes.length === 0" class="review-constellation-empty">

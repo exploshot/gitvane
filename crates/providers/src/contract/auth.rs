@@ -135,6 +135,10 @@ impl BoundCredential {
         self.scope = AccountScope::new(self.scope.instance().clone(), account);
     }
 
+    pub(crate) fn review_token(&self) -> Result<ApiToken> {
+        ApiToken::from_secret(self.token.expose_bytes().to_vec())
+    }
+
     pub(crate) fn save(&self, store: &dyn ApiCredentialStore) -> Result<()> {
         store.save(&self.scope, &self.token)
     }

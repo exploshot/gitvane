@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
 use std::sync::Arc;
 
 use providers::contract::{
@@ -18,26 +17,30 @@ use review_analysis::{
     ProviderReviewCandidateSource, ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile,
     ProviderReviewFileStatus, ReviewAnalysisPhaseDurations,
 };
-use shared_errors::{Error, ReviewCaptureRejection, ReviewOrderRuleSource};
+use shared_errors::{
+    Error, ReviewCaptureRejection, ReviewOrderRuleSource, ReviewRepositoryRejection,
+};
 use shared_types::{
     DiffFile, InboxRanking, PrInboxBucket, PrInboxRow, ReviewAnalysis, ReviewAnalysisScope,
     ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewLineUnavailableReason,
     ReviewNoTextualChangeReason, ReviewNodeId, ReviewOrderRuleTable, ReviewOrderRules,
-    SetReviewDensityRequest, SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
+    ReviewRepositoryPhase, ReviewRepositoryProgress, SetReviewDensityRequest,
+    SetReviewNodeExpandedRequest, WorkspaceReview, PR_INBOX_LIST_LIMIT,
 };
-use tauri::State;
+use tauri::{ipc::Channel, State};
 
 use crate::error::IpcError;
 use crate::ipc::blocking_store;
-use crate::ipc::dispatch::{
-    admitted_worktree_for_common_directory, run_repository_operation, GitOperationKind,
-};
+use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
 use crate::provider_commands::{ConnectedAccountIdentity, ProviderService};
 use crate::pull_request_commands::normalize_pull_request;
 use crate::pull_request_inbox_commands::{
     account_statuses, every_bucket_filter, provider_account_ids, PR_INBOX_BUCKETS,
 };
-use crate::repository_provider_link_commands::resolve_review_tab_repository_impl;
+use crate::review_repository::{
+    linked_repository, managed_identity, managed_request, progress as send_review_progress,
+    refused as repository_refused, ResolvedReviewRepository, ReviewRepositoryService,
+};
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
 const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
@@ -45,7 +48,6 @@ const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
 const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
     "Review analysis scope does not match the stored pull request";
-const REVIEW_FILE_REPOSITORY_PATH: &str = "Review repository path is not valid UTF-8";
 const REVIEW_REMOTE_UNRESOLVED: &str =
     "No git remote in this repository matches the review provider repository";
 const REVIEW_COMMITS_UNAVAILABLE: &str =
@@ -72,16 +74,13 @@ struct ResolvedReviewTarget {
     account: store::ProviderAccountRecord,
     repository: store::ProviderRepositoryRecord,
     pull_request: store::PullRequestRecord,
-    local_repo_path: String,
+    repository_access: Option<Arc<ResolvedReviewRepository>>,
 }
 
 struct ResolvedReviewFile {
     scope: ReviewAnalysisScope,
     file: ReviewFile,
-    local_repo_path: String,
-    local_repository_id: store::RecordId,
-    repository_provider_link_id: store::RecordId,
-    canonical_git_dir: String,
+    repository: Arc<ResolvedReviewRepository>,
 }
 
 fn invalid(reason: impl Into<String>) -> Error {
@@ -159,14 +158,103 @@ async fn resolve_review_target(
         .await
         .map_err(IpcError::from)?
         .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
-    let local = resolve_review_tab_repository_impl(
-        store,
-        provider,
-        review.connection_id.clone(),
-        review.remote_id.clone(),
-    )
-    .await?;
-    Ok(ResolvedReviewTarget { account, repository, pull_request, local_repo_path: local.repo_path })
+    let repository_access = linked_repository(store, &repository.id).await?.map(Arc::new);
+    Ok(ResolvedReviewTarget { account, repository, pull_request, repository_access })
+}
+
+fn repository_access(
+    target: &ResolvedReviewTarget,
+) -> Result<&Arc<ResolvedReviewRepository>, IpcError> {
+    target
+        .repository_access
+        .as_ref()
+        .ok_or_else(|| IpcError::from(repository_refused(ReviewRepositoryRejection::MissingCommit)))
+}
+
+fn cached_scope(target: &ResolvedReviewTarget) -> Result<ReviewAnalysisScope, IpcError> {
+    let base = target.pull_request.base_oid.as_ref().ok_or_else(|| {
+        IpcError::from(repository_refused(ReviewRepositoryRejection::MissingCommit))
+    })?;
+    Ok(ReviewAnalysisScope {
+        provider_kind: match target.account.provider_kind {
+            store::StoredProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
+            store::StoredProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
+        },
+        provider_account_id: target.account.id.as_str().to_owned(),
+        provider_repository_id: target.repository.id.as_str().to_owned(),
+        pull_request_id: target.pull_request.id.as_str().to_owned(),
+        base_oid: base.as_str().to_owned(),
+        head_oid: target.pull_request.head_oid.as_str().to_owned(),
+    })
+}
+
+async fn prepare_repository(
+    target: &mut ResolvedReviewTarget,
+    connection: &crate::provider_commands::Connection,
+    scope: ReviewAnalysisScope,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
+) -> Result<(), IpcError> {
+    if target.repository_access.is_some() {
+        return Ok(());
+    }
+    send_review_progress(progress, ReviewRepositoryPhase::PreparingRepository)?;
+    let identity = managed_identity(connection, &target.account, &target.repository)
+        .map_err(IpcError::from)?;
+    let number = u64::try_from(target.pull_request.number)
+        .map_err(|_| IpcError::from(invalid(REVIEW_NUMBER_OUT_OF_RANGE)))?;
+    let request = managed_request(&identity, &scope, number).map_err(IpcError::from)?;
+    if let Some(repository) = service.find(request.clone(), scope.clone()).await? {
+        target.repository_access = Some(Arc::new(repository));
+        return Ok(());
+    }
+    let login = target.account.login.as_deref().ok_or_else(|| {
+        IpcError::from(repository_refused(ReviewRepositoryRejection::CredentialUnavailable))
+    })?;
+    let credentials = match &connection.adapter {
+        crate::provider_commands::Adapter::GitHub(adapter) => {
+            adapter.review_repository_credentials(&identity, login).await
+        }
+        crate::provider_commands::Adapter::GitLab(adapter) => {
+            adapter.review_repository_credentials(&identity, login).await
+        }
+    }
+    .map_err(IpcError::from)?;
+    let repository = service.prepare(request, scope, Arc::new(credentials)).await?;
+    target.repository_access = Some(Arc::new(repository));
+    Ok(())
+}
+
+async fn revalidate_repository(
+    review: &WorkspaceReview,
+    target: &ResolvedReviewTarget,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<(), IpcError> {
+    require_current_connection_ownership(provider, &review.connection_id, target).await?;
+    provider
+        .require_connection_registered_account(&review.connection_id, &target.account.id)
+        .await
+        .map_err(IpcError::from)?;
+    let current = resolve_review_target(review, store, provider).await?;
+    require_stable_review_identity(target, &current).map_err(IpcError::from)?;
+    let access = repository_access(target)?;
+    let same = match (access.as_ref(), current.repository_access.as_ref()) {
+        (ResolvedReviewRepository::Linked { .. }, Some(linked)) => access.same_identity(linked),
+        (ResolvedReviewRepository::Managed { .. }, None) => {
+            target.repository == current.repository && target.account == current.account
+        }
+        _ => false,
+    };
+    if !same
+        || target.pull_request.head_oid != current.pull_request.head_oid
+        || target.pull_request.base_oid != current.pull_request.base_oid
+    {
+        return Err(IpcError::from(repository_refused(
+            ReviewRepositoryRejection::IdentityMismatch,
+        )));
+    }
+    access.run(|_| Ok(())).await
 }
 
 async fn find_account(
@@ -454,24 +542,29 @@ fn accepted_capture(outcome: ReviewCaptureOutcome) -> Result<CapturedReview, Err
     }
 }
 
+struct ReviewPublicationContext<'a> {
+    review: &'a WorkspaceReview,
+    store: &'a store::SqlStore,
+    provider: &'a ProviderService,
+}
+
 async fn publish_captured_review(
-    target: ResolvedReviewTarget,
+    target: &ResolvedReviewTarget,
     baseline: store::ReviewPublicationBaseline,
     connection: Arc<crate::provider_commands::Connection>,
     captured: CapturedReview,
     table: &ReviewOrderRuleTable,
     table_source: &ReviewOrderRuleSource,
-    store: &store::SqlStore,
+    publication: ReviewPublicationContext<'_>,
 ) -> Result<ReviewAnalysis, IpcError> {
     let (capture, mut comparison) =
-        captured_review(&target, &connection, captured).map_err(IpcError::from)?;
-    let workdir = target.local_repo_path.clone();
+        captured_review(target, &connection, captured).map_err(IpcError::from)?;
+    let access = repository_access(target)?;
+    let workdir = access.path_string().map_err(IpcError::from)?;
     let table = table.clone();
     let table_source = table_source.clone();
-    let (analysis, inventory, reconciliation_digest) = run_repository_operation(
-        target.local_repo_path,
-        GitOperationKind::Read,
-        move || -> shared_errors::Result<_> {
+    let (analysis, inventory, reconciliation_digest) = access
+        .run(move |_| -> shared_errors::Result<_> {
             let reconciled = reconcile_review_capture(&workdir, capture)?;
             let (analysis, durations) = analyze_pull_request_with_rules_and_phase_durations(
                 &workdir,
@@ -481,11 +574,13 @@ async fn publish_captured_review(
             )?;
             log_review_analysis_phase_durations(&durations);
             Ok((analysis, reconciled.inventory, reconciled.proof.digest))
-        },
-    )
-    .await?;
+        })
+        .await?;
     comparison.reconciliation_digest = reconciliation_digest;
-    store
+    revalidate_repository(publication.review, target, publication.store, publication.provider)
+        .await?;
+    publication
+        .store
         .publish_review_analysis(
             baseline,
             analysis.clone(),
@@ -568,6 +663,16 @@ async fn heal_cached_review_target(
     store.upsert_pull_request(record).await.map_err(IpcError::from)?;
     let healed = resolve_review_target(review, store, provider).await?;
     require_stable_review_identity(&target, &healed).map_err(IpcError::from)?;
+    let same_repository = match (&target.repository_access, &healed.repository_access) {
+        (Some(previous), Some(current)) => previous.same_identity(current),
+        (None, None) => true,
+        _ => false,
+    };
+    if !same_repository {
+        return Err(IpcError::from(repository_refused(
+            ReviewRepositoryRejection::IdentityMismatch,
+        )));
+    }
     Ok(healed)
 }
 
@@ -606,9 +711,9 @@ async fn review_remote_name(
     target: &ResolvedReviewTarget,
     connection: &crate::provider_commands::Connection,
 ) -> Result<String, IpcError> {
-    let listing_path = target.local_repo_path.clone();
+    let listing_path = repository_access(target)?.path_string().map_err(IpcError::from)?;
     let remotes = run_repository_operation(
-        target.local_repo_path.clone(),
+        repository_access(target)?.path_string().map_err(IpcError::from)?,
         GitOperationKind::Read,
         move || git_engine::list_remotes(&listing_path),
     )
@@ -635,10 +740,14 @@ async fn require_review_commits_present(
             .as_str()
             .to_string(),
     ];
-    let probe_path = target.local_repo_path.clone();
+    let access = repository_access(target)?;
+    if matches!(access.as_ref(), ResolvedReviewRepository::Managed { .. }) {
+        return access.run(|_| Ok(())).await;
+    }
+    let probe_path = access.path_string().map_err(IpcError::from)?;
     let probe = commit_oids.clone();
     let missing = run_repository_operation(
-        target.local_repo_path.clone(),
+        repository_access(target)?.path_string().map_err(IpcError::from)?,
         GitOperationKind::Read,
         move || git_engine::missing_review_commits(&probe_path, &probe),
     )
@@ -654,10 +763,10 @@ async fn require_review_commits_present(
         ),
         commit_oids,
     };
-    let fetch_path = target.local_repo_path.clone();
+    let fetch_path = access.path_string().map_err(IpcError::from)?;
     let credentials = Arc::clone(credentials);
     let outstanding = run_repository_operation(
-        target.local_repo_path.clone(),
+        repository_access(target)?.path_string().map_err(IpcError::from)?,
         GitOperationKind::TransportMutation,
         move || {
             git_engine::fetch_missing_review_commits(&fetch_path, &request, credentials.as_ref())
@@ -675,6 +784,8 @@ pub(crate) async fn analyze_pull_request_impl(
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
     credentials: &Arc<dyn git_engine::CredentialSource>,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysis, IpcError> {
     let mut target = resolve_review_target(&review, store, provider).await?;
     let connection =
@@ -725,19 +836,32 @@ pub(crate) async fn analyze_pull_request_impl(
             }
         }
     };
+    let (capture, _) =
+        captured_review(&target, &connection, captured.clone()).map_err(IpcError::from)?;
+    prepare_repository(&mut target, &connection, capture.scope, service, progress).await?;
+    require_review_commits_present(&target, &connection, review.number, &captured, credentials)
+        .await?;
+    send_review_progress(progress, ReviewRepositoryPhase::Analyzing)?;
     if let CachedReviewAnalysis::Fresh(published) =
         published_review_analysis(&target, &table, store).await?
     {
         if published_scope_matches_capture(&published.scope, &captured).map_err(IpcError::from)? {
+            revalidate_repository(&review, &target, store, provider).await?;
             return Ok(*published);
         }
     }
-    require_review_commits_present(&target, &connection, review.number, &captured, credentials)
-        .await?;
     let baseline =
         store.snapshot_review_publication(selector(&target)).await.map_err(IpcError::from)?;
-    publish_captured_review(target, baseline, connection, captured, &table, &table_source, store)
-        .await
+    publish_captured_review(
+        &target,
+        baseline,
+        connection,
+        captured,
+        &table,
+        &table_source,
+        ReviewPublicationContext { review: &review, store, provider },
+    )
+    .await
 }
 
 pub(crate) enum CachedReviewAnalysis {
@@ -782,21 +906,54 @@ pub(crate) fn published_scope_matches_capture(
 #[specta::specta]
 pub async fn analyze_pull_request(
     review: WorkspaceReview,
+    progress: Channel<ReviewRepositoryProgress>,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
     credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<ReviewAnalysis, IpcError> {
-    analyze_pull_request_impl(review, store.inner(), &provider, &credentials).await
+    send_review_progress(&progress, ReviewRepositoryPhase::Resolving)?;
+    let analysis = analyze_pull_request_impl(
+        review,
+        store.inner(),
+        &provider,
+        &credentials,
+        &service,
+        &progress,
+    )
+    .await?;
+    send_review_progress(&progress, ReviewRepositoryPhase::Complete)?;
+    Ok(analysis)
 }
 
 pub(crate) async fn get_review_analysis_impl(
     review: WorkspaceReview,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
+    service: &ReviewRepositoryService,
+    progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<Option<ReviewAnalysis>, IpcError> {
-    let target = resolve_review_target(&review, store, provider).await?;
+    let mut target = resolve_review_target(&review, store, provider).await?;
     let (table, _table_source) = review_order_table_for(&target, store).await?;
-    match published_review_analysis(&target, &table, store).await? {
+    let cached = published_review_analysis(&target, &table, store).await?;
+    let scope = match &cached {
+        CachedReviewAnalysis::Fresh(analysis) => analysis.scope.clone(),
+        CachedReviewAnalysis::Stale | CachedReviewAnalysis::Absent => {
+            match store
+                .current_review_analysis_scope(selector(&target))
+                .await
+                .map_err(IpcError::from)?
+            {
+                Some(scope) => scope,
+                None => cached_scope(&target)?,
+            }
+        }
+    };
+    let connection =
+        provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
+    prepare_repository(&mut target, &connection, scope, service, progress).await?;
+    revalidate_repository(&review, &target, store, provider).await?;
+    match cached {
         CachedReviewAnalysis::Fresh(analysis) => Ok(Some(*analysis)),
         CachedReviewAnalysis::Stale | CachedReviewAnalysis::Absent => Ok(None),
     }
@@ -806,10 +963,16 @@ pub(crate) async fn get_review_analysis_impl(
 #[specta::specta]
 pub async fn get_review_analysis(
     review: WorkspaceReview,
+    progress: Channel<ReviewRepositoryProgress>,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<Option<ReviewAnalysis>, IpcError> {
-    get_review_analysis_impl(review, store.inner(), &provider).await
+    send_review_progress(&progress, ReviewRepositoryPhase::Resolving)?;
+    let analysis =
+        get_review_analysis_impl(review, store.inner(), &provider, &service, &progress).await?;
+    send_review_progress(&progress, ReviewRepositoryPhase::Complete)?;
+    Ok(analysis)
 }
 
 async fn store_review_density(
@@ -902,6 +1065,7 @@ async fn resolve_review_file(
     file_id: &str,
     store: &store::SqlStore,
     provider: &ProviderService,
+    service: &ReviewRepositoryService,
 ) -> Result<Option<ResolvedReviewFile>, IpcError> {
     require_scope_account(provider, &scope).await?;
     let Some(analysis) = store.get_review_analysis(scope.clone()).await.map_err(IpcError::from)?
@@ -933,31 +1097,47 @@ async fn resolve_review_file(
     {
         return Ok(None);
     }
-    let link = store
-        .find_repository_provider_link_by_provider_repository(provider_repository_id)
+    let current_scope = store
+        .current_review_analysis_scope(store::ReviewPublicationSelector {
+            provider_account_id: scope.provider_account_id.clone(),
+            provider_repository_id: scope.provider_repository_id.clone(),
+            pull_request_id: scope.pull_request_id.clone(),
+        })
         .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)))?;
-    let local_repository_id = link.local_repository_id.clone();
-    let local = store
-        .find_repository(local_repository_id.clone())
-        .await
-        .map_err(IpcError::from)?
-        .ok_or_else(|| IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)))?;
-    let path = admitted_worktree_for_common_directory(Path::new(local.canonical_git_dir.as_str()))
         .map_err(IpcError::from)?;
-    let local_repo_path = path
-        .to_str()
-        .ok_or_else(|| IpcError::from(invalid(REVIEW_FILE_REPOSITORY_PATH)))?
-        .to_owned();
-    Ok(Some(ResolvedReviewFile {
-        scope,
-        file,
-        local_repo_path,
-        local_repository_id,
-        repository_provider_link_id: link.id,
-        canonical_git_dir: local.canonical_git_dir.as_str().to_owned(),
-    }))
+    if current_scope.as_ref() != Some(&scope) {
+        return Ok(None);
+    }
+    let access = match linked_repository(store, &provider_repository_id).await? {
+        Some(linked) => linked,
+        None => {
+            let accounts = provider.registered_inbox_accounts().await.map_err(IpcError::from)?;
+            let registered = accounts
+                .iter()
+                .find(|account| account.provider_account_id == provider_account_id)
+                .ok_or_else(|| {
+                    IpcError::from(repository_refused(ReviewRepositoryRejection::IdentityMismatch))
+                })?;
+            let connection = provider
+                .review_capture_connection(&registered.connection_id)
+                .await
+                .map_err(IpcError::from)?;
+            let account = store
+                .find_provider_account(provider_account_id)
+                .await
+                .map_err(IpcError::from)?
+                .ok_or_else(|| {
+                    IpcError::from(repository_refused(ReviewRepositoryRejection::IdentityMismatch))
+                })?;
+            let identity =
+                managed_identity(&connection, &account, &repository).map_err(IpcError::from)?;
+            let number = u64::try_from(pull_request.number)
+                .map_err(|_| IpcError::from(invalid(REVIEW_NUMBER_OUT_OF_RANGE)))?;
+            let request = managed_request(&identity, &scope, number).map_err(IpcError::from)?;
+            service.open(request, scope.clone()).await?
+        }
+    };
+    Ok(Some(ResolvedReviewFile { scope, file, repository: Arc::new(access) }))
 }
 
 pub(crate) async fn get_review_file_diff_impl(
@@ -965,8 +1145,10 @@ pub(crate) async fn get_review_file_diff_impl(
     file_id: String,
     store: &store::SqlStore,
     provider: &ProviderService,
+    service: &ReviewRepositoryService,
 ) -> Result<Option<shared_types::DiffFile>, IpcError> {
-    let Some(resolved) = resolve_review_file(scope.clone(), &file_id, store, provider).await?
+    let Some(resolved) =
+        resolve_review_file(scope.clone(), &file_id, store, provider, service).await?
     else {
         return Ok(None);
     };
@@ -974,23 +1156,21 @@ pub(crate) async fn get_review_file_diff_impl(
     let scope_for_projection = projection_scope.clone();
     let projection_file = resolved.file.clone();
     let file_for_projection = projection_file.clone();
-    let repository_path = resolved.local_repo_path.clone();
-    let scheduled_repository_path = resolved.local_repo_path.clone();
-    let diff =
-        run_repository_operation(scheduled_repository_path, GitOperationKind::Read, move || {
+    let repository_path = resolved.repository.path_string().map_err(IpcError::from)?;
+    let diff = resolved
+        .repository
+        .run(move |_| {
             project_review_file(&repository_path, &scope_for_projection, &file_for_projection)
         })
         .await?;
     let Some(diff) = diff else { return Ok(None) };
-    let Some(current) = resolve_review_file(scope, &file_id, store, provider).await? else {
+    let Some(current) = resolve_review_file(scope, &file_id, store, provider, service).await?
+    else {
         return Ok(None);
     };
     if current.file != projection_file
         || current.scope != projection_scope
-        || current.local_repository_id != resolved.local_repository_id
-        || current.repository_provider_link_id != resolved.repository_provider_link_id
-        || current.canonical_git_dir != resolved.canonical_git_dir
-        || current.local_repo_path != resolved.local_repo_path
+        || !current.repository.same_identity(&resolved.repository)
     {
         return Ok(None);
     }
@@ -1004,8 +1184,9 @@ pub async fn get_review_file_diff(
     file_id: String,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<Option<DiffFile>, IpcError> {
-    get_review_file_diff_impl(scope, file_id, &store, &provider).await
+    get_review_file_diff_impl(scope, file_id, &store, &provider, &service).await
 }
 
 pub(crate) async fn set_review_node_expanded_impl(

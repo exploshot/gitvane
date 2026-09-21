@@ -1,5 +1,7 @@
 import type { IconName } from '@/constants/shell'
 import type {
+  IpcReviewRepositoryRefusal,
+  ReviewRepositoryPhase,
   ReviewChangeKind,
   ReviewDensity,
   ReviewFileLineCoverage,
@@ -309,3 +311,31 @@ export const REVIEW_CANVAS_ICONS = {
   minimap: 'layers',
   comment: 'messageSquarePlus',
 } as const satisfies Record<string, IconName>
+
+export const REVIEW_REPOSITORY_PHASE_COPY: Record<ReviewRepositoryPhase, string> = {
+  resolving: 'Resolving repository',
+  preparingRepository: 'Preparing repository',
+  analyzing: REVIEW_ANALYSIS_COPY.analyzing,
+  complete: REVIEW_ANALYSIS_COPY.loading,
+}
+
+export const REVIEW_REPOSITORY_REFUSAL_COPY: Record<IpcReviewRepositoryRefusal['kind'], string> = {
+  invalidHost: 'The repository host could not be validated.',
+  invalidRemoteId: 'The repository identity could not be validated.',
+  invalidLocator: 'The repository address could not be validated.',
+  originMismatch: 'The repository belongs to another server.',
+  unsafeTransport: 'The repository transport is unavailable.',
+  unsafeDirectory: 'The review repository directory is unsafe.',
+  identityMismatch: 'The review repository identity changed.',
+  credentialUnavailable: 'Repository credentials are unavailable.',
+  offline: 'The repository cannot be prepared while offline.',
+  fetchRefused: 'The server refused repository preparation.',
+  missingCommit: 'The exact review commits are unavailable.',
+  deadlineExceeded: 'Repository preparation timed out.',
+  interrupted: 'Repository preparation was interrupted.',
+  corruptRepository: 'The review repository could not be verified.',
+  storageUnavailable: 'Review repository storage is unavailable.',
+  overBudget: 'Repository preparation exceeded its resource budget.',
+}
+
+export const REVIEW_REPOSITORY_RECOVERY_COPY = 'Link a local repository, then retry.'

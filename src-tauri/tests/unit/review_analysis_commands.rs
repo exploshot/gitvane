@@ -231,7 +231,7 @@ fn target() -> ResolvedReviewTarget {
             review_decision: None,
             provider_updated_at: None,
         },
-        local_repo_path: "/fixture/repository".to_owned(),
+        repository_access: None,
     }
 }
 
@@ -517,14 +517,20 @@ async fn a_capture_failing_the_target_guard_creates_no_comparison_or_analysis_ro
     let baseline = store.snapshot_review_publication(selector.clone()).await.unwrap();
     let mut foreign = capture(scope());
     foreign.identity.change_request_id = "wrong-pr".to_owned();
+    let provider = ProviderService::new(
+        Arc::new(store::open_app_sql_store(&directory.path().join("provider")).unwrap()),
+        Arc::new(store::open_app_sql_store(&directory.path().join("provider-cache")).unwrap()),
+    )
+    .unwrap();
+    let review = workspace_review();
     let result = publish_captured_review(
-        target,
+        &target,
         baseline,
         connection(&scope()),
         foreign,
         &ReviewOrderRuleTable::default(),
         &shared_errors::ReviewOrderRuleSource::Global,
-        &store,
+        ReviewPublicationContext { review: &review, store: &store, provider: &provider },
     )
     .await;
     match result {
@@ -544,7 +550,14 @@ async fn cached_lookup_rejects_a_live_connection_without_a_registered_store_acco
     store.upsert_provider_account(target.account.clone()).await.unwrap();
     let provider = ProviderService::new(Arc::clone(&store), Arc::clone(&store)).unwrap();
     provider.install_unregistered_test_connection(connection(&scope())).await;
-    let result = get_review_analysis_impl(workspace_review(), &store, &provider).await;
+    let result = get_review_analysis_impl(
+        workspace_review(),
+        &store,
+        &provider,
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await;
     match result {
         Err(error) => assert!(error.message.contains("not connected")),
         Ok(_) => panic!("unregistered live connection must not read the review cache"),
@@ -559,7 +572,14 @@ async fn cached_lookup_rejects_a_connection_registered_to_a_different_local_acco
     store.upsert_provider_account(target.account.clone()).await.unwrap();
     let provider = ProviderService::new(Arc::clone(&store), Arc::clone(&store)).unwrap();
     provider.install_test_connection(connection(&scope()), RecordId::generate().unwrap()).await;
-    let result = get_review_analysis_impl(workspace_review(), &store, &provider).await;
+    let result = get_review_analysis_impl(
+        workspace_review(),
+        &store,
+        &provider,
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await;
     match result {
         Err(error) => assert!(error.message.contains("not connected")),
         Ok(_) => panic!("mismapped connection must not read the review cache"),
@@ -621,6 +641,8 @@ async fn analyze_command_refusal_uses_the_registered_adapter_and_writes_no_analy
         &store,
         &provider,
         &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
     )
     .await;
     match result {
@@ -666,9 +688,16 @@ async fn analyze_command_heals_a_moved_head_from_the_capture_and_publishes_again
         connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
-    let analysis = analyze_pull_request_impl(workspace_review(), &store, &provider, &credentials())
-        .await
-        .unwrap();
+    let analysis = analyze_pull_request_impl(
+        workspace_review(),
+        &store,
+        &provider,
+        &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
     assert_eq!(analysis.scope.head_oid, head, "a moved head must analyze at the captured head");
     assert_eq!(analysis.scope.base_oid, base);
     let healing_requests = vec![
@@ -728,8 +757,15 @@ async fn analyze_command_refuses_a_capture_of_another_change_request() {
         connection_with_transport(&account_scope, Arc::clone(&transport)),
     )
     .await;
-    let result =
-        analyze_pull_request_impl(workspace_review(), &store, &provider, &credentials()).await;
+    let result = analyze_pull_request_impl(
+        workspace_review(),
+        &store,
+        &provider,
+        &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await;
     match result {
         Err(error) => {
             assert_eq!(ipc_capture_refusal(&error), IpcReviewCaptureRefusal::ChangeRequestMismatch)
@@ -916,8 +952,16 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         full_path: "fixture/repository".to_owned(),
         number: PULL_REQUEST_NUMBER as u64,
     };
-    let analysis =
-        analyze_pull_request_impl(review.clone(), &store, &provider, &credentials()).await.unwrap();
+    let analysis = analyze_pull_request_impl(
+        review.clone(),
+        &store,
+        &provider,
+        &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
     assert_eq!(analysis.scope.base_oid, base);
     assert_eq!(analysis.scope.head_oid, head);
     assert_ne!(analysis.scope.base_oid, TARGET_TIP_OID);
@@ -930,14 +974,30 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     ];
     assert_eq!(cold_requests.len(), 5, "a cold capture must still make every fenced request");
     assert_eq!(transport.paths(), cold_requests);
-    let warm =
-        analyze_pull_request_impl(review.clone(), &store, &provider, &credentials()).await.unwrap();
+    let warm = analyze_pull_request_impl(
+        review.clone(),
+        &store,
+        &provider,
+        &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
     assert_eq!(warm, analysis, "a warm analyze must serve the published analysis");
     let warm_requests = [cold_requests.clone(), cold_requests].concat();
     assert_eq!(warm_requests.len(), 10, "a warm analyze must fence the cache against a capture");
     transport.assert_paths(&warm_requests);
     assert_eq!(
-        get_review_analysis_impl(review, &store, &provider).await.unwrap(),
+        get_review_analysis_impl(
+            review,
+            &store,
+            &provider,
+            &ReviewRepositoryService::new(directory.path().join("app")),
+            &Channel::new(|_| Ok(()))
+        )
+        .await
+        .unwrap(),
         Some(analysis.clone())
     );
     let node = ReviewNodeId::File { file_id: analysis.files[0].id.clone() };
@@ -978,6 +1038,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         "missing-file".to_owned(),
         &store,
         &provider,
+        &ReviewRepositoryService::new(directory.path().join("app"))
     )
     .await
     .unwrap()
@@ -987,6 +1048,7 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         analysis.files[0].id.clone(),
         &store,
         &provider,
+        &ReviewRepositoryService::new(directory.path().join("app")),
     )
     .await
     .unwrap()
@@ -1359,15 +1421,31 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
         number: PULL_REQUEST_NUMBER as u64,
     };
 
-    let published =
-        analyze_pull_request_impl(review.clone(), &store, &provider, &credentials()).await.unwrap();
+    let published = analyze_pull_request_impl(
+        review.clone(),
+        &store,
+        &provider,
+        &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
     assert_eq!(
         published.order_rule_digest,
         ReviewOrderRuleTable::default().digest(),
         "an unconfigured repository publishes under the default table digest"
     );
-    let warm =
-        analyze_pull_request_impl(review.clone(), &store, &provider, &credentials()).await.unwrap();
+    let warm = analyze_pull_request_impl(
+        review.clone(),
+        &store,
+        &provider,
+        &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
     assert_eq!(warm, published, "an unchanged digest must serve the published analysis");
     assert_eq!(
         transport.paths(),
@@ -1383,15 +1461,330 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
     );
     store::put_app_settings(&store, &changed).unwrap();
     assert_eq!(
-        get_review_analysis_impl(review.clone(), &store, &provider).await.unwrap(),
+        get_review_analysis_impl(
+            review.clone(),
+            &store,
+            &provider,
+            &ReviewRepositoryService::new(directory.path().join("app")),
+            &Channel::new(|_| Ok(()))
+        )
+        .await
+        .unwrap(),
         None,
         "a stale digest must not be served from the cache"
     );
-    let recomputed =
-        analyze_pull_request_impl(review, &store, &provider, &credentials()).await.unwrap();
+    let recomputed = analyze_pull_request_impl(
+        review,
+        &store,
+        &provider,
+        &credentials(),
+        &ReviewRepositoryService::new(directory.path().join("app")),
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
     assert_eq!(recomputed.order_rule_digest, changed.review_order.global.digest());
     assert_ne!(recomputed.order_rule_digest, published.order_rule_digest);
     let recompute_paths = [capture_paths.clone(), capture_paths.clone(), capture_paths].concat();
     assert_eq!(recompute_paths.len(), 15, "every analyze must repeat every fenced request");
     transport.assert_paths(&recompute_paths);
+}
+
+const MINIMUM_MANAGED_OBJECT_POPULATION: usize = 6;
+const MINIMUM_MANAGED_FILE_POPULATION: usize = 1;
+const EXPECTED_MANAGED_WANTS: usize = 2;
+const EXPECTED_MANAGED_FETCHES: usize = 1;
+const EXPECTED_MANAGED_CHANGED_FILES: u64 = 1;
+const EXPECTED_CAPTURE_REQUESTS: usize = 5;
+const FIXTURE_TRANSFER_BYTES: usize = 128;
+const MANAGED_FIXTURE_PATH: &str = "review-sandboxes-v1/github.com/42";
+
+struct ManagedCommandFixture {
+    directory: tempfile::TempDir,
+    worktree: std::path::PathBuf,
+    store: Arc<store::SqlStore>,
+    provider: ProviderService,
+    target: ResolvedReviewTarget,
+    service: ReviewRepositoryService,
+    transport: Arc<ScriptedTransport>,
+    wants: Arc<Mutex<Vec<Vec<git2::Oid>>>>,
+    base: String,
+    head: String,
+}
+
+impl ManagedCommandFixture {
+    async fn new(stale: bool, offline: bool) -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let worktree = directory.path().join("fixture-remote");
+        std::fs::create_dir(&worktree).unwrap();
+        let (base, head) = committed_pair(&worktree);
+        let source = git2::Repository::open(&worktree).unwrap();
+        let mut population = 0;
+        source
+            .odb()
+            .unwrap()
+            .foreach(|_| {
+                population += 1;
+                true
+            })
+            .unwrap();
+        assert!(population >= MINIMUM_MANAGED_OBJECT_POPULATION);
+        let app = directory.path().join("app");
+        let store = Arc::new(store::open_app_sql_store(&app).unwrap());
+        let mut target = target_with_head(if stale { HEAD_OID.to_owned() } else { head.clone() });
+        target.pull_request.base_oid = Some(CommitOid::parse(TARGET_TIP_OID).unwrap());
+        store.upsert_provider_account(target.account.clone()).await.unwrap();
+        store.upsert_provider_repository(target.repository.clone()).await.unwrap();
+        store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
+        let transport = ScriptedTransport::new(vec![
+            response(github_repository_for_capture()),
+            response(github_pull_for_capture(&head, EXPECTED_MANAGED_CHANGED_FILES)),
+            response(json!({"merge_base_commit":{"sha":base}})),
+            response(json!([github_changed_file()])),
+            response(github_pull_for_capture(&head, EXPECTED_MANAGED_CHANGED_FILES)),
+        ]);
+        let provider = connected_service(
+            Arc::clone(&store),
+            &target.account,
+            connection_with_transport(&scope(), Arc::clone(&transport)),
+        )
+        .await;
+        let source_path = worktree.clone();
+        let wants = Arc::new(Mutex::new(Vec::new()));
+        let observed = Arc::clone(&wants);
+        let service = ReviewRepositoryService::with_preparer(
+            app,
+            Arc::new(move |root, request, control| {
+                git_engine::managed_review::ensure_managed_review_repository_with_driver(
+                    root,
+                    request,
+                    control,
+                    &|destination, wanted, control| {
+                        observed.lock().unwrap().push(wanted.to_vec());
+                        if offline {
+                            return Err(repository_refused(ReviewRepositoryRejection::Offline));
+                        }
+                        let source = git2::Repository::open(&source_path).unwrap();
+                        assert!(!wanted.is_empty());
+                        assert!(wanted.len() <= EXPECTED_MANAGED_WANTS);
+                        let odb = source.odb().unwrap();
+                        for oid in wanted {
+                            let commit = source.find_commit(*oid).unwrap();
+                            let tree = commit.tree().unwrap();
+                            assert!(!tree.is_empty());
+                            let mut objects = vec![*oid, tree.id()];
+                            objects.extend(tree.iter().map(|entry| entry.id()));
+                            for object_id in objects {
+                                let object = odb.read(object_id).unwrap();
+                                assert_eq!(
+                                    destination
+                                        .odb()
+                                        .unwrap()
+                                        .write(object.kind(), object.data())
+                                        .unwrap(),
+                                    object_id
+                                );
+                            }
+                        }
+                        control.check_progress(FIXTURE_TRANSFER_BYTES, wanted.len())
+                    },
+                )
+            }),
+        );
+        Self { directory, worktree, store, provider, target, service, transport, wants, base, head }
+    }
+
+    async fn analyze(&self) -> Result<ReviewAnalysis, IpcError> {
+        analyze_pull_request_impl(
+            workspace_review(),
+            &self.store,
+            &self.provider,
+            &credentials(),
+            &self.service,
+            &Channel::new(|_| Ok(())),
+        )
+        .await
+    }
+
+    fn sandbox(&self) -> std::path::PathBuf {
+        self.directory.path().join("app").join(MANAGED_FIXTURE_PATH)
+    }
+
+    fn assert_captured_requests(&self) {
+        let requests = self.transport.paths();
+        assert!(requests.len() >= EXPECTED_CAPTURE_REQUESTS);
+        assert_eq!(requests.len(), EXPECTED_CAPTURE_REQUESTS);
+        self.transport.assert_paths(&[
+            "/repos/fixture/repository".to_owned(),
+            "/repositories/42/pulls/7".to_owned(),
+            format!("/repos/fixture/repository/compare/{}...{}", TARGET_TIP_OID, self.head),
+            "/repositories/42/pulls/7/files".to_owned(),
+            "/repositories/42/pulls/7".to_owned(),
+        ]);
+    }
+}
+
+#[tokio::test]
+async fn no_link_analysis_and_cached_lookup_use_sandbox() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    assert!(fixture
+        .store
+        .find_repository_provider_link_by_provider_repository(fixture.target.repository.id.clone())
+        .await
+        .unwrap()
+        .is_none());
+    let analysis = fixture.analyze().await.unwrap();
+    assert!(analysis.files.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    assert!(git2::Repository::open_bare(fixture.sandbox()).unwrap().is_bare());
+    let unverified = match Arc::try_unwrap(connection(&scope())) {
+        Ok(connected) => Connection::new(connected.account, connected.adapter, false),
+        Err(_) => panic!("fixture connection must have a single owner"),
+    };
+    fixture
+        .provider
+        .install_test_connection(Arc::new(unverified), fixture.target.account.id.clone())
+        .await;
+    let offline = ReviewRepositoryService::with_preparer(
+        fixture.directory.path().join("app"),
+        Arc::new(|_, _, _| panic!("cached snapshot must never fetch")),
+    );
+    let cached = get_review_analysis_impl(
+        workspace_review(),
+        &fixture.store,
+        &fixture.provider,
+        &offline,
+        &Channel::new(|_| Ok(())),
+    )
+    .await
+    .unwrap();
+    assert_eq!(cached, Some(analysis));
+    assert_eq!(fixture.wants.lock().unwrap().len(), EXPECTED_MANAGED_FETCHES);
+    fixture.assert_captured_requests();
+    assert!(fixture
+        .store
+        .find_repository_provider_link_by_provider_repository(fixture.target.repository.id.clone())
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn linked_clone_is_preferred_without_creating_sandbox() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let _grant = link_admitted_repository(
+        &fixture.store,
+        fixture.target.repository.clone(),
+        &fixture.worktree,
+    )
+    .await;
+    let analysis = fixture.analyze().await.unwrap();
+    assert!(analysis.files.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    assert!(!fixture.sandbox().exists());
+    fixture.assert_captured_requests();
+    assert!(fixture.wants.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn managed_analysis_file_diff_uses_same_scope() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let analysis = fixture.analyze().await.unwrap();
+    assert!(analysis.files.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    let file = analysis.files.first().unwrap();
+    let diff = get_review_file_diff_impl(
+        analysis.scope.clone(),
+        file.id.clone(),
+        &fixture.store,
+        &fixture.provider,
+        &fixture.service,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let shared_types::DiffTarget::TreeToTree { old_sha, new_sha } = diff.context.unwrap().target
+    else {
+        panic!("managed projection must be tree-to-tree");
+    };
+    assert_eq!(old_sha, analysis.scope.base_oid);
+    assert_eq!(new_sha, analysis.scope.head_oid);
+    assert_eq!(fixture.wants.lock().unwrap().len(), EXPECTED_MANAGED_FETCHES);
+    fixture.assert_captured_requests();
+}
+
+#[tokio::test]
+async fn moved_capture_fence_prepares_only_healed_oids() {
+    let fixture = ManagedCommandFixture::new(true, false).await;
+    let analysis = fixture.analyze().await.unwrap();
+    assert!(analysis.files.len() >= MINIMUM_MANAGED_FILE_POPULATION);
+    let wants = fixture.wants.lock().unwrap();
+    assert!(!wants.is_empty());
+    assert_eq!(wants.len(), EXPECTED_MANAGED_FETCHES);
+    let requested: BTreeSet<_> = wants.first().unwrap().iter().map(ToString::to_string).collect();
+    assert_eq!(requested.len(), EXPECTED_MANAGED_WANTS);
+    assert_eq!(requested, BTreeSet::from([fixture.base.clone(), fixture.head.clone()]));
+    assert!(!requested.contains(HEAD_OID));
+    assert!(!requested.contains(TARGET_TIP_OID));
+    assert_eq!(analysis.scope.head_oid, fixture.head);
+    fixture.assert_captured_requests();
+}
+
+#[tokio::test]
+async fn dangling_link_is_not_treated_as_absent() {
+    let fixture = ManagedCommandFixture::new(false, false).await;
+    let grant = link_admitted_repository(
+        &fixture.store,
+        fixture.target.repository.clone(),
+        &fixture.worktree,
+    )
+    .await;
+    let linked = resolve_review_target(&workspace_review(), &fixture.store, &fixture.provider)
+        .await
+        .unwrap();
+    assert!(matches!(
+        linked.repository_access.unwrap().as_ref(),
+        ResolvedReviewRepository::Linked { .. }
+    ));
+    drop(grant);
+    assert!(fixture
+        .store
+        .find_repository_provider_link_by_provider_repository(fixture.target.repository.id.clone())
+        .await
+        .unwrap()
+        .is_some());
+    assert!(resolve_review_target(&workspace_review(), &fixture.store, &fixture.provider)
+        .await
+        .is_err());
+    assert!(!fixture.sandbox().exists());
+}
+
+#[tokio::test]
+async fn offline_preparation_retains_link_local_recovery() {
+    let fixture = ManagedCommandFixture::new(false, true).await;
+    let error = fixture.analyze().await.expect_err("offline fetch must not publish readiness");
+    assert!(matches!(
+        error.refusal,
+        Some(IpcRefusal::ReviewRepository {
+            reason: crate::error::refusal::IpcReviewRepositoryRefusal::Offline
+        })
+    ));
+    assert_eq!(fixture.wants.lock().unwrap().len(), EXPECTED_MANAGED_FETCHES);
+    fixture.assert_captured_requests();
+    assert!(fixture
+        .store
+        .current_review_analysis_scope(selector(&fixture.target))
+        .await
+        .unwrap()
+        .is_none());
+    let _grant = link_admitted_repository(
+        &fixture.store,
+        fixture.target.repository.clone(),
+        &fixture.worktree,
+    )
+    .await;
+    let resolved = resolve_review_target(&workspace_review(), &fixture.store, &fixture.provider)
+        .await
+        .unwrap();
+    assert!(matches!(
+        resolved.repository_access.unwrap().as_ref(),
+        ResolvedReviewRepository::Linked { .. }
+    ));
 }

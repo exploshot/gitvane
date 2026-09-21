@@ -1,0 +1,101 @@
+use std::collections::BTreeSet;
+
+use proc_macro2::{TokenStream, TokenTree};
+use syn::{parse::Parser, punctuated::Punctuated, FnArg, Item, Path, Token, Type};
+
+const EXPECTED_COMMAND_COUNT: usize = 209;
+const MINIMUM_COMMAND_POPULATION: usize = 200;
+const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 2;
+const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
+const COMMAND_MACRO: &str = "collect_commands";
+const PROGRESS_ARGUMENT: &str = "progress";
+
+fn command_registrations(tokens: TokenStream, registrations: &mut Vec<String>) {
+    let mut tokens = tokens.into_iter();
+    while let Some(token) = tokens.next() {
+        match token {
+            TokenTree::Ident(identifier) if identifier == COMMAND_MACRO => {
+                assert!(
+                    matches!(tokens.next(), Some(TokenTree::Punct(punctuation)) if punctuation.as_char() == '!')
+                );
+                let Some(TokenTree::Group(arguments)) = tokens.next() else {
+                    panic!("command macro arguments missing")
+                };
+                let paths = Punctuated::<Path, Token![,]>::parse_terminated
+                    .parse2(arguments.stream())
+                    .expect("registered command paths must parse");
+                registrations.extend(paths.into_iter().map(|path| {
+                    path.segments.last().expect("command path has a name").ident.to_string()
+                }));
+            }
+            TokenTree::Group(group) => command_registrations(group.stream(), registrations),
+            _ => {}
+        }
+    }
+}
+
+#[test]
+fn ipc_inventory_remains_209_commands() {
+    let source = include_str!("../src/lib.rs");
+    syn::parse_file(source).expect("IPC source must parse");
+    let mut registrations = Vec::new();
+    command_registrations(source.parse().expect("IPC tokens must parse"), &mut registrations);
+    assert!(registrations.len() >= MINIMUM_COMMAND_POPULATION);
+    let unique: BTreeSet<_> = registrations.iter().collect();
+    assert_eq!(registrations.len(), EXPECTED_COMMAND_COUNT);
+    assert_eq!(unique.len(), registrations.len());
+    for command in ["analyze_pull_request", "get_review_analysis", "get_review_file_diff"] {
+        assert!(unique.contains(&command.to_owned()));
+    }
+}
+
+#[test]
+fn analysis_and_cached_lookup_require_invocation_scoped_progress() {
+    let source = syn::parse_file(include_str!("../src/review_analysis_commands.rs"))
+        .expect("review commands must parse");
+    let commands: Vec<_> = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Fn(function)
+                if function.attrs.iter().any(|attribute| {
+                    attribute
+                        .path()
+                        .segments
+                        .last()
+                        .is_some_and(|segment| segment.ident == "command")
+                }) =>
+            {
+                Some(function)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(commands.len() >= MINIMUM_REVIEW_COMMAND_POPULATION);
+    let progress_commands: Vec<_> = commands.iter().filter(|function| {
+        function.sig.inputs.iter().any(|argument| matches!(argument,
+            FnArg::Typed(argument) if matches!(argument.pat.as_ref(), syn::Pat::Ident(name) if name.ident == PROGRESS_ARGUMENT)))
+    }).collect();
+    assert_eq!(progress_commands.len(), EXPECTED_PROGRESS_COMMAND_COUNT);
+    for name in ["analyze_pull_request", "get_review_analysis"] {
+        let function = progress_commands
+            .iter()
+            .find(|function| function.sig.ident == name)
+            .expect("review command must require progress");
+        let argument = function.sig.inputs.iter().find_map(|argument| match argument {
+            FnArg::Typed(argument) if matches!(argument.pat.as_ref(), syn::Pat::Ident(name) if name.ident == PROGRESS_ARGUMENT) => Some(argument),
+            _ => None,
+        }).expect("progress argument must be present");
+        let Type::Path(path) = argument.ty.as_ref() else { panic!("progress must be a channel") };
+        let segment = path.path.segments.last().expect("channel type name must be present");
+        assert_eq!(segment.ident, "Channel");
+        let syn::PathArguments::AngleBracketed(arguments) = &segment.arguments else {
+            panic!("channel payload must be specified")
+        };
+        assert_eq!(arguments.args.len(), 1);
+        let Some(syn::GenericArgument::Type(Type::Path(payload))) = arguments.args.first() else {
+            panic!("channel payload must be a type")
+        };
+        assert!(payload.path.is_ident("ReviewRepositoryProgress"));
+    }
+}

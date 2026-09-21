@@ -1,3 +1,4 @@
+import { Channel } from '@tauri-apps/api/core'
 import { commands } from '@/types/generated/bindings'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
 import type {
@@ -7,6 +8,7 @@ import type {
   Result,
   ReviewAnalysis,
   ReviewAnalysisScope,
+  ReviewRepositoryProgress,
   ReviewDensity,
   ReviewNodeId,
   SetReviewDensityRequest,
@@ -103,12 +105,22 @@ function validated<T>(value: unknown, guard: (candidate: unknown) => candidate i
   return value
 }
 
-export async function analyzePullRequest(review: WorkspaceReview): Promise<ReviewAnalysis> {
-  return validated(unwrap(await commands.analyzePullRequest(review)), analysis)
+export async function analyzePullRequest(
+  review: WorkspaceReview,
+  onProgress: (progress: ReviewRepositoryProgress) => void,
+): Promise<ReviewAnalysis> {
+  const progress = new Channel<ReviewRepositoryProgress>()
+  progress.onmessage = onProgress
+  return validated(unwrap(await commands.analyzePullRequest(review, progress)), analysis)
 }
 
-export async function getReviewAnalysis(review: WorkspaceReview): Promise<ReviewAnalysis | null> {
-  const value = unwrap(await commands.getReviewAnalysis(review))
+export async function getReviewAnalysis(
+  review: WorkspaceReview,
+  onProgress: (progress: ReviewRepositoryProgress) => void,
+): Promise<ReviewAnalysis | null> {
+  const progress = new Channel<ReviewRepositoryProgress>()
+  progress.onmessage = onProgress
+  const value = unwrap(await commands.getReviewAnalysis(review, progress))
   return value === null ? null : validated(value, analysis)
 }
 

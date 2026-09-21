@@ -17,6 +17,8 @@ mod diff_stats;
 mod graph_pages;
 mod history_edit;
 mod local_pull_request;
+#[cfg(unix)]
+pub mod managed_review;
 mod patch;
 mod pull;
 mod rebase;
@@ -221,4 +223,11 @@ pub use stack_export_projection::{
     ObservedNativeStackMember, ObservedNativeStackRepository, ObservedNativeStackSupport,
     ObservedProviderState, ProviderRepositoryKey, StackProviderSyncPlan, StackProviderSyncStep,
     STACK_EXPORT_MAX_OBSERVED_ITEMS,
+};
+
+#[cfg(unix)]
+pub use managed_review::{
+    ensure_managed_review_repository, open_managed_review_repository, ManagedReviewControl,
+    ManagedReviewKey, ManagedReviewLease, ManagedReviewRemote, ManagedReviewRequest,
+    ManagedReviewRoot,
 };

@@ -262,7 +262,14 @@ async fn configured_private_names_never_reach_release_transport_and_report_stays
     let transport = Transport(Mutex::new(Vec::new()));
     let mut rejected = 0;
     for row in &rows {
-        let result = lookup_release(&settings, &row.identity, &transport).await;
+        let result = lookup_release(
+            &settings,
+            &row.identity,
+            &row.declared.raw,
+            row.resolved.as_ref().map(|resolved| resolved.version.as_str()),
+            &transport,
+        )
+        .await;
         if row.identity.source == PackageSource::Registry {
             result.expect("public lookup");
         } else {
@@ -284,4 +291,46 @@ async fn configured_private_names_never_reach_release_transport_and_report_stays
         ngg::dependency_insights_commands::implementation::report(selection, rows).expect("report");
     assert!(report.insights.len() >= 5);
     assert!(!serde_json::to_string(&report).expect("wire payload").contains("SECRET_CG6"));
+}
+
+#[test]
+fn release_result_cache_is_keyed_by_constraint_and_installed_version() {
+    use ngg::dependency_insights_commands::implementation::release_cache_key;
+    use shared_types::{Ecosystem, ResolvedVersion};
+    let documents = BTreeMap::from([(
+        "package.json".to_owned(),
+        br#"{"dependencies":{"example":"^1"}}"#.to_vec(),
+    )]);
+    let rows =
+        dependency_insights::revision::analyze(&documents, &[Ecosystem::Npm]).expect("parsed row");
+    assert!(!rows.is_empty());
+    let mut row = rows.into_iter().next().expect("public row");
+    row.resolved = Some(ResolvedVersion {
+        version: "1.0.0".to_owned(),
+        span: None,
+        lockfile_path: "pnpm-lock.yaml".to_owned(),
+    });
+    let initial = release_cache_key(&row);
+    let mut cache = BTreeMap::new();
+    cache.insert(initial.clone(), "original result");
+    row.declared.raw = "^2".to_owned();
+    let constraint = release_cache_key(&row);
+    assert!(!cache.contains_key(&constraint));
+    cache.insert(constraint, "different constraint");
+    row.declared.raw = "^1".to_owned();
+    row.resolved.as_mut().expect("installed").version = "2.0.0".to_owned();
+    let installed = release_cache_key(&row);
+    assert!(!cache.contains_key(&installed));
+    cache.insert(installed, "different installed version");
+    row.resolved = None;
+    assert!(!cache.contains_key(&release_cache_key(&row)));
+    row.resolved = Some(ResolvedVersion {
+        version: "1.0.0".to_owned(),
+        span: None,
+        lockfile_path: "pnpm-lock.yaml".to_owned(),
+    });
+    row.identity.manifest_path = "packages/app/package.json".to_owned();
+    assert_eq!(cache.get(&release_cache_key(&row)), Some(&"original result"));
+    assert_eq!(release_cache_key(&row), initial);
+    assert!(cache.len() >= 3);
 }

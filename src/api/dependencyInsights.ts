@@ -88,6 +88,11 @@ function insight(value: unknown): value is DependencyInsight {
     || !['known', 'unknown', 'offline', 'unsupported'].includes(String(value.releases.state))
     || !provenance(value.provenance) || !fields(value.provenance)
     || !['clear', 'vulnerable', 'unknown', 'unsupported', 'stale', 'offline', 'failed'].includes(String(value.status))) return false
+  if (value.releases.state === 'known') {
+    if (value.releases.latestStableOverall === null || value.resolved === null
+      || value.identity.source !== 'registry') return false
+  } else if (value.releases.latestWithinConstraint !== null || value.releases.latestStableOverall !== null
+    || value.releases.majorUpgrade) return false
   return value.status !== 'clear' || value.provenance.freshness === 'fresh'
     && value.resolutionState === 'resolved' && value.resolved !== null
     && value.identity.source === 'registry' && value.findings.length === 0

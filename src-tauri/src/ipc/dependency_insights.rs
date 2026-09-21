@@ -241,13 +241,18 @@ pub async fn scan_dependencies_online_impl(
         let configured = settings().await?;
         require_online(&configured)?;
         requests().checkpoint(&request)?;
-        let key = (row.identity.ecosystem, row.identity.name.clone());
+        let key = release_cache_key(row);
         let release = match releases.get(&key) {
             Some(release) => Clone::clone(release),
             None => {
-                let release =
-                    providers::release::lookup_release(&configured, &row.identity, &transport)
-                        .await?;
+                let release = providers::release::lookup_release(
+                    &configured,
+                    &row.identity,
+                    &row.declared.raw,
+                    row.resolved.as_ref().map(|resolved| resolved.version.as_str()),
+                    &transport,
+                )
+                .await?;
                 requests().checkpoint(&request)?;
                 releases.insert(key, release.clone());
                 release
@@ -283,4 +288,13 @@ pub async fn sync_advisory_corpus_impl(
     let service = service()?;
     let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
     service.sync.sync(service.directory.clone(), request, &transport).await
+}
+
+pub fn release_cache_key(row: &DependencyInsight) -> (Ecosystem, String, String, Option<String>) {
+    (
+        row.identity.ecosystem,
+        row.identity.name.clone(),
+        row.declared.raw.clone(),
+        row.resolved.as_ref().map(|resolved| resolved.version.clone()),
+    )
 }

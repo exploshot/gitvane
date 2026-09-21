@@ -120,19 +120,28 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
             }
         }
     }
-    let latest = versions.into_iter().max();
+    let Some(installed) = &request.installed else {
+        return Ok(ReleaseAvailability::default());
+    };
+    let mut within = None;
+    for version in &versions {
+        if request.constraint.matches(version)? && within.is_none_or(|current| version > current) {
+            within = Some(version);
+        }
+    }
+    let latest = versions.iter().max();
     match latest {
         Some(version) => Ok(ReleaseAvailability {
             latest_stable_overall: Some(version.to_string()),
-            latest_within_constraint: None,
-            major_upgrade: false,
+            latest_within_constraint: within.map(ToString::to_string),
+            major_upgrade: version.major > installed.major,
             state: ReleaseState::Known,
         }),
         None => Ok(ReleaseAvailability::default()),
     }
 }
 
-fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver::Version> {
+pub(super) fn parse_version(ecosystem: Ecosystem, value: &str) -> Result<semver::Version> {
     if value.len() > MAX_DEPENDENCY_VERSION_BYTES {
         return Err(invalid(ecosystem, "version exceeds bound"));
     }

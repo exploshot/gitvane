@@ -245,3 +245,30 @@ it('refuses escaping selector paths before IPC and comparison evidence outside r
   mocks.compareDependencies.mockResolvedValue({ status: 'ok', data })
   await expect(api.compareDependencies('/repo', dependencyScope)).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
 })
+
+it('preserves per-row release results for distinct constraints and installed versions', async () => {
+  const first = dependencyInsight()
+  first.releases = { state: 'known', latestWithinConstraint: '1.9.0', latestStableOverall: '2.0.0', majorUpgrade: true }
+  const second = dependencyInsight()
+  second.declared.raw = '^2'
+  second.resolved = { version: '2.0.0', span: null, lockfilePath: 'pnpm-lock.yaml' }
+  second.releases = { state: 'known', latestWithinConstraint: '2.0.0', latestStableOverall: '2.0.0', majorUpgrade: false }
+  const data = { schemaVersion: 1, scope: dependencyScope, insights: [first, second],
+    provenance: [{ ecosystem: first.identity.ecosystem, provenance: first.provenance }], truncated: false }
+  mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
+  const result = await api.scanDependenciesOnline('/repo', dependencyScope)
+  expect(result.insights.length).toBeGreaterThanOrEqual(2)
+  expect(result.insights.map(row => row.releases)).toEqual([first.releases, second.releases])
+})
+
+it('rejects contradictory known and unknown release results', async () => {
+  const row = dependencyInsight()
+  const known = { state: 'known' as const, latestWithinConstraint: '1.9.0', latestStableOverall: '2.0.0', majorUpgrade: true }
+  for (const state of ['unknown', 'offline', 'unsupported'] as const) {
+    mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: { ...row, releases: { ...known, state } } })
+    await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+  }
+  mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: { ...row, releases: { ...known, latestStableOverall: null } } })
+  await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+  expect(mocks.getDependencyInsight.mock.calls.length).toBeGreaterThanOrEqual(4)
+})

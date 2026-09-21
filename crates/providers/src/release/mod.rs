@@ -15,18 +15,22 @@ use std::pin::Pin;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
     DependencyIdentity, DependencyInsightSettings, Ecosystem, ReleaseAvailability,
-    TransmittablePackageName, MAX_DEPENDENCY_NAME_BYTES,
+    TransmittablePackageName, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
 
 pub struct ReleaseRequest {
     ecosystem: Ecosystem,
     package: TransmittablePackageName,
+    constraint: ReleaseConstraint,
+    installed: Option<semver::Version>,
 }
 
 impl ReleaseRequest {
     fn authorized(
         settings: &DependencyInsightSettings,
         identity: &DependencyIdentity,
+        constraint: &str,
+        installed: Option<&str>,
     ) -> Result<Self> {
         if !settings.online_scan_enabled || settings.offline_only {
             return Err(Error::DependencyInsights {
@@ -51,6 +55,10 @@ impl ReleaseRequest {
         }
         validate_package_name(identity.ecosystem, &identity.name)?;
         Ok(Self {
+            constraint: ReleaseConstraint::parse(identity.ecosystem, constraint)?,
+            installed: installed
+                .map(|version| payload::parse_version(identity.ecosystem, version))
+                .transpose()?,
             ecosystem: identity.ecosystem,
             package: TransmittablePackageName::try_from_identity(identity)?,
         })
@@ -74,9 +82,11 @@ pub trait ReleaseTransport: Send + Sync {
 pub async fn lookup_release(
     settings: &DependencyInsightSettings,
     identity: &DependencyIdentity,
+    constraint: &str,
+    installed: Option<&str>,
     transport: &dyn ReleaseTransport,
 ) -> Result<ReleaseAvailability> {
-    let request = ReleaseRequest::authorized(settings, identity)?;
+    let request = ReleaseRequest::authorized(settings, identity, constraint, installed)?;
     transport.lookup(request).await
 }
 
@@ -121,4 +131,39 @@ fn validate_package_name(ecosystem: Ecosystem, name: &str) -> Result<()> {
         }));
     }
     Ok(())
+}
+
+const INVALID_RELEASE_CONSTRAINT: &str = "invalid or oversized release constraint";
+const INVALID_NPM_VERSION: &str = "invalid npm release version";
+
+enum ReleaseConstraint {
+    Cargo(semver::VersionReq),
+    Npm(node_semver::Range),
+}
+
+impl ReleaseConstraint {
+    fn parse(ecosystem: Ecosystem, value: &str) -> Result<Self> {
+        if value.trim().is_empty() || value.len() > MAX_DEPENDENCY_VERSION_BYTES {
+            return Err(payload::invalid(ecosystem, INVALID_RELEASE_CONSTRAINT));
+        }
+        match ecosystem {
+            Ecosystem::CratesIo => semver::VersionReq::parse(value)
+                .map(Self::Cargo)
+                .map_err(|_| payload::invalid(ecosystem, INVALID_RELEASE_CONSTRAINT)),
+            Ecosystem::Npm => node_semver::Range::parse(value)
+                .map(Self::Npm)
+                .map_err(|_| payload::invalid(ecosystem, INVALID_RELEASE_CONSTRAINT)),
+        }
+    }
+
+    fn matches(&self, version: &semver::Version) -> Result<bool> {
+        match self {
+            Self::Cargo(range) => Ok(range.matches(version)),
+            Self::Npm(range) => {
+                let version = node_semver::Version::parse(version.to_string())
+                    .map_err(|_| payload::invalid(Ecosystem::Npm, INVALID_NPM_VERSION))?;
+                Ok(range.satisfies(&version))
+            }
+        }
+    }
 }

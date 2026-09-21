@@ -241,3 +241,23 @@ it('refreshes selected details explicitly and keeps online scan gated by setting
   expect(store.detail.data).toEqual(row)
   wrapper.unmount()
 })
+
+it('keeps release comparisons separate from unknown security and hides unavailable releases', async () => {
+  const store = useDependencyInsightsStore()
+  const row = dependencyInsight()
+  row.status = 'unknown'
+  row.releases = { state: 'known', latestWithinConstraint: '1.9.0', latestStableOverall: '2.0.0', majorUpgrade: true }
+  await store.select(dependencySelection(), row)
+  const wrapper = mount(GcDependencyDetailPane)
+  await flushPromises()
+  expect(wrapper.text()).toContain('1.9.0')
+  expect(wrapper.text()).toContain('2.0.0')
+  expect(wrapper.text()).toContain('Major upgrade available')
+  expect(wrapper.get('[data-security-status]').classes()).not.toContain('text-green')
+  await store.select(dependencySelection(), { ...row, releases: { ...row.releases, state: 'unknown' } })
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('1.9.0')
+  expect(wrapper.text()).not.toContain('2.0.0')
+  expect(wrapper.text()).not.toContain('Major upgrade available')
+  wrapper.unmount()
+})

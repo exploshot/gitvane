@@ -146,3 +146,24 @@ it('shows the pinned selector and its bundle without treating stale evidence as 
   expect(panel().querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('stale')
   expect(panel().querySelector('[data-security-status]')?.classList.contains('text-green')).toBe(false)
 })
+
+it('renders constraint and major results and hides them when release state is unknown', async () => {
+  const { wrapper } = fixture()
+  const releases = { state: 'known' as const, latestWithinConstraint: '1.9.0', latestStableOverall: '2.0.0', majorUpgrade: true }
+  await wrapper.setProps({ insight: { ...insight, status: 'unknown', releases } })
+  await flushPromises()
+  const release = () => panel().querySelector('[data-release-status]')!
+  expect(release().textContent).toContain('1.9.0')
+  expect(release().textContent).toContain('2.0.0')
+  expect(release().textContent).toContain(DEPENDENCY_POPOVER_COPY.major)
+  expect(panel().querySelector('[data-security-status]')?.classList.contains('text-green')).toBe(false)
+  await wrapper.setProps({ insight: { ...insight, releases: { ...releases, majorUpgrade: false } } })
+  await flushPromises()
+  expect(release().textContent).not.toContain(DEPENDENCY_POPOVER_COPY.major)
+  await wrapper.setProps({ insight: { ...insight, releases: { ...releases, state: 'unknown' } } })
+  await flushPromises()
+  expect(release().textContent).not.toContain('1.9.0')
+  expect(release().textContent).not.toContain('2.0.0')
+  expect(release().textContent).not.toContain(DEPENDENCY_POPOVER_COPY.major)
+  expect(release().textContent).toContain(DEPENDENCY_POPOVER_COPY.releaseUnknown)
+})

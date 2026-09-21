@@ -9,6 +9,7 @@ name = "providers"
 path = "src/lib.rs"
 
 [dependencies]
+node-semver = { workspace = true }
 semver = { workspace = true }
 httpdate = { workspace = true }
 zip = { workspace = true }

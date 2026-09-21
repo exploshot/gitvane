@@ -1063,12 +1063,15 @@ dependencies = [
 name = "dependency-insights"
 version = "0.1.0"
 dependencies = [
+ "diesel",
  "semver",
  "serde",
  "serde_json",
  "serde_yaml",
  "shared-errors",
  "shared-types",
+ "store",
+ "tempfile",
  "toml 0.8.2",
  "url",
 ]

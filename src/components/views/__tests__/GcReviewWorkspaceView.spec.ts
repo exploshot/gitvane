@@ -35,6 +35,7 @@ const commands = vi.hoisted(() => ({
   getReviewNodeExpansions: vi.fn(),
   getReviewFileDiff: vi.fn(),
 }))
+vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const HEAD = 'a'.repeat(40)

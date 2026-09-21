@@ -38,6 +38,30 @@ const _: () = assert!(
     (FINISHED_REPOSITORIES.len() as u64 + 1) * NEAR_BUDGET_BYTES
         > store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
 );
+const GROWING_REPOSITORY: &str = "growing";
+const NEIGHBOUR_NAMESPACE_COUNT: u64 = store::COMMIT_INDEX_MAX_NAMESPACES - 1;
+const NEIGHBOUR_NAMESPACE_BYTES: u64 = store::COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES;
+const GROWING_NAMESPACE_BYTES: u64 = store::COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES
+    + (store::COMMIT_INDEX_MAX_BYTES - store::COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES) / 2;
+const OVER_CAP_REPOSITORY: &str = "over-cap";
+const OVER_CAP_NAMESPACE_BYTES: u64 =
+    store::COMMIT_INDEX_MAX_BYTES + store::COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES;
+const OVER_CAP_SEED_NODES: usize = 4;
+const RECOVERY_SNAPSHOT: &str = "recovery";
+
+const _: () = assert!(NEIGHBOUR_NAMESPACE_COUNT > 1);
+const _: () = assert!(GROWING_NAMESPACE_BYTES > store::COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES);
+const _: () = assert!(GROWING_NAMESPACE_BYTES < store::COMMIT_INDEX_MAX_BYTES);
+const _: () = assert!(
+    NEIGHBOUR_NAMESPACE_COUNT * NEIGHBOUR_NAMESPACE_BYTES + GROWING_NAMESPACE_BYTES
+        > store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
+);
+const _: () = assert!(
+    (NEIGHBOUR_NAMESPACE_COUNT - 1) * NEIGHBOUR_NAMESPACE_BYTES + GROWING_NAMESPACE_BYTES
+        <= store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
+);
+const _: () = assert!(OVER_CAP_NAMESPACE_BYTES > store::COMMIT_INDEX_MAX_BYTES);
+const _: () = assert!(OVER_CAP_SEED_NODES > 1);
 const CYCLE_COUNT: usize = 24;
 const CYCLE_NODES: usize = 16;
 const BULK_REPOSITORY: &str = "bulk";
@@ -267,6 +291,108 @@ fn eight_small_namespaces_rotate_without_eviction_while_under_the_aggregate_budg
     }
     assert_eq!(retained, opened);
     assert_eq!(total_index_bytes(&database), seeded_total);
+    assert_durable_rows_intact(&database);
+}
+
+#[test]
+fn an_append_past_the_working_set_evicts_neighbours_instead_of_refusing() {
+    let directory = tempfile::tempdir().expect("directory");
+    let database = redb::Database::create(directory.path().join("cache.redb")).expect("database");
+    write_durable_rows(&database);
+
+    let neighbours: Vec<String> =
+        (0..NEIGHBOUR_NAMESPACE_COUNT).map(|index| format!("neighbour-{index}")).collect();
+    let mut seeded_neighbours = 0_u64;
+    for repo in &neighbours {
+        begin_commit_index(&database, repo, SNAPSHOT).expect("begin neighbour");
+        append_indexed_commits(&database, repo, SNAPSHOT, 0, &[node(0)]).expect("append neighbour");
+        finish_commit_index(&database, repo, SNAPSHOT).expect("finish neighbour");
+        seed_namespace_bytes(&database, repo, NEIGHBOUR_NAMESPACE_BYTES);
+        seeded_neighbours += 1;
+    }
+    assert_eq!(seeded_neighbours, NEIGHBOUR_NAMESPACE_COUNT);
+    assert!(seeded_neighbours > 1, "the fixture must offer more than one eviction candidate");
+
+    begin_commit_index(&database, GROWING_REPOSITORY, SNAPSHOT).expect("begin growing");
+    let seeded = append_indexed_commits(&database, GROWING_REPOSITORY, SNAPSHOT, 0, &[node(1)])
+        .expect("seed the growing namespace")
+        .indexed_count;
+    assert_eq!(seeded, 1);
+    assert_eq!(namespace_count(&database), store::COMMIT_INDEX_MAX_NAMESPACES);
+    seed_namespace_bytes(&database, GROWING_REPOSITORY, GROWING_NAMESPACE_BYTES);
+    let pressured = total_index_bytes(&database);
+    assert!(
+        pressured > store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES,
+        "the fixture must start over the aggregate byte budget, saw {pressured}"
+    );
+
+    let grown = append_indexed_commits(&database, GROWING_REPOSITORY, SNAPSHOT, 1, &[node(2)])
+        .expect("an append over the aggregate budget must evict rather than refuse")
+        .indexed_count;
+    assert_eq!(grown, 2);
+
+    let surviving_neighbours = neighbours
+        .iter()
+        .filter(|repo| get_commit_index_status(&database, repo.as_str()).expect("status").is_some())
+        .count() as u64;
+    assert!(
+        surviving_neighbours < NEIGHBOUR_NAMESPACE_COUNT,
+        "the append must reclaim at least one neighbour"
+    );
+    assert!(surviving_neighbours > 0, "eviction must stop once the append fits the budget");
+    let growing = get_commit_index_status(&database, GROWING_REPOSITORY)
+        .expect("status")
+        .expect("the appending namespace must never be its own eviction victim");
+    assert_eq!(growing.indexed_count, 2);
+    let settled = total_index_bytes(&database);
+    assert!(
+        settled <= store::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES,
+        "the aggregate must hold after the append, saw {settled}"
+    );
+    assert_durable_rows_intact(&database);
+}
+
+#[test]
+fn beginning_over_the_namespace_cap_reclaims_the_namespace_instead_of_wedging_it() {
+    let directory = tempfile::tempdir().expect("directory");
+    let database = redb::Database::create(directory.path().join("cache.redb")).expect("database");
+    write_durable_rows(&database);
+
+    begin_commit_index(&database, OVER_CAP_REPOSITORY, SNAPSHOT).expect("begin over-cap");
+    let mut charged_rows = 0_u64;
+    for index in 0..OVER_CAP_SEED_NODES {
+        charged_rows = append_indexed_commits(
+            &database,
+            OVER_CAP_REPOSITORY,
+            SNAPSHOT,
+            charged_rows,
+            &[node(index)],
+        )
+        .expect("append over-cap")
+        .indexed_count;
+    }
+    finish_commit_index(&database, OVER_CAP_REPOSITORY, SNAPSHOT).expect("finish over-cap");
+    assert_eq!(charged_rows as usize, OVER_CAP_SEED_NODES);
+    assert!(charged_rows > 1, "the fixture must leave more than one row to reclaim");
+    seed_namespace_bytes(&database, OVER_CAP_REPOSITORY, OVER_CAP_NAMESPACE_BYTES);
+    assert_eq!(namespace_count(&database), 1);
+    let charged = total_index_bytes(&database);
+    assert!(
+        charged > store::COMMIT_INDEX_MAX_BYTES,
+        "the fixture must start over the per-namespace cap, saw {charged}"
+    );
+
+    let status = begin_commit_index(&database, OVER_CAP_REPOSITORY, RECOVERY_SNAPSHOT)
+        .expect("an over-cap namespace must be reclaimable");
+    assert_eq!(status.indexed_count, 0);
+    let reset = total_index_bytes(&database);
+    assert_eq!(reset, 0, "the reclaimed namespace must restart from an empty charge");
+    let recovered =
+        append_indexed_commits(&database, OVER_CAP_REPOSITORY, RECOVERY_SNAPSHOT, 0, &[node(0)])
+            .expect("appending after reclamation must succeed")
+            .indexed_count;
+    assert_eq!(recovered, 1);
+    assert!(total_index_bytes(&database) > 0, "the recovered namespace must charge its rows");
     assert_durable_rows_intact(&database);
 }
 

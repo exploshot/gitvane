@@ -15,6 +15,13 @@ pub const COMMIT_INDEX_MAX_NAMESPACES: u64 = 8;
 pub const COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES: u64 = 192 * 1024 * 1024;
 pub const COMMIT_INDEX_AGGREGATE_BUDGET_BYTES: u64 =
     COMMIT_INDEX_MAX_NAMESPACES * COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES;
+const _: () = assert!(COMMIT_INDEX_MAX_NAMESPACES > 1);
+const _: () = assert!(COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES <= COMMIT_INDEX_MAX_BYTES);
+const _: () = assert!(COMMIT_INDEX_MAX_BYTES <= COMMIT_INDEX_AGGREGATE_BUDGET_BYTES);
+const _: () = assert!(
+    COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
+        == COMMIT_INDEX_MAX_NAMESPACES * COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES
+);
 const MAX_RANGE_JSON_BYTES: usize = 16 * 1024 * 1024;
 const MAX_NODE_JSON_BYTES: usize = 1024 * 1024;
 pub const COMMIT_INDEX_MAX_RANGE: u32 = 5_000;
@@ -102,6 +109,7 @@ where
         CommitIndexStatus { snapshot: snapshot.into(), indexed_count: 0, is_complete: false };
     let bytes = encode(&status, MAX_METADATA_BYTES)?;
     checkpoint()?;
+    evict_commit_index_over_namespace_cap(db, &key, &mut checkpoint)?;
     evict_commit_index_if_full(db, &key, &mut checkpoint)?;
     evict_commit_index_over_aggregate(db, &key, &mut checkpoint)?;
     checkpoint()?;
@@ -157,6 +165,7 @@ pub fn append_indexed_commits(
         }
         encoded.push(bytes);
     }
+    make_room_for_append(db, &key, snapshot, bytes_total)?;
     let write = db.begin_write().map_err(failure)?;
     let status;
     {
@@ -524,6 +533,68 @@ fn cleanup_commit_index_key(
 enum CommitIndexPressure {
     NamespaceCount,
     AggregateBytes,
+    NamespaceCap,
+    AppendBytes { required: u64 },
+}
+
+fn commit_index_append_projection(
+    db: &Database,
+    incoming: &[u8],
+    snapshot: &str,
+    batch_bytes: u64,
+) -> Result<(u64, u64), Error> {
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = match read.open_table(META) {
+        Ok(metadata) => metadata,
+        Err(redb::TableError::TableDoesNotExist(_)) => {
+            return Err(failure("commit index has not begun"))
+        }
+        Err(error) => return Err(failure(error)),
+    };
+    let value = metadata
+        .get(incoming)
+        .map_err(failure)?
+        .ok_or_else(|| failure("commit index has not begun"))?;
+    let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
+    require_snapshot(&status, snapshot)?;
+    let budgets = match read.open_table(BYTES) {
+        Ok(budgets) => budgets,
+        Err(redb::TableError::TableDoesNotExist(_)) => {
+            return Err(failure("commit index has not begun"))
+        }
+        Err(error) => return Err(failure(error)),
+    };
+    let used = budgets
+        .get(incoming)
+        .map_err(failure)?
+        .map(|charge| charge.value())
+        .ok_or_else(|| failure("commit index byte accounting missing"))?;
+    let required = used
+        .checked_add(batch_bytes)
+        .ok_or_else(|| failure("commit index namespace byte projection overflow"))?;
+    let reserved = other_namespace_bytes(&budgets, incoming)?;
+    Ok((required, reserved))
+}
+
+fn make_room_for_append(
+    db: &Database,
+    incoming: &[u8; 32],
+    snapshot: &str,
+    batch_bytes: u64,
+) -> Result<(), Error> {
+    let (required, reserved) =
+        commit_index_append_projection(db, incoming.as_slice(), snapshot, batch_bytes)?;
+    if required > COMMIT_INDEX_MAX_BYTES {
+        return Ok(());
+    }
+    let projected = reserved
+        .checked_add(required)
+        .ok_or_else(|| failure("commit index aggregate projection overflow"))?;
+    if projected <= COMMIT_INDEX_AGGREGATE_BUDGET_BYTES {
+        return Ok(());
+    }
+    let mut checkpoint = || Ok(());
+    evict_commit_index_for_append(db, incoming, required, &mut checkpoint)
 }
 
 fn other_namespace_bytes<T>(budgets: &T, excluded: &[u8]) -> Result<u64, Error>
@@ -608,6 +679,36 @@ where
     Ok(())
 }
 
+fn evict_commit_index_over_namespace_cap<C>(
+    db: &Database,
+    incoming: &[u8; 32],
+    checkpoint: &mut C,
+) -> Result<(), Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    while evict_one_commit_index(db, incoming, CommitIndexPressure::NamespaceCap, checkpoint)? {}
+    Ok(())
+}
+
+fn evict_commit_index_for_append<C>(
+    db: &Database,
+    incoming: &[u8; 32],
+    required: u64,
+    checkpoint: &mut C,
+) -> Result<(), Error>
+where
+    C: FnMut() -> Result<(), Error>,
+{
+    while evict_one_commit_index(
+        db,
+        incoming,
+        CommitIndexPressure::AppendBytes { required },
+        checkpoint,
+    )? {}
+    Ok(())
+}
+
 fn evict_one_commit_index<C>(
     db: &Database,
     incoming: &[u8; 32],
@@ -647,6 +748,25 @@ where
                     let incoming_bytes = namespace_bytes(&budgets, incoming.as_slice())?;
                     let projected = reserved
                         .checked_add(incoming_bytes.max(COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES))
+                        .ok_or_else(|| failure("commit index aggregate projection overflow"))?;
+                    if projected <= COMMIT_INDEX_AGGREGATE_BUDGET_BYTES {
+                        return Ok(false);
+                    }
+                    let Some(candidate) = aggregate_bytes_victim(&metadata, incoming)? else {
+                        return Ok(false);
+                    };
+                    victim = candidate;
+                }
+                CommitIndexPressure::NamespaceCap => {
+                    if namespace_bytes(&budgets, incoming.as_slice())? <= COMMIT_INDEX_MAX_BYTES {
+                        return Ok(false);
+                    }
+                    victim = *incoming;
+                }
+                CommitIndexPressure::AppendBytes { required } => {
+                    let reserved = other_namespace_bytes(&budgets, incoming.as_slice())?;
+                    let projected = reserved
+                        .checked_add(required)
                         .ok_or_else(|| failure("commit index aggregate projection overflow"))?;
                     if projected <= COMMIT_INDEX_AGGREGATE_BUDGET_BYTES {
                         return Ok(false);

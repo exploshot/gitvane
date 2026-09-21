@@ -1,5 +1,5 @@
 import type { SettingsSectionId } from '@/constants/settings'
-import type { DependencyInsightSettings, Ecosystem, AdvisoryFreshness, DependencyIdentity, DependencyInsightStatus, DiffLine, SourceSpan } from '@/types/generated/bindings'
+import type { AdvisoryBundleProvenance, DependencyInsightSettings, Ecosystem, AdvisoryFreshness, DependencyIdentity, DependencyInsightStatus, DiffLine, SourceSpan } from '@/types/generated/bindings'
 
 export const DEPENDENCY_DECORATION_LIMITS = { spansPerLine: 128, lineCodeUnits: 65_536, packageNameCodeUnits: 512 } as const
 export const DEPENDENCY_TOKEN_CLASSES = 'cursor-pointer rounded-sm underline decoration-dotted underline-offset-2 focus-visible:outline focus-visible:outline-2'
@@ -121,7 +121,9 @@ export const DEPENDENCY_DETAIL_COPY = {
   security: 'Security', releases: 'Update availability', declared: 'Declared constraint', resolved: 'Resolved version',
   unknown: 'Unknown', compare: 'Compare revisions', comparison: 'Revision comparison',
   comparisonUnavailable: 'Version selection is unavailable; comparison uses the selected repository revisions.',
-  comparisonUnverified: 'Comparison has no per-side advisory provenance; results are not a security verdict.',
+  comparisonEvidence: 'Results use the advisory evidence shown for each revision; they are not a security verdict.',
+  baseEvidence: 'Base revision advisory evidence', headEvidence: 'Head revision advisory evidence',
+  noEvidence: 'No dependency advisory evidence for this side',
   invalidPayload: 'Invalid dependency analysis payload', identityMismatch: 'Dependency selection could not be resolved unambiguously',
   failed: 'Dependency analysis failed', source: 'Advisory source', revision: 'Bundle revision',
   fetched: 'Fetched at (Unix milliseconds)', freshness: 'Advisory freshness', licence: 'Source licence',
@@ -163,3 +165,11 @@ export const DEPENDENCY_SOURCE_FILES = ['package.json', 'Cargo.toml', 'pnpm-lock
 export const DEPENDENCY_SOURCE_POSITION_BASE = 1
 export const DEPENDENCY_DIFF_LINE_LIMIT = 100_000
 export const DEPENDENCY_SETTINGS_SECTION: SettingsSectionId = 'general'
+
+export function dependencyEvidenceStatus(bundles: readonly AdvisoryBundleProvenance[]): 'unknown' | 'absent' | 'stale' | 'invalid' {
+  if (bundles.length === 0) return 'absent'
+  if (bundles.some(bundle => bundle.provenance.freshness === 'invalid')) return 'invalid'
+  if (bundles.some(bundle => bundle.provenance.freshness === 'absent')) return 'absent'
+  if (bundles.some(bundle => bundle.provenance.freshness === 'stale')) return 'stale'
+  return 'unknown'
+}

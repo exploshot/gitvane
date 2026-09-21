@@ -168,27 +168,19 @@ async fn analyze_pair(
     Ok(result)
 }
 
-fn report(
+pub fn report(
     scope: DependencyAnalysisScope,
     insights: Vec<DependencyInsight>,
-) -> DependencyInsightReport {
-    let provenance = match insights.first() {
-        Some(first) if insights.iter().all(|row| row.provenance == first.provenance) => {
-            first.provenance.clone()
-        }
-        Some(_) => AdvisoryProvenance {
-            freshness: AdvisoryFreshness::Invalid,
-            ..AdvisoryProvenance::default()
-        },
-        None => AdvisoryProvenance::default(),
-    };
-    DependencyInsightReport {
+) -> shared_errors::Result<DependencyInsightReport> {
+    scope.validated(DEPENDENCY_INSIGHTS_SCHEMA_VERSION)?;
+    let provenance = ::dependency_insights::matcher::bundle_provenance(&insights)?;
+    Ok(DependencyInsightReport {
         schema_version: DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
         scope,
         insights,
         provenance,
         truncated: false,
-    }
+    })
 }
 
 pub async fn analyze_dependencies_impl(
@@ -198,7 +190,7 @@ pub async fn analyze_dependencies_impl(
 ) -> Result<DependencyInsightReport, IpcError> {
     let (_, head) = analyze_pair(repo_path, scope.clone(), &request).await?;
     requests().checkpoint(&request)?;
-    Ok(report(scope, head))
+    Ok(report(scope, head)?)
 }
 
 pub async fn get_dependency_insight_impl(
@@ -265,7 +257,7 @@ pub async fn scan_dependencies_online_impl(
     }
     require_online(&settings().await?)?;
     requests().checkpoint(&request)?;
-    Ok(report(scope, head))
+    Ok(report(scope, head)?)
 }
 
 pub async fn get_advisory_corpus_status_impl() -> Result<AdvisoryCorpusStatus, IpcError> {

@@ -425,3 +425,80 @@ fn exact_selector_refuses_missing_duplicate_and_unresolved_version_matches() {
     selector.version = Some(BASE_VERSION.to_owned());
     select(vec![resolved.clone(), resolved], &selector).expect_err("duplicate exact rows refused");
 }
+
+#[test]
+fn mixed_ecosystem_bundles_remain_distinct_on_both_comparison_sides() {
+    let records = [finding(FIXED_ID, "0", Some(HEAD_VERSION))];
+    let cargo_base = matched(BASE_VERSION, &records);
+    let cargo_head = matched(HEAD_VERSION, &records);
+    let mut npm_base = cargo_base.clone();
+    npm_base.identity.ecosystem = Ecosystem::Npm;
+    npm_base.provenance.bundle_revision_sha256 =
+        Some("b".repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH));
+    let mut npm_head = cargo_head.clone();
+    npm_head.identity = npm_base.identity.clone();
+    npm_head.provenance = npm_base.provenance.clone();
+    let base = vec![cargo_base, npm_base];
+    let head = vec![cargo_head, npm_head];
+    let result = compare_dependencies(&base, &head).expect("mixed ecosystem comparison");
+    assert!(result.base_provenance.len() >= 2);
+    assert!(result.head_provenance.len() >= 2);
+    assert_eq!(result.base_provenance, result.head_provenance);
+    for row in base.iter().chain(&head) {
+        assert!(result.base_provenance.contains(&AdvisoryBundleProvenance {
+            ecosystem: row.identity.ecosystem,
+            provenance: row.provenance.clone(),
+        }));
+    }
+    assert!(result.incomparable.is_empty());
+    assert_eq!(result.fixed[0].primary, FIXED_ID);
+}
+
+#[test]
+fn comparison_preserves_mismatched_and_unavailable_side_evidence_without_a_false_fix() {
+    let base = matched(BASE_VERSION, &[finding(FIXED_ID, "0", Some(HEAD_VERSION))]);
+    let mut head = matched(HEAD_VERSION, &[]);
+    head.provenance.bundle_revision_sha256 = Some("b".repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH));
+    let mut checked = 0;
+    for freshness in [
+        AdvisoryFreshness::Fresh,
+        AdvisoryFreshness::Stale,
+        AdvisoryFreshness::Absent,
+        AdvisoryFreshness::Invalid,
+    ] {
+        head.provenance.freshness = freshness;
+        let result = compare_dependencies(std::slice::from_ref(&base), std::slice::from_ref(&head))
+            .expect("different evidence");
+        assert!(!result.base_provenance.is_empty());
+        assert!(!result.head_provenance.is_empty());
+        assert_eq!(result.base_provenance[0].provenance, base.provenance);
+        assert_eq!(result.head_provenance[0].provenance, head.provenance);
+        assert!(!result.incomparable.is_empty());
+        assert!(result.fixed.is_empty());
+        checked += 1;
+    }
+    assert!(checked >= 4);
+}
+
+#[test]
+fn bundle_provenance_is_deduplicated_bounded_and_empty_sides_remain_empty() {
+    use dependency_insights::matcher::bundle_provenance;
+    let row = matched(BASE_VERSION, &[]);
+    let mut other = row.clone();
+    other.provenance.fetched_at_millis = Some(NOW + 1);
+    let rows = vec![row.clone(), other.clone(), row.clone()];
+    let bundles = bundle_provenance(&rows).expect("collect");
+    assert!(bundles.len() >= 2);
+    assert_eq!(bundles.len(), 2);
+    assert_eq!(bundles[0].provenance, row.provenance);
+    assert_eq!(bundles[1].provenance, other.provenance);
+    bundle_provenance(&vec![row.clone(); MAX_DEPENDENCY_INSIGHTS + 1]).expect_err("population cap");
+    let mut oversized = row.clone();
+    oversized.provenance.bundle_revision_sha256 =
+        Some("a".repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH + 1));
+    bundle_provenance(&[oversized]).expect_err("digest size cap");
+    let result = compare_dependencies(&[], &[row]).expect("added only");
+    assert!(!result.added.is_empty());
+    assert!(result.base_provenance.is_empty());
+    assert_eq!(result.head_provenance.len(), 1);
+}

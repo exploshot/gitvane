@@ -35,6 +35,14 @@ const comparisonRows = computed(() => {
     { label: COPY.incomparable, values: data.incomparable.map((item) => item.name) },
   ]
 })
+const comparisonEvidence = computed(() => {
+  const data = store.comparison.data
+  if (data === null) return []
+  return [
+    { label: COPY.baseEvidence, bundles: data.baseProvenance },
+    { label: COPY.headEvidence, bundles: data.headProvenance },
+  ]
+})
 function syncCorpus(): void {
   if (!settings.loaded || store.corpus.status === 'loading') return
   const configured = settings.settings.dependencyInsights
@@ -246,6 +254,48 @@ onMounted(() => header.value?.focus({ preventScroll: true }))
       <p>
         {{ store.comparison.message ?? COPY.noComparison }}
       </p>
+      <section
+        v-for="side in comparisonEvidence"
+        :key="side.label"
+        :aria-label="side.label"
+        data-comparison-evidence
+      >
+        <h3>
+          {{ side.label }}
+        </h3>
+        <p v-if="side.bundles.length === 0">
+          {{ COPY.noEvidence }}
+        </p>
+        <dl
+          v-for="(bundle, index) in side.bundles"
+          :key="index"
+        >
+          <dt>
+            {{ bundle.ecosystem }} — {{ COPY.source }}
+          </dt>
+          <dd>
+            {{ COPY.osvBulkExport }}
+          </dd>
+          <dt>
+            {{ COPY.revision }}
+          </dt>
+          <dd class="break-all">
+            {{ bundle.provenance.bundleRevisionSha256 ?? COPY.unknown }}
+          </dd>
+          <dt>
+            {{ COPY.fetched }}
+          </dt>
+          <dd>
+            {{ bundle.provenance.fetchedAtMillis ?? COPY.unknown }}
+          </dd>
+          <dt>
+            {{ COPY.freshness }}
+          </dt>
+          <dd>
+            {{ COPY[bundle.provenance.freshness] }}
+          </dd>
+        </dl>
+      </section>
       <dl
         v-for="row in comparisonRows"
         :key="row.label"

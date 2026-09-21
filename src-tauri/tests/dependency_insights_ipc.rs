@@ -152,3 +152,80 @@ fn request_selection_registry_is_bounded_and_existing_selections_can_advance() {
     requests.begin(&scope("invalid/path", 1)).expect_err("invalid identity");
     requests.begin(&scope("selection-0", 0)).expect_err("zero generation");
 }
+
+#[test]
+fn reports_preserve_mixed_bundle_evidence_and_empty_reports_have_no_provenance() {
+    use ngg::dependency_insights_commands::implementation::report;
+    use shared_types::*;
+    let mut scope = scope("mixed-bundles", 1);
+    scope.ecosystems = DEPENDENCY_ECOSYSTEMS.to_vec();
+    let mut rows = Vec::new();
+    for ecosystem in &scope.ecosystems {
+        rows.push(DependencyInsight {
+            identity: DependencyIdentity {
+                ecosystem: *ecosystem,
+                name: "example".to_owned(),
+                alias_of: None,
+                source: PackageSource::Registry,
+                manifest_path: ecosystem.manifest_file_name().to_owned(),
+                workspace_root: String::new(),
+            },
+            declared: DeclaredConstraint {
+                raw: "*".to_owned(),
+                span: None,
+                kind: ConstraintKind::Wildcard,
+            },
+            resolved: None,
+            resolution_state: ResolutionState::Unresolved,
+            findings: Vec::new(),
+            releases: ReleaseAvailability::default(),
+            provenance: match ecosystem {
+                Ecosystem::Npm => AdvisoryProvenance {
+                    source: AdvisorySourceKind::OsvBulkExport,
+                    bundle_revision_sha256: Some("a".repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH)),
+                    fetched_at_millis: Some(1_000),
+                    freshness: AdvisoryFreshness::Fresh,
+                },
+                Ecosystem::CratesIo => AdvisoryProvenance::default(),
+            },
+            status: DependencyInsightStatus::Unknown,
+        });
+    }
+    let result = report(scope.clone(), rows.clone()).expect("report");
+    assert!(result.insights.len() >= 2);
+    assert_eq!(result.provenance.len(), 2);
+    for row in &rows {
+        assert!(result.provenance.contains(&AdvisoryBundleProvenance {
+            ecosystem: row.identity.ecosystem,
+            provenance: row.provenance.clone(),
+        }));
+    }
+    assert_eq!(result.insights, rows);
+    for row in &mut rows {
+        row.provenance = AdvisoryProvenance {
+            source: AdvisorySourceKind::OsvBulkExport,
+            bundle_revision_sha256: Some(
+                match row.identity.ecosystem {
+                    Ecosystem::Npm => "a",
+                    Ecosystem::CratesIo => "b",
+                }
+                .repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH),
+            ),
+            fetched_at_millis: Some(1_000),
+            freshness: AdvisoryFreshness::Fresh,
+        };
+    }
+    let fresh = report(scope.clone(), rows).expect("distinct fresh bundles");
+    assert!(fresh.provenance.len() >= 2);
+    assert_ne!(
+        fresh.provenance[0].provenance.bundle_revision_sha256,
+        fresh.provenance[1].provenance.bundle_revision_sha256
+    );
+    assert!(fresh
+        .provenance
+        .iter()
+        .all(|bundle| bundle.provenance.freshness == AdvisoryFreshness::Fresh));
+    let empty = report(scope, Vec::new()).expect("empty repository");
+    assert!(empty.insights.is_empty());
+    assert!(empty.provenance.is_empty());
+}

@@ -114,7 +114,7 @@ describe('dependencyInsights store', () => {
     expect(api.analyzeDependencies).not.toHaveBeenCalled()
     const analyzing = store.analyze()
     await store.select(dependencySelection('later'))
-    pending.resolve({ schemaVersion: 1, scope: dependencySelection().scope, insights: [dependencyInsight()], provenance: dependencyInsight().provenance, truncated: false })
+    pending.resolve({ schemaVersion: 1, scope: dependencySelection().scope, insights: [dependencyInsight()], provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: false })
     await analyzing
     expect(store.report.data).toBeNull()
     expect(store.report.status).toBe('absent')
@@ -175,4 +175,46 @@ it('forwards exact selectors and advances a stable detail selection generation',
   await store.select(dependencySelection(), wrong)
   expect(store.detail.status).toBe('invalid')
   expect(store.detail.data).toBeNull()
+})
+
+it('retains report bundles and explicit non-green aggregate freshness', async () => {
+  const store = useDependencyInsightsStore()
+  const requested = dependencySelection()
+  requested.scope = { ...requested.scope, ecosystems: ['npm', 'cratesIo'] }
+  await store.select(requested, dependencyInsight())
+  const selection = store.selection
+  if (selection === null) throw new Error('Selection required')
+  const cargo = dependencyInsight('cargo-example')
+  cargo.identity.ecosystem = 'cratesIo'
+  cargo.provenance.bundleRevisionSha256 = 'b'.repeat(64)
+  cargo.provenance.freshness = 'stale'
+  cargo.status = 'stale'
+  const rows = [dependencyInsight(), cargo]
+  const data: DependencyInsightReport = { schemaVersion: 1, scope: selection.scope, insights: rows,
+    provenance: rows.map(row => ({ ecosystem: row.identity.ecosystem, provenance: row.provenance })), truncated: false }
+  vi.mocked(api.analyzeDependencies).mockResolvedValue(data)
+  await store.analyze()
+  expect(store.report.data?.provenance.length).toBeGreaterThanOrEqual(2)
+  expect(store.report.data).toEqual(data)
+  expect(store.report.status).toBe('stale')
+  expect(store.detail.status).toBe('clear')
+  vi.mocked(api.analyzeDependencies).mockResolvedValue({ ...data, insights: [], provenance: [] })
+  await store.analyze()
+  expect(store.report.status).toBe('absent')
+})
+
+it('retains comparison evidence without the obsolete missing-provenance warning', async () => {
+  const store = useDependencyInsightsStore()
+  await store.select(dependencySelection(), dependencyInsight())
+  const data = dependencyComparison()
+  vi.mocked(api.compareDependencies).mockResolvedValue(data)
+  await store.compare()
+  expect(store.comparison.data?.baseProvenance.length).toBeGreaterThanOrEqual(1)
+  expect(store.comparison.data?.headProvenance.length).toBeGreaterThanOrEqual(1)
+  expect(store.comparison.status).toBe('unknown')
+  expect(store.comparison.message).not.toContain('no per-side advisory provenance')
+  for (const bundle of data.headProvenance) bundle.provenance.freshness = 'invalid'
+  await store.compare()
+  expect(store.comparison.status).toBe('invalid')
+  expect(store.comparison.data).toEqual(data)
 })

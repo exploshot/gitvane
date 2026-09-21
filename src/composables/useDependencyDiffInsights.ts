@@ -3,7 +3,7 @@ import type { Ref } from 'vue'
 import * as api from '@/api/dependencyInsights'
 import { useDependencyPopover } from '@/composables/useDependencyPopover'
 import {
-  DEPENDENCY_DECORATION_LIMITS, DEPENDENCY_DIFF_LINE_LIMIT, DEPENDENCY_GENERATION_INITIAL,
+  dependencyEvidenceStatus, DEPENDENCY_DECORATION_LIMITS, DEPENDENCY_DIFF_LINE_LIMIT, DEPENDENCY_GENERATION_INITIAL,
   DEPENDENCY_GENERATION_STEP, DEPENDENCY_INTEGRATION_COPY as COPY, DEPENDENCY_SOURCE_FILES,
   DEPENDENCY_SOURCE_POSITION_BASE, DEPENDENCY_PAYLOAD_LIMITS, dependencyLineKey, dependencySegments,
 } from '@/constants/dependencyInsights'
@@ -73,10 +73,6 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     return {
       ...selected,
       status: report.value.truncated ? 'unknown' : selected.status,
-      provenance: {
-        ...selected.provenance,
-        freshness: report.value.provenance.freshness === 'fresh' ? selected.provenance.freshness : report.value.provenance.freshness,
-      },
     }
   }
   const popover = useDependencyPopover(contextKey, async (identity, version) => {
@@ -126,7 +122,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
         return
       }
       report.value = result
-      status.value = result.provenance.freshness === 'fresh' ? 'unknown' : result.provenance.freshness
+      status.value = dependencyEvidenceStatus(result.provenance)
       if (result.truncated) message.value = COPY.truncated
     } catch (reason: unknown) {
       if (!current()) return
@@ -159,7 +155,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       const decoration: DecorationSpan = {
         span, lineByteStart: span.byteStart - span.column + DEPENDENCY_SOURCE_POSITION_BASE,
         content: line.content, identity: insight.identity, version: insight.resolved?.version ?? null, status: data.truncated ? 'unknown' : insight.status,
-        freshness: data.provenance.freshness === 'fresh' ? insight.provenance.freshness : data.provenance.freshness,
+        freshness: insight.provenance.freshness,
       }
       if (span.column < DEPENDENCY_SOURCE_POSITION_BASE || spans.length >= DEPENDENCY_DECORATION_LIMITS.spansPerLine) {
         incomplete = true

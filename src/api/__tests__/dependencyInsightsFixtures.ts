@@ -17,7 +17,8 @@ export function dependencySelection(name = 'example'): DependencySelection {
   return { version: '1.0.0', repoPath: '/repo', scope: dependencyScope, identity: dependencyInsight(name).identity }
 }
 export function dependencyComparison(): DependencyComparison {
-  return { introduced: [{ primary: 'OSV-1', aliases: [] }], fixed: [], unchanged: [], added: [], removed: [], incomparable: [] }
+  return { baseProvenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }],
+    headProvenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], introduced: [{ primary: 'OSV-1', aliases: [] }], fixed: [], unchanged: [], added: [], removed: [], incomparable: [] }
 }
 export function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void; reject: (reason: unknown) => void } {
   let resolve: (value: T) => void = () => { throw new Error('Deferred promise not initialized') }

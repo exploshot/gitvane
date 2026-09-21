@@ -111,8 +111,8 @@ pub mod review_repository;
 pub use review_repository::{ReviewRepositoryPhase, ReviewRepositoryProgress};
 
 pub use dependency_insights::{
-    default_enabled_ecosystems, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
-    AdvisoryIdentifier, AdvisoryProvenance, AdvisoryRangeKind, AdvisorySeverity,
+    default_enabled_ecosystems, AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding,
+    AdvisoryFreshness, AdvisoryIdentifier, AdvisoryProvenance, AdvisoryRangeKind, AdvisorySeverity,
     AdvisorySeverityScale, AdvisorySourceKind, AdvisoryVersionRange, ConstraintKind,
     DeclaredConstraint, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
     DependencyInsight, DependencyInsightReport, DependencyInsightSelector,

@@ -15,6 +15,19 @@ const INVALID_RANGE: &str = "unsupported or invalid advisory version range";
 const REVISION_CHANGED: &str = "advisory corpus changed during comparison";
 const MATCH_OPERATION: &str = "dependency matcher";
 
+pub fn bundle_provenance(rows: &[DependencyInsight]) -> Result<Vec<AdvisoryBundleProvenance>> {
+    validate_population(rows)?;
+    let bundles: BTreeSet<_> =
+        rows.iter().map(|row| (row.identity.ecosystem, &row.provenance)).collect();
+    Ok(bundles
+        .into_iter()
+        .map(|(ecosystem, provenance)| AdvisoryBundleProvenance {
+            ecosystem,
+            provenance: provenance.clone(),
+        })
+        .collect())
+}
+
 pub fn match_pair(
     store: &mut AdvisoryStore,
     state: &mut SqliteConnection,

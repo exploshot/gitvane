@@ -457,13 +457,24 @@ impl AdvisorySourceKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AdvisoryProvenance {
     pub source: AdvisorySourceKind,
     pub bundle_revision_sha256: Option<String>,
     pub fetched_at_millis: Option<i64>,
     pub freshness: AdvisoryFreshness,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, Type,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct AdvisoryBundleProvenance {
+    pub ecosystem: Ecosystem,
+    pub provenance: AdvisoryProvenance,
 }
 
 impl Default for AdvisoryProvenance {
@@ -493,6 +504,8 @@ pub struct DependencyInsight {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DependencyComparison {
+    pub base_provenance: Vec<AdvisoryBundleProvenance>,
+    pub head_provenance: Vec<AdvisoryBundleProvenance>,
     pub introduced: Vec<AdvisoryIdentifier>,
     pub fixed: Vec<AdvisoryIdentifier>,
     pub unchanged: Vec<AdvisoryIdentifier>,
@@ -563,7 +576,7 @@ pub struct DependencyInsightReport {
     pub schema_version: u32,
     pub scope: DependencyAnalysisScope,
     pub insights: Vec<DependencyInsight>,
-    pub provenance: AdvisoryProvenance,
+    pub provenance: Vec<AdvisoryBundleProvenance>,
     pub truncated: bool,
 }
 

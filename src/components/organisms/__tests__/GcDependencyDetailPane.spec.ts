@@ -153,3 +153,29 @@ it('syncs only on explicit action and renders corpus freshness without a securit
   expect(wrapper.text()).not.toContain(DEPENDENCY_STATUS_COPY.clear)
   wrapper.unmount()
 })
+
+it('renders both comparison sides with distinct bundle revisions and freshness', async () => {
+  const store = useDependencyInsightsStore()
+  await store.select(dependencySelection())
+  const data = dependencyComparison()
+  for (const bundle of data.headProvenance) {
+    bundle.provenance.bundleRevisionSha256 = 'b'.repeat(64)
+    bundle.provenance.freshness = 'stale'
+  }
+  data.introduced = []
+  data.incomparable = [dependencyInsight().identity]
+  vi.mocked(api.compareDependencies).mockResolvedValue(data)
+  const wrapper = mount(GcDependencyDetailPane)
+  await wrapper.get('[data-compare]').trigger('click')
+  await flushPromises()
+  const sides = wrapper.findAll('[data-comparison-evidence]')
+  expect(sides.length).toBeGreaterThanOrEqual(2)
+  expect(sides[0]?.text()).toContain('a'.repeat(64))
+  expect(sides[0]?.text()).toContain('Fresh')
+  expect(sides[1]?.text()).toContain('b'.repeat(64))
+  expect(sides[1]?.text()).toContain('Stale')
+  for (const side of sides) expect(side.find('.text-green').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('no per-side advisory provenance')
+  expect(store.comparison.status).toBe('stale')
+  wrapper.unmount()
+})

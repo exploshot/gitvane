@@ -1,6 +1,6 @@
 import { commands } from '@/types/generated/bindings'
 import type {
-  AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
+  AdvisoryBundleProvenance, AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
   DependencyInsight, DependencyInsightReport, DependencyInsightSelector, Ecosystem, EcosystemAdvisoryCount, IpcError, Result, SyncAdvisoryCorpusRequest,
 } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_PAYLOAD_LIMITS as LIMIT } from '@/constants/dependencyInsights'
@@ -41,6 +41,15 @@ function provenance(value: unknown): boolean {
     && (value.fetchedAtMillis === null || count(value.fetchedAtMillis))
     && ['fresh', 'stale', 'absent', 'invalid'].includes(String(value.freshness))
     && (value.freshness !== 'fresh' || value.bundleRevisionSha256 !== null && value.fetchedAtMillis !== null)
+}
+function bundleKey(value: AdvisoryBundleProvenance): string {
+  const evidence = value.provenance
+  return JSON.stringify([value.ecosystem, evidence.source, evidence.bundleRevisionSha256, evidence.fetchedAtMillis, evidence.freshness])
+}
+function bundles(value: unknown): value is AdvisoryBundleProvenance[] {
+  if (!list(value, LIMIT.insights, (item) => fields(item) && ecosystem(item.ecosystem) && provenance(item.provenance))) return false
+  const keys = (value as AdvisoryBundleProvenance[]).map(bundleKey)
+  return new Set(keys).size === keys.length
 }
 function identifier(value: unknown): boolean {
   return fields(value) && text(value.primary, LIMIT.name)
@@ -87,11 +96,22 @@ function scope(value: unknown): value is DependencyAnalysisScope {
     && new Set(value.ecosystems).size === value.ecosystems.length
 }
 function report(value: unknown): value is DependencyInsightReport {
-  return fields(value) && value.schemaVersion === DEPENDENCY_INSIGHTS_SCHEMA_VERSION && scope(value.scope)
-    && list(value.insights, LIMIT.insights, insight) && provenance(value.provenance) && typeof value.truncated === 'boolean'
+  if (!fields(value) || value.schemaVersion !== DEPENDENCY_INSIGHTS_SCHEMA_VERSION || !scope(value.scope)
+    || !Array.isArray(value.insights) || value.insights.length > LIMIT.insights || !value.insights.every(insight)
+    || !bundles(value.provenance) || typeof value.truncated !== 'boolean') return false
+  const coverage = new Set(value.provenance.map(bundleKey))
+  const used = new Set<string>()
+  for (const row of value.insights) {
+    if (!value.scope.ecosystems.includes(row.identity.ecosystem)) return false
+    const key = bundleKey({ ecosystem: row.identity.ecosystem, provenance: row.provenance })
+    if (!coverage.has(key)) return false
+    used.add(key)
+  }
+  return used.size === coverage.size
 }
 function comparison(value: unknown): value is DependencyComparison {
-  return fields(value) && list(value.introduced, LIMIT.insights, identifier)
+  return fields(value) && bundles(value.baseProvenance) && bundles(value.headProvenance)
+    && list(value.introduced, LIMIT.insights, identifier)
     && list(value.fixed, LIMIT.insights, identifier) && list(value.unchanged, LIMIT.insights, identifier)
     && list(value.added, LIMIT.insights, identity) && list(value.removed, LIMIT.insights, identity)
     && list(value.incomparable, LIMIT.insights, identity)

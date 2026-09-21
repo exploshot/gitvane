@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use shared_errors::Result;
 use shared_types::dependency_insights::*;
 
-use crate::matcher::{identifier_groups, invalid, validate_population, validate_provenance};
+use crate::matcher::{bundle_provenance, identifier_groups, invalid, validate_provenance};
 
 const INVALID_COMPARISON: &str = "comparison evidence is inconsistent or exceeds its bound";
 type IdentityKey = (Ecosystem, String, Option<String>, PackageSource, String, String);
@@ -13,11 +13,13 @@ pub fn compare_dependencies(
     base: &[DependencyInsight],
     head: &[DependencyInsight],
 ) -> Result<DependencyComparison> {
-    validate_population(base)?;
-    validate_population(head)?;
+    let base_provenance = bundle_provenance(base)?;
+    let head_provenance = bundle_provenance(head)?;
     let base_groups = group(base);
     let head_groups = group(head);
     let mut result = DependencyComparison {
+        base_provenance,
+        head_provenance,
         introduced: Vec::new(),
         fixed: Vec::new(),
         unchanged: Vec::new(),

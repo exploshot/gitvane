@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import * as api from '@/api/dependencyInsights'
-import { dependencyInsight, dependencyScope } from './dependencyInsightsFixtures'
+import { dependencyComparison, dependencyInsight, dependencyScope } from './dependencyInsightsFixtures'
 import { DEPENDENCY_PAYLOAD_LIMITS } from '@/constants/dependencyInsights'
-import type { AdvisoryFreshness, IpcError } from '@/types/generated/bindings'
+import type { AdvisoryFreshness, DependencyInsightReport, IpcError } from '@/types/generated/bindings'
 
 const mocks = vi.hoisted(() => ({
   getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), analyzeDependencies: vi.fn(),
@@ -114,7 +114,7 @@ it('rejects the wrong exact version and selection generation', async () => {
   await expect(load()).rejects.toMatchObject({ ipcError: { code: 'validation' } })
   mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: {
     schemaVersion: 1, scope: { ...dependencyScope, generation: 0 }, insights: [dependencyInsight()],
-    provenance: dependencyInsight().provenance, truncated: false,
+    provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: false,
   } })
   await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
   expect(mocks.getDependencyInsight).toHaveBeenCalledTimes(1)
@@ -123,11 +123,70 @@ it('rejects the wrong exact version and selection generation', async () => {
 
 it('refuses reports for another selection even when revisions match', async () => {
   const data = { schemaVersion: 1, scope: { ...dependencyScope, selectionId: 'other-view' },
-    insights: [dependencyInsight()], provenance: dependencyInsight().provenance, truncated: false }
+    insights: [dependencyInsight()], provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: false }
   mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data })
   mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
   await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
   await expect(api.scanDependenciesOnline('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
   expect(mocks.analyzeDependencies).toHaveBeenCalledTimes(1)
   expect(mocks.scanDependenciesOnline).toHaveBeenCalledTimes(1)
+})
+
+it('preserves mixed report bundles and rejects missing duplicate contradictory or oversized evidence', async () => {
+  const npm = dependencyInsight()
+  const cargo = dependencyInsight('cargo-example')
+  cargo.identity.ecosystem = 'cratesIo'
+  cargo.identity.manifestPath = 'Cargo.toml'
+  cargo.provenance.bundleRevisionSha256 = 'b'.repeat(DEPENDENCY_PAYLOAD_LIMITS.digest)
+  cargo.provenance.freshness = 'stale'
+  cargo.status = 'stale'
+  const data: DependencyInsightReport = { schemaVersion: 1, scope: { ...dependencyScope, ecosystems: ['npm', 'cratesIo'] },
+    insights: [npm, cargo], provenance: [npm, cargo].map(row => ({ ecosystem: row.identity.ecosystem, provenance: row.provenance })), truncated: false }
+  mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data })
+  const result = await api.analyzeDependencies('/repo', data.scope)
+  expect(result.provenance.length).toBeGreaterThanOrEqual(2)
+  expect(result).toEqual(data)
+  mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
+  await expect(api.scanDependenciesOnline('/repo', data.scope)).resolves.toEqual(data)
+  for (const provenance of [undefined, npm.provenance, [], [data.provenance[0]],
+    [...data.provenance, data.provenance[0]],
+    data.provenance.map(bundle => ({ ...bundle, provenance: npm.provenance })),
+    Array.from({ length: DEPENDENCY_PAYLOAD_LIMITS.insights + 1 }, () => data.provenance[0]),
+  ]) {
+    mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: { ...data, provenance } })
+    await expect(api.analyzeDependencies('/repo', data.scope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  }
+  expect(mocks.analyzeDependencies.mock.calls.length).toBeGreaterThanOrEqual(8)
+})
+
+it('preserves different comparison sides and refuses missing or malformed side evidence', async () => {
+  const data = dependencyComparison()
+  for (const bundle of data.headProvenance) {
+    bundle.provenance.bundleRevisionSha256 = 'b'.repeat(DEPENDENCY_PAYLOAD_LIMITS.digest)
+    bundle.provenance.freshness = 'stale'
+  }
+  data.introduced = []
+  data.incomparable = [dependencyInsight().identity]
+  mocks.compareDependencies.mockResolvedValue({ status: 'ok', data })
+  const result = await api.compareDependencies('/repo', dependencyScope)
+  expect(result.baseProvenance.length + result.headProvenance.length).toBeGreaterThanOrEqual(2)
+  expect(result).toEqual(data)
+  for (const change of [{ baseProvenance: undefined }, { headProvenance: undefined },
+    { headProvenance: [{ ecosystem: 'unrecognized', provenance: dependencyInsight().provenance }] },
+    { baseProvenance: [...data.baseProvenance, ...data.baseProvenance] },
+  ]) {
+    mocks.compareDependencies.mockResolvedValue({ status: 'ok', data: { ...data, ...change } })
+    await expect(api.compareDependencies('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  }
+  expect(mocks.compareDependencies.mock.calls.length).toBeGreaterThanOrEqual(5)
+})
+
+it('accepts an empty report only with empty provenance', async () => {
+  const data = { schemaVersion: 1, scope: dependencyScope, insights: [], provenance: [], truncated: false }
+  mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data })
+  await expect(api.analyzeDependencies('/repo', dependencyScope)).resolves.toEqual(data)
+  mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: { ...data,
+    provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }] } })
+  await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
+  expect(mocks.analyzeDependencies).toHaveBeenCalledTimes(2)
 })

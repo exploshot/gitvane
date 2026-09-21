@@ -51,7 +51,7 @@ function report(): DependencyInsightReport {
   const insight = dependencyInsight()
   const byteStart = CONTENT.indexOf(insight.declared.raw)
   insight.declared.span = { byteStart, byteEnd: byteStart + insight.declared.raw.length, line: 1, column: byteStart + 1 }
-  return { schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION, scope, insights: [insight], provenance: insight.provenance, truncated: false }
+  return { schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION, scope, insights: [insight], provenance: [{ ecosystem: insight.identity.ecosystem, provenance: insight.provenance }], truncated: false }
 }
 function history() {
   return mount(GcRepositoryDiffPanel, {
@@ -154,7 +154,7 @@ describe('dependency integration', () => {
     const nextHead = 'c'.repeat(40)
     const nextReport = report()
     nextReport.scope = { ...scope, headRevision: nextHead }
-    nextReport.provenance = { ...nextReport.provenance, freshness: 'stale' }
+    for (const row of nextReport.insights) { row.provenance.freshness = 'stale'; row.status = 'stale' }
     commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({ status: 'ok', data: { ...nextReport, scope: requestScope } }))
     await wrapper.setProps({ context: { ...context, headRevision: nextHead } })
     await flushPromises()
@@ -266,7 +266,9 @@ describe('dependency integration', () => {
 
   it.each(['stale', 'truncated'])('keeps cached %s report selections non-green', async state => {
     const data = report()
-    if (state === 'stale') data.provenance = { ...data.provenance, freshness: 'stale' }
+    if (state === 'stale') {
+      for (const row of data.insights) { row.provenance.freshness = 'stale'; row.status = 'stale' }
+    }
     else data.truncated = true
     commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({ status: 'ok', data: { ...data, scope: requestScope } }))
     const wrapper = history()
@@ -332,5 +334,35 @@ it('a lockfile token selects its exact version through popover and details', asy
   await flushPromises()
   expect(useDependencyInsightsStore().selection?.version).toBe('2.0.0')
   expect(useDependencyInsightsStore().detail.data?.resolved?.version).toBe('2.0.0')
+  expect(commands.getDependencyInsight).not.toHaveBeenCalled()
+})
+
+it('keeps each bundle freshness on its token popover and cached detail selection', async () => {
+  const data = report()
+  const cargo = dependencyInsight('cargo-example')
+  cargo.identity.ecosystem = 'cratesIo'
+  cargo.identity.manifestPath = 'Cargo.toml'
+  cargo.provenance.bundleRevisionSha256 = 'b'.repeat(64)
+  cargo.provenance.freshness = 'stale'
+  cargo.status = 'stale'
+  data.insights.push(cargo)
+  data.provenance.push({ ecosystem: cargo.identity.ecosystem, provenance: cargo.provenance })
+  commands.analyzeDependencies.mockImplementationOnce((_repo: string, requestScope: DependencyAnalysisScope) => Promise.resolve({
+    status: 'ok', data: { ...data, scope: requestScope },
+  }))
+  const wrapper = history()
+  await flushPromises()
+  expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('stale')
+  const tokens = wrapper.findAll('[data-dependency-token]')
+  expect(tokens.length).toBeGreaterThanOrEqual(1)
+  await wrapper.get('[data-dependency-token]').trigger('click')
+  await flushPromises()
+  const popover = wrapper.getComponent(GcDependencyPopover)
+  expect(popover.props('insight')?.provenance).toEqual(dependencyInsight().provenance)
+  expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('clear')
+  popover.vm.$emit('details', dependencyInsight().identity)
+  await flushPromises()
+  expect(useDependencyInsightsStore().detail.status).toBe('clear')
+  expect(useDependencyInsightsStore().detail.data?.provenance).toEqual(dependencyInsight().provenance)
   expect(commands.getDependencyInsight).not.toHaveBeenCalled()
 })

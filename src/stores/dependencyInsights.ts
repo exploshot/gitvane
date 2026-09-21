@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import * as api from '@/api/dependencyInsights'
 import {
-  DEPENDENCY_DETAIL_COPY, DEPENDENCY_GENERATION_INITIAL, DEPENDENCY_GENERATION_STEP,
+  dependencyEvidenceStatus, DEPENDENCY_DETAIL_COPY, DEPENDENCY_GENERATION_INITIAL, DEPENDENCY_GENERATION_STEP,
 } from '@/constants/dependencyInsights'
 import type { DependencyTokenInteraction, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
 import type {
@@ -110,7 +110,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       try {
         const data = await api.compareDependencies(selected.repoPath, selected.scope)
         if (selectionGeneration !== this.requestGeneration || generation !== this.comparisonGeneration) return
-        this.comparison = { status: 'unknown', data, message: DEPENDENCY_DETAIL_COPY.comparisonUnverified, refusal: null }
+        this.comparison = { status: dependencyEvidenceStatus([...data.baseProvenance, ...data.headProvenance]), data, message: DEPENDENCY_DETAIL_COPY.comparisonEvidence, refusal: null }
       } catch (reason: unknown) {
         if (selectionGeneration === this.requestGeneration && generation === this.comparisonGeneration) this.comparison = failed(reason)
       }
@@ -125,7 +125,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       try {
         const data = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(selected.repoPath, selected.scope)
         if (selectionGeneration !== this.requestGeneration || generation !== this.reportGeneration) return
-        this.report = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
+        this.report = { status: dependencyEvidenceStatus(data.provenance), data, message: null, refusal: null }
       } catch (reason: unknown) {
         if (selectionGeneration === this.requestGeneration && generation === this.reportGeneration) this.report = failed(reason)
       }

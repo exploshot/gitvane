@@ -1,14 +1,14 @@
 use serde_json::json;
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{
-    AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness, AdvisoryIdentifier,
-    AdvisoryProvenance, AdvisorySeverity, AdvisorySeverityScale, AdvisorySourceKind,
-    AdvisoryVersionRange, AppSettings, ConstraintKind, DeclaredConstraint, DependencyAnalysisScope,
-    DependencyComparison, DependencyIdentity, DependencyInsight, DependencyInsightReport,
-    DependencyInsightSettings, DependencyInsightStatus, Ecosystem, EcosystemAdvisoryCount,
-    PackageSource, ReleaseAvailability, ReleaseState, ResolutionState, ResolvedVersion, SourceSpan,
-    SurfaceDensity, SyncAdvisoryCorpusRequest, TransmittablePackageName,
-    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS,
+    AdvisoryBundleProvenance, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
+    AdvisoryIdentifier, AdvisoryProvenance, AdvisorySeverity, AdvisorySeverityScale,
+    AdvisorySourceKind, AdvisoryVersionRange, AppSettings, ConstraintKind, DeclaredConstraint,
+    DependencyAnalysisScope, DependencyComparison, DependencyIdentity, DependencyInsight,
+    DependencyInsightReport, DependencyInsightSettings, DependencyInsightStatus, Ecosystem,
+    EcosystemAdvisoryCount, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState,
+    ResolvedVersion, SourceSpan, SurfaceDensity, SyncAdvisoryCorpusRequest,
+    TransmittablePackageName, ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS,
     DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
     DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEMS, DEPENDENCY_ECOSYSTEM_COUNT,
     DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_INSIGHT_STATUSES,
@@ -345,7 +345,10 @@ fn a_report_round_trips_in_camel_case_and_refuses_snake_case_keys() {
             ecosystems: vec![Ecosystem::Npm],
         },
         insights: vec![sample_insight()],
-        provenance: AdvisoryProvenance::default(),
+        provenance: vec![AdvisoryBundleProvenance {
+            ecosystem: Ecosystem::Npm,
+            provenance: sample_insight().provenance,
+        }],
         truncated: false,
     };
     assert!(report.insights.len() <= MAX_DEPENDENCY_INSIGHTS);
@@ -361,7 +364,7 @@ fn a_report_round_trips_in_camel_case_and_refuses_snake_case_keys() {
     assert_eq!(insight["findings"][0]["severity"]["kind"], json!("known"));
     assert_eq!(insight["findings"][0]["sourceLicence"], json!("CC-BY-4.0"));
     assert_eq!(insight["provenance"]["source"], json!(OSV_BULK_EXPORT_SOURCE_NAME));
-    assert_eq!(encoded["provenance"]["freshness"], json!("absent"));
+    assert_eq!(encoded["provenance"][0]["provenance"]["freshness"], json!("fresh"));
 
     let decoded =
         serde_json::from_value::<DependencyInsightReport>(encoded).expect("decode report");
@@ -518,6 +521,8 @@ fn corpus_status_and_sync_request_carry_the_bundle_digest_and_per_ecosystem_coun
 #[test]
 fn an_empty_comparison_round_trips_and_the_ingest_limits_bound_one_another() {
     let comparison = DependencyComparison {
+        base_provenance: Vec::new(),
+        head_provenance: Vec::new(),
         introduced: vec![AdvisoryIdentifier::canonical("GHSA-aaaa", ["CVE-2024-0003".to_owned()])],
         fixed: Vec::new(),
         unchanged: Vec::new(),
@@ -587,4 +592,36 @@ fn full_selector_rejects_unbounded_and_escaping_paths() {
     selector.identity = registry_identity();
     selector.version = Some("v".repeat(MAX_DEPENDENCY_VERSION_BYTES + 1));
     selector.validated().expect_err("version cap");
+}
+
+#[test]
+fn comparison_provenance_round_trips_each_side_and_requires_both_fields() {
+    let base = AdvisoryBundleProvenance {
+        ecosystem: Ecosystem::Npm,
+        provenance: sample_insight().provenance,
+    };
+    let mut head = base.clone();
+    head.provenance.bundle_revision_sha256 = Some("b".repeat(ADVISORY_BUNDLE_DIGEST_HEX_LENGTH));
+    head.provenance.freshness = AdvisoryFreshness::Stale;
+    let comparison = DependencyComparison {
+        base_provenance: vec![base],
+        head_provenance: vec![head],
+        introduced: Vec::new(),
+        fixed: Vec::new(),
+        unchanged: Vec::new(),
+        added: Vec::new(),
+        removed: Vec::new(),
+        incomparable: vec![registry_identity()],
+    };
+    let encoded = serde_json::to_value(&comparison).expect("encode");
+    let decoded: DependencyComparison = serde_json::from_value(encoded.clone()).expect("decode");
+    assert!(decoded.base_provenance.len() + decoded.head_provenance.len() >= 2);
+    assert_eq!(decoded, comparison);
+    assert_ne!(decoded.base_provenance, decoded.head_provenance);
+    let mut missing = encoded.clone();
+    missing.as_object_mut().expect("object").remove("baseProvenance");
+    serde_json::from_value::<DependencyComparison>(missing).expect_err("base required");
+    let mut missing = encoded;
+    missing.as_object_mut().expect("object").remove("headProvenance");
+    serde_json::from_value::<DependencyComparison>(missing).expect_err("head required");
 }

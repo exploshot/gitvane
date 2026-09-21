@@ -1,0 +1,135 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use serde::Deserialize;
+use shared_errors::Result;
+use shared_types::dependency_insights::{
+    PackageSource, ResolvedVersion, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_PATH_BYTES,
+    MAX_DEPENDENCY_VERSION_BYTES,
+};
+use toml::Spanned;
+
+use super::{
+    input,
+    manifest::{self, Declaration},
+    CargoLockfile,
+};
+
+const MIN_CARGO_LOCK_VERSION: i64 = 1;
+const MAX_CARGO_LOCK_VERSION: i64 = 4;
+const CRATES_IO_GIT_INDEX: &str = "registry+https://github.com/rust-lang/crates.io-index";
+const CRATES_IO_SPARSE_INDEX: &str = "sparse+https://index.crates.io/";
+const INVALID_LOCKFILE: &str = "invalid Cargo lockfile structure";
+const UNSUPPORTED_LOCK_VERSION: &str = "unsupported Cargo lockfile version";
+const INVALID_LOCK_PACKAGE: &str = "invalid or duplicate Cargo lockfile package";
+const INVALID_REQUIREMENT: &str = "invalid Cargo dependency requirement";
+
+const _: () = assert!(MIN_CARGO_LOCK_VERSION <= MAX_CARGO_LOCK_VERSION);
+
+#[derive(Deserialize)]
+struct Lockfile {
+    version: Option<i64>,
+    package: Option<Vec<Package>>,
+    root: Option<Package>,
+}
+
+#[derive(Deserialize)]
+struct Package {
+    name: String,
+    version: Spanned<String>,
+    source: Option<String>,
+    dependencies: Option<Vec<String>>,
+}
+
+pub(super) struct LockedPackage {
+    pub package_source: PackageSource,
+    pub resolved: ResolvedVersion,
+    version: semver::Version,
+}
+
+pub(super) type LockedPackages = BTreeMap<String, Vec<LockedPackage>>;
+
+pub(super) fn parse(input: CargoLockfile<'_>) -> Result<LockedPackages> {
+    input::validate_document(input.text)
+        .map_err(|detail| input::lockfile_error(input.path, detail))?;
+    let lock: Lockfile = toml::from_str(input.text)
+        .map_err(|_| input::lockfile_error(input.path, INVALID_LOCKFILE))?;
+    if lock.version.is_some_and(|version| {
+        !(MIN_CARGO_LOCK_VERSION..=MAX_CARGO_LOCK_VERSION).contains(&version)
+    }) {
+        return Err(input::lockfile_error(input.path, UNSUPPORTED_LOCK_VERSION));
+    }
+    if lock.package.is_none() && lock.root.is_none() {
+        return Err(input::lockfile_error(input.path, INVALID_LOCKFILE));
+    }
+    let mut packages = BTreeMap::<String, Vec<LockedPackage>>::new();
+    let mut seen = BTreeSet::new();
+    let source_map = input::SourceMap::new(input.text);
+    for package in lock.package.into_iter().flatten().chain(lock.root) {
+        if seen.len() >= MAX_DEPENDENCY_INSIGHTS {
+            return Err(input::lockfile_error(input.path, input::DEPENDENCY_LIMIT));
+        }
+        manifest::validate_name(&package.name, input.path)
+            .map_err(|_| input::lockfile_error(input.path, INVALID_LOCK_PACKAGE))?;
+        if package.version.get_ref().len() > MAX_DEPENDENCY_VERSION_BYTES
+            || package.source.as_ref().is_some_and(|source| {
+                source.len() > MAX_DEPENDENCY_PATH_BYTES || source.chars().any(char::is_control)
+            })
+        {
+            return Err(input::lockfile_error(input.path, INVALID_LOCK_PACKAGE));
+        }
+        if package.dependencies.as_ref().is_some_and(|dependencies| {
+            dependencies.len() > MAX_DEPENDENCY_INSIGHTS
+                || dependencies.iter().any(|dependency| {
+                    dependency.is_empty()
+                        || dependency.len() > MAX_DEPENDENCY_PATH_BYTES
+                        || dependency.chars().any(char::is_control)
+                })
+        }) {
+            return Err(input::lockfile_error(input.path, INVALID_LOCK_PACKAGE));
+        }
+        let version = semver::Version::parse(package.version.get_ref())
+            .map_err(|_| input::lockfile_error(input.path, INVALID_LOCK_PACKAGE))?;
+        if !seen.insert((package.name.clone(), version.clone(), package.source.clone())) {
+            return Err(input::lockfile_error(input.path, INVALID_LOCK_PACKAGE));
+        }
+        let span = source_map
+            .span(package.version.span())
+            .map_err(|detail| input::lockfile_error(input.path, detail))?;
+        let resolved = ResolvedVersion {
+            version: package.version.into_inner(),
+            span: Some(span),
+            lockfile_path: input.path.to_owned(),
+        };
+        packages.entry(package.name).or_default().push(LockedPackage {
+            package_source: classify_source(package.source.as_deref()),
+            resolved,
+            version,
+        });
+    }
+    Ok(packages)
+}
+
+fn classify_source(source: Option<&str>) -> PackageSource {
+    match source {
+        None => PackageSource::Path,
+        Some(CRATES_IO_GIT_INDEX | CRATES_IO_SPARSE_INDEX) => PackageSource::Registry,
+        Some(source) if source.starts_with("git+") => PackageSource::Git,
+        Some(source) if source.starts_with("registry+") || source.starts_with("sparse+") => {
+            PackageSource::PrivateRegistry
+        }
+        Some(_) => PackageSource::Unsupported,
+    }
+}
+
+pub(super) fn resolve<'a>(
+    declaration: &Declaration,
+    packages: &'a LockedPackages,
+    path: &str,
+) -> Result<Vec<&'a LockedPackage>> {
+    let requirement = semver::VersionReq::parse(&declaration.requirement)
+        .map_err(|_| input::manifest_error(path, INVALID_REQUIREMENT))?;
+    let Some(candidates) = packages.get(&declaration.name) else {
+        return Ok(Vec::new());
+    };
+    Ok(candidates.iter().filter(|package| requirement.matches(&package.version)).collect())
+}

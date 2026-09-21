@@ -1,0 +1,6 @@
+[workspace]
+members = ["crates/member"]
+
+[workspace.dependencies]
+renamed = { package = "serde", version = "1", features = ["derive"] }
+private = { version = "1", registry = "internal" }

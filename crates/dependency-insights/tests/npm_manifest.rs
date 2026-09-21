@@ -1,0 +1,417 @@
+use dependency_insights::npm::{
+    parse_manifest, NpmLockfile, RegistryContext, RegistryProvenance, MAX_NPM_DOCUMENT_BYTES,
+    MAX_NPM_DOCUMENT_DEPTH, MAX_NPM_DOCUMENT_NODES,
+};
+use shared_errors::{DependencyInsightsRejection, Error};
+use shared_types::dependency_insights::{
+    ConstraintKind, DependencyInsight, DependencyInsightStatus, PackageSource, ResolutionState,
+    TransmittablePackageName,
+};
+
+const MANIFEST: &str = r#"{
+  "description": "Unicode λ and misleading dependencies text",
+  "dependencies": {"react": "^18.0.0", "@scope/widgets": "~2.0.0"},
+  "devDependencies": {"tool": "3.0.0"},
+  "optionalDependencies": {"platform": "*"}
+}"#;
+const PNPM: &str = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react:\n        specifier: ^18.0.0\n        version: 18.3.1(peer@1.0.0)\n      '@scope/widgets':\n        specifier: ~2.0.0\n        version: 2.0.7\n    devDependencies:\n      tool:\n        specifier: 3.0.0\n        version: 3.0.0\n    optionalDependencies:\n      platform:\n        specifier: '*'\n        version: 4.0.1\n";
+
+fn public_registry() -> RegistryContext {
+    RegistryContext { default: RegistryProvenance::PublicNpm, ..RegistryContext::default() }
+}
+
+fn parse(manifest: &str, lock: Option<&str>) -> Vec<DependencyInsight> {
+    let lockfile = lock.map(|text| NpmLockfile { path: "pnpm-lock.yaml", bytes: text.as_bytes() });
+    let rows = parse_manifest("package.json", manifest.as_bytes(), lockfile, &public_registry())
+        .expect("valid fixture");
+    assert_population(manifest, &rows);
+    rows
+}
+
+fn assert_population(manifest: &str, rows: &[DependencyInsight]) {
+    let manifest: serde_json::Value = serde_json::from_str(manifest).expect("manifest fixture");
+    let count: usize = ["dependencies", "devDependencies", "optionalDependencies"]
+        .iter()
+        .filter_map(|section| manifest.get(section))
+        .map(|section| section.as_object().expect("dependency object").len())
+        .sum();
+    assert!(count > 0);
+    assert!(rows.len() >= count);
+}
+
+#[test]
+fn package_json_direct_dependencies_carry_byte_spans() {
+    let rows = parse(MANIFEST, None);
+    for row in &rows {
+        let span = row.declared.span.as_ref().expect("constraint span");
+        let prefix = &MANIFEST.as_bytes()[..span.byte_start as usize];
+        assert_eq!(span.line as usize, prefix.iter().filter(|byte| **byte == b'\n').count() + 1);
+        assert_eq!(&MANIFEST[span.byte_start as usize..span.byte_end as usize], row.declared.raw);
+        assert_eq!(row.status, DependencyInsightStatus::Unknown);
+    }
+    let escaped = r#"{"dependencies":{"re\u0061ct":"\u005e18.0.0"},"scripts":{"dependencies":{"react":"false"}}}"#;
+    let rows = parse(escaped, None);
+    let span = rows[0].declared.span.as_ref().expect("escaped string span");
+    assert_eq!(&escaped[span.byte_start as usize..span.byte_end as usize], r"\u005e18.0.0");
+    assert_eq!(rows[0].declared.raw, "^18.0.0");
+}
+
+#[test]
+fn pnpm_lock_resolves_exact_versions_for_direct_dependencies() {
+    let rows = parse(MANIFEST, Some(PNPM));
+    for row in &rows {
+        assert_eq!(row.resolution_state, ResolutionState::Resolved);
+        assert!(row.resolved.is_some());
+        assert_eq!(row.status, DependencyInsightStatus::Unknown);
+    }
+    let react = rows.iter().find(|row| row.identity.name == "react").expect("react");
+    assert_eq!(react.resolved.as_ref().expect("version").version, "18.3.1");
+    for (version, body) in [
+        ("5.4", "dependencies:\n  react: /react/18.3.1_peer@1.0.0\n"),
+        ("6.0", "importers:\n  .:\n    dependencies:\n      react:\n        version: 18.3.1(peer@1.0.0)\n"),
+    ] {
+        let lock = format!("lockfileVersion: {version}\n{body}");
+        let rows = parse(r#"{"dependencies":{"react":"^18"}}"#, Some(&lock));
+        assert_eq!(rows[0].resolved.as_ref().expect("legacy version").version, "18.3.1");
+    }
+}
+
+#[test]
+fn npm_alias_specifier_resolves_to_aliased_package_identity() {
+    let manifest = r#"{"dependencies":{"compat":"npm:@scope/widgets@^2.0.0"}}"#;
+    let lock = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      compat:\n        specifier: npm:@scope/widgets@^2.0.0\n        version: '@scope/widgets@2.1.0'\n";
+    let rows = parse(manifest, Some(lock));
+    assert_eq!(rows[0].identity.name, "@scope/widgets");
+    assert_eq!(rows[0].identity.alias_of.as_deref(), Some("@scope/widgets"));
+    assert_eq!(rows[0].resolved.as_ref().expect("alias version").version, "2.1.0");
+    assert_eq!(
+        TransmittablePackageName::try_from_identity(&rows[0].identity)
+            .expect("public identity")
+            .as_str(),
+        "@scope/widgets"
+    );
+}
+
+#[test]
+fn workspace_package_json_resolves_against_pnpm_workspace_root() {
+    let manifest = r#"{"dependencies":{"react":"^18.0.0","local":"workspace:*"}}"#;
+    let lock = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react:\n        version: 19.0.0\n  packages/ui:\n    dependencies:\n      react:\n        version: 18.3.1\n      local:\n        version: link:../local\n";
+    let rows = parse_manifest(
+        "frontend/packages/ui/package.json",
+        manifest.as_bytes(),
+        Some(NpmLockfile { path: "frontend/pnpm-lock.yaml", bytes: lock.as_bytes() }),
+        &public_registry(),
+    )
+    .expect("workspace fixture");
+    assert_population(manifest, &rows);
+    for row in &rows {
+        assert_eq!(row.identity.workspace_root, "frontend");
+        assert_eq!(row.identity.manifest_path, "frontend/packages/ui/package.json");
+    }
+    let react = rows.iter().find(|row| row.identity.name == "react").expect("react");
+    assert_eq!(react.resolved.as_ref().expect("workspace version").version, "18.3.1");
+    let local = rows.iter().find(|row| row.identity.name == "local").expect("local");
+    assert_eq!(local.identity.source, PackageSource::Path);
+    assert_eq!(local.declared.kind, ConstraintKind::Workspace);
+    assert_eq!(local.resolution_state, ResolutionState::UnsupportedSource);
+}
+
+#[test]
+fn git_and_file_specifiers_yield_unsupported_source_uncertainty() {
+    let manifest = r#"{"dependencies":{"git-package":"git+https://host/repo.git#abcdef","local":"file:../local","workspace":"workspace:*","shortcut":"owner/repo"}}"#;
+    let rows = parse(manifest, None);
+    for row in &rows {
+        assert!(matches!(row.identity.source, PackageSource::Git | PackageSource::Path));
+        assert_eq!(row.resolution_state, ResolutionState::UnsupportedSource);
+        assert_eq!(row.status, DependencyInsightStatus::Unsupported);
+        assert!(row.resolved.is_none());
+        assert!(TransmittablePackageName::try_from_identity(&row.identity).is_err());
+    }
+}
+
+#[test]
+fn missing_pnpm_lock_yields_unresolved_not_manifest_range() {
+    let rows = parse(MANIFEST, None);
+    for row in &rows {
+        assert_eq!(row.resolution_state, ResolutionState::LockfileMissing);
+        assert!(row.resolved.is_none());
+        assert!(!row.status.is_clear());
+    }
+}
+
+#[test]
+fn malformed_pnpm_lock_yields_typed_parse_rejection() {
+    let cases = [
+        "lockfileVersion: '9.0'\nimporters: [",
+        "lockfileVersion: '99.0'\nimporters: {}",
+        "lockfileVersion: '9.0'\nimporters: {}\nimporters: {}",
+        "lockfileVersion: '9.0'\nimporters: []",
+        "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react:\n        version: ^18.0.0",
+        "lockfileVersion: '9.0'\nimporters: {}\n---\nother: document",
+    ];
+    let mut rejected = 0;
+    for lock in cases {
+        let error = parse_manifest(
+            "package.json",
+            MANIFEST.as_bytes(),
+            Some(NpmLockfile { path: "pnpm-lock.yaml", bytes: lock.as_bytes() }),
+            &public_registry(),
+        )
+        .expect_err("invalid YAML lock");
+        assert!(matches!(
+            error,
+            Error::DependencyInsights {
+                reason: DependencyInsightsRejection::LockfileParseFailed { .. }
+            }
+        ));
+        rejected += 1;
+    }
+    assert!(rejected >= 5);
+}
+
+#[test]
+fn duplicate_versions_of_one_package_are_all_reported() {
+    let manifest = r#"{"dependencies":{"react":"^18","react-next":"npm:react@^19"}}"#;
+    let lock = "lockfileVersion: '9.0'\nimporters:\n  .:\n    dependencies:\n      react:\n        version: 18.3.1\n      react-next:\n        version: react@19.0.0\n";
+    let rows = parse(manifest, Some(lock));
+    let versions: std::collections::BTreeSet<_> = rows
+        .iter()
+        .map(|row| {
+            assert_eq!(row.identity.name, "react");
+            row.resolved.as_ref().expect("exact version").version.as_str()
+        })
+        .collect();
+    assert_eq!(versions, ["18.3.1", "19.0.0"].into_iter().collect());
+}
+
+#[test]
+fn package_lock_versions_resolve_public_and_private_sources() {
+    let manifest = r#"{"dependencies":{"react":"^18","secret":"^1"}}"#;
+    let mut inspected = 0;
+    for version in 1..=3 {
+        let entries = if version == 1 {
+            r#""dependencies":{"react":{"version":"18.3.1","resolved":"https://registry.npmjs.org/react/-/react-18.3.1.tgz"},"secret":{"version":"1.0.0","resolved":"https://private.example/secret.tgz"}}"#
+        } else {
+            r#""packages":{"":{"dependencies":{"react":"^18","secret":"^1"}},"node_modules/react":{"version":"18.3.1","resolved":"https://registry.npmjs.org/react/-/react-18.3.1.tgz"},"node_modules/secret":{"version":"1.0.0","resolved":"https://private.example/secret.tgz"}}"#
+        };
+        let lock = format!("{{\"lockfileVersion\":{version},{entries}}}");
+        let rows = parse_manifest(
+            "package.json",
+            manifest.as_bytes(),
+            Some(NpmLockfile { path: "package-lock.json", bytes: lock.as_bytes() }),
+            &RegistryContext::default(),
+        )
+        .expect("npm lock fixture");
+        assert_population(manifest, &rows);
+        let public = rows.iter().find(|row| row.identity.name == "react").expect("public");
+        assert_eq!(public.resolution_state, ResolutionState::Resolved);
+        let private = rows.iter().find(|row| row.identity.name == "secret").expect("private");
+        assert_eq!(private.identity.source, PackageSource::PrivateRegistry);
+        assert_eq!(private.resolution_state, ResolutionState::UnsupportedSource);
+        assert!(TransmittablePackageName::try_from_identity(&private.identity).is_err());
+        inspected += rows.len();
+    }
+    assert!(inspected >= 6);
+}
+
+#[test]
+fn registry_context_never_assumes_unproven_public_provenance() {
+    for registry in [
+        RegistryContext::default(),
+        RegistryContext { default: RegistryProvenance::Private, ..RegistryContext::default() },
+    ] {
+        let rows = parse_manifest(
+            "package.json",
+            MANIFEST.as_bytes(),
+            Some(NpmLockfile { path: "pnpm-lock.yaml", bytes: PNPM.as_bytes() }),
+            &registry,
+        )
+        .expect("unknown registry fixture");
+        assert_population(MANIFEST, &rows);
+        for row in &rows {
+            assert_eq!(row.resolution_state, ResolutionState::UnsupportedSource);
+            assert!(TransmittablePackageName::try_from_identity(&row.identity).is_err());
+            assert!(!row.status.is_clear());
+        }
+    }
+}
+
+#[test]
+fn pnpm_private_tarball_and_scoped_registry_are_not_transmittable() {
+    let lock = format!("{PNPM}packages:\n  react@18.3.1:\n    resolution:\n      tarball: https://private.example/react.tgz\n");
+    let mut registry = public_registry();
+    registry.scopes.insert("@scope".to_owned(), RegistryProvenance::Private);
+    let rows = parse_manifest(
+        "package.json",
+        MANIFEST.as_bytes(),
+        Some(NpmLockfile { path: "pnpm-lock.yaml", bytes: lock.as_bytes() }),
+        &registry,
+    )
+    .expect("private fixture");
+    assert_population(MANIFEST, &rows);
+    let private: Vec<_> =
+        rows.iter().filter(|row| row.identity.source == PackageSource::PrivateRegistry).collect();
+    assert!(private.len() >= 2);
+    for row in private {
+        assert!(TransmittablePackageName::try_from_identity(&row.identity).is_err());
+        assert_eq!(row.resolution_state, ResolutionState::UnsupportedSource);
+    }
+}
+
+#[test]
+fn document_budgets_reject_oversize_depth_nodes_and_yaml_expansion() {
+    let oversized = vec![b' '; MAX_NPM_DOCUMENT_BYTES + 1];
+    let deep = format!(
+        "{}null{}",
+        "[".repeat(MAX_NPM_DOCUMENT_DEPTH + 1),
+        "]".repeat(MAX_NPM_DOCUMENT_DEPTH + 1)
+    );
+    let broad = format!("[{}]", vec!["null"; MAX_NPM_DOCUMENT_NODES + 1].join(","));
+    let mut rejected = 0;
+    for bytes in [&oversized[..], deep.as_bytes(), broad.as_bytes()] {
+        let error = parse_manifest("package.json", bytes, None, &public_registry())
+            .expect_err("budget rejection");
+        assert!(matches!(
+            error,
+            Error::DependencyInsights {
+                reason: DependencyInsightsRejection::ManifestParseFailed { .. }
+            }
+        ));
+        rejected += 1;
+    }
+    assert!(rejected >= 3);
+    let yaml = format!(
+        "lockfileVersion: '9.0'\nimporters: {{}}\nseed: &seed [a, b, c, d]\nexpanded: [{}]\n",
+        vec!["*seed"; MAX_NPM_DOCUMENT_NODES].join(",")
+    );
+    let error = parse_manifest(
+        "package.json",
+        MANIFEST.as_bytes(),
+        Some(NpmLockfile { path: "pnpm-lock.yaml", bytes: yaml.as_bytes() }),
+        &public_registry(),
+    )
+    .expect_err("bounded alias expansion");
+    assert!(matches!(
+        error,
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::LockfileParseFailed { .. }
+        }
+    ));
+}
+
+#[test]
+fn traversal_duplicate_keys_and_sibling_workspaces_are_rejected() {
+    let mut rejected = 0;
+    for path in [
+        "../package.json",
+        "/package.json",
+        "folder/../package.json",
+        "C:/package.json",
+        "folder\\package.json",
+    ] {
+        assert!(parse_manifest(path, MANIFEST.as_bytes(), None, &public_registry()).is_err());
+        rejected += 1;
+    }
+    assert!(rejected >= 5);
+    assert!(parse_manifest(
+        "package.json",
+        br#"{"dependencies":{"react":"1.0.0","react":"2.0.0"}}"#,
+        None,
+        &public_registry()
+    )
+    .is_err());
+    assert!(parse_manifest(
+        "frontend-other/package.json",
+        MANIFEST.as_bytes(),
+        Some(NpmLockfile { path: "frontend/pnpm-lock.yaml", bytes: PNPM.as_bytes() }),
+        &public_registry()
+    )
+    .is_err());
+}
+
+#[test]
+fn npm_lock_alias_and_workspace_links_preserve_identity() {
+    let manifest = r#"{"dependencies":{"compat":"npm:react@^18","local":"workspace:*"}}"#;
+    let lock = br#"{"lockfileVersion":3,"packages":{"node_modules/compat":{"name":"react","version":"18.3.1","resolved":"https://registry.npmjs.org/react/-/react-18.3.1.tgz"},"node_modules/local":{"link":true,"resolved":"packages/local"}}}"#;
+    let rows = parse_manifest(
+        "packages/ui/package.json",
+        manifest.as_bytes(),
+        Some(NpmLockfile { path: "package-lock.json", bytes: lock }),
+        &RegistryContext::default(),
+    )
+    .expect("npm workspace alias");
+    assert_population(manifest, &rows);
+    let alias = rows.iter().find(|row| row.identity.name == "react").expect("alias");
+    assert_eq!(alias.resolved.as_ref().expect("alias version").version, "18.3.1");
+    assert_eq!(alias.identity.alias_of.as_deref(), Some("react"));
+    let local = rows.iter().find(|row| row.identity.name == "local").expect("local");
+    assert_eq!(local.identity.source, PackageSource::Path);
+    assert_eq!(local.resolution_state, ResolutionState::UnsupportedSource);
+    let legacy =
+        br#"{"lockfileVersion":1,"dependencies":{"compat":{"version":"npm:react@18.3.1"}}}"#;
+    let manifest = r#"{"dependencies":{"compat":"npm:react@^18"}}"#;
+    let rows = parse_manifest(
+        "package.json",
+        manifest.as_bytes(),
+        Some(NpmLockfile { path: "npm-shrinkwrap.json", bytes: legacy }),
+        &public_registry(),
+    )
+    .expect("shrinkwrap alias");
+    assert_population(manifest, &rows);
+    assert_eq!(rows[0].resolution_state, ResolutionState::Resolved);
+    assert_eq!(rows[0].identity.name, "react");
+}
+
+#[test]
+fn invalid_package_lock_and_invalid_manifests_are_typed_failures() {
+    let mut rejected = 0;
+    for lock in [
+        r#"{"lockfileVersion":4,"packages":{}}"#,
+        r#"{"lockfileVersion":3,"packages":[]}"#,
+        r#"{"lockfileVersion":3,"packages":{"node_modules/react":{"version":"^18"}}}"#,
+        r#"{"lockfileVersion":3,"packages":{"node_modules/react":{"version":"18.0.0","name":"wrong"}}}"#,
+    ] {
+        let error = parse_manifest(
+            "package.json",
+            MANIFEST.as_bytes(),
+            Some(NpmLockfile { path: "package-lock.json", bytes: lock.as_bytes() }),
+            &public_registry(),
+        )
+        .expect_err("invalid package lock");
+        assert!(matches!(
+            error,
+            Error::DependencyInsights {
+                reason: DependencyInsightsRejection::LockfileParseFailed { .. }
+            }
+        ));
+        rejected += 1;
+    }
+    assert!(rejected >= 4);
+    let mut rejected = 0;
+    for manifest in [
+        r#"{"dependencies":[]}"#,
+        r#"{"dependencies":{"react":null}}"#,
+        r#"{"dependencies":{"../../secret":"1.0.0"}}"#,
+    ] {
+        let error = parse_manifest("package.json", manifest.as_bytes(), None, &public_registry())
+            .expect_err("invalid manifest");
+        assert!(matches!(
+            error,
+            Error::DependencyInsights {
+                reason: DependencyInsightsRejection::ManifestParseFailed { .. }
+            }
+        ));
+        rejected += 1;
+    }
+    assert!(rejected >= 3);
+}
+
+#[test]
+fn pnpm_legacy_identifiers_preserve_underscores_in_names() {
+    let manifest = r#"{"dependencies":{"package_name":"^1"}}"#;
+    let lock =
+        "lockfileVersion: 5.4\ndependencies:\n  package_name: /package_name/1.2.3_peer@4.0.0\n";
+    let rows = parse(manifest, Some(lock));
+    assert_eq!(rows[0].identity.name, "package_name");
+    assert_eq!(rows[0].resolved.as_ref().expect("exact version").version, "1.2.3");
+}

@@ -1,0 +1,101 @@
+mod input;
+mod lockfile;
+mod manifest;
+
+use shared_errors::Result;
+use shared_types::dependency_insights::{
+    AdvisoryProvenance, DeclaredConstraint, DependencyIdentity, DependencyInsight,
+    DependencyInsightStatus, Ecosystem, PackageSource, ReleaseAvailability, ResolutionState,
+};
+
+pub use input::{MAX_CARGO_DOCUMENT_BYTES, MAX_CARGO_TOML_DEPTH, MAX_CARGO_TOML_NODES};
+
+#[derive(Debug, Clone, Copy)]
+pub struct CargoLockfile<'a> {
+    pub path: &'a str,
+    pub text: &'a str,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct CargoAnalysisInput<'a> {
+    pub manifest_path: &'a str,
+    pub manifest_text: &'a str,
+    pub workspace_root: &'a str,
+    pub workspace_manifest: Option<&'a str>,
+    pub lockfile: Option<CargoLockfile<'a>>,
+}
+
+pub fn analyze_cargo(input: CargoAnalysisInput<'_>) -> Result<Vec<DependencyInsight>> {
+    input::validate_scope(&input)?;
+    let declarations = manifest::parse(&input)?;
+    let locked = input.lockfile.map(lockfile::parse).transpose()?;
+    let mut insights = Vec::new();
+    for declaration in declarations {
+        let base = DependencyInsight {
+            identity: DependencyIdentity {
+                ecosystem: Ecosystem::CratesIo,
+                name: declaration.name.clone(),
+                alias_of: declaration.alias_of.clone(),
+                source: declaration.package_source,
+                manifest_path: input.manifest_path.to_owned(),
+                workspace_root: input.workspace_root.to_owned(),
+            },
+            declared: DeclaredConstraint {
+                raw: declaration.requirement.clone(),
+                span: Some(declaration.span),
+                kind: declaration.kind,
+            },
+            resolved: None,
+            resolution_state: ResolutionState::Unresolved,
+            findings: Vec::new(),
+            releases: ReleaseAvailability::default(),
+            provenance: AdvisoryProvenance::default(),
+            status: DependencyInsightStatus::Unknown,
+        };
+        if declaration.package_source != PackageSource::Registry {
+            push(&mut insights, unsupported(base), input.manifest_path)?;
+            continue;
+        }
+        let Some(packages) = &locked else {
+            let mut insight = base;
+            insight.resolution_state = ResolutionState::LockfileMissing;
+            push(&mut insights, insight, input.manifest_path)?;
+            continue;
+        };
+        let matches = lockfile::resolve(&declaration, packages, input.manifest_path)?;
+        if matches.is_empty() {
+            push(&mut insights, base, input.manifest_path)?;
+        } else {
+            for package in matches {
+                let mut insight = base.clone();
+                insight.identity.source = package.package_source;
+                if package.package_source == PackageSource::Registry {
+                    insight.resolved = Some(package.resolved.clone());
+                    insight.resolution_state = ResolutionState::Resolved;
+                } else {
+                    insight = unsupported(insight);
+                }
+                push(&mut insights, insight, input.manifest_path)?;
+            }
+        }
+    }
+    Ok(insights)
+}
+
+fn unsupported(mut insight: DependencyInsight) -> DependencyInsight {
+    insight.resolution_state = ResolutionState::UnsupportedSource;
+    insight.status = DependencyInsightStatus::Unsupported;
+    insight
+}
+
+fn push(
+    insights: &mut Vec<DependencyInsight>,
+    insight: DependencyInsight,
+    path: &str,
+) -> Result<()> {
+    if insights.len() >= shared_types::dependency_insights::MAX_DEPENDENCY_INSIGHTS {
+        return Err(input::manifest_error(path, input::DEPENDENCY_LIMIT));
+    }
+    insights.push(insight);
+    Ok(())
+}

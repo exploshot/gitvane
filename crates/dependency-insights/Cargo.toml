@@ -1,0 +1,19 @@
+[package]
+name = "dependency-insights"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "dependency_insights"
+path = "src/lib.rs"
+
+[dependencies]
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+serde_yaml = { workspace = true }
+semver = { workspace = true }
+toml = { workspace = true }
+url = { workspace = true }

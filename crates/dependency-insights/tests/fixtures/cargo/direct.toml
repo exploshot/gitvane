@@ -1,0 +1,21 @@
+[package]
+name = "demo"
+version = "0.1.0"
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }
+old = { package = "syn", version = "1" }
+new = { package = "syn", version = "2" }
+
+[dev-dependencies]
+pretty_assertions = "1"
+
+[build-dependencies]
+cc = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[features]
+default = []
+serialization = ["dep:serde"]

@@ -516,11 +516,9 @@ pub fn managed_review_stage_exists(
     root: &ManagedReviewRoot,
     key: &ManagedReviewKey,
 ) -> Result<bool> {
-    Ok(exists(&root.path.join(key.host()).join(key.remote_id()).with_file_name(format!(
-        "{}{}",
-        key.remote_id(),
-        STAGING_SUFFIX
-    )))?)
+    let host = child_directory(&root.directory, key.host(), false)?;
+    let stage_name = format!("{}{}", key.remote_id(), STAGING_SUFFIX);
+    exists(&host, &stage_name)
 }
 
 #[cfg(debug_assertions)]
@@ -651,7 +649,7 @@ fn prepare(
             cleanup_stage(root, &host, request.key.host(), &stage_name)?;
             child_directory(&host, &stage_name, true)?;
             #[cfg(debug_assertions)]
-            observe_after_stage(root, request.key)?;
+            observe_after_stage(root, &request.key)?;
             drop(root_lock);
             break (host, directory, repository_lock);
         }

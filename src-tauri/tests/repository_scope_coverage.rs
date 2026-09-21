@@ -2993,13 +2993,14 @@ fn managed_review_analysis_reaches_the_verified_sandbox_capability() {
     );
 
     let analysis = parse(REVIEW_ANALYSIS_SOURCE);
-    let implementation = free_functions(&analysis)
+    let analysis_functions = free_functions(&analysis);
+    let implementation = analysis_functions
         .get(REVIEW_ANALYSIS_IMPL)
         .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_IMPL} must be defined"));
     let implementation_calls = history_call_names(&implementation.block);
     assert!(implementation_calls.contains("prepare_repository"));
     assert!(implementation_calls.contains(REVIEW_PUBLICATION_HELPER));
-    let publication = free_functions(&analysis)
+    let publication = analysis_functions
         .get(REVIEW_PUBLICATION_HELPER)
         .unwrap_or_else(|| panic!("{REVIEW_PUBLICATION_HELPER} must be defined"));
     let publication_calls = history_call_names(&publication.block);

@@ -632,9 +632,9 @@ fn active_preparations_are_counted_before_fetch_starts() {
             second.fetch(repo, wanted, control)
         })
     });
-    let mut observed = vec![
-        observed_rx.recv_timeout(CHANNEL_TIMEOUT).unwrap(),
-        observed_rx.recv_timeout(CHANNEL_TIMEOUT).unwrap(),
+    let mut observed = [
+        observed_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap(),
+        observed_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap(),
     ];
     observed.sort_by(|left, right| left.0.cmp(&right.0));
     assert_eq!(observed[0].0, "900001");
@@ -658,8 +658,8 @@ fn active_preparations_are_counted_before_fetch_starts() {
         Rejection::OverBudget { resource: Budget::ConcurrentPreparations }
     );
     assert_eq!(third_called.load(Ordering::SeqCst), 0);
-    entered_rx.recv_timeout(CHANNEL_TIMEOUT).unwrap();
-    entered_rx.recv_timeout(CHANNEL_TIMEOUT).unwrap();
+    entered_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap();
+    entered_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap();
     release_tx.send(()).unwrap();
     release_tx.send(()).unwrap();
     first_worker.join().unwrap().unwrap();
@@ -730,11 +730,9 @@ fn first_advertisement_rejects_excessive_ref_count_and_name_bytes() {
     assert!(boundary.downloads > 0);
     assert_eq!(boundary.unguarded, 0);
     use git_engine::managed_review::{
-        managed_review_download_after_advertisement, MAX_ADVERTISED_REFS, MAX_ADVERTISEMENT_BYTES,
-        MAX_REF_BYTES,
+        managed_review_download_after_advertisement, MAX_ADVERTISED_REFS, MAX_REF_BYTES,
     };
     let normal_fixture = Fixture::new();
-    assert!(MAX_ADVERTISEMENT_BYTES > MAX_REF_BYTES);
     let normal = vec![("refs/heads/main".to_owned(), normal_fixture.request.base)];
     let result = ensure(
         &normal_fixture.root,

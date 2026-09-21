@@ -1,6 +1,7 @@
 mod pointer;
 mod queries;
 mod records;
+mod status;
 
 pub use records::{AdvisoryPackage, MAX_CORPUS_PACKAGES, MAX_PACKAGE_RANGES};
 
@@ -104,6 +105,24 @@ impl AdvisoryStore {
                 enforce_budget(connection, ecosystem, budget, &mut evicted)?;
                 Ok(evicted)
             },
+        )
+    }
+
+    pub fn revalidate_ecosystem(
+        &mut self,
+        ecosystem: Ecosystem,
+        revision: &str,
+        fetched_at_millis: i64,
+    ) -> Result<()> {
+        records::revision(revision)?;
+        if fetched_at_millis < 0 {
+            return Err(invalid(INVALID_STATE));
+        }
+        write_transaction(
+            &mut self.connection,
+            OPERATION,
+            ADVISORY_DATABASE_FILE_NAME,
+            |connection| queries::revalidate(connection, ecosystem, revision, fetched_at_millis),
         )
     }
 
@@ -222,6 +241,9 @@ fn read_provenance(
         None => Ok(AdvisoryProvenance::default()),
         Some(row) => {
             records::revision(&row.revision)?;
+            if row.fetched_at < 0 {
+                return Err(invalid(INVALID_STATE));
+            }
             let age =
                 now_millis.checked_sub(row.fetched_at).ok_or_else(|| invalid(INVALID_STATE))?;
             if age < 0 {

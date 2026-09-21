@@ -515,3 +515,40 @@ async fn exact_version_only_record_is_ingested_without_inventing_a_range() {
     assert_eq!(packages[0].finding.affected_versions, ["1.0.0"]);
     assert!(packages[0].finding.affected_ranges.is_empty());
 }
+
+#[tokio::test]
+async fn conditional_revalidation_refreshes_timestamp_without_reading_a_body() {
+    let cache = ValidatorCache::new().expect("cache");
+    let bytes = valid_bundle();
+    let transport = FakeTransport::new(&bytes, StatusCode::OK, None, false);
+    let AdvisoryDownload::Staged(staged) =
+        download_bundle(&transport, &cache, request(None)).await.expect("download")
+    else {
+        panic!("staged")
+    };
+    assert!(staged.inspection.accepted_records >= MIN_FIXTURE_RECORDS);
+    cache
+        .commit(
+            staged.pending_validator.account_scope(),
+            std::slice::from_ref(&staged.pending_validator),
+        )
+        .expect("installed");
+    let mut previous = staged.provenance;
+    previous.freshness = AdvisoryFreshness::Stale;
+    let mut options = request(Some(&previous));
+    options.fetched_at_millis += 1;
+    let transport = FakeTransport::new(&[], StatusCode::NOT_MODIFIED, None, true);
+    let AdvisoryDownload::NotModified { provenance, transferred_bytes } =
+        download_bundle(&transport, &cache, options).await.expect("revalidated")
+    else {
+        panic!("304")
+    };
+    assert_eq!(transferred_bytes, 0);
+    assert_eq!(provenance.freshness, AdvisoryFreshness::Fresh);
+    assert_eq!(provenance.fetched_at_millis, Some(TIMESTAMP + 1));
+    assert_eq!(provenance.bundle_revision_sha256, previous.bundle_revision_sha256);
+    let transport = FakeTransport::new(&[], StatusCode::NOT_MODIFIED, None, true);
+    let mut options = request(Some(&previous));
+    options.fetched_at_millis -= 1;
+    download_bundle(&transport, &cache, options).await.expect_err("time reversal");
+}

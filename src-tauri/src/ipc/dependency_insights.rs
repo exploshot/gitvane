@@ -1,3 +1,7 @@
+#[path = "dependency_corpus.rs"]
+mod corpus;
+pub use corpus::AdvisoryCorpusSync;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, Weak};
@@ -16,7 +20,6 @@ const REQUEST_BUDGET: &str = "dependency request concurrency exceeds its bound";
 const LOOKUP_AMBIGUOUS: &str =
     "dependency lookup requires exactly one matching identity and version";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
-const CORPUS_STATUS_UNAVAILABLE: &str = "advisory store does not expose a corpus status snapshot";
 const MAX_ACTIVE_REQUESTS: usize = 128;
 pub const ANALYSIS_LANE: &str = "analysis";
 pub const INSIGHT_LANE: &str = "insight";
@@ -26,12 +29,15 @@ pub const ONLINE_LANE: &str = "online";
 struct Service {
     directory: PathBuf,
     settings: Arc<store::SqlStore>,
+    sync: AdvisoryCorpusSync,
 }
 static SERVICE: OnceLock<Service> = OnceLock::new();
 static REQUESTS: OnceLock<RequestGenerations> = OnceLock::new();
 
 pub fn initialize(directory: PathBuf, settings: Arc<store::SqlStore>) -> shared_errors::Result<()> {
-    SERVICE.set(Service { directory, settings }).map_err(|_| invalid(SERVICE_DUPLICATE))
+    SERVICE
+        .set(Service { directory, settings, sync: AdvisoryCorpusSync::new()? })
+        .map_err(|_| invalid(SERVICE_DUPLICATE))
 }
 
 fn service() -> shared_errors::Result<&'static Service> {
@@ -280,17 +286,26 @@ pub async fn scan_dependencies_online_impl(
 }
 
 pub async fn get_advisory_corpus_status_impl() -> Result<AdvisoryCorpusStatus, IpcError> {
-    Err(invalid(CORPUS_STATUS_UNAVAILABLE).into())
+    let configured = settings().await?;
+    let directory = service()?.directory.clone();
+    dispatch::run_git_operation(GitOperationKind::Read, move || {
+        store::advisory::AdvisoryStore::open_with_budget(
+            &directory,
+            configured.corpus_budget_bytes,
+        )?
+        .status(now()?)
+    })
+    .await
 }
 
 pub async fn sync_advisory_corpus_impl(
     request: SyncAdvisoryCorpusRequest,
 ) -> Result<AdvisoryCorpusStatus, IpcError> {
-    DependencyInsightSettings {
-        enabled_ecosystems: request.ecosystems,
-        corpus_budget_bytes: request.budget_bytes,
-        ..DependencyInsightSettings::default()
+    let configured = settings().await?;
+    for ecosystem in &request.ecosystems {
+        configured.ecosystem_enabled(*ecosystem)?;
     }
-    .validated()?;
-    Err(invalid(CORPUS_STATUS_UNAVAILABLE).into())
+    let service = service()?;
+    let transport = providers::advisory::ReqwestAdvisoryTransport::new()?;
+    service.sync.sync(service.directory.clone(), request, &transport).await
 }

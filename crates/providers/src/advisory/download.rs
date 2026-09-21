@@ -28,6 +28,7 @@ const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 const BUNDLE_FILE: &str = "all.zip";
 const VALIDATOR_SCOPE: &str = "osv-bulk-export";
 const USER_AGENT: &str = "GitVane/0.1";
+const INVALID_REVALIDATION: &str = "invalid advisory revalidation timestamp";
 const BUNDLE_ID: &str = "osv-bundle";
 const IDENTITY_ENCODING: &str = "identity";
 
@@ -210,10 +211,17 @@ async fn download(
                 ));
             }
         }
-        return Ok(AdvisoryDownload::NotModified {
-            provenance: provenance.clone(),
-            transferred_bytes: 0,
-        });
+        let fetched_at =
+            provenance.fetched_at_millis.ok_or_else(|| invalid(BUNDLE_ID, INVALID_REVALIDATION))?;
+        if request.fetched_at_millis < fetched_at {
+            return Err(invalid(BUNDLE_ID, INVALID_REVALIDATION));
+        }
+        let provenance = AdvisoryProvenance {
+            fetched_at_millis: Some(request.fetched_at_millis),
+            freshness: AdvisoryFreshness::Fresh,
+            ..provenance.clone()
+        };
+        return Ok(AdvisoryDownload::NotModified { provenance, transferred_bytes: 0 });
     }
     if response.status != StatusCode::OK {
         return Err(invalid(BUNDLE_ID, format!("unexpected HTTP status {}", response.status)));

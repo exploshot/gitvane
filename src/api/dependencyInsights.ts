@@ -1,7 +1,7 @@
 import { commands } from '@/types/generated/bindings'
 import type {
   AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
-  DependencyInsight, DependencyInsightReport, Ecosystem, IpcError, Result, SyncAdvisoryCorpusRequest,
+  DependencyInsight, DependencyInsightReport, Ecosystem, EcosystemAdvisoryCount, IpcError, Result, SyncAdvisoryCorpusRequest,
 } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_PAYLOAD_LIMITS as LIMIT } from '@/constants/dependencyInsights'
 
@@ -94,10 +94,19 @@ function comparison(value: unknown): value is DependencyComparison {
     && list(value.added, LIMIT.insights, identity) && list(value.removed, LIMIT.insights, identity)
     && list(value.incomparable, LIMIT.insights, identity)
 }
+function ecosystemCount(value: unknown): value is EcosystemAdvisoryCount {
+  return fields(value) && ecosystem(value.ecosystem) && count(value.count)
+}
 function corpus(value: unknown): value is AdvisoryCorpusStatus {
-  return fields(value) && provenance(value.provenance) && count(value.recordCount)
-    && count(value.occupiedBytes) && count(value.budgetBytes) && value.occupiedBytes <= value.budgetBytes
-    && list(value.countsByEcosystem, LIMIT.ecosystems, (item) => fields(item) && ecosystem(item.ecosystem) && count(item.count))
+  if (!fields(value) || !fields(value.provenance) || !provenance(value.provenance) || !count(value.recordCount)
+    || !count(value.occupiedBytes) || !count(value.budgetBytes) || value.occupiedBytes > value.budgetBytes
+    || !Array.isArray(value.countsByEcosystem) || value.countsByEcosystem.length !== LIMIT.ecosystems
+    || !value.countsByEcosystem.every(ecosystemCount)) return false
+  const counts = value.countsByEcosystem
+  return new Set(counts.map((item) => item.ecosystem)).size === LIMIT.ecosystems
+    && counts.reduce((total, item) => total + item.count, 0) === value.recordCount
+    && (value.provenance.freshness !== 'fresh' || counts.every((item) => item.count > 0))
+    && (value.recordCount !== 0 || value.provenance.freshness === 'absent')
 }
 export class DependencyInsightsApiError extends Error {
   constructor(readonly ipcError: IpcError) {

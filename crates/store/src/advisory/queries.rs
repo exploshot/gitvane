@@ -10,6 +10,9 @@ use shared_types::{
 use super::records::{self, AdvisoryPackage, MAX_METADATA_BYTES, MAX_PACKAGE_RANGES};
 use super::{database_error, invalid, ADVISORY_MIGRATIONS, INVALID_STATE};
 
+const COUNT_ECOSYSTEM_SQL: &str = "SELECT count(*) AS value FROM advisories WHERE ecosystem = ?";
+const REVALIDATED_ECOSYSTEM_ROWS: usize = 1;
+const REVALIDATE_SQL: &str = "UPDATE sync_provenance SET fetched_at = ? WHERE ecosystem = ? AND revision = ? AND fetched_at <= ?";
 const COUNT_ADVISORIES_SQL: &str = "SELECT count(*) AS value FROM advisories";
 const DELETE_ECOSYSTEM_SQL: &str = "DELETE FROM sync_provenance WHERE ecosystem = ?";
 const INSERT_PROVENANCE_SQL: &str =
@@ -329,4 +332,34 @@ fn decode<T: serde::de::DeserializeOwned>(value: &str) -> Result<T> {
         return Err(invalid(JSON_OVERSIZED));
     }
     serde_json::from_str(value).map_err(database_error)
+}
+
+pub(super) fn ecosystem_count(
+    connection: &mut SqliteConnection,
+    ecosystem: Ecosystem,
+) -> Result<u64> {
+    let row = diesel::sql_query(COUNT_ECOSYSTEM_SQL)
+        .bind::<Text, _>(ecosystem.name())
+        .get_result::<Scalar>(connection)
+        .map_err(database_error)?;
+    u64::try_from(row.value).map_err(database_error)
+}
+
+pub(super) fn revalidate(
+    connection: &mut SqliteConnection,
+    ecosystem: Ecosystem,
+    revision: &str,
+    fetched_at: i64,
+) -> Result<()> {
+    let changed = diesel::sql_query(REVALIDATE_SQL)
+        .bind::<BigInt, _>(fetched_at)
+        .bind::<Text, _>(ecosystem.name())
+        .bind::<Text, _>(revision)
+        .bind::<BigInt, _>(fetched_at)
+        .execute(connection)
+        .map_err(database_error)?;
+    if changed != REVALIDATED_ECOSYSTEM_ROWS {
+        return Err(invalid(INVALID_STATE));
+    }
+    Ok(())
 }

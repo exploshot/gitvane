@@ -130,6 +130,8 @@ export const DEPENDENCY_DETAIL_COPY = {
   introduced: 'Introduced', fixed: 'Fixed', unchanged: 'Unchanged', added: 'Added dependencies',
   removed: 'Removed dependencies', incomparable: 'Unable to compare', within: 'Latest within constraint',
   latest: 'Latest stable overall', major: 'Major upgrade available', corpus: 'Advisory corpus',
+  records: 'Advisory records', corpusBytes: 'Corpus bytes / budget',
+  syncLocal: 'Download OSV advisory bundles for local matching. No package names are sent.',
   corpusStatus: 'Check corpus status', sync: 'Sync advisory corpus', loading: 'Loading',
   fresh: 'Fresh', stale: 'Stale', absent: 'Absent', invalid: 'Invalid', osvBulkExport: 'OSV bulk export',
   noFindings: 'No advisory records returned', noComparison: 'Comparison has not been requested',

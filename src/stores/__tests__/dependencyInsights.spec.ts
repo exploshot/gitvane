@@ -131,7 +131,7 @@ describe('dependencyInsights store', () => {
     expect(store.corpus.status).toBe('invalid')
     expect(store.corpus.data).toBeNull()
   })
-  it('corpus status and sync backend gaps remain invalid', async () => {
+  it('invalid corpus and sync responses remain invalid', async () => {
     const error = new api.DependencyInsightsApiError({ code: 'dependency_insights_rejected', message: 'unavailable', refusal: { kind: 'dependencyInsights', reason: 'advisoryRecordInvalid' } })
     vi.mocked(api.getAdvisoryCorpusStatus).mockRejectedValue(error)
     vi.mocked(api.syncAdvisoryCorpus).mockRejectedValue(error)
@@ -142,4 +142,17 @@ describe('dependencyInsights store', () => {
     expect(store.corpus.status).toBe('invalid')
     expect(store.corpus.data).toBeNull()
   })
+})
+
+it('keeps fresh synced corpus metadata separate from a clear dependency verdict', async () => {
+  const data: AdvisoryCorpusStatus = { provenance: dependencyInsight().provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: 1048576,
+    countsByEcosystem: [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 2 }] }
+  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(data)
+  const store = useDependencyInsightsStore()
+  await store.loadCorpus({ ecosystems: ['npm', 'cratesIo'], budgetBytes: data.budgetBytes, force: false })
+  expect(store.corpus.data?.countsByEcosystem.length).toBeGreaterThanOrEqual(2)
+  expect(store.corpus.data).toEqual(data)
+  expect(store.corpus.status).toBe('unknown')
+  expect(store.detail.data).toBeNull()
+  expect(api.getDependencyInsight).not.toHaveBeenCalled()
 })

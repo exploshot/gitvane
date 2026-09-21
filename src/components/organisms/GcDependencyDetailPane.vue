@@ -5,11 +5,13 @@ import {
   DEPENDENCY_DETAIL_COPY as COPY, DEPENDENCY_DETAIL_ICONS, DEPENDENCY_RELEASE_COPY,
   DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY,
 } from '@/constants/dependencyInsights'
+import { useSettingsStore } from '@/stores/settings'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 
 const props = withDefaults(defineProps<{ returnFocusTo?: HTMLElement | null }>(), { returnFocusTo: null })
 const emit = defineEmits<{ close: [] }>()
 const store = useDependencyInsightsStore()
+const settings = useSettingsStore()
 const header = ref<HTMLElement | null>(null)
 const insight = computed(() => store.detail.data)
 const security = computed(() => {
@@ -33,6 +35,11 @@ const comparisonRows = computed(() => {
     { label: COPY.incomparable, values: data.incomparable.map((item) => item.name) },
   ]
 })
+function syncCorpus(): void {
+  if (!settings.loaded || store.corpus.status === 'loading') return
+  const configured = settings.settings.dependencyInsights
+  void store.loadCorpus({ ecosystems: [...configured.enabledEcosystems], budgetBytes: configured.corpusBudgetBytes, force: false })
+}
 function close(): void {
   store.clearSelection()
   emit('close')
@@ -266,6 +273,60 @@ onMounted(() => header.value?.focus({ preventScroll: true }))
         <GcIcon :name="DEPENDENCY_DETAIL_ICONS[store.corpus.status]" />
         {{ DEPENDENCY_STATUS_COPY[store.corpus.status] }}
       </p>
+      <button
+        type="button"
+        data-sync-corpus
+        :disabled="!settings.loaded || settings.settings.dependencyInsights.enabledEcosystems.length === 0 || store.corpus.status === 'loading'"
+        @click="syncCorpus"
+      >
+        {{ COPY.sync }}
+      </button>
+      <p>
+        {{ COPY.syncLocal }}
+      </p>
+      <dl v-if="store.corpus.data !== null">
+        <dt>
+          {{ COPY.freshness }}
+        </dt>
+        <dd data-corpus-freshness>
+          {{ COPY[store.corpus.data.provenance.freshness] }}
+        </dd>
+        <dt>
+          {{ COPY.records }}
+        </dt>
+        <dd>
+          {{ store.corpus.data.recordCount }}
+        </dd>
+        <dt>
+          {{ COPY.corpusBytes }}
+        </dt>
+        <dd>
+          {{ store.corpus.data.occupiedBytes }} / {{ store.corpus.data.budgetBytes }}
+        </dd>
+        <dt>
+          {{ COPY.revision }}
+        </dt>
+        <dd>
+          {{ store.corpus.data.provenance.bundleRevisionSha256 ?? COPY.unknown }}
+        </dd>
+        <dt>
+          {{ COPY.fetched }}
+        </dt>
+        <dd>
+          {{ store.corpus.data.provenance.fetchedAtMillis ?? COPY.unknown }}
+        </dd>
+        <template
+          v-for="row in store.corpus.data.countsByEcosystem"
+          :key="row.ecosystem"
+        >
+          <dt>
+            {{ row.ecosystem }}
+          </dt>
+          <dd>
+            {{ row.count }}
+          </dd>
+        </template>
+      </dl>
       <p v-if="store.corpus.message !== null">
         {{ store.corpus.message }}
       </p>

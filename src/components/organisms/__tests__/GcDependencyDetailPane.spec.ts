@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import * as api from '@/api/dependencyInsights'
+import { useSettingsStore } from '@/stores/settings'
 import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import { dependencyInsight, dependencySelection, dependencyComparison, dependencyScope } from '@/api/__tests__/dependencyInsightsFixtures'
 import { DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependencyInsights'
@@ -13,7 +14,7 @@ import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
 
 vi.mock('@/api/dependencyInsights', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/dependencyInsights')>(),
-  getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), getAdvisoryCorpusStatus: vi.fn(),
+  getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
 }))
 beforeEach(() => {
   setActivePinia(createPinia())
@@ -130,4 +131,25 @@ describe('GcDependencyDetailPane', () => {
     wrapper.unmount()
     anchor.remove()
   })
+})
+
+it('syncs only on explicit action and renders corpus freshness without a security verdict', async () => {
+  const settings = useSettingsStore()
+  settings.loaded = true
+  const data = { provenance: dependencyInsight().provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: 1048576,
+    countsByEcosystem: [{ ecosystem: 'npm' as const, count: 1 }, { ecosystem: 'cratesIo' as const, count: 2 }] }
+  vi.mocked(api.syncAdvisoryCorpus).mockResolvedValue(data)
+  const wrapper = mount(GcDependencyDetailPane)
+  await flushPromises()
+  expect(api.syncAdvisoryCorpus).not.toHaveBeenCalled()
+  await wrapper.get('[data-sync-corpus]').trigger('click')
+  await flushPromises()
+  expect(api.syncAdvisoryCorpus).toHaveBeenCalledTimes(1)
+  expect(api.syncAdvisoryCorpus).toHaveBeenCalledWith({ ecosystems: settings.settings.dependencyInsights.enabledEcosystems,
+    budgetBytes: settings.settings.dependencyInsights.corpusBudgetBytes, force: false })
+  expect(wrapper.get('[data-corpus-freshness]').text()).toBe('Fresh')
+  expect(useDependencyInsightsStore().corpus.status).toBe('unknown')
+  expect(wrapper.text()).toContain(data.provenance.bundleRevisionSha256)
+  expect(wrapper.text()).not.toContain(DEPENDENCY_STATUS_COPY.clear)
+  wrapper.unmount()
 })

@@ -447,3 +447,175 @@ fn osv_range_migration_preserves_existing_corpus_and_round_trips_new_evidence() 
     assert!(!found.is_empty());
     assert_eq!(found[0], next.finding);
 }
+
+#[test]
+fn corpus_status_is_coherent_and_missing_ecosystems_never_report_fresh() {
+    let dir = TempDir::new().expect("directory");
+    let mut store = AdvisoryStore::open(dir.path()).expect("open");
+    let absent = store.status(FETCHED_AT).expect("empty snapshot");
+    assert!(absent.counts_by_ecosystem.len() >= 2);
+    assert_eq!(absent.record_count, 0);
+    assert_eq!(absent.provenance.freshness, AdvisoryFreshness::Absent);
+    assert_eq!(absent.provenance.bundle_revision_sha256, None);
+    store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            corpus(2, false),
+        )
+        .expect("npm");
+    let partial = store.status(FETCHED_AT).expect("partial snapshot");
+    assert_eq!(partial.record_count, 2);
+    assert_eq!(partial.provenance.freshness, AdvisoryFreshness::Absent);
+    store
+        .replace_ecosystem(
+            Ecosystem::CratesIo,
+            &revision(SECOND_DIGEST_BYTE),
+            FETCHED_AT + 1,
+            corpus(3, false),
+        )
+        .expect("cargo");
+    let complete = store.status(FETCHED_AT + 1).expect("complete snapshot");
+    assert!(complete.counts_by_ecosystem.len() >= 2);
+    assert_eq!(complete.record_count, 5);
+    assert_eq!(
+        complete.counts_by_ecosystem.iter().map(|row| row.count).sum::<u64>(),
+        complete.record_count
+    );
+    assert_eq!(complete.provenance.freshness, AdvisoryFreshness::Fresh);
+    assert_eq!(complete.provenance.fetched_at_millis, Some(FETCHED_AT));
+    assert_ne!(
+        complete.provenance.bundle_revision_sha256,
+        partial.provenance.bundle_revision_sha256
+    );
+    assert!(complete.occupied_bytes > 0 && complete.occupied_bytes <= complete.budget_bytes);
+    let stale = store
+        .status(FETCHED_AT + i64::from(ADVISORY_FRESHNESS_HORIZON_HOURS) * MILLIS_PER_HOUR + 1)
+        .expect("stale snapshot");
+    assert_eq!(stale.provenance.freshness, AdvisoryFreshness::Stale);
+    drop(store);
+    assert_eq!(
+        AdvisoryStore::open(dir.path()).expect("reopen").status(FETCHED_AT + 1).expect("persisted"),
+        complete
+    );
+}
+
+#[test]
+fn conditional_revalidation_requires_the_installed_revision_and_preserves_records() {
+    let dir = TempDir::new().expect("directory");
+    let mut store = AdvisoryStore::open(dir.path()).expect("open");
+    let digest = revision(FIRST_DIGEST_BYTE);
+    store
+        .replace_ecosystem(Ecosystem::Npm, &digest, FETCHED_AT, corpus(2, false))
+        .expect("install");
+    let before = store.status(FETCHED_AT).expect("before");
+    assert!(before.record_count >= 2);
+    store
+        .revalidate_ecosystem(Ecosystem::Npm, &revision(SECOND_DIGEST_BYTE), FETCHED_AT + 1)
+        .expect_err("different revision");
+    store
+        .revalidate_ecosystem(Ecosystem::Npm, &digest, FETCHED_AT - 1)
+        .expect_err("backward timestamp");
+    store
+        .revalidate_ecosystem(Ecosystem::CratesIo, &digest, FETCHED_AT + 1)
+        .expect_err("absent ecosystem");
+    assert_eq!(store.status(FETCHED_AT).expect("unchanged"), before);
+    let later = FETCHED_AT + i64::from(ADVISORY_FRESHNESS_HORIZON_HOURS) * MILLIS_PER_HOUR + 1;
+    store.revalidate_ecosystem(Ecosystem::Npm, &digest, later).expect("revalidate");
+    let after = store.status(later).expect("after");
+    assert_eq!(after.record_count, before.record_count);
+    assert_eq!(after.provenance.bundle_revision_sha256, before.provenance.bundle_revision_sha256);
+    assert_eq!(after.provenance.fetched_at_millis, Some(later));
+    assert_eq!(
+        store.provenance(Ecosystem::Npm, later).expect("fresh ecosystem").freshness,
+        AdvisoryFreshness::Fresh
+    );
+    assert_eq!(
+        lookup(&mut store, Ecosystem::Npm, &package(0, false).name, later)
+            .expect("published lookup"),
+        vec![package(0, false).finding]
+    );
+}
+
+#[test]
+fn failed_replacement_keeps_the_complete_status_snapshot() {
+    let dir = TempDir::new().expect("directory");
+    let mut store = AdvisoryStore::open(dir.path()).expect("open");
+    for ecosystem in shared_types::DEPENDENCY_ECOSYSTEMS {
+        store
+            .replace_ecosystem(
+                ecosystem,
+                &revision(FIRST_DIGEST_BYTE),
+                FETCHED_AT,
+                corpus(2, false),
+            )
+            .expect("install");
+    }
+    let before = store.status(FETCHED_AT).expect("before");
+    assert!(before.record_count >= 4);
+    let mut broken = package(1, false);
+    broken.finding.source_licence.clear();
+    store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(SECOND_DIGEST_BYTE),
+            FETCHED_AT,
+            [Ok(package(0, false)), Ok(broken)],
+        )
+        .expect_err("rollback");
+    assert_eq!(store.status(FETCHED_AT).expect("after"), before);
+}
+
+#[test]
+fn status_snapshot_never_mixes_a_concurrent_replacement_revision_and_count() {
+    const SNAPSHOT_READS: usize = 32;
+    const REPLACEMENTS: usize = 16;
+    let dir = TempDir::new().expect("directory");
+    let mut reader = AdvisoryStore::open(dir.path()).expect("reader");
+    reader
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            corpus(1, false),
+        )
+        .expect("initial");
+    let mut observed = 0;
+    std::thread::scope(|scope| {
+        let writer = scope.spawn(|| {
+            let mut writer = AdvisoryStore::open(dir.path()).expect("writer");
+            for index in 0..REPLACEMENTS {
+                let (digest, count) =
+                    if index % 2 == 0 { (SECOND_DIGEST_BYTE, 2) } else { (FIRST_DIGEST_BYTE, 1) };
+                writer
+                    .replace_ecosystem(
+                        Ecosystem::Npm,
+                        &revision(digest),
+                        FETCHED_AT,
+                        corpus(count, false),
+                    )
+                    .expect("replace");
+            }
+        });
+        for _ in 0..SNAPSHOT_READS {
+            let snapshot = reader.status(FETCHED_AT).expect("snapshot");
+            let digest = snapshot.provenance.bundle_revision_sha256.expect("installed revision");
+            let expected = if digest == revision(FIRST_DIGEST_BYTE) {
+                1
+            } else {
+                assert_eq!(digest, revision(SECOND_DIGEST_BYTE));
+                2
+            };
+            assert_eq!(snapshot.record_count, expected);
+            assert!(snapshot.counts_by_ecosystem.len() >= 2);
+            assert_eq!(
+                snapshot.counts_by_ecosystem.iter().map(|row| row.count).sum::<u64>(),
+                expected
+            );
+            observed += 1;
+        }
+        writer.join().expect("writer completed");
+    });
+    assert!(observed >= 16);
+}

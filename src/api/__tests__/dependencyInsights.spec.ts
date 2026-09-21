@@ -83,3 +83,25 @@ describe('dependencyInsights API', () => {
   })
 
 })
+
+it('accepts coherent corpus snapshots and rejects incomplete fresh coverage or contradictory counts', async () => {
+  const data = { provenance: dependencyInsight().provenance, recordCount: 3, occupiedBytes: 4096, budgetBytes: 1048576,
+    countsByEcosystem: [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 2 }] }
+  mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data })
+  await expect(api.getAdvisoryCorpusStatus()).resolves.toEqual(data)
+  const request = { ecosystems: ['npm' as const], budgetBytes: data.budgetBytes, force: false }
+  mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data })
+  await expect(api.syncAdvisoryCorpus(request)).resolves.toEqual(data)
+  expect(mocks.syncAdvisoryCorpus).toHaveBeenCalledWith(request)
+  for (const countsByEcosystem of [[], [{ ecosystem: 'npm', count: 3 }],
+    [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'npm', count: 2 }],
+    [{ ecosystem: 'npm', count: 3 }, { ecosystem: 'cratesIo', count: 0 }],
+    [{ ecosystem: 'npm', count: 1 }, { ecosystem: 'cratesIo', count: 1 }]]) {
+    mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: { ...data, countsByEcosystem } })
+    await expect(api.getAdvisoryCorpusStatus()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+  }
+  expect(mocks.getAdvisoryCorpusStatus.mock.calls.length).toBeGreaterThanOrEqual(6)
+  mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: { ...data, provenance: { ...data.provenance, freshness: 'absent' },
+    countsByEcosystem: [{ ecosystem: 'npm', count: 3 }, { ecosystem: 'cratesIo', count: 0 }] } })
+  await expect(api.getAdvisoryCorpusStatus()).resolves.toMatchObject({ provenance: { freshness: 'absent' } })
+})

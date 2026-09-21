@@ -43,6 +43,10 @@ const ID_BYTES: usize = 16;
 const HEX: &[u8; 16] = b"0123456789abcdef";
 
 fn main() {
+    if let Err(error) = unsafe { git_engine::network_timeouts::configure_network_timeouts() } {
+        eprintln!("{FAILED}: {error}");
+        std::process::exit(1);
+    }
     if std::env::args_os().nth(1).is_some_and(|argument| argument == PREPARE_ARGUMENT) {
         if let Err(error) = run_preparation() {
             eprintln!("{BOOTSTRAP_FAILED}: {error}");

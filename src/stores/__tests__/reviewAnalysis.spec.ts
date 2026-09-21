@@ -185,7 +185,7 @@ describe('review analysis store', () => {
     expect(store.selectedDiff?.context?.id).toBe('context-1')
   })
 
-  it('accepts a diff with no context when the provider gave a reason', async () => {
+  it('refuses a diff with no context because the base/head binding cannot be verified', async () => {
     mockCommands.getReviewAnalysis.mockResolvedValue(ok(analysis()))
     mockCommands.getReviewFileDiff.mockResolvedValue(ok({
       context: null,
@@ -199,8 +199,8 @@ describe('review analysis store', () => {
     const store = useReviewAnalysisStore()
     await store.load(review, headOid)
     await store.selectAnchor(anchor(), 'added')
-    expect(store.diffError).toBeNull()
-    expect(store.selectedDiff?.context).toBeNull()
+    expect(store.selectedDiff).toBeNull()
+    expect(store.diffError).toBe(REVIEW_ANALYSIS_COPY.anchorTargetMismatch)
   })
 
   it('offers a sync recovery when the captured head moved under an analysis', async () => {
@@ -254,6 +254,15 @@ describe('reviewAnalysisMessage', () => {
     expect(reviewAnalysisMessage(new Error('The provider is unreachable.')))
       .toEqual({ message: 'The provider is unreachable.', recovery: null })
     expect(reviewAnalysisMessage('not an error'))
+      .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
+  })
+
+  it('never accepts an Object.prototype key as a declared capture refusal', () => {
+    expect(captureVariants).not.toContain('constructor')
+    expect(captureVariants).not.toContain('__proto__')
+    expect(reviewAnalysisMessage(captureRefusal('constructor')))
+      .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
+    expect(reviewAnalysisMessage(captureRefusal('__proto__')))
       .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
   })
 })

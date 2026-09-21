@@ -70,7 +70,7 @@ function captureRefusal(reason: unknown): ReviewCaptureRefusal | null {
   if (fields[REVIEW_CAPTURE_REFUSAL_FIELDS.kind] !== REVIEW_CAPTURE_REFUSAL_KIND) return null
   const variant = fields[REVIEW_CAPTURE_REFUSAL_FIELDS.reason]
   if (typeof variant !== 'string') return null
-  return variant in REVIEW_CAPTURE_COPY ? variant as ReviewCaptureRefusal : null
+  return Object.hasOwn(REVIEW_CAPTURE_COPY, variant) ? variant as ReviewCaptureRefusal : null
 }
 
 export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
@@ -273,12 +273,14 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
           this.diffError = REVIEW_ANALYSIS_COPY.anchorDiffMissing
           return
         }
-        if (diff.context !== null) {
-          const target = diff.context.target
-          if (target.kind !== 'treeToTree' || target.oldSha !== scope.baseOid || target.newSha !== scope.headOid) {
-            this.diffError = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
-            return
-          }
+        if (diff.context === null) {
+          this.diffError = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
+          return
+        }
+        const target = diff.context.target
+        if (target.kind !== 'treeToTree' || target.oldSha !== scope.baseOid || target.newSha !== scope.headOid) {
+          this.diffError = REVIEW_ANALYSIS_COPY.anchorTargetMismatch
+          return
         }
         this.selectedDiff = diff
       } catch (reason: unknown) {

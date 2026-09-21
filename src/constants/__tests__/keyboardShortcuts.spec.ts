@@ -1,17 +1,16 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  KEYBOARD_SHORTCUT_GLOBAL_SCOPE,
   KEYBOARD_SHORTCUT_GROUP_ORDER,
-  KEYBOARD_SHORTCUT_SCOPES,
   KEYBOARD_SHORTCUTS,
   keyboardShortcutChord,
   matchesKeyboardShortcut,
 } from '@/constants/keyboardShortcuts'
-import type { KeyboardShortcut } from '@/constants/keyboardShortcuts'
+import type { KeyboardShortcut, KeyboardShortcutGroup } from '@/constants/keyboardShortcuts'
 
 const MINIMUM_SHORTCUT_POPULATION = 9
-const MINIMUM_SHORTCUT_SCOPE_POPULATION = 2
+const MINIMUM_SHORTCUT_GROUP_POPULATION = 4
+const GLOBAL_EQUIVALENT_GROUPS: readonly KeyboardShortcutGroup[] = ['Workspace', 'Repo actions', 'Navigation', 'Graph']
 
 function chordKey(shortcut: KeyboardShortcut): string {
   return [...shortcut.modifiers].sort().join('+') + '::' + [...shortcut.keys].sort().join('+')
@@ -31,23 +30,23 @@ describe('KEYBOARD_SHORTCUTS registry', () => {
     expect(new Set(ids).size).toBe(ids.length)
   })
 
-  it('has no duplicate key combinations within a scope', () => {
-    const scopes = new Set(KEYBOARD_SHORTCUTS.map(shortcut => shortcut.scope))
-    expect(scopes.size).toBeGreaterThanOrEqual(MINIMUM_SHORTCUT_SCOPE_POPULATION)
-    for (const scope of scopes) {
-      expect(KEYBOARD_SHORTCUT_SCOPES).toContain(scope)
-      const chords = KEYBOARD_SHORTCUTS.filter(shortcut => shortcut.scope === scope).map(chordKey)
+  it('has no duplicate key combinations within a group', () => {
+    const groups = new Set(KEYBOARD_SHORTCUTS.map(shortcut => shortcut.group))
+    expect(groups.size).toBeGreaterThanOrEqual(MINIMUM_SHORTCUT_GROUP_POPULATION)
+    for (const group of groups) {
+      expect(KEYBOARD_SHORTCUT_GROUP_ORDER).toContain(group)
+      const chords = KEYBOARD_SHORTCUTS.filter(shortcut => shortcut.group === group).map(chordKey)
       expect(chords.length).toBeGreaterThan(0)
       expect(new Set(chords).size).toBe(chords.length)
     }
   })
 
-  it('keeps every unmodified global chord out of the scoped shortcuts', () => {
+  it('keeps every unmodified global-equivalent chord out of the review and diff groups', () => {
     const unmodifiedGlobals = KEYBOARD_SHORTCUTS
-      .filter(shortcut => shortcut.scope === KEYBOARD_SHORTCUT_GLOBAL_SCOPE && shortcut.modifiers.length === 0)
+      .filter(shortcut => GLOBAL_EQUIVALENT_GROUPS.includes(shortcut.group) && shortcut.modifiers.length === 0)
       .flatMap(shortcut => shortcut.keys)
     const scopedKeys = KEYBOARD_SHORTCUTS
-      .filter(shortcut => shortcut.scope !== KEYBOARD_SHORTCUT_GLOBAL_SCOPE)
+      .filter(shortcut => !GLOBAL_EQUIVALENT_GROUPS.includes(shortcut.group))
       .flatMap(shortcut => shortcut.keys)
     expect(unmodifiedGlobals.length).toBeGreaterThan(0)
     expect(scopedKeys.length).toBeGreaterThan(0)

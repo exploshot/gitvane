@@ -36,6 +36,7 @@ store = { workspace = true }
 workspace-runtime = { workspace = true }
 providers = { workspace = true }
 review-analysis = { workspace = true }
+dependency-insights = { workspace = true }
 getrandom = { workspace = true }
 
 [target.'cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))'.dependencies]

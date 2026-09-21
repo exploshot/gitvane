@@ -1,3 +1,4 @@
+pub mod dependency_insights;
 mod jobs;
 pub mod managed_review;
 use crate::error::IpcError;

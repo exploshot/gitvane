@@ -333,3 +333,7 @@ fn validate_options(table: &toml::Table, path: &str) -> Result<()> {
     }
     Ok(())
 }
+
+pub(super) fn has_workspace(text: &str, path: &str) -> Result<bool> {
+    Ok(document(text, path)?.workspace.is_some())
+}

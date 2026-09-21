@@ -161,6 +161,10 @@ fn main() {
             let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
             app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
             let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
+            ngg::dependency_insights_commands::implementation::initialize(
+                app_data_dir.clone(),
+                Arc::clone(&sql_store),
+            )?;
             let store_handle =
                 Arc::new(store::open_gui_cache_store(&app_data_dir, sql_store.as_ref())?);
             app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(

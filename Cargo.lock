@@ -3083,6 +3083,7 @@ name = "ngg"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "dependency-insights",
  "getrandom 0.3.4",
  "git-engine",
  "git2",

@@ -99,3 +99,7 @@ fn push(
     insights.push(insight);
     Ok(())
 }
+
+pub fn has_workspace(text: &str, path: &str) -> Result<bool> {
+    manifest::has_workspace(text, path)
+}

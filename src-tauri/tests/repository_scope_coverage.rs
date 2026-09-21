@@ -862,9 +862,14 @@ fn takes_repository_path(signature: &Signature) -> bool {
 fn engine_helper_names() -> BTreeSet<String> {
     ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT
         .iter()
+        .filter(|(_, function)| *function != "use")
         .filter_map(|(_, function)| function.rsplit(QUALIFIER_SEPARATOR).next())
         .map(str::to_owned)
         .collect()
+}
+
+fn engine_callable_site_count() -> usize {
+    ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT.iter().filter(|(_, function)| *function != "use").count()
 }
 
 fn is_path_bearing_field_name(name: &str) -> bool {
@@ -1534,7 +1539,11 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
     );
 
     let helpers = engine_helper_names();
-    assert_eq!(helpers.len(), library.sites.len(), "every engine site must have a distinct helper");
+    assert_eq!(
+        helpers.len(),
+        engine_callable_site_count(),
+        "every callable engine site must have a distinct helper"
+    );
     let ambiguous: Vec<_> = helpers
         .iter()
         .filter_map(|helper| {

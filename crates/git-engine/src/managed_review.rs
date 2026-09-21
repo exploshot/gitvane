@@ -490,25 +490,28 @@ struct Flight {
 }
 static FLIGHTS: OnceLock<Mutex<BTreeMap<PathBuf, Arc<Flight>>>> = OnceLock::new();
 #[cfg(debug_assertions)]
-static PRE_STAGE_HOOK: OnceLock<
-    Mutex<Option<Arc<dyn Fn(&ManagedReviewRoot, &ManagedReviewKey) + Send + Sync>>>,
-> = OnceLock::new();
+/// Callback type used by the managed-review staging test seam.
+pub type PreStageHook = dyn Fn(&ManagedReviewRoot, &ManagedReviewKey) + Send + Sync;
 
 #[cfg(debug_assertions)]
-pub fn managed_review_set_pre_stage_hook(
-    hook: Option<Arc<dyn Fn(&ManagedReviewRoot, &ManagedReviewKey) + Send + Sync>>,
-) -> Result<()> {
+static PRE_STAGE_HOOK: OnceLock<Mutex<Option<Arc<PreStageHook>>>> = OnceLock::new();
+
+#[cfg(debug_assertions)]
+/// Installs a test-only observation hook for staging publication.
+pub fn managed_review_set_pre_stage_hook(hook: Option<Arc<PreStageHook>>) -> Result<()> {
     let mut current = PRE_STAGE_HOOK.get_or_init(|| Mutex::new(None)).lock().map_err(storage)?;
     *current = hook;
     Ok(())
 }
 
 #[cfg(debug_assertions)]
+/// Reports whether the managed-review root lock is currently available.
 pub fn managed_review_root_lock_available(root: &ManagedReviewRoot) -> Result<bool> {
     Ok(Lock::try_acquire(&root.directory)?.is_some())
 }
 
 #[cfg(debug_assertions)]
+/// Reports whether a request's staging marker currently exists.
 pub fn managed_review_stage_exists(
     root: &ManagedReviewRoot,
     key: &ManagedReviewKey,

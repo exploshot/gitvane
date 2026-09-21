@@ -94,6 +94,7 @@ pub fn remote_into_raw(remote: Remote<'_>) -> *mut raw::git_remote {
 }
 
 impl<'repo> Remote<'repo> {
+    /// Bounds smart-HTTP advertisement bytes and reference records.
     pub fn set_advertisement_limits(&mut self, max_bytes: usize, max_refs: usize) -> Result<(), Error> {
         unsafe {
             try_call!(raw::git_remote_set_advertisement_limits(

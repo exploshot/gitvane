@@ -311,3 +311,81 @@ fn cargo_prerelease_versions_require_explicit_prerelease_constraints() {
     populated(prerelease, &insights);
     assert_eq!(insights[0].resolution_state, ResolutionState::Resolved);
 }
+
+#[test]
+fn cargo_dotted_inline_and_full_dependency_tables_preserve_spans_and_inheritance() {
+    const MIN_ANALYZED_DECLARATIONS: usize = 36;
+    const EXPECTED_DECLARATIONS_PER_MANIFEST: usize = 1;
+    const FIRST_SOURCE_POSITION: usize = 1;
+    const PREFIX: &str = "[package]\nname = 'demo'\ndescription = 'é漢字'\n";
+    const VERSION_FIELD: &str = "version = '1'";
+    const WORKSPACE_FIELD: &str = "workspace = true";
+    let mut analyzed = 0;
+    for section in [
+        "dependencies",
+        "dev-dependencies",
+        "build-dependencies",
+        "target.'cfg(unix)'.dependencies",
+        "target.'cfg(unix)'.dev-dependencies",
+        "target.'cfg(unix)'.build-dependencies",
+    ] {
+        for inherited in [false, true] {
+            let field = if inherited { WORKSPACE_FIELD } else { VERSION_FIELD };
+            let forms = [
+                (
+                    format!("[{section}]\nserde.{field}\n"),
+                    format!("[workspace.dependencies]\nserde.{VERSION_FIELD}\n"),
+                ),
+                (
+                    format!("[{section}]\nserde = {{ {field} }}\n"),
+                    format!("[workspace.dependencies]\nserde = {{ {VERSION_FIELD} }}\n"),
+                ),
+                (
+                    format!("[{section}.serde]\n{field}\n"),
+                    format!("[workspace.dependencies.serde]\n{VERSION_FIELD}\n"),
+                ),
+            ];
+            for (declaration, workspace) in forms {
+                let manifest = format!("{PREFIX}{declaration}");
+                let insights = analyze_cargo(CargoAnalysisInput {
+                    manifest_path: "member/Cargo.toml",
+                    manifest_text: &manifest,
+                    workspace_root: "",
+                    workspace_manifest: inherited.then_some(workspace.as_str()),
+                    lockfile: None,
+                })
+                .expect("all Cargo dependency table forms are valid");
+                assert!(!insights.is_empty(), "{manifest}");
+                assert_eq!(insights.len(), EXPECTED_DECLARATIONS_PER_MANIFEST);
+                for insight in insights {
+                    analyzed += 1;
+                    assert_eq!(insight.identity.name, "serde");
+                    assert_eq!(insight.identity.source, PackageSource::Registry);
+                    assert_eq!(insight.declared.raw, "1");
+                    assert_eq!(
+                        insight.declared.kind,
+                        if inherited { ConstraintKind::Inherited } else { ConstraintKind::Caret }
+                    );
+                    assert_eq!(insight.resolution_state, ResolutionState::LockfileMissing);
+                    assert_eq!(insight.status, DependencyInsightStatus::Unknown);
+                    let span = insight.declared.span.expect("declaration span");
+                    let start = span.byte_start as usize;
+                    let end = span.byte_end as usize;
+                    assert!(start >= PREFIX.len());
+                    let token = manifest.get(start..end).expect("UTF-8 byte boundaries");
+                    assert!(token.contains(field), "{token}");
+                    let line_start = manifest[..start]
+                        .rfind('\n')
+                        .map_or(0, |index| index + FIRST_SOURCE_POSITION);
+                    assert_eq!(span.column as usize, start - line_start + FIRST_SOURCE_POSITION);
+                    assert_eq!(
+                        span.line as usize,
+                        manifest[..start].bytes().filter(|byte| *byte == b'\n').count()
+                            + FIRST_SOURCE_POSITION
+                    );
+                }
+            }
+        }
+    }
+    assert!(analyzed >= MIN_ANALYZED_DECLARATIONS);
+}

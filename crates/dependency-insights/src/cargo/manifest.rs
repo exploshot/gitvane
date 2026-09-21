@@ -12,8 +12,10 @@ use super::{input, CargoAnalysisInput};
 
 const DEPENDENCY_TABLE_COUNT: usize = 3;
 
-type Dependencies = BTreeMap<String, Spanned<Value>>;
+type Dependencies = BTreeMap<Spanned<String>, Value>;
+type DependencySpans = BTreeMap<usize, std::ops::Range<usize>>;
 
+const MISSING_DEPENDENCY_SPAN: &str = "dependency has no source span";
 const INVALID_DEPENDENCY: &str = "dependency must be a version string or a dependency table";
 const INVALID_FIELD: &str = "dependency field has an invalid type or exceeds its limit";
 const INVALID_NAME: &str =
@@ -28,6 +30,8 @@ const INVALID_FEATURES: &str = "features must be a bounded table of string array
 
 #[derive(Debug, Deserialize)]
 struct Manifest {
+    #[serde(skip)]
+    spans: DependencySpans,
     dependencies: Option<Dependencies>,
     #[serde(rename = "dev-dependencies", alias = "dev_dependencies")]
     dev_dependencies: Option<Dependencies>,
@@ -79,6 +83,7 @@ pub(super) fn parse(input: &CargoAnalysisInput<'_>) -> Result<Vec<Declaration>> 
         workspace,
         input,
         &source_map,
+        &manifest.spans,
         &mut declarations,
     )?;
     if let Some(targets) = &manifest.target {
@@ -88,6 +93,7 @@ pub(super) fn parse(input: &CargoAnalysisInput<'_>) -> Result<Vec<Declaration>> 
                 workspace,
                 input,
                 &source_map,
+                &manifest.spans,
                 &mut declarations,
             )?;
         }
@@ -105,8 +111,11 @@ fn root_manifest_path(root: &str) -> String {
 
 fn document(text: &str, path: &str) -> Result<Manifest> {
     input::validate_document(text).map_err(|detail| input::manifest_error(path, detail))?;
-    let manifest: Manifest =
+    let mut manifest: Manifest =
         toml::from_str(text).map_err(|_| input::manifest_error(path, INVALID_DEPENDENCY))?;
+    let syntax = toml_edit::ImDocument::parse(text)
+        .map_err(|_| input::manifest_error(path, INVALID_DEPENDENCY))?;
+    let _ = collect_spans(syntax.as_item(), &mut manifest.spans, path)?;
     if let Some(features) = &manifest.features {
         if features.len() > MAX_DEPENDENCY_INSIGHTS
             || features.iter().any(|(name, values)| {
@@ -121,38 +130,69 @@ fn document(text: &str, path: &str) -> Result<Manifest> {
     Ok(manifest)
 }
 
+fn collect_spans(
+    item: &toml_edit::Item,
+    spans: &mut DependencySpans,
+    path: &str,
+) -> Result<Option<std::ops::Range<usize>>> {
+    let mut range = item.span();
+    if let Some(table) = item.as_table_like() {
+        for (name, value) in table.iter() {
+            let child = collect_spans(value, spans, path)?;
+            let key = table
+                .key(name)
+                .and_then(|key| key.span())
+                .ok_or_else(|| input::manifest_error(path, MISSING_DEPENDENCY_SPAN))?;
+            if let Some(child) = child {
+                spans.insert(key.start, child.clone());
+                let start = key.start.min(child.start);
+                range = Some(match range {
+                    Some(range) => range.start.min(start)..range.end.max(child.end),
+                    None => start..child.end,
+                });
+            }
+        }
+    }
+    Ok(range)
+}
+
 fn append_tables(
     tables: [&Option<Dependencies>; DEPENDENCY_TABLE_COUNT],
     workspace: Option<&Workspace>,
     input: &CargoAnalysisInput<'_>,
     source_map: &input::SourceMap<'_>,
+    spans: &DependencySpans,
     declarations: &mut Vec<Declaration>,
 ) -> Result<()> {
     for dependencies in tables.into_iter().flatten() {
-        for (alias, value) in dependencies {
+        for (key, value) in dependencies {
+            let alias = key.get_ref();
             if declarations.len() >= MAX_DEPENDENCY_INSIGHTS {
                 return Err(input::manifest_error(input.manifest_path, input::DEPENDENCY_LIMIT));
             }
             validate_name(alias, input.manifest_path)?;
-            let inherited = inheritance(value.get_ref(), input.manifest_path)?;
+            let inherited = inheritance(value, input.manifest_path)?;
             let resolved_value = if inherited {
                 let dependencies = workspace
                     .and_then(|workspace| workspace.dependencies.as_ref())
                     .ok_or_else(|| workspace_error(input.manifest_path))?;
                 let resolved =
-                    dependencies.get(alias).ok_or_else(|| workspace_error(input.manifest_path))?;
-                if resolved.get_ref().as_table().is_some_and(|table| {
+                    dependencies.get(key).ok_or_else(|| workspace_error(input.manifest_path))?;
+                if resolved.as_table().is_some_and(|table| {
                     table.get("optional").and_then(Value::as_bool) == Some(true)
-                }) || inheritance(resolved.get_ref(), input.manifest_path)?
+                }) || inheritance(resolved, input.manifest_path)?
                 {
                     return Err(input::manifest_error(input.manifest_path, INHERITANCE_INVALID));
                 }
-                resolved.get_ref()
+                resolved
             } else {
-                value.get_ref()
+                value
             };
+            let range = spans.get(&key.span().start).ok_or_else(|| {
+                input::manifest_error(input.manifest_path, MISSING_DEPENDENCY_SPAN)
+            })?;
             let span = source_map
-                .span(value.span())
+                .span(range.clone())
                 .map_err(|detail| input::manifest_error(input.manifest_path, detail))?;
             let mut declaration = dependency(alias, resolved_value, input.manifest_path, span)?;
             if inherited {

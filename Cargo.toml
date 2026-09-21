@@ -76,6 +76,7 @@ serde_yaml = "=0.9.34"
 semver = "1"
 httpdate = "1"
 toml = "0.8"
+toml_edit = "0.22.27"
 zip = { version = "6", default-features = false, features = ["deflate"] }
 rustix = { version = "1.1.4", features = ["fs"] }
 libc = "=0.2.189"

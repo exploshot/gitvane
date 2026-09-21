@@ -23,7 +23,7 @@ fn provenance() -> AdvisoryProvenance {
 }
 
 fn dependency(name: &str, version: &str) -> DependencyInsight {
-    let manifest = format!("[dependencies]\n{name} = \"*\"\n");
+    let manifest = format!("[dependencies]\n{name} = \"={version}\"\n");
     let lock = format!("version = 3\n[[package]]\nname = \"{name}\"\nversion = \"{version}\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n");
     let mut rows = analyze_cargo(CargoAnalysisInput {
         manifest_path: "Cargo.toml",
@@ -35,7 +35,10 @@ fn dependency(name: &str, version: &str) -> DependencyInsight {
     .expect("parse cargo fixture");
     assert!(!rows.is_empty());
     assert_eq!(rows.len(), 1);
-    rows.remove(0)
+    let row = rows.remove(0);
+    assert_eq!(row.resolution_state, ResolutionState::Resolved);
+    assert_eq!(row.resolved.as_ref().expect("resolved fixture").version, version);
+    row
 }
 
 fn finding(id: &str, introduced: &str, fixed: Option<&str>) -> AdvisoryFinding {
@@ -356,6 +359,7 @@ fn range_endpoints_preserve_prerelease_order_and_ignore_build_metadata() {
     advisory.affected_ranges[0].last_affected = Some("1.0.0+publisher".into());
     let result = matched("1.0.0+installed", std::slice::from_ref(&advisory));
     assert!(!result.findings.is_empty());
+    assert_eq!(result.status, DependencyInsightStatus::Vulnerable);
     assert_eq!(
         matched("1.0.0-beta", std::slice::from_ref(&advisory)).status,
         DependencyInsightStatus::Vulnerable

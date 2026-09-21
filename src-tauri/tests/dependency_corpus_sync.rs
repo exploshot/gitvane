@@ -193,6 +193,8 @@ async fn conditional_sync_revalidates_installed_revision_and_force_bypasses_vali
         .await
         .expect("conditional");
     assert_eq!(after.record_count, before.record_count);
+    assert_eq!(after.provenance.bundle_revision_sha256, before.provenance.bundle_revision_sha256);
+    assert_eq!(after.counts_by_ecosystem, before.counts_by_ecosystem);
     assert_eq!(after.provenance.freshness, AdvisoryFreshness::Fresh);
     assert!(after.provenance.fetched_at_millis >= before.provenance.fetched_at_millis);
     {

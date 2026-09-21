@@ -229,3 +229,59 @@ fn reports_preserve_mixed_bundle_evidence_and_empty_reports_have_no_provenance()
     assert!(empty.insights.is_empty());
     assert!(empty.provenance.is_empty());
 }
+
+#[tokio::test]
+async fn configured_private_names_never_reach_release_transport_and_report_stays_unsupported() {
+    use providers::release::{lookup_release, ReleaseFuture, ReleaseRequest, ReleaseTransport};
+    use shared_types::{DependencyInsightStatus, Ecosystem, PackageSource, ReleaseAvailability};
+    use std::sync::Mutex;
+
+    struct Transport(Mutex<Vec<String>>);
+    impl ReleaseTransport for Transport {
+        fn lookup(&self, request: ReleaseRequest) -> ReleaseFuture<'_> {
+            self.0.lock().expect("request log").push(request.package().as_str().to_owned());
+            Box::pin(async { Ok(ReleaseAvailability::default()) })
+        }
+    }
+
+    let documents = BTreeMap::from([
+        ("package.json".to_owned(), br#"{"dependencies":{"public":"1","@company/private":"1","local":"file:../local","gitdep":"git+https://example.test/repo.git"}}"#.to_vec()),
+        (".npmrc".to_owned(), b"registry=https://registry.npmjs.org/\n@company:registry=https://private.example/\n//private.example/:_authToken=SECRET_CG6\n".to_vec()),
+        ("Cargo.toml".to_owned(), b"[package]\nname='app'\nversion='1.0.0'\n[dependencies]\nprivate_crate='1'\n".to_vec()),
+        (".cargo/config.toml".to_owned(), b"[source.crates-io]\nreplace-with='private'\n[registries.private]\nindex='https://private.example/'\ntoken='SECRET_CG6'\n".to_vec()),
+    ]);
+    let rows =
+        dependency_insights::revision::analyze(&documents, &[Ecosystem::Npm, Ecosystem::CratesIo])
+            .expect("configured analysis");
+    assert!(rows.len() >= 5);
+    let settings = DependencyInsightSettings {
+        online_scan_enabled: true,
+        offline_only: false,
+        ..DependencyInsightSettings::default()
+    };
+    let transport = Transport(Mutex::new(Vec::new()));
+    let mut rejected = 0;
+    for row in &rows {
+        let result = lookup_release(&settings, &row.identity, &transport).await;
+        if row.identity.source == PackageSource::Registry {
+            result.expect("public lookup");
+        } else {
+            assert!(matches!(
+                result.expect_err("private lookup refused"),
+                Error::DependencyInsights {
+                    reason: DependencyInsightsRejection::PrivateSourceNotTransmittable { .. }
+                }
+            ));
+            assert_eq!(row.status, DependencyInsightStatus::Unsupported);
+            rejected += 1;
+        }
+    }
+    assert!(rejected >= 4);
+    assert_eq!(*transport.0.lock().expect("request log"), vec!["public"]);
+    let mut selection = scope("registry-config", 1);
+    selection.ecosystems = vec![Ecosystem::Npm, Ecosystem::CratesIo];
+    let report =
+        ngg::dependency_insights_commands::implementation::report(selection, rows).expect("report");
+    assert!(report.insights.len() >= 5);
+    assert!(!serde_json::to_string(&report).expect("wire payload").contains("SECRET_CG6"));
+}

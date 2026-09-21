@@ -189,4 +189,25 @@ it('accepts an empty report only with empty provenance', async () => {
     provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }] } })
   await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
   expect(mocks.analyzeDependencies).toHaveBeenCalledTimes(2)
+  it('preserves selective registry refusals and rejects a redirected row marked clear', async () => {
+    const publicRow = dependencyInsight('public')
+    const redirected = dependencyInsight('@company/private')
+    redirected.identity.source = 'unsupported'
+    redirected.resolutionState = 'unsupportedSource'
+    redirected.resolved = null
+    redirected.status = 'unsupported'
+    redirected.releases.state = 'unsupported'
+    const report: DependencyInsightReport = { schemaVersion: 1, scope: dependencyScope,
+      insights: [publicRow, redirected], provenance: [{ ecosystem: 'npm', provenance: publicRow.provenance }], truncated: false }
+    mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: report })
+    const received = await api.analyzeDependencies('/repo', dependencyScope)
+    expect(received.insights.length).toBeGreaterThanOrEqual(2)
+    expect(received.insights[0]).toEqual(publicRow)
+    expect(received.insights[1]).toEqual(redirected)
+    mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: redirected })
+    await expect(api.getDependencyInsight('/repo', dependencyScope, { identity: redirected.identity, version: null })).resolves.toEqual(redirected)
+    redirected.status = 'clear'
+    await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+  })
+
 })

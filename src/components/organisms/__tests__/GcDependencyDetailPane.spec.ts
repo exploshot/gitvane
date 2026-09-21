@@ -178,4 +178,29 @@ it('renders both comparison sides with distinct bundle revisions and freshness',
   expect(wrapper.text()).not.toContain('no per-side advisory provenance')
   expect(store.comparison.status).toBe('stale')
   wrapper.unmount()
+  it('renders a redirected registry selection as unsupported after an unaffected public selection', async () => {
+    const store = useDependencyInsightsStore()
+    const wrapper = mount(GcDependencyDetailPane)
+    const publicRow = dependencyInsight('public')
+    vi.mocked(api.getDependencyInsight).mockResolvedValue(publicRow)
+    await store.select(dependencySelection('public'))
+    await flushPromises()
+    expect(wrapper.get('[data-security-status]').text()).toContain(DEPENDENCY_STATUS_COPY.clear)
+    const redirected = dependencyInsight('@company/private')
+    redirected.identity.source = 'unsupported'
+    redirected.resolved = null
+    redirected.resolutionState = 'unsupportedSource'
+    redirected.status = 'unsupported'
+    redirected.releases.state = 'unsupported'
+    vi.mocked(api.getDependencyInsight).mockResolvedValue(redirected)
+    await store.select({ ...dependencySelection('@company/private'), identity: redirected.identity, version: null })
+    await flushPromises()
+    expect(api.getDependencyInsight).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-security-status]').text()).toContain(DEPENDENCY_STATUS_COPY.unsupported)
+    expect(wrapper.get('[data-security-status]').classes()).not.toContain('text-green')
+    expect(wrapper.text()).not.toContain(DEPENDENCY_STATUS_COPY.clear)
+    expect(store.selection?.identity.source).toBe('unsupported')
+    wrapper.unmount()
+  })
+
 })

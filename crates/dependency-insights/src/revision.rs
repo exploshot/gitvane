@@ -1,12 +1,16 @@
+mod registry;
+
 use std::collections::BTreeMap;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
-use shared_types::{
-    DependencyInsight, DependencyInsightStatus, Ecosystem, PackageSource, ResolutionState,
-    MAX_DEPENDENCY_INSIGHTS,
-};
+use shared_types::{DependencyInsight, Ecosystem, MAX_DEPENDENCY_INSIGHTS};
 
 use crate::{cargo, npm};
+use registry::{CargoConfig, Configuration, NpmConfig};
+
+pub use registry::{
+    MAX_CONFIG_BYTES, MAX_CONFIG_DEPTH, MAX_CONFIG_ENTRIES, MAX_CONFIG_LINE_BYTES, MAX_CONFIG_NODES,
+};
 
 pub const MANIFEST_NAMES: [&str; 2] = ["Cargo.toml", "package.json"];
 pub const RELATED_NAMES: [&str; 7] = [
@@ -88,17 +92,21 @@ pub fn analyze(
                 workspace_manifest: workspace,
                 lockfile: lock.map(|text| cargo::CargoLockfile { path: &lock_path, text }),
             })?;
-            let configured = ancestors(path).iter().any(|root| {
-                CARGO_CONFIG.iter().any(|name| documents.contains_key(&join(root, name)))
-            });
-            if configured {
-                for row in &mut rows {
-                    if row.identity.source == PackageSource::Registry {
-                        row.identity.source = PackageSource::Unsupported;
-                        row.resolution_state = ResolutionState::UnsupportedSource;
-                        row.status = DependencyInsightStatus::Unsupported;
-                        row.resolved = None;
+            let configured = Configuration::from_result(cargo_configuration(documents, path));
+            let workspace_configured = Configuration::from_result(cargo_configuration(
+                documents,
+                &join(root, CARGO_MANIFEST),
+            ));
+            for row in &mut rows {
+                let redirected = match (&configured, &workspace_configured) {
+                    (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
+                        config.redirects(&row.identity.name)
+                            || workspace.redirects(&row.identity.name)
                     }
+                    _ => true,
+                };
+                if redirected {
+                    registry::refuse(row);
                 }
             }
             rows
@@ -118,16 +126,28 @@ pub fn analyze(
                     break;
                 }
             }
-            let mut rows =
-                npm::parse_manifest(path, bytes, lock, &npm::RegistryContext::default())?;
-            if ancestors(path).iter().any(|root| documents.contains_key(&join(root, NPM_CONFIG))) {
-                for row in &mut rows {
-                    if row.identity.source == PackageSource::Registry {
-                        row.identity.source = PackageSource::Unsupported;
-                        row.resolution_state = ResolutionState::UnsupportedSource;
-                        row.status = DependencyInsightStatus::Unsupported;
-                        row.resolved = None;
+            let configured = Configuration::from_result(npm_configuration(documents, path));
+            let context = match &configured {
+                Configuration::Parsed(config) => config.context(),
+                Configuration::Invalid => npm::RegistryContext::default(),
+            };
+            let workspace_path = match lock {
+                Some(lock) => join(directory(lock.path), npm::NPM_MANIFEST_NAME),
+                None => path.to_owned(),
+            };
+            let workspace_configured =
+                Configuration::from_result(npm_configuration(documents, &workspace_path));
+            let mut rows = npm::parse_manifest(path, bytes, lock, &context)?;
+            for row in &mut rows {
+                let redirected = match (&configured, &workspace_configured) {
+                    (Configuration::Parsed(config), Configuration::Parsed(workspace)) => {
+                        config.redirects(&row.identity.name)
+                            || workspace.redirects(&row.identity.name)
                     }
+                    _ => true,
+                };
+                if redirected {
+                    registry::refuse(row);
                 }
             }
             rows
@@ -169,4 +189,27 @@ fn ancestors(path: &str) -> Vec<&str> {
         result.push(current);
     }
     result
+}
+
+fn npm_configuration(documents: &BTreeMap<String, Vec<u8>>, path: &str) -> Result<NpmConfig> {
+    let mut config = NpmConfig::default();
+    for root in ancestors(path).into_iter().rev() {
+        if let Some(bytes) = documents.get(&join(root, NPM_CONFIG)) {
+            config.merge(bytes)?;
+        }
+    }
+    Ok(config)
+}
+
+fn cargo_configuration(documents: &BTreeMap<String, Vec<u8>>, path: &str) -> Result<CargoConfig> {
+    let mut config = CargoConfig::default();
+    for root in ancestors(path).into_iter().rev() {
+        for name in CARGO_CONFIG {
+            if let Some(bytes) = documents.get(&join(root, name)) {
+                config.merge(bytes)?;
+                break;
+            }
+        }
+    }
+    Ok(config)
 }

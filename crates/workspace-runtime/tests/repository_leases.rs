@@ -7,6 +7,7 @@ use agents::{
 #[cfg(feature = "lease-test-support")]
 use std::io::BufRead;
 use std::io::{Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -17,6 +18,7 @@ use workspace_runtime::repository_scope::{
 };
 
 const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+const FOREIGN_CONTROL_BYTES: &[u8] = b"foreign replacement";
 const CHILD_PATH: &str = "NGG474_REPOSITORY_LEASE_CHILD_PATH";
 #[cfg(feature = "lease-test-support")]
 const CHILD_PHASE: &str = "NGG474_REPOSITORY_LEASE_PHASE";
@@ -522,13 +524,61 @@ fn replaced_established_control_refuses_and_preserves_foreign_bytes() {
     let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
     let control = common.join("gitvane-lease-control");
     std::fs::remove_file(&control).unwrap();
-    std::fs::write(&control, b"foreign replacement").unwrap();
-    assert!(matches!(
-        lease_backend(scope, &path).try_acquire(request(&path)),
-        Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })
-    ));
-    assert_eq!(std::fs::read(&control).unwrap(), b"foreign replacement");
+    std::fs::write(&control, FOREIGN_CONTROL_BYTES).unwrap();
+    let result = lease_backend(scope, &path).try_acquire(request(&path));
+    assert!(
+        matches!(result, Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })),
+        "unexpected acquisition error: {:?}",
+        result.err()
+    );
+    assert_eq!(std::fs::read(&control).unwrap(), FOREIGN_CONTROL_BYTES);
     assert!(root.path().exists());
+}
+
+#[test]
+fn truncated_established_control_refuses_and_preserves_foreign_bytes() {
+    let (_root, scope, path) = setup();
+    let permit = lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap();
+    permit.release().unwrap();
+    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let control = common.join("gitvane-lease-control");
+    let original = std::fs::metadata(&control).unwrap();
+    std::fs::write(&control, FOREIGN_CONTROL_BYTES).unwrap();
+    let truncated = std::fs::metadata(&control).unwrap();
+    assert_eq!((original.dev(), original.ino()), (truncated.dev(), truncated.ino()));
+    let result = lease_backend(scope, &path).try_acquire(request(&path));
+    assert!(
+        matches!(result, Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })),
+        "unexpected acquisition error: {:?}",
+        result.err()
+    );
+    assert_eq!(std::fs::read(&control).unwrap(), FOREIGN_CONTROL_BYTES);
+}
+
+#[test]
+fn distinct_inode_established_control_refuses_and_preserves_foreign_bytes() {
+    let (_root, scope, path) = setup();
+    let permit = lease_backend(scope.clone(), &path).try_acquire(request(&path)).unwrap();
+    permit.release().unwrap();
+    let common = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let control = common.join("gitvane-lease-control");
+    let original = std::fs::File::open(&control).unwrap();
+    let original_metadata = original.metadata().unwrap();
+    std::fs::remove_file(&control).unwrap();
+    std::fs::write(&control, FOREIGN_CONTROL_BYTES).unwrap();
+    let replacement = std::fs::metadata(&control).unwrap();
+    assert_ne!(
+        (original_metadata.dev(), original_metadata.ino()),
+        (replacement.dev(), replacement.ino())
+    );
+    let result = lease_backend(scope, &path).try_acquire(request(&path));
+    assert!(
+        matches!(result, Err(LeaseError::RepositoryLeaseMalformedControlRecord { .. })),
+        "unexpected acquisition error: {:?}",
+        result.err()
+    );
+    assert_eq!(std::fs::read(&control).unwrap(), FOREIGN_CONTROL_BYTES);
+    drop(original);
 }
 
 #[test]

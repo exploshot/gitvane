@@ -679,7 +679,10 @@ fn put<T: Serialize>(file: &mut File, offset: usize, size: usize, value: &T) -> 
 }
 fn get<T: for<'a> Deserialize<'a>>(file: &File, offset: usize, size: usize) -> LeaseResult<T> {
     let mut bytes = vec![0; size];
-    file.read_exact_at(&mut bytes, offset as u64).map_err(state)?;
+    file.read_exact_at(&mut bytes, offset as u64).map_err(|error| match error.kind() {
+        std::io::ErrorKind::UnexpectedEof => malformed(),
+        _ => state(error),
+    })?;
     let length = u32::from_be_bytes(bytes[..4].try_into().map_err(|_| malformed())?) as usize;
     if length > size - 36 {
         return Err(malformed());

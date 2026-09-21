@@ -4,7 +4,7 @@ pub use corpus::AdvisoryCorpusSync;
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::error::IpcError;
@@ -49,13 +49,19 @@ fn invalid(detail: &str) -> Error {
 
 #[derive(Default)]
 pub struct RequestGenerations {
-    requests: Mutex<BTreeMap<String, u32>>,
+    requests: Mutex<BTreeMap<String, SelectionGeneration>>,
+}
+
+struct SelectionGeneration {
+    generation: u32,
+    active: Weak<()>,
 }
 
 #[derive(Debug)]
 pub struct RequestGeneration {
     selection_id: String,
     generation: u32,
+    active: Arc<()>,
 }
 
 impl RequestGenerations {
@@ -66,22 +72,37 @@ impl RequestGenerations {
         scope.validate_selection()?;
         let mut requests = self.requests.lock().map_err(|_| invalid(REQUEST_LOCK))?;
         if let Some(current) = requests.get(&scope.selection_id) {
-            if scope.generation < *current {
+            if scope.generation < current.generation {
                 return Err(superseded(&scope.selection_id));
             }
         } else if requests.len() >= MAX_REQUEST_SELECTIONS {
-            return Err(invalid(REQUEST_BUDGET));
+            requests.retain(|_, selection| selection.active.strong_count() > 0);
+            if requests.len() >= MAX_REQUEST_SELECTIONS {
+                return Err(invalid(REQUEST_BUDGET));
+            }
         }
-        requests.insert(scope.selection_id.clone(), scope.generation);
+        let active =
+            match requests.get(&scope.selection_id).and_then(|entry| entry.active.upgrade()) {
+                Some(active) => active,
+                None => Arc::new(()),
+            };
+        requests.insert(
+            scope.selection_id.clone(),
+            SelectionGeneration { generation: scope.generation, active: Arc::downgrade(&active) },
+        );
         Ok(RequestGeneration {
             selection_id: scope.selection_id.clone(),
             generation: scope.generation,
+            active,
         })
     }
 
     pub fn checkpoint(&self, request: &RequestGeneration) -> shared_errors::Result<()> {
         let requests = self.requests.lock().map_err(|_| invalid(REQUEST_LOCK))?;
-        if requests.get(&request.selection_id) == Some(&request.generation) {
+        if requests.get(&request.selection_id).is_some_and(|entry| {
+            entry.generation == request.generation
+                && entry.active.ptr_eq(&Arc::downgrade(&request.active))
+        }) {
             Ok(())
         } else {
             Err(superseded(&request.selection_id))

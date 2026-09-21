@@ -14,7 +14,7 @@ use std::pin::Pin;
 
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::{
-    DependencyIdentity, DependencyInsightSettings, Ecosystem, ReleaseAvailability,
+    DependencyIdentity, DependencyInsightSettings, Ecosystem, ReleaseAvailability, ReleaseState,
     TransmittablePackageName, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_VERSION_BYTES,
 };
 
@@ -87,6 +87,15 @@ pub async fn lookup_release(
     transport: &dyn ReleaseTransport,
 ) -> Result<ReleaseAvailability> {
     let request = ReleaseRequest::authorized(settings, identity, constraint, installed)?;
+    if matches!(request.constraint, ReleaseConstraint::Unsupported(_)) {
+        return Ok(ReleaseAvailability {
+            state: ReleaseState::Unsupported,
+            ..ReleaseAvailability::default()
+        });
+    }
+    if request.installed.is_none() {
+        return Ok(ReleaseAvailability::default());
+    }
     transport.lookup(request).await
 }
 
@@ -137,27 +146,36 @@ const INVALID_RELEASE_CONSTRAINT: &str = "invalid or oversized release constrain
 const INVALID_NPM_VERSION: &str = "invalid npm release version";
 
 enum ReleaseConstraint {
+    Unsupported(Ecosystem),
     Cargo(semver::VersionReq),
     Npm(node_semver::Range),
 }
 
 impl ReleaseConstraint {
     fn parse(ecosystem: Ecosystem, value: &str) -> Result<Self> {
-        if value.trim().is_empty() || value.len() > MAX_DEPENDENCY_VERSION_BYTES {
+        if value.len() > MAX_DEPENDENCY_VERSION_BYTES {
             return Err(payload::invalid(ecosystem, INVALID_RELEASE_CONSTRAINT));
         }
-        match ecosystem {
-            Ecosystem::CratesIo => semver::VersionReq::parse(value)
-                .map(Self::Cargo)
-                .map_err(|_| payload::invalid(ecosystem, INVALID_RELEASE_CONSTRAINT)),
-            Ecosystem::Npm => node_semver::Range::parse(value)
-                .map(Self::Npm)
-                .map_err(|_| payload::invalid(ecosystem, INVALID_RELEASE_CONSTRAINT)),
+        if value.trim().is_empty() {
+            return Ok(Self::Unsupported(ecosystem));
         }
+        Ok(match ecosystem {
+            Ecosystem::CratesIo => match semver::VersionReq::parse(value) {
+                Ok(range) => Self::Cargo(range),
+                Err(_) => Self::Unsupported(ecosystem),
+            },
+            Ecosystem::Npm => match node_semver::Range::parse(value) {
+                Ok(range) => Self::Npm(range),
+                Err(_) => Self::Unsupported(ecosystem),
+            },
+        })
     }
 
     fn matches(&self, version: &semver::Version) -> Result<bool> {
         match self {
+            Self::Unsupported(ecosystem) => {
+                Err(payload::invalid(*ecosystem, INVALID_RELEASE_CONSTRAINT))
+            }
             Self::Cargo(range) => Ok(range.matches(version)),
             Self::Npm(range) => {
                 let version = node_semver::Version::parse(version.to_string())

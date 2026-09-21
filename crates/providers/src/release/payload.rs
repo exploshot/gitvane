@@ -12,6 +12,7 @@ use super::{rejected, ReleaseRequest};
 pub const MAX_RELEASE_JSON_DEPTH: usize = 32;
 pub const MAX_RELEASE_JSON_NODES: usize = 500_000;
 pub const MAX_RELEASE_RECORDS: usize = 20_000;
+const INITIAL_SEMVER_COMPONENT: u64 = 0;
 const MAX_RELEASE_STRING_BYTES: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
@@ -134,7 +135,13 @@ pub(super) fn parse(request: &ReleaseRequest, bytes: &[u8]) -> Result<ReleaseAva
         Some(version) => Ok(ReleaseAvailability {
             latest_stable_overall: Some(version.to_string()),
             latest_within_constraint: within.map(ToString::to_string),
-            major_upgrade: version.major > installed.major,
+            major_upgrade: version.major > installed.major
+                || (installed.major == INITIAL_SEMVER_COMPONENT
+                    && version.major == installed.major
+                    && (version.minor > installed.minor
+                        || (installed.minor == INITIAL_SEMVER_COMPONENT
+                            && version.minor == installed.minor
+                            && version.patch > installed.patch))),
             state: ReleaseState::Known,
         }),
         None => Ok(ReleaseAvailability::default()),

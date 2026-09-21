@@ -141,12 +141,12 @@ fn independent_selections_and_same_generation_operations_do_not_supersede_each_o
 fn request_selection_registry_is_bounded_and_existing_selections_can_advance() {
     use ngg::dependency_insights_commands::implementation::MAX_REQUEST_SELECTIONS;
     let requests = RequestGenerations::default();
-    let mut populated = 0;
+    let mut active = Vec::new();
     for index in 0..MAX_REQUEST_SELECTIONS {
-        requests.begin(&scope(&format!("selection-{index}"), 1)).expect("bounded slot");
-        populated += 1;
+        active
+            .push(requests.begin(&scope(&format!("selection-{index}"), 1)).expect("bounded slot"));
     }
-    assert!(populated >= 128);
+    assert!(active.len() >= 128);
     requests.begin(&scope("overflow", 1)).expect_err("registry bound");
     requests.begin(&scope("selection-0", 2)).expect("existing selection advances at capacity");
     requests.begin(&scope("invalid/path", 1)).expect_err("invalid identity");
@@ -284,7 +284,7 @@ async fn configured_private_names_never_reach_release_transport_and_report_stays
         }
     }
     assert!(rejected >= 4);
-    assert_eq!(*transport.0.lock().expect("request log"), vec!["public"]);
+    assert!(transport.0.lock().expect("request log").is_empty());
     let mut selection = scope("registry-config", 1);
     selection.ecosystems = vec![Ecosystem::Npm, Ecosystem::CratesIo];
     let report =
@@ -333,4 +333,30 @@ fn release_result_cache_is_keyed_by_constraint_and_installed_version() {
     assert_eq!(cache.get(&release_cache_key(&row)), Some(&"original result"));
     assert_eq!(release_cache_key(&row), initial);
     assert!(cache.len() >= 3);
+}
+
+#[test]
+fn completed_request_selections_are_reclaimed_without_resurrecting_active_old_work() {
+    use ngg::dependency_insights_commands::implementation::MAX_REQUEST_SELECTIONS;
+    const MIN_COMPLETED_REQUESTS: usize = 128;
+    const REGISTRY_CHURN_CYCLES: usize = 3;
+    let requests = RequestGenerations::default();
+    let older = requests.begin(&scope("active", 1)).expect("old request");
+    let newer = requests.begin(&scope("active", 2)).expect("new request");
+    drop(newer);
+    let mut completed = 0;
+    for index in 0..MAX_REQUEST_SELECTIONS * REGISTRY_CHURN_CYCLES {
+        let token =
+            requests.begin(&scope(&format!("completed-{index}"), 1)).expect("slot reclaimed");
+        requests.checkpoint(&token).expect("current request");
+        drop(token);
+        completed += 1;
+    }
+    assert!(completed >= MIN_COMPLETED_REQUESTS);
+    requests.checkpoint(&older).expect_err("old work stays superseded through reclamation");
+    requests.begin(&scope("active", 1)).expect_err("old generation stays refused while in flight");
+    let current = requests.begin(&scope("active", 2)).expect("same generation resumes");
+    let sibling = requests.begin(&scope("active", 2)).expect("same generation sibling");
+    drop(current);
+    requests.checkpoint(&sibling).expect("sibling retains its lease");
 }

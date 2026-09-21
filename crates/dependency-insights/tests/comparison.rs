@@ -502,3 +502,33 @@ fn bundle_provenance_is_deduplicated_bounded_and_empty_sides_remain_empty() {
     assert!(result.base_provenance.is_empty());
     assert_eq!(result.head_provenance.len(), 1);
 }
+
+#[test]
+fn exact_advisory_versions_match_semver_precedence_and_npm_prefixes() {
+    const MIN_MATCHED_EXACT_CASES: usize = 3;
+    let mut matched_cases = 0;
+    for (ecosystem, exact) in [
+        (Ecosystem::CratesIo, "1.0.0+build.5"),
+        (Ecosystem::Npm, "1.0.0+build.5"),
+        (Ecosystem::Npm, "v1.0.0"),
+    ] {
+        let mut row = dependency(PACKAGE, BASE_VERSION);
+        row.identity.ecosystem = ecosystem;
+        let mut record = finding(FIXED_ID, "0", None);
+        record.affected_ranges.clear();
+        record.affected_versions = vec![exact.to_owned()];
+        let result = match_insight(&row, &[record], &provenance()).expect("exact version");
+        assert_eq!(result.status, DependencyInsightStatus::Vulnerable);
+        matched_cases += result.findings.len();
+    }
+    assert!(matched_cases >= MIN_MATCHED_EXACT_CASES);
+}
+
+#[test]
+fn invalid_exact_advisory_version_is_refused_instead_of_clear() {
+    let mut record = finding(FIXED_ID, "0", None);
+    record.affected_ranges.clear();
+    record.affected_versions = vec!["not-a-version".to_owned()];
+    match_insight(&dependency(PACKAGE, BASE_VERSION), &[record], &provenance())
+        .expect_err("invalid evidence cannot become clear");
+}

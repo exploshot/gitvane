@@ -520,8 +520,6 @@ async fn invalid_or_oversized_release_inputs_never_reach_http() {
         let oversized =
             "1".repeat(shared_types::MAX_DEPENDENCY_VERSION_BYTES + NAME_OVERFLOW_BYTES);
         for (constraint, installed) in [
-            ("workspace:*", TEST_INSTALLED),
-            ("", TEST_INSTALLED),
             (oversized.as_str(), TEST_INSTALLED),
             ("*", Some("invalid")),
             ("*", Some(oversized.as_str())),
@@ -540,7 +538,7 @@ async fn invalid_or_oversized_release_inputs_never_reach_http() {
         }
         assert_eq!(http.requests.lock().expect("requests").len(), NO_REQUESTS);
     }
-    assert!(refused >= MIN_RANGE_CASES);
+    assert!(refused >= MIN_PRIVATE_POPULATION);
 }
 
 #[tokio::test]
@@ -581,11 +579,12 @@ async fn absent_installed_version_keeps_release_comparison_unknown() {
         &identity,
         "*",
         None,
-        &RegistryReleaseTransport::new(http),
+        &RegistryReleaseTransport::new(http.clone()),
     )
     .await
     .expect("unresolved comparison");
     assert_eq!(value, ReleaseAvailability::default());
+    assert_eq!(http.requests.lock().expect("requests").len(), NO_REQUESTS);
 }
 
 #[tokio::test]
@@ -607,4 +606,82 @@ async fn npm_major_upgrade_compares_overall_release_to_installed_major() {
         observed += http.requests.lock().expect("requests").len();
     }
     assert!(observed >= MIN_PUBLIC_POPULATION);
+}
+
+#[tokio::test]
+async fn unsupported_release_constraints_preserve_other_rows_without_network_requests() {
+    let mut unsupported = 0;
+    let mut known = 0;
+    for ecosystem in [Ecosystem::Npm, Ecosystem::CratesIo] {
+        let (identity, bytes) = release_fixture(ecosystem);
+        let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
+        let transport = RegistryReleaseTransport::new(http.clone());
+        for constraint in ["latest", "next", "workspace:*", ""] {
+            let result = lookup_release(
+                &online_settings(),
+                &identity,
+                constraint,
+                TEST_INSTALLED,
+                &transport,
+            )
+            .await
+            .expect("unsupported row does not abort scan");
+            assert_eq!(result.state, ReleaseState::Unsupported);
+            assert!(result.latest_within_constraint.is_none());
+            assert!(result.latest_stable_overall.is_none());
+            assert!(!result.major_upgrade);
+            unsupported += 1;
+        }
+        assert_eq!(http.requests.lock().expect("requests").len(), NO_REQUESTS);
+        let result = lookup_release(
+            &online_settings(),
+            &identity,
+            TEST_CONSTRAINT,
+            TEST_INSTALLED,
+            &transport,
+        )
+        .await
+        .expect("ordinary row survives");
+        assert_eq!(result.state, ReleaseState::Known);
+        known += http.requests.lock().expect("requests").len();
+    }
+    assert!(unsupported >= MIN_PRIVATE_POPULATION);
+    assert!(known >= MIN_PUBLIC_POPULATION);
+}
+
+#[tokio::test]
+async fn pre_one_breaking_upgrades_are_flagged_for_both_ecosystems() {
+    let mut observed = 0;
+    for ecosystem in [Ecosystem::Npm, Ecosystem::CratesIo] {
+        let (identity, _) = release_fixture(ecosystem);
+        for (installed, latest, breaking) in [
+            ("0.2.4", "0.9.1", true),
+            ("0.2.4", "0.2.9", false),
+            ("0.0.4", "0.0.5", true),
+            ("0.9.1", "0.2.4", false),
+        ] {
+            let payload = match ecosystem {
+                Ecosystem::Npm => serde_json::json!({"name": identity.name, "versions": {
+                    (latest): {"name": identity.name, "version": latest}
+                }}),
+                Ecosystem::CratesIo => serde_json::json!({"crate": {"name": identity.name},
+                    "versions": [{"num": latest, "yanked": false}]}),
+            };
+            let bytes = serde_json::to_vec(&payload).expect("payload");
+            let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
+            let result = lookup_release(
+                &online_settings(),
+                &identity,
+                TEST_CONSTRAINT,
+                Some(installed),
+                &RegistryReleaseTransport::new(http.clone()),
+            )
+            .await
+            .expect("release");
+            assert_eq!(result.state, ReleaseState::Known);
+            assert_eq!(result.major_upgrade, breaking);
+            observed += http.requests.lock().expect("requests").len();
+        }
+    }
+    assert!(observed >= MIN_PRIVATE_POPULATION);
 }

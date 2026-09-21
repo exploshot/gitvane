@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { dependencyInsightReport, fixtures } from '../../../qa/ipc-mock'
 import * as api from '@/api/dependencyInsights'
 import { dependencyComparison, dependencyInsight, dependencyScope, deferred } from './dependencyInsightsFixtures'
 import { DEPENDENCY_PAYLOAD_LIMITS } from '@/constants/dependencyInsights'
@@ -189,29 +190,28 @@ it('accepts an empty report only with empty provenance', async () => {
     provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }] } })
   await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toMatchObject({ ipcError: { code: 'validation' } })
   expect(mocks.analyzeDependencies).toHaveBeenCalledTimes(2)
-  it('preserves selective registry refusals and rejects a redirected row marked clear', async () => {
-    const publicRow = dependencyInsight('public')
-    const redirected = dependencyInsight('@company/private')
-    redirected.identity.source = 'unsupported'
-    redirected.resolutionState = 'unsupportedSource'
-    redirected.resolved = null
-    redirected.status = 'unsupported'
-    redirected.releases.state = 'unsupported'
-    const report: DependencyInsightReport = { schemaVersion: 1, scope: dependencyScope,
-      insights: [publicRow, redirected], provenance: [{ ecosystem: 'npm', provenance: publicRow.provenance }], truncated: false }
-    mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: report })
-    const received = await api.analyzeDependencies('/repo', dependencyScope)
-    expect(received.insights.length).toBeGreaterThanOrEqual(2)
-    expect(received.insights[0]).toEqual(publicRow)
-    expect(received.insights[1]).toEqual(redirected)
-    mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: redirected })
-    await expect(api.getDependencyInsight('/repo', dependencyScope, { identity: redirected.identity, version: null })).resolves.toEqual(redirected)
-    redirected.status = 'clear'
-    await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
-  })
-
 })
 
+it('preserves selective registry refusals and rejects a redirected row marked clear', async () => {
+  const publicRow = dependencyInsight('public')
+  const redirected = dependencyInsight('@company/private')
+  redirected.identity.source = 'unsupported'
+  redirected.resolutionState = 'unsupportedSource'
+  redirected.resolved = null
+  redirected.status = 'unsupported'
+  redirected.releases.state = 'unsupported'
+  const report: DependencyInsightReport = { schemaVersion: 1, scope: dependencyScope,
+    insights: [publicRow, redirected], provenance: [{ ecosystem: 'npm', provenance: publicRow.provenance }], truncated: false }
+  mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: report })
+  const received = await api.analyzeDependencies('/repo', dependencyScope)
+  expect(received.insights.length).toBeGreaterThanOrEqual(2)
+  expect(received.insights[0]).toEqual(publicRow)
+  expect(received.insights[1]).toEqual(redirected)
+  mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: redirected })
+  await expect(api.getDependencyInsight('/repo', dependencyScope, { identity: redirected.identity, version: null })).resolves.toEqual(redirected)
+  redirected.status = 'clear'
+  await expect(api.analyzeDependencies('/repo', dependencyScope)).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+})
 
 it('snapshots requested selectors and report scope before awaiting responses', async () => {
   const detail = deferred<{ status: 'ok'; data: DependencyInsight }>()
@@ -271,4 +271,34 @@ it('rejects contradictory known and unknown release results', async () => {
   mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: { ...row, releases: { ...known, latestStableOverall: null } } })
   await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
   expect(mocks.getDependencyInsight.mock.calls.length).toBeGreaterThanOrEqual(4)
+})
+
+it('accepts QA dependency fixtures under the current scope and provenance contract', async () => {
+  const report = dependencyInsightReport({ scope: dependencyScope })
+  expect(report.insights.length).toBeGreaterThanOrEqual(1)
+  expect(report.provenance.length).toBeGreaterThanOrEqual(1)
+  mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: fixtures.analyze_dependencies({ scope: dependencyScope }) })
+  mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data: fixtures.scan_dependencies_online({ scope: dependencyScope }) })
+  mocks.compareDependencies.mockResolvedValue({ status: 'ok', data: fixtures.compare_dependencies() })
+  mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: fixtures.get_advisory_corpus_status() })
+  await expect(api.analyzeDependencies('/repo', report.scope)).resolves.toEqual(report)
+  await expect(api.scanDependenciesOnline('/repo', report.scope)).resolves.toEqual(report)
+  await expect(api.compareDependencies('/repo', report.scope)).resolves.toMatchObject({ baseProvenance: [], headProvenance: [] })
+  const corpus = await api.getAdvisoryCorpusStatus()
+  expect(corpus.countsByEcosystem.length).toBeGreaterThanOrEqual(2)
+  expect(corpus.provenance.freshness).toBe('absent')
+})
+
+it('preserves unsupported empty constraints alongside normal release rows', async () => {
+  const unsupported = dependencyInsight()
+  unsupported.declared.raw = ''
+  unsupported.releases = { state: 'unsupported', latestWithinConstraint: null, latestStableOverall: null, majorUpgrade: false }
+  const normal = dependencyInsight('normal')
+  normal.releases = { state: 'known', latestWithinConstraint: '1.9.0', latestStableOverall: '2.0.0', majorUpgrade: true }
+  const data: DependencyInsightReport = { schemaVersion: 1, scope: dependencyScope,
+    insights: [unsupported, normal], provenance: [{ ecosystem: 'npm', provenance: normal.provenance }], truncated: false }
+  mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
+  const report = await api.scanDependenciesOnline('/repo', dependencyScope)
+  expect(report.insights.length).toBeGreaterThanOrEqual(2)
+  expect(report.insights.map(row => row.releases.state)).toEqual(['unsupported', 'known'])
 })

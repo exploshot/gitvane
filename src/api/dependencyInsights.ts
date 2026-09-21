@@ -76,7 +76,7 @@ function finding(value: unknown): boolean {
 }
 function insight(value: unknown): value is DependencyInsight {
   if (!fields(value) || !identity(value.identity) || !fields(value.declared)
-    || !text(value.declared.raw, LIMIT.version) || !span(value.declared.span)
+    || !text(value.declared.raw, LIMIT.version, true) || !span(value.declared.span)
     || !['exact', 'caret', 'tilde', 'range', 'wildcard', 'workspace', 'inherited', 'unparsed'].includes(String(value.declared.kind))
     || !(value.resolved === null || fields(value.resolved) && text(value.resolved.version, LIMIT.version)
       && span(value.resolved.span) && text(value.resolved.lockfilePath, LIMIT.path))

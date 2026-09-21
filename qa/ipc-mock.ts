@@ -23,6 +23,7 @@ import type {
   CommitNode,
   CommitOutcome,
   CommitRange,
+  DependencyAnalysisScope,
   DependencyComparison,
   DependencyInsight,
   DependencyInsightReport,
@@ -30,6 +31,7 @@ import type {
   DiffFileStats,
   DiffFileSummary,
   DiffLine,
+  Ecosystem,
   FeedbackKind,
   FeedbackReceipt,
   FetchOutcome,
@@ -352,6 +354,9 @@ function providerChangeRequest(): ProviderChangeRequest {
     webUrl: '', updatedAt: '',
   }
 }
+const DEPENDENCY_SCOPE_INVALID = 'Invalid QA dependency scope'
+const DEPENDENCY_SELECTION_ID = 'qa-dependency-selection'
+const DEPENDENCY_SELECTION_GENERATION = 1
 const DEPENDENCY_INSIGHTS_PROVENANCE: AdvisoryProvenance = {
   source: 'osvBulkExport', bundleRevisionSha256: null, fetchedAtMillis: null, freshness: 'absent',
 }
@@ -372,15 +377,36 @@ function dependencyInsight(): DependencyInsight {
     status: 'offline',
   }
 }
-function dependencyInsightReport(): DependencyInsightReport {
+function dependencyAnalysisScope(args?: InvokeArgs): DependencyAnalysisScope {
+  if (args === undefined) return {
+    selectionId: DEPENDENCY_SELECTION_ID, generation: DEPENDENCY_SELECTION_GENERATION,
+    headRevision: HEAD_SHA, baseRevision: null,
+    ecosystems: [...DEPENDENCY_INSIGHTS_DEFAULT_ENABLED_ECOSYSTEMS],
+  }
+  const scope = args.scope
+  if (typeof scope !== 'object' || scope === null
+    || !('selectionId' in scope) || typeof scope.selectionId !== 'string'
+    || !('generation' in scope) || typeof scope.generation !== 'number'
+    || !('headRevision' in scope) || typeof scope.headRevision !== 'string'
+    || !('baseRevision' in scope) || !(scope.baseRevision === null || typeof scope.baseRevision === 'string')
+    || !('ecosystems' in scope) || !Array.isArray(scope.ecosystems)) {
+    throw { code: 'validation', message: DEPENDENCY_SCOPE_INVALID } satisfies IpcError
+  }
+  const ecosystems = scope.ecosystems.filter((value: unknown): value is Ecosystem => value === 'npm' || value === 'cratesIo')
+  if (ecosystems.length !== scope.ecosystems.length) {
+    throw { code: 'validation', message: DEPENDENCY_SCOPE_INVALID } satisfies IpcError
+  }
+  return { selectionId: scope.selectionId, generation: scope.generation, headRevision: scope.headRevision,
+    baseRevision: scope.baseRevision, ecosystems }
+}
+export function dependencyInsightReport(args?: InvokeArgs): DependencyInsightReport {
+  const scope = dependencyAnalysisScope(args)
+  const insights = scope.ecosystems.includes('npm') ? [dependencyInsight()] : []
   return {
     schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION,
-    scope: {
-      headRevision: HEAD_SHA, baseRevision: null,
-      ecosystems: [...DEPENDENCY_INSIGHTS_DEFAULT_ENABLED_ECOSYSTEMS],
-    },
-    insights: [dependencyInsight()],
-    provenance: DEPENDENCY_INSIGHTS_PROVENANCE,
+    scope,
+    insights,
+    provenance: insights.map(row => ({ ecosystem: row.identity.ecosystem, provenance: row.provenance })),
     truncated: false,
   }
 }
@@ -390,7 +416,7 @@ function advisoryCorpusStatus(): AdvisoryCorpusStatus {
     recordCount: 0,
     occupiedBytes: 0,
     budgetBytes: DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES,
-    countsByEcosystem: [],
+    countsByEcosystem: DEPENDENCY_INSIGHTS_DEFAULT_ENABLED_ECOSYSTEMS.map(ecosystem => ({ ecosystem, count: 0 })),
   }
 }
 function submoduleEntry(): SubmoduleEntry {
@@ -821,14 +847,15 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     dependencyInsights: defaultDependencyInsightSettings(),
   }),
   save_app_settings: (): null => null,
-  analyze_dependencies: (): DependencyInsightReport => dependencyInsightReport(),
+  analyze_dependencies: (args): DependencyInsightReport => dependencyInsightReport(args),
   get_dependency_insight: (): DependencyInsight => dependencyInsight(),
   compare_dependencies: (): DependencyComparison => ({
+    baseProvenance: [], headProvenance: [],
     introduced: [], fixed: [], unchanged: [], added: [], removed: [], incomparable: [],
   }),
   get_advisory_corpus_status: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
   sync_advisory_corpus: (): AdvisoryCorpusStatus => advisoryCorpusStatus(),
-  scan_dependencies_online: (): DependencyInsightReport => dependencyInsightReport(),
+  scan_dependencies_online: (args): DependencyInsightReport => dependencyInsightReport(args),
   get_workspace_session: (): null => null,
   save_workspace_session: (): null => null,
   get_store_identity: (): StoreIdentity => ({

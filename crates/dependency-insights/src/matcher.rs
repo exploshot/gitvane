@@ -8,6 +8,7 @@ use store::advisory::AdvisoryStore;
 
 pub const MAX_MATCH_RANGES: usize = 256;
 pub const MAX_MATCH_TEXT_BYTES: usize = 4_096;
+const NPM_VERSION_PREFIX: char = 'v';
 const OSV_ALL_VERSIONS: &str = "0";
 const OSV_UNBOUNDED_LIMIT: &str = "*";
 const INVALID_INPUT: &str = "invalid or oversized dependency matching input";
@@ -120,7 +121,17 @@ pub fn match_insight(
         if record.affected_ranges.is_empty() && record.affected_versions.is_empty() {
             return Err(invalid(INVALID_RANGE));
         }
-        let mut affected = record.affected_versions.iter().any(|exact| exact == &resolved.version);
+        let mut affected = false;
+        for exact in &record.affected_versions {
+            let canonical = match input.identity.ecosystem {
+                Ecosystem::Npm => match exact.strip_prefix(NPM_VERSION_PREFIX) {
+                    Some(canonical) => canonical,
+                    None => exact.as_str(),
+                },
+                Ecosystem::CratesIo => exact.as_str(),
+            };
+            affected |= parse_version(canonical)?.cmp_precedence(&version).is_eq();
+        }
         for range in &record.affected_ranges {
             affected |= range_contains(range, &version)?;
         }

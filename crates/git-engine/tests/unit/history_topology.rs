@@ -2,12 +2,23 @@ use super::*;
 
 const ID: &str = "1111111111111111111111111111111111111111";
 const PARENT: &str = "2222222222222222222222222222222222222222";
+const SCRIPT_MODE: u32 = 0o700;
+const SCRIPT_WRITER: &str = "umask 077; cat > \"$1\"";
 
 fn program(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("fake-git");
-    std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut writer = Command::new("/bin/sh")
+        .args(["-c", SCRIPT_WRITER, "fixture-writer"])
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = writer.stdin.take().expect("script writer stdin");
+    input.write_all(format!("#!/bin/sh\n{body}\n").as_bytes()).unwrap();
+    drop(input);
+    assert!(writer.wait().unwrap().success());
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(SCRIPT_MODE)).unwrap();
     (directory, path)
 }
 

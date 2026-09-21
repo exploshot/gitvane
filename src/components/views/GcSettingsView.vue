@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
+import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSettingsNavigation from '@/components/organisms/GcSettingsNavigation.vue'
 import GcSettingsSectionContent from '@/components/organisms/GcSettingsSectionContent.vue'
@@ -31,28 +32,74 @@ onMounted(() => {
 </script>
 
 <template>
-  <section class="gc-settings" :aria-label="SETTINGS_COPY.title">
+  <section
+    class="gc-settings"
+    :aria-label="SETTINGS_COPY.title"
+  >
     <header class="gc-settings-toolbar">
-      <span class="gc-settings-description" role="status">{{ loading ? SETTINGS_COPY.loading : busy ? SETTINGS_COPY.saving : section === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : SETTINGS_COPY.persistedNote }}</span>
-      <button type="button" :aria-label="SETTINGS_COPY.back" class="gc-settings-button" @click="shell.closeSettings()">
-        {{ SETTINGS_COPY.back }}<GcIcon name="close" size="tiny" />
+      <span
+        class="gc-settings-description"
+        role="status"
+      >
+        {{ loading ? SETTINGS_COPY.loading : busy ? SETTINGS_COPY.saving : section === 'engine' ? SETTINGS_ENGINE_COPY.optionsNote : SETTINGS_COPY.persistedNote }}
+      </span>
+      <button
+        type="button"
+        :aria-label="SETTINGS_COPY.back"
+        class="gc-settings-button"
+        @click="shell.closeSettings()"
+      >
+        {{ SETTINGS_COPY.back }}
+        <GcIcon
+          name="close"
+          size="tiny"
+        />
       </button>
     </header>
-    <div v-if="error !== null || sessionError !== null" class="gc-settings-alerts">
-      <p v-if="error !== null" role="alert">{{ error }}</p>
-      <div v-if="sessionError !== null" class="gc-settings-session-error">
-        <p role="alert">{{ sessionError }}</p>
-        <button type="button" :disabled="retryingSession" class="gc-settings-button" @click="retrySession">{{ SETTINGS_COPY.retrySession }}</button>
+    <div
+      v-if="error !== null || sessionError !== null"
+      class="gc-settings-alerts"
+    >
+      <p
+        v-if="error !== null"
+        role="alert"
+      >
+        {{ error }}
+      </p>
+      <div
+        v-if="sessionError !== null"
+        class="gc-settings-session-error"
+      >
+        <p role="alert">
+          {{ sessionError }}
+        </p>
+        <button
+          type="button"
+          :disabled="retryingSession"
+          class="gc-settings-button"
+          @click="retrySession"
+        >
+          {{ SETTINGS_COPY.retrySession }}
+        </button>
       </div>
     </div>
     <div class="gc-settings-body">
-      <GcSettingsNavigation :selected="section" :store="store" @select="section = $event" />
+      <GcSettingsNavigation
+        :selected="section"
+        :store="store"
+        @select="section = $event"
+      />
       <div class="gc-settings-detail">
         <header class="gc-settings-section-heading">
-          <h2>{{ current.label }}</h2>
-          <p class="gc-settings-description">{{ SETTINGS_DESCRIPTIONS[section] }}</p>
+          <h2>
+            {{ current.label }}
+          </h2>
+          <p class="gc-settings-description">
+            {{ SETTINGS_DESCRIPTIONS[section] }}
+          </p>
         </header>
         <GcSettingsSectionContent :section="current" />
+        <GcDependencySettings v-if="section === 'general'" />
       </div>
       <GcSettingsLiveEffect :section="current" />
     </div>

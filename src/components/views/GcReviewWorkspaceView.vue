@@ -6,6 +6,8 @@ import GcStackReviewNavigation from '@/components/molecules/GcStackReviewNavigat
 import GcProviderReview from '@/components/organisms/GcProviderReview.vue'
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import GcReviewConstellation from '@/components/organisms/GcReviewConstellation.vue'
+import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
+import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
 import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
 import GcReviewHeader from '@/components/organisms/GcReviewHeader.vue'
 import GcReviewShortcutSheet from '@/components/organisms/GcReviewShortcutSheet.vue'
@@ -18,6 +20,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import type { ReviewAnchor, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
+import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
@@ -31,6 +34,13 @@ const analysis = useReviewAnalysisStore()
 const selectedAnchor = ref<ReviewAnchor | null>(null)
 const selectedStackId = ref<string | null>(null)
 const recovering = ref(false)
+const dependencyPaneOpen = ref(false)
+const dependencyReturnFocus = ref<HTMLElement | null>(null)
+function openDependencyDetails(anchor: HTMLElement | null): void {
+  dependencyReturnFocus.value = anchor
+  dependencyPaneOpen.value = true
+}
+const dependencyInsights = useDependencyInsightsStore()
 const detailPaneOpen = ref(false)
 const shortcutSheetOpen = ref(false)
 const constellation = ref<InstanceType<typeof GcReviewConstellation> | null>(null)
@@ -39,6 +49,7 @@ const showAnalysis = computed(() => analysis.active.analysis !== null || analysi
   || analysis.active.loading || analysis.active.analyzing)
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 const record = computed(() => tab.value === null ? null : reviews.records[tab.value.id] ?? null)
+watch(() => tab.value?.id, () => { dependencyPaneOpen.value = false; dependencyInsights.clearSelection() })
 const account = computed(() => providers.accounts.find(account => account.connectionId === tab.value?.review.connectionId))
 const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
@@ -47,7 +58,7 @@ const mode = computed<ReviewMode>(() => record.value?.section === 'constellation
 const canAnalyze = computed(() => analysis.active.analysis === null && !analysis.active.loading && !analysis.active.analyzing)
 const canRecover = computed(() => analysis.active.recovery === 'syncAndRetry')
 const localAnalysisMode = computed(() => analysis.selectedAnchor !== null)
-const detailPaneVisible = computed(() => detailPaneOpen.value && mode.value === 'constellation')
+const detailPaneVisible = computed(() => (detailPaneOpen.value || dependencyPaneOpen.value) && mode.value === 'constellation')
 const mainGrid = computed(() => showAnalysis.value && mode.value === 'files'
   ? REVIEW_WORKSPACE_GRID.withPlan
   : REVIEW_WORKSPACE_GRID.withoutPlan)
@@ -116,7 +127,12 @@ function openDetailPane(): void {
   if (mode.value !== 'constellation') return
   detailPaneOpen.value = true
 }
-function closeDetailPane(): void { detailPaneOpen.value = false }
+function closeDetailPane(): void {
+  if (dependencyPaneOpen.value) dependencyReturnFocus.value?.focus({ preventScroll: true })
+  dependencyPaneOpen.value = false
+  dependencyInsights.clearSelection()
+  detailPaneOpen.value = false
+}
 function toggleDetailPane(): void {
   if (!detailPaneVisible.value) { openDetailPane(); return }
   detailPane.value?.toggleCollapsed()
@@ -164,6 +180,8 @@ watch([
   () => record.value?.detail?.request.headOid,
 ], loadAnalysis, { immediate: true })
 watch(() => record.value?.detail?.request.headOid, () => {
+  dependencyPaneOpen.value = false
+  dependencyInsights.clearSelection()
   selectedAnchor.value = null
   selectedStackId.value = null
 })
@@ -174,80 +192,195 @@ watch(() => analysis.active.analysis?.stacks, (stacks) => {
 }, { immediate: true })
 watch(mode, (next) => {
   if (next === 'constellation') return
+  dependencyPaneOpen.value = false
+  dependencyInsights.clearSelection()
   detailPaneOpen.value = false
   analysis.clearSelectedDiff()
 })
 </script>
 <template>
   <div class="review-workspace">
-    <h1 class="page-heading">{{ pageTitle }}</h1>
-    <div v-if="tab && record" class="review-content">
-      <GcCard v-if="!account || record.error" class="recovery" role="alert">
-        <p>{{ !account ? REVIEW_TAB_COPY.unavailable : record.error }}</p>
-        <GcButton @click="back">{{ REVIEW_TAB_COPY.accounts }}</GcButton>
-        <GcButton :disabled="record.busy || providers.accountsLoading" @click="load">{{ REVIEW_TAB_COPY.retry }}</GcButton>
+    <h1 class="page-heading">
+      {{ pageTitle }}
+    </h1>
+    <div
+      v-if="tab && record"
+      class="review-content"
+    >
+      <GcCard
+        v-if="!account || record.error"
+        class="recovery"
+        role="alert"
+      >
+        <p>
+          {{ !account ? REVIEW_TAB_COPY.unavailable : record.error }}
+        </p>
+        <GcButton @click="back">
+          {{ REVIEW_TAB_COPY.accounts }}
+        </GcButton>
+        <GcButton
+          :disabled="record.busy || providers.accountsLoading"
+          @click="load"
+        >
+          {{ REVIEW_TAB_COPY.retry }}
+        </GcButton>
       </GcCard>
-      <p v-if="record.busy || providers.accountsLoading" role="status">{{ PROVIDER_COPY.loading }}</p>
+      <p
+        v-if="record.busy || providers.accountsLoading"
+        role="status"
+      >
+        {{ PROVIDER_COPY.loading }}
+      </p>
       <template v-if="record.detail && account">
-        <GcReviewHeader :detail="record.detail" :mode="mode"
-          :plan-ready="analysis.active.analysis !== null" :working="analysis.active.loading || analysis.active.analyzing"
-          :busy="record.busy" :submitting="record.submitting" :draft-notice="draftNotice"
-          :can-analyze="canAnalyze" :analyzing="analysis.active.analyzing"
-          :can-recover="canRecover" :recovering="recovering"
-          @back="back" @refresh="load" @analyze="analyze" @recover="recover" @update:mode="setMode" />
-        <div class="review-workspace-main" :style="{ gridTemplateColumns: mainGrid }">
-          <GcProviderReview :key="tab.id" :id="tab.id" :detail="record.detail" :kind="account.kind"
-            :draft="draft.body" :action="draft.action" :busy="record.busy" :submitting="record.submitting" :receipt="record.receipt"
-            :section="record.section" :selected-path="record.selectedPath" :selected-anchor="selectedAnchor"
-            :local-analysis-mode="localAnalysisMode" :priority-by-path="priorityByPath"
-            :files-page-error="record.filesPageError" :files-auto-paging="record.filesAutoPaging"
-            @section="record.section = $event" @selected-path="record.selectedPath = $event"
-            @draft="reviews.setDraft(tab.id, { body: $event })" @action="reviews.setDraft(tab.id, { action: $event })"
-            @more="reviews.more(tab.id, $event)" @submit="reviews.submit(tab.id)" @retry-files-page="reviews.retryFilesAutoPage(tab.id)">
-            <template #stack-navigation><GcStackReviewNavigation :id="tab.id" :disabled="record.busy || record.submitting" /></template>
+        <GcReviewHeader
+          :detail="record.detail"
+          :mode="mode"
+          :plan-ready="analysis.active.analysis !== null"
+          :working="analysis.active.loading || analysis.active.analyzing"
+          :busy="record.busy"
+          :submitting="record.submitting"
+          :draft-notice="draftNotice"
+          :can-analyze="canAnalyze"
+          :analyzing="analysis.active.analyzing"
+          :can-recover="canRecover"
+          :recovering="recovering"
+          @back="back"
+          @refresh="load"
+          @analyze="analyze"
+          @recover="recover"
+          @update:mode="setMode"
+        />
+        <div
+          class="review-workspace-main"
+          :style="{ gridTemplateColumns: mainGrid }"
+        >
+          <GcProviderReview
+            :id="tab.id"
+            :key="tab.id"
+            :detail="record.detail"
+            :kind="account.kind"
+            :draft="draft.body"
+            :action="draft.action"
+            :busy="record.busy"
+            :submitting="record.submitting"
+            :receipt="record.receipt"
+            :section="record.section"
+            :selected-path="record.selectedPath"
+            :selected-anchor="selectedAnchor"
+            :local-analysis-mode="localAnalysisMode"
+            :priority-by-path="priorityByPath"
+            :files-page-error="record.filesPageError"
+            :files-auto-paging="record.filesAutoPaging"
+            @section="record.section = $event"
+            @selected-path="record.selectedPath = $event"
+            @draft="reviews.setDraft(tab.id, { body: $event })"
+            @action="reviews.setDraft(tab.id, { action: $event })"
+            @more="reviews.more(tab.id, $event)"
+            @submit="reviews.submit(tab.id)"
+            @retry-files-page="reviews.retryFilesAutoPage(tab.id)"
+          >
+            <template #stack-navigation>
+              <GcStackReviewNavigation
+                :id="tab.id"
+                :disabled="record.busy || record.submitting"
+              />
+            </template>
             <template #constellation>
-              <GcReviewConstellation ref="constellation"
-                :analysis="analysis.active.analysis" :density="analysis.active.density"
-                :expanded-nodes="analysis.active.expandedNodes" :error="analysis.active.error"
-                :loading="analysis.active.loading" :analyzing="analysis.active.analyzing" :phase="analysis.active.phase"
-                :can-recover="canRecover" :recovering="recovering"
+              <GcReviewConstellation
+                ref="constellation"
+                :analysis="analysis.active.analysis"
+                :density="analysis.active.density"
+                :expanded-nodes="analysis.active.expandedNodes"
+                :error="analysis.active.error"
+                :loading="analysis.active.loading"
+                :analyzing="analysis.active.analyzing"
+                :phase="analysis.active.phase"
+                :can-recover="canRecover"
+                :recovering="recovering"
                 :selected-stack-id="selectedStackId"
-                :node-diff="analysis.selectedDiff" :node-diff-loading="analysis.diffLoading"
+                :node-diff="analysis.selectedDiff"
+                :node-diff-loading="analysis.diffLoading"
                 :node-diff-error="analysis.diffError"
-                :review-tab-id="tab.id" :base-oid="record.detail.request.baseOid"
-                :head-oid="record.detail.request.headOid" :comments="record.detail.comments.items"
-                :pr-author="record.detail.request.author" :local-analysis-mode="localAnalysisMode"
-                @select-anchor="selectAnchor" @set-density="analysis.updateDensity"
-                @set-node-expanded="analysis.updateNodeExpanded" @select-stack="selectStack"
-                @analyze="analyze" @recover="recover"
+                :review-tab-id="tab.id"
+                :base-oid="record.detail.request.baseOid"
+                :head-oid="record.detail.request.headOid"
+                :comments="record.detail.comments.items"
+                :pr-author="record.detail.request.author"
+                :local-analysis-mode="localAnalysisMode"
+                @dependency-details="openDependencyDetails"
+                @select-anchor="selectAnchor"
+                @set-density="analysis.updateDensity"
+                @set-node-expanded="analysis.updateNodeExpanded"
+                @select-stack="selectStack"
+                @analyze="analyze"
+                @recover="recover"
               >
                 <template #detail>
-                  <GcReviewDetailPane v-if="detailPaneVisible" ref="detailPane"
-                    :diff="analysis.selectedDiff" :anchor="analysis.selectedAnchor"
-                    :loading="analysis.diffLoading" :error="analysis.diffError"
-                    :viewer-key="tab.id" :recovery="analysis.active.recovery" :recovering="recovering"
-                    :review-tab-id="tab.id" :base-oid="record.detail.request.baseOid"
-                    :head-oid="record.detail.request.headOid" :comments="record.detail.comments.items"
-                    :pr-author="record.detail.request.author" :local-analysis-mode="localAnalysisMode"
-                    @close="closeDetailPane" @retry="retrySelectedAnchor" @recover="recover"
-                  />
+                  <GcReviewDetailPane
+                    v-if="detailPaneVisible"
+                    ref="detailPane"
+                    :diff="analysis.selectedDiff"
+                    :anchor="analysis.selectedAnchor"
+                    :loading="analysis.diffLoading"
+                    :error="analysis.diffError"
+                    :viewer-key="tab.id"
+                    :content-title="dependencyPaneOpen ? DEPENDENCY_DETAIL_COPY.title : undefined"
+                    :return-focus-to="dependencyPaneOpen ? dependencyReturnFocus : null"
+                    :recovery="analysis.active.recovery"
+                    :recovering="recovering"
+                    :review-tab-id="tab.id"
+                    :base-oid="record.detail.request.baseOid"
+                    :head-oid="record.detail.request.headOid"
+                    :comments="record.detail.comments.items"
+                    :pr-author="record.detail.request.author"
+                    :local-analysis-mode="localAnalysisMode"
+                    @close="closeDetailPane"
+                    @retry="retrySelectedAnchor"
+                    @recover="recover"
+                  >
+                    <template
+                      v-if="dependencyPaneOpen"
+                      #content
+                    >
+                      <GcDependencyDetailPane
+                        :return-focus-to="dependencyReturnFocus"
+                        @close="closeDetailPane"
+                      />
+                    </template>
+                  </GcReviewDetailPane>
                 </template>
               </GcReviewConstellation>
             </template>
           </GcProviderReview>
-          <GcReviewAnalysisPanel v-if="showAnalysis && mode === 'files'"
-            :analysis="analysis.active.analysis" :density="analysis.active.density"
-            :expanded-nodes="analysis.active.expandedNodes" :error="analysis.active.error"
-            :loading="analysis.active.loading" :analyzing="analysis.active.analyzing" :phase="analysis.active.phase"
-            :selected-stack-id="selectedStackId" :selected-anchor="analysis.selectedAnchor"
-            @analyze="analyze" @select-anchor="selectFileAnchor" @set-density="analysis.updateDensity"
-            @set-node-expanded="analysis.updateNodeExpanded" @select-stack="selectStack"
+          <GcReviewAnalysisPanel
+            v-if="showAnalysis && mode === 'files'"
+            :analysis="analysis.active.analysis"
+            :density="analysis.active.density"
+            :expanded-nodes="analysis.active.expandedNodes"
+            :error="analysis.active.error"
+            :loading="analysis.active.loading"
+            :analyzing="analysis.active.analyzing"
+            :phase="analysis.active.phase"
+            :selected-stack-id="selectedStackId"
+            :selected-anchor="analysis.selectedAnchor"
+            @analyze="analyze"
+            @select-anchor="selectFileAnchor"
+            @set-density="analysis.updateDensity"
+            @set-node-expanded="analysis.updateNodeExpanded"
+            @select-stack="selectStack"
           />
         </div>
       </template>
     </div>
-    <GcCard v-else><GcButton @click="back">{{ PROVIDER_COPY.back }}</GcButton></GcCard>
-    <GcReviewShortcutSheet :open="shortcutSheetOpen" @close="shortcutSheetOpen = false" />
+    <GcCard v-else>
+      <GcButton @click="back">
+        {{ PROVIDER_COPY.back }}
+      </GcButton>
+    </GcCard>
+    <GcReviewShortcutSheet
+      :open="shortcutSheetOpen"
+      @close="shortcutSheetOpen = false"
+    />
   </div>
 </template>
 <style scoped>

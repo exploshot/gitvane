@@ -1,0 +1,62 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as api from '@/api/dependencyInsights'
+import { dependencyInsight, dependencyScope } from './dependencyInsightsFixtures'
+import { DEPENDENCY_PAYLOAD_LIMITS } from '@/constants/dependencyInsights'
+import type { IpcError } from '@/types/generated/bindings'
+
+const mocks = vi.hoisted(() => ({
+  getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), analyzeDependencies: vi.fn(),
+  getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(), scanDependenciesOnline: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(mocks) }
+})
+beforeEach(() => vi.resetAllMocks())
+const load = () => api.getDependencyInsight('/repo', dependencyScope, 'npm', 'example')
+
+describe('dependencyInsights API', () => {
+  it('validates camelCase payloads and forwards the exact selection command arguments', async () => {
+    mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: dependencyInsight() })
+    await expect(load()).resolves.toEqual(dependencyInsight())
+    expect(mocks.getDependencyInsight).toHaveBeenCalledWith('/repo', dependencyScope, 'npm', 'example')
+  })
+  it('preserves typed refusals without converting them to a successful payload', async () => {
+    const error: IpcError = { code: 'dependency_insights_rejected', message: 'invalid corpus', refusal: { kind: 'dependencyInsights', reason: 'advisoryRecordInvalid' } }
+    mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'error', error })
+    await expect(api.getAdvisoryCorpusStatus()).rejects.toMatchObject({ ipcError: error })
+  })
+  it('rejects clear when provenance is stale, absent, or invalid', async () => {
+    const fixture = dependencyInsight()
+    const variants = Object.keys({ stale: true, absent: true, invalid: true })
+    expect(variants.length).toBeGreaterThan(0)
+    for (const freshness of variants) {
+      mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: { ...fixture, provenance: { ...fixture.provenance, freshness } } })
+      await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+    }
+  })
+  it('rejects malformed nested advisory fields and oversized collections', async () => {
+    const fixture = dependencyInsight()
+    mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: { ...fixture, findings: [{ identifier: { primary: 'OSV-1', aliases: [] } }] } })
+    await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+    mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: { ...fixture, findings: Array.from({ length: DEPENDENCY_PAYLOAD_LIMITS.findings + 1 }, () => null) } })
+    await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+  })
+  it('rejects unresolved clear and missing fresh provenance fields', async () => {
+    const fixture = dependencyInsight()
+    mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: { ...fixture, resolved: null } })
+    await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+    mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: { ...fixture, provenance: { ...fixture.provenance, bundleRevisionSha256: null } } })
+    await expect(load()).rejects.toBeInstanceOf(api.DependencyInsightsApiError)
+  })
+  it('validates reports, comparisons and corpus responses on every command', async () => {
+    mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data: {} })
+    mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data: {} })
+    mocks.compareDependencies.mockResolvedValue({ status: 'ok', data: {} })
+    mocks.getAdvisoryCorpusStatus.mockResolvedValue({ status: 'ok', data: {} })
+    mocks.syncAdvisoryCorpus.mockResolvedValue({ status: 'ok', data: {} })
+    const requests = [api.analyzeDependencies('/repo', dependencyScope), api.scanDependenciesOnline('/repo', dependencyScope), api.compareDependencies('/repo', dependencyScope), api.getAdvisoryCorpusStatus(), api.syncAdvisoryCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })]
+    expect(requests.length).toBeGreaterThan(0)
+    await Promise.all(requests.map((request) => expect(request).rejects.toBeInstanceOf(api.DependencyInsightsApiError)))
+  })
+})

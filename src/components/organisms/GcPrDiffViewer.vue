@@ -6,6 +6,8 @@ import { storeToRefs } from 'pinia'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
+import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
+import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
 import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
 import GcPrCommentThread from '@/components/molecules/GcPrCommentThread.vue'
@@ -97,6 +99,11 @@ const resolvedIndex = computed(() => {
 })
 const selectedFile = computed<ProviderChangedFile | null>(() => resolvedIndex.value >= 0 ? props.files[resolvedIndex.value] ?? null : null)
 const hunks = computed(() => parseProviderPatch(selectedFile.value?.patch ?? null))
+const dependencyContext = computed<DependencyDiffContext>(() => ({
+  repoPath: null, reviewTabId: props.reviewTabId ?? null,
+  headRevision: props.headOid ?? null, baseRevision: props.baseOid ?? null,
+  path: selectedFile.value?.path ?? '', hunks: hunks.value, surface: 'pr',
+}))
 const currentAnchor = computed(() => {
   const anchor = props.selectedAnchor
   if (anchor === null || anchor === undefined || anchor.baseOid !== props.baseOid || anchor.headOid !== props.headOid) return null
@@ -222,120 +229,357 @@ function downloadPatch(): void {
 </script>
 
 <template>
-  <section :aria-label="REVIEW_DIFF_COPY.files" class="diff-viewer">
+  <section
+    :aria-label="REVIEW_DIFF_COPY.files"
+    class="diff-viewer relative"
+  >
     <div class="diff-toolbar">
-      <GcSettingsSegmented :label="REVIEW_DIFF_COPY.viewMode" :model-value="mode" :options="REVIEW_DIFF_MODE_OPTIONS" @update:model-value="preferences.setMode($event)" />
+      <GcSettingsSegmented
+        :label="REVIEW_DIFF_COPY.viewMode"
+        :model-value="mode"
+        :options="REVIEW_DIFF_MODE_OPTIONS"
+        @update:model-value="preferences.setMode($event)"
+      />
       <div class="flex items-center gap-gc-4">
-        <GcButton :disabled="files.length === 0" @click="stepFile(-1)">{{ REVIEW_DIFF_COPY.previousFile }}</GcButton>
-        <GcButton :disabled="files.length === 0" @click="stepFile(1)">{{ REVIEW_DIFF_COPY.nextFile }}</GcButton>
+        <GcButton
+          :disabled="files.length === 0"
+          @click="stepFile(-1)"
+        >
+          {{ REVIEW_DIFF_COPY.previousFile }}
+        </GcButton>
+        <GcButton
+          :disabled="files.length === 0"
+          @click="stepFile(1)"
+        >
+          {{ REVIEW_DIFF_COPY.nextFile }}
+        </GcButton>
       </div>
       <div class="flex items-center gap-gc-4">
-        <GcButton :disabled="hunks.length === 0" @click="goToHunk(-1)">{{ REVIEW_DIFF_COPY.previousHunk }}</GcButton>
-        <GcButton :disabled="hunks.length === 0" @click="goToHunk(1)">{{ REVIEW_DIFF_COPY.nextHunk }}</GcButton>
+        <GcButton
+          :disabled="hunks.length === 0"
+          @click="goToHunk(-1)"
+        >
+          {{ REVIEW_DIFF_COPY.previousHunk }}
+        </GcButton>
+        <GcButton
+          :disabled="hunks.length === 0"
+          @click="goToHunk(1)"
+        >
+          {{ REVIEW_DIFF_COPY.nextHunk }}
+        </GcButton>
       </div>
       <div class="ml-auto flex items-center gap-gc-8">
-        <span v-if="draftsUnavailable" class="text-gc-11 text-tx3" role="status">{{ draftRecord?.error ?? draftCopy.unavailable }}</span>
-        <span v-else-if="draftsSaving" class="text-gc-11 text-tx3" role="status">{{ draftCopy.saving }}</span>
-        <span v-else-if="draftRecord?.syncState === 'saved'" class="text-gc-11 text-tx3" role="status">{{ draftCopy.saved }}</span>
-        <GcMenuButton :label="REVIEW_DIFF_COPY.fileActions" trigger-class="diff-overflow-trigger">
+        <span
+          v-if="draftsUnavailable"
+          class="text-gc-11 text-tx3"
+          role="status"
+        >
+          {{ draftRecord?.error ?? draftCopy.unavailable }}
+        </span>
+        <span
+          v-else-if="draftsSaving"
+          class="text-gc-11 text-tx3"
+          role="status"
+        >
+          {{ draftCopy.saving }}
+        </span>
+        <span
+          v-else-if="draftRecord?.syncState === 'saved'"
+          class="text-gc-11 text-tx3"
+          role="status"
+        >
+          {{ draftCopy.saved }}
+        </span>
+        <GcMenuButton
+          :label="REVIEW_DIFF_COPY.fileActions"
+          trigger-class="diff-overflow-trigger"
+        >
           {{ REVIEW_DIFF_COPY.fileActionsGlyph }}
           <template #panel>
-            <button type="button" class="diff-overflow-item" :disabled="selectedFile === null || selectedFile.patch === null" @click="downloadPatch">{{ REVIEW_DIFF_COPY.downloadPatch }}</button>
+            <button
+              type="button"
+              class="diff-overflow-item"
+              :disabled="selectedFile === null || selectedFile.patch === null"
+              @click="downloadPatch"
+            >
+              {{ REVIEW_DIFF_COPY.downloadPatch }}
+            </button>
           </template>
         </GcMenuButton>
       </div>
     </div>
     <div class="diff-layout">
       <GcIsland class="diff-file-list">
-        <div v-if="files.length > 0" ref="fileListRef" role="listbox" :aria-label="REVIEW_DIFF_COPY.files" class="diff-file-scroll" tabindex="0" @scroll="onFileListScroll" @keydown="onFileListKeydown">
-          <div class="diff-file-track" :style="{ height: `${fileListHeightPx}px` }">
-            <button v-for="(item, visibleIndex) in visibleFiles" :key="item.path" :data-file-index="fileRange.first + visibleIndex" type="button" role="option"
-              :aria-selected="(fileRange.first + visibleIndex) === resolvedIndex" :tabindex="(fileRange.first + visibleIndex) === resolvedIndex ? 0 : -1"
+        <div
+          v-if="files.length > 0"
+          ref="fileListRef"
+          role="listbox"
+          :aria-label="REVIEW_DIFF_COPY.files"
+          class="diff-file-scroll"
+          tabindex="0"
+          @scroll="onFileListScroll"
+          @keydown="onFileListKeydown"
+        >
+          <div
+            class="diff-file-track"
+            :style="{ height: `${fileListHeightPx}px` }"
+          >
+            <button
+              v-for="(item, visibleIndex) in visibleFiles"
+              :key="item.path"
+              :data-file-index="fileRange.first + visibleIndex"
+              type="button"
+              role="option"
+              :aria-selected="(fileRange.first + visibleIndex) === resolvedIndex"
+              :tabindex="(fileRange.first + visibleIndex) === resolvedIndex ? 0 : -1"
               class="diff-file-row flex min-w-0 items-center justify-between gap-gc-8 rounded-gc-6 p-gc-8 text-left text-gc-12"
               :class="(fileRange.first + visibleIndex) === resolvedIndex ? 'bg-elev2 text-ac' : 'text-tx2'"
               :style="{ top: `${(fileRange.first + visibleIndex) * REVIEW_FILE_ROW_HEIGHT_PX}px`, height: `${REVIEW_FILE_ROW_HEIGHT_PX}px` }"
-              :title="fileRowTitle(item)" @click="selectPath(item.path)">
-              <span class="min-w-0 truncate">{{ fileRowLabel(item) }}</span>
-              <small class="shrink-0 text-tx3">{{ reviewDiffKindLabel(item.kind) }}</small>
+              :title="fileRowTitle(item)"
+              @click="selectPath(item.path)"
+            >
+              <span class="min-w-0 truncate">
+                {{ fileRowLabel(item) }}
+              </span>
+              <small class="shrink-0 text-tx3">
+                {{ reviewDiffKindLabel(item.kind) }}
+              </small>
             </button>
           </div>
         </div>
-        <p v-if="files.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ REVIEW_DIFF_COPY.noFiles }}</p>
-        <p v-if="filesAutoPaging" role="status" class="diff-file-list-status">{{ REVIEW_DIFF_COPY.loadingFiles }}</p>
-        <p v-if="filesPageError" role="alert" class="diff-file-list-status diff-file-list-error">
+        <p
+          v-if="files.length === 0"
+          class="p-gc-12 text-gc-13 text-tx3"
+        >
+          {{ REVIEW_DIFF_COPY.noFiles }}
+        </p>
+        <p
+          v-if="filesAutoPaging"
+          role="status"
+          class="diff-file-list-status"
+        >
+          {{ REVIEW_DIFF_COPY.loadingFiles }}
+        </p>
+        <p
+          v-if="filesPageError"
+          role="alert"
+          class="diff-file-list-status diff-file-list-error"
+        >
           {{ filesPageError }}
-          <button type="button" class="diff-file-retry" @click="emit('retryFiles')">{{ REVIEW_DIFF_COPY.retryFiles }}</button>
+          <button
+            type="button"
+            class="diff-file-retry"
+            @click="emit('retryFiles')"
+          >
+            {{ REVIEW_DIFF_COPY.retryFiles }}
+          </button>
         </p>
       </GcIsland>
-      <GcIsland data-ui="pr-diff-pane" class="diff-pane" :style="{ '--diff-file-header-height': `${REVIEW_DIFF_STICKY_PX.fileHeader}px`, '--diff-hunk-summary-height': `${REVIEW_DIFF_STICKY_PX.hunkSummary}px` }" @keydown="onDiffPaneKeydown">
+      <GcIsland
+        data-ui="pr-diff-pane"
+        class="diff-pane"
+        :style="{ '--diff-file-header-height': `${REVIEW_DIFF_STICKY_PX.fileHeader}px`, '--diff-hunk-summary-height': `${REVIEW_DIFF_STICKY_PX.hunkSummary}px` }"
+        @keydown="onDiffPaneKeydown"
+      >
         <template v-if="selectedFile">
           <header class="diff-file-header flex items-center gap-gc-8 border-b border-bd px-gc-12 text-gc-12">
-            <span class="min-w-0 truncate font-mono" :title="selectedFile.path">
-              <template v-if="selectedFile.previousPath && selectedFile.previousPath !== selectedFile.path">{{ selectedFile.previousPath }} → </template>{{ selectedFile.path }}
+            <span
+              class="min-w-0 truncate font-mono"
+              :title="selectedFile.path"
+            >
+              <template v-if="selectedFile.previousPath && selectedFile.previousPath !== selectedFile.path">
+                {{ selectedFile.previousPath }} →
+              </template>
+              {{ selectedFile.path }}
             </span>
-            <span class="shrink-0 text-tx3">{{ reviewDiffKindLabel(selectedFile.kind) }}</span>
-            <span v-if="selectedFile.additions !== null" class="shrink-0 text-diff-addition">+{{ selectedFile.additions }}</span>
-            <span v-if="selectedFile.deletions !== null" class="shrink-0 text-diff-deletion">−{{ selectedFile.deletions }}</span>
-            <button v-if="hunks.length > 0" type="button" class="diff-hunk-bulk ml-auto shrink-0" @click="toggleAllHunks">{{ hunkBulkLabel }}</button>
+            <span class="shrink-0 text-tx3">
+              {{ reviewDiffKindLabel(selectedFile.kind) }}
+            </span>
+            <span
+              v-if="selectedFile.additions !== null"
+              class="shrink-0 text-diff-addition"
+            >
+              +{{ selectedFile.additions }}
+            </span>
+            <span
+              v-if="selectedFile.deletions !== null"
+              class="shrink-0 text-diff-deletion"
+            >
+              −{{ selectedFile.deletions }}
+            </span>
+            <button
+              v-if="hunks.length > 0"
+              type="button"
+              class="diff-hunk-bulk ml-auto shrink-0"
+              @click="toggleAllHunks"
+            >
+              {{ hunkBulkLabel }}
+            </button>
           </header>
-          <p v-if="selectedFile.binary" class="p-gc-12 text-gc-13 text-tx3">{{ REVIEW_DIFF_COPY.binary }}</p>
-          <p v-else-if="selectedFile.patch === null" class="p-gc-12 text-gc-13 text-tx3">{{ REVIEW_DIFF_COPY.patchUnavailable }}</p>
-          <p v-else-if="hunks.length === 0" class="p-gc-12 text-gc-13 text-tx3">{{ REVIEW_DIFF_COPY.noHunks }}</p>
-          <div v-else class="flex min-w-0 flex-col gap-gc-8 p-gc-8">
-            <details v-for="(hunk, index) in hunks" :key="index" :open="isHunkOpen(index)" class="min-w-0 rounded-gc-6 border border-bd" @toggle="onHunkToggle(index, $event)">
-              <summary :ref="instance => setHunkSummaryRef(instance, index)" class="diff-hunk-summary cursor-pointer select-none truncate rounded-t-gc-6 bg-elev px-gc-8 font-mono text-gc-11 text-tx2 focus-visible:outline focus-visible:outline-ac" @click="activeHunkIndex = index">
-                {{ REVIEW_DIFF_COPY.hunkSummary(index + 1, hunks.length) }}
-              </summary>
-              <GcDiffHunk v-if="isHunkOpen(index)" :hunk="hunk" :mode="mode" :selected-anchor="currentAnchor" :bounded="!hunkContainsActiveLine(hunk)" :active-line="hunkContainsActiveLine(hunk) ? commentingLine : null">
-                <template v-if="reviewTabId && baseOid && headOid" #line-affordance="{ line }">
-                  <button v-if="line && commentLineLabel(line)" type="button" class="line-comment-affordance" :disabled="commentActionsDisabled"
-                    :aria-label="commentLineLabel(line)" :title="commentActionTitle()"
-                    @click="openComposer(line, $event)">{{ REVIEW_DIFF_COPY.addCommentGlyph }}</button>
-                </template>
-                <template v-if="reviewTabId && baseOid && headOid" #line-actions="{ line }">
-                  <div v-if="line && selectedFile && lineHasExpandedContent(selectedFile.path, line)" class="rv-line-actions rv-line-actions--expanded">
-                    <GcPrCommentThread
-                      v-if="publishedThreadFor(selectedFile.path, line).length > 0"
-                      :comments="publishedThreadFor(selectedFile.path, line).map(toReviewThreadComment)"
-                      :pr-author="prAuthor ?? ''"
-                      :resolved="publishedThreadFor(selectedFile.path, line).some(comment => comment.resolved === true)"
-                      resolve-disabled
-                      :resolve-disabled-reason="draftCopy.resolveUnsupported"
-                      :reply-disabled="commentActionsDisabled"
-                      :reply-disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : draftCopy.unconfirmedTitle"
-                      :replying="replyingKey === lineKey(line)"
-                      @start-reply="openReply(line)"
-                      @cancel-reply="closeReply"
-                      @reply="body => saveSelectedLineComment(line, body)"
-                    />
-                    <ul v-if="commentsFor(selectedFile.path, line).length > 0" class="rv-line-comments">
-                      <li v-for="comment in commentsFor(selectedFile.path, line)" :key="comment.id">
-                        <GcPrCommentComposer v-if="editingCommentId === comment.id" :initial-body="comment.body"
-                          :saving="draftsSaving" :save-label="draftCopy.saveDraft"
-                          :disabled="commentActionsDisabled" :disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : (draftLocked ? draftCopy.unconfirmedTitle : undefined)"
-                          @save="body => saveEditComment(comment.id, body)" @cancel="cancelEditComment" />
-                        <template v-else>
-                          <span class="rv-line-comment-pending">{{ draftCopy.pending }}</span>
-                          <div class="rv-line-comment-body" v-html="renderSafeMarkdown(comment.body)" />
-                          <button type="button" :disabled="commentActionsDisabled" @click="startEditComment(comment.id)">{{ draftCopy.editComment }}</button>
-                          <button type="button" :disabled="commentActionsDisabled" @click="void removeLineComment(comment.id)">{{ draftCopy.cancel }}</button>
-                        </template>
-                      </li>
-                    </ul>
-                    <GcPrCommentComposer v-if="activeComposerMatches(line)" :ref="setLineComposerRef"
-                      inline :context-label="commentLineLabel(line)" :context-path="selectedFile.path"
-                      :status-label="draftsSaving ? draftCopy.saving : (draftRecord?.syncState === 'saved' ? draftCopy.saved : undefined)"
-                      :saving="draftsSaving" :save-label="draftCopy.addComment"
-                      :disabled="commentActionsDisabled" :disabled-reason="commentActionTitle()"
-                      @save="saveActiveLineComment" @cancel="closeComposer" />
-                    <p v-if="actionError && (activeComposerMatches(line) || replyingKey === lineKey(line))" role="alert" class="rv-line-error">{{ actionError }}</p>
-                  </div>
-                </template>
-              </GcDiffHunk>
-            </details>
-          </div>
+          <p
+            v-if="selectedFile.binary"
+            class="p-gc-12 text-gc-13 text-tx3"
+          >
+            {{ REVIEW_DIFF_COPY.binary }}
+          </p>
+          <p
+            v-else-if="selectedFile.patch === null"
+            class="p-gc-12 text-gc-13 text-tx3"
+          >
+            {{ REVIEW_DIFF_COPY.patchUnavailable }}
+          </p>
+          <p
+            v-else-if="hunks.length === 0"
+            class="p-gc-12 text-gc-13 text-tx3"
+          >
+            {{ REVIEW_DIFF_COPY.noHunks }}
+          </p>
+          <GcDependencyDiffInsights
+            v-else
+            :context="dependencyContext"
+          >
+            <template #default="{ decorations, interact }">
+              <div class="flex min-w-0 flex-col gap-gc-8 p-gc-8">
+                <details
+                  v-for="(hunk, index) in hunks"
+                  :key="index"
+                  :open="isHunkOpen(index)"
+                  class="min-w-0 rounded-gc-6 border border-bd"
+                  @toggle="onHunkToggle(index, $event)"
+                >
+                  <summary
+                    :ref="instance => setHunkSummaryRef(instance, index)"
+                    class="diff-hunk-summary cursor-pointer select-none truncate rounded-t-gc-6 bg-elev px-gc-8 font-mono text-gc-11 text-tx2 focus-visible:outline focus-visible:outline-ac"
+                    @click="activeHunkIndex = index"
+                  >
+                    {{ REVIEW_DIFF_COPY.hunkSummary(index + 1, hunks.length) }}
+                  </summary>
+                  <GcDiffHunk
+                    v-if="isHunkOpen(index)"
+                    :hunk="hunk"
+                    :decorations="decorations"
+                    :mode="mode"
+                    :selected-anchor="currentAnchor"
+                    :bounded="!hunkContainsActiveLine(hunk)"
+                    :active-line="hunkContainsActiveLine(hunk) ? commentingLine : null"
+                    @dependency-interaction="interact"
+                  >
+                    <template
+                      v-if="reviewTabId && baseOid && headOid"
+                      #line-affordance="{ line }"
+                    >
+                      <button
+                        v-if="line && commentLineLabel(line)"
+                        type="button"
+                        class="line-comment-affordance"
+                        :disabled="commentActionsDisabled"
+                        :aria-label="commentLineLabel(line)"
+                        :title="commentActionTitle()"
+                        @click="openComposer(line, $event)"
+                      >
+                        {{ REVIEW_DIFF_COPY.addCommentGlyph }}
+                      </button>
+                    </template>
+                    <template
+                      v-if="reviewTabId && baseOid && headOid"
+                      #line-actions="{ line }"
+                    >
+                      <div
+                        v-if="line && selectedFile && lineHasExpandedContent(selectedFile.path, line)"
+                        class="rv-line-actions rv-line-actions--expanded"
+                      >
+                        <GcPrCommentThread
+                          v-if="publishedThreadFor(selectedFile.path, line).length > 0"
+                          :comments="publishedThreadFor(selectedFile.path, line).map(toReviewThreadComment)"
+                          :pr-author="prAuthor ?? ''"
+                          :resolved="publishedThreadFor(selectedFile.path, line).some(comment => comment.resolved === true)"
+                          resolve-disabled
+                          :resolve-disabled-reason="draftCopy.resolveUnsupported"
+                          :reply-disabled="commentActionsDisabled"
+                          :reply-disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : draftCopy.unconfirmedTitle"
+                          :replying="replyingKey === lineKey(line)"
+                          @start-reply="openReply(line)"
+                          @cancel-reply="closeReply"
+                          @reply="body => saveSelectedLineComment(line, body)"
+                        />
+                        <ul
+                          v-if="commentsFor(selectedFile.path, line).length > 0"
+                          class="rv-line-comments"
+                        >
+                          <li
+                            v-for="comment in commentsFor(selectedFile.path, line)"
+                            :key="comment.id"
+                          >
+                            <GcPrCommentComposer
+                              v-if="editingCommentId === comment.id"
+                              :initial-body="comment.body"
+                              :saving="draftsSaving"
+                              :save-label="draftCopy.saveDraft"
+                              :disabled="commentActionsDisabled"
+                              :disabled-reason="draftsUnavailable ? (draftRecord?.error ?? draftCopy.unavailable) : (draftLocked ? draftCopy.unconfirmedTitle : undefined)"
+                              @save="body => saveEditComment(comment.id, body)"
+                              @cancel="cancelEditComment"
+                            />
+                            <template v-else>
+                              <span class="rv-line-comment-pending">
+                                {{ draftCopy.pending }}
+                              </span>
+                              <div
+                                class="rv-line-comment-body"
+                                v-html="renderSafeMarkdown(comment.body)"
+                              />
+                              <button
+                                type="button"
+                                :disabled="commentActionsDisabled"
+                                @click="startEditComment(comment.id)"
+                              >
+                                {{ draftCopy.editComment }}
+                              </button>
+                              <button
+                                type="button"
+                                :disabled="commentActionsDisabled"
+                                @click="void removeLineComment(comment.id)"
+                              >
+                                {{ draftCopy.cancel }}
+                              </button>
+                            </template>
+                          </li>
+                        </ul>
+                        <GcPrCommentComposer
+                          v-if="activeComposerMatches(line)"
+                          :ref="setLineComposerRef"
+                          inline
+                          :context-label="commentLineLabel(line)"
+                          :context-path="selectedFile.path"
+                          :status-label="draftsSaving ? draftCopy.saving : (draftRecord?.syncState === 'saved' ? draftCopy.saved : undefined)"
+                          :saving="draftsSaving"
+                          :save-label="draftCopy.addComment"
+                          :disabled="commentActionsDisabled"
+                          :disabled-reason="commentActionTitle()"
+                          @save="saveActiveLineComment"
+                          @cancel="closeComposer"
+                        />
+                        <p
+                          v-if="actionError && (activeComposerMatches(line) || replyingKey === lineKey(line))"
+                          role="alert"
+                          class="rv-line-error"
+                        >
+                          {{ actionError }}
+                        </p>
+                      </div>
+                    </template>
+                  </GcDiffHunk>
+                </details>
+              </div>
+            </template>
+          </GcDependencyDiffInsights>
         </template>
-        <p v-else class="p-gc-12 text-gc-13 text-tx3">{{ REVIEW_DIFF_COPY.selectFile }}</p>
+        <p
+          v-else
+          class="p-gc-12 text-gc-13 text-tx3"
+        >
+          {{ REVIEW_DIFF_COPY.selectFile }}
+        </p>
       </GcIsland>
     </div>
   </section>

@@ -1,0 +1,130 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, h, ref } from 'vue'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import * as api from '@/api/dependencyInsights'
+import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { dependencyInsight, dependencySelection, dependencyComparison, dependencyScope } from '@/api/__tests__/dependencyInsightsFixtures'
+import { DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependencyInsights'
+import type { DependencyTokenInteraction, DependencyDecorations } from '@/constants/dependencyInsights'
+import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
+
+vi.mock('@/api/dependencyInsights', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/dependencyInsights')>(),
+  getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), getAdvisoryCorpusStatus: vi.fn(),
+}))
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  vi.mocked(api.getDependencyInsight).mockResolvedValue(dependencyInsight())
+  vi.mocked(api.compareDependencies).mockResolvedValue(dependencyComparison())
+})
+
+describe('GcDependencyDetailPane', () => {
+  it('detail_pane_opens_without_losing_the_diff_scroll_position', async () => {
+    const line: DiffLine = { origin: 'context', content: 'example', oldLineno: 1, newLineno: 1, rawContent: [] }
+    const hunk: DiffHunk = { header: '@@ -1,80 +1,80 @@', oldStart: 1, newStart: 1, oldLines: 80, newLines: 80, selection: null,
+      lines: Array.from({ length: 80 }, (_, index) => ({ ...line, oldLineno: index + 1, newLineno: index + 1 })) }
+    const decorations: DependencyDecorations = new Map([[dependencyLineKey(line), [{
+      span: { byteStart: 0, byteEnd: 7, line: 1, column: 1 }, lineByteStart: 0, content: line.content,
+      identity: dependencyInsight().identity,
+    }]]])
+    const store = useDependencyInsightsStore()
+    const Host = defineComponent({
+      setup() {
+        const open = ref(false)
+        function onDependencyInteraction(interaction: DependencyTokenInteraction): void {
+          if (interaction.event.type !== 'click') return
+          void store.selectFromInteraction('/repo', dependencyScope, interaction)
+          open.value = true
+        }
+        return () => h('div', [
+          h(GcVirtualDiff, { hunks: [hunk], decorations, onDependencyInteraction }),
+          open.value ? h(GcDependencyDetailPane) : null,
+        ])
+      },
+    })
+    const wrapper = mount(Host, { attachTo: document.body })
+    await flushPromises()
+    const viewport = wrapper.get('.diff-viewport').element
+    if (!(viewport instanceof HTMLElement)) throw new Error('Missing viewport')
+    viewport.scrollTop = 24
+    await wrapper.get('.diff-viewport').trigger('scroll')
+    const focus = vi.spyOn(HTMLElement.prototype, 'focus')
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    expect(wrapper.findComponent(GcDependencyDetailPane).exists()).toBe(true)
+    expect(wrapper.get('.diff-viewport').element).toBe(viewport)
+    expect(viewport.scrollTop).toBe(24)
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+    expect(store.selection?.identity.name).toBe('example')
+    focus.mockRestore()
+    wrapper.unmount()
+  })
+  it('version_comparison_is_an_explicit_action_not_automatic', async () => {
+    const store = useDependencyInsightsStore()
+    await store.select(dependencySelection())
+    const wrapper = mount(GcDependencyDetailPane)
+    await flushPromises()
+    expect(api.compareDependencies).not.toHaveBeenCalled()
+    await wrapper.get('[data-compare]').trigger('click')
+    await flushPromises()
+    expect(api.compareDependencies).toHaveBeenCalledTimes(1)
+    expect(api.compareDependencies).toHaveBeenCalledWith('/repo', dependencyScope)
+    expect(store.comparison.status).toBe('unknown')
+    expect(wrapper.text()).toContain('OSV-1')
+    expect(wrapper.text()).toContain('Version selection is unavailable')
+    wrapper.unmount()
+  })
+  it('renders all non-clear states with text and without a green token', async () => {
+    const store = useDependencyInsightsStore()
+    const wrapper = mount(GcDependencyDetailPane)
+    const states = Object.entries(DEPENDENCY_STATUS_COPY)
+    expect(states.length).toBeGreaterThan(0)
+    let checked = 0
+    for (const [state, label] of states) {
+      if (state === 'clear' || !(state in DEPENDENCY_STATUS_COPY)) continue
+      switch (state) {
+        case 'vulnerable': case 'unknown': case 'unsupported': case 'stale': case 'offline':
+        case 'failed': case 'invalid': case 'absent': case 'loading':
+          store.detail = { status: state, data: null, message: null, refusal: null }
+          break
+        default: throw new Error('Unhandled status')
+      }
+      await flushPromises()
+      const status = wrapper.get('[data-security-status]')
+      expect(status.text()).toContain(label)
+      expect(status.classes()).not.toContain('text-green')
+      checked += 1
+    }
+    expect(checked).toBeGreaterThan(0)
+    wrapper.unmount()
+  })
+  it('separates unknown releases from clear security and shows per-record attribution', async () => {
+    const data = dependencyInsight()
+    data.status = 'vulnerable'
+    data.findings = [{ identifier: { primary: 'OSV-1', aliases: ['CVE-1'] }, affectedRanges: [{ introduced: '0', fixed: null }],
+      fixedVersions: [], severity: { kind: 'unavailable' }, summary: 'Finding', links: [], sourceLicence: 'CC-BY-4.0', withdrawn: false }]
+    vi.mocked(api.getDependencyInsight).mockResolvedValue(data)
+    await useDependencyInsightsStore().select(dependencySelection())
+    const wrapper = mount(GcDependencyDetailPane)
+    expect(wrapper.text()).toContain('CC-BY-4.0')
+    expect(wrapper.text()).toContain('Unknown')
+    expect(wrapper.get('[data-release-status]').text()).toContain('unavailable offline')
+    expect(wrapper.get('[data-release-status]').classes()).not.toContain('text-green')
+    wrapper.unmount()
+  })
+  it('escape closes and restores focus without scrolling', async () => {
+    const anchor = document.createElement('button')
+    document.body.appendChild(anchor)
+    const focus = vi.spyOn(anchor, 'focus')
+    const wrapper = mount(GcDependencyDetailPane, { props: { returnFocusTo: anchor } })
+    await wrapper.trigger('keydown', { key: 'Escape' })
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    expect(focus).toHaveBeenCalledWith({ preventScroll: true })
+    wrapper.unmount()
+    anchor.remove()
+  })
+})

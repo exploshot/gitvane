@@ -1,0 +1,187 @@
+import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
+import type { Ref } from 'vue'
+import * as api from '@/api/dependencyInsights'
+import { useDependencyPopover } from '@/composables/useDependencyPopover'
+import {
+  DEPENDENCY_DECORATION_LIMITS, DEPENDENCY_DIFF_LINE_LIMIT, DEPENDENCY_GENERATION_INITIAL,
+  DEPENDENCY_GENERATION_STEP, DEPENDENCY_INTEGRATION_COPY as COPY, DEPENDENCY_SOURCE_FILES,
+  DEPENDENCY_SOURCE_POSITION_BASE, DEPENDENCY_PAYLOAD_LIMITS, dependencyLineKey, dependencySegments,
+} from '@/constants/dependencyInsights'
+import type { DecorationSpan, DependencyDecorations } from '@/constants/dependencyInsights'
+import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import type { DependencyViewStatus } from '@/stores/dependencyInsights'
+import { useSettingsStore } from '@/stores/settings'
+import { useWorkspaceStore } from '@/stores/workspace'
+import { commands } from '@/types/generated/bindings'
+import type { DependencyAnalysisScope, DependencyIdentity, DependencyInsightReport, DiffHunk, DiffLine } from '@/types/generated/bindings'
+
+export interface DependencyDiffContext {
+  repoPath: string | null
+  reviewTabId: string | null
+  headRevision: string | null
+  baseRevision: string | null
+  path: string
+  hunks: readonly DiffHunk[]
+  surface: 'pr' | 'history'
+}
+
+function matchesConstraint(token: string, constraint: string, ecosystem: string): boolean {
+  if (token === constraint || token === JSON.stringify(constraint) || token === `'${constraint}'`) return true
+  if (ecosystem !== 'npm') return false
+  try {
+    const decoded: unknown = JSON.parse(`"${token}"`)
+    return decoded === constraint
+  } catch {
+    return false
+  }
+}
+
+export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffContext>>, preserveSelectionOnDispose: () => boolean = () => false) {
+  const settings = useSettingsStore()
+  const workspace = useWorkspaceStore()
+  const store = useDependencyInsightsStore()
+  const report = shallowRef<DependencyInsightReport | null>(null)
+  const repoPath = ref<string | null>(null)
+  const status = ref<DependencyViewStatus>('absent')
+  const message = ref<string | null>(null)
+  const detailsOpen = ref(false)
+  const returnFocusTo = shallowRef<HTMLElement | null>(null)
+  let selectionGeneration: number | null = null
+  let generation = DEPENDENCY_GENERATION_INITIAL
+  const eligible = computed(() => DEPENDENCY_SOURCE_FILES.some(name => input.value.path === name || input.value.path.endsWith(`/${name}`)))
+  const scope = computed<DependencyAnalysisScope | null>(() => input.value.headRevision === null ? null : {
+    headRevision: input.value.headRevision, baseRevision: input.value.baseRevision,
+    ecosystems: [...settings.settings.dependencyInsights.enabledEcosystems],
+  })
+  const contextKey = computed(() => JSON.stringify([
+    input.value.repoPath, input.value.reviewTabId, scope.value, input.value.path, input.value.surface,
+    settings.settings.dependencyInsights.offlineOnly, settings.settings.dependencyInsights.onlineScanEnabled,
+  ]))
+  const onlineEnabled = computed(() => settings.loaded && !settings.busy
+    && !settings.settings.dependencyInsights.offlineOnly && settings.settings.dependencyInsights.onlineScanEnabled)
+  const popover = useDependencyPopover(contextKey, async identity => {
+    const path = repoPath.value
+    const selectedScope = scope.value
+    if (path === null || selectedScope === null) {
+      throw new api.DependencyInsightsApiError({ code: 'validation', message: COPY.repositoryUnavailable })
+    }
+    return api.getDependencyInsight(path, selectedScope, identity.ecosystem, identity.name)
+  })
+  async function analyze(online = false): Promise<void> {
+    const token = generation + DEPENDENCY_GENERATION_STEP
+    generation = token
+    const current = () => token === generation
+    report.value = null
+    message.value = null
+    repoPath.value = null
+    if (!eligible.value) { status.value = 'absent'; return }
+    if (online && !onlineEnabled.value) { status.value = 'offline'; message.value = COPY.onlineDisabled; return }
+    const selectedScope = scope.value
+    if (selectedScope === null) { status.value = 'unsupported'; message.value = COPY.repositoryUnavailable; return }
+    status.value = 'loading'
+    try {
+      let path = input.value.repoPath
+      if (path === null) {
+        const tab = workspace.tabs.find(item => item.id === input.value.reviewTabId)
+        if (tab === undefined || tab.kind !== 'review') {
+          status.value = 'unsupported'
+          message.value = COPY.repositoryUnavailable
+          return
+        }
+        const result = await commands.resolveReviewTabRepository(tab.review.connectionId, tab.review.remoteId)
+        if (!current()) return
+        if (result.status === 'error') throw new api.DependencyInsightsApiError(result.error)
+        path = result.data.repoPath
+      }
+      if (typeof path !== 'string' || path.length === 0 || path.length > DEPENDENCY_PAYLOAD_LIMITS.path || path.includes('\0')) {
+        throw new api.DependencyInsightsApiError({ code: 'validation', message: COPY.repositoryUnavailable })
+      }
+      repoPath.value = path
+      const result = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(path, selectedScope)
+      if (!current()) return
+      if (result.scope.headRevision !== selectedScope.headRevision || result.scope.baseRevision !== selectedScope.baseRevision
+        || result.scope.ecosystems.join() !== selectedScope.ecosystems.join()) {
+        status.value = 'invalid'
+        message.value = COPY.repositoryUnavailable
+        return
+      }
+      report.value = result
+      status.value = result.provenance.freshness === 'fresh' ? 'unknown' : result.provenance.freshness
+      if (result.truncated) message.value = COPY.truncated
+    } catch (reason: unknown) {
+      if (!current()) return
+      status.value = reason instanceof api.DependencyInsightsApiError && reason.ipcError.code === 'validation' ? 'invalid' : 'failed'
+      message.value = reason instanceof Error ? reason.message : COPY.repositoryUnavailable
+    }
+  }
+  const mapped = computed(() => {
+    const result = new Map<string, DecorationSpan[]>()
+    const data = report.value
+    if (data === null) return { decorations: undefined, incomplete: false }
+    if (input.value.hunks.length > DEPENDENCY_DIFF_LINE_LIMIT) return { decorations: undefined, incomplete: true }
+    const lines: DiffLine[] = []
+    for (const hunk of input.value.hunks) {
+      if (lines.length + hunk.lines.length > DEPENDENCY_DIFF_LINE_LIMIT) return { decorations: undefined, incomplete: true }
+      for (const line of hunk.lines) lines.push(line)
+    }
+    const byNumber = new Map(lines.filter(line => line.origin !== 'deletion').map(line => [line.newLineno, line]))
+    let incomplete = false
+    for (const insight of data.insights) {
+      const manifest = insight.identity.manifestPath === input.value.path
+      if (!manifest && insight.resolved?.lockfilePath !== input.value.path) continue
+      const span = manifest ? insight.declared.span : insight.resolved?.span ?? null
+      const sourceText = manifest ? insight.declared.raw : insight.resolved?.version
+      if (span === null) { incomplete = true; continue }
+      const line = byNumber.get(span.line)
+      if (line === undefined) continue
+      const key = dependencyLineKey(line)
+      const spans = result.get(key) ?? []
+      const decoration: DecorationSpan = {
+        span, lineByteStart: span.byteStart - span.column + DEPENDENCY_SOURCE_POSITION_BASE,
+        content: line.content, identity: insight.identity, status: data.truncated ? 'unknown' : insight.status,
+        freshness: data.provenance.freshness === 'fresh' ? insight.provenance.freshness : data.provenance.freshness,
+      }
+      if (span.column < DEPENDENCY_SOURCE_POSITION_BASE || spans.length >= DEPENDENCY_DECORATION_LIMITS.spansPerLine) {
+        incomplete = true
+        continue
+      }
+      const segments = dependencySegments(line, new Map([[key, [decoration]]]))
+      const token = segments?.find(segment => segment.decoration !== null)?.text
+      if (token === undefined || sourceText === undefined || !matchesConstraint(token, sourceText, insight.identity.ecosystem)) {
+        incomplete = true
+        continue
+      }
+      spans.push(decoration)
+      result.set(key, spans)
+    }
+    for (const line of lines) {
+      const key = dependencyLineKey(line)
+      const spans = result.get(key)
+      if (spans === undefined) continue
+      spans.sort((left, right) => left.span.byteStart - right.span.byteStart)
+      if (dependencySegments(line, result) === null) { result.delete(key); incomplete = true }
+    }
+    const decorations: DependencyDecorations | undefined = result.size === 0 ? undefined : result
+    return { decorations, incomplete }
+  })
+  async function openDetails(identity: DependencyIdentity): Promise<void> {
+    const path = repoPath.value
+    const selectedScope = scope.value
+    if (path === null || selectedScope === null) return
+    returnFocusTo.value = popover.target.value?.anchor ?? null
+    detailsOpen.value = true
+    popover.dismiss()
+    const pending = store.select({ repoPath: path, scope: selectedScope, identity })
+    selectionGeneration = store.requestGeneration
+    await pending
+  }
+  function closeDetails(): void {
+    if (detailsOpen.value && selectionGeneration === store.requestGeneration) store.clearSelection()
+    selectionGeneration = null
+    detailsOpen.value = false
+    returnFocusTo.value?.focus({ preventScroll: true })
+  }
+  watch(contextKey, () => { closeDetails(); void analyze() }, { immediate: true, flush: 'sync' })
+  onScopeDispose(() => { generation += DEPENDENCY_GENERATION_STEP; if (!preserveSelectionOnDispose()) closeDetails() })
+  return { eligible, status, message, report, mapped, popover, contextKey, onlineEnabled, analyze, openDetails, closeDetails, detailsOpen, returnFocusTo }
+}

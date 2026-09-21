@@ -1,0 +1,166 @@
+import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
+import type { Ref } from 'vue'
+import type { DependencyIdentity, DependencyInsight } from '@/types/generated/bindings'
+import type { DependencyTokenInteraction } from '@/constants/dependencyInsights'
+import { DEPENDENCY_POPOVER } from '@/constants/dependencyPopover'
+
+export interface DependencyPopoverTarget {
+  identity: DependencyIdentity
+  anchor: HTMLElement
+  anchorText: string | null
+  anchorRect: DOMRect
+}
+export type DependencyPopoverFailure = 'failed' | 'invalid' | null
+
+function availableAnchor(anchor: HTMLElement): boolean {
+  if (!anchor.isConnected) return false
+  for (let element: HTMLElement | null = anchor; element !== null; element = element.parentElement) {
+    if (element.hidden || element.hasAttribute('inert') || element.getAttribute('aria-hidden') === 'true') return false
+    const style = getComputedStyle(element)
+    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false
+  }
+  return true
+}
+function sameIdentity(left: DependencyIdentity, right: DependencyIdentity): boolean {
+  return left.ecosystem === right.ecosystem && left.name === right.name && left.aliasOf === right.aliasOf
+    && left.source === right.source && left.manifestPath === right.manifestPath && left.workspaceRoot === right.workspaceRoot
+}
+
+export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsight: (identity: DependencyIdentity) => Promise<DependencyInsight>) {
+  const id = `dependency-popover-${useId()}`
+  const target = shallowRef<DependencyPopoverTarget | null>(null)
+  const insight = shallowRef<DependencyInsight | null>(null)
+  const failure = ref<DependencyPopoverFailure>(null)
+  const loading = ref(false)
+  const visible = ref(false)
+  const pinned = ref(false)
+  const card = shallowRef<HTMLElement | null>(null)
+  let generation = 0
+  let openTimer: ReturnType<typeof setTimeout> | null = null
+  let closeTimer: ReturnType<typeof setTimeout> | null = null
+  let observer: MutationObserver | null = null
+  let openPending: (() => void) | null = null
+  function cancelClose(): void {
+    if (closeTimer !== null) clearTimeout(closeTimer)
+    closeTimer = null
+  }
+  function dismiss(): void {
+    generation += 1
+    if (openTimer !== null) clearTimeout(openTimer)
+    openTimer = null
+    openPending = null
+    cancelClose()
+    observer?.disconnect()
+    observer = null
+    visible.value = false
+    loading.value = false
+    pinned.value = false
+    insight.value = null
+    failure.value = null
+    target.value = null
+    document.removeEventListener('keydown', keydown)
+    document.removeEventListener('scroll', scroll, true)
+    document.removeEventListener('click', outsideClick, true)
+  }
+  function close(): void {
+    const previous = target.value
+    dismiss()
+    if (previous !== null && availableAnchor(previous.anchor) && previous.anchor.textContent === previous.anchorText) previous.anchor.focus()
+  }
+  function keydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape') { event.preventDefault(); close() }
+  }
+  function outsideClick(event: MouseEvent): void {
+    if (event.target instanceof Node && (card.value?.contains(event.target) || target.value?.anchor.contains(event.target))) return
+    dismiss()
+  }
+  function scroll(event: Event): void {
+    if (!pinned.value && (!(event.target instanceof Node) || !card.value?.contains(event.target))) dismiss()
+  }
+  function enter(identity: DependencyIdentity, anchor: HTMLElement): void {
+    cancelClose()
+    if (pinned.value) return
+    if (target.value?.anchor === anchor && sameIdentity(target.value.identity, identity)) return
+    dismiss()
+    if (!availableAnchor(anchor)) return
+    const request: DependencyPopoverTarget = {
+      identity: { ...identity }, anchor, anchorText: anchor.textContent, anchorRect: anchor.getBoundingClientRect(),
+    }
+    target.value = request
+    const token = generation
+    const owner = context.value
+    const current = () => token === generation && context.value === owner && target.value === request
+      && (pinned.value || (availableAnchor(anchor) && anchor.textContent === request.anchorText))
+    document.addEventListener('keydown', keydown)
+    document.addEventListener('scroll', scroll, true)
+    document.addEventListener('click', outsideClick, true)
+    observer = new MutationObserver(() => {
+      if (!pinned.value && (!availableAnchor(anchor) || anchor.textContent !== request.anchorText)) dismiss()
+    })
+    observer.observe(document.body, {
+      childList: true, characterData: true, subtree: true, attributes: true,
+      attributeFilter: ['style', 'class', 'hidden', 'aria-hidden', 'inert', 'data-dependency-name'],
+    })
+    async function load(): Promise<void> {
+      openTimer = null
+      openPending = null
+      if (!current()) { if (token === generation) dismiss(); return }
+      visible.value = true
+      loading.value = true
+      try {
+        const result = await fetchInsight({ ...request.identity })
+        if (!current()) return
+        if (sameIdentity(result.identity, request.identity)) insight.value = result
+        else failure.value = 'invalid'
+      } catch {
+        if (current()) failure.value = 'failed'
+      } finally {
+        if (current()) loading.value = false
+      }
+    }
+    openPending = () => { void load() }
+    openTimer = setTimeout(openPending, DEPENDENCY_POPOVER.delayMs)
+  }
+  function openNow(identity: DependencyIdentity, anchor: HTMLElement): void {
+    enter(identity, anchor)
+    if (openTimer !== null) clearTimeout(openTimer)
+    openTimer = null
+    openPending?.()
+  }
+  function pin(identity: DependencyIdentity, anchor: HTMLElement): void {
+    if (pinned.value && target.value !== null
+      && (target.value.anchor !== anchor || !sameIdentity(target.value.identity, identity))) dismiss()
+    openNow(identity, anchor)
+    if (target.value !== null) pinned.value = true
+  }
+  function leave(event: MouseEvent | FocusEvent): void {
+    if (pinned.value) return
+    const related = event.relatedTarget
+    const focused = document.activeElement
+    if (event instanceof MouseEvent && focused !== null && (target.value?.anchor.contains(focused) || card.value?.contains(focused))) return
+    if (related instanceof Node && (target.value?.anchor.contains(related) || card.value?.contains(related))) return
+    cancelClose()
+    closeTimer = setTimeout(dismiss, DEPENDENCY_POPOVER.closeDelayMs)
+  }
+  function focusCard(event: KeyboardEvent): void {
+    if (event.key === 'ArrowDown' && visible.value && card.value !== null) {
+      event.preventDefault()
+      event.stopPropagation()
+      card.value.focus()
+    }
+  }
+  function interact({ decoration, anchor, event }: DependencyTokenInteraction): void {
+    if (event.type === 'click') pin(decoration.identity, anchor)
+    else if (event.type === 'mouseenter' || event.type === 'focus') enter(decoration.identity, anchor)
+    else if (event instanceof MouseEvent || event instanceof FocusEvent) leave(event)
+    else if (event instanceof KeyboardEvent) {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault()
+        pin(decoration.identity, anchor)
+      } else focusCard(event)
+    }
+  }
+  watch(context, dismiss, { flush: 'sync' })
+  onScopeDispose(dismiss)
+  return { id, target, insight, failure, loading, visible, pinned, card, enter, leave, pin, interact, cardEnter: cancelClose, dismiss, close, focusCard }
+}

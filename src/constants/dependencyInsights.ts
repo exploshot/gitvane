@@ -105,3 +105,52 @@ export function defaultDependencyInsightSettings(): DependencyInsightSettings {
     corpusBudgetBytes: DEPENDENCY_INSIGHTS_DEFAULT_CORPUS_BUDGET_BYTES,
   }
 }
+
+export const DEPENDENCY_PAYLOAD_LIMITS = {
+  insights: 20_000, name: 512, version: 256, path: 4_096, summary: 4_096,
+  findings: 256, aliases: 64, links: 32, ecosystems: 2, digest: 64,
+  revision: 256, ranges: 256, url: 8_192,
+} as const
+export const DEPENDENCY_GENERATION_INITIAL = 0
+export const DEPENDENCY_GENERATION_STEP = 1
+export const DEPENDENCY_DETAIL_COPY = {
+  title: 'Dependency details', close: 'Close dependency details', empty: 'Select a dependency to inspect',
+  security: 'Security', releases: 'Update availability', declared: 'Declared constraint', resolved: 'Resolved version',
+  unknown: 'Unknown', compare: 'Compare revisions', comparison: 'Revision comparison',
+  comparisonUnavailable: 'Version selection is unavailable; comparison uses the selected repository revisions.',
+  comparisonUnverified: 'Comparison has no per-side advisory provenance; results are not a security verdict.',
+  invalidPayload: 'Invalid dependency analysis payload', identityMismatch: 'Dependency selection could not be resolved unambiguously',
+  failed: 'Dependency analysis failed', source: 'Advisory source', revision: 'Bundle revision',
+  fetched: 'Fetched at (Unix milliseconds)', freshness: 'Advisory freshness', licence: 'Source licence',
+  severity: 'Severity', fixedVersions: 'Fixed versions', ranges: 'Affected ranges', aliases: 'Aliases',
+  introduced: 'Introduced', fixed: 'Fixed', unchanged: 'Unchanged', added: 'Added dependencies',
+  removed: 'Removed dependencies', incomparable: 'Unable to compare', within: 'Latest within constraint',
+  latest: 'Latest stable overall', major: 'Major upgrade available', corpus: 'Advisory corpus',
+  corpusStatus: 'Check corpus status', sync: 'Sync advisory corpus', loading: 'Loading',
+  fresh: 'Fresh', stale: 'Stale', absent: 'Absent', invalid: 'Invalid', osvBulkExport: 'OSV bulk export',
+  noFindings: 'No advisory records returned', noComparison: 'Comparison has not been requested',
+} as const
+export const DEPENDENCY_RELEASE_COPY = {
+  known: 'Release metadata available', unknown: 'Release availability unknown',
+  offline: 'Release metadata unavailable offline', unsupported: 'Release metadata unsupported',
+} as const
+export const DEPENDENCY_DETAIL_ICONS = {
+  clear: 'check', vulnerable: 'warning', unknown: 'search', unsupported: 'eyeOff', stale: 'clock',
+  offline: 'remote', failed: 'failed', invalid: 'circleDot', absent: 'fileMinus', loading: 'spinner',
+} as const
+
+export const DEPENDENCY_INTEGRATION_COPY = {
+  history: 'Historical dependencies checked against current advisories',
+  onlineEnabled: 'Online release lookup is enabled for public registry dependencies only.',
+  onlineDisabled: 'Online scan and release lookup are off. Advisory matching stays local.',
+  onlineToggle: 'Allow online scan and release lookup',
+  onlineScan: 'Scan public dependencies online',
+  repositoryUnavailable: 'Dependency analysis unavailable: a linked local repository and exact revision are required.',
+  spanUnavailable: 'Some dependency locations are unavailable; those lines are not decorated.',
+  truncated: 'Dependency analysis is incomplete because the report was truncated.',
+  title: 'Dependency insights',
+  linkUnavailable: 'Opening advisory links is unavailable in this build.',
+} as const
+export const DEPENDENCY_SOURCE_FILES = ['package.json', 'Cargo.toml', 'pnpm-lock.yaml', 'Cargo.lock'] as const
+export const DEPENDENCY_SOURCE_POSITION_BASE = 1
+export const DEPENDENCY_DIFF_LINE_LIMIT = 100_000

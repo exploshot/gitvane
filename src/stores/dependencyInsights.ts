@@ -1,0 +1,142 @@
+import { defineStore } from 'pinia'
+import * as api from '@/api/dependencyInsights'
+import {
+  DEPENDENCY_DETAIL_COPY, DEPENDENCY_GENERATION_INITIAL, DEPENDENCY_GENERATION_STEP,
+} from '@/constants/dependencyInsights'
+import type { DependencyTokenInteraction, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
+import type {
+  AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
+  DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, SyncAdvisoryCorpusRequest,
+} from '@/types/generated/bindings'
+
+export type DependencyViewStatus = keyof typeof DEPENDENCY_STATUS_COPY
+export interface DependencySelection {
+  repoPath: string
+  scope: DependencyAnalysisScope
+  identity: DependencyIdentity
+}
+export interface DependencyLoad<T> {
+  status: DependencyViewStatus
+  data: T | null
+  message: string | null
+  refusal: IpcDependencyInsightsRefusal | null
+}
+interface DependencyState {
+  selection: DependencySelection | null
+  requestGeneration: number
+  comparisonGeneration: number
+  reportGeneration: number
+  corpusGeneration: number
+  detail: DependencyLoad<DependencyInsight>
+  comparison: DependencyLoad<DependencyComparison>
+  report: DependencyLoad<DependencyInsightReport>
+  corpus: DependencyLoad<AdvisoryCorpusStatus>
+}
+function empty<T>(status: DependencyViewStatus = 'absent'): DependencyLoad<T> {
+  return { status, data: null, message: null, refusal: null }
+}
+function failed<T>(reason: unknown): DependencyLoad<T> {
+  const refusal = reason instanceof api.DependencyInsightsApiError && reason.ipcError.refusal?.kind === 'dependencyInsights'
+    ? reason.ipcError.refusal.reason : null
+  let status: DependencyViewStatus = 'failed'
+  if (refusal === 'corpusAbsent' || refusal === 'advisorySourceUnconfigured') status = 'absent'
+  if (refusal === 'corpusStaleBeyondHorizon') status = 'stale'
+  if (refusal === 'onlineScanDisabled') status = 'offline'
+  if (refusal === 'privateSourceNotTransmittable' || refusal === 'ecosystemDisabled') status = 'unsupported'
+  if (refusal === 'advisoryRecordInvalid' || refusal === 'releasePayloadInvalid'
+    || reason instanceof api.DependencyInsightsApiError && reason.ipcError.code === 'validation') status = 'invalid'
+  return { status, data: null, refusal, message: reason instanceof Error ? reason.message : DEPENDENCY_DETAIL_COPY.failed }
+}
+function sameIdentity(left: DependencyIdentity, right: DependencyIdentity): boolean {
+  return left.ecosystem === right.ecosystem && left.name === right.name && left.aliasOf === right.aliasOf
+    && left.source === right.source && left.manifestPath === right.manifestPath && left.workspaceRoot === right.workspaceRoot
+}
+function snapshot(selection: DependencySelection): DependencySelection {
+  return { repoPath: selection.repoPath, scope: { ...selection.scope, ecosystems: [...selection.scope.ecosystems] }, identity: { ...selection.identity } }
+}
+export const useDependencyInsightsStore = defineStore('dependencyInsights', {
+  state: (): DependencyState => ({
+    selection: null, requestGeneration: DEPENDENCY_GENERATION_INITIAL,
+    comparisonGeneration: DEPENDENCY_GENERATION_INITIAL, reportGeneration: DEPENDENCY_GENERATION_INITIAL,
+    corpusGeneration: DEPENDENCY_GENERATION_INITIAL,
+    detail: empty(), comparison: empty(), report: empty(), corpus: empty(),
+  }),
+  actions: {
+    clearSelection(): void {
+      this.requestGeneration += DEPENDENCY_GENERATION_STEP
+      this.comparisonGeneration += DEPENDENCY_GENERATION_STEP
+      this.reportGeneration += DEPENDENCY_GENERATION_STEP
+      this.selection = null
+      this.detail = empty()
+      this.comparison = empty()
+      this.report = empty()
+    },
+    async select(selection: DependencySelection): Promise<void> {
+      this.clearSelection()
+      const selected = snapshot(selection)
+      const generation = this.requestGeneration
+      this.selection = selected
+      this.detail = empty('loading')
+      try {
+        const data = await api.getDependencyInsight(selected.repoPath, selected.scope, selected.identity.ecosystem, selected.identity.name)
+        if (generation !== this.requestGeneration) return
+        if (!sameIdentity(data.identity, selected.identity)) {
+          this.detail = { ...empty<DependencyInsight>('invalid'), message: DEPENDENCY_DETAIL_COPY.identityMismatch }
+          return
+        }
+        const status = data.status === 'clear' && data.provenance.freshness !== 'fresh' ? data.provenance.freshness : data.status
+        this.detail = { status, data, message: null, refusal: null }
+      } catch (reason: unknown) {
+        if (generation === this.requestGeneration) this.detail = failed(reason)
+      }
+    },
+    async selectFromInteraction(repoPath: string, scope: DependencyAnalysisScope, interaction: DependencyTokenInteraction): Promise<void> {
+      await this.select({ repoPath, scope, identity: interaction.decoration.identity })
+    },
+    async compare(): Promise<void> {
+      if (this.selection === null || this.selection.scope.baseRevision === null) {
+        this.comparison = { ...empty<DependencyComparison>('unsupported'), message: DEPENDENCY_DETAIL_COPY.comparisonUnavailable }
+        return
+      }
+      const selected = snapshot(this.selection)
+      const selectionGeneration = this.requestGeneration
+      const generation = this.comparisonGeneration + DEPENDENCY_GENERATION_STEP
+      this.comparisonGeneration = generation
+      this.comparison = empty('loading')
+      try {
+        const data = await api.compareDependencies(selected.repoPath, selected.scope)
+        if (selectionGeneration !== this.requestGeneration || generation !== this.comparisonGeneration) return
+        this.comparison = { status: 'unknown', data, message: DEPENDENCY_DETAIL_COPY.comparisonUnverified, refusal: null }
+      } catch (reason: unknown) {
+        if (selectionGeneration === this.requestGeneration && generation === this.comparisonGeneration) this.comparison = failed(reason)
+      }
+    },
+    async analyze(online = false): Promise<void> {
+      if (this.selection === null) return
+      const selected = snapshot(this.selection)
+      const selectionGeneration = this.requestGeneration
+      const generation = this.reportGeneration + DEPENDENCY_GENERATION_STEP
+      this.reportGeneration = generation
+      this.report = empty('loading')
+      try {
+        const data = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(selected.repoPath, selected.scope)
+        if (selectionGeneration !== this.requestGeneration || generation !== this.reportGeneration) return
+        this.report = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
+      } catch (reason: unknown) {
+        if (selectionGeneration === this.requestGeneration && generation === this.reportGeneration) this.report = failed(reason)
+      }
+    },
+    async loadCorpus(request: SyncAdvisoryCorpusRequest | null = null): Promise<void> {
+      const generation = this.corpusGeneration + DEPENDENCY_GENERATION_STEP
+      this.corpusGeneration = generation
+      this.corpus = empty('loading')
+      try {
+        const data = await (request === null ? api.getAdvisoryCorpusStatus() : api.syncAdvisoryCorpus(request))
+        if (generation !== this.corpusGeneration) return
+        this.corpus = { status: data.provenance.freshness === 'fresh' ? 'unknown' : data.provenance.freshness, data, message: null, refusal: null }
+      } catch (reason: unknown) {
+        if (generation === this.corpusGeneration) this.corpus = failed(reason)
+      }
+    },
+  },
+})

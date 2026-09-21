@@ -110,6 +110,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{
+  dependencyDetails: [anchor: HTMLElement | null]
   selectAnchor: [anchor: ReviewAnchor]
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
@@ -594,8 +595,15 @@ defineExpose({
 </script>
 
 <template>
-  <section class="review-constellation" :aria-label="copy.canvas">
-    <aside class="review-rail" role="group" :aria-label="copy.toolbar">
+  <section
+    class="review-constellation"
+    :aria-label="copy.canvas"
+  >
+    <aside
+      class="review-rail"
+      role="group"
+      :aria-label="copy.toolbar"
+    >
       <GcReviewDensityControl
         :density="density"
         :shown="view.visibleCount.value"
@@ -611,19 +619,53 @@ defineExpose({
         @select="chooseStack"
       />
     </aside>
-
-    <section ref="canvasRef" class="review-canvas">
-      <div v-if="error" class="review-constellation-error" role="alert">
-        <p class="review-constellation-error-message">{{ error }}</p>
-        <GcButton variant="primary" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
+    <section
+      ref="canvasRef"
+      class="review-canvas"
+    >
+      <div
+        v-if="error"
+        class="review-constellation-error"
+        role="alert"
+      >
+        <p class="review-constellation-error-message">
+          {{ error }}
+        </p>
+        <GcButton
+          variant="primary"
+          :disabled="actionDisabled"
+          @click="primaryAction"
+        >
+          {{ actionLabel }}
+        </GcButton>
       </div>
-      <div v-if="busy" class="review-constellation-busy" role="status">
-        <p>{{ busyLabel }}</p>
+      <div
+        v-if="busy"
+        class="review-constellation-busy"
+        role="status"
+      >
+        <p>
+          {{ busyLabel }}
+        </p>
         <GcSkeleton :lines="4" />
       </div>
-      <div v-else-if="layout.nodes.length === 0" class="review-constellation-empty">
-        <GcEmptyState :icon="REVIEW_ANALYSIS_ICONS.noPlan" :line="emptyLine" :detail="emptyDetail" />
-        <GcButton v-if="!error" variant="ghost" :disabled="actionDisabled" @click="primaryAction">{{ actionLabel }}</GcButton>
+      <div
+        v-else-if="layout.nodes.length === 0"
+        class="review-constellation-empty"
+      >
+        <GcEmptyState
+          :icon="REVIEW_ANALYSIS_ICONS.noPlan"
+          :line="emptyLine"
+          :detail="emptyDetail"
+        />
+        <GcButton
+          v-if="!error"
+          variant="ghost"
+          :disabled="actionDisabled"
+          @click="primaryAction"
+        >
+          {{ actionLabel }}
+        </GcButton>
       </div>
       <template v-else>
         <div
@@ -692,18 +734,28 @@ defineExpose({
               class="review-constellation-file"
               :data-review-canvas-file="placed.card.file.id"
             >
-              <span class="review-constellation-path">{{ placed.card.file.path }}</span>
-              <div class="review-constellation-view" role="group" :aria-label="copy.viewToggle(placed.card.file.path)">
+              <span class="review-constellation-path">
+                {{ placed.card.file.path }}
+              </span>
+              <div
+                class="review-constellation-view"
+                role="group"
+                :aria-label="copy.viewToggle(placed.card.file.path)"
+              >
                 <button
                   type="button"
                   :aria-pressed="!isSourceView(placed.card.file.id)"
                   @click="showTree(placed.card.file.id)"
-                >{{ copy.treeView }}</button>
+                >
+                  {{ copy.treeView }}
+                </button>
                 <button
                   type="button"
                   :aria-pressed="isSourceView(placed.card.file.id)"
                   @click="showSource(placed.card.file.id)"
-                >{{ copy.sourceView }}</button>
+                >
+                  {{ copy.sourceView }}
+                </button>
               </div>
             </div>
             <template v-else-if="placed.card.kind === 'section'">
@@ -729,12 +781,28 @@ defineExpose({
                 @step-next="stepFrom(placed.node.id, 1)"
               >
                 <template #expanded>
-                  <div class="review-canvas-node-diff" data-review-canvas-diff>
-                    <p v-if="nodeDiffError" role="alert" class="review-canvas-node-diff-error">{{ nodeDiffError }}</p>
-                    <p v-else-if="nodeDiffLoading && diffFor(placed.card.fileId) === null" role="status">{{ nodeCopy.diffLoading }}</p>
+                  <div
+                    class="review-canvas-node-diff"
+                    data-review-canvas-diff
+                  >
+                    <p
+                      v-if="nodeDiffError"
+                      role="alert"
+                      class="review-canvas-node-diff-error"
+                    >
+                      {{ nodeDiffError }}
+                    </p>
+                    <p
+                      v-else-if="nodeDiffLoading && diffFor(placed.card.fileId) === null"
+                      role="status"
+                    >
+                      {{ nodeCopy.diffLoading }}
+                    </p>
                     <GcReviewCommentableDiff
                       v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
                       bounded
+                      embedded-dependency-pane
+                      :dependency-visible-rect="viewport.visibleRect.value"
                       :hunks="diffFor(placed.card.fileId)?.hunks ?? []"
                       :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
                       :context-key="placed.node.id"
@@ -745,9 +813,14 @@ defineExpose({
                       :comments="comments"
                       :pr-author="prAuthor"
                       :local-analysis-mode="localAnalysisMode"
+                      @dependency-details="emit('dependencyDetails', $event)"
                     />
-                    <p v-else-if="diffFor(placed.card.fileId) !== null">{{ nodeCopy.diffEmpty }}</p>
-                    <p v-else>{{ nodeCopy.diffUnavailable }}</p>
+                    <p v-else-if="diffFor(placed.card.fileId) !== null">
+                      {{ nodeCopy.diffEmpty }}
+                    </p>
+                    <p v-else>
+                      {{ nodeCopy.diffUnavailable }}
+                    </p>
                   </div>
                 </template>
               </GcReviewCanvasCard>
@@ -761,15 +834,40 @@ defineExpose({
           </div>
         </div>
         <div class="review-canvas-overlay">
-          <div class="review-canvas-zoom" role="group" :aria-label="REVIEW_CANVAS_ARIA.zoomPercent(zoomPercent)">
-            <button type="button" :aria-label="REVIEW_CANVAS_ARIA.zoomOut" @click="zoomOut">
-              <GcIcon :name="REVIEW_CANVAS_ICONS.zoomOut" size="control" />
+          <div
+            class="review-canvas-zoom"
+            role="group"
+            :aria-label="REVIEW_CANVAS_ARIA.zoomPercent(zoomPercent)"
+          >
+            <button
+              type="button"
+              :aria-label="REVIEW_CANVAS_ARIA.zoomOut"
+              @click="zoomOut"
+            >
+              <GcIcon
+                :name="REVIEW_CANVAS_ICONS.zoomOut"
+                size="control"
+              />
             </button>
-            <button type="button" :aria-label="REVIEW_CANVAS_ARIA.zoomToFit" @click="viewport.fitToView">
-              <GcIcon :name="REVIEW_CANVAS_ICONS.fit" size="control" />
+            <button
+              type="button"
+              :aria-label="REVIEW_CANVAS_ARIA.zoomToFit"
+              @click="viewport.fitToView"
+            >
+              <GcIcon
+                :name="REVIEW_CANVAS_ICONS.fit"
+                size="control"
+              />
             </button>
-            <button type="button" :aria-label="REVIEW_CANVAS_ARIA.zoomIn" @click="zoomIn">
-              <GcIcon :name="REVIEW_CANVAS_ICONS.zoomIn" size="control" />
+            <button
+              type="button"
+              :aria-label="REVIEW_CANVAS_ARIA.zoomIn"
+              @click="zoomIn"
+            >
+              <GcIcon
+                :name="REVIEW_CANVAS_ICONS.zoomIn"
+                size="control"
+              />
             </button>
           </div>
           <GcReviewCanvasMinimap
@@ -781,20 +879,34 @@ defineExpose({
             :visible-rect="viewport.visibleRect.value"
             @center="centerFromMinimap"
           />
-          <p class="review-constellation-step" data-review-canvas-pill :aria-label="positionLabel">{{ stepCounter }}</p>
+          <p
+            class="review-constellation-step"
+            data-review-canvas-pill
+            :aria-label="positionLabel"
+          >
+            {{ stepCounter }}
+          </p>
           <p
             v-for="message in relationDiagnostics"
             :key="message"
             class="review-constellation-relation-status"
             role="status"
             data-review-canvas-relation-status
-          >{{ message }}</p>
+          >
+            {{ message }}
+          </p>
         </div>
       </template>
     </section>
-
-    <div class="review-detail-column"><slot name="detail" /></div>
-    <p class="review-constellation-announcement" aria-live="polite">{{ announcement }}</p>
+    <div class="review-detail-column">
+      <slot name="detail" />
+    </div>
+    <p
+      class="review-constellation-announcement"
+      aria-live="polite"
+    >
+      {{ announcement }}
+    </p>
   </section>
 </template>
 

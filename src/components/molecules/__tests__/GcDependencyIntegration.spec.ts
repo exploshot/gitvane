@@ -1,0 +1,162 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
+import GcRepositoryDiffPanel from '@/components/organisms/GcRepositoryDiffPanel.vue'
+import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
+import GcDependencySettings from '@/components/molecules/GcDependencySettings.vue'
+import GcReviewDetailPane from '@/components/organisms/GcReviewDetailPane.vue'
+import GcDependencyDetailPane from '@/components/organisms/GcDependencyDetailPane.vue'
+import GcDependencyPopover from '@/components/molecules/GcDependencyPopover.vue'
+import { dependencyInsight, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
+import { DEPENDENCY_INTEGRATION_COPY as COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION } from '@/constants/dependencyInsights'
+import { parseProviderPatch } from '@/composables/useProviderPatch'
+import { useSettingsStore } from '@/stores/settings'
+import { useWorkspaceStore } from '@/stores/workspace'
+import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
+import type { DependencyAnalysisScope, DependencyInsightReport, DiffFile, ProviderChangedFile } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  analyzeDependencies: vi.fn(), getDependencyInsight: vi.fn(), scanDependenciesOnline: vi.fn(),
+  resolveReviewTabRepository: vi.fn(), saveAppSettings: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+enableAutoUnmount(afterEach)
+afterEach(() => { vi.unstubAllGlobals(); document.body.innerHTML = '' })
+
+const PATH = 'package.json'
+const REPO = '/repo'
+const HEAD = 'a'.repeat(40)
+const BASE = 'b'.repeat(40)
+const TAB = 'review-dependencies'
+const CONTENT = '{"dependencies":{"example":"^1.0.0"}}'
+const PATCH = `@@ -1,1 +1,1 @@\n-${CONTENT}\n+${CONTENT}\n`
+const scope: DependencyAnalysisScope = { headRevision: HEAD, baseRevision: BASE, ecosystems: ['npm', 'cratesIo'] }
+const providerFile: ProviderChangedFile = {
+  path: PATH, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false, patch: PATCH,
+}
+const historyFile: DiffFile = {
+  oldPath: PATH, newPath: PATH, status: 'modified', binary: false, hunks: parseProviderPatch(PATCH),
+  contextUnavailableReason: null,
+  context: {
+    id: 'history-context', target: { kind: 'treeToTree', oldSha: BASE, newSha: HEAD },
+    oldPathBytes: Array.from(new TextEncoder().encode(PATH)), newPathBytes: Array.from(new TextEncoder().encode(PATH)),
+    oldLineCount: 1, newLineCount: 1,
+  },
+}
+function report(): DependencyInsightReport {
+  const insight = dependencyInsight()
+  const byteStart = CONTENT.indexOf(insight.declared.raw)
+  insight.declared.span = { byteStart, byteEnd: byteStart + insight.declared.raw.length, line: 1, column: byteStart + 1 }
+  return { schemaVersion: DEPENDENCY_INSIGHTS_SCHEMA_VERSION, scope, insights: [insight], provenance: insight.provenance, truncated: false }
+}
+function history() {
+  return mount(GcRepositoryDiffPanel, {
+    props: { file: historyFile, path: PATH, repoPath: REPO, comparison: 'fixture', focused: false },
+    attachTo: document.body,
+  })
+}
+beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  expect(historyFile.hunks.length).toBeGreaterThanOrEqual(1)
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  commands.analyzeDependencies.mockResolvedValue({ status: 'ok', data: report() })
+  commands.getDependencyInsight.mockResolvedValue({ status: 'ok', data: report().insights[0] })
+  commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: REPO } })
+  commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
+  const workspace = useWorkspaceStore()
+  workspace.tabs.push({ id: TAB, kind: 'review', repoPath: null, review: {
+    connectionId: 'account', remoteId: 'remote', fullPath: 'owner/repo', number: 1,
+  }, label: 'Review', available: true })
+})
+
+describe('dependency integration', () => {
+  it('pr_and_history_views_use_the_same_analysis_contract', async () => {
+    const pr = mount(GcPrDiffViewer, {
+      props: { files: [providerFile], selectedPath: PATH, reviewTabId: TAB, headOid: HEAD, baseOid: BASE },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(REPO, scope)
+    expect(pr.findAll('[data-dependency-token]').length).toBeGreaterThanOrEqual(1)
+    pr.unmount()
+    commands.analyzeDependencies.mockClear()
+    const committed = history()
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(REPO, scope)
+    expect(committed.findAll('[data-dependency-token]').length).toBeGreaterThanOrEqual(1)
+    const viewport = committed.get('.diff-viewport').element
+    await committed.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    const popover = committed.getComponent(GcDependencyPopover)
+    popover.vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(committed.findAllComponents(GcReviewDetailPane)).toHaveLength(1)
+    expect(committed.getComponent(GcDependencyDetailPane).text()).toContain('example')
+    expect(committed.get('.diff-viewport').element).toBe(viewport)
+  })
+  it('history_view_labels_findings_checked_against_current_advisories', async () => {
+    const wrapper = history()
+    await flushPromises()
+    expect(wrapper.get('[data-dependency-history]').text()).toBe(COPY.history)
+    expect(wrapper.get('[data-dependency-analysis]').classes()).not.toContain('text-green')
+    expect(wrapper.get('[data-dependency-analysis] [role="status"]').attributes('data-state')).toBe('unknown')
+    expect(wrapper.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)
+    expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
+  })
+  it('settings_toggle_disables_online_scan_and_the_ui_says_so', async () => {
+    const settings = useSettingsStore()
+    settings.loaded = true
+    const panel = mount(GcDependencySettings)
+    expect(settings.settings.dependencyInsights.onlineScanEnabled).toBe(false)
+    expect(panel.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)
+    await panel.get('input').setValue(true)
+    await flushPromises()
+    expect(settings.settings.dependencyInsights.onlineScanEnabled).toBe(true)
+    expect(settings.settings.dependencyInsights.offlineOnly).toBe(false)
+    await panel.get('input').setValue(false)
+    await flushPromises()
+    expect(settings.settings.dependencyInsights.onlineScanEnabled).toBe(false)
+    expect(settings.settings.dependencyInsights.offlineOnly).toBe(true)
+    expect(panel.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)
+    const diff = history()
+    await flushPromises()
+    expect(diff.get('[data-dependency-online-status]').text()).toBe(COPY.onlineDisabled)
+    expect(commands.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({ dependencyInsights: settings.settings.dependencyInsights }))
+    expect(commands.scanDependenciesOnline).not.toHaveBeenCalled()
+  })
+  it('reuses_the_existing_review_shell_for_dependency_content', async () => {
+    const wrapper = mount(GcReviewDetailPane, {
+      props: { diff: historyFile, anchor: null, loading: false, error: null,
+        viewerKey: TAB, reviewTabId: TAB, baseOid: BASE, headOid: HEAD },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    expect(wrapper.findAll('[data-dependency-token]').length).toBeGreaterThanOrEqual(1)
+    await wrapper.get('[data-dependency-token]').trigger('click')
+    await flushPromises()
+    wrapper.getComponent(GcDependencyPopover).vm.$emit('details', dependencyInsight().identity)
+    await flushPromises()
+    expect(wrapper.findAll('.review-detail-pane')).toHaveLength(1)
+    expect(wrapper.getComponent(GcDependencyDetailPane).text()).toContain('example')
+  })
+  it('drops analysis from an earlier revision', async () => {
+    const pending = deferred<{ status: 'ok'; data: DependencyInsightReport }>()
+    commands.analyzeDependencies.mockReturnValueOnce(pending.promise)
+    const context: DependencyDiffContext = { repoPath: REPO, reviewTabId: null, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'history' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    const nextHead = 'c'.repeat(40)
+    const nextReport = report()
+    nextReport.scope = { ...scope, headRevision: nextHead }
+    nextReport.provenance = { ...nextReport.provenance, freshness: 'stale' }
+    commands.analyzeDependencies.mockResolvedValueOnce({ status: 'ok', data: nextReport })
+    await wrapper.setProps({ context: { ...context, headRevision: nextHead } })
+    await flushPromises()
+    pending.resolve({ status: 'ok', data: report() })
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').attributes('data-state')).toBe('stale')
+  })
+})

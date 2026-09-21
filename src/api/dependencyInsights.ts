@@ -1,0 +1,128 @@
+import { commands } from '@/types/generated/bindings'
+import type {
+  AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
+  DependencyInsight, DependencyInsightReport, Ecosystem, IpcError, Result, SyncAdvisoryCorpusRequest,
+} from '@/types/generated/bindings'
+import { DEPENDENCY_DETAIL_COPY, DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_PAYLOAD_LIMITS as LIMIT } from '@/constants/dependencyInsights'
+
+function fields(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+function text(value: unknown, maximum: number, empty = false): value is string {
+  return typeof value === 'string' && (empty || value.length > 0)
+    && value.length <= maximum && new TextEncoder().encode(value).length <= maximum
+}
+function optionalText(value: unknown, maximum: number): boolean {
+  return value === null || text(value, maximum)
+}
+function count(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+function list(value: unknown, maximum: number, guard: (item: unknown) => boolean): value is unknown[] {
+  return Array.isArray(value) && value.length <= maximum && value.every(guard)
+}
+function ecosystem(value: unknown): value is Ecosystem {
+  return value === 'npm' || value === 'cratesIo'
+}
+function identity(value: unknown): value is DependencyIdentity {
+  return fields(value) && ecosystem(value.ecosystem) && text(value.name, LIMIT.name)
+    && optionalText(value.aliasOf, LIMIT.name) && text(value.manifestPath, LIMIT.path)
+    && text(value.workspaceRoot, LIMIT.path, true)
+    && ['registry', 'git', 'path', 'privateRegistry', 'unsupported'].includes(String(value.source))
+}
+function span(value: unknown): boolean {
+  return value === null || fields(value) && count(value.byteStart) && count(value.byteEnd)
+    && value.byteEnd > value.byteStart && count(value.line) && value.line > 0 && count(value.column)
+}
+function provenance(value: unknown): boolean {
+  return fields(value) && value.source === 'osvBulkExport'
+    && (value.bundleRevisionSha256 === null || text(value.bundleRevisionSha256, LIMIT.digest)
+      && value.bundleRevisionSha256.length === LIMIT.digest && /^[0-9a-f]+$/.test(value.bundleRevisionSha256))
+    && (value.fetchedAtMillis === null || count(value.fetchedAtMillis))
+    && ['fresh', 'stale', 'absent', 'invalid'].includes(String(value.freshness))
+    && (value.freshness !== 'fresh' || value.bundleRevisionSha256 !== null && value.fetchedAtMillis !== null)
+}
+function identifier(value: unknown): boolean {
+  return fields(value) && text(value.primary, LIMIT.name)
+    && list(value.aliases, LIMIT.aliases, (item) => text(item, LIMIT.name))
+}
+function finding(value: unknown): boolean {
+  return fields(value) && identifier(value.identifier)
+    && list(value.affectedRanges, LIMIT.ranges, (item) => fields(item)
+      && text(item.introduced, LIMIT.version) && optionalText(item.fixed, LIMIT.version))
+    && list(value.fixedVersions, LIMIT.ranges, (item) => text(item, LIMIT.version))
+    && fields(value.severity) && (value.severity.kind === 'unavailable'
+      || value.severity.kind === 'known' && text(value.severity.vector, LIMIT.summary)
+      && ['cvss3', 'cvss4', 'ecosystemSpecific'].includes(String(value.severity.scale)))
+    && text(value.summary, LIMIT.summary, true) && text(value.sourceLicence, LIMIT.summary, true)
+    && list(value.links, LIMIT.links, (item) => text(item, LIMIT.url)) && typeof value.withdrawn === 'boolean'
+}
+function insight(value: unknown): value is DependencyInsight {
+  if (!fields(value) || !identity(value.identity) || !fields(value.declared)
+    || !text(value.declared.raw, LIMIT.version) || !span(value.declared.span)
+    || !['exact', 'caret', 'tilde', 'range', 'wildcard', 'workspace', 'inherited', 'unparsed'].includes(String(value.declared.kind))
+    || !(value.resolved === null || fields(value.resolved) && text(value.resolved.version, LIMIT.version)
+      && span(value.resolved.span) && text(value.resolved.lockfilePath, LIMIT.path))
+    || !['resolved', 'unresolved', 'unsupportedSource', 'lockfileMissing', 'lockfileMalformed'].includes(String(value.resolutionState))
+    || !list(value.findings, LIMIT.findings, finding) || !fields(value.releases)
+    || !optionalText(value.releases.latestWithinConstraint, LIMIT.version)
+    || !optionalText(value.releases.latestStableOverall, LIMIT.version)
+    || typeof value.releases.majorUpgrade !== 'boolean'
+    || !['known', 'unknown', 'offline', 'unsupported'].includes(String(value.releases.state))
+    || !provenance(value.provenance) || !fields(value.provenance)
+    || !['clear', 'vulnerable', 'unknown', 'unsupported', 'stale', 'offline', 'failed'].includes(String(value.status))) return false
+  return value.status !== 'clear' || value.provenance.freshness === 'fresh'
+    && value.resolutionState === 'resolved' && value.resolved !== null
+    && value.identity.source === 'registry' && value.findings.length === 0
+}
+function scope(value: unknown): value is DependencyAnalysisScope {
+  return fields(value) && text(value.headRevision, LIMIT.revision) && optionalText(value.baseRevision, LIMIT.revision)
+    && list(value.ecosystems, LIMIT.ecosystems, ecosystem)
+    && new Set(value.ecosystems).size === value.ecosystems.length
+}
+function report(value: unknown): value is DependencyInsightReport {
+  return fields(value) && value.schemaVersion === DEPENDENCY_INSIGHTS_SCHEMA_VERSION && scope(value.scope)
+    && list(value.insights, LIMIT.insights, insight) && provenance(value.provenance) && typeof value.truncated === 'boolean'
+}
+function comparison(value: unknown): value is DependencyComparison {
+  return fields(value) && list(value.introduced, LIMIT.insights, identifier)
+    && list(value.fixed, LIMIT.insights, identifier) && list(value.unchanged, LIMIT.insights, identifier)
+    && list(value.added, LIMIT.insights, identity) && list(value.removed, LIMIT.insights, identity)
+    && list(value.incomparable, LIMIT.insights, identity)
+}
+function corpus(value: unknown): value is AdvisoryCorpusStatus {
+  return fields(value) && provenance(value.provenance) && count(value.recordCount)
+    && count(value.occupiedBytes) && count(value.budgetBytes) && value.occupiedBytes <= value.budgetBytes
+    && list(value.countsByEcosystem, LIMIT.ecosystems, (item) => fields(item) && ecosystem(item.ecosystem) && count(item.count))
+}
+export class DependencyInsightsApiError extends Error {
+  constructor(readonly ipcError: IpcError) {
+    super(ipcError.message)
+  }
+}
+function unwrap<T>(result: Result<T, IpcError>): T {
+  if (result.status === 'error') throw new DependencyInsightsApiError(result.error)
+  return result.data
+}
+function validated<T>(value: unknown, guard: (candidate: unknown) => candidate is T): T {
+  if (!guard(value)) throw new DependencyInsightsApiError({ code: 'validation', message: DEPENDENCY_DETAIL_COPY.invalidPayload })
+  return value
+}
+export async function analyzeDependencies(repoPath: string, analysisScope: DependencyAnalysisScope): Promise<DependencyInsightReport> {
+  return validated(unwrap(await commands.analyzeDependencies(repoPath, analysisScope)), report)
+}
+export async function getDependencyInsight(repoPath: string, analysisScope: DependencyAnalysisScope, packageEcosystem: Ecosystem, name: string): Promise<DependencyInsight> {
+  return validated(unwrap(await commands.getDependencyInsight(repoPath, analysisScope, packageEcosystem, name)), insight)
+}
+export async function compareDependencies(repoPath: string, analysisScope: DependencyAnalysisScope): Promise<DependencyComparison> {
+  return validated(unwrap(await commands.compareDependencies(repoPath, analysisScope)), comparison)
+}
+export async function getAdvisoryCorpusStatus(): Promise<AdvisoryCorpusStatus> {
+  return validated(unwrap(await commands.getAdvisoryCorpusStatus()), corpus)
+}
+export async function syncAdvisoryCorpus(request: SyncAdvisoryCorpusRequest): Promise<AdvisoryCorpusStatus> {
+  return validated(unwrap(await commands.syncAdvisoryCorpus(request)), corpus)
+}
+export async function scanDependenciesOnline(repoPath: string, analysisScope: DependencyAnalysisScope): Promise<DependencyInsightReport> {
+  return validated(unwrap(await commands.scanDependenciesOnline(repoPath, analysisScope)), report)
+}

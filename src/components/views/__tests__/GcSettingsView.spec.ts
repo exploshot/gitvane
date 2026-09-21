@@ -1,6 +1,7 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import GcSettingsView from '@/components/views/GcSettingsView.vue'
 import { SETTINGS_COPY, SETTINGS_DETAIL_COPY, SETTINGS_ENGINE_COPY, SETTINGS_SECTIONS } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
@@ -22,7 +23,7 @@ const identity = { fileName: 'workspace-test.redb', schemaVersion: 7, commitGrap
 const head = 'a'.repeat(40)
 const remote = { name: 'origin', sanitizedUrl: 'https://forge.example/repo.git' }
 const appearance = { density: 'comfortable' }
-const defaults = { general: { restoreSessionOnLaunch: false }, appearance }
+const defaults = { general: { restoreSessionOnLaunch: false }, appearance, dependencyInsights: defaultDependencyInsightSettings() }
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -110,7 +111,7 @@ describe('GcSettingsView', () => {
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
     expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights })
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionEffect)
     expect(wrapper.findAll('button').some(button => /^save$/i.test(button.text()))).toBe(false)
   })
@@ -213,7 +214,7 @@ describe('GcSettingsView', () => {
     await wrapper.get('[data-settings-section="general"]').trigger('click')
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights })
   })
 
   it('preserves session recovery retry and closes to the previous shell view', async () => {

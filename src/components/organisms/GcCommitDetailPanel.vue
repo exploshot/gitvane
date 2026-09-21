@@ -109,45 +109,99 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
 </script>
 
 <template>
-  <aside ref="fileList" class="flex w-gc-392 shrink-0 flex-col overflow-y-auto border-l border-bd bg-panel">
-    <GcEmptyState v-if="selectedCommit === undefined" icon="clock" :line="REPOSITORY_COPY.noSelection" />
+  <aside
+    ref="fileList"
+    class="flex w-gc-392 shrink-0 flex-col overflow-y-auto border-l border-bd bg-panel"
+  >
+    <GcEmptyState
+      v-if="selectedCommit === undefined"
+      icon="clock"
+      :line="REPOSITORY_COPY.noSelection"
+    />
     <template v-else>
       <div class="px-gc-16 pt-gc-16">
-        <h2 class="text-gc-14_5 font-semibold leading-gc-subject text-tx"><GcIssueText :text="selectedCommit.summary" /></h2>
-        <GcCommitIdentity class="mt-gc-12" :signature="selectedCommit.author" :now="now" />
+        <h2 class="text-gc-14_5 font-semibold leading-gc-subject text-tx">
+          <GcIssueText :text="selectedCommit.summary" />
+        </h2>
+        <GcCommitIdentity
+          class="mt-gc-12"
+          :signature="selectedCommit.author"
+          :now="now"
+        />
         <dl class="mt-gc-12 flex flex-col gap-gc-4 font-mono text-gc-11_5">
           <div class="flex items-center gap-gc-8">
-            <dt class="w-gc-44 shrink-0 text-tx3">{{ REPOSITORY_COPY.commitLabel }}</dt>
-            <dd data-commit-sha><GcCommitHash :sha="selectedCommit.sha" @navigate="emit('navigate', $event)" /></dd>
+            <dt class="w-gc-44 shrink-0 text-tx3">
+              {{ REPOSITORY_COPY.commitLabel }}
+            </dt>
+            <dd data-commit-sha>
+              <GcCommitHash
+                :sha="selectedCommit.sha"
+                @navigate="emit('navigate', $event)"
+              />
+            </dd>
           </div>
-          <div v-for="(parent, index) in selectedCommit.parents" :key="parent" class="flex items-center gap-gc-8">
+          <div
+            v-for="(parent, index) in selectedCommit.parents"
+            :key="parent"
+            class="flex items-center gap-gc-8"
+          >
             <dt class="shrink-0 text-tx3">
               <GcTooltip :text="index === 0 ? COMMIT_HASH_COPY.previousHint : COMMIT_HASH_COPY.mergedHint">
-                <span class="cursor-help underline decoration-dotted underline-offset-2">{{ index === 0 ? COMMIT_HASH_COPY.previous : COMMIT_HASH_COPY.merged }}</span>
+                <span class="cursor-help underline decoration-dotted underline-offset-2">
+                  {{ index === 0 ? COMMIT_HASH_COPY.previous : COMMIT_HASH_COPY.merged }}
+                </span>
               </GcTooltip>
             </dt>
-            <dd data-parent-sha><GcCommitHash :sha="parent" :explanation="index === 0 ? COMMIT_HASH_COPY.previousHint : COMMIT_HASH_COPY.mergedHint" @navigate="emit('navigate', $event)" /></dd>
+            <dd data-parent-sha>
+              <GcCommitHash
+                :sha="parent"
+                :explanation="index === 0 ? COMMIT_HASH_COPY.previousHint : COMMIT_HASH_COPY.mergedHint"
+                @navigate="emit('navigate', $event)"
+              />
+            </dd>
           </div>
-          <div v-if="selectedCommit.parents.length === 0" class="flex items-center gap-gc-8">
-            <dt class="w-gc-44 shrink-0 text-tx3">{{ REPOSITORY_COPY.parentLabel }}</dt>
-            <dd data-parent-sha class="text-tx2">{{ REPOSITORY_COPY.rootCommit }}</dd>
+          <div
+            v-if="selectedCommit.parents.length === 0"
+            class="flex items-center gap-gc-8"
+          >
+            <dt class="w-gc-44 shrink-0 text-tx3">
+              {{ REPOSITORY_COPY.parentLabel }}
+            </dt>
+            <dd
+              data-parent-sha
+              class="text-tx2"
+            >
+              {{ REPOSITORY_COPY.rootCommit }}
+            </dd>
           </div>
         </dl>
-        <p v-if="selectedCommit.parents.length === 0" class="mt-gc-8 text-gc-11_5 text-tx2" data-root-commit-comparison>
+        <p
+          v-if="selectedCommit.parents.length === 0"
+          class="mt-gc-8 text-gc-11_5 text-tx2"
+          data-root-commit-comparison
+        >
           {{ REPOSITORY_COPY.rootCommitDiff }}
         </p>
-        <p v-if="selectedCommit.parents.length > 1" class="mt-gc-8 text-gc-11_5 text-tx2">
+        <p
+          v-if="selectedCommit.parents.length > 1"
+          class="mt-gc-8 text-gc-11_5 text-tx2"
+        >
           {{ COMMIT_HASH_COPY.mergeExplanation }}
         </p>
         <p class="my-gc-12 whitespace-pre-wrap text-gc-12_5 leading-gc-commit-body text-tx2">
           <GcIssueText :text="selectedCommit.body ?? REPOSITORY_COPY.noBody" />
         </p>
       </div>
-
-      <p v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0" class="px-gc-16 py-gc-12 text-gc-12 text-tx3">
+      <p
+        v-if="commitDiffLoadState === 'loading' && pathedFiles.length === 0"
+        class="px-gc-16 py-gc-12 text-gc-12 text-tx3"
+      >
         {{ DIFF_COPY.loading }}
       </p>
-      <p v-else-if="commitDiffError !== null && pathedFiles.length === 0" class="px-gc-16 py-gc-12 text-gc-12 text-red">
+      <p
+        v-else-if="commitDiffError !== null && pathedFiles.length === 0"
+        class="px-gc-16 py-gc-12 text-gc-12 text-red"
+      >
         {{ commitDiffError.code }}: {{ commitDiffError.message }}
       </p>
       <GcEmptyState
@@ -156,17 +210,50 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         :line="REPOSITORY_COPY.noFiles"
       />
       <template v-else>
-        <GcCommitStatSummary v-if="stats !== null" :file-count="pathedFiles.length" :stats="stats" />
-        <p v-else class="px-gc-16 py-gc-8 text-gc-12 text-tx3">{{ REPOSITORY_COPY.files(pathedFiles.length) }}</p>
-        <p v-if="commitDiffLoadState === 'loading'" role="status" class="px-gc-16 text-gc-12 text-tx3">{{ DIFF_COPY.loading }}</p>
-        <p v-if="commitDiffError !== null" role="alert" class="px-gc-16 text-gc-12 text-red">{{ commitDiffError.code }}: {{ commitDiffError.message }}</p>
-        <p v-if="workdirFileError" role="alert" class="px-gc-16 text-gc-12 text-red">{{ workdirFileError.code }}: {{ workdirFileError.message }}</p>
+        <GcCommitStatSummary
+          v-if="stats !== null"
+          :file-count="pathedFiles.length"
+          :stats="stats"
+        />
+        <p
+          v-else
+          class="px-gc-16 py-gc-8 text-gc-12 text-tx3"
+        >
+          {{ REPOSITORY_COPY.files(pathedFiles.length) }}
+        </p>
+        <p
+          v-if="commitDiffLoadState === 'loading'"
+          role="status"
+          class="px-gc-16 text-gc-12 text-tx3"
+        >
+          {{ DIFF_COPY.loading }}
+        </p>
+        <p
+          v-if="commitDiffError !== null"
+          role="alert"
+          class="px-gc-16 text-gc-12 text-red"
+        >
+          {{ commitDiffError.code }}: {{ commitDiffError.message }}
+        </p>
+        <p
+          v-if="workdirFileError"
+          role="alert"
+          class="px-gc-16 text-gc-12 text-red"
+        >
+          {{ workdirFileError.code }}: {{ workdirFileError.message }}
+        </p>
         <div class="py-gc-6">
-          <GcContextMenu v-for="entry in pathedFiles" :key="entry.path" :actions="fileActions(entry.path)" @select="chooseFileAction($event, entry.path)">
+          <GcContextMenu
+            v-for="entry in pathedFiles"
+            :key="entry.path"
+            :actions="fileActions(entry.path)"
+            @select="chooseFileAction($event, entry.path)"
+          >
             <GcCommitFileRow
               :file="entry.file"
               :path="entry.path"
-              :stats="counts[entry.path]" :updating="fileStats.updating.value.has(entry.path)"
+              :stats="counts[entry.path]"
+              :updating="fileStats.updating.value.has(entry.path)"
               :selected="entry.path === selectedPath"
               @select="selectFile"
             />
@@ -175,9 +262,14 @@ async function chooseFileAction(action: string, path: string): Promise<void> {
         <GcCommitDiffPreview
           v-if="inlineDiff && selectedDiffFile !== undefined && selectedFilePath !== null"
           :file="selectedDiffFile"
+          :repo-path="store.repoPath"
           :path="selectedFilePath"
         />
-        <GcEmptyState v-else-if="inlineDiff" icon="file" :line="REPOSITORY_COPY.noFileSelection" />
+        <GcEmptyState
+          v-else-if="inlineDiff"
+          icon="file"
+          :line="REPOSITORY_COPY.noFileSelection"
+        />
       </template>
     </template>
   </aside>

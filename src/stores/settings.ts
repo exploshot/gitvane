@@ -129,6 +129,12 @@ export const useSettingsStore = defineStore('settings', {
       )
       return queued
     },
+    setDependencyOnlineScan(onlineScanEnabled: boolean): Promise<boolean> {
+      return this.persist(current => ({
+        ...current,
+        dependencyInsights: { ...current.dependencyInsights, onlineScanEnabled, offlineOnly: !onlineScanEnabled },
+      }))
+    },
     setDensity(density: SurfaceDensity): Promise<boolean> {
       return this.persist((current) => ({ ...current, appearance: { ...current.appearance, density } }))
     },

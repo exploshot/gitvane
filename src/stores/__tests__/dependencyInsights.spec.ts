@@ -1,0 +1,131 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import * as api from '@/api/dependencyInsights'
+import { useDependencyInsightsStore } from '@/stores/dependencyInsights'
+import { dependencyInsight, dependencySelection, dependencyComparison, deferred } from '@/api/__tests__/dependencyInsightsFixtures'
+import type { AdvisoryCorpusStatus, DependencyComparison, DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal } from '@/types/generated/bindings'
+
+vi.mock('@/api/dependencyInsights', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@/api/dependencyInsights')>(),
+  getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
+  analyzeDependencies: vi.fn(), scanDependenciesOnline: vi.fn(),
+}))
+beforeEach(() => { setActivePinia(createPinia()); vi.clearAllMocks() })
+
+describe('dependencyInsights store', () => {
+  it('superseded_request_generation_never_writes_a_later_selection', async () => {
+    const first = deferred<DependencyInsight>()
+    vi.mocked(api.getDependencyInsight).mockReturnValueOnce(first.promise).mockResolvedValueOnce(dependencyInsight('later'))
+    const store = useDependencyInsightsStore()
+    const earlier = store.select(dependencySelection('earlier'))
+    await store.select(dependencySelection('later'))
+    first.resolve(dependencyInsight('earlier'))
+    await earlier
+    expect(store.selection?.identity.name).toBe('later')
+    expect(store.detail.data?.identity.name).toBe('later')
+  })
+  it('drops a superseded rejection and a comparison after selection changes', async () => {
+    const first = deferred<DependencyInsight>()
+    const comparison = deferred<DependencyComparison>()
+    vi.mocked(api.getDependencyInsight).mockReturnValueOnce(first.promise).mockResolvedValue(dependencyInsight('later'))
+    vi.mocked(api.compareDependencies).mockReturnValue(comparison.promise)
+    const store = useDependencyInsightsStore()
+    const earlier = store.select(dependencySelection('earlier'))
+    const comparing = store.compare()
+    await store.select(dependencySelection('later'))
+    first.reject(new Error('earlier failed'))
+    comparison.resolve(dependencyComparison())
+    await Promise.all([earlier, comparing])
+    expect(store.detail.data?.identity.name).toBe('later')
+    expect(store.detail.message).toBeNull()
+    expect(store.comparison.data).toBeNull()
+    expect(store.comparison.status).toBe('absent')
+  })
+  it('typed refusals surface as modelled states never as success', async () => {
+    const cases: { reason: IpcDependencyInsightsRefusal; status: string }[] = [
+      { reason: 'advisoryRecordInvalid', status: 'invalid' }, { reason: 'corpusAbsent', status: 'absent' },
+      { reason: 'corpusStaleBeyondHorizon', status: 'stale' }, { reason: 'onlineScanDisabled', status: 'offline' },
+      { reason: 'privateSourceNotTransmittable', status: 'unsupported' }, { reason: 'requestSuperseded', status: 'failed' },
+    ]
+    expect(cases.length).toBeGreaterThan(0)
+    for (const item of cases) {
+      vi.mocked(api.getDependencyInsight).mockRejectedValue(new api.DependencyInsightsApiError({ code: 'dependency_insights_rejected', message: item.reason, refusal: { kind: 'dependencyInsights', reason: item.reason } }))
+      const store = useDependencyInsightsStore()
+      await store.select(dependencySelection())
+      expect(store.detail.status).toBe(item.status)
+      expect(store.detail.refusal).toBe(item.reason)
+      expect(store.detail.data).toBeNull()
+    }
+  })
+  it('rejects a response for another manifest of the same package', async () => {
+    const data = dependencyInsight()
+    data.identity.manifestPath = 'other/package.json'
+    vi.mocked(api.getDependencyInsight).mockResolvedValue(data)
+    const store = useDependencyInsightsStore()
+    await store.select(dependencySelection())
+    expect(store.detail.status).toBe('invalid')
+    expect(store.detail.data).toBeNull()
+  })
+  it('snapshots selection identity and scope before awaiting', async () => {
+    const pending = deferred<DependencyInsight>()
+    vi.mocked(api.getDependencyInsight).mockReturnValue(pending.promise)
+    const selected = dependencySelection()
+    const store = useDependencyInsightsStore()
+    const request = store.select(selected)
+    selected.identity.name = 'mutated'
+    selected.scope = { ...selected.scope, headRevision: 'changed' }
+    pending.resolve(dependencyInsight())
+    await request
+    expect(store.selection?.identity.name).toBe('example')
+    expect(store.selection?.scope.headRevision).toBe('head')
+  })
+  it('clearing selection cancels pending detail writes', async () => {
+    const pending = deferred<DependencyInsight>()
+    vi.mocked(api.getDependencyInsight).mockReturnValue(pending.promise)
+    const store = useDependencyInsightsStore()
+    const request = store.select(dependencySelection())
+    store.clearSelection()
+    pending.resolve(dependencyInsight())
+    await request
+    expect(store.detail.data).toBeNull()
+    expect(store.selection).toBeNull()
+  })
+  it('drops reports after a selection change and never scans on selection', async () => {
+    const pending = deferred<DependencyInsightReport>()
+    vi.mocked(api.getDependencyInsight).mockResolvedValueOnce(dependencyInsight()).mockResolvedValueOnce(dependencyInsight('later'))
+    vi.mocked(api.analyzeDependencies).mockReturnValue(pending.promise)
+    const store = useDependencyInsightsStore()
+    await store.select(dependencySelection())
+    expect(api.scanDependenciesOnline).not.toHaveBeenCalled()
+    expect(api.analyzeDependencies).not.toHaveBeenCalled()
+    const analyzing = store.analyze()
+    await store.select(dependencySelection('later'))
+    pending.resolve({ schemaVersion: 1, scope: dependencySelection().scope, insights: [dependencyInsight()], provenance: dependencyInsight().provenance, truncated: false })
+    await analyzing
+    expect(store.report.data).toBeNull()
+    expect(store.report.status).toBe('absent')
+  })
+  it('superseded corpus status cannot overwrite a later sync refusal', async () => {
+    const pending = deferred<AdvisoryCorpusStatus>()
+    vi.mocked(api.getAdvisoryCorpusStatus).mockReturnValue(pending.promise)
+    vi.mocked(api.syncAdvisoryCorpus).mockRejectedValue(new api.DependencyInsightsApiError({ code: 'dependency_insights_rejected', message: 'invalid', refusal: { kind: 'dependencyInsights', reason: 'advisoryRecordInvalid' } }))
+    const store = useDependencyInsightsStore()
+    const loading = store.loadCorpus()
+    await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })
+    pending.resolve({ provenance: dependencyInsight().provenance, recordCount: 1, occupiedBytes: 1, budgetBytes: 1024, countsByEcosystem: [{ ecosystem: 'npm', count: 1 }] })
+    await loading
+    expect(store.corpus.status).toBe('invalid')
+    expect(store.corpus.data).toBeNull()
+  })
+  it('corpus status and sync backend gaps remain invalid', async () => {
+    const error = new api.DependencyInsightsApiError({ code: 'dependency_insights_rejected', message: 'unavailable', refusal: { kind: 'dependencyInsights', reason: 'advisoryRecordInvalid' } })
+    vi.mocked(api.getAdvisoryCorpusStatus).mockRejectedValue(error)
+    vi.mocked(api.syncAdvisoryCorpus).mockRejectedValue(error)
+    const store = useDependencyInsightsStore()
+    await store.loadCorpus()
+    expect(store.corpus.status).toBe('invalid')
+    await store.loadCorpus({ ecosystems: ['npm'], budgetBytes: 1024, force: false })
+    expect(store.corpus.status).toBe('invalid')
+    expect(store.corpus.data).toBeNull()
+  })
+})

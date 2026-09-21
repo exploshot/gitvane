@@ -176,9 +176,16 @@ impl RevisionBlobReader<'_> {
         let mut failure: Option<Error> = None;
         let walked = self.tree.walk(TreeWalkMode::PreOrder, |root, entry| {
             if entry.kind() == Some(ObjectType::Tree) {
-                if let Ok(name) = entry.name() {
-                    if VENDORED_TREE_DIRECTORY_NAMES.contains(&name) {
-                        return TreeWalkResult::Skip;
+                match entry.name() {
+                    Ok(name) => {
+                        if VENDORED_TREE_DIRECTORY_NAMES.contains(&name) {
+                            return TreeWalkResult::Skip;
+                        }
+                    }
+                    Err(_) => {
+                        failure =
+                            Some(Error::Validation { reason: MANIFEST_PATH_NOT_UTF8.to_string() });
+                        return TreeWalkResult::Abort;
                     }
                 }
             }
@@ -226,7 +233,11 @@ impl RevisionBlobReader<'_> {
         if let Some(error) = failure {
             return Err(error);
         }
-        walked.map_err(|err| git_err("anchor_source_manifest_tree_walk", err))?;
+        match walked {
+            Ok(()) => {}
+            Err(_) if entries_budget_exceeded => {}
+            Err(err) => return Err(git_err("anchor_source_manifest_tree_walk", err)),
+        }
         matched_paths.sort();
         let truncation = if entries_budget_exceeded {
             RevisionTreeListingTruncation::EntriesWalkedBudgetExceeded

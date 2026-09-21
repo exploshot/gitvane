@@ -2,7 +2,7 @@ pub mod common;
 
 use std::collections::BTreeSet;
 
-use common::{commit_all, write_file};
+use common::{commit_all, test_signature, write_file};
 use git2::{Index, IndexEntry, IndexTime, Oid, Repository};
 use git_engine::{
     RevisionBlobSource, RevisionTreeListingTruncation, MAX_MANIFEST_BLOB_BYTES,
@@ -17,7 +17,7 @@ const README: &str = "README.md";
 const NESTED_PACKAGE_JSON: &str = "services/api/package.json";
 const REAL_PACKAGE_JSON: &str = "real/package.json";
 const SYMLINK_PACKAGE_JSON: &str = "linked/package.json";
-const GITLINK_CARGO_TOML: &str = "vendor/Cargo.toml";
+const GITLINK_CARGO_TOML: &str = "modules/Cargo.toml";
 const MANIFEST_BODY_A: &str = "{\"name\":\"a\"}\n";
 const MANIFEST_BODY_B: &str = "{\"name\":\"b\"}\n";
 const README_BODY: &str = "notes\n";
@@ -36,10 +36,13 @@ const NODE_MODULES_PACKAGE_JSON: &str = "node_modules/package.json";
 const NODE_MODULES_ENTRY_COUNT: usize = MAX_MANIFEST_TREE_ENTRIES_WALKED + 5;
 const DEEP_DIRECTORY_LEVELS: usize = MAX_MANIFEST_TREE_DEPTH + 8;
 const DEEP_DIRECTORY_PREFIX: &str = "d";
+const FLAT_TREE_ENTRY_PREFIX: &str = "generated-file-";
+const FLAT_TREE_ENTRY_COUNT: usize = MAX_MANIFEST_TREE_ENTRIES_WALKED + 1;
 
 const _: () = assert!(OVERFLOW_MATCH_COUNT > MAX_MANIFEST_MATCHES);
 const _: () = assert!(NODE_MODULES_ENTRY_COUNT > MAX_MANIFEST_TREE_ENTRIES_WALKED);
 const _: () = assert!(DEEP_DIRECTORY_LEVELS > MAX_MANIFEST_TREE_DEPTH);
+const _: () = assert!(FLAT_TREE_ENTRY_COUNT > MAX_MANIFEST_TREE_ENTRIES_WALKED);
 
 fn init_repo() -> (tempfile::TempDir, Repository) {
     let directory = tempfile::tempdir().expect("temporary directory");
@@ -80,6 +83,24 @@ fn deep_manifest_path(levels: usize, leaf: &str) -> String {
         (0..levels).map(|level| format!("{DEEP_DIRECTORY_PREFIX}{level:03}")).collect();
     segments.push(leaf.to_string());
     segments.join("/")
+}
+
+fn build_flat_tree(repository: &Repository, entry_count: usize, blob_oid: Oid) -> Oid {
+    let mut builder = repository.treebuilder(None).expect("tree builder");
+    for index in 0..entry_count {
+        let name = format!("{FLAT_TREE_ENTRY_PREFIX}{index:06}");
+        let mode = i32::try_from(REGULAR_FILE_MODE).expect("regular file mode fits i32");
+        builder.insert(&name, blob_oid, mode).expect("insert synthetic flat tree entry");
+    }
+    builder.write().expect("write synthetic flat tree")
+}
+
+fn commit_tree_directly(repository: &Repository, tree_oid: Oid, message: &str) -> Oid {
+    let tree = repository.find_tree(tree_oid).expect("find synthetic tree");
+    let signature = test_signature();
+    repository
+        .commit(Some("HEAD"), &signature, &signature, message, &tree, &[])
+        .expect("commit synthetic tree")
 }
 
 #[test]
@@ -268,6 +289,26 @@ fn manifest_listing_prunes_a_subtree_deeper_than_the_depth_budget_and_reports_it
         listing.paths
     );
     assert_eq!(listing.truncation, RevisionTreeListingTruncation::DepthBudgetPruned);
+}
+
+#[test]
+fn manifest_listing_reports_the_entries_budget_on_a_non_vendored_tree() {
+    let (directory, repository) = init_repo();
+    let blob_oid = repository.blob(MANIFEST_BODY_A.as_bytes()).expect("manifest blob");
+    let tree_oid = build_flat_tree(&repository, FLAT_TREE_ENTRY_COUNT, blob_oid);
+    let oid = commit_tree_directly(&repository, tree_oid, "flat oversized non-vendored tree");
+
+    let root = directory.path();
+    let source = RevisionBlobSource::open(root.to_str().expect("utf8 path")).expect("open source");
+    let revision = source.revision(&oid.to_string()).expect("resolve revision");
+    let names = manifest_name_set(&[PACKAGE_JSON]);
+
+    let listing = revision
+        .list_blob_paths_by_name(&names)
+        .expect("an over-budget non-vendored tree must not hard-fail the listing");
+
+    assert_eq!(listing.truncation, RevisionTreeListingTruncation::EntriesWalkedBudgetExceeded);
+    assert_eq!(listing.entries_walked, MAX_MANIFEST_TREE_ENTRIES_WALKED + 1);
 }
 
 #[test]

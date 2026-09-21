@@ -73,12 +73,16 @@ const REMOTE_SERVICE_SOURCE: &str = "src/remote_connection_service.rs";
 const IPC_COMMAND_MODULE: &str = "src/ipc/mod.rs";
 const REVIEW_ANALYSIS_SOURCE: &str = "src/review_analysis_commands.rs";
 const MANAGED_REVIEW_DISPATCH_SOURCE: &str = "src/ipc/dispatch/managed_review.rs";
-const DELEGATED_ENGINE_COMMANDS: [(&str, &str, &str, &str); 1] = [(
-    "analyze_pull_request",
-    "analyze_pull_request_impl",
-    "require_review_commits_present",
-    "credentials",
-)];
+const DELEGATED_ENGINE_COMMANDS: [(&str, &str, &str, &str); 0] = [];
+const REVIEW_ANALYSIS_COMMAND: &str = "analyze_pull_request";
+const REVIEW_ANALYSIS_IMPL: &str = "analyze_pull_request_impl";
+const REVIEW_REPOSITORY_SOURCE: &str = "src/review_repository.rs";
+const REVIEW_REPOSITORY_RUN: &str = "run";
+const REVIEW_REPOSITORY_ANALYZED: &str = "analyzed";
+const REVIEW_REPOSITORY_RUN_CHECKED: &str = "run_checked";
+const MANAGED_REVIEW_RUN_HELPER: &str = "run_review_sandbox";
+const REVIEW_REPOSITORY_ACCESS: &str = "repository_access";
+const REVIEW_PUBLICATION_HELPER: &str = "publish_captured_review";
 const LOCAL_LEASE_BREAK_HELPER: &str = "break_local_agent_worktree_lease";
 const ROUTE_STATE_ARGUMENTS: [&str; 3] = ["window", "remote", "windows"];
 const CONTROL_OPERATION_SUFFIX: &str = "ControlOperation";
@@ -183,7 +187,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 33] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 32] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
@@ -222,9 +226,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 33] = [
     ("../crates/workspace-runtime/src/history_index.rs", "HistoryIndexService::start_snapshot"),
     // see NGG-474
     ("../crates/workspace-runtime/src/transport.rs", "execute_admitted_guarded_transport"),
-    ("src/review_analysis_commands.rs", "project_review_file"),
-    // see NGG-323
-    ("src/review_analysis_commands.rs", "require_review_commits_present"),
+    (MANAGED_REVIEW_DISPATCH_SOURCE, "run_review_sandbox"),
     // see NGG-323
     ("src/repository_provider_link_commands.rs", "snapshot_remote_branch_review_at"),
     // see NGG-323
@@ -2971,6 +2973,112 @@ fn verified_delegated_engine_commands() -> BTreeSet<String> {
 #[test]
 fn delegated_engine_commands_reach_the_grant_chokepoint_through_their_helper() {
     assert_eq!(verified_delegated_engine_commands().len(), DELEGATED_ENGINE_COMMANDS.len());
+}
+
+#[test]
+fn managed_review_analysis_reaches_the_verified_sandbox_capability() {
+    let universe = universe();
+    let (signature, command) = universe
+        .commands
+        .get(REVIEW_ANALYSIS_COMMAND)
+        .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_COMMAND} must remain registered"));
+    assert_eq!(
+        EngineScan::of_signature(signature).engine_sites,
+        0,
+        "{REVIEW_ANALYSIS_COMMAND} must receive the capability through dispatch, not name git_engine"
+    );
+    assert!(
+        history_call_names(command).contains(REVIEW_ANALYSIS_IMPL),
+        "{REVIEW_ANALYSIS_COMMAND} must delegate to {REVIEW_ANALYSIS_IMPL}"
+    );
+
+    let analysis = parse(REVIEW_ANALYSIS_SOURCE);
+    let implementation = free_functions(&analysis)
+        .get(REVIEW_ANALYSIS_IMPL)
+        .unwrap_or_else(|| panic!("{REVIEW_ANALYSIS_IMPL} must be defined"));
+    let implementation_calls = history_call_names(&implementation.block);
+    assert!(implementation_calls.contains("prepare_repository"));
+    assert!(implementation_calls.contains(REVIEW_PUBLICATION_HELPER));
+    let publication = free_functions(&analysis)
+        .get(REVIEW_PUBLICATION_HELPER)
+        .unwrap_or_else(|| panic!("{REVIEW_PUBLICATION_HELPER} must be defined"));
+    let publication_calls = history_call_names(&publication.block);
+    assert!(publication_calls.contains(REVIEW_REPOSITORY_ACCESS));
+    assert!(publication_calls.contains(REVIEW_REPOSITORY_RUN));
+
+    let repository = parse(REVIEW_REPOSITORY_SOURCE);
+    for method_name in [REVIEW_REPOSITORY_RUN, REVIEW_REPOSITORY_ANALYZED] {
+        let method = impl_method(&repository, "ResolvedReviewRepository", method_name);
+        assert!(
+            EngineScan::of_body(&method.sig, &method.block)
+                .calls
+                .contains(REVIEW_REPOSITORY_RUN_CHECKED),
+            "ResolvedReviewRepository::{method_name} must delegate to {REVIEW_REPOSITORY_RUN_CHECKED}"
+        );
+    }
+    let run_checked =
+        impl_method(&repository, "ResolvedReviewRepository", REVIEW_REPOSITORY_RUN_CHECKED);
+    let calls = EngineScan::of_body(&run_checked.sig, &run_checked.block);
+    assert!(
+        calls.calls.contains(MANAGED_REVIEW_RUN_HELPER),
+        "managed review analysis must pass through {MANAGED_REVIEW_RUN_HELPER}"
+    );
+    assert!(
+        engine_helper_names().contains(MANAGED_REVIEW_RUN_HELPER),
+        "{MANAGED_REVIEW_RUN_HELPER} must remain the audited dispatch-owned git_engine boundary"
+    );
+    struct ManagedReviewCallers {
+        file: String,
+        impl_owners: Vec<String>,
+        callers: Vec<String>,
+    }
+    impl<'ast> Visit<'ast> for ManagedReviewCallers {
+        fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+            if EngineScan::of_body(&function.sig, &function.block)
+                .calls
+                .contains(MANAGED_REVIEW_RUN_HELPER)
+            {
+                self.callers.push(format!("{}::{}", self.file, function.sig.ident));
+            }
+            syn::visit::visit_item_fn(self, function);
+        }
+
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            self.impl_owners.push(self_type_name(item).unwrap_or_else(|| "<unnamed>".to_owned()));
+            syn::visit::visit_item_impl(self, item);
+            self.impl_owners.pop();
+        }
+
+        fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
+            if EngineScan::of_body(&method.sig, &method.block)
+                .calls
+                .contains(MANAGED_REVIEW_RUN_HELPER)
+            {
+                let owner = self.impl_owners.last().unwrap_or_else(|| {
+                    panic!("{}::{} has no enclosing impl", self.file, method.sig.ident)
+                });
+                self.callers.push(format!("{}::{owner}::{}", self.file, method.sig.ident));
+            }
+            syn::visit::visit_impl_item_fn(self, method);
+        }
+    }
+
+    let mut managed_callers = Vec::new();
+    for file in library_sources() {
+        let mut scan = ManagedReviewCallers {
+            file: file.clone(),
+            impl_owners: Vec::new(),
+            callers: Vec::new(),
+        };
+        scan.visit_file(&parse(&file));
+        managed_callers.extend(scan.callers);
+    }
+    assert_eq!(
+        managed_callers,
+        vec![format!(
+            "{REVIEW_REPOSITORY_SOURCE}::ResolvedReviewRepository::{REVIEW_REPOSITORY_RUN_CHECKED}"
+        )]
+    );
 }
 
 #[test]

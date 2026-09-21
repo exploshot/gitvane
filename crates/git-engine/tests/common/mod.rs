@@ -36,7 +36,9 @@ pub fn test_signature() -> Signature<'static> {
 }
 
 pub fn write_file(repo_path: &Path, relative: &str, content: &str) {
-    std::fs::write(repo_path.join(relative), content).unwrap();
+    let target = repo_path.join(relative);
+    std::fs::create_dir_all(target.parent().unwrap()).unwrap();
+    std::fs::write(target, content).unwrap();
 }
 
 pub fn commit_all(repo: &Repository, message: &str, parent: Option<Oid>) -> Oid {

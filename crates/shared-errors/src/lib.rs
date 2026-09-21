@@ -3,6 +3,7 @@ pub use branch_upstream::BranchUpstreamRejection;
 pub mod account_registry;
 pub mod branch_hygiene;
 pub mod branch_removal;
+pub mod dependency_insights_rules;
 pub mod remote_clone;
 pub mod remote_protocol;
 pub mod repository_configuration;
@@ -18,6 +19,7 @@ pub mod subtree;
 pub use account_registry::AccountRegistryRejection;
 pub use branch_hygiene::BranchHygieneRejection;
 pub use branch_removal::{BranchRemovalRejection, BranchVerdictKind};
+pub use dependency_insights_rules::DependencyInsightsRejection;
 pub use remote_clone::RemoteCloneRefusal;
 pub use remote_protocol::RemoteProtocolRefusal;
 pub use repository_configuration::RepositoryConfigurationRejection;
@@ -293,6 +295,9 @@ pub enum Error {
 
     #[error("{table_source} rejected: {reason}")]
     ReviewOrderRules { table_source: ReviewOrderRuleSource, reason: ReviewOrderRulesRejection },
+
+    #[error("dependency insights rejected: {reason}")]
+    DependencyInsights { reason: DependencyInsightsRejection },
 
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },

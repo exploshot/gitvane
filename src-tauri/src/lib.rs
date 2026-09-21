@@ -1,4 +1,5 @@
 pub mod branch_hygiene_commands;
+pub mod dependency_insights_commands;
 pub mod desktop_workers;
 pub mod error;
 pub mod graph_cache;
@@ -236,6 +237,12 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             branch_hygiene_commands::classify_branch_hygiene,
             branch_hygiene_commands::remove_branch_and_worktree,
             branch_hygiene_commands::undo_branch_removal,
+            dependency_insights_commands::analyze_dependencies,
+            dependency_insights_commands::get_dependency_insight,
+            dependency_insights_commands::compare_dependencies,
+            dependency_insights_commands::get_advisory_corpus_status,
+            dependency_insights_commands::sync_advisory_corpus,
+            dependency_insights_commands::scan_dependencies_online,
         ])
         .events(tauri_specta::collect_events![])
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()

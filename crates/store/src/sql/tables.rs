@@ -46,7 +46,9 @@ pub const DURABLE_ACCOUNT_REGISTRY_TABLE: &str = "durable_account_registry";
 pub const DURABLE_TRACKER_CONNECTIONS_TABLE: &str = "durable_tracker_connections";
 pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
-pub const SQL_TABLE_NAMES: [&str; 45] = [
+pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
+pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
+pub const SQL_TABLE_NAMES: [&str; 47] = [
     DURABLE_APP_SETTINGS_TABLE,
     DURABLE_WORKSPACE_SESSION_TABLE,
     DURABLE_WORKTREE_VIEW_STATE_TABLE,
@@ -92,4 +94,6 @@ pub const SQL_TABLE_NAMES: [&str; 45] = [
     STACK_OPERATION_TABLE,
     STACK_OPERATION_STEP_TABLE,
     STACK_NATIVE_CHAIN_OVERRIDE_TABLE,
+    ADVISORY_CORPUS_POINTER_TABLE,
+    DEPENDENCY_ANALYSIS_PROVENANCE_TABLE,
 ];

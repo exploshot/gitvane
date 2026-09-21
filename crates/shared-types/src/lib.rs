@@ -103,9 +103,30 @@ pub use recovery::{
     RebaseRecoveryUnavailableReason,
 };
 
+pub mod dependency_insights;
 pub mod review_analysis;
 pub mod review_anchor;
 pub mod review_order;
+
+pub use dependency_insights::{
+    default_enabled_ecosystems, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,
+    AdvisoryIdentifier, AdvisoryProvenance, AdvisorySeverity, AdvisorySeverityScale,
+    AdvisorySourceKind, AdvisoryVersionRange, ConstraintKind, DeclaredConstraint,
+    DependencyAnalysisScope, DependencyComparison, DependencyIdentity, DependencyInsight,
+    DependencyInsightReport, DependencyInsightSettings, DependencyInsightStatus, Ecosystem,
+    EcosystemAdvisoryCount, PackageSource, ReleaseAvailability, ReleaseState, ResolutionState,
+    ResolvedVersion, SourceSpan, SyncAdvisoryCorpusRequest, TransmittablePackageName,
+    ADVISORY_BUNDLE_DIGEST_HEX_LENGTH, ADVISORY_FRESHNESS_HORIZON_HOURS,
+    DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES, DEFAULT_ADVISORY_SYNC_CADENCE_HOURS,
+    DEPENDENCY_CLEAR_STATUS_COPY, DEPENDENCY_ECOSYSTEMS, DEPENDENCY_ECOSYSTEM_COUNT,
+    DEPENDENCY_INSIGHTS_SCHEMA_VERSION, DEPENDENCY_INSIGHT_STATUSES,
+    DEPENDENCY_INSIGHT_STATUS_COUNT, MAX_ADVISORY_ALIASES, MAX_ADVISORY_ARCHIVE_ENTRY_BYTES,
+    MAX_ADVISORY_BUNDLE_BYTES, MAX_ADVISORY_CORPUS_BYTES, MAX_ADVISORY_FINDINGS,
+    MAX_ADVISORY_LINKS, MAX_ADVISORY_SUMMARY_BYTES, MAX_ADVISORY_SYNC_CADENCE_HOURS,
+    MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES, MAX_DEPENDENCY_PATH_BYTES,
+    MAX_DEPENDENCY_VERSION_BYTES, MIN_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_SYNC_CADENCE_HOURS,
+    OSV_BULK_EXPORT_SOURCE_NAME, PACKAGE_SOURCES, PACKAGE_SOURCE_COUNT,
+};
 
 pub use review_analysis::{
     InboxRanking, InboxRankingSignal, InboxScoreComponent, InboxSignalValue, RankedInboxRow,

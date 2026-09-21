@@ -2,13 +2,14 @@ mod sql_support;
 
 use diesel::prelude::*;
 use store::sql_schema::{
-    conditional_request_validator, draft_comment, durable_account_registry, durable_app_settings,
-    durable_authorized_repositories, durable_import_completion, durable_provider_profiles,
-    durable_remote_deployment_consent, durable_repository_configuration, durable_tracker_bindings,
-    durable_tracker_connections, durable_workspace_session, durable_worktree_view_state,
-    local_pull_request_projection, pr_inbox_last_used_filter, provider_account,
-    provider_account_team, provider_account_team_refresh, provider_repository, pull_request,
-    pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
+    advisory_corpus_pointer, conditional_request_validator, dependency_analysis_provenance,
+    draft_comment, durable_account_registry, durable_app_settings, durable_authorized_repositories,
+    durable_import_completion, durable_provider_profiles, durable_remote_deployment_consent,
+    durable_repository_configuration, durable_tracker_bindings, durable_tracker_connections,
+    durable_workspace_session, durable_worktree_view_state, local_pull_request_projection,
+    pr_inbox_last_used_filter, provider_account, provider_account_team,
+    provider_account_team_refresh, provider_repository, pull_request, pull_request_inbox_entry,
+    pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     repository, repository_provider_link, review_analysis, review_analysis_configured_teammate,
     review_analysis_node_expansion, review_analysis_settings, review_draft, saved_pr_inbox_filter,
@@ -701,6 +702,46 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String)>(&mut connection)
         .expect("stack native chain override projection");
     assert!(stack_native_chain_overrides.is_empty());
+    covered += 1;
+
+    let advisory_corpus_pointers = advisory_corpus_pointer::table
+        .select((
+            advisory_corpus_pointer::singleton,
+            advisory_corpus_pointer::corpus_path,
+            advisory_corpus_pointer::advisory_source,
+            advisory_corpus_pointer::bundle_revision_sha256,
+            advisory_corpus_pointer::fetched_at,
+            advisory_corpus_pointer::freshness,
+            advisory_corpus_pointer::occupied_bytes,
+            advisory_corpus_pointer::budget_bytes,
+            advisory_corpus_pointer::record_count,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(i32, String, String, Option<String>, Option<i64>, String, i64, i64, i64)>(
+            &mut connection,
+        )
+        .expect("advisory corpus pointer projection");
+    assert!(advisory_corpus_pointers.is_empty());
+    covered += 1;
+
+    let dependency_analysis_provenances = dependency_analysis_provenance::table
+        .select((
+            dependency_analysis_provenance::repository_identity,
+            dependency_analysis_provenance::head_oid,
+            dependency_analysis_provenance::ecosystem,
+            dependency_analysis_provenance::schema_version,
+            dependency_analysis_provenance::advisory_source,
+            dependency_analysis_provenance::bundle_revision_sha256,
+            dependency_analysis_provenance::fetched_at,
+            dependency_analysis_provenance::freshness,
+            dependency_analysis_provenance::analyzed_at,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, i32, String, Option<String>, Option<i64>, String, i64)>(
+            &mut connection,
+        )
+        .expect("dependency analysis provenance projection");
+    assert!(dependency_analysis_provenances.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

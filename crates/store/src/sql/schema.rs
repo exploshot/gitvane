@@ -2,6 +2,34 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    advisory_corpus_pointer (singleton) {
+        singleton -> Integer,
+        corpus_path -> Text,
+        advisory_source -> Text,
+        bundle_revision_sha256 -> Nullable<Text>,
+        fetched_at -> Nullable<BigInt>,
+        freshness -> Text,
+        occupied_bytes -> BigInt,
+        budget_bytes -> BigInt,
+        record_count -> BigInt,
+    }
+}
+
+diesel::table! {
+    dependency_analysis_provenance (repository_identity, head_oid, ecosystem) {
+        repository_identity -> Text,
+        head_oid -> Text,
+        ecosystem -> Text,
+        schema_version -> Integer,
+        advisory_source -> Text,
+        bundle_revision_sha256 -> Nullable<Text>,
+        fetched_at -> Nullable<BigInt>,
+        freshness -> Text,
+        analyzed_at -> BigInt,
+    }
+}
+
+diesel::table! {
     durable_account_registry (record_key) {
         record_key -> Text,
         payload -> Binary,
@@ -506,6 +534,8 @@ diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    advisory_corpus_pointer,
+    dependency_analysis_provenance,
     durable_account_registry,
     durable_app_settings,
     durable_authorized_repositories,

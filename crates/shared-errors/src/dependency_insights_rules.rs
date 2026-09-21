@@ -1,0 +1,47 @@
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum DependencyInsightsRejection {
+    #[error("advisory bundle of {bytes} bytes exceeds the corpus budget of {limit} bytes")]
+    BundleOverBudget { bytes: u64, limit: u64 },
+    #[error("advisory bundle origin '{origin}' is not an allowed bulk export origin")]
+    BundleOriginRejected { origin: String },
+    #[error("advisory bundle digest {observed} does not match the expected {expected}")]
+    BundleDigestMismatch { expected: String, observed: String },
+    #[error("advisory archive entry '{entry}' is not a bounded archive-relative path")]
+    ArchiveEntryPathRejected { entry: String },
+    #[error("advisory archive entry '{entry}' of {bytes} bytes exceeds the cap of {limit} bytes")]
+    ArchiveEntryOverCap { entry: String, bytes: u64, limit: u64 },
+    #[error("advisory record '{identifier}' is invalid: {detail}")]
+    AdvisoryRecordInvalid { identifier: String, detail: String },
+    #[error("manifest '{manifest}' could not be parsed: {detail}")]
+    ManifestParseFailed { manifest: String, detail: String },
+    #[error("lockfile '{lockfile}' could not be parsed: {detail}")]
+    LockfileParseFailed { lockfile: String, detail: String },
+    #[error("no workspace root resolves for manifest '{manifest}'")]
+    WorkspaceRootNotResolvable { manifest: String },
+    #[error("online dependency scanning is disabled")]
+    OnlineScanDisabled,
+    #[error("no advisory corpus is present")]
+    CorpusAbsent,
+    #[error("the advisory corpus is {age_hours}h old, beyond the {horizon_hours}h horizon")]
+    CorpusStaleBeyondHorizon { age_hours: u64, horizon_hours: u64 },
+    #[error("a token is required for '{ecosystem}' but none is available")]
+    TokenRequiredButAbsent { ecosystem: String },
+    #[error("dependency analysis request '{request}' was superseded")]
+    RequestSuperseded { request: String },
+    #[error("no advisory bundle source is configured for '{advisory_source}'")]
+    AdvisorySourceUnconfigured { advisory_source: String },
+    #[error("ecosystem '{ecosystem}' is not enabled")]
+    EcosystemDisabled { ecosystem: String },
+    #[error("the enabled ecosystem list is not a subset of the canonical ecosystem sequence")]
+    EnabledEcosystemsNotCanonical,
+    #[error("advisory corpus budget {bytes} is outside {minimum}..={maximum} bytes")]
+    CorpusBudgetOutOfRange { bytes: u64, minimum: u64, maximum: u64 },
+    #[error("advisory sync cadence {hours}h is outside {minimum}..={maximum} hours")]
+    SyncCadenceOutOfRange { hours: u32, minimum: u32, maximum: u32 },
+    #[error("dependency insight schema version {version} is unsupported")]
+    UnsupportedSchemaVersion { version: u32 },
+    #[error("a package name from source '{package_source}' may never leave this machine")]
+    PrivateSourceNotTransmittable { package_source: String },
+    #[error("a dependency name of {length} bytes exceeds the {limit} byte cap")]
+    DependencyNameTooLong { length: usize, limit: usize },
+}

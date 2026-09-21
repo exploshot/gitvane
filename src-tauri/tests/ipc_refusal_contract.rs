@@ -583,3 +583,104 @@ fn review_order_rule_refusals_preserve_codes_and_name_the_table_they_came_from()
         }
     }
 }
+
+#[test]
+fn dependency_insights_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::DependencyInsightsRejection as Reason;
+    let cases = [
+        (Reason::BundleOverBudget { bytes: 3, limit: 2 }, "bundleOverBudget"),
+        (
+            Reason::BundleOriginRejected { origin: "https://registry.npmjs.org".to_owned() },
+            "bundleOriginRejected",
+        ),
+        (
+            Reason::BundleDigestMismatch { expected: "a".repeat(64), observed: "b".repeat(64) },
+            "bundleDigestMismatch",
+        ),
+        (
+            Reason::ArchiveEntryPathRejected { entry: "../escape/all.json".to_owned() },
+            "archiveEntryPathRejected",
+        ),
+        (
+            Reason::ArchiveEntryOverCap { entry: "npm/GHSA.json".to_owned(), bytes: 3, limit: 2 },
+            "archiveEntryOverCap",
+        ),
+        (
+            Reason::AdvisoryRecordInvalid {
+                identifier: "GHSA-aaaa".to_owned(),
+                detail: "no affected ranges".to_owned(),
+            },
+            "advisoryRecordInvalid",
+        ),
+        (
+            Reason::ManifestParseFailed {
+                manifest: "package.json".to_owned(),
+                detail: "unexpected token".to_owned(),
+            },
+            "manifestParseFailed",
+        ),
+        (
+            Reason::LockfileParseFailed {
+                lockfile: "Cargo.lock".to_owned(),
+                detail: "unexpected table".to_owned(),
+            },
+            "lockfileParseFailed",
+        ),
+        (
+            Reason::WorkspaceRootNotResolvable { manifest: "packages/app/package.json".to_owned() },
+            "workspaceRootNotResolvable",
+        ),
+        (Reason::OnlineScanDisabled, "onlineScanDisabled"),
+        (Reason::CorpusAbsent, "corpusAbsent"),
+        (
+            Reason::CorpusStaleBeyondHorizon { age_hours: 200, horizon_hours: 168 },
+            "corpusStaleBeyondHorizon",
+        ),
+        (Reason::TokenRequiredButAbsent { ecosystem: "npm".to_owned() }, "tokenRequiredButAbsent"),
+        (
+            Reason::RequestSuperseded { request: "private-request-id".to_owned() },
+            "requestSuperseded",
+        ),
+        (
+            Reason::AdvisorySourceUnconfigured { advisory_source: "osvBulkExport".to_owned() },
+            "advisorySourceUnconfigured",
+        ),
+        (Reason::EcosystemDisabled { ecosystem: "cratesIo".to_owned() }, "ecosystemDisabled"),
+        (Reason::EnabledEcosystemsNotCanonical, "enabledEcosystemsNotCanonical"),
+        (
+            Reason::CorpusBudgetOutOfRange { bytes: 1, minimum: 2, maximum: 3 },
+            "corpusBudgetOutOfRange",
+        ),
+        (
+            Reason::SyncCadenceOutOfRange { hours: 0, minimum: 1, maximum: 720 },
+            "syncCadenceOutOfRange",
+        ),
+        (Reason::UnsupportedSchemaVersion { version: 2 }, "unsupportedSchemaVersion"),
+        (
+            Reason::PrivateSourceNotTransmittable { package_source: "git".to_owned() },
+            "privateSourceNotTransmittable",
+        ),
+        (Reason::DependencyNameTooLong { length: 600, limit: 512 }, "dependencyNameTooLong"),
+    ];
+    let rejection_count = source_variant_count(
+        include_str!("../../crates/shared-errors/src/dependency_insights_rules.rs"),
+        "DependencyInsightsRejection",
+    );
+    assert!(rejection_count > 1, "a single-clause refusal cannot distinguish offline from absent");
+    assert_eq!(cases.len(), rejection_count);
+    assert_eq!(
+        rejection_count,
+        source_variant_count(
+            include_str!("../src/error/refusal.rs"),
+            "IpcDependencyInsightsRefusal"
+        )
+    );
+    for (reason, wire_reason) in cases {
+        assert_mapping(
+            Error::DependencyInsights { reason },
+            IpcErrorCode::DependencyInsightsRejected,
+            "dependencyInsights",
+            wire_reason,
+        );
+    }
+}

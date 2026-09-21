@@ -72,6 +72,7 @@ pub enum IpcErrorCode {
     ReviewAnchorRejected,
     ReviewCaptureRejected,
     ReviewOrderRulesRejected,
+    DependencyInsightsRejected,
     SavedPrView,
     Stack,
     BranchHygiene,
@@ -215,6 +216,9 @@ impl From<&shared_errors::Error> for IpcError {
             shared_errors::Error::ReviewAnchor { .. } => IpcErrorCode::ReviewAnchorRejected,
             shared_errors::Error::ReviewCapture { .. } => IpcErrorCode::ReviewCaptureRejected,
             shared_errors::Error::ReviewOrderRules { .. } => IpcErrorCode::ReviewOrderRulesRejected,
+            shared_errors::Error::DependencyInsights { .. } => {
+                IpcErrorCode::DependencyInsightsRejected
+            }
             shared_errors::Error::SavedPrView { .. } => IpcErrorCode::SavedPrView,
             shared_errors::Error::Stack { .. } => IpcErrorCode::Stack,
             shared_errors::Error::BranchHygiene { .. } => IpcErrorCode::BranchHygiene,

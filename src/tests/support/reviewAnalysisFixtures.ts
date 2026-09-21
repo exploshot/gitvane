@@ -1,3 +1,4 @@
+import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import {
   REVIEW_ORDER_RULE_TABLE_VERSION,
   REVIEW_SIGNAL_ORDER,
@@ -81,6 +82,7 @@ export function appSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     general: { restoreSessionOnLaunch: false },
     appearance: { density: 'comfortable' },
     reviewOrder: defaultReviewOrderRules(),
+    dependencyInsights: defaultDependencyInsightSettings(),
     ...overrides,
   }
 }

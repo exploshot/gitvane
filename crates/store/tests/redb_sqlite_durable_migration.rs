@@ -236,6 +236,7 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
             general: shared_types::GeneralSettings { restore_session_on_launch: true },
             appearance: shared_types::AppearanceSettings { density: SurfaceDensity::Compact },
             review_order: shared_types::ReviewOrderRules::default(),
+            dependency_insights: shared_types::DependencyInsightSettings::default(),
         }),
     );
     write_row(

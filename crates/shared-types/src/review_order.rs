@@ -458,7 +458,7 @@ pub struct ReviewOrderRuleOverride {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ReviewOrderRules {
     pub version: u32,
     pub global: ReviewOrderRuleTable,

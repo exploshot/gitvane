@@ -16,6 +16,106 @@ pub enum IpcRefusal {
     BranchUpstream { reason: IpcBranchUpstreamRefusal },
     ReviewCapture { reason: IpcReviewCaptureRefusal },
     ReviewOrderRules { table_source: IpcReviewOrderRuleSource, reason: IpcReviewOrderRulesRefusal },
+    DependencyInsights { reason: IpcDependencyInsightsRefusal },
+}
+
+// see NGG-178: mirrors DependencyInsightsRejection variant-for-variant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcDependencyInsightsRefusal {
+    BundleOverBudget,
+    BundleOriginRejected,
+    BundleDigestMismatch,
+    ArchiveEntryPathRejected,
+    ArchiveEntryOverCap,
+    AdvisoryRecordInvalid,
+    ManifestParseFailed,
+    LockfileParseFailed,
+    WorkspaceRootNotResolvable,
+    OnlineScanDisabled,
+    CorpusAbsent,
+    CorpusStaleBeyondHorizon,
+    TokenRequiredButAbsent,
+    RequestSuperseded,
+    AdvisorySourceUnconfigured,
+    EcosystemDisabled,
+    EnabledEcosystemsNotCanonical,
+    CorpusBudgetOutOfRange,
+    SyncCadenceOutOfRange,
+    UnsupportedSchemaVersion,
+    PrivateSourceNotTransmittable,
+    DependencyNameTooLong,
+}
+
+impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsightsRefusal {
+    fn from(reason: &shared_errors::DependencyInsightsRejection) -> Self {
+        match reason {
+            shared_errors::DependencyInsightsRejection::BundleOverBudget { .. } => {
+                Self::BundleOverBudget
+            }
+            shared_errors::DependencyInsightsRejection::BundleOriginRejected { .. } => {
+                Self::BundleOriginRejected
+            }
+            shared_errors::DependencyInsightsRejection::BundleDigestMismatch { .. } => {
+                Self::BundleDigestMismatch
+            }
+            shared_errors::DependencyInsightsRejection::ArchiveEntryPathRejected { .. } => {
+                Self::ArchiveEntryPathRejected
+            }
+            shared_errors::DependencyInsightsRejection::ArchiveEntryOverCap { .. } => {
+                Self::ArchiveEntryOverCap
+            }
+            shared_errors::DependencyInsightsRejection::AdvisoryRecordInvalid { .. } => {
+                Self::AdvisoryRecordInvalid
+            }
+            shared_errors::DependencyInsightsRejection::ManifestParseFailed { .. } => {
+                Self::ManifestParseFailed
+            }
+            shared_errors::DependencyInsightsRejection::LockfileParseFailed { .. } => {
+                Self::LockfileParseFailed
+            }
+            shared_errors::DependencyInsightsRejection::WorkspaceRootNotResolvable { .. } => {
+                Self::WorkspaceRootNotResolvable
+            }
+            shared_errors::DependencyInsightsRejection::OnlineScanDisabled => {
+                Self::OnlineScanDisabled
+            }
+            shared_errors::DependencyInsightsRejection::CorpusAbsent => Self::CorpusAbsent,
+            shared_errors::DependencyInsightsRejection::CorpusStaleBeyondHorizon { .. } => {
+                Self::CorpusStaleBeyondHorizon
+            }
+            shared_errors::DependencyInsightsRejection::TokenRequiredButAbsent { .. } => {
+                Self::TokenRequiredButAbsent
+            }
+            shared_errors::DependencyInsightsRejection::RequestSuperseded { .. } => {
+                Self::RequestSuperseded
+            }
+            shared_errors::DependencyInsightsRejection::AdvisorySourceUnconfigured { .. } => {
+                Self::AdvisorySourceUnconfigured
+            }
+            shared_errors::DependencyInsightsRejection::EcosystemDisabled { .. } => {
+                Self::EcosystemDisabled
+            }
+            shared_errors::DependencyInsightsRejection::EnabledEcosystemsNotCanonical => {
+                Self::EnabledEcosystemsNotCanonical
+            }
+            shared_errors::DependencyInsightsRejection::CorpusBudgetOutOfRange { .. } => {
+                Self::CorpusBudgetOutOfRange
+            }
+            shared_errors::DependencyInsightsRejection::SyncCadenceOutOfRange { .. } => {
+                Self::SyncCadenceOutOfRange
+            }
+            shared_errors::DependencyInsightsRejection::UnsupportedSchemaVersion { .. } => {
+                Self::UnsupportedSchemaVersion
+            }
+            shared_errors::DependencyInsightsRejection::PrivateSourceNotTransmittable {
+                ..
+            } => Self::PrivateSourceNotTransmittable,
+            shared_errors::DependencyInsightsRejection::DependencyNameTooLong { .. } => {
+                Self::DependencyNameTooLong
+            }
+        }
+    }
 }
 
 // see NGG-323: names which table a rule rejection came from.
@@ -758,6 +858,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
                 table_source: table_source.into(),
                 reason: reason.into(),
             })
+        }
+        shared_errors::Error::DependencyInsights { reason } => {
+            Some(IpcRefusal::DependencyInsights { reason: reason.into() })
         }
         shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
         shared_errors::Error::BranchHygiene { reason } => {

@@ -151,7 +151,11 @@ pub use mode_evidence::is_mode_only_change;
 
 mod checkout_reservations;
 
-pub use anchor_source::{RevisionBlobReader, RevisionBlobSource, MAX_BLOB_TEXT_BYTES};
+pub use anchor_source::{
+    RevisionBlobReader, RevisionBlobSource, RevisionTreeListing, RevisionTreeListingTruncation,
+    MAX_BLOB_TEXT_BYTES, MAX_MANIFEST_BLOB_BYTES, MAX_MANIFEST_MATCHES, MAX_MANIFEST_TREE_DEPTH,
+    MAX_MANIFEST_TREE_ENTRIES_WALKED, VENDORED_TREE_DIRECTORY_NAMES,
+};
 
 mod review_anchor;
 pub use review_anchor::{

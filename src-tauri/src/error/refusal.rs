@@ -15,6 +15,7 @@ pub enum IpcRefusal {
     BranchHygiene { reason: IpcBranchHygieneRefusal },
     BranchUpstream { reason: IpcBranchUpstreamRefusal },
     ReviewCapture { reason: IpcReviewCaptureRefusal },
+    ReviewRepository { reason: IpcReviewRepositoryRefusal },
     ReviewOrderRules { table_source: IpcReviewOrderRuleSource, reason: IpcReviewOrderRulesRefusal },
     DependencyInsights { reason: IpcDependencyInsightsRefusal },
 }
@@ -45,6 +46,13 @@ pub enum IpcDependencyInsightsRefusal {
     UnsupportedSchemaVersion,
     PrivateSourceNotTransmittable,
     DependencyNameTooLong,
+    ReleasePackageNameInvalid,
+    ReleaseOriginRejected,
+    ReleaseResponseOverCap,
+    ReleasePayloadInvalid,
+    ReleaseRequestFailed,
+    ReleaseHttpStatusRejected,
+    ReleaseRateLimited,
 }
 
 impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsightsRefusal {
@@ -111,6 +119,27 @@ impl From<&shared_errors::DependencyInsightsRejection> for IpcDependencyInsights
             shared_errors::DependencyInsightsRejection::PrivateSourceNotTransmittable {
                 ..
             } => Self::PrivateSourceNotTransmittable,
+            shared_errors::DependencyInsightsRejection::ReleasePackageNameInvalid { .. } => {
+                Self::ReleasePackageNameInvalid
+            }
+            shared_errors::DependencyInsightsRejection::ReleaseOriginRejected { .. } => {
+                Self::ReleaseOriginRejected
+            }
+            shared_errors::DependencyInsightsRejection::ReleaseResponseOverCap { .. } => {
+                Self::ReleaseResponseOverCap
+            }
+            shared_errors::DependencyInsightsRejection::ReleasePayloadInvalid { .. } => {
+                Self::ReleasePayloadInvalid
+            }
+            shared_errors::DependencyInsightsRejection::ReleaseRequestFailed { .. } => {
+                Self::ReleaseRequestFailed
+            }
+            shared_errors::DependencyInsightsRejection::ReleaseHttpStatusRejected { .. } => {
+                Self::ReleaseHttpStatusRejected
+            }
+            shared_errors::DependencyInsightsRejection::ReleaseRateLimited { .. } => {
+                Self::ReleaseRateLimited
+            }
             shared_errors::DependencyInsightsRejection::DependencyNameTooLong { .. } => {
                 Self::DependencyNameTooLong
             }
@@ -850,6 +879,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::WorktreeOccupiedByAgent { .. } => {
             Some(IpcRefusal::Worktree { reason: IpcWorktreeRefusal::OccupiedByAgent })
         }
+        shared_errors::Error::ReviewRepository { reason } => {
+            Some(IpcRefusal::ReviewRepository { reason: reason.into() })
+        }
         shared_errors::Error::ReviewCapture { reason } => {
             Some(IpcRefusal::ReviewCapture { reason: reason.into() })
         }
@@ -871,5 +903,87 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::LeaseSettlement { .. } => None,
         _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcReviewRepositoryBudget {
+    TransferBytes,
+    DiskBytes,
+    ObjectCount,
+    ObjectBytes,
+    TreeEntries,
+    TreeDepth,
+    RepositoryCount,
+    ConcurrentPreparations,
+    ProtocolBytes,
+}
+
+impl From<&shared_errors::ReviewRepositoryBudget> for IpcReviewRepositoryBudget {
+    fn from(resource: &shared_errors::ReviewRepositoryBudget) -> Self {
+        match resource {
+            shared_errors::ReviewRepositoryBudget::TransferBytes => Self::TransferBytes,
+            shared_errors::ReviewRepositoryBudget::DiskBytes => Self::DiskBytes,
+            shared_errors::ReviewRepositoryBudget::ObjectCount => Self::ObjectCount,
+            shared_errors::ReviewRepositoryBudget::ObjectBytes => Self::ObjectBytes,
+            shared_errors::ReviewRepositoryBudget::TreeEntries => Self::TreeEntries,
+            shared_errors::ReviewRepositoryBudget::TreeDepth => Self::TreeDepth,
+            shared_errors::ReviewRepositoryBudget::RepositoryCount => Self::RepositoryCount,
+            shared_errors::ReviewRepositoryBudget::ConcurrentPreparations => {
+                Self::ConcurrentPreparations
+            }
+            shared_errors::ReviewRepositoryBudget::ProtocolBytes => Self::ProtocolBytes,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum IpcReviewRepositoryRefusal {
+    InvalidHost,
+    InvalidRemoteId,
+    InvalidLocator,
+    OriginMismatch,
+    UnsafeTransport,
+    UnsafeDirectory,
+    IdentityMismatch,
+    CredentialUnavailable,
+    Offline,
+    FetchRefused,
+    MissingCommit,
+    DeadlineExceeded,
+    Interrupted,
+    CorruptRepository,
+    StorageUnavailable,
+    OverBudget { resource: IpcReviewRepositoryBudget },
+}
+
+impl From<&shared_errors::ReviewRepositoryRejection> for IpcReviewRepositoryRefusal {
+    fn from(reason: &shared_errors::ReviewRepositoryRejection) -> Self {
+        match reason {
+            shared_errors::ReviewRepositoryRejection::InvalidHost => Self::InvalidHost,
+            shared_errors::ReviewRepositoryRejection::InvalidRemoteId => Self::InvalidRemoteId,
+            shared_errors::ReviewRepositoryRejection::InvalidLocator => Self::InvalidLocator,
+            shared_errors::ReviewRepositoryRejection::OriginMismatch => Self::OriginMismatch,
+            shared_errors::ReviewRepositoryRejection::UnsafeTransport => Self::UnsafeTransport,
+            shared_errors::ReviewRepositoryRejection::UnsafeDirectory => Self::UnsafeDirectory,
+            shared_errors::ReviewRepositoryRejection::IdentityMismatch => Self::IdentityMismatch,
+            shared_errors::ReviewRepositoryRejection::CredentialUnavailable => {
+                Self::CredentialUnavailable
+            }
+            shared_errors::ReviewRepositoryRejection::Offline => Self::Offline,
+            shared_errors::ReviewRepositoryRejection::FetchRefused => Self::FetchRefused,
+            shared_errors::ReviewRepositoryRejection::MissingCommit => Self::MissingCommit,
+            shared_errors::ReviewRepositoryRejection::DeadlineExceeded => Self::DeadlineExceeded,
+            shared_errors::ReviewRepositoryRejection::Interrupted => Self::Interrupted,
+            shared_errors::ReviewRepositoryRejection::CorruptRepository => Self::CorruptRepository,
+            shared_errors::ReviewRepositoryRejection::StorageUnavailable => {
+                Self::StorageUnavailable
+            }
+            shared_errors::ReviewRepositoryRejection::OverBudget { resource } => {
+                Self::OverBudget { resource: resource.into() }
+            }
+        }
     }
 }

@@ -44,4 +44,18 @@ pub enum DependencyInsightsRejection {
     PrivateSourceNotTransmittable { package_source: String },
     #[error("a dependency name of {length} bytes exceeds the {limit} byte cap")]
     DependencyNameTooLong { length: usize, limit: usize },
+    #[error("release package name is invalid for {ecosystem}")]
+    ReleasePackageNameInvalid { ecosystem: String },
+    #[error("release origin {origin} is not allowed")]
+    ReleaseOriginRejected { origin: String },
+    #[error("release response of {bytes} bytes exceeds {limit}")]
+    ReleaseResponseOverCap { bytes: u64, limit: u64 },
+    #[error("invalid {ecosystem} release payload: {detail}")]
+    ReleasePayloadInvalid { ecosystem: String, detail: String },
+    #[error("{ecosystem} release request failed: {detail}")]
+    ReleaseRequestFailed { ecosystem: String, detail: String },
+    #[error("{ecosystem} release HTTP status {status} rejected")]
+    ReleaseHttpStatusRejected { ecosystem: String, status: u16 },
+    #[error("{ecosystem} release request rate limited")]
+    ReleaseRateLimited { ecosystem: String, retry_after_seconds: Option<u64> },
 }

@@ -1,6 +1,7 @@
 use std::net::IpAddr;
 
 pub mod accounts;
+pub mod advisory;
 pub mod contract;
 pub mod feedback;
 pub mod github;
@@ -14,6 +15,7 @@ mod gitlab_sync;
 pub mod issue_tracker;
 pub mod oauth;
 mod provider_link;
+pub mod release;
 pub mod review_capture;
 pub mod stack_markers;
 pub mod transport;

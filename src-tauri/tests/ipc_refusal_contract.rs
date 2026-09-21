@@ -3,6 +3,8 @@ use serde_json::json;
 use shared_errors::{Error, StashMutationRefusal};
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
+const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
+
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {
     let message = error.to_string();
     let ipc = IpcError::from(error);
@@ -585,7 +587,7 @@ fn review_order_rule_refusals_preserve_codes_and_name_the_table_they_came_from()
 }
 
 #[test]
-fn dependency_insights_refusals_preserve_codes_and_serialize_only_discriminants() {
+fn ipc_refusal_mirrors_every_domain_rejection_variant() {
     use shared_errors::DependencyInsightsRejection as Reason;
     let cases = [
         (Reason::BundleOverBudget { bytes: 3, limit: 2 }, "bundleOverBudget"),
@@ -661,12 +663,40 @@ fn dependency_insights_refusals_preserve_codes_and_serialize_only_discriminants(
             "privateSourceNotTransmittable",
         ),
         (Reason::DependencyNameTooLong { length: 600, limit: 512 }, "dependencyNameTooLong"),
+        (
+            Reason::ReleasePackageNameInvalid { ecosystem: "npm".into() },
+            "releasePackageNameInvalid",
+        ),
+        (
+            Reason::ReleaseOriginRejected { origin: "http://invalid.test".into() },
+            "releaseOriginRejected",
+        ),
+        (Reason::ReleaseResponseOverCap { bytes: 3, limit: 2 }, "releaseResponseOverCap"),
+        (
+            Reason::ReleasePayloadInvalid { ecosystem: "npm".into(), detail: "invalid".into() },
+            "releasePayloadInvalid",
+        ),
+        (
+            Reason::ReleaseRequestFailed { ecosystem: "npm".into(), detail: "failed".into() },
+            "releaseRequestFailed",
+        ),
+        (
+            Reason::ReleaseHttpStatusRejected { ecosystem: "npm".into(), status: 503 },
+            "releaseHttpStatusRejected",
+        ),
+        (
+            Reason::ReleaseRateLimited { ecosystem: "npm".into(), retry_after_seconds: Some(60) },
+            "releaseRateLimited",
+        ),
     ];
     let rejection_count = source_variant_count(
         include_str!("../../crates/shared-errors/src/dependency_insights_rules.rs"),
         "DependencyInsightsRejection",
     );
-    assert!(rejection_count > 1, "a single-clause refusal cannot distinguish offline from absent");
+    assert!(
+        rejection_count >= MIN_DEPENDENCY_REFUSAL_VARIANTS,
+        "release and advisory refusals must remain distinct"
+    );
     assert_eq!(cases.len(), rejection_count);
     assert_eq!(
         rejection_count,

@@ -1,0 +1,370 @@
+use std::sync::Mutex;
+
+use providers::release::{lookup_release, ReleaseFuture, ReleaseRequest, ReleaseTransport};
+use shared_errors::{DependencyInsightsRejection, Error};
+use shared_types::dependency_insights::{
+    DependencyIdentity, DependencyInsightSettings, Ecosystem, ReleaseAvailability,
+    MAX_DEPENDENCY_NAME_BYTES,
+};
+
+const MIN_FIXTURE_POPULATION: usize = 8;
+const MIN_PRIVATE_POPULATION: usize = 6;
+const MIN_PUBLIC_POPULATION: usize = 2;
+const NO_REQUESTS: usize = 0;
+const NAME_OVERFLOW_BYTES: usize = 1;
+const NAME_CHARACTER: &str = "a";
+const FIXTURES: &str = include_str!("fixtures/release/identities.json");
+
+#[derive(Default)]
+struct FakeTransport {
+    requests: Mutex<Vec<(Ecosystem, String)>>,
+}
+
+impl ReleaseTransport for FakeTransport {
+    fn lookup(&self, request: ReleaseRequest) -> ReleaseFuture<'_> {
+        Box::pin(async move {
+            self.requests
+                .lock()
+                .expect("request log")
+                .push((request.ecosystem(), request.package().as_str().to_owned()));
+            Ok(ReleaseAvailability::default())
+        })
+    }
+}
+
+fn identities() -> Vec<DependencyIdentity> {
+    let values: Vec<DependencyIdentity> = serde_json::from_str(FIXTURES).expect("identities");
+    assert!(values.len() >= MIN_FIXTURE_POPULATION);
+    values
+}
+
+fn online_settings() -> DependencyInsightSettings {
+    DependencyInsightSettings {
+        offline_only: false,
+        online_scan_enabled: true,
+        ..DependencyInsightSettings::default()
+    }
+}
+
+#[tokio::test]
+async fn online_scan_disabled_never_issues_a_request() {
+    let transport = FakeTransport::default();
+    let settings = DependencyInsightSettings::default();
+    for identity in identities() {
+        for settings in [
+            settings.clone(),
+            DependencyInsightSettings { offline_only: false, ..settings.clone() },
+            DependencyInsightSettings { online_scan_enabled: true, ..settings.clone() },
+        ] {
+            let error = lookup_release(&settings, &identity, &transport)
+                .await
+                .expect_err("disabled scan must refuse");
+            assert!(matches!(
+                error,
+                Error::DependencyInsights {
+                    reason: DependencyInsightsRejection::OnlineScanDisabled
+                }
+            ));
+        }
+    }
+    assert_eq!(transport.requests.lock().expect("request log").len(), NO_REQUESTS);
+}
+
+#[tokio::test]
+async fn private_and_git_source_packages_are_never_transmitted() {
+    let transport = FakeTransport::default();
+    let settings = online_settings();
+    let (public, private): (Vec<_>, Vec<_>) =
+        identities().into_iter().partition(|identity| identity.source.is_public_registry());
+    assert!(private.len() >= MIN_PRIVATE_POPULATION);
+    assert!(public.len() >= MIN_PUBLIC_POPULATION);
+    for identity in &private {
+        let error = lookup_release(&settings, identity, &transport)
+            .await
+            .expect_err("nonpublic source must refuse");
+        assert!(matches!(
+            error,
+            Error::DependencyInsights {
+                reason: DependencyInsightsRejection::PrivateSourceNotTransmittable { .. }
+            }
+        ));
+    }
+    assert_eq!(transport.requests.lock().expect("request log").len(), NO_REQUESTS);
+    for identity in &public {
+        lookup_release(&settings, identity, &transport).await.expect("public request");
+    }
+    let requests = transport.requests.lock().expect("request log");
+    assert_eq!(requests.len(), public.len());
+    for ((ecosystem, name), identity) in requests.iter().zip(&public) {
+        assert_eq!(*ecosystem, identity.ecosystem);
+        assert_eq!(*name, identity.name);
+    }
+}
+
+#[tokio::test]
+async fn oversized_public_name_never_reaches_transport() {
+    let transport = FakeTransport::default();
+    let mut identity = identities()
+        .into_iter()
+        .find(|identity| identity.source.is_public_registry())
+        .expect("public fixture");
+    identity.name = NAME_CHARACTER.repeat(MAX_DEPENDENCY_NAME_BYTES + NAME_OVERFLOW_BYTES);
+    let error = lookup_release(&online_settings(), &identity, &transport)
+        .await
+        .expect_err("oversized name must refuse");
+    assert!(matches!(
+        error,
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::DependencyNameTooLong { .. }
+        }
+    ));
+    assert_eq!(transport.requests.lock().expect("request log").len(), NO_REQUESTS);
+}
+
+use providers::release::{
+    RegistryReleaseTransport, ReleaseBody, ReleaseHttp, ReleaseHttpFuture, ReleaseHttpRequest,
+    ReleaseResponse, MAX_RELEASE_RESPONSE_BYTES, RELEASE_USER_AGENT,
+};
+use reqwest::header::{HeaderMap, HeaderValue, AUTHORIZATION, RETRY_AFTER, USER_AGENT};
+use reqwest::{StatusCode, Url};
+use shared_types::dependency_insights::ReleaseState;
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+#[derive(Clone)]
+struct FakeHttp {
+    response: Arc<Mutex<Option<ReleaseResponse>>>,
+    requests: Arc<Mutex<Vec<(Url, HeaderMap)>>>,
+}
+
+struct FakeBody(VecDeque<Vec<u8>>);
+
+impl ReleaseBody for FakeBody {
+    fn next_chunk(&mut self) -> ReleaseHttpFuture<'_, Option<Vec<u8>>> {
+        Box::pin(async move { Ok(self.0.pop_front()) })
+    }
+}
+
+impl FakeHttp {
+    fn response(status: StatusCode, bytes: &[u8], headers: HeaderMap, length: Option<u64>) -> Self {
+        Self {
+            response: Arc::new(Mutex::new(Some(ReleaseResponse {
+                status,
+                headers,
+                content_length: length,
+                body: Box::new(FakeBody(VecDeque::from([bytes.to_vec()]))),
+            }))),
+            requests: Arc::new(Mutex::new(Vec::new())),
+        }
+    }
+}
+
+impl ReleaseHttp for FakeHttp {
+    fn get(&self, request: ReleaseHttpRequest) -> ReleaseHttpFuture<'_, ReleaseResponse> {
+        Box::pin(async move {
+            self.requests
+                .lock()
+                .expect("requests")
+                .push((request.url().clone(), request.headers().clone()));
+            Ok(self.response.lock().expect("response").take().expect("one response"))
+        })
+    }
+}
+
+#[tokio::test]
+async fn token_absent_uses_unauthenticated_path_and_reports_rate_limit() {
+    let public: Vec<_> =
+        identities().into_iter().filter(|identity| identity.source.is_public_registry()).collect();
+    assert!(public.len() >= MIN_PUBLIC_POPULATION);
+    for identity in public {
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, HeaderValue::from_static("0"));
+        let http = FakeHttp::response(StatusCode::TOO_MANY_REQUESTS, b"", headers, None);
+        let transport = RegistryReleaseTransport::new(http.clone());
+        let error = lookup_release(&online_settings(), &identity, &transport)
+            .await
+            .expect_err("rate limited");
+        assert!(matches!(
+            error,
+            Error::DependencyInsights {
+                reason: DependencyInsightsRejection::ReleaseRateLimited {
+                    retry_after_seconds: Some(0),
+                    ..
+                }
+            }
+        ));
+        let requests = http.requests.lock().expect("requests");
+        assert!(!requests.is_empty());
+        for (url, headers) in requests.iter() {
+            assert_eq!(url.scheme(), "https");
+            assert!(!headers.contains_key(AUTHORIZATION));
+            assert_eq!(headers[USER_AGENT], RELEASE_USER_AGENT);
+        }
+    }
+}
+
+#[tokio::test]
+async fn invalid_release_payload_yields_unknown_not_green() {
+    let public: Vec<_> =
+        identities().into_iter().filter(|identity| identity.source.is_public_registry()).collect();
+    assert!(public.len() >= MIN_PUBLIC_POPULATION);
+    for identity in public {
+        let http = FakeHttp::response(
+            StatusCode::OK,
+            br#"{"versions": "not releases"}"#,
+            HeaderMap::new(),
+            None,
+        );
+        let transport = RegistryReleaseTransport::new(http.clone());
+        let mut availability = ReleaseAvailability::default();
+        let outcome = lookup_release(&online_settings(), &identity, &transport).await;
+        assert!(outcome.is_err(), "invalid payload must carry a typed rejection");
+        match outcome {
+            Ok(value) => availability = value,
+            Err(error) => assert!(matches!(
+                error,
+                Error::DependencyInsights {
+                    reason: DependencyInsightsRejection::ReleasePayloadInvalid { .. }
+                }
+            )),
+        }
+        assert_eq!(http.requests.lock().expect("requests").len(), 1);
+        assert_eq!(availability.state, ReleaseState::Unknown);
+        assert!(availability.latest_stable_overall.is_none());
+    }
+}
+
+#[tokio::test]
+async fn scoped_npm_names_are_encoded_and_stable_versions_selected() {
+    let mut identity = identities()
+        .into_iter()
+        .find(|identity| {
+            identity.ecosystem == Ecosystem::Npm && identity.source.is_public_registry()
+        })
+        .expect("npm fixture");
+    identity.name = "@scope/package".into();
+    let bytes = br#"{"name":"@scope/package","versions":{"1.2.0":{"name":"@scope/package","version":"1.2.0"},"2.0.0-beta.1":{"name":"@scope/package","version":"2.0.0-beta.1"},"1.11.0":{"name":"@scope/package","version":"1.11.0"}}}"#;
+    let http =
+        FakeHttp::response(StatusCode::OK, bytes, HeaderMap::new(), Some(bytes.len() as u64));
+    let transport = RegistryReleaseTransport::new(http.clone());
+    let value = lookup_release(&online_settings(), &identity, &transport).await.expect("metadata");
+    assert_eq!(value.latest_stable_overall.as_deref(), Some("1.11.0"));
+    assert_eq!(value.state, ReleaseState::Known);
+    let requests = http.requests.lock().expect("requests");
+    assert!(!requests.is_empty());
+    assert_eq!(requests[0].0.as_str(), "https://registry.npmjs.org/%40scope%2Fpackage");
+}
+
+#[tokio::test]
+async fn invalid_package_grammar_never_reaches_http() {
+    let public: Vec<_> =
+        identities().into_iter().filter(|identity| identity.source.is_public_registry()).collect();
+    assert!(public.len() >= MIN_PUBLIC_POPULATION);
+    let http = FakeHttp::response(StatusCode::OK, b"{}", HeaderMap::new(), None);
+    let transport = RegistryReleaseTransport::new(http.clone());
+    let mut refused = 0;
+    for mut identity in public {
+        for name in ["../escape", "x?query", "x#fragment", "%2fsecret", "@scope/a/b", ""] {
+            identity.name = name.into();
+            refused += 1;
+            assert!(matches!(
+                lookup_release(&online_settings(), &identity, &transport)
+                    .await
+                    .expect_err("invalid grammar"),
+                Error::DependencyInsights {
+                    reason: DependencyInsightsRejection::ReleasePackageNameInvalid { .. }
+                }
+            ));
+        }
+    }
+    assert!(refused >= MIN_PUBLIC_POPULATION);
+    assert!(http.requests.lock().expect("requests").is_empty());
+}
+
+#[tokio::test]
+async fn release_http_bounds_and_redirects_are_refused() {
+    let identity = identities()
+        .into_iter()
+        .find(|identity| identity.source.is_public_registry())
+        .expect("public fixture");
+    let http = FakeHttp::response(
+        StatusCode::OK,
+        b"",
+        HeaderMap::new(),
+        Some(MAX_RELEASE_RESPONSE_BYTES + 1),
+    );
+    let transport = RegistryReleaseTransport::new(http);
+    assert!(matches!(
+        lookup_release(&online_settings(), &identity, &transport).await.expect_err("cap"),
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ReleaseResponseOverCap { .. }
+        }
+    ));
+    let http = FakeHttp::response(StatusCode::FOUND, b"", HeaderMap::new(), None);
+    let transport = RegistryReleaseTransport::new(http);
+    assert!(matches!(
+        lookup_release(&online_settings(), &identity, &transport).await.expect_err("redirect"),
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ReleaseHttpStatusRejected { status: 302, .. }
+        }
+    ));
+}
+
+#[tokio::test]
+async fn crates_metadata_excludes_yanked_and_prerelease_versions() {
+    let identity = identities()
+        .into_iter()
+        .find(|identity| {
+            identity.ecosystem == Ecosystem::CratesIo && identity.source.is_public_registry()
+        })
+        .expect("crate fixture");
+    let bytes = br#"{"crate":{"name":"public_crate"},"versions":[{"num":"2.0.0","yanked":true},{"num":"3.0.0-beta.1","yanked":false},{"num":"1.2.0","yanked":false}]}"#;
+    let http = FakeHttp::response(StatusCode::OK, bytes, HeaderMap::new(), None);
+    let transport = RegistryReleaseTransport::new(http.clone());
+    let value = lookup_release(&online_settings(), &identity, &transport).await.expect("metadata");
+    assert_eq!(value.latest_stable_overall.as_deref(), Some("1.2.0"));
+    let requests = http.requests.lock().expect("requests");
+    assert!(!requests.is_empty());
+    assert_eq!(requests[0].0.as_str(), "https://crates.io/api/v1/crates/public_crate");
+}
+
+#[tokio::test]
+async fn release_stream_and_json_limits_are_enforced() {
+    let identity = identities()
+        .into_iter()
+        .find(|identity| {
+            identity.ecosystem == Ecosystem::Npm && identity.source.is_public_registry()
+        })
+        .expect("npm fixture");
+    let bytes = vec![b'x'; MAX_RELEASE_RESPONSE_BYTES as usize + 1];
+    let http = FakeHttp::response(StatusCode::OK, &bytes, HeaderMap::new(), None);
+    let transport = RegistryReleaseTransport::new(http.clone());
+    assert!(matches!(
+        lookup_release(&online_settings(), &identity, &transport).await.expect_err("stream cap"),
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ReleaseResponseOverCap { .. }
+        }
+    ));
+    assert_eq!(http.requests.lock().expect("requests").len(), 1);
+    let excessive_depth = providers::release::MAX_RELEASE_JSON_DEPTH + 1;
+    let deep = format!("{}0{}", "[".repeat(excessive_depth), "]".repeat(excessive_depth));
+    let http = FakeHttp::response(StatusCode::OK, deep.as_bytes(), HeaderMap::new(), None);
+    let transport = RegistryReleaseTransport::new(http);
+    assert!(matches!(
+        lookup_release(&online_settings(), &identity, &transport).await.expect_err("depth cap"),
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ReleasePayloadInvalid { .. }
+        }
+    ));
+    let duplicate = br#"{"name":"public-package","versions":{"1.0.0":{"name":"public-package","version":"1.0.0"},"1.0.0":{"name":"public-package","version":"1.0.0"}}}"#;
+    let http = FakeHttp::response(StatusCode::OK, duplicate, HeaderMap::new(), None);
+    let transport = RegistryReleaseTransport::new(http);
+    assert!(matches!(
+        lookup_release(&online_settings(), &identity, &transport)
+            .await
+            .expect_err("duplicate versions"),
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ReleasePayloadInvalid { .. }
+        }
+    ));
+}

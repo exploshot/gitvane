@@ -1,0 +1,243 @@
+mod pointer;
+mod queries;
+mod records;
+
+pub use records::{AdvisoryPackage, MAX_CORPUS_PACKAGES, MAX_PACKAGE_RANGES};
+
+use std::path::{Path, PathBuf};
+
+use diesel::connection::SimpleConnection;
+use diesel::prelude::*;
+use diesel_migrations::{embed_migrations, EmbeddedMigrations, MigrationHarness};
+use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_types::{
+    AdvisoryFreshness, AdvisoryProvenance, AdvisorySourceKind, Ecosystem,
+    ADVISORY_FRESHNESS_HORIZON_HOURS, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
+    MAX_ADVISORY_CORPUS_BYTES, MIN_ADVISORY_CORPUS_BYTES,
+};
+
+use crate::secure_fs::create_private_file;
+use crate::sql::error::{sql_err, transaction, write_transaction};
+use crate::sql::BUSY_TIMEOUT_MILLISECONDS;
+
+pub const ADVISORY_DATABASE_FILE_NAME: &str = "advisories.sqlite3";
+pub const ADVISORY_MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations_advisory");
+pub const MILLIS_PER_HOUR: i64 = 3_600_000;
+const OPERATION: &str = "advisory_corpus";
+const INVALID_STATE: &str = "invalid advisory corpus state";
+const INVALID_PATH: &str = "corpus path must be bounded UTF-8";
+const FUTURE_TIMESTAMP: &str = "corpus timestamp is in the future";
+const VACUUM: &str = "PRAGMA incremental_vacuum;";
+const INITIALIZE: &str = "PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA auto_vacuum = INCREMENTAL;";
+
+pub struct AdvisoryStore {
+    connection: SqliteConnection,
+    path: PathBuf,
+    budget_bytes: u64,
+}
+
+impl AdvisoryStore {
+    pub fn open(app_data_dir: &Path) -> Result<Self> {
+        Self::open_with_budget(app_data_dir, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES)
+    }
+
+    pub fn open_with_budget(app_data_dir: &Path, budget_bytes: u64) -> Result<Self> {
+        validate_budget(budget_bytes)?;
+        let path = app_data_dir.join(ADVISORY_DATABASE_FILE_NAME);
+        let rendered = path.to_str().ok_or_else(|| invalid(INVALID_PATH))?;
+        records::text(rendered, shared_types::MAX_DEPENDENCY_PATH_BYTES)?;
+        create_private_file(&path)?;
+        let mut connection = SqliteConnection::establish(rendered).map_err(database_error)?;
+        connection.batch_execute(INITIALIZE).map_err(database_error)?;
+        connection
+            .batch_execute(&format!("PRAGMA busy_timeout = {BUSY_TIMEOUT_MILLISECONDS};"))
+            .map_err(database_error)?;
+        queries::validate_migration_history(&mut connection)?;
+        connection.run_pending_migrations(ADVISORY_MIGRATIONS).map_err(database_error)?;
+        let bytes = queries::occupied_bytes(&mut connection)?;
+        check_budget(bytes, budget_bytes)?;
+        Ok(Self { connection, path, budget_bytes })
+    }
+
+    pub fn occupied_bytes(&mut self) -> Result<u64> {
+        queries::occupied_bytes(&mut self.connection)
+    }
+
+    pub fn replace_ecosystem<I>(
+        &mut self,
+        ecosystem: Ecosystem,
+        revision: &str,
+        fetched_at_millis: i64,
+        packages: I,
+    ) -> Result<Vec<Ecosystem>>
+    where
+        I: IntoIterator<Item = Result<AdvisoryPackage>>,
+    {
+        records::revision(revision)?;
+        if fetched_at_millis < 0 {
+            return Err(invalid(INVALID_STATE));
+        }
+        let budget = self.budget_bytes;
+        write_transaction(
+            &mut self.connection,
+            OPERATION,
+            ADVISORY_DATABASE_FILE_NAME,
+            |connection| {
+                queries::delete_ecosystem(connection, ecosystem)?;
+                queries::insert_provenance(connection, ecosystem, revision, fetched_at_millis)?;
+                let mut population = 0;
+                let mut evicted = Vec::new();
+                for package in packages {
+                    population += 1;
+                    if population > MAX_CORPUS_PACKAGES {
+                        return Err(invalid(records::COUNT_EXCEEDED));
+                    }
+                    let package = package?;
+                    records::validate(&package)?;
+                    queries::insert_package(connection, ecosystem, &package)?;
+                    enforce_budget(connection, ecosystem, budget, &mut evicted)?;
+                }
+                if population == 0 {
+                    return Err(invalid(records::EMPTY_CORPUS));
+                }
+                connection.batch_execute(VACUUM).map_err(database_error)?;
+                enforce_budget(connection, ecosystem, budget, &mut evicted)?;
+                Ok(evicted)
+            },
+        )
+    }
+
+    pub fn provenance(
+        &mut self,
+        ecosystem: Ecosystem,
+        now_millis: i64,
+    ) -> Result<AdvisoryProvenance> {
+        read_provenance(&mut self.connection, ecosystem, now_millis)
+    }
+
+    pub fn lookup(
+        &mut self,
+        state: &mut SqliteConnection,
+        ecosystem: Ecosystem,
+        name: &str,
+        now_millis: i64,
+    ) -> Result<Vec<shared_types::AdvisoryFinding>> {
+        records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
+        let path = self.path.to_str().ok_or_else(|| invalid(INVALID_PATH))?;
+        transaction(&mut self.connection, OPERATION, ADVISORY_DATABASE_FILE_NAME, |connection| {
+            pointer::validate_pointer(connection, state, path)?;
+            let provenance = read_provenance(connection, ecosystem, now_millis)?;
+            match provenance.freshness {
+                AdvisoryFreshness::Fresh => queries::lookup(connection, ecosystem, name),
+                AdvisoryFreshness::Stale => {
+                    let fetched =
+                        provenance.fetched_at_millis.ok_or_else(|| invalid(INVALID_STATE))?;
+                    let age =
+                        now_millis.checked_sub(fetched).ok_or_else(|| invalid(INVALID_STATE))?
+                            / MILLIS_PER_HOUR;
+                    Err(Error::DependencyInsights {
+                        reason: DependencyInsightsRejection::CorpusStaleBeyondHorizon {
+                            age_hours: u64::try_from(age).map_err(database_error)?,
+                            horizon_hours: u64::from(ADVISORY_FRESHNESS_HORIZON_HOURS),
+                        },
+                    })
+                }
+                AdvisoryFreshness::Absent => Err(Error::DependencyInsights {
+                    reason: DependencyInsightsRejection::CorpusAbsent,
+                }),
+                AdvisoryFreshness::Invalid => Err(invalid(INVALID_STATE)),
+            }
+        })
+    }
+}
+
+fn validate_budget(bytes: u64) -> Result<()> {
+    if !(MIN_ADVISORY_CORPUS_BYTES..=MAX_ADVISORY_CORPUS_BYTES).contains(&bytes) {
+        return Err(Error::DependencyInsights {
+            reason: DependencyInsightsRejection::CorpusBudgetOutOfRange {
+                bytes,
+                minimum: MIN_ADVISORY_CORPUS_BYTES,
+                maximum: MAX_ADVISORY_CORPUS_BYTES,
+            },
+        });
+    }
+    Ok(())
+}
+
+fn check_budget(bytes: u64, limit: u64) -> Result<()> {
+    if bytes > limit {
+        return Err(over_budget(bytes, limit));
+    }
+    Ok(())
+}
+
+fn over_budget(bytes: u64, limit: u64) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::BundleOverBudget { bytes, limit },
+    }
+}
+
+fn invalid(detail: &str) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
+            identifier: ADVISORY_DATABASE_FILE_NAME.to_string(),
+            detail: detail.to_string(),
+        },
+    }
+}
+
+fn database_error<E: std::fmt::Display>(error: E) -> Error {
+    sql_err(OPERATION, ADVISORY_DATABASE_FILE_NAME)(error)
+}
+
+fn enforce_budget(
+    connection: &mut SqliteConnection,
+    ecosystem: Ecosystem,
+    budget: u64,
+    evicted: &mut Vec<Ecosystem>,
+) -> Result<()> {
+    while queries::occupied_bytes(connection)? > budget {
+        match queries::oldest_other_ecosystem(connection, ecosystem)? {
+            Some(oldest) => {
+                queries::delete_ecosystem(connection, oldest)?;
+                connection.batch_execute(VACUUM).map_err(database_error)?;
+                evicted.push(oldest);
+            }
+            None => {
+                connection.batch_execute(VACUUM).map_err(database_error)?;
+                check_budget(queries::occupied_bytes(connection)?, budget)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn read_provenance(
+    connection: &mut SqliteConnection,
+    ecosystem: Ecosystem,
+    now_millis: i64,
+) -> Result<AdvisoryProvenance> {
+    let row = queries::provenance(connection, ecosystem)?;
+    match row {
+        None => Ok(AdvisoryProvenance::default()),
+        Some(row) => {
+            records::revision(&row.revision)?;
+            let age =
+                now_millis.checked_sub(row.fetched_at).ok_or_else(|| invalid(INVALID_STATE))?;
+            if age < 0 {
+                return Err(invalid(FUTURE_TIMESTAMP));
+            }
+            let freshness = if age > i64::from(ADVISORY_FRESHNESS_HORIZON_HOURS) * MILLIS_PER_HOUR {
+                AdvisoryFreshness::Stale
+            } else {
+                AdvisoryFreshness::Fresh
+            };
+            Ok(AdvisoryProvenance {
+                source: AdvisorySourceKind::OsvBulkExport,
+                bundle_revision_sha256: Some(row.revision),
+                fetched_at_millis: Some(row.fetched_at),
+                freshness,
+            })
+        }
+    }
+}

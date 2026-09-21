@@ -634,3 +634,9 @@ impl AdvisoryProvenance {
 }
 
 const MILLIS_PER_HOUR: i64 = 3_600_000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdvisoryPackage {
+    pub name: String,
+    pub finding: AdvisoryFinding,
+}

@@ -10,6 +10,7 @@ pub mod repository_configuration;
 pub mod review_anchor;
 pub mod review_capture;
 pub mod review_order_rules;
+pub mod review_repository;
 pub mod saved_pr_view;
 pub mod stack;
 pub mod stash;
@@ -26,6 +27,7 @@ pub use repository_configuration::RepositoryConfigurationRejection;
 pub use review_anchor::ReviewAnchorRejection;
 pub use review_capture::ReviewCaptureRejection;
 pub use review_order_rules::{ReviewOrderRuleSource, ReviewOrderRulesRejection};
+pub use review_repository::{ReviewRepositoryBudget, ReviewRepositoryRejection};
 pub use saved_pr_view::SavedPrViewRejection;
 pub use stack::StackRejection;
 pub use stash::StashMutationRefusal;
@@ -292,6 +294,9 @@ pub enum Error {
 
     #[error("review capture rejected: {reason}")]
     ReviewCapture { reason: ReviewCaptureRejection },
+
+    #[error("review repository rejected: {reason}")]
+    ReviewRepository { reason: ReviewRepositoryRejection },
 
     #[error("{table_source} rejected: {reason}")]
     ReviewOrderRules { table_source: ReviewOrderRuleSource, reason: ReviewOrderRulesRejection },

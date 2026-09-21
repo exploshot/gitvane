@@ -1,3 +1,4 @@
+pub mod advisory;
 mod commit_index;
 pub use commit_index::{
     append_indexed_commits, begin_commit_index, begin_commit_index_with_checkpoint,

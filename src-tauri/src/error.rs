@@ -71,6 +71,7 @@ pub enum IpcErrorCode {
     AccountRegistry,
     ReviewAnchorRejected,
     ReviewCaptureRejected,
+    ReviewRepositoryRejected,
     ReviewOrderRulesRejected,
     DependencyInsightsRejected,
     SavedPrView,
@@ -215,6 +216,7 @@ impl From<&shared_errors::Error> for IpcError {
             shared_errors::Error::SubtreeMergeConflict { .. } => IpcErrorCode::Conflict,
             shared_errors::Error::ReviewAnchor { .. } => IpcErrorCode::ReviewAnchorRejected,
             shared_errors::Error::ReviewCapture { .. } => IpcErrorCode::ReviewCaptureRejected,
+            shared_errors::Error::ReviewRepository { .. } => IpcErrorCode::ReviewRepositoryRejected,
             shared_errors::Error::ReviewOrderRules { .. } => IpcErrorCode::ReviewOrderRulesRejected,
             shared_errors::Error::DependencyInsights { .. } => {
                 IpcErrorCode::DependencyInsightsRejected

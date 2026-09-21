@@ -107,6 +107,8 @@ pub mod dependency_insights;
 pub mod review_analysis;
 pub mod review_anchor;
 pub mod review_order;
+pub mod review_repository;
+pub use review_repository::{ReviewRepositoryPhase, ReviewRepositoryProgress};
 
 pub use dependency_insights::{
     default_enabled_ecosystems, AdvisoryCorpusStatus, AdvisoryFinding, AdvisoryFreshness,

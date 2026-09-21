@@ -1,0 +1,82 @@
+[
+  {
+    "ecosystem": "npm",
+    "name": "public-package",
+    "aliasOf": null,
+    "source": "registry",
+    "manifestPath": "package.json",
+    "workspaceRoot": "."
+  },
+  {
+    "ecosystem": "npm",
+    "name": "internal-secret-privateRegistry",
+    "aliasOf": null,
+    "source": "privateRegistry",
+    "manifestPath": "package.json",
+    "workspaceRoot": "."
+  },
+  {
+    "ecosystem": "npm",
+    "name": "internal-secret-git",
+    "aliasOf": null,
+    "source": "git",
+    "manifestPath": "package.json",
+    "workspaceRoot": "."
+  },
+  {
+    "ecosystem": "npm",
+    "name": "internal-secret-path",
+    "aliasOf": null,
+    "source": "path",
+    "manifestPath": "package.json",
+    "workspaceRoot": "."
+  },
+  {
+    "ecosystem": "npm",
+    "name": "internal-secret-unsupported",
+    "aliasOf": null,
+    "source": "unsupported",
+    "manifestPath": "package.json",
+    "workspaceRoot": "."
+  },
+  {
+    "ecosystem": "cratesIo",
+    "name": "public_crate",
+    "aliasOf": null,
+    "source": "registry",
+    "manifestPath": "Cargo.toml",
+    "workspaceRoot": "."
+  },
+  {
+    "ecosystem": "cratesIo",
+    "name": "internal-secret-privateRegistry",
+    "aliasOf": null,
+    "source": "privateRegistry",
+    "manifestPath": "Cargo.toml",
+    "workspaceRoot": "."
+  },
+  {
+    "ecosystem": "cratesIo",
+    "name": "internal-secret-git",
+    "aliasOf": null,
+    "source": "git",
+    "manifestPath": "Cargo.toml",
+    "workspaceRoot": "."
+  },
+  {
+    "ecosystem": "cratesIo",
+    "name": "internal-secret-path",
+    "aliasOf": null,
+    "source": "path",
+    "manifestPath": "Cargo.toml",
+    "workspaceRoot": "."
+  },
+  {
+    "ecosystem": "cratesIo",
+    "name": "internal-secret-unsupported",
+    "aliasOf": null,
+    "source": "unsupported",
+    "manifestPath": "Cargo.toml",
+    "workspaceRoot": "."
+  }
+]

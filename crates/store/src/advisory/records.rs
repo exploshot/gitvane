@@ -41,8 +41,8 @@ pub(super) fn validate(package: &AdvisoryPackage) -> Result<()> {
     text(&package.name, MAX_DEPENDENCY_NAME_BYTES)?;
     let finding = &package.finding;
     text(&finding.identifier.primary, MAX_IDENTIFIER_BYTES)?;
+    text(&finding.source_licence, MAX_LICENCE_BYTES)?;
     if finding.summary.len() > MAX_ADVISORY_SUMMARY_BYTES
-        || finding.source_licence.len() > MAX_LICENCE_BYTES
         || finding.identifier.aliases.len() > MAX_ADVISORY_ALIASES
         || finding.links.len() > MAX_ADVISORY_LINKS
         || finding.affected_ranges.len() > MAX_PACKAGE_RANGES

@@ -87,6 +87,9 @@ fn corpus_enforces_total_byte_budget_with_oldest_revision_eviction() {
     assert!(!evicted.is_empty());
     assert_eq!(evicted, vec![Ecosystem::Npm]);
     assert!(store.occupied_bytes().expect("bytes") <= MIN_ADVISORY_CORPUS_BYTES);
+    drop(store);
+    let mut store =
+        AdvisoryStore::open_with_budget(dir.path(), MIN_ADVISORY_CORPUS_BYTES).expect("reopen");
     assert_eq!(
         store.occupied_bytes().expect("bytes"),
         std::fs::metadata(dir.path().join(ADVISORY_DATABASE_FILE_NAME)).expect("metadata").len()
@@ -556,7 +559,7 @@ fn failed_replacement_keeps_the_complete_status_snapshot() {
     assert!(before.record_count >= 4);
     let mut broken = package(1, false);
     broken.finding.source_licence.clear();
-    store
+    let error = store
         .replace_ecosystem(
             Ecosystem::Npm,
             &revision(SECOND_DIGEST_BYTE),
@@ -564,7 +567,19 @@ fn failed_replacement_keeps_the_complete_status_snapshot() {
             [Ok(package(0, false)), Ok(broken)],
         )
         .expect_err("rollback");
+    assert!(matches!(
+        error,
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::AdvisoryRecordInvalid { .. }
+        }
+    ));
     assert_eq!(store.status(FETCHED_AT).expect("after"), before);
+    for ecosystem in shared_types::DEPENDENCY_ECOSYSTEMS {
+        let findings = lookup(&mut store, ecosystem, &package(1, false).name, FETCHED_AT)
+            .expect("preserved records");
+        assert!(!findings.is_empty());
+        assert_eq!(findings, vec![package(1, false).finding]);
+    }
 }
 
 #[test]
@@ -618,4 +633,89 @@ fn status_snapshot_never_mixes_a_concurrent_replacement_revision_and_count() {
         writer.join().expect("writer completed");
     });
     assert!(observed >= 16);
+}
+
+#[test]
+fn combined_corpus_revision_is_stable_across_revalidation() {
+    const REVALIDATION_DELAY_MILLIS: i64 = MILLIS_PER_HOUR;
+    const RECORDS_PER_ECOSYSTEM: usize = 2;
+    const MIN_COMPLETE_RECORDS: u64 = 4;
+    let dir = TempDir::new().expect("directory");
+    let mut store = AdvisoryStore::open(dir.path()).expect("open");
+    for ecosystem in shared_types::DEPENDENCY_ECOSYSTEMS {
+        store
+            .replace_ecosystem(
+                ecosystem,
+                &revision(FIRST_DIGEST_BYTE),
+                FETCHED_AT,
+                corpus(RECORDS_PER_ECOSYSTEM, false),
+            )
+            .expect("install");
+    }
+    let before = store.status(FETCHED_AT).expect("before");
+    assert!(before.record_count >= MIN_COMPLETE_RECORDS);
+    let later = FETCHED_AT + REVALIDATION_DELAY_MILLIS;
+    for ecosystem in shared_types::DEPENDENCY_ECOSYSTEMS {
+        store
+            .revalidate_ecosystem(ecosystem, &revision(FIRST_DIGEST_BYTE), later)
+            .expect("revalidate");
+    }
+    let after = store.status(later).expect("after");
+    assert_eq!(after.provenance.bundle_revision_sha256, before.provenance.bundle_revision_sha256);
+    assert_eq!(after.provenance.fetched_at_millis, Some(later));
+    assert_eq!(after.record_count, before.record_count);
+    assert_eq!(after.counts_by_ecosystem, before.counts_by_ecosystem);
+    store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(SECOND_DIGEST_BYTE),
+            later,
+            corpus(RECORDS_PER_ECOSYSTEM, false),
+        )
+        .expect("changed bundle");
+    assert_ne!(
+        store.status(later).expect("changed").provenance.bundle_revision_sha256,
+        before.provenance.bundle_revision_sha256
+    );
+}
+
+#[test]
+fn replacement_commits_while_another_connection_holds_a_read_snapshot() {
+    use diesel::connection::SimpleConnection;
+    const SNAPSHOT_QUERY: &str = "SELECT count(*) FROM advisories;";
+    const INITIAL_RECORDS: usize = 2;
+    const REPLACEMENT_RECORDS: usize = 3;
+    let dir = TempDir::new().expect("directory");
+    let mut store = AdvisoryStore::open(dir.path()).expect("open");
+    store
+        .replace_ecosystem(
+            Ecosystem::Npm,
+            &revision(FIRST_DIGEST_BYTE),
+            FETCHED_AT,
+            corpus(INITIAL_RECORDS, false),
+        )
+        .expect("install");
+    let before = store.status(FETCHED_AT).expect("before");
+    assert!(before.record_count >= 2);
+    let path = dir.path().join(ADVISORY_DATABASE_FILE_NAME);
+    let mut reader =
+        diesel::SqliteConnection::establish(path.to_str().expect("path")).expect("reader");
+    reader
+        .transaction::<_, diesel::result::Error, _>(|reader| {
+            reader.batch_execute(SNAPSHOT_QUERY)?;
+            let mut writer = AdvisoryStore::open(dir.path()).expect("writer opens during snapshot");
+            writer
+                .replace_ecosystem(
+                    Ecosystem::Npm,
+                    &revision(SECOND_DIGEST_BYTE),
+                    FETCHED_AT,
+                    corpus(REPLACEMENT_RECORDS, false),
+                )
+                .expect("writer commits during snapshot");
+            Ok(())
+        })
+        .expect("reader completes");
+    let after = store.status(FETCHED_AT).expect("after");
+    assert_eq!(after.record_count, REPLACEMENT_RECORDS as u64);
+    assert_eq!(after.provenance.bundle_revision_sha256, Some(revision(SECOND_DIGEST_BYTE)));
 }

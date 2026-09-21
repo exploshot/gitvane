@@ -5,7 +5,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use ngg::dependency_insights_commands::implementation::{
     get_advisory_corpus_status_impl, initialize, AdvisoryCorpusSync,
 };
-use providers::advisory::{AdvisoryResponse, AdvisoryTransport, BundleBody, BundleFuture};
+use providers::advisory::{
+    download_bundle, AdvisoryDownload, AdvisoryResponse, AdvisoryTransport, BundleBody,
+    BundleFuture, BundleRequest, OSV_BULK_ORIGIN_ALLOWLIST,
+};
+use providers::transport::conditional::ValidatorCache;
 use reqwest::header::{HeaderMap, HeaderValue, ETAG, IF_NONE_MATCH};
 use reqwest::{StatusCode, Url};
 use shared_errors::{DependencyInsightsRejection, Error};
@@ -184,6 +188,36 @@ async fn conditional_sync_revalidates_installed_revision_and_force_bypasses_vali
     let before =
         sync.sync(directory.path().to_owned(), request(false), &initial).await.expect("initial");
     assert!(before.record_count >= MIN_RECORDS);
+    let mut corpus = AdvisoryStore::open(directory.path()).expect("corpus");
+    for (ecosystem, archive) in
+        [(Ecosystem::Npm, NPM_ARCHIVE), (Ecosystem::CratesIo, CARGO_ARCHIVE)]
+    {
+        let fixture = Transport::new(vec![response(archive, StatusCode::OK, false)]);
+        let expected = download_bundle(
+            &fixture,
+            &ValidatorCache::new().expect("validators"),
+            BundleRequest {
+                origin: OSV_BULK_ORIGIN_ALLOWLIST[0],
+                ecosystem,
+                byte_budget: DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES,
+                fetched_at_millis: now(),
+                previous: None,
+                expected_sha256: None,
+            },
+        )
+        .await
+        .expect("fixture digest");
+        let AdvisoryDownload::Staged(expected) = expected else {
+            panic!("fixture must produce a staged bundle");
+        };
+        assert_eq!(
+            corpus
+                .provenance(ecosystem, now())
+                .expect("installed provenance")
+                .bundle_revision_sha256,
+            expected.provenance.bundle_revision_sha256
+        );
+    }
     let transport = Transport::new(vec![
         response(&[], StatusCode::NOT_MODIFIED, true),
         response(&[], StatusCode::NOT_MODIFIED, true),

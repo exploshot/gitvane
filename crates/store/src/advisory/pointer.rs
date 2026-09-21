@@ -67,7 +67,6 @@ pub(super) fn corpus_identity(
             Some(row) => {
                 super::records::revision(&row.revision)?;
                 hasher.update(row.revision.as_bytes());
-                hasher.update(row.fetched_at.to_be_bytes());
                 revisions.push(row);
             }
             None => hasher.update(ABSENT.as_bytes()),

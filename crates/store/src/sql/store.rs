@@ -31,7 +31,8 @@ use crate::sql::repositories::pull_request_reviewer::PullRequestReviewerReposito
 use crate::sql::repositories::repository::RepositoryRepository;
 use crate::sql::repositories::repository_provider_link::RepositoryProviderLinkRepository;
 use crate::sql::repositories::review_analysis::{
-    self, ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
+    self, ReviewAnalysisRuleTableLookup, ReviewComparisonCapture, ReviewPublicationBaseline,
+    ReviewPublicationSelector,
 };
 use crate::sql::repositories::review_draft::ReviewDraftRepository;
 use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
@@ -193,7 +194,7 @@ pub fn get_review_analysis_for_rule_table(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
     table: &ReviewOrderRuleTable,
-) -> Result<Option<ReviewAnalysis>> {
+) -> Result<ReviewAnalysisRuleTableLookup> {
     review_analysis::get_review_analysis_for_rule_table(connection, scope, table)
 }
 

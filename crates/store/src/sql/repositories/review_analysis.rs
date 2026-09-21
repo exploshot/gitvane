@@ -40,7 +40,6 @@ const PUBLICATION_EPOCH_OVERFLOW: &str = "review publication lifetime epoch over
 const PROJECTION_GENERATION_OVERFLOW: &str = "review publication projection generation overflowed";
 const INVALID_CAPTURE: &str = "review analysis comparison capture is invalid";
 const INVALID_PROVENANCE: &str = "review analysis provenance is invalid";
-const STALE_ORDER_RULE_DIGEST: &str = "review analysis order rule digest no longer matches";
 const INELIGIBLE_PULL_REQUEST: &str = "review analysis pull request is not open";
 const RETENTION_DAYS: i64 = 90;
 const INVALID_RETENTION_DAYS: i64 = 7;
@@ -58,6 +57,13 @@ pub struct ReviewComparisonCapture {
     pub reconciliation_digest: String,
     pub candidate_metadata: String,
     pub captured_at: i64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum ReviewAnalysisRuleTableLookup {
+    Hit(Box<ReviewAnalysis>),
+    StaleRuleDigest,
+    Absent,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -798,14 +804,14 @@ pub(crate) fn get_review_analysis_for_rule_table(
     connection: &mut SqliteConnection,
     scope: &ReviewAnalysisScope,
     table: &ReviewOrderRuleTable,
-) -> Result<Option<ReviewAnalysis>> {
+) -> Result<ReviewAnalysisRuleTableLookup> {
     let Some(analysis) = fetch_valid_review_analysis(connection, scope)? else {
-        return Ok(None);
+        return Ok(ReviewAnalysisRuleTableLookup::Absent);
     };
     if analysis.order_rule_digest != table.digest() {
-        return Err(invalid(STALE_ORDER_RULE_DIGEST));
+        return Ok(ReviewAnalysisRuleTableLookup::StaleRuleDigest);
     }
-    Ok(Some(analysis))
+    Ok(ReviewAnalysisRuleTableLookup::Hit(Box::new(analysis)))
 }
 
 fn fetch_valid_review_analysis(

@@ -109,6 +109,10 @@ impl ScriptedTransport {
         Arc::new(Self { replies: Mutex::new(replies.into()), requests: Mutex::new(Vec::new()) })
     }
 
+    fn paths(&self) -> Vec<String> {
+        self.requests.lock().unwrap().clone()
+    }
+
     fn assert_paths(&self, expected: &[String]) {
         let actual = self.requests.lock().unwrap();
         assert_eq!(actual.as_slice(), expected);
@@ -763,6 +767,17 @@ fn the_cache_decision_heals_a_moved_fence_only_within_the_bounded_retry() {
                 *cached_base,
                 captured_head,
                 captured_base,
+                REVIEW_CACHE_HEAL_RETRIES
+            ),
+            ReviewCacheDecision::Refuse,
+            "the budget must refuse at the configured count, never grant one round more"
+        );
+        assert_eq!(
+            review_cache_decision(
+                cached_head,
+                *cached_base,
+                captured_head,
+                captured_base,
                 REVIEW_CACHE_HEAL_RETRIES + 1
             ),
             ReviewCacheDecision::Refuse,
@@ -779,6 +794,71 @@ fn the_cache_decision_heals_a_moved_fence_only_within_the_bounded_retry() {
         ),
         ReviewCacheDecision::Analyze,
         "a settled fence must analyze whatever the retry budget"
+    );
+}
+
+#[test]
+fn a_healed_fence_settles_only_once_both_the_head_and_the_base_match() {
+    let head = CommitOid::parse(HEAD_OID).unwrap();
+    let base = CommitOid::parse(TARGET_TIP_OID).unwrap();
+    let settled_target = || {
+        let mut healed = target_with_head(HEAD_OID.to_owned());
+        healed.pull_request.base_oid = Some(CommitOid::parse(TARGET_TIP_OID).unwrap());
+        healed
+    };
+    assert!(healed_fence_settled(&settled_target(), &head, &base));
+
+    let mut retargeted = settled_target();
+    retargeted.pull_request.base_oid = Some(CommitOid::parse(BASE_OID).unwrap());
+    assert!(
+        !healed_fence_settled(&retargeted, &head, &base),
+        "a retargeted base must not settle on an unchanged head"
+    );
+
+    let mut unset = settled_target();
+    unset.pull_request.base_oid = None;
+    assert!(!healed_fence_settled(&unset, &head, &base), "an absent base must not settle");
+
+    let mut moved = settled_target();
+    moved.pull_request.head_oid = CommitOid::parse(BASE_OID).unwrap();
+    assert!(!healed_fence_settled(&moved, &head, &base), "a moved head must not settle");
+}
+
+#[test]
+fn a_published_scope_serves_the_cache_only_for_the_captured_head_and_base() {
+    let captured = capture(scope());
+    let published = ReviewAnalysisScope {
+        provider_kind: DtoProviderKind::GitHub,
+        provider_account_id: "00000000000000000000000000".to_owned(),
+        provider_repository_id: "00000000000000000000000000".to_owned(),
+        pull_request_id: "00000000000000000000000000".to_owned(),
+        base_oid: BASE_OID.to_owned(),
+        head_oid: HEAD_OID.to_owned(),
+    };
+    assert_eq!(captured.before.head_oid, published.head_oid);
+    assert_eq!(captured.comparison_candidate.oid, published.base_oid);
+    assert!(published_scope_matches_capture(&published, &captured).unwrap());
+
+    let moved_head =
+        ReviewAnalysisScope { head_oid: TARGET_TIP_OID.to_owned(), ..published.clone() };
+    assert!(
+        !published_scope_matches_capture(&moved_head, &captured).unwrap(),
+        "a head that moved since publication must not be served from the cache"
+    );
+
+    let moved_base =
+        ReviewAnalysisScope { base_oid: TARGET_TIP_OID.to_owned(), ..published.clone() };
+    assert!(
+        !published_scope_matches_capture(&moved_base, &captured).unwrap(),
+        "a base that moved since publication must not be served from the cache"
+    );
+
+    let malformed = ReviewAnalysisScope { head_oid: "not-an-oid".to_owned(), ..published };
+    let mut corrupt = capture(scope());
+    corrupt.before.head_oid = malformed.head_oid.clone();
+    assert!(
+        published_scope_matches_capture(&malformed, &corrupt).is_err(),
+        "an unparseable captured head must surface as a typed error, never a cache hit"
     );
 }
 
@@ -811,13 +891,18 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
     store.upsert_pull_request(target.pull_request.clone()).await.unwrap();
     let _grant = link_admitted_repository(&store, target.repository.clone(), &worktree).await;
 
-    let transport = ScriptedTransport::new(vec![
-        response(github_repository_for_capture()),
-        response(github_pull_for_capture(&head, 1)),
-        response(json!({"merge_base_commit":{"sha":base}})),
-        response(json!([github_changed_file()])),
-        response(github_pull_for_capture(&head, 1)),
-    ]);
+    let capture_script = || {
+        vec![
+            response(github_repository_for_capture()),
+            response(github_pull_for_capture(&head, 1)),
+            response(json!({"merge_base_commit":{"sha":base}})),
+            response(json!([github_changed_file()])),
+            response(github_pull_for_capture(&head, 1)),
+        ]
+    };
+    let transport = ScriptedTransport::new(
+        capture_script().into_iter().chain(capture_script()).collect::<Vec<_>>(),
+    );
     let account_scope = scope();
     let provider = connected_service(
         Arc::clone(&store),
@@ -844,11 +929,13 @@ async fn analyze_command_publishes_and_file_projection_uses_the_effective_base_p
         "/repositories/42/pulls/7".to_owned(),
     ];
     assert_eq!(cold_requests.len(), 5, "a cold capture must still make every fenced request");
-    transport.assert_paths(&cold_requests);
+    assert_eq!(transport.paths(), cold_requests);
     let warm =
         analyze_pull_request_impl(review.clone(), &store, &provider, &credentials()).await.unwrap();
     assert_eq!(warm, analysis, "a warm analyze must serve the published analysis");
-    transport.assert_paths(&cold_requests);
+    let warm_requests = [cold_requests.clone(), cold_requests].concat();
+    assert_eq!(warm_requests.len(), 10, "a warm analyze must fence the cache against a capture");
+    transport.assert_paths(&warm_requests);
     assert_eq!(
         get_review_analysis_impl(review, &store, &provider).await.unwrap(),
         Some(analysis.clone())
@@ -1252,7 +1339,11 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
     ];
     assert_eq!(capture_paths.len(), 5, "one capture must make every fenced request");
     let transport = ScriptedTransport::new(
-        capture_script().into_iter().chain(capture_script()).collect::<Vec<_>>(),
+        capture_script()
+            .into_iter()
+            .chain(capture_script())
+            .chain(capture_script())
+            .collect::<Vec<_>>(),
     );
     let account_scope = scope();
     let provider = connected_service(
@@ -1279,9 +1370,9 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
         analyze_pull_request_impl(review.clone(), &store, &provider, &credentials()).await.unwrap();
     assert_eq!(warm, published, "an unchanged digest must serve the published analysis");
     assert_eq!(
-        transport.requests.lock().unwrap().as_slice(),
-        capture_paths.as_slice(),
-        "a cache hit must not re-capture the review"
+        transport.paths(),
+        [capture_paths.clone(), capture_paths.clone()].concat(),
+        "a cache hit must still be fenced against a fresh capture"
     );
 
     let changed = settings_with_global_fanout(DEFAULT_MAX_SYMBOL_FANOUT + 1);
@@ -1300,7 +1391,7 @@ async fn a_changed_rule_digest_recomputes_while_an_unchanged_one_serves_the_publ
         analyze_pull_request_impl(review, &store, &provider, &credentials()).await.unwrap();
     assert_eq!(recomputed.order_rule_digest, changed.review_order.global.digest());
     assert_ne!(recomputed.order_rule_digest, published.order_rule_digest);
-    let recompute_paths = [capture_paths.clone(), capture_paths].concat();
-    assert_eq!(recompute_paths.len(), 10, "a recompute must repeat every fenced request");
+    let recompute_paths = [capture_paths.clone(), capture_paths.clone(), capture_paths].concat();
+    assert_eq!(recompute_paths.len(), 15, "every analyze must repeat every fenced request");
     transport.assert_paths(&recompute_paths);
 }

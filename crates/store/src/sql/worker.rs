@@ -49,7 +49,8 @@ use crate::sql::records::{
 use crate::sql::repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 use crate::sql::repositories::pull_request::HeadReconciliation;
 use crate::sql::repositories::review_analysis::{
-    ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
+    ReviewAnalysisRuleTableLookup, ReviewComparisonCapture, ReviewPublicationBaseline,
+    ReviewPublicationSelector,
 };
 use crate::sql::stack;
 use crate::sql::stack::StackImportApplication;
@@ -311,7 +312,7 @@ impl SqlStore {
         &self,
         scope: ReviewAnalysisScope,
         table: ReviewOrderRuleTable,
-    ) -> Result<Option<ReviewAnalysis>> {
+    ) -> Result<ReviewAnalysisRuleTableLookup> {
         self.call(move |connection| {
             store::get_review_analysis_for_rule_table(connection, &scope, &table)
         })

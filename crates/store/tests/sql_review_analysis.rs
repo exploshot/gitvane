@@ -22,7 +22,8 @@ use store::{
     set_review_node_expanded, snapshot_review_publication, upsert_pull_request,
     ProviderAccountRecord, ProviderRepositoryRecord, PullRequestInboxBucket,
     PullRequestInboxObservation, PullRequestObservation, PullRequestPage, PullRequestRecord,
-    PullRequestState, PullRequestSyncScope, ReviewComparisonCapture, ReviewPublicationSelector,
+    PullRequestState, PullRequestSyncScope, ReviewAnalysisRuleTableLookup, ReviewComparisonCapture,
+    ReviewPublicationSelector,
 };
 
 use crate::sql_support::{
@@ -1971,13 +1972,25 @@ fn v2_analysis_round_trips_relations_cohesion_ranking_and_order_rule_digest() {
 }
 
 #[test]
-fn rule_table_digest_mismatch_is_a_stale_error_not_a_cache_miss() {
+fn rule_table_lookup_separates_a_stale_digest_from_a_cache_miss() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let head = seeded_oid("b2");
     seed_chain(&mut connection, &head);
     replace_current_review_comparison(&mut connection, &scope(), &capture("main"))
         .expect("comparison projection saved");
+    let effective_table = ReviewOrderRuleTable::default();
+    assert_eq!(
+        get_review_analysis_for_rule_table(&mut connection, &scope(), &effective_table)
+            .expect("an empty analysis table is an outcome, not an error"),
+        ReviewAnalysisRuleTableLookup::Absent,
+        "no stored analysis must report Absent"
+    );
+
+    assert!(
+        !analysis().files.is_empty(),
+        "the stored fixture must carry files so the hit below is not vacuous"
+    );
     save_review_analysis(
         &mut connection,
         &analysis(),
@@ -1987,12 +2000,10 @@ fn rule_table_digest_mismatch_is_a_stale_error_not_a_cache_miss() {
     )
     .expect("analysis saved under the default order rule table");
 
-    let effective_table = ReviewOrderRuleTable::default();
     assert_eq!(
         get_review_analysis_for_rule_table(&mut connection, &scope(), &effective_table)
-            .expect("matching digest is served")
-            .expect("analysis present for the matching table"),
-        analysis()
+            .expect("matching digest is served"),
+        ReviewAnalysisRuleTableLookup::Hit(Box::new(analysis()))
     );
 
     let stale_table = mutated_order_rule_table();
@@ -2001,9 +2012,10 @@ fn rule_table_digest_mismatch_is_a_stale_error_not_a_cache_miss() {
         effective_table.digest(),
         "the fixture must actually change the digest to exercise staleness"
     );
-    let result = get_review_analysis_for_rule_table(&mut connection, &scope(), &stale_table);
-    assert!(
-        result.is_err(),
-        "a digest mismatch must surface as a typed error, never Ok(None) or a silently served row"
+    assert_eq!(
+        get_review_analysis_for_rule_table(&mut connection, &scope(), &stale_table)
+            .expect("a digest mismatch is an outcome, not a store error"),
+        ReviewAnalysisRuleTableLookup::StaleRuleDigest,
+        "a digest mismatch must be a typed outcome, never Absent or a silently served row"
     );
 }

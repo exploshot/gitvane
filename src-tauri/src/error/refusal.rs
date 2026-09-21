@@ -37,7 +37,7 @@ impl From<&shared_errors::ReviewOrderRuleSource> for IpcReviewOrderRuleSource {
     }
 }
 
-// see NGG-323: mirrors shared_errors::ReviewOrderRulesRejection variant-for-variant.
+// see NGG-323: mirrors ReviewOrderRulesRejection variant-for-variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcReviewOrderRulesRefusal {
@@ -106,7 +106,7 @@ impl From<&shared_errors::ReviewOrderRulesRejection> for IpcReviewOrderRulesRefu
     }
 }
 
-// see NGG-323: mirrors shared_errors::ReviewCaptureRejection variant-for-variant.
+// see NGG-323: mirrors ReviewCaptureRejection variant-for-variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcReviewCaptureRefusal {

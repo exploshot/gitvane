@@ -148,6 +148,10 @@ pub fn pull_branch(
         Err(err) => return Err(git_err(PULL, err)),
     }
     let plan = build_rebase_plan(repo_path, &target.id().to_string(), &previous.to_string())?;
+    if cancelled() {
+        outcome.status = PullStatus::Cancelled;
+        return Ok(outcome);
+    }
     let execution = execute_pull_rebase(repo_path, &branch_ref, plan)?;
     outcome.status =
         if execution.pause.is_some() { PullStatus::Paused } else { PullStatus::Rebased };

@@ -497,10 +497,18 @@ pub(crate) fn review_cache_decision(
     if cached_head == captured_head && cached_base == Some(captured_base) {
         return ReviewCacheDecision::Analyze;
     }
-    if retries > REVIEW_CACHE_HEAL_RETRIES {
+    if retries >= REVIEW_CACHE_HEAL_RETRIES {
         return ReviewCacheDecision::Refuse;
     }
     ReviewCacheDecision::Heal
+}
+
+fn healed_fence_settled(
+    target: &ResolvedReviewTarget,
+    head: &store::CommitOid,
+    base: &store::CommitOid,
+) -> bool {
+    target.pull_request.head_oid == *head && target.pull_request.base_oid.as_ref() == Some(base)
 }
 
 fn captured_fence_oids(
@@ -655,11 +663,6 @@ pub(crate) async fn analyze_pull_request_impl(
         provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
     require_current_connection_ownership(provider, &review.connection_id, &target).await?;
     let (table, table_source) = review_order_table_for(&target, store).await?;
-    if let CachedReviewAnalysis::Fresh(published) =
-        published_review_analysis(&target, &table, store).await?
-    {
-        return Ok(*published);
-    }
     let repository = identity::RepositoryIdentity::new(
         connection.adapter.scope().clone(),
         identity::RemoteRepositoryId::new(&target.repository.remote_repository_id)
@@ -688,16 +691,29 @@ pub(crate) async fn analyze_pull_request_impl(
                 return Err(IpcError::from(rejected(ReviewCaptureRejection::HeadMoved)))
             }
             ReviewCacheDecision::Heal => {
-                target =
-                    heal_cached_review_target(&review, target, head.clone(), base, store, provider)
-                        .await?;
-                if target.pull_request.head_oid == head {
+                target = heal_cached_review_target(
+                    &review,
+                    target,
+                    head.clone(),
+                    base.clone(),
+                    store,
+                    provider,
+                )
+                .await?;
+                if healed_fence_settled(&target, &head, &base) {
                     break captured;
                 }
                 retries += 1;
             }
         }
     };
+    if let CachedReviewAnalysis::Fresh(published) =
+        published_review_analysis(&target, &table, store).await?
+    {
+        if published_scope_matches_capture(&published.scope, &captured).map_err(IpcError::from)? {
+            return Ok(*published);
+        }
+    }
     require_review_commits_present(&target, &connection, review.number, &captured, credentials)
         .await?;
     let baseline =
@@ -722,17 +738,26 @@ async fn published_review_analysis(
     else {
         return Ok(CachedReviewAnalysis::Absent);
     };
-    let digest = table.digest();
-    match store.get_review_analysis_for_rule_table(scope.clone(), table.clone()).await {
-        Ok(Some(analysis)) => Ok(CachedReviewAnalysis::Fresh(Box::new(analysis))),
-        Ok(None) => Ok(CachedReviewAnalysis::Absent),
-        Err(error) => match store.get_review_analysis(scope).await.map_err(IpcError::from)? {
-            Some(published) if published.order_rule_digest != digest => {
-                Ok(CachedReviewAnalysis::Stale)
-            }
-            _ => Err(IpcError::from(error)),
-        },
+    match store
+        .get_review_analysis_for_rule_table(scope, table.clone())
+        .await
+        .map_err(IpcError::from)?
+    {
+        store::ReviewAnalysisRuleTableLookup::Hit(analysis) => {
+            Ok(CachedReviewAnalysis::Fresh(analysis))
+        }
+        store::ReviewAnalysisRuleTableLookup::StaleRuleDigest => Ok(CachedReviewAnalysis::Stale),
+        store::ReviewAnalysisRuleTableLookup::Absent => Ok(CachedReviewAnalysis::Absent),
     }
+}
+
+pub(crate) fn published_scope_matches_capture(
+    published: &ReviewAnalysisScope,
+    captured: &CapturedReview,
+) -> Result<bool, Error> {
+    let head = store::CommitOid::parse(&captured.before.head_oid)?;
+    let base = store::CommitOid::parse(&captured.comparison_candidate.oid)?;
+    Ok(published.head_oid == head.as_str() && published.base_oid == base.as_str())
 }
 
 #[tauri::command]

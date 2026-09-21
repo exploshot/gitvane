@@ -110,7 +110,8 @@ pub use repositories::pr_query::{SavedPrViewMatchCount, SavedPrViewMatches};
 pub use repositories::pull_request::HeadReconciliation;
 pub use repositories::pull_request_reviewer::ReviewerReplacement;
 pub use repositories::review_analysis::{
-    ReviewComparisonCapture, ReviewPublicationBaseline, ReviewPublicationSelector,
+    ReviewAnalysisRuleTableLookup, ReviewComparisonCapture, ReviewPublicationBaseline,
+    ReviewPublicationSelector,
 };
 pub use stack::{
     apply_stack_import, delete_stack, import_stack, list_stacks_for_repository, load_stack,

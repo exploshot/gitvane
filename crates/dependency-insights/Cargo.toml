@@ -17,3 +17,8 @@ serde_yaml = { workspace = true }
 semver = { workspace = true }
 toml = { workspace = true }
 url = { workspace = true }
+store = { workspace = true }
+diesel = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

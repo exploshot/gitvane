@@ -1,0 +1,331 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use diesel::SqliteConnection;
+use semver::Version;
+use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_types::dependency_insights::*;
+use store::advisory::AdvisoryStore;
+
+pub const MAX_MATCH_RANGES: usize = 256;
+pub const MAX_MATCH_TEXT_BYTES: usize = 4_096;
+const OSV_ALL_VERSIONS: &str = "0";
+const INVALID_INPUT: &str = "invalid or oversized dependency matching input";
+const INVALID_RANGE: &str = "unsupported or invalid advisory version range";
+const REVISION_CHANGED: &str = "advisory corpus changed during comparison";
+const MATCH_OPERATION: &str = "dependency matcher";
+
+pub fn match_pair(
+    store: &mut AdvisoryStore,
+    state: &mut SqliteConnection,
+    base: &[DependencyInsight],
+    head: &[DependencyInsight],
+    now_millis: i64,
+) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
+    validate_population(base)?;
+    validate_population(head)?;
+    let ecosystems: BTreeSet<_> =
+        base.iter().chain(head).map(|row| row.identity.ecosystem).collect();
+    let mut provenance = BTreeMap::new();
+    for ecosystem in ecosystems {
+        provenance.insert(ecosystem, store.provenance(ecosystem, now_millis)?);
+    }
+    let mut matched = Vec::new();
+    for side in [base, head] {
+        let mut rows = Vec::with_capacity(side.len());
+        for row in side {
+            let evidence =
+                provenance.get(&row.identity.ecosystem).ok_or_else(|| invalid(INVALID_INPUT))?;
+            let findings = if row.identity.source == PackageSource::Registry
+                && row.resolution_state == ResolutionState::Resolved
+                && evidence.freshness == AdvisoryFreshness::Fresh
+            {
+                store.lookup(state, row.identity.ecosystem, &row.identity.name, now_millis)?
+            } else {
+                Vec::new()
+            };
+            rows.push(match_insight(row, &findings, evidence)?);
+        }
+        matched.push(rows);
+    }
+    for (ecosystem, expected) in provenance {
+        if store.provenance(ecosystem, now_millis)? != expected {
+            return Err(invalid(REVISION_CHANGED));
+        }
+    }
+    let mut sides = matched.into_iter();
+    let base = sides.next().ok_or_else(|| invalid(INVALID_INPUT))?;
+    let head = sides.next().ok_or_else(|| invalid(INVALID_INPUT))?;
+    Ok((base, head))
+}
+
+pub fn match_insight(
+    input: &DependencyInsight,
+    records: &[AdvisoryFinding],
+    provenance: &AdvisoryProvenance,
+) -> Result<DependencyInsight> {
+    validate_input(input)?;
+    validate_provenance_bounds(provenance)?;
+    if records.len() > MAX_ADVISORY_FINDINGS {
+        return Err(invalid(INVALID_INPUT));
+    }
+    let mut output = input.clone();
+    output.findings.clear();
+    output.provenance = provenance.clone();
+    if input.identity.source != PackageSource::Registry {
+        output.status = DependencyInsightStatus::Unsupported;
+        return Ok(output);
+    }
+    if matches!(
+        input.status,
+        DependencyInsightStatus::Failed
+            | DependencyInsightStatus::Offline
+            | DependencyInsightStatus::Stale
+            | DependencyInsightStatus::Unsupported
+    ) {
+        return Ok(output);
+    }
+    output.status = match provenance.freshness {
+        AdvisoryFreshness::Absent => DependencyInsightStatus::Offline,
+        AdvisoryFreshness::Stale => DependencyInsightStatus::Stale,
+        AdvisoryFreshness::Invalid => DependencyInsightStatus::Failed,
+        AdvisoryFreshness::Fresh => DependencyInsightStatus::Unknown,
+    };
+    if provenance.freshness != AdvisoryFreshness::Fresh
+        || input.resolution_state != ResolutionState::Resolved
+    {
+        return Ok(output);
+    }
+    validate_provenance(provenance)?;
+    let resolved = input.resolved.as_ref().ok_or_else(|| invalid(INVALID_INPUT))?;
+    let version = parse_version(&resolved.version)?;
+    for record in records {
+        validate_finding(record)?;
+        if record.withdrawn {
+            continue;
+        }
+        if record.affected_ranges.is_empty() {
+            return Err(invalid(INVALID_RANGE));
+        }
+        let mut affected = false;
+        for range in &record.affected_ranges {
+            let introduced = if range.introduced == OSV_ALL_VERSIONS {
+                None
+            } else {
+                Some(parse_version(&range.introduced)?)
+            };
+            let fixed = range.fixed.as_deref().map(parse_version).transpose()?;
+            if let (Some(start), Some(end)) = (&introduced, &fixed) {
+                if start.cmp_precedence(end).is_ge() {
+                    return Err(invalid(INVALID_RANGE));
+                }
+            }
+            let after_start =
+                introduced.as_ref().is_none_or(|start| version.cmp_precedence(start).is_ge());
+            let before_end = fixed.as_ref().is_none_or(|end| version.cmp_precedence(end).is_lt());
+            affected |= after_start && before_end;
+        }
+        if affected {
+            output.findings.push(record.clone());
+        }
+    }
+    output.findings = deduplicate_findings(&output.findings)?;
+    output.status = if output.findings.is_empty() {
+        DependencyInsightStatus::Clear
+    } else {
+        DependencyInsightStatus::Vulnerable
+    };
+    Ok(output)
+}
+
+pub(crate) fn invalid(detail: &str) -> Error {
+    Error::DependencyInsights {
+        reason: DependencyInsightsRejection::AdvisoryRecordInvalid {
+            identifier: MATCH_OPERATION.to_owned(),
+            detail: detail.to_owned(),
+        },
+    }
+}
+
+pub(crate) fn validate_population(rows: &[DependencyInsight]) -> Result<()> {
+    if rows.len() > MAX_DEPENDENCY_INSIGHTS {
+        return Err(invalid(INVALID_INPUT));
+    }
+    for row in rows {
+        validate_input(row)?;
+    }
+    Ok(())
+}
+
+fn validate_provenance_bounds(provenance: &AdvisoryProvenance) -> Result<()> {
+    if let Some(digest) = &provenance.bundle_revision_sha256 {
+        text(digest, ADVISORY_BUNDLE_DIGEST_HEX_LENGTH)?;
+    }
+    Ok(())
+}
+
+fn validate_input(input: &DependencyInsight) -> Result<()> {
+    validate_identity(&input.identity)?;
+    validate_provenance_bounds(&input.provenance)?;
+    if input.declared.raw.len() > MAX_MATCH_TEXT_BYTES
+        || input.findings.len() > MAX_ADVISORY_FINDINGS
+    {
+        return Err(invalid(INVALID_INPUT));
+    }
+    if let Some(resolved) = &input.resolved {
+        text(&resolved.version, MAX_DEPENDENCY_VERSION_BYTES)?;
+        text(&resolved.lockfile_path, MAX_DEPENDENCY_PATH_BYTES)?;
+    }
+    for version in [&input.releases.latest_within_constraint, &input.releases.latest_stable_overall]
+        .into_iter()
+        .flatten()
+    {
+        text(version, MAX_DEPENDENCY_VERSION_BYTES)?;
+    }
+    for finding in &input.findings {
+        validate_finding(finding)?;
+    }
+    Ok(())
+}
+
+fn validate_identity(identity: &DependencyIdentity) -> Result<()> {
+    text(&identity.name, MAX_DEPENDENCY_NAME_BYTES)?;
+    if let Some(alias) = &identity.alias_of {
+        text(alias, MAX_DEPENDENCY_NAME_BYTES)?;
+    }
+    text(&identity.manifest_path, MAX_DEPENDENCY_PATH_BYTES)?;
+    if identity.workspace_root.len() > MAX_DEPENDENCY_PATH_BYTES {
+        return Err(invalid(INVALID_INPUT));
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_provenance(provenance: &AdvisoryProvenance) -> Result<()> {
+    let digest =
+        provenance.bundle_revision_sha256.as_deref().ok_or_else(|| invalid(INVALID_INPUT))?;
+    if digest.len() != ADVISORY_BUNDLE_DIGEST_HEX_LENGTH
+        || !digest.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        || !provenance.fetched_at_millis.is_some_and(|timestamp| timestamp >= 0)
+    {
+        return Err(invalid(INVALID_INPUT));
+    }
+    Ok(())
+}
+
+fn text(value: &str, maximum: usize) -> Result<()> {
+    if value.is_empty() || value.len() > maximum || value.chars().any(char::is_control) {
+        return Err(invalid(INVALID_INPUT));
+    }
+    Ok(())
+}
+
+fn parse_version(raw: &str) -> Result<Version> {
+    text(raw, MAX_DEPENDENCY_VERSION_BYTES)?;
+    Version::parse(raw).map_err(|_| invalid(INVALID_RANGE))
+}
+
+pub(crate) fn validate_finding(finding: &AdvisoryFinding) -> Result<()> {
+    text(&finding.identifier.primary, MAX_DEPENDENCY_VERSION_BYTES)?;
+    if finding.identifier.aliases.len() > MAX_ADVISORY_ALIASES
+        || finding.affected_ranges.len() > MAX_MATCH_RANGES
+        || finding.fixed_versions.len() > MAX_MATCH_RANGES
+        || finding.links.len() > MAX_ADVISORY_LINKS
+        || finding.summary.len() > MAX_ADVISORY_SUMMARY_BYTES
+        || finding.source_licence.len() > MAX_MATCH_TEXT_BYTES
+    {
+        return Err(invalid(INVALID_INPUT));
+    }
+    for alias in &finding.identifier.aliases {
+        text(alias, MAX_DEPENDENCY_VERSION_BYTES)?;
+    }
+    for link in &finding.links {
+        text(link, MAX_MATCH_TEXT_BYTES)?;
+    }
+    for range in &finding.affected_ranges {
+        text(&range.introduced, MAX_DEPENDENCY_VERSION_BYTES)?;
+        if let Some(fixed) = &range.fixed {
+            text(fixed, MAX_DEPENDENCY_VERSION_BYTES)?;
+        }
+    }
+    for version in &finding.fixed_versions {
+        parse_version(version)?;
+    }
+    if let AdvisorySeverity::Known { vector, .. } = &finding.severity {
+        text(vector, MAX_MATCH_TEXT_BYTES)?;
+    }
+    Ok(())
+}
+
+pub(crate) fn identifier_groups(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryIdentifier>> {
+    if findings.len() > MAX_ADVISORY_FINDINGS {
+        return Err(invalid(INVALID_INPUT));
+    }
+    let mut groups: Vec<BTreeSet<String>> = Vec::new();
+    for finding in findings {
+        validate_finding(finding)?;
+        let mut names: BTreeSet<_> = finding.identifier.aliases.iter().cloned().collect();
+        names.insert(finding.identifier.primary.clone());
+        let mut index = 0;
+        while index < groups.len() {
+            if !groups[index].is_disjoint(&names) {
+                names.extend(groups.remove(index));
+                index = 0;
+            } else {
+                index += 1;
+            }
+        }
+        if names.len() > MAX_ADVISORY_ALIASES + 1 {
+            return Err(invalid(INVALID_INPUT));
+        }
+        groups.push(names);
+    }
+    let mut identifiers = Vec::new();
+    for names in groups {
+        let mut names = names.into_iter();
+        let primary = names.next().ok_or_else(|| invalid(INVALID_INPUT))?;
+        identifiers.push(AdvisoryIdentifier::canonical(&primary, names));
+    }
+    identifiers.sort();
+    Ok(identifiers)
+}
+
+fn deduplicate_findings(findings: &[AdvisoryFinding]) -> Result<Vec<AdvisoryFinding>> {
+    let mut result = Vec::new();
+    for identifier in identifier_groups(findings)? {
+        let mut members: Vec<_> = findings
+            .iter()
+            .filter(|finding| identifier.matches(&finding.identifier.primary))
+            .collect();
+        members.sort_by(|left, right| left.identifier.cmp(&right.identifier));
+        let first = members.first().ok_or_else(|| invalid(INVALID_INPUT))?;
+        let mut merged = (**first).clone();
+        merged.identifier = identifier;
+        for member in members.into_iter().skip(1) {
+            for range in &member.affected_ranges {
+                if !merged.affected_ranges.contains(range) {
+                    merged.affected_ranges.push(range.clone());
+                }
+            }
+            for fixed in &member.fixed_versions {
+                if !merged.fixed_versions.contains(fixed) {
+                    merged.fixed_versions.push(fixed.clone());
+                }
+            }
+            for link in &member.links {
+                if !merged.links.contains(link) {
+                    merged.links.push(link.clone());
+                }
+            }
+            if merged.severity != member.severity {
+                merged.severity = AdvisorySeverity::Unavailable;
+            }
+            if merged.source_licence != member.source_licence {
+                return Err(invalid(INVALID_INPUT));
+            }
+        }
+        merged.fixed_versions.sort();
+        merged.links.sort();
+        validate_finding(&merged)?;
+        result.push(merged);
+    }
+    Ok(result)
+}

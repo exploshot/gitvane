@@ -1,3 +1,6 @@
+import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
+import type { ReviewRelationKind } from '@/types/generated/bindings'
+
 export const REVIEW_CANVAS_FILE_WIDTH_PX = 264
 export const REVIEW_CANVAS_FILE_HEIGHT_PX = 60
 export const REVIEW_CANVAS_CARD_WIDTH_PX = 288
@@ -56,3 +59,25 @@ export const REVIEW_CANVAS_PAN_BLOCKED_SELECTOR = [
 ].join(', ')
 
 export const REVIEW_CANVAS_MINIMAP_DOT_PX = 2
+
+export const REVIEW_CANVAS_MAX_RELATION_EDGES = 400
+
+export const REVIEW_CANVAS_RELATION_EDGE_MIN_OPACITY = 0.25
+
+export const REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR = '--gc-review-relation-edge-opacity'
+
+export const REVIEW_CANVAS_RELATION_EDGE_DASH: Readonly<Record<ReviewRelationKind, string>> = {
+  symbolDefUse: 'none',
+  moduleImport: '6 3',
+  testSubject: '2 3',
+  generatedFrom: '10 4',
+  configConsumer: '4 4 1 4',
+  siblingPath: '1 4',
+}
+
+export function reviewRelationKindOpacity(kind: ReviewRelationKind): number {
+  const weight = REVIEW_RELATION_KIND_WEIGHTS[kind]
+  const maxWeight = Math.max(...Object.values(REVIEW_RELATION_KIND_WEIGHTS))
+  return REVIEW_CANVAS_RELATION_EDGE_MIN_OPACITY
+    + (weight / maxWeight) * (1 - REVIEW_CANVAS_RELATION_EDGE_MIN_OPACITY)
+}

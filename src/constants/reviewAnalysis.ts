@@ -103,6 +103,8 @@ export const REVIEW_CONSTELLATION_COPY = {
   noSteps: 'This plan has no reviewable step yet.',
   movedTo: (title: string, step: number, total: number) => `Moved to ${title}, step ${step} of ${total}`,
   foldPreview: (title: string) => `First: ${title}`,
+  relationOverflow: (count: number) => `${counted(count, 'relation edge', 'relation edges')} hidden past the display limit`,
+  relationDropped: (count: number) => `${counted(count, 'relation', 'relations')} dropped for a missing node`,
 } as const
 
 export const REVIEW_CANVAS_ARIA = {

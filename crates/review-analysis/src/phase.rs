@@ -1,4 +1,4 @@
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const PHASE_LOG_PREFIX: &str = "ngg-review-analysis";
 
@@ -11,10 +11,12 @@ impl PhaseTimer {
         Self { started: Instant::now() }
     }
 
-    pub(crate) fn finish(self, phase: &str, units: usize) {
+    pub(crate) fn finish(self, phase: &str, units: usize) -> Duration {
+        let elapsed = self.started.elapsed();
         eprintln!(
             "{PHASE_LOG_PREFIX} phase={phase} elapsed_ms={} units={units}",
-            self.started.elapsed().as_millis()
+            elapsed.as_millis()
         );
+        elapsed
     }
 }

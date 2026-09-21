@@ -11,10 +11,19 @@ import type { ReviewCanvasNodeInput, ReviewCanvasNodeSizes } from '@/composables
 import {
   REVIEW_CANVAS_EXPANDED_CARD_MAX_HEIGHT_PX,
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
+  REVIEW_CANVAS_MAX_RELATION_EDGES,
   REVIEW_CANVAS_PADDING_PX,
 } from '@/constants/reviewCanvas'
+import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
 import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
-import type { ReviewAnalysis, ReviewChangeKind, ReviewDensity, ReviewPriority } from '@/types/generated/bindings'
+import type {
+  ReviewAnalysis,
+  ReviewChangeKind,
+  ReviewDensity,
+  ReviewPriority,
+  ReviewRelation,
+  ReviewRelationKind,
+} from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
@@ -227,6 +236,114 @@ describe('computeReviewCanvasLayout', () => {
   })
 
   it('returns an empty layout for no nodes', () => {
-    expect(computeReviewCanvasLayout([])).toEqual({ nodes: [], edges: [], width: 0, height: 0 })
+    expect(computeReviewCanvasLayout([])).toEqual({ nodes: [], edges: [], relationEdges: [], width: 0, height: 0 })
+  })
+})
+
+const RELATION_ACCEPTANCE_NODE_FLOOR = 20
+const RELATION_ACCEPTANCE_EDGE_FLOOR = 15
+const RELATION_FIXTURE_NODE_COUNT = 26
+const RELATION_FIXTURE_RELATION_COUNT = 21
+const RELATION_FIXTURE_KINDS: readonly ReviewRelationKind[] = [
+  'symbolDefUse',
+  'moduleImport',
+  'testSubject',
+  'generatedFrom',
+  'configConsumer',
+  'siblingPath',
+]
+
+function relationFixtureFileId(index: number): string {
+  return `relation-file-${index}`
+}
+
+function relationFixtureAnalysis(relationCount: number, danglingEndpoint: boolean): ReviewAnalysis {
+  const files = Array.from({ length: RELATION_FIXTURE_NODE_COUNT }, (_, index) => file(relationFixtureFileId(index), 'skim', 'runtime', []))
+  const pairs: (readonly [number, number])[] = []
+  for (let from = 0; from < RELATION_FIXTURE_NODE_COUNT; from += 1) {
+    for (let to = from + 1; to < RELATION_FIXTURE_NODE_COUNT; to += 1) pairs.push([from, to])
+  }
+  const relations: ReviewRelation[] = []
+  let cursor = 0
+  while (relations.length < relationCount) {
+    const pair = pairs[cursor % pairs.length]
+    const kind = RELATION_FIXTURE_KINDS[cursor % RELATION_FIXTURE_KINDS.length]
+    if (pair === undefined || kind === undefined) break
+    relations.push({
+      fromNodeId: { kind: 'file', fileId: relationFixtureFileId(pair[0]) },
+      toNodeId: { kind: 'file', fileId: relationFixtureFileId(pair[1]) },
+      kind,
+      weight: REVIEW_RELATION_KIND_WEIGHTS[kind],
+      evidence: { kind: 'sharedSymbol', symbol: `symbol-${cursor}` },
+    })
+    cursor += 1
+  }
+  if (danglingEndpoint) {
+    relations.push({
+      fromNodeId: { kind: 'file', fileId: relationFixtureFileId(0) },
+      toNodeId: { kind: 'file', fileId: 'relation-file-missing' },
+      kind: 'moduleImport',
+      weight: REVIEW_RELATION_KIND_WEIGHTS.moduleImport,
+      evidence: { kind: 'importSpecifier', specifier: './missing' },
+    })
+  }
+  return reviewAnalysis({
+    scope: { providerKind: 'gitHub', providerAccountId: 'account-1', providerRepositoryId: 'repository-1', pullRequestId: 'pull-request-1', baseOid, headOid },
+    intent: 'Exercise relation edges.',
+    summary: 'A densely connected fixture.',
+    confidence: null,
+    stacks: [{ id: 'relation-stack', title: 'Relation stack', explanation: 'All files.', fileIds: files.map((current) => current.id) }],
+    files,
+    fileTree: [{ stackId: 'relation-stack', tree: { branches: [] } }],
+    relations,
+  })
+}
+
+function relationConstellation(plan: ReviewAnalysis) {
+  const view = useReviewDensity(() => plan, () => '10x', () => [])
+  return buildReviewConstellation(plan, view.visibleFiles.value, view.visibleSections.value, view.foldGroups.value, null)
+}
+
+describe('review relation edges', () => {
+  it('draws relation edges for a fixture with runtime-measured node and relation populations', () => {
+    const plan = relationFixtureAnalysis(RELATION_FIXTURE_RELATION_COUNT, false)
+    expect(plan.files.length).toBeGreaterThanOrEqual(RELATION_ACCEPTANCE_NODE_FLOOR)
+    expect(plan.relations.length).toBeGreaterThanOrEqual(RELATION_ACCEPTANCE_EDGE_FLOOR)
+
+    const constellation = relationConstellation(plan)
+    expect(constellation.nodes.length).toBeGreaterThanOrEqual(RELATION_ACCEPTANCE_NODE_FLOOR)
+    expect(constellation.relations.length).toBeGreaterThanOrEqual(RELATION_ACCEPTANCE_EDGE_FLOOR)
+    expect(constellation.droppedRelationCount).toBe(0)
+
+    const layout = computeReviewCanvasLayout(constellation.nodes, constellation.relations)
+    expect(layout.relationEdges.length).toBeGreaterThanOrEqual(RELATION_ACCEPTANCE_EDGE_FLOOR)
+  })
+
+  it('produces identical relation edges and counts regardless of relation input order', () => {
+    const plan = relationFixtureAnalysis(RELATION_FIXTURE_RELATION_COUNT, false)
+    const forward = relationConstellation(plan)
+    const reversedPlan: ReviewAnalysis = { ...plan, relations: [...plan.relations].reverse() }
+    const backward = relationConstellation(reversedPlan)
+    expect(backward.relations).toEqual(forward.relations)
+    expect(backward.droppedRelationCount).toBe(forward.droppedRelationCount)
+    expect(backward.overflowRelationCount).toBe(forward.overflowRelationCount)
+  })
+
+  it('drops and counts a relation whose endpoint node is absent, without drawing it', () => {
+    const plan = relationFixtureAnalysis(5, true)
+    const constellation = relationConstellation(plan)
+    expect(constellation.droppedRelationCount).toBeGreaterThanOrEqual(1)
+    const missingNodeId = reviewCanvasFileNodeId('relation-file-missing')
+    expect(constellation.relations.some((relation) => relation.fromId === missingNodeId || relation.toId === missingNodeId)).toBe(false)
+  })
+
+  it('bounds rendered relation edges at REVIEW_CANVAS_MAX_RELATION_EDGES and reports the overflow', () => {
+    const requested = REVIEW_CANVAS_MAX_RELATION_EDGES + 25
+    const plan = relationFixtureAnalysis(requested, false)
+    expect(plan.relations.length).toBe(requested)
+    const constellation = relationConstellation(plan)
+    expect(constellation.droppedRelationCount).toBe(0)
+    expect(constellation.relations.length).toBe(REVIEW_CANVAS_MAX_RELATION_EDGES)
+    expect(constellation.overflowRelationCount).toBe(requested - REVIEW_CANVAS_MAX_RELATION_EDGES)
   })
 })

@@ -3,18 +3,21 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 use git2::{IndexAddOption, Repository, Signature};
-use git_engine::{exact_tree_to_tree_review_evidence, ReviewDiffPatchEvidence};
-use review_analysis::analyze_pull_request;
+use git_engine::{
+    exact_tree_to_tree_review_evidence, ReviewDiffFileEvidence, ReviewDiffLineOrigin,
+    ReviewDiffPatchEvidence,
+};
+use review_analysis::{analyze_pull_request, analyze_pull_request_with_rules_and_phase_durations};
+use shared_errors::ReviewOrderRuleSource;
 use shared_types::{
     provider::ProviderKind, DiffSide, ReviewAnalysisInventory, ReviewAnalysisScope,
     ReviewChangeKind, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
-    ReviewPriority,
+    ReviewOrderRuleTable, ReviewPriority,
 };
 use tempfile::TempDir;
 
 const PLAIN_FILE_COUNT: usize = 1_999;
 const PLAIN_FILE_LINES: usize = 50;
-const PLAIN_CHANGED_LINE: usize = 25;
 const DENSE_PATH: &str = "src/dense/hot.rs";
 const DENSE_HUNK_COUNT: usize = 1_000;
 const DENSE_HUNK_STRIDE: usize = 12;
@@ -23,7 +26,17 @@ const MIN_SCALE_FILES: usize = 1_500;
 const MIN_SCALE_HUNKS: usize = 2_400;
 const MIN_SCALE_BASE_LINES: usize = 100_000;
 const MIN_DENSE_HUNKS: usize = 800;
-const MAX_SCALE_ANALYSIS: Duration = Duration::from_secs(90);
+const MIN_PHASE_BUDGET_FILES: usize = 600;
+const MIN_PHASE_BUDGET_CHANGED_LINES: usize = 120_000;
+
+const RELEASE_CEILING_SETUP_MS: u64 = 60;
+const RELEASE_CEILING_AUTHORITATIVE_DIFF_MS: u64 = 250;
+const RELEASE_CEILING_FILE_BUILD_MS: u64 = 450;
+const RELEASE_CEILING_RELATION_GRAPH_MS: u64 = 220;
+const RELEASE_CEILING_STACK_GROUPING_MS: u64 = 40;
+const RELEASE_CEILING_NODE_ORDERING_MS: u64 = 60;
+const RELEASE_CEILING_VALIDATION_MS: u64 = 100;
+const DEBUG_UNOPTIMIZED_SHARED_RUNNER_CEILING_MULTIPLIER: u64 = 20;
 
 const SMALL_DOCS_PATH: &str = "docs/guide.md";
 const SMALL_IMPORTS_PATH: &str = "src/imports.rs";
@@ -99,14 +112,10 @@ fn plain_path(index: usize) -> String {
 }
 
 fn plain_content(index: usize, changed: bool) -> String {
+    let marker = if changed { "new" } else { "old" };
     let mut content = String::new();
     for line in 1..=PLAIN_FILE_LINES {
-        if line == PLAIN_CHANGED_LINE {
-            let marker = if changed { "new" } else { "old" };
-            content.push_str(&format!("let value_{line} = \"{marker} {index}\";\n"));
-        } else {
-            content.push_str(&format!("let shared_{line} = {index};\n"));
-        }
+        content.push_str(&format!("let value_{line}_{index} = \"{marker}\";\n"));
     }
     content
 }
@@ -126,6 +135,32 @@ fn dense_content(changed: bool) -> String {
 
 fn count_lines(content: &str) -> usize {
     content.bytes().filter(|byte| *byte == b'\n').count()
+}
+
+fn count_changed_lines(evidence: &[ReviewDiffFileEvidence]) -> usize {
+    evidence
+        .iter()
+        .map(|file| match &file.patch {
+            ReviewDiffPatchEvidence::Available { hunks } => hunks
+                .iter()
+                .flat_map(|hunk| hunk.lines.iter())
+                .filter(|line| {
+                    matches!(
+                        line.origin,
+                        ReviewDiffLineOrigin::Addition
+                            | ReviewDiffLineOrigin::AdditionNoNewline
+                            | ReviewDiffLineOrigin::Deletion
+                            | ReviewDiffLineOrigin::DeletionNoNewline
+                    )
+                })
+                .count(),
+            ReviewDiffPatchEvidence::Unavailable { .. } => 0,
+        })
+        .sum()
+}
+
+fn debug_ceiling(release_ms: u64) -> Duration {
+    Duration::from_millis(release_ms * DEBUG_UNOPTIMIZED_SHARED_RUNNER_CEILING_MULTIPLIER)
 }
 
 fn scale_fixture() -> Fixture {
@@ -200,6 +235,7 @@ fn analyzes_two_thousand_files_without_rereading_a_revision_per_hunk() {
             ReviewDiffPatchEvidence::Unavailable { .. } => 0,
         })
         .sum::<usize>();
+    let changed_line_total = count_changed_lines(&evidence);
 
     assert!(
         fixture.base_line_count >= MIN_SCALE_BASE_LINES,
@@ -215,9 +251,25 @@ fn analyzes_two_thousand_files_without_rereading_a_revision_per_hunk() {
         hunk_total >= MIN_SCALE_HUNKS,
         "scale fixture diff holds {hunk_total} hunks; expected at least {MIN_SCALE_HUNKS}"
     );
+    assert!(
+        evidence.len() >= MIN_PHASE_BUDGET_FILES,
+        "phase budget fixture holds {} files; expected at least {MIN_PHASE_BUDGET_FILES}",
+        evidence.len()
+    );
+    assert!(
+        changed_line_total >= MIN_PHASE_BUDGET_CHANGED_LINES,
+        "phase budget fixture holds {changed_line_total} changed lines; expected at least \
+         {MIN_PHASE_BUDGET_CHANGED_LINES}"
+    );
 
     let started = Instant::now();
-    let analysis = analyze_pull_request(repo_path, &fixture.inventory).expect("analyze at scale");
+    let (analysis, durations) = analyze_pull_request_with_rules_and_phase_durations(
+        repo_path,
+        &fixture.inventory,
+        &ReviewOrderRuleTable::default(),
+        &ReviewOrderRuleSource::Global,
+    )
+    .expect("analyze at scale");
     let elapsed = started.elapsed();
 
     let dense_sections = analysis
@@ -240,10 +292,52 @@ fn analyzes_two_thousand_files_without_rereading_a_revision_per_hunk() {
     );
     assert_eq!(analysis.files.len(), evidence.len());
     assert_eq!(section_total, hunk_total);
+
+    let phase_ceilings = [
+        ("setup", durations.setup, RELEASE_CEILING_SETUP_MS),
+        ("authoritative-diff", durations.authoritative_diff, RELEASE_CEILING_AUTHORITATIVE_DIFF_MS),
+        ("file-build", durations.file_build, RELEASE_CEILING_FILE_BUILD_MS),
+        ("relation-graph", durations.relation_graph, RELEASE_CEILING_RELATION_GRAPH_MS),
+        ("stack-grouping", durations.stack_grouping, RELEASE_CEILING_STACK_GROUPING_MS),
+        ("node-ordering", durations.node_ordering, RELEASE_CEILING_NODE_ORDERING_MS),
+        ("validation", durations.validation, RELEASE_CEILING_VALIDATION_MS),
+    ];
+    for (phase_name, measured, release_ceiling_ms) in phase_ceilings {
+        let ceiling = debug_ceiling(release_ceiling_ms);
+        assert!(
+            measured < ceiling,
+            "phase {phase_name} took {measured:?}; debug-build ceiling is {ceiling:?} \
+             ({release_ceiling_ms} ms release target x{DEBUG_UNOPTIMIZED_SHARED_RUNNER_CEILING_MULTIPLIER})"
+        );
+    }
+
+    let release_total_ms = RELEASE_CEILING_SETUP_MS
+        + RELEASE_CEILING_AUTHORITATIVE_DIFF_MS
+        + RELEASE_CEILING_FILE_BUILD_MS
+        + RELEASE_CEILING_RELATION_GRAPH_MS
+        + RELEASE_CEILING_STACK_GROUPING_MS
+        + RELEASE_CEILING_NODE_ORDERING_MS
+        + RELEASE_CEILING_VALIDATION_MS;
+    let total_ceiling = debug_ceiling(release_total_ms);
+    let total_measured = durations.setup
+        + durations.authoritative_diff
+        + durations.file_build
+        + durations.relation_graph
+        + durations.stack_grouping
+        + durations.node_ordering
+        + durations.validation;
     assert!(
-        elapsed < MAX_SCALE_ANALYSIS,
-        "analysis of {} files and {hunk_total} hunks took {elapsed:?}; budget is {MAX_SCALE_ANALYSIS:?}",
-        analysis.files.len()
+        total_measured < total_ceiling,
+        "phase total took {total_measured:?}; debug-build ceiling is {total_ceiling:?} \
+         ({release_total_ms} ms release target x{DEBUG_UNOPTIMIZED_SHARED_RUNNER_CEILING_MULTIPLIER}); wall-clock elapsed \
+         was {elapsed:?}"
+    );
+    assert!(
+        elapsed < total_ceiling,
+        "wall-clock elapsed for the whole entry point was {elapsed:?}; debug-build ceiling \
+         derived from the named phases is {total_ceiling:?} ({release_total_ms} ms release \
+         target x{DEBUG_UNOPTIMIZED_SHARED_RUNNER_CEILING_MULTIPLIER}); phase total measured \
+         was {total_measured:?}"
     );
 }
 

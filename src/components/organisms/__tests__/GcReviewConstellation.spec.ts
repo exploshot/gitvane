@@ -17,13 +17,17 @@ import {
 } from '@/constants/reviewAnalysis'
 import {
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
+  REVIEW_CANVAS_MAX_RELATION_EDGES,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
+  REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
   REVIEW_CANVAS_WINDOW_THRESHOLD,
   REVIEW_CANVAS_ZOOM_STEP,
+  reviewRelationKindOpacity,
 } from '@/constants/reviewCanvas'
+import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
 import { pointerEvent } from '@/tests/support/pointerEvents'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, ReviewAnalysis, ReviewDensity, ReviewFile, ReviewNodeId } from '@/types/generated/bindings'
+import type { DiffFile, ReviewAnalysis, ReviewDensity, ReviewFile, ReviewNodeId, ReviewRelation } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
@@ -151,6 +155,20 @@ function analysis(): ReviewAnalysis {
   })
 }
 
+const RELATION_EDGE_TEST_KIND = 'siblingPath'
+
+function analysisWithRelation(): ReviewAnalysis {
+  const plan = analysis()
+  const relations: readonly ReviewRelation[] = [{
+    fromNodeId: { kind: 'file', fileId: 'runtime' },
+    toNodeId: { kind: 'file', fileId: 'docs' },
+    kind: RELATION_EDGE_TEST_KIND,
+    weight: REVIEW_RELATION_KIND_WEIGHTS[RELATION_EDGE_TEST_KIND],
+    evidence: { kind: 'sharedSymbol', symbol: 'shared' },
+  }]
+  return { ...plan, relations }
+}
+
 function largeFile(index: number): ReviewFile {
   const path = `src/module-${index}.ts`
   return reviewFile({
@@ -166,6 +184,40 @@ function largeFile(index: number): ReviewFile {
       branches: [],
     },
   })
+}
+
+function droppedRelationAnalysis(): ReviewAnalysis {
+  const plan = analysis()
+  const relations: readonly ReviewRelation[] = [{
+    fromNodeId: { kind: 'file', fileId: 'runtime' },
+    toNodeId: { kind: 'file', fileId: 'missing' },
+    kind: RELATION_EDGE_TEST_KIND,
+    weight: REVIEW_RELATION_KIND_WEIGHTS[RELATION_EDGE_TEST_KIND],
+    evidence: { kind: 'sharedSymbol', symbol: 'shared' },
+  }]
+  return { ...plan, relations }
+}
+
+function overflowRelationAnalysis(): ReviewAnalysis {
+  const plan = largeAnalysis()
+  const files = plan.files
+  const relations: ReviewRelation[] = []
+  const requested = REVIEW_CANVAS_MAX_RELATION_EDGES + 1
+  for (let from = 0; from < files.length && relations.length < requested; from += 1) {
+    for (let to = from + 1; to < files.length && relations.length < requested; to += 1) {
+      const fromFile = files[from]
+      const toFile = files[to]
+      if (fromFile === undefined || toFile === undefined) continue
+      relations.push({
+        fromNodeId: { kind: 'file', fileId: fromFile.id },
+        toNodeId: { kind: 'file', fileId: toFile.id },
+        kind: RELATION_EDGE_TEST_KIND,
+        weight: REVIEW_RELATION_KIND_WEIGHTS[RELATION_EDGE_TEST_KIND],
+        evidence: { kind: 'sharedSymbol', symbol: `symbol-${from}-${to}` },
+      })
+    }
+  }
+  return { ...plan, relations }
 }
 
 function largeAnalysis(): ReviewAnalysis {
@@ -481,6 +533,38 @@ describe('GcReviewConstellation', () => {
     const pannedTranslate = stageTranslate(wrapper)
     expect(pannedTranslate.x).toBeCloseTo(zoomedTranslate.x)
     expect(pannedTranslate.y).toBeCloseTo(zoomedTranslate.y - WHEEL_DELTA_PX)
+  })
+
+  it('drives relation-edge opacity through a custom property so the active class always wins', async () => {
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: analysisWithRelation(), density: '10x' } })
+    const edge = wrapper.get('.review-constellation-relation-edge')
+    const style = edge.attributes('style') ?? ''
+    expect(style).not.toMatch(/(?:^|;)\s*opacity\s*:/)
+    expect(style).toContain(`${REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR}:`)
+    expect(style).toContain(String(reviewRelationKindOpacity(RELATION_EDGE_TEST_KIND)))
+    const runtimeNode = wrapper.get('[data-review-canvas-node="file:runtime"]')
+    await runtimeNode.trigger('mouseenter')
+    expect(edge.classes()).toContain('active')
+    expect(edge.attributes('style')).toBe(style)
+  })
+
+  it('carries no relation-status line when nothing was dropped or overflowed', () => {
+    const wrapper = canvas()
+    expect(wrapper.findAll('[data-review-canvas-relation-status]')).toHaveLength(0)
+  })
+
+  it('announces a relation dropped for a missing endpoint through the status convention', () => {
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: droppedRelationAnalysis(), density: '10x' } })
+    const status = wrapper.get('[data-review-canvas-relation-status]')
+    expect(status.attributes('role')).toBe('status')
+    expect(status.text()).toBe(REVIEW_CONSTELLATION_COPY.relationDropped(1))
+  })
+
+  it('announces relation edges hidden past the render cap through the status convention', () => {
+    const wrapper = mount(GcReviewConstellation, { props: { analysis: overflowRelationAnalysis(), density: '10x' } })
+    const status = wrapper.get('[data-review-canvas-relation-status]')
+    expect(status.attributes('role')).toBe('status')
+    expect(status.text()).toBe(REVIEW_CONSTELLATION_COPY.relationOverflow(1))
   })
 
   it('carries no glyph pager and no floating step cluster', () => {

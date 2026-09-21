@@ -1,5 +1,6 @@
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 
 mod graph;
 mod ordering;
@@ -46,6 +47,7 @@ const BASE_REVISION_SIDE: &str = "base";
 const HEAD_REVISION_SIDE: &str = "head";
 const ANCHOR_PATH_UNAVAILABLE: &str = "review anchor path is unavailable";
 const ANCHOR_REVISION_UNAVAILABLE: &str = "review anchor revision is unavailable";
+const SETUP_PHASE: &str = "analyze-setup";
 const AUTHORITATIVE_DIFF_PHASE: &str = "analyze-authoritative-diff";
 const FILE_BUILD_PHASE: &str = "analyze-file-build";
 const RELATION_GRAPH_PHASE: &str = "analyze-relation-graph";
@@ -795,6 +797,17 @@ fn assemble(
     Ok((stacks, files, trees))
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct ReviewAnalysisPhaseDurations {
+    pub setup: Duration,
+    pub authoritative_diff: Duration,
+    pub file_build: Duration,
+    pub relation_graph: Duration,
+    pub stack_grouping: Duration,
+    pub node_ordering: Duration,
+    pub validation: Duration,
+}
+
 pub fn analyze_pull_request(
     repo_path: &str,
     inventory: &ReviewAnalysisInventory,
@@ -813,14 +826,31 @@ pub fn analyze_pull_request_with_rules(
     rule_table: &ReviewOrderRuleTable,
     table_source: &ReviewOrderRuleSource,
 ) -> Result<ReviewAnalysis> {
+    analyze_pull_request_with_rules_and_phase_durations(
+        repo_path,
+        inventory,
+        rule_table,
+        table_source,
+    )
+    .map(|(analysis, _durations)| analysis)
+}
+
+pub fn analyze_pull_request_with_rules_and_phase_durations(
+    repo_path: &str,
+    inventory: &ReviewAnalysisInventory,
+    rule_table: &ReviewOrderRuleTable,
+    table_source: &ReviewOrderRuleSource,
+) -> Result<(ReviewAnalysis, ReviewAnalysisPhaseDurations)> {
+    let setup_phase = PhaseTimer::start();
     validate_inventory_fence(inventory)?;
     let rule_table = rule_table.validated(table_source)?;
-    let diff_phase = PhaseTimer::start();
-    let diff = authoritative_diff(repo_path, inventory)?;
-    diff_phase.finish(AUTHORITATIVE_DIFF_PHASE, diff.len());
     let source = RevisionBlobSource::open(repo_path)?;
     let base_reader = source.revision(&inventory.scope.base_oid)?;
     let head_reader = source.revision(&inventory.scope.head_oid)?;
+    let setup_duration = setup_phase.finish(SETUP_PHASE, inventory.files.len());
+    let diff_phase = PhaseTimer::start();
+    let diff = authoritative_diff(repo_path, inventory)?;
+    let authoritative_diff_duration = diff_phase.finish(AUTHORITATIVE_DIFF_PHASE, diff.len());
     let build_phase = PhaseTimer::start();
     let mut drafts = Vec::with_capacity(inventory.files.len());
     for inventory_file in &inventory.files {
@@ -839,19 +869,19 @@ pub fn analyze_pull_request_with_rules(
         return Err(invalid("authoritative diff contains unconsumed files"));
     }
     drafts.sort_by(|left, right| left.facts.path.cmp(&right.facts.path));
-    build_phase.finish(FILE_BUILD_PHASE, drafts.len());
+    let file_build_duration = build_phase.finish(FILE_BUILD_PHASE, drafts.len());
 
     let facts = drafts.iter().map(|draft| draft.facts.clone()).collect::<Vec<_>>();
     let graph_phase = PhaseTimer::start();
     let graph = graph::build(&facts, rule_table)?;
-    graph_phase.finish(RELATION_GRAPH_PHASE, graph.nodes.len());
+    let relation_graph_duration = graph_phase.finish(RELATION_GRAPH_PHASE, graph.nodes.len());
     let grouping_phase = PhaseTimer::start();
     let groups = stacks::group(&graph, rule_table)?;
-    grouping_phase.finish(STACK_GROUPING_PHASE, groups.len());
+    let stack_grouping_duration = grouping_phase.finish(STACK_GROUPING_PHASE, groups.len());
     let ordering_phase = PhaseTimer::start();
     let scored = score_all(&graph, rule_table)?;
     let (stacks, files, file_tree) = assemble(&drafts, &graph, &groups, &scored, rule_table)?;
-    ordering_phase.finish(NODE_ORDERING_PHASE, graph.nodes.len());
+    let node_ordering_duration = ordering_phase.finish(NODE_ORDERING_PHASE, graph.nodes.len());
 
     let file_count = files.len();
     let stack_count = stacks.len();
@@ -882,8 +912,18 @@ pub fn analyze_pull_request_with_rules(
         &diff,
         AnchorVerification::Trusted,
     )?;
-    validation_phase.finish(ANALYSIS_VALIDATION_PHASE, analysis.files.len());
-    Ok(analysis)
+    let validation_duration =
+        validation_phase.finish(ANALYSIS_VALIDATION_PHASE, analysis.files.len());
+    let durations = ReviewAnalysisPhaseDurations {
+        setup: setup_duration,
+        authoritative_diff: authoritative_diff_duration,
+        file_build: file_build_duration,
+        relation_graph: relation_graph_duration,
+        stack_grouping: stack_grouping_duration,
+        node_ordering: node_ordering_duration,
+        validation: validation_duration,
+    };
+    Ok((analysis, durations))
 }
 
 fn side_key(side: DiffSide) -> u8 {

@@ -8,7 +8,8 @@ import {
   REVIEW_PRIORITY_LABELS,
   REVIEW_PRIORITY_ORDER,
 } from '@/constants/reviewAnalysis'
-import { reviewAnalysis } from '@/tests/support/reviewAnalysisFixtures'
+import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
+import { reviewAnalysis, reviewNodeRanking } from '@/tests/support/reviewAnalysisFixtures'
 import type {
   ReviewAnalysis,
   ReviewChangeKind,
@@ -140,5 +141,48 @@ describe('useReviewDensity', () => {
     expect(empty.foldGroups.value).toHaveLength(0)
     expect(empty.foldedCount.value).toBe(0)
     expect(empty.visibleCount.value).toBe(0)
+  })
+
+  it('keeps only the skim node with a primary-relation neighbor visible at 1x, folding the unrelated skim node', () => {
+    const plan = reviewAnalysis({
+      scope: { providerKind: 'gitHub', providerAccountId: 'account-1', providerRepositoryId: 'repository-1', pullRequestId: 'pull-request-1', baseOid, headOid },
+      intent: 'Confirm the relation-based fold exception.',
+      summary: 'A primary file with two skim neighbors, one related.',
+      confidence: null,
+      stacks: [{ id: 'stack', title: 'Stack', explanation: 'One stack.', fileIds: ['runtime', 'linked-skim', 'isolated-skim'] }],
+      files: [
+        file('runtime', 'primary', 'runtime', []),
+        file('linked-skim', 'skim', 'generated', []),
+        file('isolated-skim', 'skim', 'generated', []),
+      ],
+      fileTree: [{ stackId: 'stack', tree: { branches: [] } }],
+      relations: [{
+        fromNodeId: { kind: 'file', fileId: 'linked-skim' },
+        toNodeId: { kind: 'file', fileId: 'runtime' },
+        kind: 'moduleImport',
+        weight: REVIEW_RELATION_KIND_WEIGHTS.moduleImport,
+        evidence: { kind: 'importSpecifier', specifier: './runtime' },
+      }],
+    })
+    const balanced = useReviewDensity(() => plan, () => '1x', () => [])
+    expect([...balanced.visibleFileIds.value]).toEqual(['runtime', 'linked-skim'])
+    expect(balanced.foldGroups.value.flatMap((group) => group.nodeIds)).toEqual([{ kind: 'file', fileId: 'isolated-skim' }])
+  })
+
+  it('keeps the stack spine, the earliest contract-role node, visible at 0.1x despite non-primary priority', () => {
+    const plan = reviewAnalysis({
+      scope: { providerKind: 'gitHub', providerAccountId: 'account-1', providerRepositoryId: 'repository-1', pullRequestId: 'pull-request-1', baseOid, headOid },
+      intent: 'Confirm the spine fold exception.',
+      summary: 'A stack whose earliest contract-role node must remain visible.',
+      confidence: null,
+      stacks: [{ id: 'stack', title: 'Stack', explanation: 'One stack.', fileIds: ['contract-file', 'other-file'] }],
+      files: [
+        { ...file('contract-file', 'secondary', 'runtime', []), ranking: reviewNodeRanking({ role: 'contract', orderRank: 0 }) },
+        { ...file('other-file', 'secondary', 'runtime', []), ranking: reviewNodeRanking({ role: 'isolated', orderRank: 1 }) },
+      ],
+      fileTree: [{ stackId: 'stack', tree: { branches: [] } }],
+    })
+    const essentials = useReviewDensity(() => plan, () => '0.1x', () => [])
+    expect([...essentials.visibleFileIds.value]).toEqual(['contract-file'])
   })
 })

@@ -19,6 +19,7 @@ import type {
   ReviewCanvasMinimapNode,
   ReviewCanvasNode,
   ReviewCanvasNodeSize,
+  ReviewCanvasRelationEdge,
 } from '@/composables/useReviewConstellationLayout'
 import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
@@ -38,9 +39,12 @@ import {
   REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX,
   REVIEW_CANVAS_MAX_RENDERED_NODES,
   REVIEW_CANVAS_MINIMAP,
+  REVIEW_CANVAS_RELATION_EDGE_DASH,
+  REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR,
   REVIEW_CANVAS_SIMPLIFY_ZOOM,
   REVIEW_CANVAS_WINDOW_THRESHOLD,
   REVIEW_CANVAS_ZOOM_STEP,
+  reviewRelationKindOpacity,
 } from '@/constants/reviewCanvas'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import type {
@@ -119,6 +123,7 @@ const stepIndex = ref(0)
 const announcement = ref('')
 const sourceFileIds = ref<readonly string[]>([])
 const canvasRef = ref<HTMLElement | null>(null)
+const hoveredNodeId = ref<string | null>(null)
 
 const view = useReviewDensity(() => props.analysis, () => props.density, () => props.expandedNodes)
 const nodeSizes = computed<ReadonlyMap<string, ReviewCanvasNodeSize>>(() => {
@@ -237,6 +242,8 @@ const placedCards = computed<readonly PlacedCard[]>(() => {
 const visibleNodeIds = computed(() => new Set(visibleNodes.value.map((node) => node.id)))
 const visibleEdges = computed(() => layout.value.edges.filter((edge) =>
   visibleNodeIds.value.has(edge.parentId) || visibleNodeIds.value.has(edge.childId)))
+const visibleRelationEdges = computed(() => layout.value.relationEdges.filter((edge) =>
+  visibleNodeIds.value.has(edge.fromId) || visibleNodeIds.value.has(edge.toId)))
 
 const activeEdgeIds = computed(() => {
   const active = new Set<string>()
@@ -251,6 +258,29 @@ const activeEdgeIds = computed(() => {
   return active
 })
 
+const focusedNodeId = computed(() => hoveredNodeId.value ?? currentStepId.value)
+
+const activeRelationEdgeIds = computed(() => {
+  const focusId = focusedNodeId.value
+  if (focusId === null) return new Set<string>()
+  const active = new Set<string>()
+  for (const edge of layout.value.relationEdges) {
+    if (edge.fromId === focusId || edge.toId === focusId) active.add(edge.id)
+  }
+  return active
+})
+
+function setHoveredNode(nodeId: string | null): void {
+  hoveredNodeId.value = nodeId
+}
+
+function relationEdgeStyle(edge: ReviewCanvasRelationEdge): Record<string, string> {
+  return {
+    strokeDasharray: REVIEW_CANVAS_RELATION_EDGE_DASH[edge.kind],
+    [REVIEW_CANVAS_RELATION_EDGE_OPACITY_VAR]: String(reviewRelationKindOpacity(edge.kind)),
+  }
+}
+
 const minimapNodes = computed<readonly ReviewCanvasMinimapNode[]>(() => layout.value.nodes.map((node) => ({
   id: node.id,
   x: node.x,
@@ -260,6 +290,13 @@ const minimapNodes = computed<readonly ReviewCanvasMinimapNode[]>(() => layout.v
   priority: priorityByNodeId.value.get(node.id) ?? 'skim',
 })))
 const minimapVisible = computed(() => layout.value.nodes.length >= REVIEW_CANVAS_MINIMAP.minNodes)
+
+const relationDiagnostics = computed<readonly string[]>(() => {
+  const messages: string[] = []
+  if (constellation.value.overflowRelationCount > 0) messages.push(copy.relationOverflow(constellation.value.overflowRelationCount))
+  if (constellation.value.droppedRelationCount > 0) messages.push(copy.relationDropped(constellation.value.droppedRelationCount))
+  return messages
+})
 
 const stageStyle = computed(() => ({
   width: `${layout.value.width}px`,
@@ -615,6 +652,14 @@ defineExpose({
               :d="detailedEdges ? edge.path : edge.straightPath"
               :marker-end="detailedEdges ? 'url(#review-constellation-arrow)' : undefined"
             />
+            <path
+              v-for="edge in visibleRelationEdges"
+              :key="edge.id"
+              class="review-constellation-relation-edge"
+              :class="[`review-constellation-relation-edge-${edge.kind}`, { active: activeRelationEdgeIds.has(edge.id) }]"
+              :style="relationEdgeStyle(edge)"
+              :d="edge.path"
+            />
           </svg>
           <div
             v-for="placed in placedCards"
@@ -631,6 +676,8 @@ defineExpose({
             :tabindex="placed.node.id === currentStepId ? 0 : -1"
             :style="nodeStyle(placed.node)"
             @keydown="onNodeKeydown(placed.node.id, $event)"
+            @mouseenter="setHoveredNode(placed.node.id)"
+            @mouseleave="setHoveredNode(null)"
           >
             <div
               v-if="placed.card.kind === 'file'"
@@ -727,6 +774,13 @@ defineExpose({
             @center="centerFromMinimap"
           />
           <p class="review-constellation-step" data-review-canvas-pill :aria-label="positionLabel">{{ stepCounter }}</p>
+          <p
+            v-for="message in relationDiagnostics"
+            :key="message"
+            class="review-constellation-relation-status"
+            role="status"
+            data-review-canvas-relation-status
+          >{{ message }}</p>
         </div>
       </template>
     </section>
@@ -844,6 +898,16 @@ defineExpose({
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
 }
+.review-constellation-relation-status {
+  justify-self: start;
+  border: var(--gc-size-1) solid var(--gc-bd);
+  border-radius: var(--gc-review-overlay-radius);
+  background: var(--gc-review-overlay-bg);
+  padding: var(--gc-size-2) var(--gc-size-8);
+  color: var(--gc-tx3);
+  font-size: var(--gc-size-11_5);
+  pointer-events: auto;
+}
 .review-constellation-edges { position: absolute; inset: 0; pointer-events: none; }
 .review-constellation-edge {
   fill: none;
@@ -858,6 +922,22 @@ defineExpose({
   opacity: 1;
 }
 .review-constellation-arrow path { fill: var(--gc-review-edge); stroke: none; }
+.review-constellation-relation-edge {
+  fill: none;
+  stroke: var(--gc-review-edge);
+  stroke-width: var(--gc-size-1);
+  stroke-linecap: round;
+  opacity: var(--gc-review-relation-edge-opacity);
+  transition: opacity var(--gc-review-motion) ease-out, stroke var(--gc-review-motion) ease-out;
+}
+.review-constellation-relation-edge.active {
+  stroke: var(--gc-review-edge-active);
+  stroke-width: var(--gc-size-1_5);
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-constellation-relation-edge { transition: none; }
+}
 .review-constellation-node {
   position: absolute;
   display: flex;

@@ -11,11 +11,22 @@ import {
   REVIEW_CANVAS_FILE_WIDTH_PX,
   REVIEW_CANVAS_FOLD_HEIGHT_PX,
   REVIEW_CANVAS_FOLD_WIDTH_PX,
+  REVIEW_CANVAS_MAX_RELATION_EDGES,
   REVIEW_CANVAS_PADDING_PX,
   REVIEW_CANVAS_ROW_GAP_PX,
 } from '@/constants/reviewCanvas'
+import { REVIEW_ROLE_RANK } from '@/constants/reviewOrder'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
-import type { ReviewAnalysis, ReviewFile, ReviewPriority, ReviewSection } from '@/types/generated/bindings'
+import type {
+  ReviewAnalysis,
+  ReviewFile,
+  ReviewNodeId,
+  ReviewPriority,
+  ReviewRelation,
+  ReviewRelationKind,
+  ReviewSection,
+  ReviewStackTree,
+} from '@/types/generated/bindings'
 
 export interface ReviewCanvasMinimapNode {
   id: string
@@ -35,6 +46,7 @@ export interface ReviewCanvasNodeInput {
   kind: ReviewCanvasNodeKind
   width: number
   height: number
+  roleRank: number
 }
 
 export interface ReviewCanvasNode extends ReviewCanvasNodeInput {
@@ -51,6 +63,21 @@ export interface ReviewCanvasEdge {
   straightPath: string
 }
 
+export interface ReviewCanvasRelationInput {
+  id: string
+  fromId: string
+  toId: string
+  kind: ReviewRelationKind
+}
+
+export interface ReviewCanvasRelationEdge {
+  id: string
+  fromId: string
+  toId: string
+  kind: ReviewRelationKind
+  path: string
+}
+
 export interface ReviewCanvasNodeSize {
   width: number
   height: number
@@ -63,6 +90,7 @@ const NO_NODE_SIZE_OVERRIDES: ReviewCanvasNodeSizes = new Map<string, ReviewCanv
 export interface ReviewCanvasLayout {
   nodes: readonly ReviewCanvasNode[]
   edges: readonly ReviewCanvasEdge[]
+  relationEdges: readonly ReviewCanvasRelationEdge[]
   width: number
   height: number
 }
@@ -94,6 +122,9 @@ export interface ReviewConstellation {
   cards: ReadonlyMap<string, ReviewCanvasCard>
   steps: readonly string[]
   fileNodeIds: readonly string[]
+  relations: readonly ReviewCanvasRelationInput[]
+  droppedRelationCount: number
+  overflowRelationCount: number
 }
 
 export function reviewCanvasFileNodeId(fileId: string): string {
@@ -108,8 +139,44 @@ export function reviewCanvasFoldNodeId(groupId: string): string {
   return `fold:${groupId}`
 }
 
+const RELATION_SORT_KEY_SEPARATOR = '\x1f'
+
+function relationEndpointNodeId(nodeId: ReviewNodeId): string {
+  return nodeId.kind === 'file'
+    ? reviewCanvasFileNodeId(nodeId.fileId)
+    : reviewCanvasSectionNodeId(nodeId.fileId, nodeId.sectionId)
+}
+
+function relationSortKey(relation: ReviewCanvasRelationInput): string {
+  return `${relation.fromId}${RELATION_SORT_KEY_SEPARATOR}${relation.toId}${RELATION_SORT_KEY_SEPARATOR}${relation.kind}`
+}
+
+interface BuiltRelations {
+  relations: readonly ReviewCanvasRelationInput[]
+  droppedRelationCount: number
+  overflowRelationCount: number
+}
+
+function buildRelations(relations: readonly ReviewRelation[], nodeIds: ReadonlySet<string>): BuiltRelations {
+  let droppedRelationCount = 0
+  const survivors: ReviewCanvasRelationInput[] = []
+  for (const relation of relations) {
+    const fromId = relationEndpointNodeId(relation.fromNodeId)
+    const toId = relationEndpointNodeId(relation.toNodeId)
+    if (!nodeIds.has(fromId) || !nodeIds.has(toId)) {
+      droppedRelationCount += 1
+      continue
+    }
+    survivors.push({ id: `relation:${fromId}->${toId}:${relation.kind}`, fromId, toId, kind: relation.kind })
+  }
+  survivors.sort((left, right) => relationSortKey(left).localeCompare(relationSortKey(right)))
+  const overflowRelationCount = Math.max(0, survivors.length - REVIEW_CANVAS_MAX_RELATION_EDGES)
+  const bounded = overflowRelationCount > 0 ? survivors.slice(0, REVIEW_CANVAS_MAX_RELATION_EDGES) : survivors
+  return { relations: bounded, droppedRelationCount, overflowRelationCount }
+}
+
 function emptyLayout(): ReviewCanvasLayout {
-  return { nodes: [], edges: [], width: 0, height: 0 }
+  return { nodes: [], edges: [], relationEdges: [], width: 0, height: 0 }
 }
 
 function childrenByParent(nodes: readonly ReviewCanvasNodeInput[]): Map<string | null, ReviewCanvasNodeInput[]> {
@@ -144,7 +211,18 @@ function straightEdgePath(parent: ReviewCanvasNode, child: ReviewCanvasNode): st
   return `M ${startX} ${startY} L ${endX} ${endY}`
 }
 
-export function computeReviewCanvasLayout(inputs: readonly ReviewCanvasNodeInput[]): ReviewCanvasLayout {
+function relationEdgePath(from: ReviewCanvasNode, to: ReviewCanvasNode): string {
+  const startX = from.x + from.width / 2
+  const startY = from.y + from.height / 2
+  const endX = to.x + to.width / 2
+  const endY = to.y + to.height / 2
+  return `M ${startX} ${startY} L ${endX} ${endY}`
+}
+
+export function computeReviewCanvasLayout(
+  inputs: readonly ReviewCanvasNodeInput[],
+  relations: readonly ReviewCanvasRelationInput[] = [],
+): ReviewCanvasLayout {
   if (inputs.length === 0) return emptyLayout()
   const children = childrenByParent(inputs)
   const byId = new Map(inputs.map((node) => [node.id, node]))
@@ -155,7 +233,7 @@ export function computeReviewCanvasLayout(inputs: readonly ReviewCanvasNodeInput
     order.push(id)
     for (const child of children.get(id) ?? []) walk(child.id, depth + 1)
   }
-  for (const root of children.get(null) ?? []) walk(root.id, 0)
+  for (const root of children.get(null) ?? []) walk(root.id, root.roleRank)
 
   const rowHeights = new Map<number, number>()
   for (const id of order) {
@@ -235,7 +313,22 @@ export function computeReviewCanvasLayout(inputs: readonly ReviewCanvasNodeInput
       straightPath: straightEdgePath(parent, node),
     })
   }
-  return { nodes, edges, width, height }
+
+  const relationEdges: ReviewCanvasRelationEdge[] = []
+  for (const relation of relations) {
+    const from = placed.get(relation.fromId)
+    const to = placed.get(relation.toId)
+    if (from === undefined || to === undefined) continue
+    relationEdges.push({
+      id: relation.id,
+      fromId: relation.fromId,
+      toId: relation.toId,
+      kind: relation.kind,
+      path: relationEdgePath(from, to),
+    })
+  }
+
+  return { nodes, edges, relationEdges, width, height }
 }
 
 function sectionParents(file: ReviewFile): Map<string, string> {
@@ -247,6 +340,22 @@ function sectionParents(file: ReviewFile): Map<string, string> {
 function sectionOrders(file: ReviewFile): Map<string, number> {
   const orders = new Map<string, number>()
   for (const branch of file.sectionTree?.branches ?? []) orders.set(branch.childId, branch.order)
+  return orders
+}
+
+function fileTreeParents(fileTree: readonly ReviewStackTree[]): Map<string, string> {
+  const parents = new Map<string, string>()
+  for (const stackTree of fileTree) {
+    for (const branch of stackTree.tree.branches) parents.set(branch.childId, branch.parentId)
+  }
+  return parents
+}
+
+function fileTreeOrders(fileTree: readonly ReviewStackTree[]): Map<string, number> {
+  const orders = new Map<string, number>()
+  for (const stackTree of fileTree) {
+    for (const branch of stackTree.tree.branches) orders.set(branch.childId, branch.order)
+  }
   return orders
 }
 
@@ -263,17 +372,32 @@ export function buildReviewConstellation(
   const cards = new Map<string, ReviewCanvasCard>()
   const steps: string[] = []
   const fileNodeIds: string[] = []
-  if (analysis === null) return { nodes, cards, steps, fileNodeIds }
+  if (analysis === null) {
+    return { nodes, cards, steps, fileNodeIds, relations: [], droppedRelationCount: 0, overflowRelationCount: 0 }
+  }
 
   const stackFileIds = selectedStackId === null
     ? null
     : new Set(analysis.stacks.find((stack) => stack.id === selectedStackId)?.fileIds ?? [])
   const files = stackFileIds === null ? visibleFiles : visibleFiles.filter((file) => stackFileIds.has(file.id))
   const fileIds = new Set(files.map((file) => file.id))
+  const fileParents = fileTreeParents(analysis.fileTree)
+  const fileOrders = fileTreeOrders(analysis.fileTree)
 
   files.forEach((file, index) => {
     const id = reviewCanvasFileNodeId(file.id)
-    nodes.push({ id, parentId: null, order: index, kind: 'file', ...sizeOf(id, REVIEW_CANVAS_FILE_WIDTH_PX, REVIEW_CANVAS_FILE_HEIGHT_PX) })
+    const parentFileId = fileParents.get(file.id)
+    const parentId = parentFileId !== undefined && fileIds.has(parentFileId)
+      ? reviewCanvasFileNodeId(parentFileId)
+      : null
+    nodes.push({
+      id,
+      parentId,
+      order: fileOrders.get(file.id) ?? index,
+      kind: 'file',
+      roleRank: REVIEW_ROLE_RANK[file.ranking.role],
+      ...sizeOf(id, REVIEW_CANVAS_FILE_WIDTH_PX, REVIEW_CANVAS_FILE_HEIGHT_PX),
+    })
     cards.set(id, { kind: 'file', id, file })
     fileNodeIds.push(id)
 
@@ -292,6 +416,7 @@ export function buildReviewConstellation(
         parentId,
         order: orders.get(section.id) ?? sectionIndex,
         kind: 'section',
+        roleRank: REVIEW_ROLE_RANK[section.ranking.role],
         ...sizeOf(sectionNodeId, REVIEW_CANVAS_CARD_WIDTH_PX, REVIEW_CANVAS_CARD_HEIGHT_PX),
       })
       cards.set(sectionNodeId, { kind: 'section', id: sectionNodeId, fileId: file.id, section })
@@ -315,12 +440,18 @@ export function buildReviewConstellation(
       parentId: attachesToFile ? reviewCanvasFileNodeId(group.parentId) : null,
       order: attachesToFile ? Number.MAX_SAFE_INTEGER - index : files.length + index,
       kind: 'fold',
+      roleRank: REVIEW_ROLE_RANK.isolated,
       ...sizeOf(id, REVIEW_CANVAS_FOLD_WIDTH_PX, REVIEW_CANVAS_FOLD_HEIGHT_PX),
     })
     cards.set(id, { kind: 'fold', id, group, previewTitle })
   })
 
-  return { nodes, cards, steps, fileNodeIds }
+  const { relations, droppedRelationCount, overflowRelationCount } = buildRelations(
+    analysis.relations,
+    new Set(nodes.map((node) => node.id)),
+  )
+
+  return { nodes, cards, steps, fileNodeIds, relations, droppedRelationCount, overflowRelationCount }
 }
 
 export interface ReviewConstellationView {
@@ -344,5 +475,8 @@ export function useReviewConstellationLayout(
     selectedStackId(),
     nodeSizes(),
   ))
-  return { constellation, layout: computed(() => computeReviewCanvasLayout(constellation.value.nodes)) }
+  return {
+    constellation,
+    layout: computed(() => computeReviewCanvasLayout(constellation.value.nodes, constellation.value.relations)),
+  }
 }

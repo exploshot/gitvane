@@ -223,21 +223,22 @@ pub(crate) fn order_group(
         indegree.insert(*index, pending);
     }
     let mut remaining = group.clone();
+    let mut ready: BTreeSet<(OrderKey, usize)> = BTreeSet::new();
+    for index in &group {
+        if indegree.get(index).copied() == Some(0) {
+            let key =
+                keys.get(index).ok_or_else(|| invalid("review ordering key is unavailable"))?;
+            ready.insert((key.clone(), *index));
+        }
+    }
     let mut placed_rank: BTreeMap<usize, usize> = BTreeMap::new();
     let mut ordered = Vec::with_capacity(group.len());
     while !remaining.is_empty() {
-        let mut ready = Vec::with_capacity(remaining.len());
-        for index in remaining.iter().copied() {
-            if indegree.get(&index).copied() != Some(0) {
-                continue;
+        let (next, broken) = match ready.iter().next().cloned() {
+            Some(picked) => {
+                ready.remove(&picked);
+                (picked.1, false)
             }
-            let key =
-                keys.get(&index).ok_or_else(|| invalid("review ordering key is unavailable"))?;
-            ready.push((key.clone(), index));
-        }
-        ready.sort();
-        let (next, broken) = match ready.first().map(|(_, index)| *index) {
-            Some(index) => (index, false),
             None => {
                 let mut blocked = Vec::with_capacity(remaining.len());
                 for index in remaining.iter().copied() {
@@ -323,7 +324,14 @@ pub(crate) fn order_group(
             .ok_or_else(|| invalid("review ordering adjacency is unavailable"))?;
         for edge in out_edges {
             if let Some(pending) = indegree.get_mut(&edge.target) {
+                let reaches_zero = *pending == 1;
                 *pending = pending.saturating_sub(1);
+                if reaches_zero && remaining.contains(&edge.target) {
+                    let key = keys
+                        .get(&edge.target)
+                        .ok_or_else(|| invalid("review ordering key is unavailable"))?;
+                    ready.insert((key.clone(), edge.target));
+                }
             }
         }
     }

@@ -1,4 +1,4 @@
-import type { ReviewOrderRules, ReviewRelationKind, ReviewSignal } from '@/types/generated/bindings'
+import type { ReviewOrderRules, ReviewRelationKind, ReviewRole, ReviewSignal } from '@/types/generated/bindings'
 
 export const REVIEW_ORDER_RULE_TABLE_VERSION = 1
 
@@ -9,6 +9,15 @@ export const REVIEW_RELATION_KIND_WEIGHTS: Readonly<Record<ReviewRelationKind, n
   generatedFrom: 5,
   configConsumer: 4,
   siblingPath: 1,
+}
+
+export const REVIEW_ROLE_RANK: Readonly<Record<ReviewRole, number>> = {
+  contract: 0,
+  core: 1,
+  caller: 2,
+  test: 3,
+  derived: 4,
+  isolated: 5,
 }
 
 export const REVIEW_SIGNAL_WEIGHTS: Readonly<Record<ReviewSignal, number>> = {

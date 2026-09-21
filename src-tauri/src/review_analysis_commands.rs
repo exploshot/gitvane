@@ -12,10 +12,11 @@ use providers::review_capture::{
     ReviewComparisonBaseSource, ReviewInventoryTruncation, ReviewPatchCoverage,
 };
 use review_analysis::{
-    analyze_pull_request_with_rules, rank_pull_request_inbox as rank_cached_pull_request_inbox,
-    reconcile_review_capture, InboxRankingContext, InboxRankingInput, InboxRankingWeights,
-    ProviderPatchCoverage, ProviderReviewCandidateSource, ProviderReviewCapture,
-    ProviderReviewFence, ProviderReviewFile, ProviderReviewFileStatus,
+    analyze_pull_request_with_rules_and_phase_durations,
+    rank_pull_request_inbox as rank_cached_pull_request_inbox, reconcile_review_capture,
+    InboxRankingContext, InboxRankingInput, InboxRankingWeights, ProviderPatchCoverage,
+    ProviderReviewCandidateSource, ProviderReviewCapture, ProviderReviewFence, ProviderReviewFile,
+    ProviderReviewFileStatus, ReviewAnalysisPhaseDurations,
 };
 use shared_errors::{Error, ReviewCaptureRejection, ReviewOrderRuleSource};
 use shared_types::{
@@ -50,6 +51,22 @@ const REVIEW_REMOTE_UNRESOLVED: &str =
 const REVIEW_COMMITS_UNAVAILABLE: &str =
     "The review commits are not available from the provider remote";
 const REVIEW_CACHE_HEAL_RETRIES: usize = 1;
+const REVIEW_ANALYSIS_PHASE_DURATIONS_PREFIX: &str = "review analysis phase durations";
+
+fn log_review_analysis_phase_durations(durations: &ReviewAnalysisPhaseDurations) {
+    eprintln!(
+        "{REVIEW_ANALYSIS_PHASE_DURATIONS_PREFIX}: setup_ms={} authoritative_diff_ms={} \
+         file_build_ms={} relation_graph_ms={} stack_grouping_ms={} node_ordering_ms={} \
+         validation_ms={}",
+        durations.setup.as_millis(),
+        durations.authoritative_diff.as_millis(),
+        durations.file_build.as_millis(),
+        durations.relation_graph.as_millis(),
+        durations.stack_grouping.as_millis(),
+        durations.node_ordering.as_millis(),
+        durations.validation.as_millis(),
+    );
+}
 
 struct ResolvedReviewTarget {
     account: store::ProviderAccountRecord,
@@ -456,12 +473,13 @@ async fn publish_captured_review(
         GitOperationKind::Read,
         move || -> shared_errors::Result<_> {
             let reconciled = reconcile_review_capture(&workdir, capture)?;
-            let analysis = analyze_pull_request_with_rules(
+            let (analysis, durations) = analyze_pull_request_with_rules_and_phase_durations(
                 &workdir,
                 &reconciled.inventory,
                 &table,
                 &table_source,
             )?;
+            log_review_analysis_phase_durations(&durations);
             Ok((analysis, reconciled.inventory, reconciled.proof.digest))
         },
     )

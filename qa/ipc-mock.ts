@@ -364,7 +364,7 @@ function dependencyInsight(): DependencyInsight {
   return {
     identity: {
       ecosystem: 'npm', name: 'left-pad', aliasOf: null, source: 'registry',
-      manifestPath: 'package.json', workspaceRoot: '.',
+      manifestPath: 'package.json', workspaceRoot: '',
     },
     declared: { raw: '^1.3.0', span: null, kind: 'caret' },
     resolved: { version: '1.3.0', span: null, lockfilePath: 'pnpm-lock.yaml' },

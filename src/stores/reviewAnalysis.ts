@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import {
   analyzePullRequest,
@@ -32,7 +33,7 @@ import type {
 
 export const REVIEW_DEFAULT_DENSITY: ReviewDensity = '1x'
 
-export type ReviewAnalysisRecovery = 'syncAndRetry'
+export type ReviewAnalysisRecovery = 'syncAndRetry' | 'linkLocalRepository'
 
 export interface ReviewAnalysisFailure {
   message: string
@@ -88,6 +89,15 @@ function fail(record: ReviewAnalysisRecord, reason: unknown): void {
   const failure = reviewAnalysisMessage(reason)
   record.error = failure.message
   record.recovery = failure.recovery
+}
+
+function failTarget(record: ReviewAnalysisRecord, reason: unknown): void {
+  if (reason instanceof ReviewAnalysisApiError && reason.ipcError.code === REVIEW_REPOSITORY_NOT_FOUND) {
+    record.error = REVIEW_REPOSITORY_UNAVAILABLE
+    record.recovery = 'linkLocalRepository'
+    return
+  }
+  fail(record, reason)
 }
 
 function reviewKey(review: WorkspaceReview, headOid: string | null): string {
@@ -167,6 +177,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
     },
     async load(review: WorkspaceReview, headOid: string | null): Promise<void> {
       const key = reviewKey(review, headOid)
+      if (this.activeKey === key && (this.active.loading || this.active.analyzing)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
       this.activeScopeKey = null
@@ -194,19 +205,19 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
           this.transient.loading = false
-          fail(this.transient, reason)
+          failTarget(this.transient, reason)
         }
       }
     },
     async analyze(review: WorkspaceReview, headOid: string): Promise<void> {
       const key = reviewKey(review, headOid)
+      if (this.activeKey === key && (this.active.loading || this.active.analyzing)) return
       const generation = ++this.requestGeneration
       this.activeKey = key
       this.activeScopeKey = null
       this.clearSelectedDiff()
-      const pending = emptyRecord()
-      pending.analyzing = true
-      this.transient = pending
+      this.transient = { ...emptyRecord(), analyzing: true }
+      const pending = this.transient
       try {
         const analysis = await analyzePullRequest(review)
         if (!this.isCurrent(key, generation)) return
@@ -224,7 +235,7 @@ export const useReviewAnalysisStore = defineStore('reviewAnalysis', {
         await this.restorePreferences(analysis.scope, key, generation)
       } catch (reason: unknown) {
         if (this.isCurrent(key, generation)) {
-          fail(pending, reason)
+          failTarget(pending, reason)
           pending.analyzing = false
         }
       }

@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
@@ -56,7 +57,8 @@ async function resolveLocalRepositoryId(context: WorkspaceReview): Promise<{ id:
       context.remoteId
     )
     if (resolution.status === 'error') {
-      return { id: null, error: resolution.error.message, repoPath: null }
+      return { id: null, error: resolution.error.code === REVIEW_REPOSITORY_NOT_FOUND
+        ? REVIEW_REPOSITORY_UNAVAILABLE : resolution.error.message, repoPath: null }
     }
     return { id: resolution.data.localRepositoryId, error: null, repoPath: resolution.data.repoPath }
   } catch (err) {

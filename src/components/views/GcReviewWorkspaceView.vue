@@ -157,7 +157,12 @@ watch(() => [tab.value?.id, account.value?.connectionId, providers.accountsLoadi
 watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor] as const, ([id, section, cursor]) => {
   if (id !== undefined && section === 'files' && cursor !== null && cursor !== undefined) void reviews.autoPageFiles(id)
 }, { immediate: true })
-watch(() => [tab.value?.id, record.value?.detail?.request.headOid], loadAnalysis, { immediate: true })
+watch([
+  () => tab.value?.review.connectionId,
+  () => tab.value?.review.remoteId,
+  () => tab.value?.review.number,
+  () => record.value?.detail?.request.headOid,
+], loadAnalysis, { immediate: true })
 watch(() => record.value?.detail?.request.headOid, () => {
   selectedAnchor.value = null
   selectedStackId.value = null

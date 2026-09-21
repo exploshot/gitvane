@@ -1,4 +1,5 @@
 import { defineStore } from 'pinia'
+import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { isStackList, isStackNavigationView } from '@/composables/useStackPlan'
 import { STACK_REVIEW_COPY as copy } from '@/constants/stackReview'
 import { useProvidersStore } from '@/stores/providers'
@@ -10,6 +11,7 @@ import type { Stack, StackNavigationLink, StackNavigationView, StackNode, Worksp
 interface Association {
   generation: number
   busy: boolean
+  repositoryUnavailable: boolean
   error: string | null
   repoPath: string | null
   choices: Stack[]
@@ -17,7 +19,7 @@ interface Association {
   navigation: StackNavigationView | null
 }
 function initial(generation: number): Association {
-  return { generation, busy: true, error: null, repoPath: null, choices: [], stack: null, navigation: null }
+  return { generation, busy: true, repositoryUnavailable: false, error: null, repoPath: null, choices: [], stack: null, navigation: null }
 }
 function matches(node: StackNode, context: WorkspaceReview): boolean {
   const account = useProvidersStore().accounts.find(item => item.connectionId === context.connectionId)
@@ -57,7 +59,11 @@ export const useStackReviewStore = defineStore('stackReview', {
         if (!review?.detail || !useReviewTabsStore().available(review)) throw new Error(copy.unavailable)
         const resolution = await commands.resolveReviewTabRepository(review.context.connectionId, review.context.remoteId)
         if (!current()) return
-        if (resolution.status === 'error') throw new Error(resolution.error.message)
+        if (resolution.status === 'error') {
+          state.repositoryUnavailable = resolution.error.code === REVIEW_REPOSITORY_NOT_FOUND
+          state.error = state.repositoryUnavailable ? REVIEW_REPOSITORY_UNAVAILABLE : resolution.error.message
+          return
+        }
         const listing = await commands.listStacksForRepository(resolution.data.repoPath)
         if (!current()) return
         if (listing.status === 'error') throw new Error(listing.error.message)

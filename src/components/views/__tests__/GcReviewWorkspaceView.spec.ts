@@ -10,6 +10,9 @@ import GcReviewWorkspaceView from '@/components/views/GcReviewWorkspaceView.vue'
 import { REVIEW_OPEN_HUNK_LIMIT, reviewOpenHunkCount } from '@/constants/reviewDiff'
 import { REVIEW_SHORTCUT_KEYS } from '@/constants/reviewShortcuts'
 import { useProvidersStore } from '@/stores/providers'
+import { REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import { useStackReviewStore } from '@/stores/stackReview'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
@@ -20,6 +23,8 @@ import type {
 } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
+  resolveReviewTabRepository: vi.fn(),
+  listStacksForRepository: vi.fn(),
   getProviderReview: vi.fn(),
   loadProviderReviewPage: vi.fn(),
   submitProviderReview: vi.fn(),
@@ -87,6 +92,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
   useProvidersStore().accounts = [account]
+  commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: '/repo' } })
   commands.getProviderReview.mockResolvedValue({ status: 'ok', data: review() })
   commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: null })
   commands.getReviewDensity.mockResolvedValue({ status: 'ok', data: '1x' })
@@ -120,6 +126,101 @@ async function mountConstellationWorkspace() {
 }
 
 describe('GcReviewWorkspaceView', () => {
+  it('file_switch_during_running_analysis_neither_cancels_nor_restarts', async () => {
+    const plan = analysis()
+    expect(plan.files.length).toBeGreaterThan(1)
+    const detail = review()
+    detail.files.items = plan.files.map(file => ({ path: file.path, previousPath: file.previousPath,
+      kind: 'modified', additions: 1, deletions: 0, binary: false, patch: null }))
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: detail })
+    let finish!: (value: { status: 'ok'; data: ReviewAnalysis }) => void
+    commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const store = useReviewAnalysisStore()
+    const record = useReviewTabsStore().records[id]
+    const pending = store.analyze(record.context, HEAD)
+    const generation = store.requestGeneration
+    const loads = commands.getReviewAnalysis.mock.calls.length
+    expect(loads).toBeGreaterThan(0)
+    const clear = vi.spyOn(store, 'clearSelectedDiff')
+    for (const file of detail.files.items) {
+      wrapper.getComponent(GcProviderReview).vm.$emit('selectedPath', file.path)
+      await flushPromises()
+      expect(record.selectedPath).toBe(file.path)
+      expect(store.active.analyzing).toBe(true)
+      expect(store.requestGeneration).toBe(generation)
+    }
+    record.detail = { ...detail, request: { ...detail.request } }
+    await flushPromises()
+    await store.load(record.context, HEAD)
+    await store.analyze(record.context, HEAD)
+    expect(store.requestGeneration).toBe(generation)
+    expect(clear).not.toHaveBeenCalled()
+    expect(commands.getReviewAnalysis).toHaveBeenCalledTimes(loads)
+    expect(commands.analyzePullRequest).toHaveBeenCalledTimes(1)
+    finish({ status: 'ok', data: plan })
+    await pending
+    expect(store.active.analysis?.scope.headOid).toBe(HEAD)
+    expect(store.active.analyzing).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('analysis_failure_is_visible_before_switching_files', async () => {
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    let finish!: (value: { status: 'error'; error: { code: string; message: string } }) => void
+    commands.analyzePullRequest.mockReturnValue(new Promise(resolve => { finish = resolve }))
+    const store = useReviewAnalysisStore()
+    const pending = store.analyze(useReviewTabsStore().records[id].context, HEAD)
+    await flushPromises()
+    expect(wrapper.get('.review-analysis-panel').text()).not.toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+    finish({ status: 'error', error: { code: 'not_found', message: 'Opaque failure' } })
+    await pending
+    await flushPromises()
+    expect(wrapper.get('.review-analysis-panel').text()).toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(store.active.analyzing).toBe(false)
+    expect(store.active.recovery).toBe('linkLocalRepository')
+    expect(useReviewTabsStore().records[id].selectedPath).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('unlinked_repository_is_modelled_without_an_unhandled_rejection', async () => {
+    const refusal = { status: 'error', error: { code: 'not_found', message: 'Opaque diagnostic' } }
+    commands.resolveReviewTabRepository.mockResolvedValue(refusal)
+    commands.getReviewAnalysis.mockResolvedValue(refusal)
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+    const drafts = useReviewDraftsStore()
+    const stacks = useStackReviewStore()
+    await expect(stacks.discover(id)).resolves.toBeUndefined()
+    const record = useReviewTabsStore().records[id]
+    await expect(drafts.register(id, record.context)).resolves.toBeUndefined()
+    expect(drafts.records[id].syncState).toBe('unavailable')
+    expect(drafts.records[id].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(drafts.isDurable(id)).toBe(false)
+    expect(stacks.records[id].repositoryUnavailable).toBe(true)
+    expect(stacks.records[id].error).toBe(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(commands.listStacksForRepository).not.toHaveBeenCalled()
+    const store = useReviewAnalysisStore()
+    expect(store.active.recovery).toBe('linkLocalRepository')
+    expect(store.active.analysis).toBeNull()
+    expect(wrapper.text()).toContain(REVIEW_REPOSITORY_UNAVAILABLE)
+    expect(wrapper.text()).not.toContain(refusal.error.message)
+    const resolutions = commands.resolveReviewTabRepository.mock.calls.length
+    const loads = commands.getReviewAnalysis.mock.calls.length
+    expect(resolutions).toBeGreaterThan(0)
+    expect(loads).toBeGreaterThan(0)
+    wrapper.getComponent(GcProviderReview).vm.$emit('selectedPath', 'another.ts')
+    await flushPromises()
+    expect(commands.resolveReviewTabRepository).toHaveBeenCalledTimes(resolutions)
+    expect(commands.getReviewAnalysis).toHaveBeenCalledTimes(loads)
+    wrapper.unmount()
+  })
+
   it('shows the branch comparison once the review loads', async () => {
     openReviewWorkspace()
     const pinia = getActivePinia()

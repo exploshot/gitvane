@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "9659c024d42479d994d46aa5b73a3391b2ea71cb",
-  "commandCount": 203,
+  "baselineCommit": "bed0b11745555cce498a88dbde52152b1818e68d",
+  "commandCount": 209,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -205,8 +205,14 @@
     "reparent_stack_onto_merged_upstream",
     "classify_branch_hygiene",
     "remove_branch_and_worktree",
-    "undo_branch_removal"
+    "undo_branch_removal",
+    "analyze_dependencies",
+    "get_dependency_insight",
+    "compare_dependencies",
+    "get_advisory_corpus_status",
+    "sync_advisory_corpus",
+    "scan_dependencies_online"
   ],
-  "byteLength": 137862,
-  "sha256": "fd62df731dd06989d4eeb58fe9b72e075704994b9c05f9275e19080d3d784837"
+  "byteLength": 144105,
+  "sha256": "40ef3dce96bf10b655848525b1721b0db65e88f2553b9cdef760bc10330ead76"
 }

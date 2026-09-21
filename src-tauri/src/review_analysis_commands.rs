@@ -31,7 +31,10 @@ use tauri::{ipc::Channel, State};
 
 use crate::error::IpcError;
 use crate::ipc::blocking_store;
-use crate::ipc::dispatch::managed_review::managed_request;
+use crate::ipc::dispatch::managed_review::{
+    checked_review_file_diff, fetch_missing_review_commits, list_remotes, managed_request,
+    missing_review_commits, CredentialSource, RemoteEntry, ReviewCommitFetch,
+};
 use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
 use crate::provider_commands::{ConnectedAccountIdentity, ProviderService};
 use crate::pull_request_commands::normalize_pull_request;
@@ -677,22 +680,14 @@ async fn heal_cached_review_target(
     Ok(healed)
 }
 
-fn provider_remote_name(
-    remotes: &[git_engine::RemoteEntry],
-    host: &str,
-    full_path: &str,
-) -> Option<String> {
+fn provider_remote_name(remotes: &[RemoteEntry], host: &str, full_path: &str) -> Option<String> {
     remotes
         .iter()
         .find(|entry| remote_identifies_repository(entry, host, full_path))
         .map(|entry| entry.name.clone())
 }
 
-fn remote_identifies_repository(
-    entry: &git_engine::RemoteEntry,
-    host: &str,
-    full_path: &str,
-) -> bool {
+fn remote_identifies_repository(entry: &RemoteEntry, host: &str, full_path: &str) -> bool {
     match providers::parse_remote_repository_identity(&entry.sanitized_url) {
         Ok(identity) => remote_names_repository(&identity, host, full_path),
         Err(_) => false,
@@ -716,7 +711,7 @@ async fn review_remote_name(
     let remotes = run_repository_operation(
         repository_access(target)?.path_string().map_err(IpcError::from)?,
         GitOperationKind::Read,
-        move || git_engine::list_remotes(&listing_path),
+        move || list_remotes(&listing_path),
     )
     .await?;
     let host = connection.adapter.scope().instance().web_origin().host().to_string();
@@ -729,7 +724,7 @@ async fn require_review_commits_present(
     connection: &crate::provider_commands::Connection,
     number: u64,
     captured: &CapturedReview,
-    credentials: &Arc<dyn git_engine::CredentialSource>,
+    credentials: &Arc<dyn CredentialSource>,
 ) -> Result<(), IpcError> {
     let commit_oids = vec![
         store::CommitOid::parse(&captured.comparison_candidate.oid)
@@ -750,13 +745,13 @@ async fn require_review_commits_present(
     let missing = run_repository_operation(
         repository_access(target)?.path_string().map_err(IpcError::from)?,
         GitOperationKind::Read,
-        move || git_engine::missing_review_commits(&probe_path, &probe),
+        move || missing_review_commits(&probe_path, &probe),
     )
     .await?;
     if missing.is_empty() {
         return Ok(());
     }
-    let request = git_engine::ReviewCommitFetch {
+    let request = ReviewCommitFetch {
         remote_name: review_remote_name(target, connection).await?,
         source_ref: providers::review_capture::change_request_head_ref(
             connection.adapter.scope().instance().kind(),
@@ -769,9 +764,7 @@ async fn require_review_commits_present(
     let outstanding = run_repository_operation(
         repository_access(target)?.path_string().map_err(IpcError::from)?,
         GitOperationKind::TransportMutation,
-        move || {
-            git_engine::fetch_missing_review_commits(&fetch_path, &request, credentials.as_ref())
-        },
+        move || fetch_missing_review_commits(&fetch_path, &request, credentials.as_ref()),
     )
     .await?;
     if outstanding.is_empty() {
@@ -784,7 +777,7 @@ pub(crate) async fn analyze_pull_request_impl(
     review: WorkspaceReview,
     store: &Arc<store::SqlStore>,
     provider: &ProviderService,
-    credentials: &Arc<dyn git_engine::CredentialSource>,
+    credentials: &Arc<dyn CredentialSource>,
     service: &ReviewRepositoryService,
     progress: &Channel<ReviewRepositoryProgress>,
 ) -> Result<ReviewAnalysis, IpcError> {
@@ -849,6 +842,7 @@ pub(crate) async fn analyze_pull_request_impl(
     {
         if published_scope_matches_capture(&published.scope, &captured).map_err(IpcError::from)? {
             revalidate_repository(&review, &target, store, provider).await?;
+            repository_access(&target)?.analyzed().await?;
             send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
             return Ok(*published);
         }
@@ -865,6 +859,7 @@ pub(crate) async fn analyze_pull_request_impl(
         ReviewPublicationContext { review: &review, store, provider },
     )
     .await?;
+    repository_access(&target)?.analyzed().await?;
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
     Ok(analysis)
 }
@@ -914,7 +909,7 @@ pub async fn analyze_pull_request(
     progress: Channel<ReviewRepositoryProgress>,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
-    credentials: State<'_, Arc<dyn git_engine::CredentialSource>>,
+    credentials: State<'_, Arc<dyn CredentialSource>>,
     service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<ReviewAnalysis, IpcError> {
     analyze_pull_request_impl(review, store.inner(), &provider, &credentials, &service, &progress)
@@ -1044,7 +1039,7 @@ fn project_review_file(
     if matches!(file.line_coverage, ReviewFileLineCoverage::Unavailable { .. }) {
         return Ok(None);
     }
-    git_engine::checked_review_file_diff(
+    checked_review_file_diff(
         repo_path,
         &scope.base_oid,
         &scope.head_oid,

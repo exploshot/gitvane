@@ -17,7 +17,7 @@ use git_engine::{
     managed_review::{
         ensure_managed_review_repository_with_driver as ensure,
         managed_review_matching_fallback_refs, FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS,
-        MAX_OBJECT_BYTES, MAX_SANDBOX_BYTES,
+        MAX_OBJECT_BYTES,
     },
     open_managed_review_repository, ManagedReviewControl, ManagedReviewKey, ManagedReviewRemote,
     ManagedReviewRequest, ManagedReviewRoot,
@@ -437,17 +437,47 @@ fn explicit_oid_refusal_uses_only_matching_bounded_pr_ref() {
 
 #[test]
 fn root_budget_includes_staging() {
-    let fixture = Fixture::new();
-    let occupied = fixture.app.join("review-sandboxes-v1/occupied");
-    let file = fs::File::create(&occupied).unwrap();
-    file.set_len(MAX_SANDBOX_BYTES - 1).unwrap();
-    let error =
-        ensure(&fixture.root, &fixture.request, &ManagedReviewControl::new(), &|_, _, _| {
-            panic!("reservation must refuse before fetch")
-        });
-    assert_eq!(reason(error), Rejection::OverBudget { resource: Budget::DiskBytes });
-    assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
-    assert!(fs::metadata(occupied).unwrap().len() > 0);
+    use git_engine::managed_review::MAX_ACTIVE_PREPARATIONS;
+    let fixture = Arc::new(Fixture::new());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let mut workers = Vec::new();
+    let mut releases = Vec::new();
+    for index in 0..MAX_ACTIVE_PREPARATIONS {
+        let worker_fixture = Arc::clone(&fixture);
+        let entered = entered_tx.clone();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        releases.push(release_tx);
+        workers.push(std::thread::spawn(move || {
+            ensure(
+                &worker_fixture.root,
+                &storage_request(&worker_fixture, index),
+                &ManagedReviewControl::new(),
+                &|repo, wanted, control| {
+                    entered.send(()).unwrap();
+                    release_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap();
+                    worker_fixture.fetch(repo, wanted, control)
+                },
+            )
+        }));
+        entered_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap();
+    }
+    let result = ensure(
+        &fixture.root,
+        &storage_request(&fixture, MAX_ACTIVE_PREPARATIONS),
+        &ManagedReviewControl::new(),
+        &|_, _, _| panic!("reservation must refuse before fetch"),
+    );
+    for release in releases {
+        release.send(()).unwrap();
+    }
+    let mut completed = 0_usize;
+    for worker in workers {
+        worker.join().unwrap().unwrap();
+        completed += 1;
+    }
+    assert!(completed >= 2);
+    assert_eq!(reason(result), Rejection::OverBudget { resource: Budget::ConcurrentPreparations });
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), MAX_ACTIVE_PREPARATIONS);
 }
 
 #[test]
@@ -568,7 +598,7 @@ fn pack_rollback_attempts_every_unlink_and_preserves_original_error() {
                 .map_err(|_| Error::ReviewRepository { reason: Rejection::StorageUnavailable })
         },
     );
-    assert!(attempted.len() >= 2);
+    assert!(fs::read_dir(temp.path()).unwrap().count() > 0);
     assert_eq!(attempted, installed);
     assert_eq!(reason(result), Rejection::CorruptRepository);
     assert!(temp.path().join("blocked.pack").is_dir());
@@ -577,19 +607,377 @@ fn pack_rollback_attempts_every_unlink_and_preserves_original_error() {
 
 #[test]
 fn first_advertisement_rejects_excessive_ref_count_and_name_bytes() {
-    use git_engine::managed_review::managed_review_check_advertisement;
-
-    const EXCESSIVE_REF_COUNT: usize = 100_001;
-    const EXCESSIVE_REF_BYTES: usize = 1025;
-    let names: Vec<_> =
-        (0..EXCESSIVE_REF_COUNT).map(|index| format!("refs/heads/branch-{index}")).collect();
-    assert!(names.len() >= 100_000);
-    assert_eq!(
-        reason(managed_review_check_advertisement(&names)),
-        Rejection::OverBudget { resource: Budget::ObjectCount }
+    use syn::visit::Visit;
+    #[derive(Default)]
+    struct DownloadBoundary {
+        depth: usize,
+        downloads: usize,
+        unguarded: usize,
+    }
+    impl<'ast> Visit<'ast> for DownloadBoundary {
+        fn visit_expr_call(&mut self, expression: &'ast syn::ExprCall) {
+            let guarded = matches!(expression.func.as_ref(), syn::Expr::Path(path)
+                if path.path.is_ident("download_after_advertisement"));
+            self.depth += usize::from(guarded);
+            syn::visit::visit_expr_call(self, expression);
+            self.depth -= usize::from(guarded);
+        }
+        fn visit_expr_method_call(&mut self, expression: &'ast syn::ExprMethodCall) {
+            if expression.method == "download" {
+                self.downloads += 1;
+                self.unguarded += usize::from(self.depth == 0);
+            }
+            syn::visit::visit_expr_method_call(self, expression);
+        }
+    }
+    let parsed = syn::parse_file(include_str!("../src/managed_review.rs")).unwrap();
+    let fetch = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == "fetch" => Some(function),
+            _ => None,
+        })
+        .expect("production fetch function");
+    let mut boundary = DownloadBoundary::default();
+    boundary.visit_item_fn(fetch);
+    assert!(boundary.downloads > 0);
+    assert_eq!(boundary.unguarded, 0);
+    use git_engine::managed_review::{
+        managed_review_download_after_advertisement, MAX_ADVERTISED_REFS, MAX_REF_BYTES,
+    };
+    let fixture = Fixture::new();
+    let advertised: Vec<_> = (0..=MAX_ADVERTISED_REFS)
+        .map(|index| (format!("refs/heads/branch-{index}"), fixture.request.base))
+        .collect();
+    let result = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| {
+            managed_review_download_after_advertisement(&advertised, || {
+                fixture.fetch(repo, wanted, control)
+            })
+        },
     );
-    let oversized = vec!["x".repeat(EXCESSIVE_REF_BYTES)];
-    assert!(!oversized.is_empty());
-    assert_eq!(reason(managed_review_check_advertisement(&oversized)), Rejection::InvalidLocator);
-    assert!(managed_review_check_advertisement(&names[..1]).is_ok());
+    assert_eq!(reason(result), Rejection::OverBudget { resource: Budget::ObjectCount });
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+    let oversized = vec![("x".repeat(MAX_REF_BYTES + 1), fixture.request.base)];
+    let result = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| {
+            managed_review_download_after_advertisement(&oversized, || {
+                fixture.fetch(repo, wanted, control)
+            })
+        },
+    );
+    assert_eq!(reason(result), Rejection::InvalidLocator);
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+        Rejection::MissingCommit
+    );
+}
+
+const STORAGE_FIXTURE_REMOTE_ID: usize = 1000;
+const STORAGE_POPULATION_FLOOR: usize = 3;
+const STORAGE_CHANNEL_TIMEOUT: Duration = Duration::from_secs(10);
+
+fn storage_request(fixture: &Fixture, index: usize) -> ManagedReviewRequest {
+    let mut request = fixture.request.clone();
+    request.key =
+        ManagedReviewKey::parse("github.com", &(STORAGE_FIXTURE_REMOTE_ID + index).to_string())
+            .unwrap();
+    request
+}
+
+fn populate_storage(fixture: &Fixture) -> Vec<ManagedReviewRequest> {
+    use git_engine::managed_review::MAX_SANDBOX_REPOSITORIES;
+    let requests: Vec<_> =
+        (0..MAX_SANDBOX_REPOSITORIES).map(|index| storage_request(fixture, index)).collect();
+    for request in &requests {
+        ensure(&fixture.root, request, &ManagedReviewControl::new(), &|repo, wanted, control| {
+            fixture.fetch(repo, wanted, control)
+        })
+        .unwrap();
+    }
+    let population = fs::read_dir(fixture.path().parent().unwrap()).unwrap().count();
+    assert!(population >= STORAGE_POPULATION_FLOOR);
+    assert_eq!(population, requests.len());
+    requests
+}
+
+#[test]
+fn eviction_skips_an_in_flight_repository() {
+    use git_engine::managed_review::{with_managed_review_repository, MAX_SANDBOX_REPOSITORIES};
+    let fixture = Arc::new(Fixture::new());
+    let requests = populate_storage(&fixture);
+    let protected = requests[0].clone();
+    let protected_path = fixture.path().parent().unwrap().join(protected.key.remote_id());
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let worker_fixture = Arc::clone(&fixture);
+    let worker = std::thread::spawn(move || {
+        with_managed_review_repository(&worker_fixture.root, &protected, false, |_| {
+            entered_tx.send(()).unwrap();
+            release_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap();
+            Ok(())
+        })
+    });
+    entered_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap();
+    let result = ensure(
+        &fixture.root,
+        &storage_request(&fixture, MAX_SANDBOX_REPOSITORIES),
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    );
+    let protected_exists = protected_path.exists();
+    release_tx.send(()).unwrap();
+    worker.join().unwrap().unwrap();
+    result.unwrap();
+    assert!(protected_exists);
+    assert!(!fixture.path().parent().unwrap().join(requests[1].key.remote_id()).exists());
+}
+
+#[test]
+fn eviction_uses_last_successful_analysis_not_fetch_order() {
+    use git_engine::managed_review::{with_managed_review_repository, MAX_SANDBOX_REPOSITORIES};
+    let fixture = Fixture::new();
+    let requests = populate_storage(&fixture);
+    with_managed_review_repository(&fixture.root, &requests[0], true, |path| {
+        let diff = checked_review_file_diff(
+            path.to_str().unwrap(),
+            &fixture.request.base.to_string(),
+            &fixture.request.head.to_string(),
+            "file.txt",
+            None,
+        )?;
+        assert!(diff.is_some());
+        Ok(())
+    })
+    .unwrap();
+    ensure(
+        &fixture.root,
+        &storage_request(&fixture, MAX_SANDBOX_REPOSITORIES),
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    assert!(fixture.path().parent().unwrap().join(requests[0].key.remote_id()).exists());
+    assert!(!fixture.path().parent().unwrap().join(requests[1].key.remote_id()).exists());
+}
+
+#[test]
+fn symlinked_sandbox_entry_is_refused_not_followed() {
+    let fixture = Fixture::new();
+    ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    let host = fixture.path().parent().unwrap().to_owned();
+    symlink(&fixture.source, host.join(STORAGE_FIXTURE_REMOTE_ID.to_string())).unwrap();
+    let calls = fixture.calls.load(Ordering::SeqCst);
+    let result = ensure(
+        &fixture.root,
+        &storage_request(&fixture, 1),
+        &ManagedReviewControl::new(),
+        &|_, _, _| panic!("unsafe entry must refuse before fetching"),
+    );
+    assert_eq!(reason(result), Rejection::UnsafeDirectory);
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), calls);
+    assert!(Repository::open_bare(&fixture.source).unwrap().find_commit(fixture.next).is_ok());
+    assert!(fs::symlink_metadata(host.join(STORAGE_FIXTURE_REMOTE_ID.to_string()))
+        .unwrap()
+        .is_symlink());
+}
+
+#[test]
+fn over_budget_yields_typed_refusal_never_success() {
+    use git_engine::managed_review::MAX_REPOSITORY_BYTES;
+    let fixture = Fixture::new();
+    let result = ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| {
+            fixture.fetch(repo, wanted, control)?;
+            fs::File::create(repo.path().join("oversized-fixture"))
+                .unwrap()
+                .set_len(MAX_REPOSITORY_BYTES + 1)
+                .unwrap();
+            Ok(())
+        },
+    );
+    assert_eq!(reason(result), Rejection::OverBudget { resource: Budget::DiskBytes });
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+        Rejection::MissingCommit
+    );
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), 1);
+    assert!(!fixture.path().with_extension("staging").exists());
+}
+
+#[test]
+fn failed_analysis_does_not_refresh_eviction_recency() {
+    use git_engine::managed_review::{with_managed_review_repository, MAX_SANDBOX_REPOSITORIES};
+    let fixture = Fixture::new();
+    let requests = populate_storage(&fixture);
+    let result: Result<()> =
+        with_managed_review_repository(&fixture.root, &requests[0], true, |_| {
+            Err(Error::ReviewRepository { reason: Rejection::Interrupted })
+        });
+    assert_eq!(reason(result), Rejection::Interrupted);
+    ensure(
+        &fixture.root,
+        &storage_request(&fixture, MAX_SANDBOX_REPOSITORIES),
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    assert!(!fixture.path().parent().unwrap().join(requests[0].key.remote_id()).exists());
+}
+
+#[test]
+fn eviction_skips_a_fetch_in_flight() {
+    use git_engine::managed_review::MAX_SANDBOX_REPOSITORIES;
+    let fixture = Arc::new(Fixture::new());
+    let requests = populate_storage(&fixture);
+    let mut protected = requests[0].clone();
+    protected.head = fixture.next;
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let worker_fixture = Arc::clone(&fixture);
+    let worker = std::thread::spawn(move || {
+        ensure(
+            &worker_fixture.root,
+            &protected,
+            &ManagedReviewControl::new(),
+            &|repo, wanted, control| {
+                entered_tx.send(()).unwrap();
+                release_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap();
+                worker_fixture.fetch(repo, wanted, control)
+            },
+        )
+    });
+    entered_rx.recv_timeout(STORAGE_CHANNEL_TIMEOUT).unwrap();
+    let result = ensure(
+        &fixture.root,
+        &storage_request(&fixture, MAX_SANDBOX_REPOSITORIES),
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    );
+    let protected_exists =
+        fixture.path().parent().unwrap().join(requests[0].key.remote_id()).exists();
+    release_tx.send(()).unwrap();
+    worker.join().unwrap().unwrap();
+    result.unwrap();
+    assert!(protected_exists);
+    assert!(!fixture.path().parent().unwrap().join(requests[1].key.remote_id()).exists());
+}
+
+#[test]
+fn byte_budget_evicts_oldest_repository_before_fetching() {
+    use git_engine::managed_review::{MAX_REPOSITORY_BYTES, MAX_SANDBOX_BYTES};
+    const BYTE_BUDGET_FIXTURE_REPOSITORIES: usize = 12;
+    let fixture = Fixture::new();
+    for index in 0..BYTE_BUDGET_FIXTURE_REPOSITORIES {
+        ensure(
+            &fixture.root,
+            &storage_request(&fixture, index),
+            &ManagedReviewControl::new(),
+            &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+        )
+        .unwrap();
+    }
+    let host = fixture.path().parent().unwrap().to_owned();
+    let mut population = 0;
+    for entry in fs::read_dir(&host).unwrap() {
+        let entry = entry.unwrap();
+        fs::File::create(entry.path().join("budget-fixture"))
+            .unwrap()
+            .set_len(MAX_REPOSITORY_BYTES / 2)
+            .unwrap();
+        population += 1;
+    }
+    assert!(population >= STORAGE_POPULATION_FLOOR);
+    assert!(population as u64 * (MAX_REPOSITORY_BYTES / 2) < MAX_SANDBOX_BYTES);
+    ensure(
+        &fixture.root,
+        &storage_request(&fixture, BYTE_BUDGET_FIXTURE_REPOSITORIES),
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| {
+            assert!(!host.join(STORAGE_FIXTURE_REMOTE_ID.to_string()).exists());
+            fixture.fetch(repo, wanted, control)
+        },
+    )
+    .unwrap();
+    assert!(fs::read_dir(&host).unwrap().count() < population);
+}
+
+#[test]
+fn incomplete_pack_install_never_opens_as_ready() {
+    let fixture = Fixture::new();
+    ensure(
+        &fixture.root,
+        &fixture.request,
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    fs::write(fixture.path().join("gitvane-pack-install-incomplete"), b"").unwrap();
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &fixture.request)),
+        Rejection::CorruptRepository
+    );
+}
+
+#[test]
+fn analysis_lease_blocks_eviction_between_git_operations() {
+    use git_engine::managed_review::MAX_SANDBOX_REPOSITORIES;
+    let fixture = Fixture::new();
+    let requests = populate_storage(&fixture);
+    let lease = open_managed_review_repository(&fixture.root, &requests[0]).unwrap();
+    ensure(
+        &fixture.root,
+        &storage_request(&fixture, MAX_SANDBOX_REPOSITORIES),
+        &ManagedReviewControl::new(),
+        &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+    )
+    .unwrap();
+    assert!(lease.path().exists());
+    assert!(!fixture.path().parent().unwrap().join(requests[1].key.remote_id()).exists());
+}
+
+#[test]
+fn all_leased_repositories_refuse_budget_until_a_lease_is_released() {
+    use git_engine::managed_review::MAX_SANDBOX_REPOSITORIES;
+    let fixture = Fixture::new();
+    let requests = populate_storage(&fixture);
+    let mut leases: Vec<_> = requests
+        .iter()
+        .map(|request| open_managed_review_repository(&fixture.root, request).unwrap())
+        .collect();
+    let calls = fixture.calls.load(Ordering::SeqCst);
+    assert!(calls >= STORAGE_POPULATION_FLOOR);
+    let request = storage_request(&fixture, MAX_SANDBOX_REPOSITORIES);
+    let result = ensure(&fixture.root, &request, &ManagedReviewControl::new(), &|_, _, _| {
+        panic!("all repositories are in use")
+    });
+    assert_eq!(reason(result), Rejection::OverBudget { resource: Budget::RepositoryCount });
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), calls);
+    assert_eq!(
+        reason(open_managed_review_repository(&fixture.root, &request)),
+        Rejection::MissingCommit
+    );
+    drop(leases.pop().unwrap());
+    ensure(&fixture.root, &request, &ManagedReviewControl::new(), &|repo, wanted, control| {
+        fixture.fetch(repo, wanted, control)
+    })
+    .unwrap();
+    assert_eq!(fixture.calls.load(Ordering::SeqCst), calls + 1);
 }

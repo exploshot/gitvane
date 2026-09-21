@@ -1,3 +1,5 @@
+mod storage;
+
 use std::{
     cell::Cell,
     collections::{BTreeMap, BTreeSet},
@@ -43,28 +45,33 @@ pub const MAX_OBJECT_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_TREE_ENTRIES: usize = 100_000;
 pub const MAX_TREE_DEPTH: usize = 64;
 pub const MAX_REPOSITORY_BYTES: u64 = 512 * 1024 * 1024;
-pub const MAX_SANDBOX_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+pub const MAX_SANDBOX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 pub const MAX_SANDBOX_REPOSITORIES: usize = 32;
 pub const MAX_ACTIVE_PREPARATIONS: usize = 2;
 pub const FETCH_DEADLINE: Duration = Duration::from_secs(120);
-pub const ROOT_DIRECTORY_MODE: u32 = 0o700;
 const MAX_HOST_LABEL_BYTES: usize = 63;
 const MIN_LOCATOR_DEPTH: usize = 2;
 const MAX_DIRECTORY_ENTRIES: usize = 250_000;
 const MAX_DIRECTORY_DEPTH: usize = 72;
 const MAX_CONFIG_BYTES: u64 = 4096;
-const MAX_ADVERTISED_REFS: usize = 100_000;
-const MAX_REF_BYTES: usize = 1024;
-const HOST_DIRECTORY_DEPTH: usize = 1;
+pub const MAX_ADVERTISED_REFS: usize = 100_000;
+pub const MAX_REF_BYTES: usize = 1024;
 const PAIR_REF_SEGMENTS: usize = 3;
 const PACK_FILE_MODE: u32 = 0o600;
 const PACK_THREADS: u32 = 1;
+const MANAGED_FETCH_OPERATION: &str = "managed_review_fetch";
+const MAX_VERIFIED_PACK_BYTES: usize = MAX_FETCH_BYTES;
+const PACK_INSTALL_MARKER: &str = "gitvane-pack-install-incomplete";
+const PACK_ROLLBACK_FAILURE: &str = "Managed review pack rollback failed";
 const VERIFIED_PACK_DIRECTORY: &str = "verified-pack";
 const PACK_NAME_PREFIX: &str = "pack-";
 const PACK_EXTENSIONS: [&str; 2] = ["pack", "idx"];
+const FILESYSTEM_BLOCK_BYTES: u64 = 512;
+const COPY_STORAGE_CHECK_INTERVAL: usize = 8;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 const OID_HEX_BYTES: usize = 40;
-const STAGING_RESERVATION_BYTES: u64 = MAX_REPOSITORY_BYTES * 2;
+const STAGING_RESERVATION_BYTES: u64 =
+    MAX_REPOSITORY_BYTES * (MAX_REQUESTED_COMMITS as u64) + MAX_REPOSITORY_BYTES * 2;
 const PROVIDER_GITHUB: &str = "github";
 const PROVIDER_GITLAB: &str = "gitlab";
 const HEADS_PREFIX: &str = "refs/heads/";
@@ -94,6 +101,9 @@ const PIN_SIGNATURE_EMAIL: &str = "managed-review@gitvane.invalid";
 const _: () = assert!(MAX_ACTIVE_PREPARATIONS <= MAX_SANDBOX_REPOSITORIES);
 const _: () = assert!(MAX_REPOSITORY_BYTES <= MAX_SANDBOX_BYTES);
 const _: () = assert!(MAX_REQUESTED_COMMITS == 2);
+const _: () = assert!(MAX_VERIFIED_PACK_BYTES as u64 <= MAX_REPOSITORY_BYTES);
+const _: () =
+    assert!((COPY_STORAGE_CHECK_INTERVAL * MAX_OBJECT_BYTES) as u64 <= MAX_REPOSITORY_BYTES);
 
 fn refused(reason: Rejection) -> Error {
     Error::ReviewRepository { reason }
@@ -318,6 +328,7 @@ impl ManagedReviewRoot {
 pub struct ManagedReviewLease {
     path: PathBuf,
     _directory: OwnedFd,
+    _activity: OwnedFd,
     _root: ManagedReviewRoot,
 }
 impl ManagedReviewLease {
@@ -362,12 +373,16 @@ fn verify_binding(path: &Path, directory: &OwnedFd) -> Result<()> {
 struct DiskUsage {
     bytes: u64,
     entries: usize,
-    repositories: usize,
 }
 fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) -> Result<()> {
     if depth > MAX_DIRECTORY_DEPTH {
         return Err(budget(Budget::TreeDepth));
     }
+    let directory_info = fstat(directory).map_err(storage)?;
+    usage.bytes = usage
+        .bytes
+        .checked_add(allocated_bytes(&directory_info)?)
+        .ok_or_else(|| budget(Budget::DiskBytes))?;
     for entry in Dir::read_from(directory).map_err(storage)? {
         let entry = entry.map_err(storage)?;
         let name = entry.file_name();
@@ -383,11 +398,6 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
         if kind == FileType::Directory {
             let child = openat(directory, name, DIRECTORY_FLAGS, Mode::empty())
                 .map_err(|_| refused(Rejection::UnsafeDirectory))?;
-            if depth == HOST_DIRECTORY_DEPTH
-                && !name.to_bytes().ends_with(STAGING_SUFFIX.as_bytes())
-            {
-                usage.repositories += 1;
-            }
             scan(&child, depth + 1, usage, remove)?;
             if remove {
                 unlinkat(directory, name, AtFlags::REMOVEDIR).map_err(storage)?;
@@ -398,11 +408,10 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
         {
             usage.bytes = usage
                 .bytes
-                .checked_add(u64::try_from(info.st_size).map_err(storage)?)
+                .checked_add(
+                    allocated_bytes(&info)?.max(u64::try_from(info.st_size).map_err(storage)?),
+                )
                 .ok_or_else(|| budget(Budget::DiskBytes))?;
-            if usage.bytes > MAX_SANDBOX_BYTES {
-                return Err(budget(Budget::DiskBytes));
-            }
             if remove {
                 unlinkat(directory, name, AtFlags::empty()).map_err(storage)?;
             }
@@ -412,18 +421,31 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
     }
     Ok(())
 }
+fn allocated_bytes(info: &rustix::fs::Stat) -> Result<u64> {
+    u64::try_from(info.st_blocks)
+        .map_err(storage)?
+        .checked_mul(FILESYSTEM_BLOCK_BYTES)
+        .ok_or_else(|| budget(Budget::DiskBytes))
+}
+
 fn usage(directory: &OwnedFd) -> Result<DiskUsage> {
-    let mut usage = DiskUsage { bytes: 0, entries: 0, repositories: 0 };
+    let mut usage = DiskUsage { bytes: 0, entries: 0 };
     scan(directory, 0, &mut usage, false)?;
     Ok(usage)
 }
-fn cleanup_stage(host: &OwnedFd, stage_name: &str) -> Result<()> {
+fn cleanup_stage(
+    root: &ManagedReviewRoot,
+    host: &OwnedFd,
+    hostname: &str,
+    stage_name: &str,
+) -> Result<()> {
     let directory = match openat(host, stage_name, DIRECTORY_FLAGS, Mode::empty()) {
         Ok(directory) => directory,
         Err(Errno::NOENT) => return Ok(()),
         Err(_) => return Err(refused(Rejection::UnsafeDirectory)),
     };
-    let mut usage = DiskUsage { bytes: 0, entries: 0, repositories: 0 };
+    storage::contained(root, &root.path.join(hostname).join(stage_name), &directory)?;
+    let mut usage = DiskUsage { bytes: 0, entries: 0 };
     scan(&directory, 0, &mut usage, true)?;
     unlinkat(host, stage_name, AtFlags::REMOVEDIR).map_err(storage)
 }
@@ -572,39 +594,35 @@ fn prepare(
 ) -> Result<ManagedReviewLease> {
     let path = root.path.join(request.key.host()).join(request.key.remote_id());
     let stage_name = format!("{}{STAGING_SUFFIX}", request.key.remote_id());
-    let (root_lock, host, directory, _repository_lock, before) = loop {
+    let (host, directory, repository_lock) = loop {
         let root_lock = Lock::acquire(&root.directory, control)?;
         verify_binding(&root.path, &root.directory)?;
         let host = child_directory(&root.directory, request.key.host(), true)?;
-        let before = usage(root_lock.descriptor())?;
-        if before.repositories >= MAX_SANDBOX_REPOSITORIES
-            && !exists(&host, request.key.remote_id())?
-        {
-            return Err(budget(Budget::RepositoryCount));
+        if !exists(&host, request.key.remote_id())? {
+            storage::reserve(root, &request.key)?;
         }
         let directory = child_directory(&host, request.key.remote_id(), true)?;
         verify_binding(&path, &directory)?;
         if let Some(repository_lock) = Lock::try_acquire(&directory)? {
-            cleanup_stage(&host, &stage_name)?;
-            let before = usage(root_lock.descriptor())?;
-            break (root_lock, host, directory, repository_lock, before);
+            cleanup_stage(root, &host, request.key.host(), &stage_name)?;
+            drop(root_lock);
+            break (host, directory, repository_lock);
         }
         drop(root_lock);
-        std::thread::sleep(LOCK_POLL_INTERVAL);
+        let waited = Lock::acquire(&directory, control)?;
+        drop(waited);
     };
+    let _repository_lock = repository_lock;
     let repo = open_or_init(&directory, &path, request)?;
+    if usage(&directory)?.bytes > MAX_REPOSITORY_BYTES {
+        return Err(budget(Budget::DiskBytes));
+    }
     if pinned(&repo, request)? {
         verify_pair(&repo, request, control)?;
         return lease(root, path, directory);
     }
-    if before
-        .bytes
-        .checked_add(STAGING_RESERVATION_BYTES)
-        .ok_or_else(|| budget(Budget::DiskBytes))?
-        > MAX_SANDBOX_BYTES
-    {
-        return Err(budget(Budget::DiskBytes));
-    }
+    let root_lock = Lock::acquire(&root.directory, control)?;
+    storage::reserve(root, &request.key)?;
     let stage = child_directory(&host, &stage_name, true)?;
     let stage_path = root.path.join(request.key.host()).join(&stage_name);
     drop(root_lock);
@@ -629,22 +647,23 @@ fn prepare(
         if usage(&stage)?.bytes > MAX_REPOSITORY_BYTES {
             return Err(budget(Budget::DiskBytes));
         }
-        usage(&root.directory)?;
         verify_binding(&path, &directory)?;
         verify_binding(&stage_path, &stage)?;
         install_verified_pack(&staged, &repo, &stage, &directory, request, control)?;
+        verify_pair(&repo, request, control)?;
+        pin(&repo, request)?;
         if usage(&directory)?.bytes > MAX_REPOSITORY_BYTES {
             return Err(budget(Budget::DiskBytes));
         }
-        usage(&root.directory)?;
-        verify_pair(&repo, request, control)?;
-        pin(&repo, request)?;
         Ok(())
     })();
     drop(staged);
-    let cleanup = cleanup_stage(&host, &stage_name);
+    let cleanup_lock = Lock::acquire(&root.directory, &ManagedReviewControl::new())?;
+    let cleanup = cleanup_stage(root, &host, request.key.host(), &stage_name);
+    drop(cleanup_lock);
     outcome?;
     cleanup?;
+    control.check()?;
     lease(root, path, directory)
 }
 fn lease(
@@ -653,7 +672,8 @@ fn lease(
     directory: OwnedFd,
 ) -> Result<ManagedReviewLease> {
     verify_binding(&path, &directory)?;
-    Ok(ManagedReviewLease { path, _directory: directory, _root: root.clone() })
+    let activity = storage::activity_lease(&directory)?;
+    Ok(ManagedReviewLease { path, _directory: directory, _activity: activity, _root: root.clone() })
 }
 pub fn find_managed_review_repository(
     root: &ManagedReviewRoot,
@@ -683,6 +703,18 @@ pub fn open_managed_review_repository(
     root: &ManagedReviewRoot,
     request: &ManagedReviewRequest,
 ) -> Result<ManagedReviewLease> {
+    with_managed_review_repository(root, request, false, |path| {
+        let directory = open(path, DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
+        lease(root, path.to_owned(), directory)
+    })
+}
+
+pub fn with_managed_review_repository<T>(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    successful_analysis: bool,
+    operation: impl FnOnce(&Path) -> Result<T>,
+) -> Result<T> {
     request.kind()?;
     let control = ManagedReviewControl::new();
     let root_lock = Lock::acquire(&root.directory, &control)?;
@@ -693,13 +725,20 @@ pub fn open_managed_review_repository(
     verify_binding(&path, &directory)?;
     drop(root_lock);
     let _repository_lock = Lock::acquire(&directory, &control)?;
-    usage(&directory)?;
+    verify_binding(&path, &directory)?;
+    if usage(&directory)?.bytes > MAX_REPOSITORY_BYTES {
+        return Err(budget(Budget::DiskBytes));
+    }
     let repo = open_verified(&directory, &path, request)?;
     if !pinned(&repo, request)? {
         return Err(refused(Rejection::MissingCommit));
     }
     verify_pair(&repo, request, &control)?;
-    lease(root, path, directory)
+    let result = operation(&path)?;
+    if successful_analysis {
+        storage::mark_analysis(&directory)?;
+    }
+    Ok(result)
 }
 fn exists(directory: &OwnedFd, name: &str) -> Result<bool> {
     match statat(directory, name, AtFlags::SYMLINK_NOFOLLOW) {
@@ -741,6 +780,10 @@ fn open_verified(
     path: &Path,
     request: &ManagedReviewRequest,
 ) -> Result<Repository> {
+    if exists(directory, PACK_INSTALL_MARKER)? {
+        return Err(refused(Rejection::CorruptRepository));
+    }
+
     let measured = usage(directory)?;
     if measured.bytes > MAX_REPOSITORY_BYTES {
         return Err(budget(Budget::DiskBytes));
@@ -928,15 +971,24 @@ fn copy_commit(
     control: &ManagedReviewControl,
 ) -> Result<()> {
     let objects = collect_commit(from, oid, control)?;
+    let destination = open(to.path(), DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
     let from = from.odb().map_err(corrupt)?;
     let to = to.odb().map_err(corrupt)?;
-    for oid in objects {
+    for (index, oid) in objects.into_iter().enumerate() {
         control.check()?;
+        if index % COPY_STORAGE_CHECK_INTERVAL == 0
+            && usage(&destination)?.bytes > MAX_REPOSITORY_BYTES
+        {
+            return Err(budget(Budget::DiskBytes));
+        }
         let object = from.read(oid).map_err(corrupt)?;
         let copied = to.write(object.kind(), object.data()).map_err(corrupt)?;
         if copied != oid {
             return Err(refused(Rejection::CorruptRepository));
         }
+    }
+    if usage(&destination)?.bytes > MAX_REPOSITORY_BYTES {
+        return Err(budget(Budget::DiskBytes));
     }
     Ok(())
 }
@@ -962,11 +1014,34 @@ fn install_verified_pack(
         control.check()?;
         builder.insert_object(oid, None).map_err(corrupt)?;
     }
-    let outcome = builder.write(&from.path().join(VERIFIED_PACK_DIRECTORY), PACK_FILE_MODE);
-    control.check()?;
+    let mut indexer =
+        git2::Indexer::new(None, &from.path().join(VERIFIED_PACK_DIRECTORY), PACK_FILE_MODE, false)
+            .map_err(corrupt)?;
+    let mut written = 0_usize;
+    let mut write_failure = None;
+    let outcome = builder.foreach(|bytes| {
+        let write = (|| {
+            control.check()?;
+            written = written.checked_add(bytes.len()).ok_or_else(|| budget(Budget::DiskBytes))?;
+            if written > MAX_VERIFIED_PACK_BYTES {
+                return Err(budget(Budget::DiskBytes));
+            }
+            indexer.write_all(bytes).map_err(storage)
+        })();
+        match write {
+            Ok(()) => true,
+            Err(error) => {
+                write_failure = Some(error);
+                false
+            }
+        }
+    });
+    if let Some(error) = write_failure {
+        return Err(error);
+    }
     outcome.map_err(corrupt)?;
-    let name =
-        builder.name().map_err(corrupt)?.ok_or_else(|| refused(Rejection::CorruptRepository))?;
+    control.check()?;
+    let name = indexer.commit().map_err(corrupt)?;
     if name.len() != OID_HEX_BYTES || !name.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(refused(Rejection::CorruptRepository));
     }
@@ -979,6 +1054,14 @@ fn install_verified_pack(
     }
     let object_directory = child_directory_relaxed(destination, "objects")?;
     let target_directory = child_directory_relaxed(&object_directory, "pack")?;
+    let marker = openat(
+        destination,
+        PACK_INSTALL_MARKER,
+        OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        FILE_MODE,
+    )
+    .map_err(storage)?;
+    File::from(marker).sync_all().map_err(storage)?;
     let mut installed = Vec::new();
     let outcome = (|| {
         for extension in PACK_EXTENSIONS {
@@ -1043,7 +1126,8 @@ fn install_verified_pack(
     })();
     finish_pack_install(outcome, &installed, |filename| {
         unlinkat(&target_directory, filename, AtFlags::empty()).map_err(storage)
-    })
+    })?;
+    unlinkat(destination, PACK_INSTALL_MARKER, AtFlags::empty()).map_err(storage)
 }
 
 fn finish_pack_install(
@@ -1052,9 +1136,11 @@ fn finish_pack_install(
     mut unlink: impl FnMut(&str) -> Result<()>,
 ) -> Result<()> {
     if let Err(original) = outcome {
-        let failures: Vec<_> =
-            installed.iter().filter_map(|filename| unlink(filename).err()).collect();
-        drop(failures);
+        for filename in installed {
+            if let Err(error) = unlink(filename) {
+                eprintln!("{PACK_ROLLBACK_FAILURE}: {error}");
+            }
+        }
         return Err(original);
     }
     Ok(())
@@ -1090,7 +1176,8 @@ fn fetch(
         let mut callbacks = session.callbacks(RemoteIntent::Fetch);
         callbacks.transfer_progress(|progress| {
             let bytes = previous.0.saturating_add(progress.received_bytes());
-            let objects = previous.1.saturating_add(progress.total_objects());
+            let observed = progress.indexed_objects().max(progress.received_objects());
+            let objects = previous.1.saturating_add(observed.max(progress.total_objects()));
             totals.set((bytes, objects));
             match control.check_progress(bytes, objects) {
                 Ok(()) => true,
@@ -1121,7 +1208,7 @@ fn fetch(
                 session.callbacks(RemoteIntent::Fetch),
                 RemoteRedirect::None,
             )
-            .map_err(|error| managed_fetch_error(session.error("managed_review_fetch", error)))?;
+            .map_err(|error| managed_fetch_error(session.error(MANAGED_FETCH_OPERATION, error)))?;
         control.check()?;
         let advertised = connection.list().map_err(|_| refused(Rejection::FetchRefused))?;
         check_advertised_ref_count(advertised.len())?;
@@ -1141,7 +1228,12 @@ fn fetch(
             .update_fetchhead(false)
             .follow_redirects(RemoteRedirect::None)
             .proxy_options(ProxyOptions::new());
-        let outcome = connection.remote().download(&refs, Some(&mut options));
+        let outcome = download_after_advertisement(&bounded, || {
+            connection
+                .remote()
+                .download(&refs, Some(&mut options))
+                .map_err(|error| session.error(MANAGED_FETCH_OPERATION, error))
+        });
         drop(options);
         control.check()?;
         if let Some(reason) = failure.get() {
@@ -1150,15 +1242,8 @@ fn fetch(
         match outcome {
             Ok(()) => return verify_pair(repo, request, control),
             Err(error) => {
-                let error = session.error("managed_review_fetch", error);
-                match error {
-                    Error::ReviewRepository { .. } => return Err(error),
-                    Error::Authentication { .. } | Error::MissingCredential { .. } => {
-                        return Err(refused(Rejection::CredentialUnavailable))
-                    }
-                    Error::Transport { .. } => return Err(refused(Rejection::Offline)),
-                    Error::Git { .. } => {}
-                    _ => return Err(refused(Rejection::FetchRefused)),
+                if !matches!(error, Error::Git { .. }) {
+                    return Err(managed_fetch_error(error));
                 }
                 if attempt == MAX_REF_FALLBACKS {
                     return Err(refused(Rejection::FetchRefused));
@@ -1184,13 +1269,23 @@ fn check_advertised_ref_name(name: &str) -> Result<()> {
     Ok(())
 }
 
-#[cfg(debug_assertions)]
-pub fn managed_review_check_advertisement(names: &[String]) -> Result<()> {
-    check_advertised_ref_count(names.len())?;
-    for name in names {
+fn download_after_advertisement<T>(
+    advertised: &[(String, Oid)],
+    download: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    check_advertised_ref_count(advertised.len())?;
+    for (name, _) in advertised {
         check_advertised_ref_name(name)?;
     }
-    Ok(())
+    download()
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_download_after_advertisement<T>(
+    advertised: &[(String, Oid)],
+    download: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    download_after_advertisement(advertised, download)
 }
 
 fn managed_fetch_error(error: Error) -> Error {

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { ReviewAnalysisApiError } from '@/api/reviewAnalysis'
 import {
   REVIEW_ANALYSIS_COPY,
+  REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
   REVIEW_CAPTURE_COPY,
   REVIEW_CAPTURE_REFUSAL_FIELDS,
   REVIEW_CAPTURE_REFUSAL_KIND,
@@ -267,4 +268,23 @@ describe('reviewAnalysisMessage', () => {
     expect(reviewAnalysisMessage(captureRefusal('__proto__')))
       .toEqual({ message: REVIEW_ANALYSIS_COPY.loadFailed, recovery: null })
   })
+})
+
+it('over-budget preparation stays failed and has distinct recovery copy', async () => {
+  const error: IpcError = {
+    code: 'review_repository_rejected',
+    message: 'budget refusal',
+    refusal: { kind: 'reviewRepository', reason: { kind: 'overBudget', resource: 'diskBytes' } },
+  }
+  mockCommands.analyzePullRequest.mockRejectedValue(new ReviewAnalysisApiError(error))
+  const store = useReviewAnalysisStore()
+  await store.analyze(review, headOid)
+  expect(store.active.analysis).toBeNull()
+  expect(store.active.analyzing).toBe(false)
+  expect(store.active.error).toContain(REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY)
+  expect(store.active.recovery).toBe('linkLocalRepository')
+  const offline = reviewAnalysisMessage(new ReviewAnalysisApiError({
+    ...error, refusal: { kind: 'reviewRepository', reason: { kind: 'offline' } },
+  }))
+  expect(offline.message).not.toContain(REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY)
 })

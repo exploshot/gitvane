@@ -10,7 +10,8 @@ use workspace_runtime::repository_scope::RepositoryAdmission;
 use crate::error::IpcError;
 use crate::ipc::dispatch::managed_review::{
     find_review_sandbox, new_review_control, open_review_root, open_review_sandbox,
-    prepare_review_sandbox,
+    prepare_review_sandbox, run_review_sandbox, CredentialSource, ManagedReviewControl,
+    ManagedReviewLease, ManagedReviewRequest, ManagedReviewRoot,
 };
 use crate::ipc::dispatch::{
     admitted_worktree_for_common_directory, repository_scope, run_repository_operation,
@@ -20,10 +21,10 @@ use crate::provider_commands::Connection;
 
 #[cfg(debug_assertions)]
 pub type PreparationDriver = dyn Fn(
-        &git_engine::ManagedReviewRoot,
-        &git_engine::ManagedReviewRequest,
-        &git_engine::ManagedReviewControl,
-    ) -> shared_errors::Result<git_engine::ManagedReviewLease>
+        &ManagedReviewRoot,
+        &ManagedReviewRequest,
+        &ManagedReviewControl,
+    ) -> shared_errors::Result<ManagedReviewLease>
     + Send
     + Sync;
 
@@ -40,7 +41,7 @@ pub(crate) struct ReviewLinkIdentity {
     canonical_git_dir: String,
 }
 
-struct PreparationCancellation(git_engine::ManagedReviewControl);
+struct PreparationCancellation(ManagedReviewControl);
 
 impl Drop for PreparationCancellation {
     fn drop(&mut self) {
@@ -54,9 +55,9 @@ pub(crate) enum ResolvedReviewRepository {
         link_identity: ReviewLinkIdentity,
     },
     Managed {
-        lease: Arc<git_engine::ManagedReviewLease>,
-        root: Arc<git_engine::ManagedReviewRoot>,
-        request: Arc<git_engine::ManagedReviewRequest>,
+        lease: Arc<ManagedReviewLease>,
+        root: Arc<ManagedReviewRoot>,
+        request: Arc<ManagedReviewRequest>,
         scope: ReviewAnalysisScope,
     },
 }
@@ -156,7 +157,7 @@ impl ReviewRepositoryService {
 
     pub(crate) async fn open(
         &self,
-        request: git_engine::ManagedReviewRequest,
+        request: ManagedReviewRequest,
         scope: ReviewAnalysisScope,
     ) -> Result<ResolvedReviewRepository, IpcError> {
         let app_data_dir = self.app_data_dir.clone();
@@ -175,7 +176,7 @@ impl ReviewRepositoryService {
 
     pub(crate) async fn find(
         &self,
-        request: git_engine::ManagedReviewRequest,
+        request: ManagedReviewRequest,
         scope: ReviewAnalysisScope,
     ) -> Result<Option<ResolvedReviewRepository>, IpcError> {
         let app_data_dir = self.app_data_dir.clone();
@@ -196,9 +197,9 @@ impl ReviewRepositoryService {
 
     pub(crate) async fn prepare(
         &self,
-        request: git_engine::ManagedReviewRequest,
+        request: ManagedReviewRequest,
         scope: ReviewAnalysisScope,
-        credentials: Arc<dyn git_engine::CredentialSource>,
+        credentials: Arc<dyn CredentialSource>,
     ) -> Result<ResolvedReviewRepository, IpcError> {
         let app_data_dir = self.app_data_dir.clone();
         let cancellation = PreparationCancellation(new_review_control());
@@ -269,6 +270,18 @@ impl ResolvedReviewRepository {
         self: &Arc<Self>,
         operation: impl FnOnce(&Path) -> shared_errors::Result<T> + Send + 'static,
     ) -> Result<T, IpcError> {
+        self.run_checked(false, operation).await
+    }
+
+    pub(crate) async fn analyzed(self: &Arc<Self>) -> Result<(), IpcError> {
+        self.run_checked(true, |_| Ok(())).await
+    }
+
+    async fn run_checked<T: serde::Serialize + Send + 'static>(
+        self: &Arc<Self>,
+        successful_analysis: bool,
+        operation: impl FnOnce(&Path) -> shared_errors::Result<T> + Send + 'static,
+    ) -> Result<T, IpcError> {
         let repository = Arc::clone(self);
         if let Self::Linked { admission, .. } = self.as_ref() {
             let path = admission
@@ -284,19 +297,19 @@ impl ResolvedReviewRepository {
             })
             .await;
         }
-        blocking(move || {
-            match repository.as_ref() {
-                Self::Linked { admission, .. } => {
-                    repository_scope().validate_repository_admission(admission)?
-                }
-                Self::Managed { root, request, .. } => {
-                    let verified = open_review_sandbox(root, request)?;
-                    if verified.path() != repository.path() {
+        blocking(move || match repository.as_ref() {
+            Self::Linked { admission, .. } => {
+                repository_scope().validate_repository_admission(admission)?;
+                operation(repository.path())
+            }
+            Self::Managed { root, request, .. } => {
+                run_review_sandbox(root, request, successful_analysis, |path| {
+                    if path != repository.path() {
                         return Err(refused(ReviewRepositoryRejection::IdentityMismatch));
                     }
-                }
+                    operation(path)
+                })
             }
-            operation(repository.path())
         })
         .await
     }

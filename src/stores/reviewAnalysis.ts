@@ -15,6 +15,7 @@ import {
   REVIEW_ANALYSIS_COPY,
   REVIEW_REPOSITORY_REFUSAL_COPY,
   REVIEW_REPOSITORY_RECOVERY_COPY,
+  REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY,
   REVIEW_CAPTURE_COPY,
   REVIEW_CAPTURE_REFUSAL_FIELDS,
   REVIEW_CAPTURE_REFUSAL_KIND,
@@ -90,8 +91,11 @@ function repositoryRefusal(reason: unknown): IpcReviewRepositoryRefusal | null {
 export function reviewAnalysisMessage(reason: unknown): ReviewAnalysisFailure {
   const preparationRefusal = repositoryRefusal(reason)
   if (preparationRefusal !== null) {
+    const recoveryCopy = preparationRefusal.kind === 'overBudget'
+      ? REVIEW_REPOSITORY_BUDGET_RECOVERY_COPY
+      : REVIEW_REPOSITORY_RECOVERY_COPY
     return {
-      message: `${REVIEW_REPOSITORY_REFUSAL_COPY[preparationRefusal.kind]} ${REVIEW_REPOSITORY_RECOVERY_COPY}`,
+      message: `${REVIEW_REPOSITORY_REFUSAL_COPY[preparationRefusal.kind]} ${recoveryCopy}`,
       recovery: 'linkLocalRepository',
     }
   }

@@ -65,3 +65,23 @@ pub(crate) fn prepare_review_sandbox(
 pub unsafe fn initialize_git_network() -> shared_errors::Result<()> {
     unsafe { git_engine::network_timeouts::configure_network_timeouts() }
 }
+
+pub use git_engine::{
+    checked_review_file_diff, fetch_missing_review_commits, list_remotes, missing_review_commits,
+    CredentialSource, ManagedReviewControl, ManagedReviewLease, ManagedReviewRequest,
+    ManagedReviewRoot, RemoteEntry, ReviewCommitFetch,
+};
+
+pub(crate) fn run_review_sandbox<T>(
+    root: &ManagedReviewRoot,
+    request: &ManagedReviewRequest,
+    successful_analysis: bool,
+    operation: impl FnOnce(&Path) -> shared_errors::Result<T>,
+) -> shared_errors::Result<T> {
+    git_engine::managed_review::with_managed_review_repository(
+        root,
+        request,
+        successful_analysis,
+        operation,
+    )
+}

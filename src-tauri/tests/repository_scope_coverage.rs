@@ -3151,9 +3151,7 @@ fn dependency_revision_reader_requires_an_admitted_repository_capability() {
     impl<'ast> Visit<'ast> for ReaderCallers {
         fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
             if function.sig.ident != DEPENDENCY_REVISION_READER
-                && EngineScan::of_body(&function.sig, &function.block)
-                    .calls
-                    .contains(DEPENDENCY_REVISION_READER)
+                && history_call_names(&function.block).contains(DEPENDENCY_REVISION_READER)
             {
                 self.callers.insert(format!("{}::{}", self.file, function.sig.ident));
             }
@@ -3167,10 +3165,7 @@ fn dependency_revision_reader_requires_an_admitted_repository_capability() {
         }
 
         fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
-            if EngineScan::of_body(&method.sig, &method.block)
-                .calls
-                .contains(DEPENDENCY_REVISION_READER)
-            {
+            if history_call_names(&method.block).contains(DEPENDENCY_REVISION_READER) {
                 let owner = self.impl_owners.last().unwrap_or_else(|| {
                     panic!("{}::{} has no enclosing impl", self.file, method.sig.ident)
                 });

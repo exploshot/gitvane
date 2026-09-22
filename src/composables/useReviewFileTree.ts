@@ -5,8 +5,15 @@ import { REVIEW_FILE_TREE_PATH_SEPARATOR as SEPARATOR } from '@/constants/review
 
 export type ReviewFileTreeRowKind = 'directory' | 'file'
 
+const ROW_ID_KIND_SEPARATOR = ':'
+
+export function reviewFileTreeRowId(kind: ReviewFileTreeRowKind, path: string): string {
+  return `${kind}${ROW_ID_KIND_SEPARATOR}${path}`
+}
+
 export interface ReviewFileTreeRow {
   id: string
+  path: string
   name: string
   depth: number
   kind: ReviewFileTreeRowKind
@@ -17,27 +24,27 @@ export interface ReviewFileTreeRow {
 export interface ReviewFileTree {
   rows: ComputedRef<readonly ReviewFileTreeRow[]>
   fileRows: ComputedRef<readonly ReviewFileTreeRow[]>
-  isCollapsed: (directoryId: string) => boolean
-  toggleDirectory: (directoryId: string) => void
+  isCollapsed: (directoryRowId: string) => boolean
+  toggleDirectory: (directoryRowId: string) => void
   rowIndexOfFile: (fileIndex: number) => number
 }
 
 interface FileDraft {
-  id: string
+  path: string
   name: string
   fileIndex: number
 }
 
 interface DirectoryDraft {
-  id: string
+  path: string
   name: string
   directories: Map<string, DirectoryDraft>
   files: FileDraft[]
   fileCount: number
 }
 
-function createDirectory(id: string, name: string): DirectoryDraft {
-  return { id, name, directories: new Map(), files: [], fileCount: 0 }
+function createDirectory(path: string, name: string): DirectoryDraft {
+  return { path, name, directories: new Map(), files: [], fileCount: 0 }
 }
 
 function insertPath(root: DirectoryDraft, path: string, fileIndex: number): void {
@@ -55,7 +62,7 @@ function insertPath(root: DirectoryDraft, path: string, fileIndex: number): void
     next.fileCount += 1
     node = next
   }
-  node.files.push({ id: path, name, fileIndex })
+  node.files.push({ path, name, fileIndex })
 }
 
 function soleSubdirectoryOf(directory: DirectoryDraft): DirectoryDraft | null {
@@ -81,44 +88,48 @@ function byName(left: { name: string }, right: { name: string }): number {
 function appendRows(
   directory: DirectoryDraft,
   depth: number,
-  collapsedDirectoryIds: ReadonlySet<string>,
+  collapsedDirectoryRowIds: ReadonlySet<string>,
   rows: ReviewFileTreeRow[],
 ): void {
   const children = [...directory.directories.values()].map(collapseChain).sort(byName)
   for (const child of children) {
-    rows.push({ id: child.id, name: child.name, depth, kind: 'directory', fileIndex: null, fileCount: child.fileCount })
-    if (collapsedDirectoryIds.has(child.id)) continue
-    appendRows(child, depth + 1, collapsedDirectoryIds, rows)
+    const id = reviewFileTreeRowId('directory', child.path)
+    rows.push({ id, path: child.path, name: child.name, depth, kind: 'directory', fileIndex: null, fileCount: child.fileCount })
+    if (collapsedDirectoryRowIds.has(id)) continue
+    appendRows(child, depth + 1, collapsedDirectoryRowIds, rows)
   }
   for (const file of [...directory.files].sort(byName)) {
-    rows.push({ id: file.id, name: file.name, depth, kind: 'file', fileIndex: file.fileIndex, fileCount: 1 })
+    rows.push({
+      id: reviewFileTreeRowId('file', file.path), path: file.path, name: file.name,
+      depth, kind: 'file', fileIndex: file.fileIndex, fileCount: 1,
+    })
   }
 }
 
 export function buildReviewFileTreeRows(
   paths: readonly string[],
-  collapsedDirectoryIds: ReadonlySet<string>,
+  collapsedDirectoryRowIds: ReadonlySet<string>,
 ): readonly ReviewFileTreeRow[] {
   const root = createDirectory('', '')
   paths.forEach((path, fileIndex) => insertPath(root, path, fileIndex))
   const rows: ReviewFileTreeRow[] = []
-  appendRows(root, 0, collapsedDirectoryIds, rows)
+  appendRows(root, 0, collapsedDirectoryRowIds, rows)
   return rows
 }
 
 export function useReviewFileTree(paths: ComputedRef<readonly string[]>): ReviewFileTree {
-  const collapsedDirectoryIds = ref<ReadonlySet<string>>(new Set())
-  const rows = computed(() => buildReviewFileTreeRows(paths.value, collapsedDirectoryIds.value))
+  const collapsedDirectoryRowIds = ref<ReadonlySet<string>>(new Set())
+  const rows = computed(() => buildReviewFileTreeRows(paths.value, collapsedDirectoryRowIds.value))
   const fileRows = computed(() => rows.value.filter((row) => row.kind === 'file'))
 
-  function isCollapsed(directoryId: string): boolean {
-    return collapsedDirectoryIds.value.has(directoryId)
+  function isCollapsed(directoryRowId: string): boolean {
+    return collapsedDirectoryRowIds.value.has(directoryRowId)
   }
 
-  function toggleDirectory(directoryId: string): void {
-    const next = new Set(collapsedDirectoryIds.value)
-    if (!next.delete(directoryId)) next.add(directoryId)
-    collapsedDirectoryIds.value = next
+  function toggleDirectory(directoryRowId: string): void {
+    const next = new Set(collapsedDirectoryRowIds.value)
+    if (!next.delete(directoryRowId)) next.add(directoryRowId)
+    collapsedDirectoryRowIds.value = next
   }
 
   function rowIndexOfFile(fileIndex: number): number {

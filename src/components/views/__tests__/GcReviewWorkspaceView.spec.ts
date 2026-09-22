@@ -396,7 +396,10 @@ describe('GcReviewWorkspaceView', () => {
 
     const listed = (): string[] => wrapper.findAll('[data-file-index]').map(row => row.attributes('title') ?? '')
     const lists = (path: string): boolean => listed().some(title => title.includes(path))
-    expect(listed()).toHaveLength(entry.fileIds.length)
+    expect(listed()).toHaveLength(plan.files.length)
+    for (const file of plan.files) expect(lists(file.path)).toBe(true)
+    expect(useReviewTabsStore().records[id]?.selectedPath).toBeNull()
+    expect(wrapper.get(`[data-review-stack="${entry.id}"]`).attributes('aria-current')).toBe('true')
 
     await wrapper.get(`[data-review-stack="${scoped.id}"]`).trigger('click')
     await flushPromises()
@@ -411,6 +414,7 @@ describe('GcReviewWorkspaceView', () => {
 
     expect(listed()).toHaveLength(plan.files.length)
     for (const file of plan.files) expect(lists(file.path)).toBe(true)
+    expect(useReviewTabsStore().records[id]?.selectedPath).toBe(included[0]?.path)
     wrapper.unmount()
   })
 })

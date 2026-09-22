@@ -32,12 +32,17 @@ function diffLine(newLineno: number): DiffLine {
   return { origin: 'addition', oldLineno: null, newLineno, content, rawContent: [...new TextEncoder().encode(content)] }
 }
 
+const OLD_SIDE_LINE_OFFSET = 100
+const OLD_SIDE_EXTRA_LINES = 2
+
 function diffHunk(newStart: number, newLines: number): DiffHunk {
+  const oldStart = newStart + OLD_SIDE_LINE_OFFSET
+  const oldLines = newLines + OLD_SIDE_EXTRA_LINES
   return {
     selection: null,
-    header: `@@ -${newStart},${newLines} +${newStart},${newLines} @@`,
-    oldStart: newStart,
-    oldLines: newLines,
+    header: `@@ -${oldStart},${oldLines} +${newStart},${newLines} @@`,
+    oldStart,
+    oldLines,
     newStart,
     newLines,
     lines: Array.from({ length: newLines }, (_, offset) => diffLine(newStart + offset)),
@@ -147,12 +152,15 @@ describe('GcReviewCommentableDiff changed-range scoping', () => {
   })
 
   it('scopes an old-side range against the old line numbering', () => {
-    const oldSideOnly = FILE_HUNKS.filter((hunk) => hunk.oldLines > 0)
-    expect(oldSideOnly.length).toBeGreaterThan(1)
+    const everyHeader = renderedHeaders(mountScoped([]))
+    expect(everyHeader.length).toBeGreaterThan(1)
+    expect(everyHeader).toContain(SECOND_HUNK.header)
 
-    const wrapper = mountScoped([anchor(SECOND_HUNK.oldStart, SECOND_HUNK.oldStart, 'old')])
+    const oldSide = renderedHeaders(mountScoped([anchor(SECOND_HUNK.oldStart, SECOND_HUNK.oldStart, 'old')]))
+    const newSide = renderedHeaders(mountScoped([anchor(SECOND_HUNK.oldStart, SECOND_HUNK.oldStart)]))
 
-    expect(renderedHeaders(wrapper)).toEqual([SECOND_HUNK.header])
+    expect(oldSide).toEqual([SECOND_HUNK.header])
+    expect(newSide).toEqual([])
   })
 
   it('renders every hunk when no changed range is supplied', () => {

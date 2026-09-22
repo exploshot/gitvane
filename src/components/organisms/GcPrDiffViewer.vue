@@ -22,13 +22,13 @@ import type { ReviewFileTreeRow } from '@/composables/useReviewFileTree'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { patchDownloadFileName } from '@/composables/usePatchDownloadName'
 import { DIFF_NEXT_HUNK_SHORTCUT, DIFF_PREVIOUS_HUNK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
-import { REVIEW_DISCLOSURE_ICONS } from '@/constants/reviewAnalysis'
+import { REVIEW_DISCLOSURE_ICONS, REVIEW_TREE_INDENT_PX } from '@/constants/reviewAnalysis'
 import {
   REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX,
   REVIEW_FILE_LIST_OVERSCAN_ROWS, REVIEW_FILE_PATH_TRUNCATE_LENGTH, REVIEW_FILE_ROW_HEIGHT_PX,
   reviewDiffKindLabel, reviewOpenHunkCount, truncateMiddlePath,
 } from '@/constants/reviewDiff'
-import { REVIEW_FILE_TREE_COPY, REVIEW_FILE_TREE_INDENT_PX } from '@/constants/reviewFileTree'
+import { REVIEW_FILE_TREE_COPY } from '@/constants/reviewFileTree'
 import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
@@ -143,12 +143,14 @@ function fileOfRow(row: ReviewFileTreeRow): ProviderChangedFile | null {
   return row.fileIndex === null ? null : scopedFiles.value[row.fileIndex] ?? null
 }
 function fileRowTitle(item: ProviderChangedFile): string {
-  return item.previousPath && item.previousPath !== item.path ? `${item.previousPath} → ${item.path}` : item.path
+  return item.previousPath && item.previousPath !== item.path
+    ? REVIEW_FILE_TREE_COPY.renamedPath(item.path, item.previousPath)
+    : item.path
 }
 const selectedFileHeaderTitle = computed(() => selectedFile.value ? fileRowTitle(selectedFile.value) : '')
 function rowTitle(row: ReviewFileTreeRow): string {
   const file = fileOfRow(row)
-  return file === null ? row.id : fileRowTitle(file)
+  return file === null ? row.path : fileRowTitle(file)
 }
 function rowLabel(row: ReviewFileTreeRow): string {
   return row.kind === 'directory' ? truncateMiddlePath(row.name, REVIEW_FILE_PATH_TRUNCATE_LENGTH) : row.name
@@ -158,7 +160,7 @@ function rowTrailing(row: ReviewFileTreeRow): string {
   return file === null ? REVIEW_FILE_TREE_COPY.directoryCount(row.fileCount) : reviewDiffKindLabel(file.kind)
 }
 function rowIndent(row: ReviewFileTreeRow): string {
-  return `${row.depth * REVIEW_FILE_TREE_INDENT_PX}px`
+  return `${row.depth * REVIEW_TREE_INDENT_PX}px`
 }
 function ensureRowVisible(rowIndex: number): void {
   const container = fileListRef.value
@@ -180,11 +182,17 @@ function focusFile(fileIndex: number): void {
   })
 }
 const activeRowId = ref<string | null>(null)
+const tabbableRowId = computed<string | null>(() => {
+  const rows = fileTree.rows.value
+  const active = rows.find(row => row.id === activeRowId.value)
+  if (active !== undefined) return active.id
+  const selected = rows.find(row => row.fileIndex === resolvedIndex.value)
+  return selected?.id ?? rows[0]?.id ?? null
+})
 watch(resolvedIndex, (index) => {
   if (index < 0) return
   ensureFileVisible(index)
-  const row = fileTree.fileRows.value.find(candidate => candidate.fileIndex === index)
-  if (row !== undefined) activeRowId.value = row.id
+  activeRowId.value = fileTree.fileRows.value.find(candidate => candidate.fileIndex === index)?.id ?? null
 }, { immediate: true })
 function selectFileRow(row: ReviewFileTreeRow | undefined): void {
   if (row === undefined || row.fileIndex === null) return
@@ -221,14 +229,6 @@ function moveToRow(row: ReviewFileTreeRow | undefined): void {
   if (row.kind === 'file') { selectFileRow(row); return }
   focusDirectoryRow(row)
 }
-function currentRowIndex(rows: readonly ReviewFileTreeRow[]): number {
-  const active = activeRowId.value
-  if (active !== null) {
-    const index = rows.findIndex(row => row.id === active)
-    if (index >= 0) return index
-  }
-  return rows.findIndex(row => row.fileIndex === resolvedIndex.value)
-}
 function parentRowIndex(rows: readonly ReviewFileTreeRow[], index: number): number {
   const depth = rows[index]?.depth ?? 0
   for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
@@ -249,7 +249,7 @@ function collapseOrAscend(row: ReviewFileTreeRow, index: number, rows: readonly 
 function onFileListKeydown(event: KeyboardEvent): void {
   const rows = fileTree.rows.value
   if (rows.length === 0) return
-  const index = currentRowIndex(rows)
+  const index = rows.findIndex(row => row.id === tabbableRowId.value)
   const row = rows[Math.max(index, 0)]
   if (row === undefined) return
   if (event.key === 'ArrowDown') { event.preventDefault(); moveToRow(rows[Math.min(index + 1, rows.length - 1)]) }
@@ -442,7 +442,7 @@ function downloadPatch(): void {
               v-for="(row, visibleIndex) in visibleRows"
               :key="row.id"
               :data-file-index="row.fileIndex"
-              :data-directory-node="row.kind === 'directory' ? row.id : undefined"
+              :data-directory-node="row.kind === 'directory' ? row.path : undefined"
               :data-row-id="row.id"
               type="button"
               role="treeitem"
@@ -450,7 +450,7 @@ function downloadPatch(): void {
               :aria-expanded="row.kind === 'directory' ? !fileTree.isCollapsed(row.id) : undefined"
               :aria-selected="row.kind === 'file' ? row.fileIndex === resolvedIndex : undefined"
               :aria-label="row.kind === 'directory' ? REVIEW_FILE_TREE_COPY.toggleDirectory(row.name, fileTree.isCollapsed(row.id)) : undefined"
-              :tabindex="row.id === activeRowId ? 0 : -1"
+              :tabindex="row.id === tabbableRowId ? 0 : -1"
               class="diff-file-row flex min-w-0 items-center justify-between gap-gc-8 rounded-gc-6 text-left text-gc-12"
               :class="row.fileIndex === resolvedIndex ? 'bg-elev2 text-ac' : 'text-tx2'"
               :style="{ top: `${(rowRange.first + visibleIndex) * REVIEW_FILE_ROW_HEIGHT_PX}px`, height: `${REVIEW_FILE_ROW_HEIGHT_PX}px`, '--diff-file-indent': rowIndent(row) }"
@@ -511,7 +511,7 @@ function downloadPatch(): void {
           <header class="diff-file-header flex items-center gap-gc-8 border-b border-bd px-gc-12 text-gc-12">
             <span
               class="min-w-0 truncate font-mono"
-              :title="selectedFile.path"
+              :title="selectedFileHeaderTitle"
             >
               {{ selectedFileHeaderTitle }}
             </span>

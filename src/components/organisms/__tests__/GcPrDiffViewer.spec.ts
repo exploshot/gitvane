@@ -119,7 +119,10 @@ describe('GcPrDiffViewer', () => {
     const anchor: ReviewAnchor = { filePath: 'src/old-name.ts', side: 'old', lineStart: 4, lineEnd: 5, baseOid: anchorBaseOid, headOid: anchorHeadOid, contextHash: 'c'.repeat(64), targetHash: 'd'.repeat(64) }
     const wrapper = mount(GcPrDiffViewer, { props: { files: renamedFile, selectedPath: anchor.filePath, selectedAnchor: anchor, baseOid: anchorBaseOid, headOid: anchorHeadOid } })
     await flushPromises()
-    expect(wrapper.text()).toContain('src/old-name.ts → src/new-name.ts')
+    const renamed = renamedFile[1]!
+    const renamedLabel = REVIEW_FILE_TREE_COPY.renamedPath(renamed.path, renamed.previousPath!)
+    expect(wrapper.text()).toContain(renamedLabel)
+    expect(wrapper.get('.diff-file-header span').attributes('title')).toBe(renamedLabel)
     expect(wrapper.findAll('.review-anchor-line')).toHaveLength(2)
   })
 
@@ -710,6 +713,48 @@ describe('GcPrDiffViewer', () => {
     const clear = wrapper.findAll('button').find(button => button.text() === REVIEW_FILE_TREE_COPY.clearScope)!
     await clear.trigger('click')
     expect(wrapper.emitted('clearStackScope')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('separates a directory row from a file row sharing its path', async () => {
+    const collisionPath = 'docs/api'
+    const collidingFiles: ProviderChangedFile[] = [
+      { path: collisionPath, previousPath: null, kind: 'deleted', additions: 0, deletions: 4, binary: false, patch: null },
+      { path: `${collisionPath}/index.md`, previousPath: null, kind: 'added', additions: 4, deletions: 0, binary: false, patch: null },
+    ]
+    const wrapper = mount(GcPrDiffViewer, { props: { files: collidingFiles, selectedPath: collisionPath } })
+
+    const rows = wrapper.findAll('[role="treeitem"]')
+    const rowIds = rows.map(row => row.attributes('data-row-id') ?? '')
+    expect(rows.length).toBeGreaterThan(collidingFiles.length)
+    expect(rowIds.every(id => id.length > 0)).toBe(true)
+    expect(new Set(rowIds).size).toBe(rowIds.length)
+
+    const directoryRow = wrapper.get(`[data-directory-node="${collisionPath}"]`)
+    const fileRow = rows.find(row => row.attributes('data-file-index') === '0')!
+    expect(fileRow.attributes('title')).toBe(collisionPath)
+    expect(fileRow.attributes('data-row-id')).not.toBe(directoryRow.attributes('data-row-id'))
+    expect(rows.filter(row => row.attributes('tabindex') === '0')).toHaveLength(1)
+
+    await fileRow.trigger('click')
+    expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual([collisionPath])
+    expect(directoryRow.attributes('aria-expanded')).toBe('true')
+    wrapper.unmount()
+  })
+
+  it('keeps exactly one tabbable row when a stack scope replaces the visible files', async () => {
+    const scopedPath = 'src/stores/one.ts'
+    const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: nestedPaths[0] } })
+    const tabbable = () => wrapper.findAll('[role="treeitem"]').filter(row => row.attributes('tabindex') === '0')
+    expect(wrapper.findAll('[role="treeitem"]').length).toBeGreaterThan(1)
+    expect(tabbable()).toHaveLength(1)
+
+    await wrapper.setProps({ stackScope: { title: 'Storage route', paths: [scopedPath] }, selectedPath: scopedPath })
+
+    expect(listedTitles(wrapper)).toEqual([scopedPath])
+    expect(wrapper.findAll('[role="treeitem"]').length).toBeGreaterThan(0)
+    expect(tabbable()).toHaveLength(1)
+    expect(tabbable()[0]!.attributes('data-file-index')).toBe('0')
     wrapper.unmount()
   })
 })

@@ -34,6 +34,7 @@ const shell = useShellStore()
 const analysis = useReviewAnalysisStore()
 const selectedAnchor = ref<ReviewAnchor | null>(null)
 const selectedStackId = ref<string | null>(null)
+const scopedStackId = ref<string | null>(null)
 const recovering = ref(false)
 const dependencyPaneOpen = ref(false)
 const dependencyReturnFocus = ref<HTMLElement | null>(null)
@@ -105,7 +106,7 @@ function showComments(): void {
   if (record.value) record.value.section = 'comments'
 }
 const stackScope = computed<ReviewStackScope | null>(() => {
-  const stack = analysis.active.analysis?.stacks.find((candidate) => candidate.id === selectedStackId.value)
+  const stack = analysis.active.analysis?.stacks.find((candidate) => candidate.id === scopedStackId.value)
   if (stack === undefined) return null
   const paths: string[] = []
   for (const file of stackFiles(stack)) {
@@ -125,8 +126,9 @@ function stackFiles(stack: ReviewStack): readonly ReviewFile[] {
 }
 function selectStack(stack: ReviewStack | null): void {
   selectedStackId.value = stack?.id ?? null
-  if (mode.value !== 'files' || record.value === null) return
-  record.value.selectedPath = stack === null ? null : stackFiles(stack)[0]?.path ?? null
+  scopedStackId.value = stack?.id ?? null
+  if (stack === null || mode.value !== 'files' || record.value === null) return
+  record.value.selectedPath = stackFiles(stack)[0]?.path ?? null
 }
 function fileIdForAnchor(anchor: ReviewAnchor): string | null {
   const file = analysis.active.analysis?.files
@@ -231,6 +233,7 @@ watch(() => record.value?.detail?.request.headOid, () => {
   dependencyInsights.clearSelection()
   selectedAnchor.value = null
   selectedStackId.value = null
+  scopedStackId.value = null
 })
 watch(() => analysis.active.analysis?.stacks, (stacks) => {
   if (stacks === undefined || stacks.length === 0) return

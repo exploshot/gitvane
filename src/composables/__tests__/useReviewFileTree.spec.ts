@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { buildReviewFileTreeRows } from '@/composables/useReviewFileTree'
+import { buildReviewFileTreeRows, reviewFileTreeRowId } from '@/composables/useReviewFileTree'
 
 const PATHS = [
   'src/components/organisms/GcPrDiffViewer.vue',
@@ -9,6 +9,9 @@ const PATHS = [
   'src/constants/reviewFileTree.ts',
   'README.md',
 ]
+
+const COLLIDING_PATH = 'docs/api'
+const COLLIDING_PATHS = [COLLIDING_PATH, `${COLLIDING_PATH}/index.md`]
 
 describe('buildReviewFileTreeRows', () => {
   it('nests every path under directory nodes carrying their change counts', () => {
@@ -21,9 +24,10 @@ describe('buildReviewFileTreeRows', () => {
     expect(files).toHaveLength(PATHS.length)
     expect(new Set(files.map(row => row.fileIndex)).size).toBe(PATHS.length)
     expect(files.every(row => row.name === PATHS[row.fileIndex ?? -1]?.split('/').at(-1))).toBe(true)
+    expect(files.every(row => row.path === PATHS[row.fileIndex ?? -1])).toBe(true)
 
     const root = rows.find(row => row.kind === 'directory')
-    expect(root?.id).toBe('src')
+    expect(root?.path).toBe('src')
     expect(root?.depth).toBe(0)
     expect(root?.fileCount).toBe(PATHS.filter(path => path.startsWith('src/')).length)
   })
@@ -32,18 +36,37 @@ describe('buildReviewFileTreeRows', () => {
     const rows = buildReviewFileTreeRows(['a/b/c/one.ts'], new Set())
     const directories = rows.filter(row => row.kind === 'directory')
     expect(directories).toHaveLength(1)
-    expect(directories[0]?.id).toBe('a/b/c')
+    expect(directories[0]?.path).toBe('a/b/c')
     expect(directories[0]?.name).toBe('a/b/c')
   })
 
   it('hides the descendants of a collapsed directory without losing its count', () => {
+    const rootId = reviewFileTreeRowId('directory', 'src')
     const expanded = buildReviewFileTreeRows(PATHS, new Set())
-    const collapsed = buildReviewFileTreeRows(PATHS, new Set(['src']))
+    const collapsed = buildReviewFileTreeRows(PATHS, new Set([rootId]))
     const hidden = PATHS.filter(path => path.startsWith('src/'))
     expect(hidden.length).toBeGreaterThan(0)
-    expect(expanded.some(row => row.id.startsWith('src/'))).toBe(true)
-    expect(collapsed.some(row => row.id.startsWith('src/'))).toBe(false)
-    expect(collapsed.filter(row => row.kind === 'file').map(row => row.id)).toEqual(PATHS.filter(path => !path.startsWith('src/')))
-    expect(collapsed.find(row => row.id === 'src')?.fileCount).toBe(hidden.length)
+    expect(expanded.some(row => row.path.startsWith('src/'))).toBe(true)
+    expect(collapsed.some(row => row.path.startsWith('src/'))).toBe(false)
+    expect(collapsed.filter(row => row.kind === 'file').map(row => row.path)).toEqual(PATHS.filter(path => !path.startsWith('src/')))
+    expect(collapsed.find(row => row.id === rootId)?.fileCount).toBe(hidden.length)
+    expect(expanded.find(row => row.id === rootId)?.fileCount).toBe(hidden.length)
+  })
+
+  it('gives a directory row and a file row of the same path distinct stable ids', () => {
+    const rows = buildReviewFileTreeRows(COLLIDING_PATHS, new Set())
+    expect(rows.length).toBeGreaterThan(COLLIDING_PATHS.length)
+    expect(new Set(rows.map(row => row.id)).size).toBe(rows.length)
+
+    const directory = rows.find(row => row.kind === 'directory' && row.path === COLLIDING_PATH)
+    const file = rows.find(row => row.kind === 'file' && row.path === COLLIDING_PATH)
+    expect(directory).toBeDefined()
+    expect(file).toBeDefined()
+    expect(directory?.id).not.toBe(file?.id)
+
+    const collapsed = buildReviewFileTreeRows(COLLIDING_PATHS, new Set([directory?.id ?? '']))
+    expect(collapsed.filter(row => row.kind === 'file').map(row => row.path)).toEqual([COLLIDING_PATH])
+    expect(collapsed.find(row => row.kind === 'directory' && row.path === COLLIDING_PATH)?.id).toBe(directory?.id)
+    expect(collapsed.find(row => row.kind === 'file' && row.path === COLLIDING_PATH)?.id).toBe(file?.id)
   })
 })

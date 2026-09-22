@@ -212,7 +212,9 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const record = this.records[id]
       if (record === undefined || record.localRepositoryId !== null) return null
       this.syncSessionIdentity(id, baseOid, headOid)
-      if (record.sessionDraft === null) record.sessionDraft = { baseOid, headOid, comments: [] }
+      if (record.sessionDraft === null || record.sessionDraft === undefined) {
+        record.sessionDraft = { baseOid, headOid, comments: [] }
+      }
       const comment: ReviewSessionComment = {
         id: generateRecordId(),
         path: input.path,

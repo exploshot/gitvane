@@ -62,25 +62,25 @@ function openFullDetail(event: MouseEvent): void {
   >
     <div class="review-canvas-header">
       <button type="button" class="review-canvas-surface" :aria-label="label" @click="emit('activate', section)">
-      <span class="review-canvas-heading">
-        <span class="review-canvas-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
-        <span class="review-canvas-basename">{{ basename }}</span>
-        <GcReviewKindBadge :kind="section.changeKind" />
-      </span>
-      <span class="review-canvas-title">{{ section.title }}</span>
-      <span class="review-canvas-stats">
-        <GcReviewPriorityBadge :priority="section.reviewPriority" />
-        <span class="review-canvas-anchors">{{ anchors }}</span>
-        <span class="review-canvas-diffstat">
-          <span class="review-canvas-added">+{{ diffstat.added }}</span>
-          <span class="review-canvas-removed">&minus;{{ diffstat.removed }}</span>
+        <span class="review-canvas-heading">
+          <span class="review-canvas-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
+          <span class="review-canvas-basename">{{ basename }}</span>
+          <GcReviewKindBadge :kind="section.changeKind" />
         </span>
-        <span v-if="commentCount > 0" class="review-canvas-comments">
-          <GcIcon name="messageSquare" size="tiny" />{{ commentCount }}
+        <span class="review-canvas-title">{{ section.title }}</span>
+        <span class="review-canvas-stats">
+          <GcReviewPriorityBadge :priority="section.reviewPriority" />
+          <span class="review-canvas-anchors">{{ anchors }}</span>
+          <span class="review-canvas-diffstat">
+            <span class="review-canvas-added">+{{ diffstat.added }}</span>
+            <span class="review-canvas-removed">&minus;{{ diffstat.removed }}</span>
+          </span>
+          <span v-if="commentCount > 0" class="review-canvas-comments">
+            <GcIcon name="messageSquare" size="tiny" />{{ commentCount }}
+          </span>
         </span>
-      </span>
-      <span class="review-canvas-explanation">{{ section.explanation }}</span>
-      <span v-if="dirname" class="review-canvas-dirname">{{ dirname }}</span>
+        <span class="review-canvas-explanation">{{ section.explanation }}</span>
+        <span v-if="dirname" class="review-canvas-dirname">{{ dirname }}</span>
       </button>
       <div class="review-canvas-actions">
         <button
@@ -213,7 +213,7 @@ function openFullDetail(event: MouseEvent): void {
   color: var(--gc-tx3);
   font-size: var(--gc-size-10_5);
 }
-.review-canvas-actions { display: inline-flex; flex: none; align-items: center; gap: var(--gc-size-4); padding: var(--gc-size-8) var(--gc-size-8) 0 0; }
+.review-canvas-actions { display: inline-flex; flex: none; align-items: center; gap: var(--gc-size-4); padding: var(--gc-size-16) var(--gc-size-8) 0 0; }
 .review-canvas-reviewed {
   display: grid;
   place-items: center;

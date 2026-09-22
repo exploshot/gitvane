@@ -138,6 +138,21 @@ describe('useReviewDraftsStore register', () => {
 })
 
 describe('useReviewDraftsStore session comments', () => {
+  it('initializes session state on an in-memory record created before the field existed', () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { localRepositoryId: null, syncState: 'unavailable' })
+    const record = store.records[TAB_ID]!
+    delete (record as Partial<ReviewDraftTabState>).sessionDraft
+
+    const created = store.upsertSessionComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10,
+      anchorHeadOid: 'b'.repeat(40), body: 'hot reload note',
+    })
+
+    expect(created?.body).toBe('hot reload note')
+    expect(record.sessionDraft?.comments).toHaveLength(1)
+  })
+
   it('keeps an unavailable draft in memory without scheduling persistence', () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, {

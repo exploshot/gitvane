@@ -137,7 +137,8 @@ function onClose(): void {
     return
   }
   if (closing.value) return
-  if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true) {
+  const reducedMotion = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true
+  if (props.animationOrigin === null || reducedMotion) {
     emit('close')
     props.returnFocusTo?.focus({ preventScroll: true })
     return

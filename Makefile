@@ -39,12 +39,13 @@ TE_GATE_LOCK_WAIT ?= 0
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
 
-CLI_HOST_TARGET := $(shell python3 -c "import platform; machine = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64', 'arm64': 'aarch64'}.get(platform.machine().lower(), ''); print('aarch64-apple-darwin' if platform.system() == 'Darwin' else (machine and machine + '-unknown-linux-gnu'))")
+CLI_HOST_TARGET := $(shell python3 -c "import platform; machine = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64', 'arm64': 'aarch64'}.get(platform.machine().lower(), ''); system = platform.system(); print('aarch64-apple-darwin' if system == 'Darwin' else (machine + '-unknown-linux-gnu' if machine and system == 'Linux' else ''))")
 CLI_TARGET ?= $(CLI_HOST_TARGET)
 export MACOS_SDK
+export CLI_TARGET
 .PHONY: print-cli-target
 print-cli-target:
-	@echo '$(CLI_TARGET)'
+	@printf '%s\n' "$${CLI_TARGET:-}"
 
 .PHONY: build-cli
 build-cli: gate-lock-acquire
@@ -53,7 +54,7 @@ build-cli: gate-lock-acquire
 		if [ -n "$$temporary" ]; then rm -f "$$temporary" || status=1; fi; \
 		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
-	target='$(CLI_TARGET)'; \
+	target="$${CLI_TARGET:-}"; \
 	test -n "$$target" || { echo 'build-cli: no CLI_TARGET for this host; pass CLI_TARGET explicitly' >&2; exit 1; }; \
 	case "$$target" in \
 		aarch64-apple-darwin) sdk="$${MACOS_SDK:-}"; \

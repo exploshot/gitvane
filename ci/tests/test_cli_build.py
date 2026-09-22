@@ -13,8 +13,11 @@ ROOT = Path(__file__).resolve().parents[2]
 
 DARWIN_TARGET = 'aarch64-apple-darwin'
 LINUX_TARGET = 'x86_64-unknown-linux-gnu'
-HOST_LINUX_TARGET = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64', 'arm64': 'aarch64'}[
-    platform.machine().lower()] + '-unknown-linux-gnu'
+HOST_MACHINE = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64', 'arm64': 'aarch64'}.get(
+    platform.machine().lower())
+HOST_TARGET = (DARWIN_TARGET if platform.system() == 'Darwin'
+               else (f'{HOST_MACHINE}-unknown-linux-gnu'
+                     if HOST_MACHINE and platform.system() == 'Linux' else None))
 
 
 class CliBuildMakeTests(unittest.TestCase):
@@ -108,10 +111,21 @@ class CliBuildMakeTests(unittest.TestCase):
         self.assertFalse(capture.exists())
         self.assertEqual(artifact.read_bytes(), b'previous')
 
+    @unittest.skipIf(HOST_TARGET is None, 'no build-cli target is defined for this host')
     def test_host_default_dispatches_without_an_explicit_target(self):
-        expected = DARWIN_TARGET if platform.system() == 'Darwin' else HOST_LINUX_TARGET
+        expected = HOST_TARGET
         result, capture, artifact, _ = self.invoke(target=None, expected=expected)
         self.assertEqual(result.returncode, 0, result.stderr)
         arguments = json.loads(capture.read_text())
         self.assertEqual(arguments[0], 'cli-build' if expected == DARWIN_TARGET else 'cli-build-linux')
         self.assertEqual(artifact.read_bytes(), b'new fixture binary')
+
+    def test_injected_target_never_reaches_the_recipe_shell(self):
+        marker = Path(tempfile.mkdtemp()) / 'injected'
+        self.addCleanup(lambda: marker.exists() and marker.unlink())
+        result, capture, artifact, _ = self.invoke(
+            target=f"{LINUX_TARGET}'; touch {marker} #", expected=LINUX_TARGET)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(marker.exists())
+        self.assertFalse(capture.exists())
+        self.assertEqual(artifact.read_bytes(), b'previous')

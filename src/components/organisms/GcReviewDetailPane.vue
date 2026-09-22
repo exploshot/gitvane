@@ -166,8 +166,8 @@ function onKeydown(event: KeyboardEvent): void {
 
 onMounted(() => {
   if (props.maximizeOnMount && !layout.maximized.value) layout.toggleMaximized()
+  headerRef.value?.focus({ preventScroll: true })
   void nextTick(() => {
-    headerRef.value?.focus({ preventScroll: true })
     const origin = props.animationOrigin
     const target = containerRef.value?.getBoundingClientRect()
     if (origin !== null && target !== undefined && target.width > 0 && target.height > 0) {

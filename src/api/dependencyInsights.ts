@@ -149,7 +149,17 @@ export interface DependencyRepositoryTarget { repoPath: string | null; review: W
 type DependencyRepositoryInput = DependencyRepositoryTarget | string
 
 function repositoryTarget(input: DependencyRepositoryInput): DependencyRepositoryTarget {
-  return typeof input === 'string' ? { repoPath: input, review: null } : structuredClone(input)
+  if (typeof input === 'string') return { repoPath: input, review: null }
+  const review = input.review
+  return {
+    repoPath: input.repoPath,
+    review: review === null ? null : {
+      connectionId: review.connectionId,
+      remoteId: review.remoteId,
+      fullPath: review.fullPath,
+      number: review.number,
+    },
+  }
 }
 function unwrap<T>(result: Result<T, IpcError>): T {
   if (result.status === 'error') throw new DependencyInsightsApiError(result.error)

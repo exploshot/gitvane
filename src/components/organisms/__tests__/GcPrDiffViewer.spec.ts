@@ -422,19 +422,30 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
-  it('gates the composer with a stated reason when no local repository id resolves (NGG-232 current production behavior)', async () => {
-    const MOCK_RESOLUTION_ERROR = 'not found'
-    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { message: MOCK_RESOLUTION_ERROR } })
+  it('keeps an inline comment in session memory when no local repository resolves', async () => {
+    commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { message: 'not found' } })
     await useReviewDraftsStore().register('tab-1', { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 1 })
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
     })
     await flushPromises()
-    expect(wrapper.text()).toContain(MOCK_RESOLUTION_ERROR)
     const addButton = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 1)}"]`)
-    expect(addButton.attributes('disabled')).toBeDefined()
+    expect(addButton.attributes('disabled')).toBeUndefined()
     await addButton.trigger('click')
-    expect(wrapper.find('textarea').exists()).toBe(false)
+    await wrapper.get('textarea').setValue('session-only note')
+    const save = wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.addComment)!
+    await save.trigger('click')
+    await flushPromises()
+
+    const store = useReviewDraftsStore()
+    expect(store.records['tab-1']?.sessionDraft?.comments[0]).toMatchObject({
+      path: 'src/single.ts', side: 'new', lineStart: 1, lineEnd: 1, body: 'session-only note',
+    })
+    expect(store.records['tab-1']?.draft).toBeNull()
+    expect(store.timers['tab-1']).toBeUndefined()
+    expect(commands.computeAnchorContextHash).not.toHaveBeenCalled()
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+    expect(commands.submitReviewDraft).not.toHaveBeenCalled()
     await useReviewDraftsStore().close('tab-1')
     wrapper.unmount()
   })

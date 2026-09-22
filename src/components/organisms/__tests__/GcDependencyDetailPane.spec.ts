@@ -12,6 +12,8 @@ import { DEPENDENCY_STATUS_COPY, dependencyLineKey } from '@/constants/dependenc
 import type { DependencyTokenInteraction, DependencyDecorations } from '@/constants/dependencyInsights'
 import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
 
+const LOCAL_TARGET: api.DependencyRepositoryTarget = { repoPath: '/repo', review: null }
+
 vi.mock('@/api/dependencyInsights', async (importOriginal) => ({
   ...await importOriginal<typeof import('@/api/dependencyInsights')>(),
   analyzeDependencies: vi.fn(), scanDependenciesOnline: vi.fn(), getDependencyInsight: vi.fn(), compareDependencies: vi.fn(), getAdvisoryCorpusStatus: vi.fn(), syncAdvisoryCorpus: vi.fn(),
@@ -38,7 +40,7 @@ describe('GcDependencyDetailPane', () => {
         const open = ref(false)
         function onDependencyInteraction(interaction: DependencyTokenInteraction): void {
           if (interaction.event.type !== 'click') return
-          void store.selectFromInteraction('/repo', dependencyScope, interaction)
+          void store.selectFromInteraction(LOCAL_TARGET, dependencyScope, interaction)
           open.value = true
         }
         return () => h('div', [
@@ -73,7 +75,7 @@ describe('GcDependencyDetailPane', () => {
     await wrapper.get('[data-compare]').trigger('click')
     await flushPromises()
     expect(api.compareDependencies).toHaveBeenCalledTimes(1)
-    expect(api.compareDependencies).toHaveBeenCalledWith('/repo', store.selection?.scope)
+    expect(api.compareDependencies).toHaveBeenCalledWith(LOCAL_TARGET, store.selection?.scope)
     expect(store.comparison.status).toBe('unknown')
     expect(wrapper.text()).toContain('OSV-1')
     expect(wrapper.text()).toContain('Version selection is unavailable')

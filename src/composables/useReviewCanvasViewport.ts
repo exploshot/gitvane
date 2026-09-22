@@ -25,13 +25,14 @@ export interface ReviewCanvasContentSize { width: number; height: number }
 export interface ReviewCanvasViewport {
   offset: Readonly<Ref<ReviewCanvasPoint>>
   zoom: Readonly<Ref<number>>
+  interactionRevision: Readonly<Ref<number>>
   isPanning: Readonly<Ref<boolean>>
   visibleRect: ComputedRef<ReviewCanvasRect>
   panBy(dx: number, dy: number): void
   zoomAt(factor: number, clientX: number, clientY: number): void
   setZoom(value: number): void
   fitToView(): void
-  centerOn(target: ReviewCanvasRect, animate: boolean): void
+  centerOn(target: ReviewCanvasRect, animate: boolean, force?: boolean): void
   attach(element: HTMLElement): void
   detach(): void
 }
@@ -96,6 +97,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
   const offset = ref<ReviewCanvasPoint>({ x: 0, y: 0 })
   const zoom = ref(1)
   const isPanning = ref(false)
+  const interactionRevision = ref(0)
   const elementWidth = ref(0)
   const elementHeight = ref(0)
 
@@ -110,6 +112,11 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
   let dragPendingOffset: ReviewCanvasPoint | null = null
 
   let centerFrame: number | null = null
+
+  function markInteraction(): void {
+    interactionGeneration += 1
+    interactionRevision.value += 1
+  }
 
   function clampOffset(point: ReviewCanvasPoint, zoomValue: number = zoom.value): ReviewCanvasPoint {
     const size = contentSize()
@@ -127,19 +134,19 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
   }))
 
   function panBy(dx: number, dy: number): void {
-    interactionGeneration += 1
+    markInteraction()
     offset.value = clampOffset({ x: offset.value.x + dx, y: offset.value.y + dy })
   }
 
   function setZoom(value: number): void {
-    interactionGeneration += 1
+    markInteraction()
     const nextZoom = clampZoom(value)
     zoom.value = nextZoom
     offset.value = clampOffset(offset.value, nextZoom)
   }
 
   function zoomAt(factor: number, clientX: number, clientY: number): void {
-    interactionGeneration += 1
+    markInteraction()
     const rect = attachedElement?.getBoundingClientRect() ?? { left: 0, top: 0 }
     const screenX = clientX - rect.left
     const screenY = clientY - rect.top
@@ -152,7 +159,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
   }
 
   function fitToView(): void {
-    interactionGeneration += 1
+    markInteraction()
     const size = contentSize()
     if (elementWidth.value === 0 || elementHeight.value === 0 || size.width === 0 || size.height === 0) {
       zoom.value = 1
@@ -174,8 +181,8 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     centerFrame = null
   }
 
-  function centerOn(target: ReviewCanvasRect, animate: boolean): void {
-    if (reviewCanvasRectContains(visibleRect.value, target)) return
+  function centerOn(target: ReviewCanvasRect, animate: boolean, force = false): void {
+    if (!force && reviewCanvasRectContains(visibleRect.value, target)) return
     const centerX = target.left + target.width / 2
     const centerY = target.top + target.height / 2
     const desired = clampOffset({
@@ -183,7 +190,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
       y: elementHeight.value / 2 - centerY * zoom.value,
     })
     cancelCenterAnimation()
-    interactionGeneration += 1
+    markInteraction()
     const generation = interactionGeneration
     if (!animate || prefersReducedMotionActive()) {
       offset.value = desired
@@ -232,7 +239,7 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
     const dy = event.clientY - dragOrigin.y
     if (!isPanning.value && Math.hypot(dx, dy) < REVIEW_CANVAS_DRAG_THRESHOLD_PX) return
     isPanning.value = true
-    interactionGeneration += 1
+    markInteraction()
     dragPendingOffset = { x: dragStartOffset.x + dx, y: dragStartOffset.y + dy }
     scheduleDragCommit()
   }
@@ -315,5 +322,5 @@ export function useReviewCanvasViewport(contentSize: () => ReviewCanvasContentSi
 
   onScopeDispose(detach)
 
-  return { offset, zoom, isPanning, visibleRect, panBy, zoomAt, setZoom, fitToView, centerOn, attach, detach }
+  return { offset, zoom, interactionRevision, isPanning, visibleRect, panBy, zoomAt, setZoom, fitToView, centerOn, attach, detach }
 }

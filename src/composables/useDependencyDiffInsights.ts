@@ -104,7 +104,15 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
           message.value = COPY.repositoryUnavailable
           return
         }
-        target = { repoPath: null, review: structuredClone(tab.review) }
+        target = {
+          repoPath: null,
+          review: {
+            connectionId: tab.review.connectionId,
+            remoteId: tab.review.remoteId,
+            fullPath: tab.review.fullPath,
+            number: tab.review.number,
+          },
+        }
       } else {
         const path = input.value.repoPath
         if (path.length === 0 || path.length > DEPENDENCY_PAYLOAD_LIMITS.path || path.includes('\0')) {

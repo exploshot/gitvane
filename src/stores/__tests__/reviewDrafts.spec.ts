@@ -127,13 +127,15 @@ describe('useReviewDraftsStore register', () => {
     const pending = store.register(TAB_ID, context())
     const replacement = { ...store.records[TAB_ID]!, error: 'replacement' }
     store.records[TAB_ID] = replacement
+    const storedReplacement = store.records[TAB_ID]!
 
     resolveRepository({ status: 'ok', data: { localRepositoryId: 'late', repoPath: '/late' } })
     await pending
 
-    expect(store.records[TAB_ID]).toBe(replacement)
-    expect(replacement.localRepositoryId).toBeNull()
-    expect(replacement.error).toBe('replacement')
+    expect(store.records[TAB_ID]).toBe(storedReplacement)
+    expect(storedReplacement.localRepositoryId).toBeNull()
+    expect(storedReplacement.repoPath).toBeNull()
+    expect(storedReplacement.error).toBe('replacement')
   })
 })
 
@@ -348,6 +350,31 @@ describe('useReviewDraftsStore reply expansion (NGG-341-gated)', () => {
 })
 
 describe('useReviewDraftsStore submitDraft', () => {
+  it('refuses a durable draft while any session-only comment remains', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      draft: draft({ comments: [comment()] }),
+      sessionDraft: {
+        baseOid: 'a'.repeat(40),
+        headOid: 'b'.repeat(40),
+        comments: [{
+          id: 'session-comment-1', path: 'src/session.ts', side: 'new',
+          lineStart: 4, lineEnd: 4, anchorHeadOid: 'b'.repeat(40),
+          body: 'must not be dropped', updatedAt: 0,
+        }],
+      },
+    })
+
+    const confirmed = await store.submitDraft(TAB_ID, 'commented', 'summary')
+
+    expect(confirmed).toBe(false)
+    expect(store.records[TAB_ID]?.submitError).toBe(REVIEW_DRAFT_COPY.sessionSubmitUnavailable)
+    expect(store.records[TAB_ID]?.draft?.comments).toHaveLength(1)
+    expect(store.records[TAB_ID]?.sessionDraft?.comments).toHaveLength(1)
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+    expect(commands.submitReviewDraft).not.toHaveBeenCalled()
+  })
+
   it('refuses session-only inline comments with a specific submission error', async () => {
     const store = useReviewDraftsStore()
     seedAvailableRecord(store, { localRepositoryId: null, pullRequestId: null, syncState: 'unavailable' })

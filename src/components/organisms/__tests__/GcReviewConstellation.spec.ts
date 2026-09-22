@@ -72,6 +72,17 @@ class ResizeObserverStub {
   disconnect(): void {}
 }
 
+class DelayedResizeObserverStub {
+  private static current: DelayedResizeObserverStub | null = null
+  constructor(private readonly callback: ResizeObserverCallback) { DelayedResizeObserverStub.current = this }
+  observe(): void {}
+  unobserve(): void {}
+  disconnect(): void {}
+  static flush(): void {
+    DelayedResizeObserverStub.current?.callback([resizeEntry(document.createElement('section'))], DelayedResizeObserverStub.current as unknown as ResizeObserver)
+  }
+}
+
 const REDUCED_MOTION_TOKEN = 'reduce'
 
 function reducedMotionQuery(query: string): MediaQueryList {
@@ -254,6 +265,7 @@ type Canvas = ReturnType<typeof canvas>
 interface ConstellationApi {
   nextFile(): void
   previousFile(): void
+  zoomIn(): void
 }
 
 function api(wrapper: Canvas): ConstellationApi {
@@ -440,6 +452,34 @@ describe('GcReviewConstellation', () => {
     expect(files[0]?.attributes('data-review-canvas-file')).toBe('docs')
   })
 
+  it('selects the first planned section when a stack is chosen', async () => {
+    const plan = analysis()
+    const stack = reviewStack({ id: 'planned-order', title: 'Planned order', explanation: 'Follow the review tree.', fileIds: ['bundle', 'docs', 'runtime'] })
+    const wrapper = mount(GcReviewConstellation, {
+      props: {
+        analysis: {
+          ...plan,
+          stacks: [stack, ...plan.stacks],
+          fileTree: [{ stackId: stack.id, tree: { branches: [
+            { parentId: 'runtime', childId: 'docs', order: 0, explanation: 'Read the guide after the handler.' },
+            { parentId: 'docs', childId: 'bundle', order: 0, explanation: 'Check generated output last.' },
+          ] } }],
+        },
+        density: '10x',
+      },
+    })
+    await wrapper.get('[data-review-stack="planned-order"]').trigger('click')
+    await nextTick()
+    expect(wrapper.emitted('selectStack')?.[0]).toEqual([stack])
+    expect(wrapper.emitted('selectAnchor')?.[0]?.[0]).toEqual(sectionOf('handler')?.changedLineRanges[0])
+    await card(wrapper, 'handler').get('.review-canvas-expand').trigger('click')
+    await card(wrapper, 'handler').get('.review-canvas-step-next').trigger('click')
+    await wrapper.get('[data-review-stack="planned-order"]').trigger('click')
+    await nextTick()
+    const anchors = wrapper.emitted('selectAnchor') ?? []
+    expect(anchors.at(-1)?.[0]).toEqual(sectionOf('handler')?.changedLineRanges[0])
+  })
+
   it('states the empty, busy and failed canvases', () => {
     const empty = mount(GcReviewConstellation, { props: { analysis: null, density: '1x' } })
     expect(empty.get('.review-constellation-empty').text()).toContain(REVIEW_ANALYSIS_COPY.noPlanBody)
@@ -544,6 +584,15 @@ describe('GcReviewConstellation', () => {
     const pannedTranslate = stageTranslate(wrapper)
     expect(pannedTranslate.x).toBeCloseTo(zoomedTranslate.x)
     expect(pannedTranslate.y).toBeCloseTo(zoomedTranslate.y - WHEEL_DELTA_PX)
+  })
+
+  it('does not let a delayed first measurement overwrite premeasurement zoom', async () => {
+    vi.stubGlobal('ResizeObserver', DelayedResizeObserverStub)
+    const wrapper = canvas()
+    api(wrapper).zoomIn()
+    DelayedResizeObserverStub.flush()
+    await nextTick()
+    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain(`scale(${REVIEW_CANVAS_ZOOM_STEP})`)
   })
 
   it('drives relation-edge opacity through a custom property so the active class always wins', async () => {

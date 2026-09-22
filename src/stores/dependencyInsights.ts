@@ -55,7 +55,21 @@ export function sameDependencyIdentity(left: DependencyIdentity, right: Dependen
     && left.source === right.source && left.manifestPath === right.manifestPath && left.workspaceRoot === right.workspaceRoot
 }
 function snapshot(selection: DependencySelection): DependencySelection {
-  return { version: selection.version, target: structuredClone(selection.target), scope: { ...selection.scope, ecosystems: [...selection.scope.ecosystems] }, identity: { ...selection.identity } }
+  const review = selection.target.review
+  return {
+    version: selection.version,
+    target: {
+      repoPath: selection.target.repoPath,
+      review: review === null ? null : {
+        connectionId: review.connectionId,
+        remoteId: review.remoteId,
+        fullPath: review.fullPath,
+        number: review.number,
+      },
+    },
+    scope: { ...selection.scope, ecosystems: [...selection.scope.ecosystems] },
+    identity: { ...selection.identity },
+  }
 }
 export const useDependencyInsightsStore = defineStore('dependencyInsights', {
   state: (): DependencyState => ({

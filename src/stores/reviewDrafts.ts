@@ -354,11 +354,13 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       // see NGG-232 m1: a double-click while a submit is already in flight
       // must not clobber the in-flight submitError with an unrelated one.
       if (record === undefined || record.submitting) return false
+      if ((record.sessionDraft?.comments.length ?? 0) > 0) {
+        record.submitError = REVIEW_DRAFT_COPY.sessionSubmitUnavailable
+        return false
+      }
       const draft = record.draft
       if (draft === undefined || draft === null) {
-        record.submitError = record.sessionDraft?.comments.length
-          ? REVIEW_DRAFT_COPY.sessionSubmitUnavailable
-          : record.error ?? REVIEW_DRAFT_COPY.unavailable
+        record.submitError = record.error ?? REVIEW_DRAFT_COPY.unavailable
         return false
       }
       const repository = resolveProviderRepository(record.context)

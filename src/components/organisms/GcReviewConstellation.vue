@@ -75,6 +75,7 @@ interface ReviewDetailOpenRequest {
 }
 
 const ESCAPE_KEY = 'Escape'
+const GROUP_FOCUS_ZOOM = 0.8
 
 const props = withDefaults(defineProps<{
   analysis: ReviewAnalysis | null
@@ -137,6 +138,7 @@ const announcement = ref('')
 const sourceFileIds = ref<readonly string[]>([])
 const canvasRef = ref<HTMLElement | null>(null)
 const hoveredNodeId = ref<string | null>(null)
+const pendingStackFocus = ref(false)
 
 const view = useReviewDensity(() => props.analysis, () => props.density, () => props.expandedNodes)
 const nodeSizes = computed<ReadonlyMap<string, ReviewCanvasNodeSize>>(() => {
@@ -227,6 +229,7 @@ const nodePositions = computed(() => {
 
 const windowed = computed(() => layout.value.nodes.length > REVIEW_CANVAS_WINDOW_THRESHOLD)
 const measured = computed(() => viewport.visibleRect.value.width > 0 && viewport.visibleRect.value.height > 0)
+const measurementInteractionRevision = ref(viewport.interactionRevision.value)
 
 function nodeRect(node: ReviewCanvasNode): ReviewCanvasRect {
   return { left: node.x, top: node.y, width: node.width, height: node.height }
@@ -360,10 +363,6 @@ function emitDetailOpen(trigger: HTMLElement, nodeId: string, section: ReviewSec
   })
 }
 
-function openDetailFromCanvasEvent(event: Event, nodeId: string, section: ReviewSection, diff: DiffFile | null): void {
-  if (event.currentTarget instanceof HTMLElement) emitDetailOpen(event.currentTarget, nodeId, section, diff)
-}
-
 function openDetailFromCanvasTrigger(trigger: HTMLElement, nodeId: string, section: ReviewSection, diff: DiffFile | null): void {
   emitDetailOpen(trigger, nodeId, section, diff)
 }
@@ -374,11 +373,66 @@ function commentCountFor(fileId: string): number {
   return props.comments.filter((comment) => comment.path === path).length
 }
 
-function focusNode(id: string): void {
-  void nextTick(() => {
+function focusNode(id: string, force = false, defer = true): void {
+  const focus = (): void => {
     const node = layout.value.nodes.find((candidate) => candidate.id === id)
-    if (node !== undefined) viewport.centerOn(nodeRect(node), true)
-  })
+    if (node !== undefined) viewport.centerOn(nodeRect(node), true, force)
+  }
+  if (defer) void nextTick(focus)
+  else focus()
+}
+
+function firstStepForStack(stack: ReviewStack | null): string | null {
+  if (stack === null) {
+    return steps.value.find((id) => {
+      const card = constellation.value.cards.get(id)
+      return card?.kind === 'section' && card.section.changedLineRanges.length > 0
+    }) ?? null
+  }
+  const branches = props.analysis?.fileTree.find((tree) => tree.stackId === stack.id)?.tree.branches ?? []
+  const branchByChild = new Map(branches.map(branch => [branch.childId, branch]))
+  const children = new Map<string, typeof branches>()
+  for (const branch of branches) children.set(branch.parentId, [...(children.get(branch.parentId) ?? []), branch])
+  for (const siblings of children.values()) siblings.sort((left, right) => left.order - right.order)
+  const childIds = new Set(branches.map(branch => branch.childId))
+  const roots = stack.fileIds
+    .filter(fileId => !childIds.has(fileId))
+    .sort((left, right) => (branchByChild.get(left)?.order ?? Number.MAX_SAFE_INTEGER) - (branchByChild.get(right)?.order ?? Number.MAX_SAFE_INTEGER))
+  const orderedFiles: string[] = []
+  const visited = new Set<string>()
+  function visit(fileId: string): void {
+    if (visited.has(fileId)) return
+    visited.add(fileId)
+    orderedFiles.push(fileId)
+    for (const branch of children.get(fileId) ?? []) visit(branch.childId)
+  }
+  for (const fileId of roots) visit(fileId)
+  for (const fileId of stack.fileIds) visit(fileId)
+  for (const fileId of orderedFiles) {
+    const first = steps.value.find((id) => {
+      const card = constellation.value.cards.get(id)
+      return card?.kind === 'section' && card.fileId === fileId && card.section.changedLineRanges.length > 0
+    })
+    if (first !== undefined) return first
+  }
+  return null
+}
+
+function focusStack(stack: ReviewStack | null): void {
+  const id = firstStepForStack(stack)
+  if (id === null) return
+  const index = steps.value.indexOf(id)
+  if (index >= 0) {
+    stepIndex.value = index
+    const card = constellation.value.cards.get(id)
+    if (card?.kind === 'section') {
+      setAnchorIndex(id, 0)
+      const anchor = selectedAnchorFor(id, card.section)
+      if (anchor !== null) emit('selectAnchor', anchor)
+    }
+  }
+  viewport.setZoom(GROUP_FOCUS_ZOOM)
+  focusNode(id, true)
 }
 
 function goToStep(index: number): void {
@@ -566,7 +620,14 @@ function centerFromMinimap(point: { x: number; y: number }): void {
 }
 
 function chooseStack(stack: ReviewStack | null): void {
+  pendingStackFocus.value = true
   emit('selectStack', stack)
+  void nextTick(() => {
+    if (!pendingStackFocus.value) return
+    if (!measured.value) return
+    pendingStackFocus.value = false
+    focusStack(stack)
+  })
 }
 
 function moveStack(direction: number): void {
@@ -589,8 +650,21 @@ watch(() => props.nodeDiff, (diff) => {
   retainedDiffs.value = new Map(retainedDiffs.value).set(path, diff)
 }, { immediate: true })
 
-watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density, measured.value], () => {
+function focusMeasuredCanvas(stackFocus: boolean): void {
+  if (!measured.value) return
+  if (stackFocus) {
+    focusStack(stacks.value.find((stack) => stack.id === props.selectedStackId) ?? null)
+    return
+  }
+  viewport.fitToView()
+  const targetStep = steps.value[stepIndex.value]
+  if (targetStep !== undefined) focusNode(targetStep, false, false)
+}
+
+watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density], () => {
   const selectedStepId = currentStepId.value
+  const stackFocus = pendingStackFocus.value
+  pendingStackFocus.value = false
   announcement.value = ''
   expandedCardIds.value = []
   anchorIndexes.value = new Map()
@@ -598,11 +672,21 @@ watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density
   void nextTick(() => {
     const retainedIndex = selectedStepId === null ? -1 : steps.value.indexOf(selectedStepId)
     stepIndex.value = retainedIndex >= 0 ? retainedIndex : 0
-    if (!measured.value) return
-    viewport.fitToView()
-    const targetStep = steps.value[stepIndex.value]
-    if (targetStep !== undefined) focusNode(targetStep)
+    if (!measured.value) {
+      pendingStackFocus.value = stackFocus
+      return
+    }
+    focusMeasuredCanvas(stackFocus)
   })
+})
+
+watch(measured, (isMeasured, wasMeasured) => {
+  if (!isMeasured || wasMeasured) return
+  const stackFocus = pendingStackFocus.value
+  const interactedBeforeMeasurement = viewport.interactionRevision.value !== measurementInteractionRevision.value
+  measurementInteractionRevision.value = viewport.interactionRevision.value
+  pendingStackFocus.value = false
+  if (stackFocus || !interactedBeforeMeasurement) focusMeasuredCanvas(stackFocus)
 })
 
 onMounted(() => {

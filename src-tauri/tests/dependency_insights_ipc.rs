@@ -2,6 +2,10 @@ use std::collections::BTreeMap;
 
 use ngg::dependency_insights_commands::implementation::{require_online, RequestGenerations};
 use ngg::error::{IpcError, IpcErrorCode};
+use ngg::ipc::dispatch::{
+    grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
+    GrantSource,
+};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{DependencyAnalysisScope, DependencyInsightSettings};
 use std::fs;
@@ -12,7 +16,12 @@ const REGISTERED_COMMAND_FLOOR: usize = 200;
 #[tokio::test]
 async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_directory() {
     let directory = tempfile::tempdir().expect("temporary repository");
-    let repository = git2::Repository::init(directory.path()).expect("repository initialized");
+    let worktree = directory.path().canonicalize().expect("canonical worktree");
+    let repository = git2::Repository::init(&worktree).expect("repository initialized");
+    let identity = repository_identity_from_directory(&worktree).expect("repository identity");
+    let identity_text = identity.as_str().to_owned();
+    grant_repository_identity(identity, &worktree, GrantSource::UserDialog)
+        .expect("repository admitted");
     fs::write(
         directory.path().join("Cargo.toml"),
         "[package]\nname='fixture'\nversion='1.0.0'\n[dependencies]\nunicode-width='0.2'\n",
@@ -35,7 +44,7 @@ async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_
         ecosystems: vec![shared_types::Ecosystem::CratesIo],
     };
     let (_, rows) = ngg::ipc::dispatch::dependency_insights::read_local(
-        directory.path().to_string_lossy().into_owned(),
+        worktree.to_string_lossy().into_owned(),
         scope.clone(),
     )
     .await
@@ -48,6 +57,7 @@ async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_
     )
     .await
     .expect_err("common Git directory is not a working-directory input");
+    assert!(remove_repository_grant(&identity_text).expect("repository grant removed"));
 }
 
 #[test]
@@ -63,7 +73,18 @@ fn command_signatures_match_the_ipc_bindings_baseline() {
         .items
         .into_iter()
         .filter_map(|item| match item {
-            syn::Item::Fn(function) => Some((function.sig.ident.to_string(), function)),
+            syn::Item::Fn(function)
+                if function.attrs.iter().any(|attribute| {
+                    attribute
+                        .path()
+                        .segments
+                        .iter()
+                        .map(|segment| segment.ident.to_string())
+                        .eq(["tauri", "command"].map(str::to_owned))
+                }) =>
+            {
+                Some((function.sig.ident.to_string(), function))
+            }
             _ => None,
         })
         .collect();

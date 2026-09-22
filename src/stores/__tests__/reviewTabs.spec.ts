@@ -206,6 +206,7 @@ describe('independent provider review tabs', () => {
       receipt: null,
       persistedCommentIds: {},
       saveGeneration: 0,
+      sessionDraft: null,
     }
     const pinia = getActivePinia()
     if (!pinia) throw new Error('Pinia fixture missing')

@@ -43,6 +43,7 @@ function seedAvailableRecord(overrides: Partial<ReviewDraftTabState> = {}): void
     receipt: null,
     persistedCommentIds: {},
     saveGeneration: 0,
+    sessionDraft: null,
     ...overrides,
   }
 }
@@ -107,5 +108,48 @@ describe('useReviewLineComments', () => {
     expect(commands.computeAnchorContextHash).not.toHaveBeenCalled()
     expect(upsertSpy).not.toHaveBeenCalled()
     expect(lineComments.actionError.value).toBeNull()
+  })
+
+  it('saves a session comment without resolving or fabricating an anchor hash', async () => {
+    seedAvailableRecord({
+      localRepositoryId: null,
+      repoPath: null,
+      pullRequestId: null,
+      syncState: 'unavailable',
+      error: 'No linked local repository',
+    })
+    const drafts = useReviewDraftsStore()
+    const lineComments = makeComments()
+
+    await lineComments.saveLineComment('src/index.ts', addedLine(12), 'session note')
+
+    expect(commands.computeAnchorContextHash).not.toHaveBeenCalled()
+    expect(drafts.records[TAB_ID]?.sessionDraft?.comments[0]).toMatchObject({
+      path: 'src/index.ts',
+      side: 'new',
+      lineStart: 12,
+      lineEnd: 12,
+      anchorHeadOid: HEAD_OID,
+      body: 'session note',
+    })
+    expect(lineComments.actionError.value).toBeNull()
+  })
+
+  it('drops a durable anchor resolution that finishes after the review head changes', async () => {
+    seedAvailableRecord()
+    let currentHead = HEAD_OID
+    let resolveHash: (value: { status: 'ok'; data: string }) => void = () => {}
+    commands.computeAnchorContextHash.mockImplementation(() => new Promise((resolve) => { resolveHash = resolve }))
+    const drafts = useReviewDraftsStore()
+    const upsertSpy = vi.spyOn(drafts, 'upsertComment')
+    const lineComments = makeComments({ headOid: () => currentHead })
+
+    const pending = lineComments.saveLineComment('src/index.ts', addedLine(12), 'stale note')
+    currentHead = 'c'.repeat(40)
+    resolveHash({ status: 'ok', data: CONTEXT_HASH })
+    await pending
+
+    expect(upsertSpy).not.toHaveBeenCalled()
+    expect(drafts.records[TAB_ID]?.draft).toBeNull()
   })
 })

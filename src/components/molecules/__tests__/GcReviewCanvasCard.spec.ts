@@ -61,4 +61,14 @@ describe('GcReviewCanvasCard', () => {
     const reviewedButton = wrapper.get('.review-canvas-reviewed')
     expect(reviewedButton.attributes('disabled')).toBeDefined()
   })
+
+  it('exposes the long-diff action in the card header when available', async () => {
+    const wrapper = mount(GcReviewCanvasCard, { props: { section: section(), path, fullDetailAvailable: true } })
+    expect(wrapper.get('.review-canvas-actions').find('.review-canvas-open-detail').exists()).toBe(true)
+    const button = wrapper.get('.review-canvas-open-detail')
+    expect(button.attributes('aria-label')).toBe('Open full diff')
+    expect(button.attributes('title')).toBe('Open full diff')
+    await button.trigger('click')
+    expect(wrapper.emitted('openDetail')?.[0]?.[0]).toBe(button.element)
+  })
 })

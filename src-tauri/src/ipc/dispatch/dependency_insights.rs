@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{run_repository_identity_operation, GitOperationKind};
+use std::path::Path;
+
+use super::{run_repository_operation, GitOperationKind};
 use crate::error::IpcError;
 use dependency_insights::revision::{self, MAX_REVISION_BYTES, MAX_REVISION_DOCUMENTS};
 use shared_types::{DependencyAnalysisScope, DependencyInsight};
@@ -12,54 +14,61 @@ const DOCUMENT_LIMIT: &str = "revision documents exceeded their byte or count bu
 const MISSING_DOCUMENT: &str = "listed revision document is unavailable";
 const OID_HEX_LENGTH: usize = 40;
 
-pub async fn read(
+pub(crate) fn read_at(
+    repo_path: &Path,
+    scope: &DependencyAnalysisScope,
+) -> shared_errors::Result<(Vec<DependencyInsight>, Vec<DependencyInsight>)> {
+    let path = repo_path.to_str().ok_or_else(|| revision::invalid(INVALID_REPOSITORY))?;
+    let source = git_engine::RevisionBlobSource::open(path)?;
+    let parse = |revision: &str| -> shared_errors::Result<Vec<DependencyInsight>> {
+        if revision.len() != OID_HEX_LENGTH
+            || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            return Err(revision::invalid(INVALID_REVISION));
+        }
+        let reader = source.revision(revision)?;
+        let names: BTreeSet<_> = revision::MANIFEST_NAMES
+            .iter()
+            .chain(&revision::RELATED_NAMES)
+            .map(|name| (*name).to_owned())
+            .collect();
+        let listing = reader.list_blob_paths_by_name(&names)?;
+        if listing.truncation != git_engine::RevisionTreeListingTruncation::Complete {
+            return Err(revision::invalid(INCOMPLETE_TREE));
+        }
+        if listing.paths.len() > MAX_REVISION_DOCUMENTS {
+            return Err(revision::invalid(DOCUMENT_LIMIT));
+        }
+        let mut documents = BTreeMap::new();
+        let mut total = 0usize;
+        for path in listing.paths {
+            let bytes = reader
+                .read_blob_bytes(&path)?
+                .ok_or_else(|| revision::invalid(MISSING_DOCUMENT))?;
+            total =
+                total.checked_add(bytes.len()).ok_or_else(|| revision::invalid(DOCUMENT_LIMIT))?;
+            if total > MAX_REVISION_BYTES {
+                return Err(revision::invalid(DOCUMENT_LIMIT));
+            }
+            documents.insert(path, bytes);
+        }
+        revision::analyze(&documents, &scope.ecosystems)
+    };
+    let head = parse(&scope.head_revision)?;
+    let base = match &scope.base_revision {
+        Some(revision) => parse(revision)?,
+        None => Vec::new(),
+    };
+    Ok((base, head))
+}
+
+pub async fn read_local(
     repo_path: String,
     scope: DependencyAnalysisScope,
 ) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>), IpcError> {
-    run_repository_identity_operation(repo_path, GitOperationKind::Read, move |identity| {
-        let path = identity.to_str().ok_or_else(|| revision::invalid(INVALID_REPOSITORY))?;
-        let source = git_engine::RevisionBlobSource::open(path)?;
-        let parse = |revision: &str| -> shared_errors::Result<Vec<DependencyInsight>> {
-            if revision.len() != OID_HEX_LENGTH
-                || !revision.bytes().all(|byte| byte.is_ascii_hexdigit())
-            {
-                return Err(revision::invalid(INVALID_REVISION));
-            }
-            let reader = source.revision(revision)?;
-            let names: BTreeSet<_> = revision::MANIFEST_NAMES
-                .iter()
-                .chain(&revision::RELATED_NAMES)
-                .map(|name| (*name).to_owned())
-                .collect();
-            let listing = reader.list_blob_paths_by_name(&names)?;
-            if listing.truncation != git_engine::RevisionTreeListingTruncation::Complete {
-                return Err(revision::invalid(INCOMPLETE_TREE));
-            }
-            if listing.paths.len() > MAX_REVISION_DOCUMENTS {
-                return Err(revision::invalid(DOCUMENT_LIMIT));
-            }
-            let mut documents = BTreeMap::new();
-            let mut total = 0usize;
-            for path in listing.paths {
-                let bytes = reader
-                    .read_blob_bytes(&path)?
-                    .ok_or_else(|| revision::invalid(MISSING_DOCUMENT))?;
-                total = total
-                    .checked_add(bytes.len())
-                    .ok_or_else(|| revision::invalid(DOCUMENT_LIMIT))?;
-                if total > MAX_REVISION_BYTES {
-                    return Err(revision::invalid(DOCUMENT_LIMIT));
-                }
-                documents.insert(path, bytes);
-            }
-            revision::analyze(&documents, &scope.ecosystems)
-        };
-        let head = parse(&scope.head_revision)?;
-        let base = match &scope.base_revision {
-            Some(revision) => parse(revision)?,
-            None => Vec::new(),
-        };
-        Ok((base, head))
+    let path = repo_path.clone();
+    run_repository_operation(repo_path, GitOperationKind::Read, move || {
+        read_at(Path::new(&path), &scope)
     })
     .await
 }

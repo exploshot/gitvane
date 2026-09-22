@@ -56,6 +56,7 @@ function seedRecord(overrides: Partial<ReviewDraftTabState> = {}): void {
     receipt: null,
     persistedCommentIds: {},
     saveGeneration: 0,
+    sessionDraft: null,
     ...overrides,
   } satisfies ReviewDraftTabState
 }

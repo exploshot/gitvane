@@ -12,7 +12,7 @@ import type {
 
 export type DependencyViewStatus = keyof typeof DEPENDENCY_STATUS_COPY
 export interface DependencySelection {
-  repoPath: string
+  target: api.DependencyRepositoryTarget
   scope: DependencyAnalysisScope
   identity: DependencyIdentity
   version: string | null
@@ -55,7 +55,7 @@ export function sameDependencyIdentity(left: DependencyIdentity, right: Dependen
     && left.source === right.source && left.manifestPath === right.manifestPath && left.workspaceRoot === right.workspaceRoot
 }
 function snapshot(selection: DependencySelection): DependencySelection {
-  return { version: selection.version, repoPath: selection.repoPath, scope: { ...selection.scope, ecosystems: [...selection.scope.ecosystems] }, identity: { ...selection.identity } }
+  return { version: selection.version, target: structuredClone(selection.target), scope: { ...selection.scope, ecosystems: [...selection.scope.ecosystems] }, identity: { ...selection.identity } }
 }
 export const useDependencyInsightsStore = defineStore('dependencyInsights', {
   state: (): DependencyState => ({
@@ -84,7 +84,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.selection = selected
       this.detail = empty('loading')
       try {
-        const data = cachedInsight ?? await api.getDependencyInsight(selected.repoPath, selected.scope, { identity: selected.identity, version: selected.version })
+        const data = cachedInsight ?? await api.getDependencyInsight(selected.target, selected.scope, { identity: selected.identity, version: selected.version })
         if (generation !== this.requestGeneration || reportGeneration !== this.reportGeneration) return
         if (!sameDependencyIdentity(data.identity, selected.identity) || (data.resolved?.version ?? null) !== selected.version) {
           this.detail = { ...empty<DependencyInsight>('invalid'), message: DEPENDENCY_DETAIL_COPY.identityMismatch }
@@ -96,8 +96,8 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
         if (generation === this.requestGeneration && reportGeneration === this.reportGeneration) this.detail = failed(reason)
       }
     },
-    async selectFromInteraction(repoPath: string, scope: DependencyAnalysisScope, interaction: DependencyTokenInteraction): Promise<void> {
-      await this.select({ repoPath, scope, identity: interaction.decoration.identity, version: interaction.decoration.version })
+    async selectFromInteraction(target: api.DependencyRepositoryTarget, scope: DependencyAnalysisScope, interaction: DependencyTokenInteraction): Promise<void> {
+      await this.select({ target, scope, identity: interaction.decoration.identity, version: interaction.decoration.version })
     },
     async compare(): Promise<void> {
       if (this.selection === null || this.selection.scope.baseRevision === null) {
@@ -110,7 +110,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.comparisonGeneration = generation
       this.comparison = empty('loading')
       try {
-        const data = await api.compareDependencies(selected.repoPath, selected.scope)
+        const data = await api.compareDependencies(selected.target, selected.scope)
         if (selectionGeneration !== this.requestGeneration || generation !== this.comparisonGeneration) return
         this.comparison = { status: dependencyEvidenceStatus([...data.baseProvenance, ...data.headProvenance]), data, message: DEPENDENCY_DETAIL_COPY.comparisonEvidence, refusal: null }
       } catch (reason: unknown) {
@@ -126,7 +126,7 @@ export const useDependencyInsightsStore = defineStore('dependencyInsights', {
       this.report = empty('loading')
       this.detail = empty('loading')
       try {
-        const data = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(selected.repoPath, selected.scope)
+        const data = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(selected.target, selected.scope)
         if (selectionGeneration !== this.requestGeneration || generation !== this.reportGeneration) return
         this.report = { status: dependencyEvidenceStatus(data.provenance), data,
           message: data.truncated ? DEPENDENCY_INTEGRATION_COPY.truncated : null, refusal: null }

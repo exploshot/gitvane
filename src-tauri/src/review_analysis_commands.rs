@@ -58,6 +58,8 @@ const REVIEW_COMMITS_UNAVAILABLE: &str =
     "The review commits are not available from the provider remote";
 const REVIEW_CACHE_HEAL_RETRIES: usize = 1;
 const REVIEW_ANALYSIS_PHASE_DURATIONS_PREFIX: &str = "review analysis phase durations";
+const DEPENDENCY_REVISION_MISMATCH: &str =
+    "Dependency analysis revisions do not match the current review";
 
 fn log_review_analysis_phase_durations(durations: &ReviewAnalysisPhaseDurations) {
     eprintln!(
@@ -192,17 +194,45 @@ fn cached_scope(target: &ResolvedReviewTarget) -> Result<ReviewAnalysisScope, Ip
     })
 }
 
+pub(crate) async fn dependency_repository(
+    review: &WorkspaceReview,
+    dependency_scope: &shared_types::DependencyAnalysisScope,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+) -> Result<Arc<ResolvedReviewRepository>, IpcError> {
+    let mut target = resolve_review_target(review, store, provider).await?;
+    let review_scope = cached_scope(&target)?;
+    if dependency_scope.head_revision != review_scope.head_oid
+        || dependency_scope.base_revision.as_deref() != Some(review_scope.base_oid.as_str())
+    {
+        return Err(IpcError::from(invalid(DEPENDENCY_REVISION_MISMATCH)));
+    }
+    if target.repository_access.is_none() {
+        let connection = provider
+            .review_capture_connection(&review.connection_id)
+            .await
+            .map_err(IpcError::from)?;
+        prepare_repository(&mut target, &connection, review_scope, service, None).await?;
+    }
+    let repository = Arc::clone(repository_access(&target)?);
+    revalidate_repository(review, &target, store, provider).await?;
+    Ok(repository)
+}
+
 async fn prepare_repository(
     target: &mut ResolvedReviewTarget,
     connection: &crate::provider_commands::Connection,
     scope: ReviewAnalysisScope,
     service: &ReviewRepositoryService,
-    progress: &Channel<ReviewRepositoryProgress>,
+    progress: Option<&Channel<ReviewRepositoryProgress>>,
 ) -> Result<(), IpcError> {
     if target.repository_access.is_some() {
         return Ok(());
     }
-    send_review_progress(progress, ReviewRepositoryPhase::PreparingRepository)?;
+    if let Some(progress) = progress {
+        send_review_progress(progress, ReviewRepositoryPhase::PreparingRepository)?;
+    }
     let identity = managed_identity(connection, &target.account, &target.repository)
         .map_err(IpcError::from)?;
     let number = u64::try_from(target.pull_request.number)
@@ -833,7 +863,7 @@ pub(crate) async fn analyze_pull_request_impl(
     };
     let (capture, _) =
         captured_review(&target, &connection, captured.clone()).map_err(IpcError::from)?;
-    prepare_repository(&mut target, &connection, capture.scope, service, progress).await?;
+    prepare_repository(&mut target, &connection, capture.scope, service, Some(progress)).await?;
     require_review_commits_present(&target, &connection, review.number, &captured, credentials)
         .await?;
     send_review_progress(progress, ReviewRepositoryPhase::Analyzing)?;
@@ -942,7 +972,7 @@ pub(crate) async fn get_review_analysis_impl(
     };
     let connection =
         provider.review_capture_connection(&review.connection_id).await.map_err(IpcError::from)?;
-    prepare_repository(&mut target, &connection, scope, service, progress).await?;
+    prepare_repository(&mut target, &connection, scope, service, Some(progress)).await?;
     revalidate_repository(&review, &target, store, provider).await?;
     send_review_progress(progress, ReviewRepositoryPhase::Complete)?;
     match cached {

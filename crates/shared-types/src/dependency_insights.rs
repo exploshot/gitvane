@@ -1,6 +1,8 @@
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use specta::Type;
 
+use crate::WorkspaceReview;
+
 pub const DEPENDENCY_INSIGHTS_SCHEMA_VERSION: u32 = 1;
 pub const DEPENDENCY_ECOSYSTEM_COUNT: usize = 2;
 pub const DEPENDENCY_INSIGHT_STATUS_COUNT: usize = 7;
@@ -29,6 +31,13 @@ pub const MAX_ADVISORY_AFFECTED_VERSIONS: usize = 4_096;
 pub const ADVISORY_BUNDLE_DIGEST_HEX_LENGTH: usize = 64;
 pub const DEPENDENCY_CLEAR_STATUS_COPY: &str = "No known vulnerabilities found";
 pub const OSV_BULK_EXPORT_SOURCE_NAME: &str = "osvBulkExport";
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DependencyRepositoryTarget {
+    pub repo_path: Option<String>,
+    pub review: Option<WorkspaceReview>,
+}
 
 #[derive(
     Debug,

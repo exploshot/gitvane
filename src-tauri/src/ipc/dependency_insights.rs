@@ -12,6 +12,8 @@ use crate::ipc::dispatch::{self, GitOperationKind};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::*;
 
+use crate::review_repository::ResolvedReviewRepository;
+
 const OPERATION: &str = "dependency insights";
 const SERVICE_UNAVAILABLE: &str = "dependency insights service is not initialized";
 const SERVICE_DUPLICATE: &str = "dependency insights service was initialized twice";
@@ -19,6 +21,12 @@ const REQUEST_LOCK: &str = "dependency request registry lock is poisoned";
 const REQUEST_BUDGET: &str = "dependency selection registry exceeds its bound";
 const BASE_REQUIRED: &str = "dependency comparison requires a base revision";
 pub const MAX_REQUEST_SELECTIONS: usize = 4096;
+
+#[derive(Clone)]
+pub(crate) enum DependencyRepositoryAccess {
+    Local(String),
+    Review { repository: Arc<ResolvedReviewRepository>, review: WorkspaceReview },
+}
 
 struct Service {
     directory: PathBuf,
@@ -156,7 +164,7 @@ fn now() -> shared_errors::Result<i64> {
 }
 
 async fn analyze_pair(
-    repo_path: String,
+    repository: DependencyRepositoryAccess,
     scope: DependencyAnalysisScope,
     request: &RequestGeneration,
 ) -> Result<(Vec<DependencyInsight>, Vec<DependencyInsight>), IpcError> {
@@ -166,25 +174,28 @@ async fn analyze_pair(
     for ecosystem in &scope.ecosystems {
         settings.ecosystem_enabled(*ecosystem)?;
     }
-    let (base, head) = dispatch::dependency_insights::read(repo_path.clone(), scope).await?;
+    let read_scope = scope.clone();
+    let (base, head) = match repository {
+        DependencyRepositoryAccess::Local(repo_path) => {
+            dispatch::dependency_insights::read_local(repo_path, read_scope).await?
+        }
+        DependencyRepositoryAccess::Review { repository, .. } => {
+            repository
+                .run(move |path| dispatch::dependency_insights::read_at(path, &read_scope))
+                .await?
+        }
+    };
     requests().checkpoint(request)?;
     let directory = service()?.directory.clone();
-    let result =
-        dispatch::run_repository_identity_operation(repo_path, GitOperationKind::Read, move |_| {
-            let mut corpus = store::advisory::AdvisoryStore::open_with_budget(
-                &directory,
-                settings.corpus_budget_bytes,
-            )?;
-            let mut state = store::open_migrated(&directory.join(store::SQL_DATABASE_FILE_NAME))?;
-            ::dependency_insights::matcher::match_pair(
-                &mut corpus,
-                &mut state,
-                &base,
-                &head,
-                now()?,
-            )
-        })
-        .await?;
+    let result = dispatch::run_git_operation(GitOperationKind::Read, move || {
+        let mut corpus = store::advisory::AdvisoryStore::open_with_budget(
+            &directory,
+            settings.corpus_budget_bytes,
+        )?;
+        let mut state = store::open_migrated(&directory.join(store::SQL_DATABASE_FILE_NAME))?;
+        ::dependency_insights::matcher::match_pair(&mut corpus, &mut state, &base, &head, now()?)
+    })
+    .await?;
     requests().checkpoint(request)?;
     Ok(result)
 }
@@ -204,52 +215,52 @@ pub fn report(
     })
 }
 
-pub async fn analyze_dependencies_impl(
-    repo_path: String,
+pub(crate) async fn analyze_dependencies_impl(
+    repository: DependencyRepositoryAccess,
     scope: DependencyAnalysisScope,
     request: RequestGeneration,
 ) -> Result<DependencyInsightReport, IpcError> {
-    let (_, head) = analyze_pair(repo_path, scope.clone(), &request).await?;
+    let (_, head) = analyze_pair(repository, scope.clone(), &request).await?;
     requests().checkpoint(&request)?;
     Ok(report(scope, head)?)
 }
 
-pub async fn get_dependency_insight_impl(
-    repo_path: String,
+pub(crate) async fn get_dependency_insight_impl(
+    repository: DependencyRepositoryAccess,
     scope: DependencyAnalysisScope,
     selector: DependencyInsightSelector,
     request: RequestGeneration,
 ) -> Result<DependencyInsight, IpcError> {
     selector.validated()?;
-    let (_, head) = analyze_pair(repo_path, scope, &request).await?;
+    let (_, head) = analyze_pair(repository, scope, &request).await?;
     let row = ::dependency_insights::selection::select(head, &selector)?;
     requests().checkpoint(&request)?;
     Ok(row)
 }
 
-pub async fn compare_dependencies_impl(
-    repo_path: String,
+pub(crate) async fn compare_dependencies_impl(
+    repository: DependencyRepositoryAccess,
     scope: DependencyAnalysisScope,
     request: RequestGeneration,
 ) -> Result<DependencyComparison, IpcError> {
     if scope.base_revision.is_none() {
         return Err(invalid(BASE_REQUIRED).into());
     }
-    let (base, head) = analyze_pair(repo_path, scope, &request).await?;
+    let (base, head) = analyze_pair(repository, scope, &request).await?;
     let result = ::dependency_insights::compare::compare_dependencies(&base, &head)?;
     requests().checkpoint(&request)?;
     Ok(result)
 }
 
-pub async fn scan_dependencies_online_impl(
-    repo_path: String,
+pub(crate) async fn scan_dependencies_online_impl(
+    repository: DependencyRepositoryAccess,
     scope: DependencyAnalysisScope,
     request: RequestGeneration,
 ) -> Result<DependencyInsightReport, IpcError> {
     let configured = settings().await?;
     require_online(&configured)?;
     requests().checkpoint(&request)?;
-    let (_, mut head) = analyze_pair(repo_path, scope.clone(), &request).await?;
+    let (_, mut head) = analyze_pair(repository, scope.clone(), &request).await?;
     let transport = providers::release::RegistryReleaseTransport::new(
         providers::release::ReqwestReleaseHttp::new()?,
     );

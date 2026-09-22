@@ -16,6 +16,7 @@ const props = withDefaults(defineProps<{
   current?: boolean
   expanded?: boolean
   commentCount?: number
+  fullDetailAvailable?: boolean
   stepPrevDisabled?: boolean
   stepNextDisabled?: boolean
 }>(), {
@@ -23,6 +24,7 @@ const props = withDefaults(defineProps<{
   current: false,
   expanded: false,
   commentCount: 0,
+  fullDetailAvailable: false,
   stepPrevDisabled: false,
   stepNextDisabled: false,
 })
@@ -32,6 +34,7 @@ const emit = defineEmits<{
   'update:expanded': [expanded: boolean]
   stepPrev: []
   stepNext: []
+  openDetail: [trigger: HTMLElement]
 }>()
 
 const label = computed(() => copy.nodeCardLabel(props.path, props.section.title, props.section.explanation))
@@ -44,6 +47,10 @@ const dirname = computed(() => {
   return segments.join('/')
 })
 const expandLabel = computed(() => copy.toggleSection(props.section.title, props.expanded))
+
+function openFullDetail(event: MouseEvent): void {
+  if (event.currentTarget instanceof HTMLElement) emit('openDetail', event.currentTarget)
+}
 </script>
 
 <template>
@@ -53,7 +60,8 @@ const expandLabel = computed(() => copy.toggleSection(props.section.title, props
     :data-review-canvas-card="section.id"
     :aria-current="current ? 'step' : undefined"
   >
-    <button type="button" class="review-canvas-surface" :aria-label="label" @click="emit('activate', section)">
+    <div class="review-canvas-header">
+      <button type="button" class="review-canvas-surface" :aria-label="label" @click="emit('activate', section)">
       <span class="review-canvas-heading">
         <span class="review-canvas-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
         <span class="review-canvas-basename">{{ basename }}</span>
@@ -73,16 +81,29 @@ const expandLabel = computed(() => copy.toggleSection(props.section.title, props
       </span>
       <span class="review-canvas-explanation">{{ section.explanation }}</span>
       <span v-if="dirname" class="review-canvas-dirname">{{ dirname }}</span>
-    </button>
-    <button
-      type="button"
-      class="review-canvas-reviewed"
-      disabled
-      :aria-label="REVIEW_DETAIL_PANE_COPY.markReviewed"
-      :title="REVIEW_DETAIL_PANE_COPY.markReviewedBlocked"
-    >
-      <GcIcon name="check" size="tiny" />
-    </button>
+      </button>
+      <div class="review-canvas-actions">
+        <button
+          type="button"
+          class="review-canvas-reviewed"
+          disabled
+          :aria-label="REVIEW_DETAIL_PANE_COPY.markReviewed"
+          :title="REVIEW_DETAIL_PANE_COPY.markReviewedBlocked"
+        >
+          <GcIcon name="check" size="tiny" />
+        </button>
+        <button
+          v-if="fullDetailAvailable"
+          type="button"
+          class="review-canvas-open-detail"
+          aria-label="Open full diff"
+          title="Open full diff"
+          @click="openFullDetail"
+        >
+          <GcIcon name="maximize2" size="tiny" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
     <button
       type="button"
       class="review-canvas-step review-canvas-step-prev"
@@ -132,11 +153,13 @@ const expandLabel = computed(() => copy.toggleSection(props.section.title, props
 }
 .review-canvas-card.active { background: var(--gc-review-node-bg-active); border-color: var(--gc-ac); }
 .review-canvas-card.current { box-shadow: 0 0 0 var(--gc-size-2) var(--gc-review-anchor-ring); }
+.review-canvas-header { display: flex; min-width: 0; align-items: flex-start; gap: var(--gc-size-8); }
 .review-canvas-surface {
   display: grid;
+  flex: 1 1 auto;
   gap: var(--gc-size-8);
   align-content: start;
-  width: 100%;
+  min-width: 0;
   padding: var(--gc-size-16) var(--gc-size-18);
   text-align: left;
 }
@@ -190,10 +213,8 @@ const expandLabel = computed(() => copy.toggleSection(props.section.title, props
   color: var(--gc-tx3);
   font-size: var(--gc-size-10_5);
 }
+.review-canvas-actions { display: inline-flex; flex: none; align-items: center; gap: var(--gc-size-4); padding: var(--gc-size-8) var(--gc-size-8) 0 0; }
 .review-canvas-reviewed {
-  position: absolute;
-  top: var(--gc-size-8);
-  right: var(--gc-size-8);
   display: grid;
   place-items: center;
   width: var(--gc-size-18);
@@ -203,6 +224,18 @@ const expandLabel = computed(() => copy.toggleSection(props.section.title, props
   background: var(--gc-panel);
   color: var(--gc-tx3);
 }
+.review-canvas-open-detail {
+  display: grid;
+  place-items: center;
+  width: var(--gc-size-18);
+  height: var(--gc-size-18);
+  border: var(--gc-size-1) solid var(--gc-bd2);
+  border-radius: 50%;
+  background: var(--gc-panel);
+  color: var(--gc-tx2);
+}
+.review-canvas-open-detail:hover,
+.review-canvas-open-detail:focus-visible { color: var(--gc-ac2); }
 .review-canvas-reviewed:disabled { opacity: 0.5; cursor: not-allowed; }
 .review-canvas-step {
   position: absolute;
@@ -235,5 +268,5 @@ const expandLabel = computed(() => copy.toggleSection(props.section.title, props
   color: var(--gc-tx2);
 }
 .review-canvas-expand[aria-expanded='true'] { transform: translateX(-50%) rotate(180deg); }
-.review-canvas-expanded { grid-column: 1 / -1; border-top: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) var(--gc-size-18); }
+.review-canvas-expanded { grid-column: 1 / -1; min-height: 0; overflow: auto; border-top: var(--gc-size-1) solid var(--gc-bd2); padding: var(--gc-size-10) var(--gc-size-18); }
 </style>

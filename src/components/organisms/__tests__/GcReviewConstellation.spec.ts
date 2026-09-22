@@ -234,6 +234,17 @@ function diffOf(path: string): DiffFile {
   return { ...diffFile, oldPath: path, newPath: path, hunks: [mixedHunk] }
 }
 
+function diffWithLineCount(path: string, count: number): DiffFile {
+  const template = mixedHunk.lines[0]!
+  const lines = Array.from({ length: count }, (_, index) => ({
+    ...template,
+    oldLineno: index + 1,
+    newLineno: index + 1,
+    content: `line ${index + 1}\n`,
+  }))
+  return { ...diffOf(path), hunks: [{ ...mixedHunk, lines }] }
+}
+
 function canvas(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNodeId[] = []) {
   return mount(GcReviewConstellation, { props: { analysis: analysis(), density, expandedNodes } })
 }
@@ -553,18 +564,11 @@ describe('GcReviewConstellation', () => {
     expect(wrapper.findAll('[data-review-canvas-relation-status]')).toHaveLength(0)
   })
 
-  it('announces a relation dropped for a missing endpoint through the status convention', () => {
-    const wrapper = mount(GcReviewConstellation, { props: { analysis: droppedRelationAnalysis(), density: '10x' } })
-    const status = wrapper.get('[data-review-canvas-relation-status]')
-    expect(status.attributes('role')).toBe('status')
-    expect(status.text()).toBe(REVIEW_CONSTELLATION_COPY.relationDropped(1))
-  })
-
-  it('announces relation edges hidden past the render cap through the status convention', () => {
-    const wrapper = mount(GcReviewConstellation, { props: { analysis: overflowRelationAnalysis(), density: '10x' } })
-    const status = wrapper.get('[data-review-canvas-relation-status]')
-    expect(status.attributes('role')).toBe('status')
-    expect(status.text()).toBe(REVIEW_CONSTELLATION_COPY.relationOverflow(1))
+  it('keeps relation truncation diagnostics out of the canvas UI', () => {
+    const dropped = mount(GcReviewConstellation, { props: { analysis: droppedRelationAnalysis(), density: '10x' } })
+    const overflow = mount(GcReviewConstellation, { props: { analysis: overflowRelationAnalysis(), density: '10x' } })
+    expect(dropped.findAll('[data-review-canvas-relation-status]')).toHaveLength(0)
+    expect(overflow.findAll('[data-review-canvas-relation-status]')).toHaveLength(0)
   })
 
   it('carries no glyph pager and no floating step cluster', () => {
@@ -604,6 +608,7 @@ describe('GcReviewConstellation', () => {
         reviewTabId: 'tab-1',
         baseOid,
         headOid,
+        localAnalysisMode: true,
       },
     })
     await card(wrapper, 'guide').get('.review-canvas-expand').trigger('click')
@@ -611,6 +616,20 @@ describe('GcReviewConstellation', () => {
     expect(affordances.length).toBeGreaterThan(0)
     await affordances[0]?.trigger('click')
     expect(card(wrapper, 'guide').find('[data-ui="pr-comment-composer"]').exists()).toBe(true)
+  })
+
+  it.each([15, 16])('offers the full diff surface only above fifteen logical lines (%s)', async (lineCount) => {
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: analysis(), density: '10x', nodeDiff: diffWithLineCount('docs/request.md', lineCount) },
+    })
+    await card(wrapper, 'guide').get('.review-canvas-expand').trigger('click')
+    const trigger = card(wrapper, 'guide').find('.review-canvas-open-detail')
+    expect(trigger.exists()).toBe(lineCount === 16)
+    if (lineCount === 16) {
+      await trigger.trigger('click')
+      expect(wrapper.emitted('openDetail')).toHaveLength(1)
+      expect(wrapper.emitted('openDetail')?.[0]?.[0]).toMatchObject({ trigger: trigger.element, diff: expect.any(Object), anchor: expect.any(Object) })
+    }
   })
 
   it('lets the expanded diff consume the wheel before the canvas pans', async () => {
@@ -633,6 +652,17 @@ describe('GcReviewConstellation', () => {
     await nextTick()
     expect(overflowing.defaultPrevented).toBe(true)
     expect(stageTransform(wrapper)).not.toBe(resting)
+  })
+
+  it('keeps a manual canvas position when an unrelated diff arrives', async () => {
+    const wrapper = canvas()
+    const canvasNode = canvasElement(wrapper)
+    canvasNode.dispatchEvent(wheelEvent(WHEEL_DELTA_PX, false))
+    await nextTick()
+    const panned = stageTransform(wrapper)
+    await wrapper.setProps({ nodeDiff: diffOf('docs/request.md') })
+    await nextTick()
+    expect(stageTransform(wrapper)).toBe(panned)
   })
 
   it('steps through the anchors of an expanded node before it moves to the next node', async () => {

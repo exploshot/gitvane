@@ -17,10 +17,27 @@ fn revision_resolves_nested_cargo_workspace_and_missing_lock_explicitly() {
     ]);
     let rows = revision::analyze(&documents, &[Ecosystem::CratesIo]).expect("workspace parsed");
     assert!(!rows.is_empty());
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].identity.workspace_root, "");
-    assert_eq!(rows[0].resolution_state, ResolutionState::LockfileMissing);
-    assert_ne!(rows[0].status, DependencyInsightStatus::Clear);
+    assert_eq!(rows.len(), 2);
+    let member = rows
+        .iter()
+        .find(|row| row.identity.manifest_path == "member/Cargo.toml")
+        .expect("member dependency row");
+    assert_eq!(member.identity.workspace_root, "");
+    assert_eq!(member.resolution_state, ResolutionState::LockfileMissing);
+    assert_ne!(member.status, DependencyInsightStatus::Clear);
+}
+
+#[test]
+fn revision_emits_root_workspace_dependencies_with_exact_constraint_spans() {
+    let manifest = "[workspace]\nmembers=['member']\n[workspace.dependencies]\nunicode-width='0.2'\nclap={version='4.5',features=['derive']}\n";
+    let documents = BTreeMap::from([("Cargo.toml".to_owned(), manifest.as_bytes().to_vec())]);
+    let rows = revision::analyze(&documents, &[Ecosystem::CratesIo]).expect("workspace parsed");
+    assert_eq!(rows.len(), 2);
+    for (name, raw) in [("unicode-width", "'0.2'"), ("clap", "'4.5'")] {
+        let row = rows.iter().find(|row| row.identity.name == name).expect("workspace row");
+        let span = row.declared.span.expect("workspace constraint span");
+        assert_eq!(&manifest[span.byte_start as usize..span.byte_end as usize], raw);
+    }
 }
 
 #[test]

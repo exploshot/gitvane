@@ -70,6 +70,7 @@ function seedDraftRecord(id: string): void {
     receipt: null,
     persistedCommentIds: {},
     saveGeneration: 0,
+    sessionDraft: null,
   } satisfies ReviewDraftTabState
 }
 
@@ -452,6 +453,7 @@ describe('GcPrDiffViewer', () => {
       receipt: null,
       persistedCommentIds: {},
       saveGeneration: 0,
+      sessionDraft: null,
     } satisfies ReviewDraftTabState
     const wrapper = mount(GcPrDiffViewer, {
       props: { files: singleLineFile, selectedPath: 'src/single.ts', reviewTabId: 'tab-1', baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40) },
@@ -484,6 +486,7 @@ describe('GcPrDiffViewer', () => {
       receipt: null,
       persistedCommentIds: {},
       saveGeneration: 0,
+      sessionDraft: null,
     } satisfies ReviewDraftTabState
     vi.spyOn(useReviewDraftsStore(), 'resolveAnchorContextHash').mockRejectedValue(new Error('backend unreachable'))
     const wrapper = mount(GcPrDiffViewer, {

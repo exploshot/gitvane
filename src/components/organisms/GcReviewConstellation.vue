@@ -67,6 +67,13 @@ interface PlacedCard {
   card: ReviewCanvasCard
 }
 
+interface ReviewDetailOpenRequest {
+  trigger: HTMLElement
+  origin: { left: number; top: number; width: number; height: number }
+  diff: DiffFile
+  anchor: ReviewAnchor | null
+}
+
 const ESCAPE_KEY = 'Escape'
 
 const props = withDefaults(defineProps<{
@@ -111,6 +118,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   dependencyDetails: [anchor: HTMLElement | null]
+  openDetail: [request: ReviewDetailOpenRequest]
   selectAnchor: [anchor: ReviewAnchor]
   setDensity: [request: SetReviewDensityRequest]
   setNodeExpanded: [request: SetReviewNodeExpandedRequest]
@@ -299,13 +307,6 @@ const minimapNodes = computed<readonly ReviewCanvasMinimapNode[]>(() => layout.v
 })))
 const minimapVisible = computed(() => layout.value.nodes.length >= REVIEW_CANVAS_MINIMAP.minNodes)
 
-const relationDiagnostics = computed<readonly string[]>(() => {
-  const messages: string[] = []
-  if (constellation.value.overflowRelationCount > 0) messages.push(copy.relationOverflow(constellation.value.overflowRelationCount))
-  if (constellation.value.droppedRelationCount > 0) messages.push(copy.relationDropped(constellation.value.droppedRelationCount))
-  return messages
-})
-
 const stageStyle = computed(() => ({
   width: `${layout.value.width}px`,
   height: `${layout.value.height}px`,
@@ -340,6 +341,31 @@ function diffFor(fileId: string): DiffFile | null {
   const path = pathByFileId.value.get(fileId)
   if (path === undefined) return null
   return retainedDiffs.value.get(path) ?? null
+}
+
+function hasLongDiff(diff: DiffFile | null): boolean {
+  return (diff?.hunks.reduce((total, hunk) => total + hunk.lines.length, 0) ?? 0) > 15
+}
+
+function emitDetailOpen(trigger: HTMLElement, nodeId: string, section: ReviewSection, diff: DiffFile | null): void {
+  if (diff === null) return
+  activateSection(section)
+  const node = trigger.closest<HTMLElement>('[data-review-canvas-node]') ?? trigger
+  const bounds = node.getBoundingClientRect()
+  emit('openDetail', {
+    trigger,
+    origin: { left: bounds.left, top: bounds.top, width: bounds.width, height: bounds.height },
+    diff,
+    anchor: selectedAnchorFor(nodeId, section),
+  })
+}
+
+function openDetailFromCanvasEvent(event: Event, nodeId: string, section: ReviewSection, diff: DiffFile | null): void {
+  if (event.currentTarget instanceof HTMLElement) emitDetailOpen(event.currentTarget, nodeId, section, diff)
+}
+
+function openDetailFromCanvasTrigger(trigger: HTMLElement, nodeId: string, section: ReviewSection, diff: DiffFile | null): void {
+  emitDetailOpen(trigger, nodeId, section, diff)
 }
 
 function commentCountFor(fileId: string): number {
@@ -563,16 +589,20 @@ watch(() => props.nodeDiff, (diff) => {
   retainedDiffs.value = new Map(retainedDiffs.value).set(path, diff)
 }, { immediate: true })
 
-watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density], () => {
-  stepIndex.value = 0
+watch(() => [props.analysis?.scope.headOid, props.selectedStackId, props.density, measured.value], () => {
+  const selectedStepId = currentStepId.value
   announcement.value = ''
   expandedCardIds.value = []
   anchorIndexes.value = new Map()
   retainedDiffs.value = new Map()
-})
-
-watch(() => props.analysis?.scope.headOid, () => {
-  void nextTick(() => viewport.fitToView())
+  void nextTick(() => {
+    const retainedIndex = selectedStepId === null ? -1 : steps.value.indexOf(selectedStepId)
+    stepIndex.value = retainedIndex >= 0 ? retainedIndex : 0
+    if (!measured.value) return
+    viewport.fitToView()
+    const targetStep = steps.value[stepIndex.value]
+    if (targetStep !== undefined) focusNode(targetStep)
+  })
 })
 
 onMounted(() => {
@@ -775,10 +805,12 @@ defineExpose({
                 :comment-count="commentCountFor(placed.card.fileId)"
                 :step-prev-disabled="stepDisabled(placed.node.id, -1)"
                 :step-next-disabled="stepDisabled(placed.node.id, 1)"
+                :full-detail-available="hasLongDiff(diffFor(placed.card.fileId))"
                 @activate="activateSection"
                 @update:expanded="toggleExpanded(placed.node.id)"
                 @step-prev="stepFrom(placed.node.id, -1)"
                 @step-next="stepFrom(placed.node.id, 1)"
+                @open-detail="openDetailFromCanvasTrigger($event, placed.node.id, placed.card.section, diffFor(placed.card.fileId))"
               >
                 <template #expanded>
                   <div
@@ -798,23 +830,27 @@ defineExpose({
                     >
                       {{ nodeCopy.diffLoading }}
                     </p>
-                    <GcReviewCommentableDiff
+                    <div
                       v-else-if="diffFor(placed.card.fileId) !== null && (diffFor(placed.card.fileId)?.hunks.length ?? 0) > 0"
-                      bounded
-                      embedded-dependency-pane
-                      :dependency-visible-rect="viewport.visibleRect.value"
-                      :hunks="diffFor(placed.card.fileId)?.hunks ?? []"
-                      :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
-                      :context-key="placed.node.id"
-                      :selected-anchor="selectedAnchorFor(placed.node.id, placed.card.section)"
-                      :review-tab-id="reviewTabId"
-                      :base-oid="baseOid"
-                      :head-oid="headOid"
-                      :comments="comments"
-                      :pr-author="prAuthor"
-                      :local-analysis-mode="localAnalysisMode"
-                      @dependency-details="emit('dependencyDetails', $event)"
-                    />
+                      class="review-canvas-node-diff-content"
+                    >
+                      <GcReviewCommentableDiff
+                        bounded
+                        embedded-dependency-pane
+                        :dependency-visible-rect="viewport.visibleRect.value"
+                        :hunks="diffFor(placed.card.fileId)?.hunks ?? []"
+                        :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
+                        :context-key="placed.node.id"
+                        :selected-anchor="selectedAnchorFor(placed.node.id, placed.card.section)"
+                        :review-tab-id="reviewTabId"
+                        :base-oid="baseOid"
+                        :head-oid="headOid"
+                        :comments="comments"
+                        :pr-author="prAuthor"
+                        :local-analysis-mode="localAnalysisMode"
+                        @dependency-details="emit('dependencyDetails', $event)"
+                      />
+                    </div>
                     <p v-else-if="diffFor(placed.card.fileId) !== null">
                       {{ nodeCopy.diffEmpty }}
                     </p>
@@ -886,15 +922,6 @@ defineExpose({
           >
             {{ stepCounter }}
           </p>
-          <p
-            v-for="message in relationDiagnostics"
-            :key="message"
-            class="review-constellation-relation-status"
-            role="status"
-            data-review-canvas-relation-status
-          >
-            {{ message }}
-          </p>
         </div>
       </template>
     </section>
@@ -913,6 +940,7 @@ defineExpose({
 <style scoped>
 .review-constellation {
   display: grid;
+  width: 100%;
   height: 100%;
   min-height: 0;
   grid-template-columns: var(--gc-review-rail-width) minmax(0, 1fr) auto;

@@ -51,6 +51,8 @@ export const REVIEW_DRAFT_COPY = {
   submit: 'Submit review',
   submitting: 'Submitting…',
   submitFailed: 'The review could not be submitted.',
+  sessionSubmitUnavailable: 'Session-only inline comments cannot be submitted yet. Save their text '
+    + 'elsewhere and remove them before submitting this review.',
   submitUncertain: 'The submission outcome is uncertain. Check the provider before retrying.',
   resolveUnsupported: 'Resolving threads from GitVane is not supported yet.',
   replyRequiresDiff: 'Open this comment from the Files tab to reply with location context.',

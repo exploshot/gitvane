@@ -88,6 +88,7 @@ function seedAvailableRecord(store: ReturnType<typeof useReviewDraftsStore>, ove
     receipt: null,
     persistedCommentIds: {},
     saveGeneration: 0,
+    sessionDraft: null,
     ...overrides,
   }
 }
@@ -117,6 +118,62 @@ describe('useReviewDraftsStore register', () => {
     const record = store.records[TAB_ID]
     expect(record?.error).toBeNull()
     expect(record?.syncState).not.toBe('unavailable')
+  })
+
+  it('ignores repository resolution that completes after the tab record was replaced', async () => {
+    let resolveRepository: (value: { status: 'ok'; data: { localRepositoryId: string; repoPath: string } }) => void = () => {}
+    commands.resolveReviewTabRepository.mockImplementation(() => new Promise((resolve) => { resolveRepository = resolve }))
+    const store = useReviewDraftsStore()
+    const pending = store.register(TAB_ID, context())
+    const replacement = { ...store.records[TAB_ID]!, error: 'replacement' }
+    store.records[TAB_ID] = replacement
+
+    resolveRepository({ status: 'ok', data: { localRepositoryId: 'late', repoPath: '/late' } })
+    await pending
+
+    expect(store.records[TAB_ID]).toBe(replacement)
+    expect(replacement.localRepositoryId).toBeNull()
+    expect(replacement.error).toBe('replacement')
+  })
+})
+
+describe('useReviewDraftsStore session comments', () => {
+  it('keeps an unavailable draft in memory without scheduling persistence', () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, {
+      localRepositoryId: null,
+      pullRequestId: null,
+      syncState: 'unavailable',
+      error: REVIEW_DRAFT_COPY.unavailable,
+    })
+
+    const created = store.upsertSessionComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10,
+      anchorHeadOid: 'b'.repeat(40), body: 'session note',
+    })
+
+    expect(created).toMatchObject({ path: 'src/index.ts', lineStart: 10, body: 'session note' })
+    expect(store.pendingCount(TAB_ID)).toBe(1)
+    expect(store.records[TAB_ID]?.sessionDraft?.comments).toHaveLength(1)
+    expect(store.records[TAB_ID]?.draft).toBeNull()
+    expect(store.timers[TAB_ID]).toBeUndefined()
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+  })
+
+  it('retains session comments for the same comparison and clears them on head change', () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { localRepositoryId: null, syncState: 'unavailable' })
+    store.upsertSessionComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10,
+      anchorHeadOid: 'b'.repeat(40), body: 'session note',
+    })
+
+    store.syncSessionIdentity(TAB_ID, 'a'.repeat(40), 'b'.repeat(40))
+    expect(store.pendingCount(TAB_ID)).toBe(1)
+
+    store.syncSessionIdentity(TAB_ID, 'a'.repeat(40), 'c'.repeat(40))
+    expect(store.pendingCount(TAB_ID)).toBe(0)
+    expect(store.records[TAB_ID]?.sessionDraft).toBeNull()
   })
 })
 
@@ -276,6 +333,22 @@ describe('useReviewDraftsStore reply expansion (NGG-341-gated)', () => {
 })
 
 describe('useReviewDraftsStore submitDraft', () => {
+  it('refuses session-only inline comments with a specific submission error', async () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store, { localRepositoryId: null, pullRequestId: null, syncState: 'unavailable' })
+    store.upsertSessionComment(TAB_ID, 'a'.repeat(40), 'b'.repeat(40), {
+      path: 'src/index.ts', side: 'new', lineStart: 10, lineEnd: 10,
+      anchorHeadOid: 'b'.repeat(40), body: 'session note',
+    })
+
+    const confirmed = await store.submitDraft(TAB_ID, 'commented', '')
+
+    expect(confirmed).toBe(false)
+    expect(store.records[TAB_ID]?.submitError).toBe(REVIEW_DRAFT_COPY.sessionSubmitUnavailable)
+    expect(commands.saveReviewDraft).not.toHaveBeenCalled()
+    expect(commands.submitReviewDraft).not.toHaveBeenCalled()
+  })
+
   it('sets a visible submitError when the guard rejects the submission (NGG-232 C1)', async () => {
     const MOCK_RESOLUTION_ERROR = 'not found'
     commands.resolveReviewTabRepository.mockResolvedValue({ status: 'error', error: { message: MOCK_RESOLUTION_ERROR } })

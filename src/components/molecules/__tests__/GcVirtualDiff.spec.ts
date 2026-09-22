@@ -193,6 +193,41 @@ describe('GcVirtualDiff', () => {
     for (const selector of selectors) expect(selector.attributes('disabled')).toBeDefined()
   })
 
+  it('places split line actions beneath their old or new side', () => {
+    const wrapper = mount(GcVirtualDiff, {
+      props: { hunks: [mixedHunk], mode: 'split' },
+      slots: {
+        'line-actions': ({ line }) => line === null
+          ? undefined
+          : h('span', { 'data-action-origin': line.origin }, line.content),
+      },
+    })
+
+    const deletion = wrapper.get('[data-action-origin="deletion"]')
+    const addition = wrapper.get('[data-action-origin="addition"]')
+    expect(deletion.element.parentElement?.classList).toContain('split-row-actions--old')
+    expect(addition.element.parentElement?.classList).toContain('split-row-actions--new')
+    for (const context of wrapper.findAll('[data-action-origin="context"]')) {
+      expect(context.element.parentElement?.classList).toContain('split-row-actions--new')
+    }
+  })
+
+  it('highlights a review anchor without outlining every selected row', () => {
+    const wrapper = mount(GcVirtualDiff, {
+      props: {
+        hunks: [mixedHunk],
+        selectedAnchor: {
+          filePath: 'after.ts', side: 'new', lineStart: 9, lineEnd: 9,
+          baseOid: 'a'.repeat(40), headOid: 'b'.repeat(40),
+          contextHash: 'c'.repeat(64), targetHash: 'd'.repeat(64),
+        },
+      },
+    })
+
+    const highlighted = wrapper.get('.review-anchor-line')
+    expect(getComputedStyle(highlighted.element).outlineStyle).not.toBe('solid')
+  })
+
   it('keeps vertical and horizontal position when the same file and comparison refresh', async () => {
     const hunk = largeHunk()
     const wrapper = mount(GcVirtualDiff, { props: { hunks: [hunk], contextKey: 'repo/file/workdir' } })

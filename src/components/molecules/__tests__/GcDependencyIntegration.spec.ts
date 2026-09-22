@@ -81,14 +81,20 @@ describe('dependency integration', () => {
       attachTo: document.body,
     })
     await flushPromises()
-    expect(commands.analyzeDependencies).toHaveBeenCalledWith(REPO, expect.objectContaining({ ...scope, selectionId: expect.any(String) }))
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: null, review: expect.objectContaining({ connectionId: 'account', remoteId: 'remote' }) },
+      expect.objectContaining({ ...scope, selectionId: expect.any(String) }),
+    )
+    expect(commands.resolveReviewTabRepository).not.toHaveBeenCalled()
     expect(pr.findAll('[data-dependency-token]').length).toBeGreaterThanOrEqual(1)
     pr.unmount()
     commands.analyzeDependencies.mockClear()
     const committed = history()
     await flushPromises()
     expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
-    expect(commands.analyzeDependencies).toHaveBeenCalledWith(REPO, expect.objectContaining({ ...scope, selectionId: expect.any(String) }))
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: REPO, review: null }, expect.objectContaining({ ...scope, selectionId: expect.any(String) }),
+    )
     expect(committed.findAll('[data-dependency-token]').length).toBeGreaterThanOrEqual(1)
     const viewport = committed.get('.diff-viewport').element
     await committed.get('[data-dependency-token]').trigger('click')

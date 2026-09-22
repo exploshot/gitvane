@@ -119,6 +119,30 @@ fn workspace_dependency_inheritance_resolves_from_workspace_root() {
 }
 
 #[test]
+fn workspace_root_emits_plain_and_inline_dependency_declarations_with_spans() {
+    let manifest = "[workspace]\nmembers = ['crates/app']\n\n[workspace.dependencies]\nunicode-width = '0.2'\nclap = { version = '4.5', features = ['derive'] }\n";
+    let insights = analyze(manifest, None).expect("workspace dependencies");
+    assert_eq!(insights.len(), 2);
+    let unicode_width = insights
+        .iter()
+        .find(|insight| insight.identity.name == "unicode-width")
+        .expect("plain workspace dependency");
+    assert_eq!(unicode_width.declared.raw, "0.2");
+    let unicode_span = unicode_width.declared.span.expect("plain dependency span");
+    assert_eq!(
+        &manifest[unicode_span.byte_start as usize..unicode_span.byte_end as usize],
+        "'0.2'"
+    );
+    let clap = insights
+        .iter()
+        .find(|insight| insight.identity.name == "clap")
+        .expect("inline workspace dependency");
+    assert_eq!(clap.declared.raw, "4.5");
+    let clap_span = clap.declared.span.expect("inline dependency span");
+    assert_eq!(&manifest[clap_span.byte_start as usize..clap_span.byte_end as usize], "'4.5'");
+}
+
+#[test]
 fn git_and_path_dependencies_yield_unsupported_source_uncertainty() {
     let manifest = "[dependencies]\ngit_dep = { git = 'https://example.invalid/repo' }\nlocal_dep = { path = '../local' }\nprivate_dep = { version = '1', registry = 'private' }\n";
     let insights = analyze(manifest, None).expect("non-public declarations");
@@ -373,7 +397,11 @@ fn cargo_dotted_inline_and_full_dependency_tables_preserve_spans_and_inheritance
                     let end = span.byte_end as usize;
                     assert!(start >= PREFIX.len());
                     let token = manifest.get(start..end).expect("UTF-8 byte boundaries");
-                    assert!(token.contains(field), "{token}");
+                    if inherited {
+                        assert!(token.contains(field), "{token}");
+                    } else {
+                        assert_eq!(token, "'1'");
+                    }
                     let line_start = manifest[..start]
                         .rfind('\n')
                         .map_or(0, |index| index + FIRST_SOURCE_POSITION);

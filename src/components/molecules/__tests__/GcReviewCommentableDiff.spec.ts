@@ -1,0 +1,116 @@
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { defineComponent, h } from 'vue'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcReviewCommentableDiff from '@/components/molecules/GcReviewCommentableDiff.vue'
+import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+import { useReviewDraftsStore } from '@/stores/reviewDrafts'
+import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
+import type { DiffHunk, DiffLine } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  saveReviewDraft: vi.fn(),
+  resolveReviewTabRepository: vi.fn(),
+  deleteDraftComment: vi.fn(),
+  discardReviewDraft: vi.fn(),
+  submitReviewDraft: vi.fn(),
+  confirmReviewDraftSubmission: vi.fn(),
+  reopenUnconfirmedReviewDraft: vi.fn(),
+  computeAnchorContextHash: vi.fn(),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+const TAB_ID = 'tab-session'
+const BASE_OID = 'a'.repeat(40)
+const HEAD_OID = 'b'.repeat(40)
+const line: DiffLine = {
+  origin: 'addition', oldLineno: null, newLineno: 7,
+  content: 'const answer = 42\n', rawContent: [...new TextEncoder().encode('const answer = 42\n')],
+}
+const hunks: DiffHunk[] = [{
+  selection: null,
+  header: '@@ -0,0 +7,1 @@', oldStart: 0, oldLines: 0, newStart: 7, newLines: 1,
+  lines: [line],
+}]
+
+const DependencyInsightsStub = defineComponent({
+  setup(_, { slots }) {
+    return () => h('div', slots.default?.({ decorations: undefined, interact: () => {} }))
+  },
+})
+const VirtualDiffStub = defineComponent({
+  setup(_, { slots }) {
+    return () => h('div', [
+      slots['line-affordance']?.({ line }),
+      slots['line-actions']?.({ line }),
+    ])
+  },
+})
+
+function seedUnavailableRecord(): void {
+  useReviewDraftsStore().records[TAB_ID] = {
+    context: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'octo/repo', number: 42 },
+    localRepositoryId: null,
+    repoPath: null,
+    pullRequestId: null,
+    draft: null,
+    syncState: 'unavailable',
+    error: REVIEW_DRAFT_COPY.unavailable,
+    submitting: false,
+    submitError: null,
+    receipt: null,
+    persistedCommentIds: {},
+    saveGeneration: 0,
+    sessionDraft: null,
+  } satisfies ReviewDraftTabState
+}
+
+function mountDiff() {
+  return mount(GcReviewCommentableDiff, {
+    props: {
+      hunks, path: 'src/example.ts', reviewTabId: TAB_ID,
+      baseOid: BASE_OID, headOid: HEAD_OID, localAnalysisMode: true,
+    },
+    global: {
+      stubs: {
+        GcDependencyDiffInsights: DependencyInsightsStub,
+        GcVirtualDiff: VirtualDiffStub,
+        GcSettingsSegmented: true,
+      },
+    },
+  })
+}
+
+describe('GcReviewCommentableDiff session comments', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    seedUnavailableRecord()
+  })
+
+  it('opens below the selected line and keeps the saved comment across a remount', async () => {
+    const wrapper = mountDiff()
+    const trigger = wrapper.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`)
+    expect(trigger.attributes('disabled')).toBeUndefined()
+
+    await trigger.trigger('click')
+    expect(wrapper.find('[data-ui="pr-comment-composer"]').exists()).toBe(true)
+    await wrapper.get('textarea').setValue('Keep this in the session')
+    await wrapper.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.addComment)!.trigger('click')
+    await flushPromises()
+
+    expect(useReviewDraftsStore().records[TAB_ID]?.sessionDraft?.comments).toHaveLength(1)
+    expect(commands.computeAnchorContextHash).not.toHaveBeenCalled()
+    wrapper.unmount()
+
+    const remounted = mountDiff()
+    expect(remounted.text()).toContain('Keep this in the session')
+    expect(remounted.text()).toContain(REVIEW_DRAFT_COPY.pending)
+    await remounted.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.editComment)!.trigger('click')
+    expect((remounted.get('textarea').element as HTMLTextAreaElement).value).toBe('Keep this in the session')
+    await remounted.get('textarea').setValue('Edited in the session')
+    await remounted.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.saveDraft)!.trigger('click')
+    expect(useReviewDraftsStore().records[TAB_ID]?.sessionDraft?.comments[0]?.body).toBe('Edited in the session')
+  })
+})

@@ -1,54 +1,123 @@
 use crate::error::IpcError;
 use crate::ipc::dispatch::{self, GitOperationKind};
+use crate::provider_commands::ProviderService;
+use crate::review_repository::ReviewRepositoryService;
 use shared_types::{
     AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyInsight,
-    DependencyInsightReport, DependencyInsightSelector, SyncAdvisoryCorpusRequest,
+    DependencyInsightReport, DependencyInsightSelector, DependencyRepositoryTarget,
+    SyncAdvisoryCorpusRequest,
 };
+use std::sync::Arc;
+use tauri::State;
 #[path = "ipc/dependency_insights.rs"]
 pub mod implementation;
 use implementation::*;
 
+const DEPENDENCY_REPOSITORY_TARGET_INVALID: &str =
+    "Dependency repository target must select exactly one source";
+
+async fn repository_access(
+    target: DependencyRepositoryTarget,
+    scope: &DependencyAnalysisScope,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+) -> Result<DependencyRepositoryAccess, IpcError> {
+    match (target.repo_path, target.review) {
+        (Some(repo_path), None) => Ok(DependencyRepositoryAccess::Local(repo_path)),
+        (None, Some(review)) => {
+            let repository = crate::review_analysis_commands::dependency_repository(
+                &review, scope, store, provider, service,
+            )
+            .await?;
+            Ok(DependencyRepositoryAccess::Review { repository, review })
+        }
+        _ => Err(IpcError::from(shared_errors::Error::Validation {
+            reason: DEPENDENCY_REPOSITORY_TARGET_INVALID.to_owned(),
+        })),
+    }
+}
+
+async fn revalidate_repository_access(
+    repository: &DependencyRepositoryAccess,
+    scope: &DependencyAnalysisScope,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+    service: &ReviewRepositoryService,
+) -> Result<(), IpcError> {
+    let DependencyRepositoryAccess::Review { repository, review } = repository else {
+        return Ok(());
+    };
+    let current = crate::review_analysis_commands::dependency_repository(
+        review, scope, store, provider, service,
+    )
+    .await?;
+    if repository.same_identity(&current) {
+        Ok(())
+    } else {
+        Err(IpcError::from(shared_errors::Error::ReviewRepository {
+            reason: shared_errors::ReviewRepositoryRejection::IdentityMismatch,
+        }))
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn analyze_dependencies(
-    repo_path: String,
+    target: DependencyRepositoryTarget,
     scope: DependencyAnalysisScope,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<DependencyInsightReport, IpcError> {
     let request = begin_request(&scope)?;
-    dispatch::run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, |_| {
-        Ok(())
-    })
-    .await?;
-    analyze_dependencies_impl(repo_path, scope, request).await
+    if let Some(repo_path) = target.repo_path.clone() {
+        dispatch::run_repository_operation(repo_path, GitOperationKind::Read, || Ok(())).await?;
+    }
+    let repository = repository_access(target, &scope, store.inner(), &provider, &service).await?;
+    let result = analyze_dependencies_impl(repository.clone(), scope.clone(), request).await?;
+    revalidate_repository_access(&repository, &scope, store.inner(), &provider, &service).await?;
+    Ok(result)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_dependency_insight(
-    repo_path: String,
+    target: DependencyRepositoryTarget,
     scope: DependencyAnalysisScope,
     selector: DependencyInsightSelector,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<DependencyInsight, IpcError> {
     let request = begin_request(&scope)?;
-    dispatch::run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, |_| {
-        Ok(())
-    })
-    .await?;
-    get_dependency_insight_impl(repo_path, scope, selector, request).await
+    if let Some(repo_path) = target.repo_path.clone() {
+        dispatch::run_repository_operation(repo_path, GitOperationKind::Read, || Ok(())).await?;
+    }
+    let repository = repository_access(target, &scope, store.inner(), &provider, &service).await?;
+    let result =
+        get_dependency_insight_impl(repository.clone(), scope.clone(), selector, request).await?;
+    revalidate_repository_access(&repository, &scope, store.inner(), &provider, &service).await?;
+    Ok(result)
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn compare_dependencies(
-    repo_path: String,
+    target: DependencyRepositoryTarget,
     scope: DependencyAnalysisScope,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<DependencyComparison, IpcError> {
     let request = begin_request(&scope)?;
-    dispatch::run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, |_| {
-        Ok(())
-    })
-    .await?;
-    compare_dependencies_impl(repo_path, scope, request).await
+    if let Some(repo_path) = target.repo_path.clone() {
+        dispatch::run_repository_operation(repo_path, GitOperationKind::Read, || Ok(())).await?;
+    }
+    let repository = repository_access(target, &scope, store.inner(), &provider, &service).await?;
+    let result = compare_dependencies_impl(repository.clone(), scope.clone(), request).await?;
+    revalidate_repository_access(&repository, &scope, store.inner(), &provider, &service).await?;
+    Ok(result)
 }
 
 #[tauri::command]
@@ -68,13 +137,18 @@ pub async fn sync_advisory_corpus(
 #[tauri::command]
 #[specta::specta]
 pub async fn scan_dependencies_online(
-    repo_path: String,
+    target: DependencyRepositoryTarget,
     scope: DependencyAnalysisScope,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+    service: State<'_, Arc<ReviewRepositoryService>>,
 ) -> Result<DependencyInsightReport, IpcError> {
     let request = begin_request(&scope)?;
-    dispatch::run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, |_| {
-        Ok(())
-    })
-    .await?;
-    scan_dependencies_online_impl(repo_path, scope, request).await
+    if let Some(repo_path) = target.repo_path.clone() {
+        dispatch::run_repository_operation(repo_path, GitOperationKind::Read, || Ok(())).await?;
+    }
+    let repository = repository_access(target, &scope, store.inner(), &provider, &service).await?;
+    let result = scan_dependencies_online_impl(repository.clone(), scope.clone(), request).await?;
+    revalidate_repository_access(&repository, &scope, store.inner(), &provider, &service).await?;
+    Ok(result)
 }

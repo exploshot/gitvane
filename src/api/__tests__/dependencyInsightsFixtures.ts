@@ -14,7 +14,7 @@ export function dependencyInsight(name = 'example'): DependencyInsight {
   }
 }
 export function dependencySelection(name = 'example'): DependencySelection {
-  return { version: '1.0.0', repoPath: '/repo', scope: dependencyScope, identity: dependencyInsight(name).identity }
+  return { version: '1.0.0', target: { repoPath: '/repo', review: null }, scope: dependencyScope, identity: dependencyInsight(name).identity }
 }
 export function dependencyComparison(): DependencyComparison {
   return { baseProvenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }],

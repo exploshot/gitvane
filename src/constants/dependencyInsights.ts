@@ -158,7 +158,7 @@ export const DEPENDENCY_INTEGRATION_COPY = {
   onlineDisabled: 'Online scan and release lookup are off. Advisory matching stays local.',
   onlineToggle: 'Allow online scan and release lookup',
   onlineScan: 'Scan public dependencies online',
-  repositoryUnavailable: 'Dependency analysis unavailable: a linked local repository and exact revision are required.',
+  repositoryUnavailable: 'Dependency analysis unavailable: an exact review repository or linked local repository is required.',
   spanUnavailable: 'Some dependency locations are unavailable; those lines are not decorated.',
   truncated: 'Dependency analysis is incomplete because the report was truncated.',
   title: 'Dependency insights',

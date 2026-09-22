@@ -4,9 +4,51 @@ use ngg::dependency_insights_commands::implementation::{require_online, RequestG
 use ngg::error::{IpcError, IpcErrorCode};
 use shared_errors::{DependencyInsightsRejection, Error};
 use shared_types::{DependencyAnalysisScope, DependencyInsightSettings};
+use std::fs;
 
 const EXPECTED_COMMANDS: usize = 6;
 const REGISTERED_COMMAND_FLOOR: usize = 200;
+
+#[tokio::test]
+async fn dependency_revision_reader_uses_the_worktree_instead_of_the_common_git_directory() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    let repository = git2::Repository::init(directory.path()).expect("repository initialized");
+    fs::write(
+        directory.path().join("Cargo.toml"),
+        "[package]\nname='fixture'\nversion='1.0.0'\n[dependencies]\nunicode-width='0.2'\n",
+    )
+    .expect("manifest written");
+    let mut index = repository.index().expect("index opened");
+    index.add_path(std::path::Path::new("Cargo.toml")).expect("manifest added");
+    let tree_oid = index.write_tree().expect("tree written");
+    let tree = repository.find_tree(tree_oid).expect("tree found");
+    let signature = git2::Signature::now("Dependency Test", "dependency@example.test")
+        .expect("signature created");
+    let oid = repository
+        .commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[])
+        .expect("commit created");
+    let scope = DependencyAnalysisScope {
+        selection_id: "worktree-reader".to_owned(),
+        generation: 1,
+        head_revision: oid.to_string(),
+        base_revision: None,
+        ecosystems: vec![shared_types::Ecosystem::CratesIo],
+    };
+    let (_, rows) = ngg::ipc::dispatch::dependency_insights::read_local(
+        directory.path().to_string_lossy().into_owned(),
+        scope.clone(),
+    )
+    .await
+    .expect("worktree revision read");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].identity.name, "unicode-width");
+    ngg::ipc::dispatch::dependency_insights::read_local(
+        repository.path().to_string_lossy().into_owned(),
+        scope,
+    )
+    .await
+    .expect_err("common Git directory is not a working-directory input");
+}
 
 #[test]
 fn command_signatures_match_the_ipc_bindings_baseline() {
@@ -27,12 +69,12 @@ fn command_signatures_match_the_ipc_bindings_baseline() {
         .collect();
     assert_eq!(functions.len(), EXPECTED_COMMANDS);
     let signatures = [
-        "async fn analyze_dependencies(repo_path: String, scope: DependencyAnalysisScope) -> Result<DependencyInsightReport, IpcError>",
-        "async fn get_dependency_insight(repo_path: String, scope: DependencyAnalysisScope, selector: DependencyInsightSelector) -> Result<DependencyInsight, IpcError>",
-        "async fn compare_dependencies(repo_path: String, scope: DependencyAnalysisScope) -> Result<DependencyComparison, IpcError>",
+        "async fn analyze_dependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyInsightReport, IpcError>",
+        "async fn get_dependency_insight(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, selector: DependencyInsightSelector, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyInsight, IpcError>",
+        "async fn compare_dependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyComparison, IpcError>",
         "async fn get_advisory_corpus_status() -> Result<AdvisoryCorpusStatus, IpcError>",
         "async fn sync_advisory_corpus(request: SyncAdvisoryCorpusRequest) -> Result<AdvisoryCorpusStatus, IpcError>",
-        "async fn scan_dependencies_online(repo_path: String, scope: DependencyAnalysisScope) -> Result<DependencyInsightReport, IpcError>",
+        "async fn scan_dependencies_online(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, store: State<'_, Arc<store::SqlStore>>, provider: State<'_, Arc<ProviderService>>, service: State<'_, Arc<ReviewRepositoryService>>) -> Result<DependencyInsightReport, IpcError>",
     ];
     for text in signatures {
         let expected: syn::Signature = syn::parse_str(text).expect("frozen signature");
@@ -45,19 +87,25 @@ fn command_signatures_match_the_ipc_bindings_baseline() {
         );
         assert_eq!(function.sig.output, expected.output);
         assert_eq!(function.sig.asyncness, expected.asyncness);
-        let Some(syn::Stmt::Expr(syn::Expr::Await(awaited), None)) = function.block.stmts.last()
-        else {
-            panic!("awaited implementation tail required")
-        };
-        let syn::Expr::Call(call) = awaited.base.as_ref() else {
-            panic!("direct implementation call required")
-        };
-        let syn::Expr::Path(path) = call.func.as_ref() else {
-            panic!("named implementation required")
-        };
-        assert_eq!(
-            path.path.segments.last().expect("implementation name").ident,
-            format!("{name}_impl")
+        let implementation = format!("{name}_impl");
+        let assigned_implementation = function.block.stmts.iter().any(|statement| {
+            let syn::Stmt::Local(local) = statement else { return false };
+            let Some(initializer) = &local.init else { return false };
+            let syn::Expr::Try(result) = initializer.expr.as_ref() else { return false };
+            let syn::Expr::Await(awaited) = result.expr.as_ref() else { return false };
+            let syn::Expr::Call(call) = awaited.base.as_ref() else { return false };
+            let syn::Expr::Path(path) = call.func.as_ref() else { return false };
+            path.path.segments.last().is_some_and(|segment| segment.ident == implementation)
+        });
+        let tail_implementation = function.block.stmts.last().is_some_and(|statement| {
+            let syn::Stmt::Expr(syn::Expr::Await(awaited), None) = statement else { return false };
+            let syn::Expr::Call(call) = awaited.base.as_ref() else { return false };
+            let syn::Expr::Path(path) = call.func.as_ref() else { return false };
+            path.path.segments.last().is_some_and(|segment| segment.ident == implementation)
+        });
+        assert!(
+            assigned_implementation || tail_implementation,
+            "{name} must await {implementation}"
         );
     }
 }

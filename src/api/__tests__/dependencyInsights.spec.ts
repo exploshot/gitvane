@@ -20,7 +20,7 @@ describe('dependencyInsights API', () => {
   it('validates camelCase payloads and forwards the exact selection command arguments', async () => {
     mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: dependencyInsight() })
     await expect(load()).resolves.toEqual(dependencyInsight())
-    expect(mocks.getDependencyInsight).toHaveBeenCalledWith('/repo', dependencyScope, { identity: dependencyInsight().identity, version: '1.0.0' })
+    expect(mocks.getDependencyInsight).toHaveBeenCalledWith({ repoPath: '/repo', review: null }, dependencyScope, { identity: dependencyInsight().identity, version: '1.0.0' })
   })
   it('preserves typed refusals without converting them to a successful payload', async () => {
     const error: IpcError = { code: 'dependency_insights_rejected', message: 'invalid corpus', refusal: { kind: 'dependencyInsights', reason: 'advisoryRecordInvalid' } }
@@ -232,7 +232,7 @@ it('snapshots requested selectors and report scope before awaiting responses', a
   pending.resolve({ status: 'ok', data: { schemaVersion: 1, scope: requested,
     insights: [dependencyInsight()], provenance: [{ ecosystem: 'npm', provenance: dependencyInsight().provenance }], truncated: false } })
   await expect(analyzing).resolves.toMatchObject({ scope: requested })
-  expect(mocks.analyzeDependencies).toHaveBeenCalledWith('/repo', requested)
+  expect(mocks.analyzeDependencies).toHaveBeenCalledWith({ repoPath: '/repo', review: null }, requested)
 })
 
 it('refuses escaping selector paths before IPC and comparison evidence outside requested ecosystems', async () => {

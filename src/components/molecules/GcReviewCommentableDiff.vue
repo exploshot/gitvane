@@ -4,6 +4,7 @@ import type { ComponentPublicInstance } from 'vue'
 
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
 import GcDependencyDiffInsights from '@/components/molecules/GcDependencyDiffInsights.vue'
+import GcSettingsSegmented from '@/components/molecules/GcSettingsSegmented.vue'
 import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcPrCommentComposer from '@/components/molecules/GcPrCommentComposer.vue'
@@ -13,7 +14,9 @@ import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
 import { REVIEW_CANVAS_ICONS } from '@/constants/reviewAnalysis'
+import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS } from '@/constants/reviewDiff'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
+import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import type { DiffHunk, DiffLine, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
 
 defineOptions({ inheritAttrs: false })
@@ -45,6 +48,7 @@ const props = withDefaults(defineProps<{
 })
 
 const emit = defineEmits<{ dependencyDetails: [anchor: HTMLElement | null] }>()
+const preferences = useReviewDiffPreferencesStore()
 const dependencyContext = computed<DependencyDiffContext>(() => ({
   repoPath: null, reviewTabId: props.reviewTabId,
   headRevision: props.headOid, baseRevision: props.baseOid,
@@ -57,7 +61,7 @@ const lineComments = useReviewLineComments({
   headOid: () => props.headOid,
   comments: () => props.comments,
   prAuthor: () => props.prAuthor,
-  localAnalysisMode: () => props.localAnalysisMode,
+  localAnalysisMode: () => props.localAnalysisMode && props.reviewTabId === null,
 })
 const {
   commentingLine,
@@ -121,18 +125,26 @@ function publishedResolved(line: DiffLine): boolean {
 </script>
 
 <template>
-  <GcDependencyDiffInsights
-    :context="dependencyContext"
-    :visible-rect="dependencyVisibleRect"
-    :embedded-pane="embeddedDependencyPane"
-    @details="emit('dependencyDetails', $event)"
-  >
-    <template #default="{ decorations, interact }">
+  <div class="review-commentable-diff-shell">
+    <GcSettingsSegmented
+      :label="REVIEW_DIFF_COPY.viewMode"
+      :model-value="preferences.mode"
+      :options="REVIEW_DIFF_MODE_OPTIONS"
+      @update:model-value="preferences.setMode($event)"
+    />
+    <GcDependencyDiffInsights
+      :context="dependencyContext"
+      :visible-rect="dependencyVisibleRect"
+      :embedded-pane="embeddedDependencyPane"
+      @details="emit('dependencyDetails', $event)"
+    >
+      <template #default="{ decorations, interact }">
       <GcVirtualDiff
         v-bind="$attrs"
         class="review-commentable-diff"
         :hunks="hunks"
         :decorations="decorations"
+        :mode="preferences.mode"
         :bounded="bounded"
         :context-key="contextKey"
         :selected-anchor="selectedAnchor"
@@ -247,17 +259,20 @@ function publishedResolved(line: DiffLine): boolean {
           </div>
         </template>
       </GcVirtualDiff>
-    </template>
-  </GcDependencyDiffInsights>
+      </template>
+    </GcDependencyDiffInsights>
+  </div>
 </template>
 
 <style scoped>
+.review-commentable-diff-shell { display: grid; min-height: 0; gap: var(--gc-size-6); }
 .rv-line-actions { font-size: var(--gc-size-12); }
 .rv-line-actions--expanded {
   display: grid;
   gap: var(--gc-size-4);
   padding: var(--gc-size-4) 0 var(--gc-size-6) var(--gc-review-gutter-width);
 }
+.rv-line-actions--expanded :deep(.rv-composer--inline) { margin-left: 0; }
 .rv-line-comments { display: grid; gap: var(--gc-size-4); }
 .rv-line-comments li {
   display: flex;

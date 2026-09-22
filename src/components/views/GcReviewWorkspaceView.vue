@@ -19,7 +19,7 @@ import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
-import type { ReviewAnchor, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
+import type { DiffFile, ReviewAnchor, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
@@ -36,6 +36,11 @@ const selectedStackId = ref<string | null>(null)
 const recovering = ref(false)
 const dependencyPaneOpen = ref(false)
 const dependencyReturnFocus = ref<HTMLElement | null>(null)
+const detailReturnFocus = ref<HTMLElement | null>(null)
+const detailAnimationOrigin = ref<{ left: number; top: number; width: number; height: number } | null>(null)
+const detailMaximizeOnOpen = ref(false)
+const detailDiffOverride = ref<DiffFile | null>(null)
+const detailAnchorOverride = ref<ReviewAnchor | null>(null)
 function openDependencyDetails(anchor: HTMLElement | null): void {
   dependencyReturnFocus.value = anchor
   dependencyPaneOpen.value = true
@@ -127,11 +132,31 @@ function openDetailPane(): void {
   if (mode.value !== 'constellation') return
   detailPaneOpen.value = true
 }
+function openDetailFromCanvas(request: { trigger: HTMLElement; origin: { left: number; top: number; width: number; height: number }; diff: DiffFile; anchor: ReviewAnchor | null }): void {
+  detailReturnFocus.value = request.trigger
+  detailAnimationOrigin.value = request.origin
+  detailDiffOverride.value = request.diff
+  detailAnchorOverride.value = request.anchor
+  detailMaximizeOnOpen.value = true
+  openDetailPane()
+}
 function closeDetailPane(): void {
   if (dependencyPaneOpen.value) dependencyReturnFocus.value?.focus({ preventScroll: true })
+  if (detailPaneVisible.value) {
+    detailPane.value?.requestClose()
+    return
+  }
+  finishDetailPaneClose()
+}
+function finishDetailPaneClose(): void {
   dependencyPaneOpen.value = false
   dependencyInsights.clearSelection()
   detailPaneOpen.value = false
+  detailReturnFocus.value = null
+  detailAnimationOrigin.value = null
+  detailMaximizeOnOpen.value = false
+  detailDiffOverride.value = null
+  detailAnchorOverride.value = null
 }
 function toggleDetailPane(): void {
   if (!detailPaneVisible.value) { openDetailPane(); return }
@@ -308,6 +333,7 @@ watch(mode, (next) => {
                 :pr-author="record.detail.request.author"
                 :local-analysis-mode="localAnalysisMode"
                 @dependency-details="openDependencyDetails"
+                @open-detail="openDetailFromCanvas"
                 @select-anchor="selectAnchor"
                 @set-density="analysis.updateDensity"
                 @set-node-expanded="analysis.updateNodeExpanded"
@@ -319,13 +345,15 @@ watch(mode, (next) => {
                   <GcReviewDetailPane
                     v-if="detailPaneVisible"
                     ref="detailPane"
-                    :diff="analysis.selectedDiff"
-                    :anchor="analysis.selectedAnchor"
-                    :loading="analysis.diffLoading"
-                    :error="analysis.diffError"
+                    :diff="detailDiffOverride ?? analysis.selectedDiff"
+                    :anchor="detailDiffOverride === null ? analysis.selectedAnchor : detailAnchorOverride"
+                    :loading="detailDiffOverride === null && analysis.diffLoading"
+                    :error="detailDiffOverride === null ? analysis.diffError : null"
                     :viewer-key="tab.id"
                     :content-title="dependencyPaneOpen ? DEPENDENCY_DETAIL_COPY.title : undefined"
-                    :return-focus-to="dependencyPaneOpen ? dependencyReturnFocus : null"
+                    :return-focus-to="dependencyPaneOpen ? dependencyReturnFocus : detailReturnFocus"
+                    :animation-origin="detailAnimationOrigin"
+                    :maximize-on-mount="detailMaximizeOnOpen"
                     :recovery="analysis.active.recovery"
                     :recovering="recovering"
                     :review-tab-id="tab.id"
@@ -334,7 +362,7 @@ watch(mode, (next) => {
                     :comments="record.detail.comments.items"
                     :pr-author="record.detail.request.author"
                     :local-analysis-mode="localAnalysisMode"
-                    @close="closeDetailPane"
+                    @close="finishDetailPaneClose"
                     @retry="retrySelectedAnchor"
                     @recover="recover"
                   >

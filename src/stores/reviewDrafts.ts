@@ -39,6 +39,24 @@ export interface ReviewDraftTabState {
   receipt: SubmitReviewDraftReceipt | null
   persistedCommentIds: Record<string, boolean>
   saveGeneration: number
+  sessionDraft: ReviewSessionDraft | null
+}
+
+export interface ReviewSessionComment {
+  id: string
+  path: string
+  side: DiffSide
+  lineStart: number
+  lineEnd: number
+  anchorHeadOid: string
+  body: string
+  updatedAt: number
+}
+
+export interface ReviewSessionDraft {
+  baseOid: string
+  headOid: string
+  comments: ReviewSessionComment[]
 }
 
 function generateRecordId(): string {
@@ -134,11 +152,13 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         receipt: null,
         persistedCommentIds: {},
         saveGeneration: 0,
+        sessionDraft: null,
       }
 
+      const pendingRecord = this.records[id]
       const { id: localRepositoryId, error: repoError, repoPath } = await resolveLocalRepositoryId(context)
       const record = this.records[id]
-      if (record) {
+      if (record === pendingRecord) {
         record.localRepositoryId = localRepositoryId
         record.repoPath = repoPath
         if (localRepositoryId !== null) {
@@ -179,7 +199,34 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       return record.draft
     },
     pendingCount(id: string): number {
-      return this.records[id]?.draft?.comments.length ?? 0
+      const record = this.records[id]
+      return (record?.draft?.comments.length ?? 0) + (record?.sessionDraft?.comments.length ?? 0)
+    },
+    syncSessionIdentity(id: string, baseOid: string, headOid: string): void {
+      const record = this.records[id]
+      if (record?.sessionDraft === null || record?.sessionDraft === undefined) return
+      if (record.sessionDraft.baseOid === baseOid && record.sessionDraft.headOid === headOid) return
+      record.sessionDraft = null
+    },
+    upsertSessionComment(id: string, baseOid: string, headOid: string, input: NewDraftCommentInput): ReviewSessionComment | null {
+      const record = this.records[id]
+      if (record === undefined || record.localRepositoryId !== null) return null
+      this.syncSessionIdentity(id, baseOid, headOid)
+      if (record.sessionDraft === null) record.sessionDraft = { baseOid, headOid, comments: [] }
+      const comment: ReviewSessionComment = {
+        id: generateRecordId(),
+        path: input.path,
+        side: input.side,
+        lineStart: input.lineStart,
+        lineEnd: input.lineEnd,
+        anchorHeadOid: input.anchorHeadOid,
+        body: input.body,
+        updatedAt: Math.floor(Date.now() / 1000),
+      }
+      record.sessionDraft.comments = [...record.sessionDraft.comments, comment]
+      const inserted = record.sessionDraft.comments.find((entry) => entry.id === comment.id)
+      if (inserted === undefined) throw new Error(REVIEW_DRAFT_COPY.commentInsertMissing)
+      return inserted
     },
     scheduleSave(id: string): void {
       const timer = this.timers[id]
@@ -228,6 +275,12 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       return result.data
     },
     updateCommentBody(id: string, commentId: string, body: string): void {
+      const sessionComment = this.records[id]?.sessionDraft?.comments.find((entry) => entry.id === commentId)
+      if (sessionComment !== undefined) {
+        sessionComment.body = body
+        sessionComment.updatedAt = Math.floor(Date.now() / 1000)
+        return
+      }
       const draft = this.records[id]?.draft
       if (draft === null || draft === undefined) return
       const comment = draft.comments.find((entry) => entry.id === commentId)
@@ -238,6 +291,12 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
     },
     async removeComment(id: string, commentId: string): Promise<boolean> {
       const record = this.records[id]
+      const sessionDraft = record?.sessionDraft
+      if (sessionDraft !== null && sessionDraft !== undefined
+        && sessionDraft.comments.some((comment) => comment.id === commentId)) {
+        sessionDraft.comments = sessionDraft.comments.filter((comment) => comment.id !== commentId)
+        return true
+      }
       const draft = record?.draft
       if (record === undefined || draft === undefined || draft === null) return false
       const wasPersisted = record.persistedCommentIds[commentId] === true
@@ -295,7 +354,9 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       if (record === undefined || record.submitting) return false
       const draft = record.draft
       if (draft === undefined || draft === null) {
-        record.submitError = record.error ?? REVIEW_DRAFT_COPY.unavailable
+        record.submitError = record.sessionDraft?.comments.length
+          ? REVIEW_DRAFT_COPY.sessionSubmitUnavailable
+          : record.error ?? REVIEW_DRAFT_COPY.unavailable
         return false
       }
       const repository = resolveProviderRepository(record.context)

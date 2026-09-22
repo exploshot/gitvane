@@ -218,9 +218,17 @@ watch(() => props.activeLine, (line) => {
         <div v-else class="split-row" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-expanded-line="matchesExpandedLine(row.old) || matchesExpandedLine(row.next) ? '' : undefined" data-split-row>
           <div :data-origin="row.old?.origin" :class="[row.old ? DIFF_ORIGINS[row.old.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.old), 'active-line': matchesExpandedLine(row.old) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.old" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.oldLine">{{ row.old?.oldLineno }}</span><span class="origin-marker" :aria-label="row.old ? DIFF_COPY.origins[row.old.origin] : undefined">{{ row.old ? DIFF_ORIGINS[row.old.origin].marker : '' }}</span><slot v-if="row.old" name="line-affordance" :line="row.old" /><code v-if="dependencySegments(row.old, decorations) === null">{{ row.old?.content }}</code><code v-else><template v-for="(segment, index) in dependencySegments(row.old, decorations)" :key="index"><button v-if="segment.decoration" type="button" data-dependency-token :data-dependency-name="segment.decoration.identity.name" :data-dependency-state="dependencyDecorationState(segment.decoration)" :class="[DEPENDENCY_TOKEN_CLASSES, DEPENDENCY_STATUS_CLASSES[dependencyDecorationState(segment.decoration)]]" :aria-label="`${segment.decoration.identity.name}: ${DEPENDENCY_STATUS_COPY[dependencyDecorationState(segment.decoration)]}`" @mouseenter="interact(segment.decoration, $event)" @mouseleave="interact(segment.decoration, $event)" @focus="interact(segment.decoration, $event)" @blur="interact(segment.decoration, $event)" @click.stop="interact(segment.decoration, $event)" @keydown="interact(segment.decoration, $event)">{{ segment.text }}</button><template v-else>{{ segment.text }}</template></template></code></div>
           <div :data-origin="row.next?.origin" :class="[row.next ? DIFF_ORIGINS[row.next.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.nextIndex), 'review-anchor-line': matchesAnchor(row.next), 'active-line': matchesExpandedLine(row.next) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.next" :index="row.nextIndex" :selected="lineSelection.selected(row.hunk, row.nextIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.newLine">{{ row.next?.newLineno }}</span><span class="origin-marker" :aria-label="row.next ? DIFF_COPY.origins[row.next.origin] : undefined">{{ row.next ? DIFF_ORIGINS[row.next.origin].marker : '' }}</span><slot v-if="row.next" name="line-affordance" :line="row.next" /><code v-if="dependencySegments(row.next, decorations) === null">{{ row.next?.content }}</code><code v-else><template v-for="(segment, index) in dependencySegments(row.next, decorations)" :key="index"><button v-if="segment.decoration" type="button" data-dependency-token :data-dependency-name="segment.decoration.identity.name" :data-dependency-state="dependencyDecorationState(segment.decoration)" :class="[DEPENDENCY_TOKEN_CLASSES, DEPENDENCY_STATUS_CLASSES[dependencyDecorationState(segment.decoration)]]" :aria-label="`${segment.decoration.identity.name}: ${DEPENDENCY_STATUS_COPY[dependencyDecorationState(segment.decoration)]}`" @mouseenter="interact(segment.decoration, $event)" @mouseleave="interact(segment.decoration, $event)" @focus="interact(segment.decoration, $event)" @blur="interact(segment.decoration, $event)" @click.stop="interact(segment.decoration, $event)" @keydown="interact(segment.decoration, $event)">{{ segment.text }}</button><template v-else>{{ segment.text }}</template></template></code></div>
-          <div class="split-row-actions">
+          <div
+            v-if="row.old && row.old !== row.next"
+            class="split-row-actions split-row-actions--old"
+          >
             <slot name="line-actions" :hunk="row.hunk" :line="row.old" :old-index="row.oldIndex" />
-            <slot v-if="row.next !== row.old" name="line-actions" :hunk="row.hunk" :line="row.next" :old-index="row.nextIndex" />
+          </div>
+          <div
+            v-if="row.next"
+            class="split-row-actions split-row-actions--new"
+          >
+            <slot name="line-actions" :hunk="row.hunk" :line="row.next" :old-index="row.nextIndex" />
           </div>
         </div>
       </template>
@@ -253,7 +261,9 @@ h3 { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; font
 .selected-summary { font-size: var(--gc-size-11); flex: none; }
 .selected-summary button { text-decoration: underline; }
 .split-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); min-height: var(--diff-row-height); font: var(--gc-size-12)/var(--diff-row-height) var(--gc-font-mono); }
-.split-row-actions { grid-column: 1 / -1; }
+.split-row-actions { min-width: 0; grid-row: 2; }
+.split-row-actions--old { grid-column: 1; }
+.split-row-actions--new { grid-column: 2; }
 .split-row>div { display: flex; min-width: 0; }
 .split-row>div:first-child { border-right: var(--gc-size-1) solid var(--gc-bd); }
 .split-row>div[data-origin='addition'] { box-shadow: inset var(--gc-size-2) 0 0 var(--gc-diff-addition); }
@@ -262,5 +272,5 @@ h3 { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; font
 .origin-marker { width: var(--gc-size-20); flex: none; text-align: center; white-space: pre; user-select: none; }
 .split-row code { white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0; flex: 1; padding-right: var(--gc-size-12); }
 .split-row>div.selected-line { box-shadow: inset var(--gc-size-2) 0 var(--gc-ac); }
-.review-anchor-line { background: var(--gc-acbg); outline: var(--gc-size-2) solid var(--gc-review-anchor-ring, var(--gc-ac)); outline-offset: calc(var(--gc-size-1) * -1); }
+.review-anchor-line { background: var(--gc-acbg); }
 </style>

@@ -45,6 +45,8 @@ const props = withDefaults(defineProps<{
   comments?: readonly ProviderReviewComment[]
   prAuthor?: string
   localAnalysisMode?: boolean
+  animationOrigin?: { left: number; top: number; width: number; height: number } | null
+  maximizeOnMount?: boolean
 }>(), {
   recovery: null,
   recovering: false,
@@ -55,6 +57,8 @@ const props = withDefaults(defineProps<{
   comments: () => [],
   prAuthor: '',
   localAnalysisMode: false,
+  animationOrigin: null,
+  maximizeOnMount: false,
 })
 const emit = defineEmits<{ close: []; retry: []; recover: [] }>()
 
@@ -73,6 +77,21 @@ watch(() => [props.viewerKey, props.baseOid, props.headOid, props.diff?.context?
 const paneId = 'gc-review-detail-pane'
 const headerRef = ref<HTMLElement | null>(null)
 const containerRef = ref<HTMLElement | null>(null)
+const opening = ref(false)
+const closing = ref(false)
+const motionVars = ref<Record<string, string>>({})
+const motionStyle = computed(() => props.animationOrigin === null ? undefined : {
+  '--review-origin-left': `${props.animationOrigin.left}px`,
+  '--review-origin-top': `${props.animationOrigin.top}px`,
+  '--review-origin-width': `${props.animationOrigin.width}px`,
+  '--review-origin-height': `${props.animationOrigin.height}px`,
+})
+const paneStyle = computed(() => {
+  const style: Record<string, string> = motionStyle.value === undefined ? {} : { ...motionStyle.value }
+  Object.assign(style, motionVars.value)
+  if (!layout.collapsed.value) style.width = `${layout.width.value}px`
+  return style
+})
 
 const layout = useReviewPaneLayout(() => props.viewerKey)
 
@@ -117,8 +136,25 @@ function onClose(): void {
     void closeDependencyContent()
     return
   }
+  if (closing.value) return
+  if (globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true) {
+    emit('close')
+    props.returnFocusTo?.focus({ preventScroll: true })
+    return
+  }
+  closing.value = true
+}
+
+function finishClose(): void {
+  if (!closing.value) return
   emit('close')
   props.returnFocusTo?.focus({ preventScroll: true })
+}
+
+function onAnimationEnd(event: AnimationEvent): void {
+  if (event.target !== containerRef.value) return
+  if (closing.value) finishClose()
+  opening.value = false
 }
 
 function onKeydown(event: KeyboardEvent): void {
@@ -128,10 +164,26 @@ function onKeydown(event: KeyboardEvent): void {
 }
 
 onMounted(() => {
-  headerRef.value?.focus({ preventScroll: true })
+  if (props.maximizeOnMount && !layout.maximized.value) layout.toggleMaximized()
+  void nextTick(() => {
+    headerRef.value?.focus({ preventScroll: true })
+    const origin = props.animationOrigin
+    const target = containerRef.value?.getBoundingClientRect()
+    if (origin !== null && target !== undefined && target.width > 0 && target.height > 0) {
+      motionVars.value = {
+        '--review-motion-x': `${origin.left - target.left}px`,
+        '--review-motion-y': `${origin.top - target.top}px`,
+        '--review-motion-scale-x': `${origin.width / target.width}`,
+        '--review-motion-scale-y': `${origin.height / target.height}`,
+      }
+      opening.value = true
+    } else {
+      opening.value = false
+    }
+  })
 })
 
-defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.toggleMaximized })
+defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.toggleMaximized, requestClose: onClose })
 </script>
 
 <template>
@@ -141,8 +193,9 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
     role="complementary"
     :aria-label="filePath"
     class="review-detail-pane"
-    :class="{ collapsed: layout.collapsed.value, maximized: layout.maximized.value }"
-    :style="layout.collapsed.value ? undefined : { width: `${layout.width.value}px` }"
+    :class="{ collapsed: layout.collapsed.value, maximized: layout.maximized.value, 'review-detail-pane--opening': opening, 'review-detail-pane--closing': closing }"
+    :style="paneStyle"
+    @animationend="onAnimationEnd"
     @keydown="onKeydown"
   >
     <GcPaneSplitter
@@ -355,6 +408,24 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
   height: 100%;
   background: var(--gc-elev);
   border-left: var(--gc-size-1) solid var(--gc-bd);
+}
+.review-detail-pane--opening,
+.review-detail-pane--closing {
+  transform-origin: top left;
+  animation: review-detail-pane-morph 180ms ease-out both;
+}
+.review-detail-pane--closing { animation-direction: reverse; }
+@keyframes review-detail-pane-morph {
+  from {
+    opacity: 0.72;
+    transform: translate3d(var(--review-motion-x, 0px), var(--review-motion-y, 0px), 0)
+      scale(var(--review-motion-scale-x, 1), var(--review-motion-scale-y, 1));
+  }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1, 1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .review-detail-pane--opening,
+  .review-detail-pane--closing { animation: none; }
 }
 .review-detail-pane.collapsed { width: var(--gc-review-detail-collapsed-width); }
 .review-detail-pane.maximized { position: absolute; inset: 0; z-index: 10; width: auto !important; }

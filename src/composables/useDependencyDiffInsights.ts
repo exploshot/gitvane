@@ -12,7 +12,6 @@ import { sameDependencyIdentity, useDependencyInsightsStore } from '@/stores/dep
 import type { DependencyViewStatus } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { commands } from '@/types/generated/bindings'
 import type { DependencyAnalysisScope, DependencyIdentity, DependencyInsight, DependencyInsightReport, DiffHunk, DiffLine } from '@/types/generated/bindings'
 
 export interface DependencyDiffContext {
@@ -42,7 +41,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
   const workspace = useWorkspaceStore()
   const store = useDependencyInsightsStore()
   const report = shallowRef<DependencyInsightReport | null>(null)
-  const repoPath = ref<string | null>(null)
+  const repository = shallowRef<api.DependencyRepositoryTarget | null>(null)
   const status = ref<DependencyViewStatus>('absent')
   const message = ref<string | null>(null)
   const detailsOpen = ref(false)
@@ -90,31 +89,31 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     closeDetails()
     report.value = null
     message.value = null
-    repoPath.value = null
+    repository.value = null
     if (!eligible.value) { status.value = 'absent'; return }
     if (online && !onlineEnabled.value) { status.value = 'offline'; message.value = COPY.onlineDisabled; return }
     const selectedScope = scope.value === null ? null : { ...scope.value, generation: token }
     if (selectedScope === null) { status.value = 'unsupported'; message.value = COPY.repositoryUnavailable; return }
     status.value = 'loading'
     try {
-      let path = input.value.repoPath
-      if (path === null) {
+      let target: api.DependencyRepositoryTarget
+      if (input.value.repoPath === null) {
         const tab = workspace.tabs.find(item => item.id === input.value.reviewTabId)
         if (tab === undefined || tab.kind !== 'review') {
           status.value = 'unsupported'
           message.value = COPY.repositoryUnavailable
           return
         }
-        const result = await commands.resolveReviewTabRepository(tab.review.connectionId, tab.review.remoteId)
-        if (!current()) return
-        if (result.status === 'error') throw new api.DependencyInsightsApiError(result.error)
-        path = result.data.repoPath
+        target = { repoPath: null, review: structuredClone(tab.review) }
+      } else {
+        const path = input.value.repoPath
+        if (path.length === 0 || path.length > DEPENDENCY_PAYLOAD_LIMITS.path || path.includes('\0')) {
+          throw new api.DependencyInsightsApiError({ code: 'validation', message: COPY.repositoryUnavailable })
+        }
+        target = { repoPath: path, review: null }
       }
-      if (typeof path !== 'string' || path.length === 0 || path.length > DEPENDENCY_PAYLOAD_LIMITS.path || path.includes('\0')) {
-        throw new api.DependencyInsightsApiError({ code: 'validation', message: COPY.repositoryUnavailable })
-      }
-      repoPath.value = path
-      const result = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(path, selectedScope)
+      repository.value = target
+      const result = await (online ? api.scanDependenciesOnline : api.analyzeDependencies)(target, selectedScope)
       if (!current()) return
       if (result.scope.selectionId !== selectedScope.selectionId || result.scope.generation !== selectedScope.generation
         || result.scope.headRevision !== selectedScope.headRevision || result.scope.baseRevision !== selectedScope.baseRevision
@@ -183,16 +182,16 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     return { decorations, incomplete }
   })
   async function openDetails(identity: DependencyIdentity): Promise<boolean> {
-    const path = repoPath.value
+    const repositoryTarget = repository.value
     const selectedScope = scope.value
-    const target = popover.target.value
-    if (target === null || !sameDependencyIdentity(target.identity, identity)) return false
-    const selected = selectedInsight(identity, target.version)
-    if (path === null || selectedScope === null || selected === null) return false
+    const popoverTarget = popover.target.value
+    if (popoverTarget === null || !sameDependencyIdentity(popoverTarget.identity, identity)) return false
+    const selected = selectedInsight(identity, popoverTarget.version)
+    if (repositoryTarget === null || selectedScope === null || selected === null) return false
     returnFocusTo.value = popover.target.value?.anchor ?? null
     detailsOpen.value = true
     popover.dismiss()
-    const pending = store.select({ repoPath: path, scope: selectedScope, identity, version: selected.resolved?.version ?? null }, selected)
+    const pending = store.select({ target: repositoryTarget, scope: selectedScope, identity, version: selected.resolved?.version ?? null }, selected)
     const selectedGeneration = store.requestGeneration
     selectionGeneration = selectedGeneration
     await pending

@@ -72,6 +72,9 @@ const REMOTE_ROUTING_SOURCE: &str = "src/remote_routing.rs";
 const REMOTE_SERVICE_SOURCE: &str = "src/remote_connection_service.rs";
 const IPC_COMMAND_MODULE: &str = "src/ipc/mod.rs";
 const REVIEW_ANALYSIS_SOURCE: &str = "src/review_analysis_commands.rs";
+const DEPENDENCY_INSIGHTS_SOURCE: &str = "src/ipc/dependency_insights.rs";
+const DEPENDENCY_INSIGHTS_DISPATCH_SOURCE: &str = "src/ipc/dispatch/dependency_insights.rs";
+const DEPENDENCY_REVISION_READER: &str = "read_at";
 const MANAGED_REVIEW_DISPATCH_SOURCE: &str = "src/ipc/dispatch/managed_review.rs";
 const DELEGATED_ENGINE_COMMANDS: [(&str, &str, &str, &str); 0] = [];
 const REVIEW_ANALYSIS_COMMAND: &str = "analyze_pull_request";
@@ -111,8 +114,11 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 15] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 18] = [
+    "analyze_dependencies",
+    "compare_dependencies",
     "get_dependency_insight",
+    "scan_dependencies_online",
     "save_worktree_view_state",
     "continue_rebase_plan",
     "abort_rebase",
@@ -187,7 +193,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 33] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 34] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
@@ -228,6 +234,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 33] = [
     ("../crates/workspace-runtime/src/transport.rs", "execute_admitted_guarded_transport"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "run_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "use"),
+    (DEPENDENCY_INSIGHTS_DISPATCH_SOURCE, DEPENDENCY_REVISION_READER),
     // see NGG-323
     ("src/repository_provider_link_commands.rs", "snapshot_remote_branch_review_at"),
     // see NGG-323
@@ -3089,6 +3096,132 @@ fn managed_review_analysis_reaches_the_verified_sandbox_capability() {
         vec![format!(
             "{REVIEW_REPOSITORY_SOURCE}::ResolvedReviewRepository::{REVIEW_REPOSITORY_RUN_CHECKED}"
         )]
+    );
+}
+
+#[test]
+fn dependency_revision_reader_requires_an_admitted_repository_capability() {
+    struct NestedReaderCalls {
+        function: &'static str,
+        method: &'static str,
+        function_closures: usize,
+        method_closures: usize,
+    }
+    impl<'ast> Visit<'ast> for NestedReaderCalls {
+        fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+            if called_name(&call.func).as_deref() == Some(self.function) {
+                self.function_closures += call
+                    .args
+                    .iter()
+                    .filter(|argument| {
+                        matches!(argument, Expr::Closure(_))
+                            && EngineScan::of_closure(argument)
+                                .calls
+                                .contains(DEPENDENCY_REVISION_READER)
+                    })
+                    .count();
+            }
+            syn::visit::visit_expr_call(self, call);
+        }
+
+        fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+            if call.method == self.method
+                && receiver_binding(&call.receiver).as_deref() == Some("repository")
+            {
+                self.method_closures += call
+                    .args
+                    .iter()
+                    .filter(|argument| {
+                        matches!(argument, Expr::Closure(_))
+                            && EngineScan::of_closure(argument)
+                                .calls
+                                .contains(DEPENDENCY_REVISION_READER)
+                    })
+                    .count();
+            }
+            syn::visit::visit_expr_method_call(self, call);
+        }
+    }
+
+    struct ReaderCallers {
+        file: String,
+        impl_owners: Vec<String>,
+        callers: BTreeSet<String>,
+    }
+    impl<'ast> Visit<'ast> for ReaderCallers {
+        fn visit_item_fn(&mut self, function: &'ast syn::ItemFn) {
+            if function.sig.ident != DEPENDENCY_REVISION_READER
+                && EngineScan::of_body(&function.sig, &function.block)
+                    .calls
+                    .contains(DEPENDENCY_REVISION_READER)
+            {
+                self.callers.insert(format!("{}::{}", self.file, function.sig.ident));
+            }
+            syn::visit::visit_item_fn(self, function);
+        }
+
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            self.impl_owners.push(self_type_name(item).unwrap_or_else(|| "<unnamed>".to_owned()));
+            syn::visit::visit_item_impl(self, item);
+            self.impl_owners.pop();
+        }
+
+        fn visit_impl_item_fn(&mut self, method: &'ast syn::ImplItemFn) {
+            if EngineScan::of_body(&method.sig, &method.block)
+                .calls
+                .contains(DEPENDENCY_REVISION_READER)
+            {
+                let owner = self.impl_owners.last().unwrap_or_else(|| {
+                    panic!("{}::{} has no enclosing impl", self.file, method.sig.ident)
+                });
+                self.callers.insert(format!("{}::{owner}::{}", self.file, method.sig.ident));
+            }
+            syn::visit::visit_impl_item_fn(self, method);
+        }
+    }
+
+    let dispatch = parse(DEPENDENCY_INSIGHTS_DISPATCH_SOURCE);
+    let dispatch_functions = free_functions(&dispatch);
+    let reader = dispatch_functions
+        .get(DEPENDENCY_REVISION_READER)
+        .unwrap_or_else(|| panic!("{DEPENDENCY_REVISION_READER} must remain defined"));
+    assert!(EngineScan::of_body(&reader.sig, &reader.block).engine_sites > 0);
+    let local = dispatch_functions.get("read_local").expect("read_local must remain defined");
+    let mut local_calls = NestedReaderCalls {
+        function: "run_repository_operation",
+        method: "run",
+        function_closures: 0,
+        method_closures: 0,
+    };
+    local_calls.visit_block(&local.block);
+    assert_eq!((local_calls.function_closures, local_calls.method_closures), (1, 0));
+
+    let implementation = parse(DEPENDENCY_INSIGHTS_SOURCE);
+    let implementation_functions = free_functions(&implementation);
+    let analyze_pair =
+        implementation_functions.get("analyze_pair").expect("analyze_pair must remain defined");
+    let mut managed_calls = NestedReaderCalls {
+        function: "run_repository_operation",
+        method: REVIEW_REPOSITORY_RUN,
+        function_closures: 0,
+        method_closures: 0,
+    };
+    managed_calls.visit_block(&analyze_pair.block);
+    assert_eq!((managed_calls.function_closures, managed_calls.method_closures), (0, 1));
+
+    let mut callers = BTreeSet::new();
+    for file in library_sources() {
+        let mut scan =
+            ReaderCallers { file: file.clone(), impl_owners: Vec::new(), callers: BTreeSet::new() };
+        scan.visit_file(&parse(&file));
+        callers.extend(scan.callers);
+    }
+    assert_eq!(
+        callers,
+        BTreeSet::from([
+            format!("{DEPENDENCY_INSIGHTS_SOURCE}::analyze_pair"),
+            format!("{DEPENDENCY_INSIGHTS_DISPATCH_SOURCE}::read_local"),
+        ])
     );
 }
 

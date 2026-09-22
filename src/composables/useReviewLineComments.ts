@@ -5,7 +5,10 @@ import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorConte
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
+import type { ReviewSessionComment } from '@/stores/reviewDrafts'
 import type { DiffLine, DraftCommentDto, ProviderReviewComment } from '@/types/generated/bindings'
+
+type PendingLineComment = DraftCommentDto | ReviewSessionComment
 
 export interface ReviewLineCommentsInput {
   reviewTabId: () => string | null
@@ -32,7 +35,7 @@ export interface ReviewLineComments {
   lineKey: (line: DiffLine) => string
   commentLineLabel: (line: DiffLine) => string | undefined
   commentActionTitle: () => string | undefined
-  commentsFor: (path: string, line: DiffLine) => readonly DraftCommentDto[]
+  commentsFor: (path: string, line: DiffLine) => readonly PendingLineComment[]
   publishedThreadFor: (path: string, line: DiffLine) => readonly ProviderReviewComment[]
   activeComposerMatches: (path: string, line: DiffLine) => boolean
   lineHasExpandedContent: (path: string, line: DiffLine) => boolean
@@ -72,6 +75,10 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     return reviewTabId ? drafts.records[reviewTabId] : undefined
   })
   const draftsUnavailable = computed(() => draftRecord.value?.syncState === 'unavailable')
+  const sessionOnly = computed(() => {
+    const reviewTabId = input.reviewTabId()
+    return reviewTabId !== null && draftRecord.value !== undefined && !drafts.isDurable(reviewTabId)
+  })
   const draftsResolving = computed(() => draftRecord.value?.syncState === 'resolving')
   const draftsSaving = computed(() => draftRecord.value?.syncState === 'saving')
   // see NGG-232 M3: backend rejects content mutation outside Drafting
@@ -80,7 +87,14 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     const state = draftRecord.value?.draft?.state
     return state !== undefined && state !== 'drafting'
   })
-  const commentActionsDisabled = computed(() => input.localAnalysisMode() || draftsUnavailable.value || draftsResolving.value || draftLocked.value)
+  const commentActionsDisabled = computed(() => input.localAnalysisMode() || draftsResolving.value || draftLocked.value)
+
+  watch([() => input.reviewTabId(), () => input.baseOid(), () => input.headOid()], ([id, baseOid, headOid]) => {
+    if (id !== null && baseOid !== null && headOid !== null) drafts.syncSessionIdentity(id, baseOid, headOid)
+    closeComposer()
+    closeReply()
+    cancelEditComment()
+  }, { flush: 'sync' })
 
   function releaseComposerOwnership(): void {
     if (!openComposerOwners.delete(owner)) return
@@ -104,15 +118,15 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     return lineNumber === null ? undefined : draftCopy.addCommentAt(resolveDiffSide(line), lineNumber)
   }
   function commentActionTitle(): string | undefined {
-    if (draftsUnavailable.value) return draftRecord.value?.error ?? draftCopy.unavailable
     return draftLocked.value ? draftCopy.unconfirmedTitle : undefined
   }
-  function commentsFor(path: string, line: DiffLine): readonly DraftCommentDto[] {
+  function commentsFor(path: string, line: DiffLine): readonly PendingLineComment[] {
     const reviewTabId = input.reviewTabId()
     if (!reviewTabId) return []
     const lineNumber = resolveLineNumber(line)
     if (lineNumber === null) return []
-    const comments = drafts.records[reviewTabId]?.draft?.comments ?? []
+    const record = drafts.records[reviewTabId]
+    const comments = [...(record?.draft?.comments ?? []), ...(record?.sessionDraft?.comments ?? [])]
     const side = resolveDiffSide(line)
     return comments.filter((comment) => comment.path === path && comment.side === side
       && comment.lineStart <= lineNumber && lineNumber <= comment.lineEnd)
@@ -170,6 +184,7 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     const reviewTabId = input.reviewTabId()
     const baseOid = input.baseOid()
     const headOid = input.headOid()
+    const record = draftRecord.value
     if (!reviewTabId || !baseOid || !headOid) return
     if (commentActionsDisabled.value) { actionError.value = draftCopy.unavailable; return }
     const lineNumber = resolveLineNumber(line)
@@ -178,6 +193,24 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
       return
     }
     const side = resolveDiffSide(line)
+    if (sessionOnly.value) {
+      const saved = drafts.upsertSessionComment(reviewTabId, baseOid, headOid, {
+        path,
+        side,
+        lineStart: lineNumber,
+        lineEnd: lineNumber,
+        anchorHeadOid: headOid,
+        body,
+      })
+      if (saved === null) {
+        actionError.value = draftRecord.value?.error ?? draftCopy.saveFailed
+        return
+      }
+      actionError.value = null
+      closeComposer()
+      closeReply()
+      return
+    }
     let contextHash: string | null
     try {
       contextHash = await drafts.resolveAnchorContextHash(reviewTabId, path, side, lineNumber, baseOid, headOid)
@@ -187,6 +220,8 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
       actionError.value = draftCopy.anchorCheckFailed
       return
     }
+    if (drafts.records[reviewTabId] !== record || input.reviewTabId() !== reviewTabId
+      || input.baseOid() !== baseOid || input.headOid() !== headOid) return
     if (contextHash === null) {
       actionError.value = draftCopy.anchorUnavailable
       return

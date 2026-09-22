@@ -67,13 +67,15 @@ pub(super) struct Declaration {
 
 pub(super) fn parse(input: &CargoAnalysisInput<'_>) -> Result<Vec<Declaration>> {
     let manifest = document(input.manifest_text, input.manifest_path)?;
-    let root =
-        input.workspace_manifest.map(|text| document(text, input.manifest_path)).transpose()?;
+    let is_root_manifest = input.manifest_path == root_manifest_path(input.workspace_root);
+    let root = (!is_root_manifest)
+        .then_some(input.workspace_manifest)
+        .flatten()
+        .map(|text| document(text, input.manifest_path))
+        .transpose()?;
     let workspace = match &root {
         Some(root) => root.workspace.as_ref(),
-        None if input.manifest_path == root_manifest_path(input.workspace_root) => {
-            manifest.workspace.as_ref()
-        }
+        None if is_root_manifest => manifest.workspace.as_ref(),
         None => None,
     };
     let mut declarations = Vec::new();
@@ -86,6 +88,18 @@ pub(super) fn parse(input: &CargoAnalysisInput<'_>) -> Result<Vec<Declaration>> 
         &manifest.spans,
         &mut declarations,
     )?;
+    if is_root_manifest {
+        if let Some(workspace) = manifest.workspace.as_ref() {
+            append_tables(
+                [&workspace.dependencies, &None, &None],
+                None,
+                input,
+                &source_map,
+                &manifest.spans,
+                &mut declarations,
+            )?;
+        }
+    }
     if let Some(targets) = &manifest.target {
         for tables in targets.values() {
             append_tables(
@@ -144,7 +158,12 @@ fn collect_spans(
                 .and_then(|key| key.span())
                 .ok_or_else(|| input::manifest_error(path, MISSING_DEPENDENCY_SPAN))?;
             if let Some(child) = child {
-                spans.insert(key.start, child.clone());
+                let constraint = value
+                    .as_table_like()
+                    .and_then(|table| table.get("version"))
+                    .and_then(|item| item.span())
+                    .unwrap_or_else(|| child.clone());
+                spans.insert(key.start, constraint);
                 let start = key.start.min(child.start);
                 range = Some(match range {
                     Some(range) => range.start.min(start)..range.end.max(child.end),

@@ -26,9 +26,12 @@ const commentGroups = computed(() => groupProviderComments(props.detail.comments
 const finishReviewOpen = ref(false)
 // see NGG-232 C3/round3: keep the legacy submit form visible until
 // drafts.isDurable resolves (NGG-341/NGG-232).
-const hasDraftRecord = computed(() => drafts.isDurable(props.id))
+const hasDraftRecord = computed(() => drafts.isDurable(props.id) || drafts.pendingCount(props.id) > 0)
 const pendingComments = computed<readonly PendingCommentSummary[]>(() => (
-  drafts.records[props.id]?.draft?.comments.map((comment) => ({
+  [
+    ...(drafts.records[props.id]?.draft?.comments ?? []),
+    ...(drafts.records[props.id]?.sessionDraft?.comments ?? []),
+  ].map((comment) => ({
     id: comment.id,
     path: comment.path,
     line: comment.lineStart,

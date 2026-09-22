@@ -39,8 +39,13 @@ TE_GATE_LOCK_WAIT ?= 0
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
 
-CLI_TARGET := aarch64-apple-darwin
+CLI_HOST_TARGET := $(shell python3 -c "import platform; machine = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64', 'arm64': 'aarch64'}.get(platform.machine().lower(), ''); print('aarch64-apple-darwin' if platform.system() == 'Darwin' else (machine and machine + '-unknown-linux-gnu'))")
+CLI_TARGET ?= $(CLI_HOST_TARGET)
 export MACOS_SDK
+.PHONY: print-cli-target
+print-cli-target:
+	@echo '$(CLI_TARGET)'
+
 .PHONY: build-cli
 build-cli: gate-lock-acquire
 	@set -eu; temporary=; \
@@ -48,15 +53,23 @@ build-cli: gate-lock-acquire
 		if [ -n "$$temporary" ]; then rm -f "$$temporary" || status=1; fi; \
 		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
-	sdk="$${MACOS_SDK:-}"; \
-	if [ -z "$$sdk" ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path); fi; \
-	test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-cli: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
-	mkdir -p "dist/cli/$(CLI_TARGET)"; \
-	temporary=$$(mktemp "dist/cli/$(CLI_TARGET)/.gv.XXXXXX"); \
-	$(DAGGER_RUN) cli-build --source=. --macos-sdk="$$sdk" export --path="$$temporary"; \
+	target='$(CLI_TARGET)'; \
+	test -n "$$target" || { echo 'build-cli: no CLI_TARGET for this host; pass CLI_TARGET explicitly' >&2; exit 1; }; \
+	case "$$target" in \
+		aarch64-apple-darwin) sdk="$${MACOS_SDK:-}"; \
+			if [ -z "$$sdk" ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path); fi; \
+			test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'build-cli: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+			set -- cli-build --source=. --macos-sdk="$$sdk" ;; \
+		x86_64-unknown-linux-gnu|aarch64-unknown-linux-gnu) \
+			set -- cli-build-linux --source=. --target="$$target" ;; \
+		*) echo "build-cli: unsupported CLI_TARGET $$target" >&2; exit 1 ;; \
+	esac; \
+	mkdir -p "dist/cli/$$target"; \
+	temporary=$$(mktemp "dist/cli/$$target/.gv.XXXXXX"); \
+	$(DAGGER_RUN) "$$@" export --path="$$temporary"; \
 	test -s "$$temporary"; chmod +x "$$temporary"; \
-	mv "$$temporary" "dist/cli/$(CLI_TARGET)/gv"; \
-	echo "CLI exported to dist/cli/$(CLI_TARGET)/gv"
+	mv "$$temporary" "dist/cli/$$target/gv"; \
+	echo "CLI exported to dist/cli/$$target/gv"
 
 lint:
 	$(DAGGER_RUN) fmt-check --source=.

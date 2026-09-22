@@ -7,29 +7,38 @@ implemented syntax; `gv --version` prints the package version. Clap derive owns
 the typed command/option grammar, help, version, and validation; unsupported
 commands, duplicate options, and extra arguments are rejected.
 
-## Build for Apple Silicon with Dagger
+## Build with Dagger
 
-From the repository root on your Mac:
+From the repository root:
 
 ```sh
 make build-cli
-./dist/cli/aarch64-apple-darwin/gv --help
-./dist/cli/aarch64-apple-darwin/gv worktree list --repo "$PWD" --json
+./dist/cli/$(make --no-print-directory -s print-cli-target)/gv --help
 ```
 
-The configured Dagger engine cross-compiles only `gv`, with one Cargo build job,
-then downloads the finished Mach-O executable to `dist/cli/aarch64-apple-darwin/gv`.
-No local Cargo build or GUI process runs. The command shares the gate lock and
-preserves the previous exported executable if building or exporting fails.
+`CLI_TARGET` selects what is built and defaults to the host:
+`x86_64-unknown-linux-gnu` or `aarch64-unknown-linux-gnu` on Linux, and
+`aarch64-apple-darwin` on macOS. Any other value is refused. Pass it explicitly
+to cross-build, for example `make build-cli CLI_TARGET=aarch64-apple-darwin`.
 
-The macOS SDK is supplied as a Dagger directory from `xcrun --sdk macosx
---show-sdk-path`. To select another installed SDK, use
+The configured Dagger engine builds only `gv`, with one Cargo build job, then
+downloads the finished executable to `dist/cli/<target>/gv`. No local Cargo build
+or GUI process runs. The command shares the gate lock and preserves the previous
+exported executable if building or exporting fails.
+
+A Linux target builds natively: the engine's own Rust host must equal the
+requested target, so an `aarch64-unknown-linux-gnu` build needs an arm64 engine.
+The export checks the ELF architecture. This lane needs no SDK and never
+consults `xcrun`.
+
+A Darwin target cross-compiles, and the macOS SDK is supplied as a Dagger
+directory from `xcrun --sdk macosx --show-sdk-path`. To select another installed SDK, use
 `make build-cli MACOS_SDK=/absolute/path/to/MacOSX.sdk`. The SDK is uploaded to
 the configured engine; it is not downloaded from a third party. The builder uses
 Rust 1.98, cargo-zigbuild 0.23.3, Zig 0.16.0, and the CLI-only `macos-cross`
 feature for vendored OpenSSL. The deployment target is macOS 11.0.
 
-The export checks Mach-O ARM64 format. Native smoke testing of the exported
+The Darwin export checks Mach-O ARM64 format. Native smoke testing of the exported
 binary is still required to establish SDK/toolchain compatibility and runtime
 linking; this development artifact is not signed distribution packaging.
 

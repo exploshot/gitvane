@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import platform
 import shutil
 import subprocess
 import sys
@@ -10,8 +11,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 
 
+DARWIN_TARGET = 'aarch64-apple-darwin'
+LINUX_TARGET = 'x86_64-unknown-linux-gnu'
+HOST_LINUX_TARGET = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64', 'arm64': 'aarch64'}[
+    platform.machine().lower()] + '-unknown-linux-gnu'
+
+
 class CliBuildMakeTests(unittest.TestCase):
-    def invoke(self, status=0, complete_sdk=True):
+    def invoke(self, status=0, complete_sdk=True, target=DARWIN_TARGET, expected=None):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -24,9 +31,10 @@ class CliBuildMakeTests(unittest.TestCase):
                 path.touch()
         binary = root / 'bin'
         binary.mkdir()
-        nix = binary / 'nix'
-        nix.write_text('#!/bin/sh\nexit 99\n')
-        nix.chmod(0o700)
+        for refused in ['nix', 'xcrun']:
+            path = binary / refused
+            path.write_text('#!/bin/sh\nexit 99\n')
+            path.chmod(0o700)
         capture = root / 'arguments.json'
         lock = root / 'gate.lock'
         exporter = root / 'dagger-fixture'
@@ -38,12 +46,15 @@ class CliBuildMakeTests(unittest.TestCase):
                             'pathlib.Path(target).write_bytes(b"new fixture binary")\n' +
                             'sys.exit(int(os.environ["RESULT"]))\n')
         exporter.chmod(0o700)
-        artifact = root / 'dist/cli/aarch64-apple-darwin/gv'
+        artifact = root / f'dist/cli/{expected or target}/gv'
         artifact.parent.mkdir(parents=True)
         artifact.write_bytes(b'previous')
-        result = subprocess.run(['make', 'build-cli', f'DAGGER_RUN={exporter}',
-                                 'DAGGER_ENGINE=tcp://fixture.invalid:1234',
-                                 f'GATE_LOCK={lock}', f'MACOS_SDK={sdk}'],
+        command = ['make', 'build-cli', f'DAGGER_RUN={exporter}',
+                   'DAGGER_ENGINE=tcp://fixture.invalid:1234',
+                   f'GATE_LOCK={lock}', f'MACOS_SDK={sdk}']
+        if target is not None:
+            command.append(f'CLI_TARGET={target}')
+        result = subprocess.run(command,
                                 cwd=root, env={**os.environ, 'CAPTURE': str(capture),
                                                'RESULT': str(status), 'LOCK': str(lock),
                                                'PATH': str(binary) + os.pathsep + os.environ['PATH']},
@@ -73,3 +84,34 @@ class CliBuildMakeTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse(capture.exists())
         self.assertEqual(artifact.read_bytes(), b'previous')
+
+    def test_linux_target_builds_natively_without_an_sdk(self):
+        result, capture, artifact, _ = self.invoke(target=LINUX_TARGET)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        arguments = json.loads(capture.read_text())
+        self.assertEqual(arguments[0], 'cli-build-linux')
+        self.assertIn(f'--target={LINUX_TARGET}', arguments)
+        self.assertFalse([argument for argument in arguments if argument.startswith('--macos-sdk')])
+        self.assertEqual(artifact.read_bytes(), b'new fixture binary')
+        self.assertTrue(os.access(artifact, os.X_OK))
+
+    def test_linux_target_never_consults_an_incomplete_sdk(self):
+        result, capture, artifact, _ = self.invoke(complete_sdk=False, target=LINUX_TARGET)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(capture.read_text())[0], 'cli-build-linux')
+        self.assertEqual(artifact.read_bytes(), b'new fixture binary')
+
+    def test_unsupported_target_never_dispatches(self):
+        result, capture, artifact, _ = self.invoke(target='x86_64-unknown-linux-musl')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('unsupported CLI_TARGET', result.stderr)
+        self.assertFalse(capture.exists())
+        self.assertEqual(artifact.read_bytes(), b'previous')
+
+    def test_host_default_dispatches_without_an_explicit_target(self):
+        expected = DARWIN_TARGET if platform.system() == 'Darwin' else HOST_LINUX_TARGET
+        result, capture, artifact, _ = self.invoke(target=None, expected=expected)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        arguments = json.loads(capture.read_text())
+        self.assertEqual(arguments[0], 'cli-build' if expected == DARWIN_TARGET else 'cli-build-linux')
+        self.assertEqual(artifact.read_bytes(), b'new fixture binary')

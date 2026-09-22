@@ -9,13 +9,16 @@ Desktop Git client; **NGG** is the repository name.
 [Current architecture and open decisions](CLAUDE.md#2-target-architecture-from-master-planmd) ·
 [Proposed maintained plan](docs/architecture-plan.md) (NGG-49).
 
-## Try the standalone CLI on Apple Silicon
+## Try the standalone CLI
 
 Run `make build-cli` to build in the configured Dagger engine and download
-`dist/cli/aarch64-apple-darwin/gv`. Then run
-`./dist/cli/aarch64-apple-darwin/gv worktree list --repo "$PWD" --json`.
-The build uses your installed macOS SDK and runs no local Cargo compilation.
-See the [CLI guide](crates/cli/README.md) for SDK selection and command scope.
+`dist/cli/<target>/gv`, then run
+`./dist/cli/<target>/gv worktree list --repo "$PWD" --json`.
+The target defaults to the host: `x86_64`/`aarch64-unknown-linux-gnu` on Linux,
+`aarch64-apple-darwin` on macOS, where the build uses your installed macOS SDK.
+Override it with `make build-cli CLI_TARGET=<target>`. No local Cargo
+compilation runs in either case. See the [CLI guide](crates/cli/README.md) for
+target selection, SDK selection and command scope.
 
 ## Generated IPC bindings (NGG-32)
 

@@ -7,6 +7,10 @@ const YOUTRACK_IMAGE = 'python:3.13-trixie'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
 const RUST_IMAGE = 'rust:1.98-bookworm'
 const CLI_MACOS_TARGET = 'aarch64-apple-darwin'
+const CLI_LINUX_ARCHITECTURES: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'x86-64', 'aarch64-unknown-linux-gnu': 'ARM aarch64' }
+const CLI_LINUX_TARGET_UNSUPPORTED = 'native gv builds support only x86_64/aarch64 unknown-linux-gnu targets'
+const CLI_PACKAGE = 'gitvane-cli'
+const CLI_BINARY = 'gv'
 const CLI_ZIGBUILD_VERSION = '0.23.3'
 const CLI_ZIG_VERSION = '0.16.0'
 const MACOS_DEPLOYMENT_TARGET = '11.0'
@@ -756,10 +760,23 @@ export class Ci {
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
-      .withExec(['cargo', 'zigbuild', '--locked', '-p', 'gitvane-cli', '--bin', 'gv', '--features', 'macos-cross', '--target', CLI_MACOS_TARGET])
-      .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/gv | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
-      .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/gv`, '/cli-output/gv'])
-    return builder.file('/cli-output/gv')
+      .withExec(['cargo', 'zigbuild', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--features', 'macos-cross', '--target', CLI_MACOS_TARGET])
+      .withExec(['sh', '-ec', `file target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY} | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
+      .withExec(['install', '-D', `target/${CLI_MACOS_TARGET}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
+    return builder.file(`/cli-output/${CLI_BINARY}`)
+  }
+
+  @func()
+  cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): File {
+    const architecture = CLI_LINUX_ARCHITECTURES[target]
+    if (architecture === undefined) throw new Error(CLI_LINUX_TARGET_UNSUPPORTED)
+    const builder = this.rustToolchainContainer(source)
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file'])
+      .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target])
+      .withExec(['sh', '-ec', `file target/${target}/debug/${CLI_BINARY} | grep -E 'ELF 64-bit LSB .*${architecture}'`])
+      .withExec(['install', '-D', `target/${target}/debug/${CLI_BINARY}`, `/cli-output/${CLI_BINARY}`])
+    return builder.file(`/cli-output/${CLI_BINARY}`)
   }
 
   @func()

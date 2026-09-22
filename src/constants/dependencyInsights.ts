@@ -1,5 +1,7 @@
+import type { DefinitionEntry, DefinitionSection } from '@/constants/definitionList'
 import type { SettingsSectionId } from '@/constants/settings'
-import type { AdvisoryBundleProvenance, DependencyInsightSettings, Ecosystem, AdvisoryFreshness, DependencyIdentity, DependencyInsightStatus, DiffLine, SourceSpan } from '@/types/generated/bindings'
+import type { IconName } from '@/constants/shell'
+import type { AdvisoryBundleProvenance, DependencyInsight, DependencyInsightSettings, Ecosystem, AdvisoryFreshness, DependencyIdentity, DependencyInsightStatus, DiffLine, SourceSpan } from '@/types/generated/bindings'
 
 export const DEPENDENCY_DECORATION_LIMITS = { spansPerLine: 128, lineCodeUnits: 65_536, packageNameCodeUnits: 512 } as const
 export const DEPENDENCY_TOKEN_CLASSES = 'cursor-pointer rounded-sm underline decoration-dotted underline-offset-2 focus-visible:outline focus-visible:outline-2'
@@ -120,7 +122,9 @@ export const DEPENDENCY_EXACT_MATCH_COUNT = 1
 export const DEPENDENCY_DETAIL_COPY = {
   title: 'Dependency details', close: 'Close dependency details', empty: 'Select a dependency to inspect',
   security: 'Security', releases: 'Update availability', declared: 'Declared constraint', resolved: 'Resolved version',
-  manifest: 'Manifest', workspace: 'Workspace root', repositoryRoot: 'Repository root',
+  manifestPath: 'Manifest path', workspace: 'Workspace root', repositoryRoot: 'Repository root',
+  sectionManifest: 'Manifest', sectionUpdates: 'Updates', sectionAdvisory: 'Advisory',
+  timestampUnavailable: 'Timestamp unavailable',
   packageSource: 'Package source', alias: 'Alias target', refresh: 'Refresh local analysis',
   unknown: 'Unknown', compare: 'Compare revisions', comparison: 'Revision comparison',
   comparisonUnavailable: 'Version selection is unavailable; comparison uses the selected repository revisions.',
@@ -129,7 +133,7 @@ export const DEPENDENCY_DETAIL_COPY = {
   noEvidence: 'No dependency advisory evidence for this side',
   invalidPayload: 'Invalid dependency analysis payload', identityMismatch: 'Dependency selection could not be resolved unambiguously',
   failed: 'Dependency analysis failed', source: 'Advisory source', revision: 'Bundle revision',
-  fetched: 'Fetched at (Unix milliseconds)', freshness: 'Advisory freshness', licence: 'Source licence',
+  fetched: 'Advisory data fetched', freshness: 'Advisory freshness', licence: 'Source licence',
   affectedVersions: 'Exact affected versions', lastAffected: 'Last affected (inclusive)',
   limit: 'Upper limit (exclusive)', rangeKind: 'Range kind',
   semver: 'Semantic version', ecosystem: 'Ecosystem version',
@@ -168,6 +172,90 @@ export const DEPENDENCY_SOURCE_FILES = ['package.json', 'Cargo.toml', 'pnpm-lock
 export const DEPENDENCY_SOURCE_POSITION_BASE = 1
 export const DEPENDENCY_DIFF_LINE_LIMIT = 100_000
 export const DEPENDENCY_SETTINGS_SECTION: SettingsSectionId = 'general'
+
+export type DependencyDefinitionSectionId = 'manifest' | 'updates' | 'advisory'
+export const DEPENDENCY_DEFINITION_SECTION_IDS: readonly DependencyDefinitionSectionId[] = ['manifest', 'updates', 'advisory']
+
+export function dependencyFetchedAt(millis: number | null): string {
+  if (millis === null || !Number.isSafeInteger(millis)) return DEPENDENCY_DETAIL_COPY.timestampUnavailable
+  const date = new Date(millis)
+  if (!Number.isFinite(date.getTime())) return DEPENDENCY_DETAIL_COPY.timestampUnavailable
+  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(date)
+}
+
+export function dependencyDefinitionSections(
+  identity: DependencyIdentity,
+  insight: DependencyInsight | null,
+): Record<DependencyDefinitionSectionId, DefinitionSection> {
+  const unknown = DEPENDENCY_DETAIL_COPY.unknown
+  const releases = insight !== null && insight.releases.state === 'known' ? insight.releases : null
+  const manifest: DefinitionEntry[] = [
+    { id: 'manifestPath', label: DEPENDENCY_DETAIL_COPY.manifestPath, value: identity.manifestPath, monospace: true },
+    { id: 'workspaceRoot', label: DEPENDENCY_DETAIL_COPY.workspace, value: identity.workspaceRoot === '' ? DEPENDENCY_DETAIL_COPY.repositoryRoot : identity.workspaceRoot, monospace: true },
+    { id: 'packageSource', label: DEPENDENCY_DETAIL_COPY.packageSource, value: `${identity.ecosystem} / ${identity.source}` },
+  ]
+  if (identity.aliasOf !== null) manifest.push({ id: 'alias', label: DEPENDENCY_DETAIL_COPY.alias, value: identity.aliasOf })
+  return {
+    manifest: { id: 'manifest', heading: DEPENDENCY_DETAIL_COPY.sectionManifest, entries: manifest },
+    updates: {
+      id: 'updates',
+      heading: DEPENDENCY_DETAIL_COPY.sectionUpdates,
+      entries: [
+        { id: 'declared', label: DEPENDENCY_DETAIL_COPY.declared, value: insight?.declared.raw ?? unknown, monospace: true },
+        { id: 'resolved', label: DEPENDENCY_DETAIL_COPY.resolved, value: insight?.resolved?.version ?? unknown, monospace: true },
+        { id: 'within', label: DEPENDENCY_DETAIL_COPY.within, value: releases?.latestWithinConstraint ?? unknown, monospace: true },
+        { id: 'latest', label: DEPENDENCY_DETAIL_COPY.latest, value: releases?.latestStableOverall ?? unknown, monospace: true },
+      ],
+    },
+    advisory: {
+      id: 'advisory',
+      heading: DEPENDENCY_DETAIL_COPY.sectionAdvisory,
+      entries: [
+        { id: 'source', label: DEPENDENCY_DETAIL_COPY.source, value: insight === null ? unknown : DEPENDENCY_DETAIL_COPY.osvBulkExport },
+        { id: 'revision', label: DEPENDENCY_DETAIL_COPY.revision, value: insight?.provenance.bundleRevisionSha256 ?? unknown, monospace: true },
+        { id: 'fetched', label: DEPENDENCY_DETAIL_COPY.fetched, value: insight === null ? unknown : dependencyFetchedAt(insight.provenance.fetchedAtMillis) },
+        { id: 'freshness', label: DEPENDENCY_DETAIL_COPY.freshness, value: insight === null ? unknown : DEPENDENCY_DETAIL_COPY[insight.provenance.freshness] },
+      ],
+    },
+  }
+}
+
+export type AdvisoryConfigurationState = 'configured' | 'notConfigured' | 'failed'
+export interface AdvisoryConfiguration {
+  detailStatus: keyof typeof DEPENDENCY_STATUS_COPY
+  corpusFreshness: AdvisoryFreshness | null
+  onlineScanEnabled: boolean
+}
+
+export function advisoryConfigurationState(configuration: AdvisoryConfiguration): AdvisoryConfigurationState {
+  if (configuration.detailStatus === 'failed' || configuration.detailStatus === 'invalid') return 'failed'
+  if (configuration.corpusFreshness === null || configuration.corpusFreshness === 'absent' || configuration.corpusFreshness === 'invalid') return 'notConfigured'
+  return configuration.onlineScanEnabled ? 'configured' : 'notConfigured'
+}
+
+export const ADVISORY_CONFIGURATION_COPY: Record<AdvisoryConfigurationState, { title: string; body: string }> = {
+  configured: {
+    title: 'Advisory matching is configured',
+    body: 'Local matching uses the synced corpus. Online lookup is permitted for public registry dependencies only.',
+  },
+  notConfigured: {
+    title: 'Advisory matching is not configured yet',
+    body: 'No local advisory corpus is present, or online lookup is switched off. Both are settings you can change; neither is a failure.',
+  },
+  failed: {
+    title: 'Advisory analysis failed',
+    body: 'Syncing the corpus or scanning online does not resolve a failure. Retry the local analysis.',
+  },
+}
+export const ADVISORY_CONFIGURATION_ACTIONS_LABEL = 'Resolve advisory configuration'
+export const ADVISORY_CONFIGURATION_ICONS: Record<AdvisoryConfigurationState, IconName> = {
+  configured: 'check', notConfigured: 'settings', failed: 'failed',
+}
+export const ADVISORY_CONFIGURATION_CLASSES: Record<AdvisoryConfigurationState, string> = {
+  configured: 'border-bd text-tx3', notConfigured: 'border-ac text-tx2', failed: 'border-red text-red',
+}
+export const DEPENDENCY_ACTION_CLASSES = 'inline-flex items-center gap-gc-6 rounded-gc-6 border border-bd bg-elev px-gc-10 py-gc-6 text-gc-11_5 text-tx2 hover:border-ac hover:text-tx disabled:opacity-dimmed'
+export const DEPENDENCY_SECTION_HEADING_CLASSES = 'text-gc-10_5 font-semibold uppercase tracking-gc-section text-tx3'
 
 export function dependencyEvidenceStatus(bundles: readonly AdvisoryBundleProvenance[]): 'unknown' | 'absent' | 'stale' | 'invalid' {
   if (bundles.length === 0) return 'absent'

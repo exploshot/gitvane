@@ -67,10 +67,10 @@ const rows = computed<readonly StackRow[]>(() => {
           <span class="review-stack-ordinal" aria-hidden="true">{{ row.ordinal }}</span>{{ row.stack.title }}
         </span>
         <span class="review-stack-explanation">{{ row.stack.explanation }}</span>
-      </span>
-      <span class="review-stack-trailing">
-        <GcReviewPriorityBadge :priority="row.priority" />
-        <span class="review-stack-counts">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>
+        <span class="review-stack-meta">
+          <GcReviewPriorityBadge :priority="row.priority" />
+          <span class="review-stack-counts">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>
+        </span>
       </span>
     </button>
     <button
@@ -96,8 +96,9 @@ const rows = computed<readonly StackRow[]>(() => {
   display: grid;
   align-items: center;
   gap: var(--gc-size-8);
-  grid-template-columns: var(--gc-size-2) minmax(0, 1fr) auto;
+  grid-template-columns: var(--gc-size-2) minmax(0, 1fr);
   width: 100%;
+  min-width: var(--gc-review-stack-row-min-width);
   border-bottom: var(--gc-size-1) solid var(--gc-bd2);
   padding: var(--gc-size-8) var(--gc-size-10) var(--gc-size-8) 0;
   text-align: left;
@@ -119,6 +120,7 @@ const rows = computed<readonly StackRow[]>(() => {
   display: -webkit-box;
   overflow: hidden;
   color: var(--gc-tx);
+  overflow-wrap: break-word;
   font-size: var(--gc-size-13);
   font-weight: 600;
   line-height: var(--gc-line-identity);
@@ -126,13 +128,15 @@ const rows = computed<readonly StackRow[]>(() => {
   -webkit-line-clamp: 2;
 }
 .review-stack-explanation {
+  display: -webkit-box;
   overflow: hidden;
   color: var(--gc-tx3);
   font-size: var(--gc-size-11_5);
   line-height: var(--gc-line-identity);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
-.review-stack-trailing { display: grid; flex: none; justify-items: end; gap: var(--gc-size-3); }
+.review-stack-meta { display: flex; align-items: center; gap: var(--gc-size-6); }
 .review-stack-counts { color: var(--gc-tx3); font-size: var(--gc-size-10_5); white-space: nowrap; }
 </style>

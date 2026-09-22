@@ -1,10 +1,12 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcPrDiffViewer from '@/components/organisms/GcPrDiffViewer.vue'
 import GcDiffHunk from '@/components/molecules/GcDiffHunk.vue'
-import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX, REVIEW_OPEN_HUNK_LIMIT } from '@/constants/reviewDiff'
+import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX, REVIEW_FILE_PATH_TRUNCATE_LENGTH, REVIEW_OPEN_HUNK_LIMIT } from '@/constants/reviewDiff'
+import { REVIEW_FILE_TREE_COPY } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -32,6 +34,39 @@ const files: ProviderChangedFile[] = [
 ]
 
 let storage: Map<string, string>
+
+const nestedPaths = [
+  'src/components/GcOne.vue',
+  'src/components/GcTwo.vue',
+  'src/stores/one.ts',
+  'docs/guide.md',
+]
+const nestedFiles: ProviderChangedFile[] = nestedPaths.map(path => (
+  { path, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false, patch: null }
+))
+
+function directoryNames(wrapper: VueWrapper): string[] {
+  return wrapper.findAll('[data-directory-node]').map(row => row.attributes('data-directory-node') ?? '')
+}
+
+function listedTitles(wrapper: VueWrapper): string[] {
+  return wrapper.findAll('[data-file-index]').map(row => row.attributes('title') ?? '')
+}
+
+function rowIdentifier(row: DOMWrapper<Element>): string {
+  const directoryId = row.attributes('data-directory-node')
+  return directoryId !== undefined ? directoryId : `file:${row.attributes('data-file-index') ?? ''}`
+}
+
+function renderedRowOrder(wrapper: VueWrapper): string[] {
+  return wrapper.findAll('[role="treeitem"]').map(rowIdentifier)
+}
+
+function activeRowIdentifier(wrapper: VueWrapper): string {
+  const active = wrapper.findAll('[role="treeitem"]').find(row => row.attributes('tabindex') === '0')
+  if (active === undefined) throw new Error('no treeitem row is currently active')
+  return rowIdentifier(active)
+}
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -119,13 +154,76 @@ describe('GcPrDiffViewer', () => {
 
   it('navigates files via listbox arrow keys and emits the selected path', async () => {
     const wrapper = mount(GcPrDiffViewer, { props: { files, selectedPath: 'src/a.ts' } })
-    const listbox = wrapper.get('[role="listbox"]')
+    const listbox = wrapper.get('[role="tree"]')
     await listbox.trigger('keydown', { key: 'ArrowDown' })
     expect(wrapper.emitted('selectedPath')?.[0]).toEqual(['src/b.ts'])
     await listbox.trigger('keydown', { key: 'End' })
     expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/b.ts'])
     await listbox.trigger('keydown', { key: 'Home' })
+    expect(activeRowIdentifier(wrapper)).toBe('src')
+    await listbox.trigger('keydown', { key: 'ArrowDown' })
     expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/a.ts'])
+    wrapper.unmount()
+  })
+
+  it('expands a collapsed directory on ArrowRight and descends to its first child on a second press', async () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: nestedPaths[0] } })
+    const listbox = wrapper.get('[role="tree"]')
+    const target = wrapper.get('[data-directory-node="src/components"]')
+    await target.trigger('click')
+    expect(target.attributes('aria-expanded')).toBe('false')
+    expect(activeRowIdentifier(wrapper)).toBe('src/components')
+
+    await listbox.trigger('keydown', { key: 'ArrowRight' })
+    expect(target.attributes('aria-expanded')).toBe('true')
+    expect(activeRowIdentifier(wrapper)).toBe('src/components')
+
+    await listbox.trigger('keydown', { key: 'ArrowRight' })
+    expect(activeRowIdentifier(wrapper)).toBe('file:0')
+    expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/components/GcOne.vue'])
+    wrapper.unmount()
+  })
+
+  it('collapses an expanded directory on ArrowLeft and moves a file to its parent directory', async () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: 'src/components/GcOne.vue' } })
+    const listbox = wrapper.get('[role="tree"]')
+    expect(activeRowIdentifier(wrapper)).toBe('file:0')
+
+    await listbox.trigger('keydown', { key: 'ArrowLeft' })
+    expect(activeRowIdentifier(wrapper)).toBe('src/components')
+
+    await listbox.trigger('keydown', { key: 'ArrowLeft' })
+    expect(wrapper.get('[data-directory-node="src/components"]').attributes('aria-expanded')).toBe('false')
+    expect(activeRowIdentifier(wrapper)).toBe('src/components')
+    wrapper.unmount()
+  })
+
+  it('traverses directory rows and file rows on ArrowDown in the rendered row order', async () => {
+    const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: nestedPaths[0] } })
+    const expectedOrder = renderedRowOrder(wrapper)
+    const directoryRowCount = directoryNames(wrapper).length
+    const fileRowCount = listedTitles(wrapper).length
+    expect(directoryRowCount).toBeGreaterThan(1)
+    expect(fileRowCount).toBeGreaterThan(1)
+    expect(expectedOrder).toHaveLength(directoryRowCount + fileRowCount)
+
+    const listbox = wrapper.get('[role="tree"]')
+    await listbox.trigger('keydown', { key: 'Home' })
+    const visited = [activeRowIdentifier(wrapper)]
+    for (let step = 1; step < expectedOrder.length; step += 1) {
+      await listbox.trigger('keydown', { key: 'ArrowDown' })
+      visited.push(activeRowIdentifier(wrapper))
+    }
+    expect(visited).toEqual(expectedOrder)
+    wrapper.unmount()
+  })
+
+  it('selects a file with Enter while a review stack scope is active', async () => {
+    const stackScope = { title: 'Storage route', paths: ['docs/guide.md', 'src/stores/one.ts'] }
+    const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: 'docs/guide.md', stackScope } })
+    const listbox = wrapper.get('[role="tree"]')
+    await listbox.trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['docs/guide.md'])
     wrapper.unmount()
   })
 
@@ -282,8 +380,10 @@ describe('GcPrDiffViewer', () => {
     wrapper.unmount()
   })
 
-  it('middle-truncates a long file path in the list while keeping the full path in the title attribute', () => {
+  it('shows a deep path as a legible leaf name under a truncated directory row, keeping the full path in the title', () => {
     const longPath = 'src/very/deeply/nested/package/module/tests/fixtures/test_guard_hooks.py'
+    const leafName = longPath.slice(longPath.lastIndexOf('/') + 1)
+    const directoryName = longPath.slice(0, longPath.lastIndexOf('/'))
     const longFile: ProviderChangedFile[] = [
       { path: longPath, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false, patch: null },
     ]
@@ -291,8 +391,14 @@ describe('GcPrDiffViewer', () => {
 
     const row = wrapper.get('[data-file-index="0"]')
     expect(row.attributes('title')).toBe(longPath)
-    expect(row.text()).not.toBe(longPath)
-    expect(row.text().length).toBeLessThan(longPath.length)
+    expect(row.text()).toContain(leafName)
+    expect(row.text()).not.toContain(directoryName)
+
+    const directory = wrapper.get(`[data-directory-node="${directoryName}"]`)
+    expect(directoryName.length).toBeGreaterThan(REVIEW_FILE_PATH_TRUNCATE_LENGTH)
+    expect(directory.attributes('title')).toBe(directoryName)
+    expect(directory.text()).not.toContain(directoryName)
+    expect(directory.text()).toContain(REVIEW_FILE_TREE_COPY.directoryCount(longFile.length))
     wrapper.unmount()
   })
 
@@ -541,6 +647,69 @@ describe('GcPrDiffViewer', () => {
     expect(draft?.comments[0]?.body).toBe('revised body')
     expect(wrapper.findAll('button').find(button => button.text() === REVIEW_DRAFT_COPY.editComment)).toBeDefined()
     await useReviewDraftsStore().close('tab-1')
+    wrapper.unmount()
+  })
+  it('renders the changed files as collapsible directory nodes carrying their change counts', async () => {
+    const topLevelDirectories = new Set(nestedPaths.map(path => path.slice(0, path.indexOf('/'))))
+    expect(topLevelDirectories.size).toBeGreaterThan(0)
+    expect(nestedFiles.length).toBeGreaterThan(topLevelDirectories.size)
+
+    const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: nestedPaths[0] } })
+    expect(directoryNames(wrapper)).toEqual(['docs', 'src', 'src/components', 'src/stores'])
+    expect(directoryNames(wrapper).filter(name => !name.includes('/'))).toHaveLength(topLevelDirectories.size)
+    expect(listedTitles(wrapper)).toHaveLength(nestedFiles.length)
+    const root = wrapper.get('[data-directory-node="src"]')
+    expect(root.text()).toContain(REVIEW_FILE_TREE_COPY.directoryCount(
+      nestedPaths.filter(path => path.startsWith('src/')).length,
+    ))
+
+    await root.trigger('click')
+    expect(root.attributes('aria-expanded')).toBe('false')
+    expect(directoryNames(wrapper)).toEqual(['docs', 'src'])
+    expect(listedTitles(wrapper)).toEqual(['docs/guide.md'])
+
+    await root.trigger('click')
+    expect(root.attributes('aria-expanded')).toBe('true')
+    expect(listedTitles(wrapper)).toHaveLength(nestedFiles.length)
+    wrapper.unmount()
+  })
+
+  it('scopes the file tree to a review stack and steps only through its files', async () => {
+    const scopedPaths = ['docs/guide.md', 'src/stores/one.ts']
+    const included = nestedFiles.filter(file => scopedPaths.includes(file.path))
+    const excluded = nestedFiles.filter(file => !scopedPaths.includes(file.path))
+    expect(included.length).toBeGreaterThan(0)
+    expect(excluded.length).toBeGreaterThan(0)
+    expect(included.length + excluded.length).toBe(nestedFiles.length)
+
+    const stackScope = { title: 'Storage route', paths: scopedPaths }
+    const wrapper = mount(GcPrDiffViewer, { props: { files: nestedFiles, selectedPath: 'docs/guide.md', stackScope } })
+    expect([...listedTitles(wrapper)].sort()).toEqual(included.map(file => file.path).sort())
+    for (const file of excluded) expect(listedTitles(wrapper)).not.toContain(file.path)
+    expect(wrapper.get('.diff-file-scope').text())
+      .toContain(REVIEW_FILE_TREE_COPY.scopeSummary(stackScope.title, included.length))
+
+    const next = wrapper.findAll('button').find(button => button.text() === REVIEW_DIFF_COPY.nextFile)!
+    await next.trigger('click')
+    expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['src/stores/one.ts'])
+    await wrapper.setProps({ selectedPath: 'src/stores/one.ts' })
+    await next.trigger('click')
+    expect(wrapper.emitted('selectedPath')?.at(-1)).toEqual(['docs/guide.md'])
+    const emitted = wrapper.emitted('selectedPath') ?? []
+    for (const file of excluded) expect(emitted).not.toContainEqual([file.path])
+
+    await wrapper.setProps({ stackScope: null })
+    expect(listedTitles(wrapper)).toHaveLength(nestedFiles.length)
+    wrapper.unmount()
+  })
+
+  it('clears the stack scope from the file list banner', async () => {
+    const wrapper = mount(GcPrDiffViewer, {
+      props: { files: nestedFiles, selectedPath: 'docs/guide.md', stackScope: { title: 'Storage route', paths: ['docs/guide.md'] } },
+    })
+    const clear = wrapper.findAll('button').find(button => button.text() === REVIEW_FILE_TREE_COPY.clearScope)!
+    await clear.trigger('click')
+    expect(wrapper.emitted('clearStackScope')).toHaveLength(1)
     wrapper.unmount()
   })
 })

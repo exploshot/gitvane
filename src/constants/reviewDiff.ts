@@ -57,6 +57,13 @@ export const REVIEW_DIFF_COPY = {
   loadingFiles: 'Loading more files…',
 } as const
 
+export const REVIEW_SCOPED_DIFF_COPY = {
+  hiddenHunks: (count: number): string =>
+    `${count} ${count === 1 ? 'hunk is' : 'hunks are'} outside this node`,
+  reveal: 'Show the whole file',
+  restrict: 'Show only this node',
+} as const
+
 export const REVIEW_DIFF_STICKY_PX = {
   fileHeader: 42,
   hunkSummary: 30,

@@ -923,6 +923,7 @@ defineExpose({
                         embedded-dependency-pane
                         :dependency-visible-rect="viewport.visibleRect.value"
                         :hunks="diffFor(placed.card.fileId)?.hunks ?? []"
+                        :changed-ranges="placed.card.section.changedLineRanges"
                         :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
                         :context-key="placed.node.id"
                         :selected-anchor="selectedAnchorFor(placed.node.id, placed.card.section)"

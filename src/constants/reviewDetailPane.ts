@@ -23,6 +23,7 @@ export const REVIEW_DETAIL_PANE_COPY = {
   loading: 'Loading diff…',
   empty: 'Select a change to review its diff.',
   markReviewedBlocked: 'Marking as reviewed is not available yet.',
+  openFullDiff: 'Open full diff',
   retry: 'Retry',
   errorTitle: 'This diff could not be loaded',
   added: 'This file is new in this change.',

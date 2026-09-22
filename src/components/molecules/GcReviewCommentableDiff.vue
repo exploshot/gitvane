@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
@@ -13,8 +13,9 @@ import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
+import { scopeHunksToChangedRanges } from '@/composables/useReviewSectionHunks'
 import { REVIEW_CANVAS_ICONS } from '@/constants/reviewAnalysis'
-import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS } from '@/constants/reviewDiff'
+import { REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import type { DiffHunk, DiffLine, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
@@ -25,6 +26,7 @@ const props = withDefaults(defineProps<{
   embeddedDependencyPane?: boolean
   dependencyVisibleRect?: ReviewCanvasRect
   hunks: readonly DiffHunk[]
+  changedRanges?: readonly ReviewAnchor[]
   path: string
   bounded?: boolean
   contextKey?: string
@@ -36,6 +38,7 @@ const props = withDefaults(defineProps<{
   prAuthor?: string
   localAnalysisMode?: boolean
 }>(), {
+  changedRanges: () => [],
   bounded: false,
   contextKey: '',
   selectedAnchor: null,
@@ -49,10 +52,18 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ dependencyDetails: [anchor: HTMLElement | null] }>()
 const preferences = useReviewDiffPreferencesStore()
+const wholeFileRevealed = ref(false)
+watch(() => [props.contextKey, props.path], () => { wholeFileRevealed.value = false })
+const scoped = computed(() => scopeHunksToChangedRanges(props.hunks, props.changedRanges))
+const renderedHunks = computed(() => wholeFileRevealed.value ? props.hunks : scoped.value.visible)
+const hiddenHunkCount = computed(() => scoped.value.hiddenCount)
+const scopeToggleLabel = computed(() => wholeFileRevealed.value
+  ? REVIEW_SCOPED_DIFF_COPY.restrict
+  : REVIEW_SCOPED_DIFF_COPY.reveal)
 const dependencyContext = computed<DependencyDiffContext>(() => ({
   repoPath: null, reviewTabId: props.reviewTabId,
   headRevision: props.headOid, baseRevision: props.baseOid,
-  path: props.path, hunks: props.hunks, surface: 'pr',
+  path: props.path, hunks: renderedHunks.value, surface: 'pr',
 }))
 const lineComposer = ref<{ focus: () => void } | null>(null)
 const lineComments = useReviewLineComments({
@@ -132,6 +143,19 @@ function publishedResolved(line: DiffLine): boolean {
       :options="REVIEW_DIFF_MODE_OPTIONS"
       @update:model-value="preferences.setMode($event)"
     />
+    <div
+      v-if="hiddenHunkCount > 0"
+      class="review-scoped-diff-notice"
+      data-review-scoped-diff-notice
+    >
+      <span>{{ REVIEW_SCOPED_DIFF_COPY.hiddenHunks(hiddenHunkCount) }}</span>
+      <button
+        type="button"
+        class="review-scoped-diff-toggle"
+        :aria-pressed="wholeFileRevealed"
+        @click="wholeFileRevealed = !wholeFileRevealed"
+      >{{ scopeToggleLabel }}</button>
+    </div>
     <GcDependencyDiffInsights
       :context="dependencyContext"
       :visible-rect="dependencyVisibleRect"
@@ -142,7 +166,7 @@ function publishedResolved(line: DiffLine): boolean {
       <GcVirtualDiff
         v-bind="$attrs"
         class="review-commentable-diff"
-        :hunks="hunks"
+        :hunks="renderedHunks"
         :decorations="decorations"
         :mode="preferences.mode"
         :bounded="bounded"
@@ -266,6 +290,15 @@ function publishedResolved(line: DiffLine): boolean {
 
 <style scoped>
 .review-commentable-diff-shell { display: grid; min-height: 0; gap: var(--gc-size-6); }
+.review-scoped-diff-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--gc-size-8);
+  color: var(--gc-tx3);
+  font-size: var(--gc-size-11);
+}
+.review-scoped-diff-toggle { color: var(--gc-ac2); text-decoration: underline; }
 .rv-line-actions { font-size: var(--gc-size-12); }
 .rv-line-actions--expanded {
   display: grid;

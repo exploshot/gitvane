@@ -7,14 +7,10 @@ export const DEPENDENCY_POPOVER = {
 } as const
 export const DEPENDENCY_POPOVER_COPY = {
   label: 'Dependency details', close: 'Close dependency details', pinned: 'Pinned',
-  details: 'View advisory details', security: 'Security', updates: 'Updates',
-  declared: 'Declared constraint', resolved: 'Resolved version', unknown: 'Unknown',
-  within: 'Latest within constraint', overall: 'Latest stable overall', major: 'Major upgrade available',
+  details: 'View advisory details', unknown: 'Unknown', major: 'Major upgrade available',
   known: 'Release metadata available', offline: 'Release metadata unavailable offline',
   unsupported: 'Release metadata unsupported', releaseUnknown: 'Release availability unknown',
-  source: 'Advisory source', osv: 'OSV bulk export', checked: 'Advisory data fetched',
   severity: 'Severity', fixed: 'Fixed versions', licence: 'Source licence',
-  invalidDate: 'Timestamp unavailable',
 } as const
 export const DEPENDENCY_POPOVER_ICONS: Record<keyof typeof DEPENDENCY_STATUS_COPY, IconName> = {
   clear: 'check', vulnerable: 'warning', unknown: 'circleDot', unsupported: 'fileSymlink',

@@ -140,7 +140,8 @@
   --gc-review-detail-min-width: 22.5rem;
   --gc-review-detail-max-fraction: 0.6;
   --gc-review-detail-collapsed-width: var(--gc-size-32);
-  --gc-review-plan-width: 17rem;
+  --gc-review-plan-width: 21rem;
+  --gc-review-stack-row-min-width: 13rem;
   --gc-review-diff-min-width: 28rem;
   --gc-review-shortcut-sheet-width: 34rem;
   --gc-review-splitter-width: var(--gc-size-6);
@@ -157,6 +158,9 @@
   --gc-review-overlay-radius: var(--gc-size-10);
   --gc-review-minimap-viewport: var(--gc-ac);
   --gc-review-node-chrome-size: var(--gc-size-22);
+  --gc-review-card-measure: 42ch;
+  --gc-review-card-title-lines: 2;
+  --gc-definition-label-width: 9rem;
   --gc-track-badge: 0.08em;
   --gc-size-42: 42px;
   --gc-size-75: 75px;

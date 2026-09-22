@@ -19,12 +19,13 @@ import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
-import type { DiffFile, ReviewAnchor, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
+import type { DiffFile, ReviewAnchor, ReviewFile, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
 import { PROVIDER_COPY } from '@/constants/providers'
 import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { REVIEW_WORKSPACE_GRID } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
+import type { ReviewStackScope } from '@/constants/reviewFileTree'
 const workspace = useWorkspaceStore()
 const providers = useProvidersStore()
 const reviews = useReviewTabsStore()
@@ -103,8 +104,29 @@ function setMode(next: ReviewMode): void {
 function showComments(): void {
   if (record.value) record.value.section = 'comments'
 }
+const stackScope = computed<ReviewStackScope | null>(() => {
+  const stack = analysis.active.analysis?.stacks.find((candidate) => candidate.id === selectedStackId.value)
+  if (stack === undefined) return null
+  const paths: string[] = []
+  for (const file of stackFiles(stack)) {
+    paths.push(file.path)
+    if (file.previousPath !== null) paths.push(file.previousPath)
+  }
+  return { title: stack.title, paths }
+})
+function stackFiles(stack: ReviewStack): readonly ReviewFile[] {
+  const byId = new Map((analysis.active.analysis?.files ?? []).map((file) => [file.id, file]))
+  const files: ReviewFile[] = []
+  for (const fileId of stack.fileIds) {
+    const file = byId.get(fileId)
+    if (file !== undefined) files.push(file)
+  }
+  return files
+}
 function selectStack(stack: ReviewStack | null): void {
   selectedStackId.value = stack?.id ?? null
+  if (mode.value !== 'files' || record.value === null) return
+  record.value.selectedPath = stack === null ? null : stackFiles(stack)[0]?.path ?? null
 }
 function fileIdForAnchor(anchor: ReviewAnchor): string | null {
   const file = analysis.active.analysis?.files
@@ -296,6 +318,7 @@ watch(mode, (next) => {
             :priority-by-path="priorityByPath"
             :files-page-error="record.filesPageError"
             :files-auto-paging="record.filesAutoPaging"
+            :stack-scope="stackScope"
             @section="record.section = $event"
             @selected-path="record.selectedPath = $event"
             @draft="reviews.setDraft(tab.id, { body: $event })"
@@ -303,6 +326,7 @@ watch(mode, (next) => {
             @more="reviews.more(tab.id, $event)"
             @submit="reviews.submit(tab.id)"
             @retry-files-page="reviews.retryFilesAutoPage(tab.id)"
+            @clear-stack-scope="selectStack(null)"
           >
             <template #stack-navigation>
               <GcStackReviewNavigation

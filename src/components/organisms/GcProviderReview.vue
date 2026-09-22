@@ -8,6 +8,7 @@ import GcPrFinishReviewModal from '@/components/organisms/GcPrFinishReviewModal.
 import { groupProviderComments, toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { reviewFilesCountLabel } from '@/constants/reviewDiff'
+import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import type { PendingCommentSummary, SelectableVerdict } from '@/constants/reviewDrafts'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
@@ -17,8 +18,9 @@ import type { ProviderKind, ProviderReviewAction, ProviderReviewDetail, Provider
 const props = defineProps<{ id: string; detail: ProviderReviewDetail; draft: string; action: ProviderReviewAction; kind: ProviderKind;
   busy: boolean; submitting: boolean; receipt: ProviderReviewReceipt | null;
   section?: ReviewTabSection; selectedPath?: string | null; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean;
-  filesPageError?: string | null; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>> }>()
-const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; section: [value: ReviewTabSection]; selectedPath: [value: string | null]; retryFilesPage: [] }>()
+  filesPageError?: string | null; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>;
+  stackScope?: ReviewStackScope | null }>()
+const emit = defineEmits<{ draft: [body: string]; action: [action: ProviderReviewAction]; more: [section: ProviderReviewSection]; submit: []; section: [value: ReviewTabSection]; selectedPath: [value: string | null]; retryFilesPage: []; clearStackScope: [] }>()
 const filesCountLabel = computed(() => reviewFilesCountLabel(props.detail.files.items.length, props.detail.files.nextCursor !== null || props.filesAutoPaging === true))
 
 const drafts = useReviewDraftsStore()
@@ -147,9 +149,10 @@ function updateAction(event: Event): void {
       <GcPrDiffViewer :files="detail.files.items" :selected-path="selectedPath" :review-tab-id="id"
         :base-oid="detail.request.baseOid" :head-oid="detail.request.headOid" :comments="detail.comments.items"
         :pr-author="detail.request.author" :selected-anchor="selectedAnchor" :local-analysis-mode="localAnalysisMode"
-        :priority-by-path="priorityByPath"
+        :priority-by-path="priorityByPath" :stack-scope="stackScope"
         :files-page-error="filesPageError" :files-auto-paging="filesAutoPaging"
-        @selected-path="selectedPath = $event" @retry-files="emit('retryFilesPage')" />
+        @selected-path="selectedPath = $event" @retry-files="emit('retryFilesPage')"
+        @clear-stack-scope="emit('clearStackScope')" />
     </div>
     <div v-else-if="section === 'comments'" class="review-comments">
       <GcPrCommentThread v-for="group in commentGroups" :key="group.key" :comments="group.comments.map(toReviewThreadComment)"

@@ -4,6 +4,7 @@ import type { ComponentPublicInstance } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import GcButton from '@/components/atoms/GcButton.vue'
+import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcIsland from '@/components/atoms/GcIsland.vue'
 import GcMenuButton from '@/components/atoms/GcMenuButton.vue'
 import type { DependencyDiffContext } from '@/composables/useDependencyDiffInsights'
@@ -16,14 +17,19 @@ import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorConte
 import { renderSafeMarkdown } from '@/composables/useSafeMarkdown'
 import { toReviewThreadComment } from '@/composables/useReviewThreadComments'
 import { useFixedRowVirtualizer } from '@/composables/useFixedRowVirtualizer'
+import { useReviewFileTree } from '@/composables/useReviewFileTree'
+import type { ReviewFileTreeRow } from '@/composables/useReviewFileTree'
 import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { patchDownloadFileName } from '@/composables/usePatchDownloadName'
 import { DIFF_NEXT_HUNK_SHORTCUT, DIFF_PREVIOUS_HUNK_SHORTCUT, matchesKeyboardShortcut } from '@/constants/keyboardShortcuts'
+import { REVIEW_DISCLOSURE_ICONS } from '@/constants/reviewAnalysis'
 import {
   REVIEW_DIFF_COPY, REVIEW_DIFF_MODE_OPTIONS, REVIEW_DIFF_STICKY_PX,
   REVIEW_FILE_LIST_OVERSCAN_ROWS, REVIEW_FILE_PATH_TRUNCATE_LENGTH, REVIEW_FILE_ROW_HEIGHT_PX,
   reviewDiffKindLabel, reviewOpenHunkCount, truncateMiddlePath,
 } from '@/constants/reviewDiff'
+import { REVIEW_FILE_TREE_COPY, REVIEW_FILE_TREE_INDENT_PX } from '@/constants/reviewFileTree'
+import type { ReviewStackScope } from '@/constants/reviewFileTree'
 import { REVIEW_DRAFT_COPY as draftCopy } from '@/constants/reviewDrafts'
 import { useReviewDiffPreferencesStore } from '@/stores/reviewDiffPreferences'
 import { useReviewLineComments } from '@/composables/useReviewLineComments'
@@ -32,8 +38,9 @@ import type { DiffHunk, DiffLine, ProviderChangedFile, ProviderReviewComment, Re
 const props = defineProps<{ files: readonly ProviderChangedFile[]; selectedPath?: string | null
   reviewTabId?: string | null; baseOid?: string | null; headOid?: string | null
   comments?: readonly ProviderReviewComment[]; prAuthor?: string; selectedAnchor?: ReviewAnchor | null; localAnalysisMode?: boolean;
-  filesPageError?: string | null; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>> }>()
-const emit = defineEmits<{ selectedPath: [value: string | null]; retryFiles: [] }>()
+  filesPageError?: string | null; filesAutoPaging?: boolean; priorityByPath?: Readonly<Record<string, ReviewPriority>>
+  stackScope?: ReviewStackScope | null }>()
+const emit = defineEmits<{ selectedPath: [value: string | null]; retryFiles: []; clearStackScope: [] }>()
 
 const preferences = useReviewDiffPreferencesStore()
 const { mode } = storeToRefs(preferences)
@@ -92,12 +99,18 @@ function saveSelectedLineComment(line: DiffLine, body: string): void {
   void lineComments.saveLineComment(path, line, body)
 }
 
-const resolvedIndex = computed(() => {
-  const index = props.files.findIndex(file => file.path === props.selectedPath || file.previousPath === props.selectedPath)
-  if (index >= 0) return index
-  return props.files.length > 0 ? 0 : -1
+const scopedFiles = computed<readonly ProviderChangedFile[]>(() => {
+  const scope = props.stackScope
+  if (scope === null || scope === undefined) return props.files
+  const paths = new Set(scope.paths)
+  return props.files.filter(file => paths.has(file.path) || (file.previousPath !== null && paths.has(file.previousPath)))
 })
-const selectedFile = computed<ProviderChangedFile | null>(() => resolvedIndex.value >= 0 ? props.files[resolvedIndex.value] ?? null : null)
+const resolvedIndex = computed(() => {
+  const index = scopedFiles.value.findIndex(file => file.path === props.selectedPath || file.previousPath === props.selectedPath)
+  if (index >= 0) return index
+  return scopedFiles.value.length > 0 ? 0 : -1
+})
+const selectedFile = computed<ProviderChangedFile | null>(() => resolvedIndex.value >= 0 ? scopedFiles.value[resolvedIndex.value] ?? null : null)
 const hunks = computed(() => parseProviderPatch(selectedFile.value?.patch ?? null))
 const dependencyContext = computed<DependencyDiffContext>(() => ({
   repoPath: null, reviewTabId: props.reviewTabId ?? null,
@@ -122,44 +135,129 @@ function selectPath(path: string | null): void {
   emit('selectedPath', path)
 }
 
-const filesRef = computed(() => props.files)
-const { containerRef: fileListRef, visibleItems: visibleFiles, range: fileRange, totalHeightPx: fileListHeightPx, onScroll: onFileListScroll } =
-  useFixedRowVirtualizer(filesRef, REVIEW_FILE_ROW_HEIGHT_PX, REVIEW_FILE_LIST_OVERSCAN_ROWS)
+const scopedPaths = computed(() => scopedFiles.value.map(file => file.path))
+const fileTree = useReviewFileTree(scopedPaths)
+const { containerRef: fileListRef, visibleItems: visibleRows, range: rowRange, totalHeightPx: fileListHeightPx, onScroll: onFileListScroll } =
+  useFixedRowVirtualizer(fileTree.rows, REVIEW_FILE_ROW_HEIGHT_PX, REVIEW_FILE_LIST_OVERSCAN_ROWS)
+function fileOfRow(row: ReviewFileTreeRow): ProviderChangedFile | null {
+  return row.fileIndex === null ? null : scopedFiles.value[row.fileIndex] ?? null
+}
 function fileRowTitle(item: ProviderChangedFile): string {
   return item.previousPath && item.previousPath !== item.path ? `${item.previousPath} → ${item.path}` : item.path
 }
-function fileRowLabel(item: ProviderChangedFile): string {
-  return truncateMiddlePath(fileRowTitle(item), REVIEW_FILE_PATH_TRUNCATE_LENGTH)
+function rowTitle(row: ReviewFileTreeRow): string {
+  const file = fileOfRow(row)
+  return file === null ? row.id : fileRowTitle(file)
 }
-function ensureFileVisible(index: number): void {
+function rowLabel(row: ReviewFileTreeRow): string {
+  return row.kind === 'directory' ? truncateMiddlePath(row.name, REVIEW_FILE_PATH_TRUNCATE_LENGTH) : row.name
+}
+function rowTrailing(row: ReviewFileTreeRow): string {
+  const file = fileOfRow(row)
+  return file === null ? REVIEW_FILE_TREE_COPY.directoryCount(row.fileCount) : reviewDiffKindLabel(file.kind)
+}
+function rowIndent(row: ReviewFileTreeRow): string {
+  return `${row.depth * REVIEW_FILE_TREE_INDENT_PX}px`
+}
+function ensureRowVisible(rowIndex: number): void {
   const container = fileListRef.value
-  if (container === null) return
-  const top = index * REVIEW_FILE_ROW_HEIGHT_PX
+  if (container === null || rowIndex < 0) return
+  const top = rowIndex * REVIEW_FILE_ROW_HEIGHT_PX
   if (top < container.scrollTop) container.scrollTop = top
   else if (top + REVIEW_FILE_ROW_HEIGHT_PX > container.scrollTop + container.clientHeight) {
     container.scrollTop = top + REVIEW_FILE_ROW_HEIGHT_PX - container.clientHeight
   }
   container.dispatchEvent(new Event('scroll'))
 }
-function focusFile(index: number): void {
-  ensureFileVisible(index)
+function ensureFileVisible(fileIndex: number): void {
+  ensureRowVisible(fileTree.rowIndexOfFile(fileIndex))
+}
+function focusFile(fileIndex: number): void {
+  ensureFileVisible(fileIndex)
   void nextTick(() => {
-    fileListRef.value?.querySelector<HTMLButtonElement>(`[data-file-index="${index}"]`)?.focus()
+    fileListRef.value?.querySelector<HTMLButtonElement>(`[data-file-index="${fileIndex}"]`)?.focus()
   })
 }
-watch(() => resolvedIndex.value, (index) => { if (index >= 0) ensureFileVisible(index) })
+const activeRowId = ref<string | null>(null)
+watch(resolvedIndex, (index) => {
+  if (index < 0) return
+  ensureFileVisible(index)
+  const row = fileTree.fileRows.value.find(candidate => candidate.fileIndex === index)
+  if (row !== undefined) activeRowId.value = row.id
+}, { immediate: true })
+function selectFileRow(row: ReviewFileTreeRow | undefined): void {
+  if (row === undefined || row.fileIndex === null) return
+  const file = fileOfRow(row)
+  if (file === null) return
+  activeRowId.value = row.id
+  selectPath(file.path)
+  focusFile(row.fileIndex)
+}
 function stepFile(delta: number): void {
-  if (props.files.length === 0) return
-  const next = (resolvedIndex.value + delta + props.files.length) % props.files.length
-  selectPath(props.files[next]!.path)
-  focusFile(next)
+  const rows = fileTree.fileRows.value
+  if (rows.length === 0) return
+  const current = rows.findIndex(row => row.fileIndex === resolvedIndex.value)
+  selectFileRow(rows[(Math.max(current, 0) + delta + rows.length) % rows.length])
+}
+function focusDirectoryRow(row: ReviewFileTreeRow): void {
+  activeRowId.value = row.id
+  ensureRowVisible(fileTree.rows.value.findIndex(candidate => candidate.id === row.id))
+  void nextTick(() => {
+    fileListRef.value?.querySelector<HTMLButtonElement>(`[data-row-id="${row.id}"]`)?.focus()
+  })
+}
+function toggleDirectoryRow(row: ReviewFileTreeRow): void {
+  activeRowId.value = row.id
+  fileTree.toggleDirectory(row.id)
+  void nextTick(() => fileListRef.value?.dispatchEvent(new Event('scroll')))
+}
+function activateRow(row: ReviewFileTreeRow): void {
+  if (row.kind === 'directory') { toggleDirectoryRow(row); return }
+  selectFileRow(row)
+}
+function moveToRow(row: ReviewFileTreeRow | undefined): void {
+  if (row === undefined) return
+  if (row.kind === 'file') { selectFileRow(row); return }
+  focusDirectoryRow(row)
+}
+function currentRowIndex(rows: readonly ReviewFileTreeRow[]): number {
+  const active = activeRowId.value
+  if (active !== null) {
+    const index = rows.findIndex(row => row.id === active)
+    if (index >= 0) return index
+  }
+  return rows.findIndex(row => row.fileIndex === resolvedIndex.value)
+}
+function parentRowIndex(rows: readonly ReviewFileTreeRow[], index: number): number {
+  const depth = rows[index]?.depth ?? 0
+  for (let cursor = index - 1; cursor >= 0; cursor -= 1) {
+    if ((rows[cursor]?.depth ?? 0) < depth) return cursor
+  }
+  return -1
+}
+function expandOrDescend(row: ReviewFileTreeRow, index: number, rows: readonly ReviewFileTreeRow[]): void {
+  if (fileTree.isCollapsed(row.id)) { toggleDirectoryRow(row); return }
+  const child = rows[index + 1]
+  if (child !== undefined && child.depth > row.depth) moveToRow(child)
+}
+function collapseOrAscend(row: ReviewFileTreeRow, index: number, rows: readonly ReviewFileTreeRow[]): void {
+  if (row.kind === 'directory' && !fileTree.isCollapsed(row.id)) { toggleDirectoryRow(row); return }
+  const parent = parentRowIndex(rows, index)
+  if (parent >= 0) moveToRow(rows[parent])
 }
 function onFileListKeydown(event: KeyboardEvent): void {
-  if (props.files.length === 0) return
-  if (event.key === 'ArrowDown') { event.preventDefault(); stepFile(1) }
-  else if (event.key === 'ArrowUp') { event.preventDefault(); stepFile(-1) }
-  else if (event.key === 'Home') { event.preventDefault(); selectPath(props.files[0]!.path); focusFile(0) }
-  else if (event.key === 'End') { event.preventDefault(); const last = props.files.length - 1; selectPath(props.files[last]!.path); focusFile(last) }
+  const rows = fileTree.rows.value
+  if (rows.length === 0) return
+  const index = currentRowIndex(rows)
+  const row = rows[Math.max(index, 0)]
+  if (row === undefined) return
+  if (event.key === 'ArrowDown') { event.preventDefault(); moveToRow(rows[Math.min(index + 1, rows.length - 1)]) }
+  else if (event.key === 'ArrowUp') { event.preventDefault(); moveToRow(rows[Math.max(index - 1, 0)]) }
+  else if (event.key === 'ArrowRight') { event.preventDefault(); if (row.kind === 'directory') expandOrDescend(row, index, rows) }
+  else if (event.key === 'ArrowLeft') { event.preventDefault(); collapseOrAscend(row, index, rows) }
+  else if (event.key === 'Home') { event.preventDefault(); moveToRow(rows[0]) }
+  else if (event.key === 'End') { event.preventDefault(); moveToRow(rows[rows.length - 1]) }
+  else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); activateRow(row) }
 }
 
 const openHunks = ref<Set<number>>(new Set())
@@ -242,13 +340,13 @@ function downloadPatch(): void {
       />
       <div class="flex items-center gap-gc-4">
         <GcButton
-          :disabled="files.length === 0"
+          :disabled="scopedFiles.length === 0"
           @click="stepFile(-1)"
         >
           {{ REVIEW_DIFF_COPY.previousFile }}
         </GcButton>
         <GcButton
-          :disabled="files.length === 0"
+          :disabled="scopedFiles.length === 0"
           @click="stepFile(1)"
         >
           {{ REVIEW_DIFF_COPY.nextFile }}
@@ -310,10 +408,25 @@ function downloadPatch(): void {
     </div>
     <div class="diff-layout">
       <GcIsland class="diff-file-list">
+        <p
+          v-if="stackScope"
+          class="diff-file-scope"
+        >
+          <span class="min-w-0 truncate">
+            {{ REVIEW_FILE_TREE_COPY.scopeSummary(stackScope.title, scopedFiles.length) }}
+          </span>
+          <button
+            type="button"
+            class="diff-file-scope-clear"
+            @click="emit('clearStackScope')"
+          >
+            {{ REVIEW_FILE_TREE_COPY.clearScope }}
+          </button>
+        </p>
         <div
-          v-if="files.length > 0"
+          v-if="scopedFiles.length > 0"
           ref="fileListRef"
-          role="listbox"
+          role="tree"
           :aria-label="REVIEW_DIFF_COPY.files"
           class="diff-file-scroll"
           tabindex="0"
@@ -325,33 +438,45 @@ function downloadPatch(): void {
             :style="{ height: `${fileListHeightPx}px` }"
           >
             <button
-              v-for="(item, visibleIndex) in visibleFiles"
-              :key="item.path"
-              :data-file-index="fileRange.first + visibleIndex"
+              v-for="(row, visibleIndex) in visibleRows"
+              :key="row.id"
+              :data-file-index="row.fileIndex"
+              :data-directory-node="row.kind === 'directory' ? row.id : undefined"
+              :data-row-id="row.id"
               type="button"
-              role="option"
-              :aria-selected="(fileRange.first + visibleIndex) === resolvedIndex"
-              :tabindex="(fileRange.first + visibleIndex) === resolvedIndex ? 0 : -1"
-              class="diff-file-row flex min-w-0 items-center justify-between gap-gc-8 rounded-gc-6 p-gc-8 text-left text-gc-12"
-              :class="(fileRange.first + visibleIndex) === resolvedIndex ? 'bg-elev2 text-ac' : 'text-tx2'"
-              :style="{ top: `${(fileRange.first + visibleIndex) * REVIEW_FILE_ROW_HEIGHT_PX}px`, height: `${REVIEW_FILE_ROW_HEIGHT_PX}px` }"
-              :title="fileRowTitle(item)"
-              @click="selectPath(item.path)"
+              role="treeitem"
+              :aria-level="row.depth + 1"
+              :aria-expanded="row.kind === 'directory' ? !fileTree.isCollapsed(row.id) : undefined"
+              :aria-selected="row.kind === 'file' ? row.fileIndex === resolvedIndex : undefined"
+              :aria-label="row.kind === 'directory' ? REVIEW_FILE_TREE_COPY.toggleDirectory(row.name, fileTree.isCollapsed(row.id)) : undefined"
+              :tabindex="row.id === activeRowId ? 0 : -1"
+              class="diff-file-row flex min-w-0 items-center justify-between gap-gc-8 rounded-gc-6 text-left text-gc-12"
+              :class="row.fileIndex === resolvedIndex ? 'bg-elev2 text-ac' : 'text-tx2'"
+              :style="{ top: `${(rowRange.first + visibleIndex) * REVIEW_FILE_ROW_HEIGHT_PX}px`, height: `${REVIEW_FILE_ROW_HEIGHT_PX}px`, '--diff-file-indent': rowIndent(row) }"
+              :title="rowTitle(row)"
+              @click="activateRow(row)"
             >
-              <span class="min-w-0 truncate">
-                {{ fileRowLabel(item) }}
+              <span class="flex min-w-0 items-center gap-gc-4">
+                <GcIcon
+                  v-if="row.kind === 'directory'"
+                  :name="fileTree.isCollapsed(row.id) ? REVIEW_DISCLOSURE_ICONS.collapsed : REVIEW_DISCLOSURE_ICONS.expanded"
+                  size="branch"
+                />
+                <span class="min-w-0 truncate">
+                  {{ rowLabel(row) }}
+                </span>
               </span>
               <small class="shrink-0 text-tx3">
-                {{ reviewDiffKindLabel(item.kind) }}
+                {{ rowTrailing(row) }}
               </small>
             </button>
           </div>
         </div>
         <p
-          v-if="files.length === 0"
+          v-if="scopedFiles.length === 0"
           class="p-gc-12 text-gc-13 text-tx3"
         >
-          {{ REVIEW_DIFF_COPY.noFiles }}
+          {{ stackScope && files.length > 0 ? REVIEW_FILE_TREE_COPY.emptyScope : REVIEW_DIFF_COPY.noFiles }}
         </p>
         <p
           v-if="filesAutoPaging"
@@ -592,7 +717,27 @@ function downloadPatch(): void {
 .diff-file-list { display: flex; min-height: 0; flex-direction: column; gap: var(--gc-size-2); overflow: hidden; padding: var(--gc-size-6); }
 .diff-file-scroll { flex: 1; min-height: 0; overflow-y: auto; }
 .diff-file-track { position: relative; width: 100%; }
-.diff-file-row { position: absolute; left: 0; width: 100%; }
+.diff-file-row {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  padding: var(--gc-size-8);
+  padding-left: calc(var(--gc-size-8) + var(--diff-file-indent, 0px));
+}
+.diff-file-row:focus-visible { outline: var(--gc-size-2) solid var(--gc-ac); outline-offset: calc(var(--gc-size-1) * -1); }
+.diff-file-row[data-directory-node] { color: var(--gc-tx); font-weight: 600; }
+.diff-file-scope {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gc-size-8);
+  border-bottom: var(--gc-size-1) solid var(--gc-bd2);
+  padding: var(--gc-size-6) var(--gc-size-8);
+  color: var(--gc-tx2);
+  font-size: var(--gc-size-11);
+}
+.diff-file-scope-clear { flex: none; color: var(--gc-ac2); text-decoration: underline; }
 .diff-file-list-status { flex: none; padding: var(--gc-size-6) var(--gc-size-8); font-size: var(--gc-size-11); color: var(--gc-tx3); }
 .diff-file-list-error { color: var(--gc-red); display: flex; align-items: center; gap: var(--gc-size-8); }
 .diff-file-retry { text-decoration: underline; }

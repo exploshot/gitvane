@@ -14,7 +14,7 @@ export type ReviewKindGroup = 'code' | 'support' | 'noise'
 
 export const REVIEW_UNKNOWN_COUNT = '—'
 
-function counted(count: number, singular: string, plural: string): string {
+export function reviewCountLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`
 }
 
@@ -53,13 +53,13 @@ export const REVIEW_ANALYSIS_COPY = {
   moreAnchors: (count: number) => `+${count} more`,
   stackOrdinal: (index: number) => String(index + 1).padStart(2, '0'),
   stackCounts: (fileCount: number, changedLineCount: number | null) => changedLineCount === null
-    ? `${counted(fileCount, 'file', 'files')} · ${REVIEW_UNKNOWN_COUNT} lines`
-    : `${counted(fileCount, 'file', 'files')} · ${counted(changedLineCount, 'line', 'lines')}`,
+    ? `${reviewCountLabel(fileCount, 'file', 'files')} · ${REVIEW_UNKNOWN_COUNT} lines`
+    : `${reviewCountLabel(fileCount, 'file', 'files')} · ${reviewCountLabel(changedLineCount, 'line', 'lines')}`,
   selectStack: (title: string) => `Show only ${title}`,
   foldCardSummary: (sections: number, lines: number) =>
-    `${counted(sections, 'section', 'sections')} · ${counted(lines, 'changed line', 'changed lines')}`,
+    `${reviewCountLabel(sections, 'section', 'sections')} · ${reviewCountLabel(lines, 'changed line', 'changed lines')}`,
   unfoldGroup: (priority: string, kind: string) => `Unfold ${priority} ${kind}`,
-  densityAnnouncement: (label: string, visible: number, folded: number) => `${label} · ${counted(visible, 'node', 'nodes')} · ${folded} folded`,
+  densityAnnouncement: (label: string, visible: number, folded: number) => `${label} · ${reviewCountLabel(visible, 'node', 'nodes')} · ${folded} folded`,
   renamedFrom: (path: string) => `from ${path}`,
   nodeCardLabel: (path: string, title: string, explanation: string) => `Review section for ${path}: ${title}. ${explanation}`,
   toggleFile: (path: string, expanded: boolean) => `${expanded ? 'Collapse' : 'Expand'} ${path}`,
@@ -105,8 +105,8 @@ export const REVIEW_CONSTELLATION_COPY = {
   noSteps: 'This plan has no reviewable step yet.',
   movedTo: (title: string, step: number, total: number) => `Moved to ${title}, step ${step} of ${total}`,
   foldPreview: (title: string) => `First: ${title}`,
-  relationOverflow: (count: number) => `${counted(count, 'relation edge', 'relation edges')} hidden past the display limit`,
-  relationDropped: (count: number) => `${counted(count, 'relation', 'relations')} dropped for a missing node`,
+  relationOverflow: (count: number) => `${reviewCountLabel(count, 'relation edge', 'relation edges')} hidden past the display limit`,
+  relationDropped: (count: number) => `${reviewCountLabel(count, 'relation', 'relations')} dropped for a missing node`,
 } as const
 
 export const REVIEW_CANVAS_ARIA = {
@@ -219,7 +219,6 @@ export const REVIEW_SKELETON_LINES = { panel: 5, diff: 12 } as const
 
 export const REVIEW_TREE_INDENT_PX = 12
 
-export const REVIEW_STACK_ROW_HEIGHT_PX = 56
 export const REVIEW_NODE_PREVIEW_LINES = 3
 
 const REVIEW_LINE_UNAVAILABLE_DETAILS: Record<ReviewLineUnavailableReason, string> = {

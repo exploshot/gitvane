@@ -296,14 +296,15 @@ function unfold(group: ReviewFoldGroup): void {
 }
 .review-analysis-header {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
+  align-items: stretch;
+  flex-direction: column;
   gap: var(--gc-size-10);
   border-bottom: var(--gc-size-1) solid var(--gc-bd);
   background: linear-gradient(120deg, var(--gc-panel), var(--gc-elev));
   padding: var(--gc-size-12);
 }
 .review-analysis-identity { min-width: 0; }
+.review-analysis-panel h2, .review-analysis-intent > p { overflow-wrap: break-word; }
 .review-analysis-kicker, .review-analysis-label {
   color: var(--gc-tx3);
   font-size: var(--gc-size-10);

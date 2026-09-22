@@ -59,7 +59,7 @@ function isSelected(anchor: ReviewAnchor): boolean {
       >
         <GcIcon :name="expanded ? REVIEW_DISCLOSURE_ICONS.expanded : REVIEW_DISCLOSURE_ICONS.collapsed" size="branch" />
       </button>
-      <span class="review-node-title">{{ section.title }}</span>
+      <span class="review-node-title" :title="section.title">{{ section.title }}</span>
     </header>
     <div class="review-node-meta">
       <GcReviewKindBadge :kind="section.changeKind" />
@@ -120,14 +120,19 @@ function isSelected(anchor: ReviewAnchor): boolean {
 }
 .review-node-disclosure:hover { background: var(--gc-elev2); color: var(--gc-tx); }
 .review-node-title {
+  display: -webkit-box;
   overflow: hidden;
+  max-width: var(--gc-review-card-measure);
   min-width: 0;
   color: var(--gc-tx);
   font-size: var(--gc-size-13);
   font-weight: 600;
+  hyphens: none;
   line-height: var(--gc-line-identity);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: var(--gc-review-card-title-lines);
 }
 .review-node-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-4); }
 .review-node-preview {
@@ -152,7 +157,15 @@ function isSelected(anchor: ReviewAnchor): boolean {
 .review-node-more { color: var(--gc-tx3); }
 .review-node-anchor:hover, .review-node-more:hover { border-color: var(--gc-ac); color: var(--gc-tx); }
 .review-node-anchor[data-review-anchor-selected='true'] { outline: var(--gc-size-2) solid var(--gc-review-anchor-ring); outline-offset: calc(var(--gc-size-1) * -1); }
-.review-node-explanation { color: var(--gc-tx3); font-size: var(--gc-size-11_5); line-height: var(--gc-line-body); }
+.review-node-explanation {
+  max-width: var(--gc-review-card-measure);
+  color: var(--gc-tx3);
+  font-size: var(--gc-size-11_5);
+  hyphens: none;
+  line-height: var(--gc-line-description);
+  overflow-wrap: break-word;
+  word-break: normal;
+}
 .review-node-disclosure:focus-visible, .review-node-anchor:focus-visible, .review-node-more:focus-visible {
   outline: var(--gc-size-2) solid var(--gc-ac);
   outline-offset: var(--gc-size-1);

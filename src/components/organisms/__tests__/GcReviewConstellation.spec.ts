@@ -25,9 +25,10 @@ import {
   reviewRelationKindOpacity,
 } from '@/constants/reviewCanvas'
 import { REVIEW_RELATION_KIND_WEIGHTS } from '@/constants/reviewOrder'
+import { REVIEW_SCOPED_DIFF_COPY } from '@/constants/reviewDiff'
 import { pointerEvent } from '@/tests/support/pointerEvents'
 import { reviewAnalysis, reviewFile, reviewStack } from '@/tests/support/reviewAnalysisFixtures'
-import type { DiffFile, ReviewAnalysis, ReviewDensity, ReviewFile, ReviewNodeId, ReviewRelation } from '@/types/generated/bindings'
+import type { DiffFile, DiffHunk, ReviewAnalysis, ReviewDensity, ReviewFile, ReviewNodeId, ReviewRelation } from '@/types/generated/bindings'
 
 const baseOid = '1'.repeat(40)
 const headOid = '2'.repeat(40)
@@ -254,6 +255,34 @@ function diffWithLineCount(path: string, count: number): DiffFile {
     content: `line ${index + 1}\n`,
   }))
   return { ...diffOf(path), hunks: [{ ...mixedHunk, lines }] }
+}
+
+const GUIDE_HUNK_MARKER = 'guide-scoped'
+const UNRELATED_HUNK_MARKER = 'guide-unrelated'
+const GUIDE_HUNK_START = 7
+const UNRELATED_HUNK_START = 40
+const SCOPED_HUNK_LINES = 2
+
+function markedHunk(newStart: number, marker: string): DiffHunk {
+  return {
+    selection: null,
+    header: `@@ -${newStart},${SCOPED_HUNK_LINES} +${newStart},${SCOPED_HUNK_LINES} @@`,
+    oldStart: newStart,
+    oldLines: SCOPED_HUNK_LINES,
+    newStart,
+    newLines: SCOPED_HUNK_LINES,
+    lines: [
+      { origin: 'context', oldLineno: newStart, newLineno: newStart, content: `${marker} context\n`, rawContent: [] },
+      { origin: 'addition', oldLineno: null, newLineno: newStart + 1, content: `${marker} added\n`, rawContent: [] },
+    ],
+  }
+}
+
+function diffWithScopedHunks(path: string): DiffFile {
+  return {
+    ...diffOf(path),
+    hunks: [markedHunk(GUIDE_HUNK_START, GUIDE_HUNK_MARKER), markedHunk(UNRELATED_HUNK_START, UNRELATED_HUNK_MARKER)],
+  }
 }
 
 function canvas(density: ReviewDensity = '10x', expandedNodes: readonly ReviewNodeId[] = []) {
@@ -648,6 +677,32 @@ describe('GcReviewConstellation', () => {
     const node = wrapper.get('[data-review-canvas-node="section:docs:guide"]')
     expect(node.attributes('style')).toContain(`width: ${REVIEW_CANVAS_EXPANDED_CARD_MAX_WIDTH_PX}px`)
     expect(node.classes()).toContain('expanded')
+  })
+
+  it('scopes the expanded diff to the node changed ranges and reveals the rest on demand', async () => {
+    const guideRanges = sectionOf('guide')?.changedLineRanges ?? []
+    const diff = diffWithScopedHunks('docs/request.md')
+    const coveredMarkers = [GUIDE_HUNK_MARKER]
+    const hiddenMarkers = [UNRELATED_HUNK_MARKER]
+    expect(guideRanges.length).toBeGreaterThan(0)
+    expect(coveredMarkers.length).toBeGreaterThan(0)
+    expect(diff.hunks.length).toBeGreaterThan(coveredMarkers.length)
+    expect(hiddenMarkers.length).toBe(diff.hunks.length - coveredMarkers.length)
+
+    const wrapper = mount(GcReviewConstellation, {
+      props: { analysis: analysis(), density: '10x', nodeDiff: diff },
+    })
+    await card(wrapper, 'guide').get('.review-canvas-expand').trigger('click')
+    const scoped = card(wrapper, 'guide')
+    for (const marker of coveredMarkers) expect(scoped.text()).toContain(marker)
+    for (const marker of hiddenMarkers) expect(scoped.text()).not.toContain(marker)
+    expect(scoped.text()).toContain(REVIEW_SCOPED_DIFF_COPY.hiddenHunks(hiddenMarkers.length))
+
+    const reveal = scoped.findAll('button').find((button) => button.text() === REVIEW_SCOPED_DIFF_COPY.reveal)
+    expect(reveal).toBeDefined()
+    await reveal!.trigger('click')
+    const revealed = card(wrapper, 'guide')
+    for (const marker of [...coveredMarkers, ...hiddenMarkers]) expect(revealed.text()).toContain(marker)
   })
 
   it('opens the comment composer from a line inside the expanded card', async () => {

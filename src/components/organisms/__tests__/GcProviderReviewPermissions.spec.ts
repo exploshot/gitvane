@@ -41,7 +41,8 @@ describe('provider review permissions', () => {
     const wrapper = mount(GcProviderReview, { global: { plugins: [createPinia()] }, props: { id: 'tab-1', detail: populated, draft: 'Kept draft', action: 'comment', kind: 'gitLab',
       busy: false, submitting: false, receipt: null } })
     await wrapper.findAll('button').find(button => button.text() === copy.review)!.trigger('click')
-    const files = wrapper.findAll('[role="option"]')
+    const files = wrapper.findAll('[data-file-index]')
+    expect(files.length).toBe(populated.files.items.length)
     expect(files.length).toBeGreaterThan(1)
     await files[1]!.trigger('click')
     expect(wrapper.get('[data-ui="pr-diff-pane"]').text()).toContain('second')

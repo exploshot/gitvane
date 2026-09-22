@@ -1,10 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import GcDefinitionList from '@/components/atoms/GcDefinitionList.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import type { DependencyIdentity, DependencyInsight } from '@/types/generated/bindings'
 import type { DependencyPopoverFailure, DependencyPopoverTarget } from '@/composables/useDependencyPopover'
 import type { ReviewCanvasRect } from '@/composables/useReviewCanvasViewport'
-import { DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_INTEGRATION_COPY, DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
+import {
+  DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY, DEPENDENCY_INTEGRATION_COPY, DEPENDENCY_DETAIL_COPY,
+  DEPENDENCY_SECTION_HEADING_CLASSES, dependencyDefinitionSections,
+} from '@/constants/dependencyInsights'
 import { DEPENDENCY_POPOVER, DEPENDENCY_POPOVER_COPY as copy, DEPENDENCY_POPOVER_ICONS } from '@/constants/dependencyPopover'
 
 const props = defineProps<{
@@ -54,13 +58,7 @@ const releaseStatus = computed(() => {
 })
 const releases = computed(() => !props.loading && !props.failure && props.insight?.releases.state === 'known' ? props.insight.releases : null)
 const findings = computed(() => props.loading || props.failure ? [] : props.insight?.findings.slice(0, DEPENDENCY_POPOVER.maxFindings).filter(finding => !finding.withdrawn) ?? [])
-const fetchedAt = computed(() => {
-  const value = props.insight?.provenance.fetchedAtMillis
-  if (value === null || value === undefined || !Number.isSafeInteger(value)) return copy.invalidDate
-  const date = new Date(value)
-  if (!Number.isFinite(date.getTime())) return copy.invalidDate
-  return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' }).format(date)
-})
+const sections = computed(() => dependencyDefinitionSections(props.target.identity, props.insight))
 let positioning = 0
 let lastAnchorRect = props.target.anchorRect
 async function position(): Promise<void> {
@@ -144,104 +142,48 @@ onBeforeUnmount(() => {
           <GcIcon name="x" />
         </button>
       </header>
-      <div class="space-y-gc-12 p-gc-14">
-        <div>
-          <h3 class="text-tx3">
-            {{ copy.security }}
+      <div class="space-y-gc-14 p-gc-14">
+        <section class="grid gap-gc-6">
+          <h3 :class="DEPENDENCY_SECTION_HEADING_CLASSES">
+            {{ DEPENDENCY_DETAIL_COPY.security }}
           </h3>
           <p
             role="status"
             data-security-status
             :data-state="status"
             :class="DEPENDENCY_STATUS_CLASSES[status]"
-            class="flex items-center gap-gc-6"
+            class="flex items-start gap-gc-6 leading-gc-description"
           >
             <GcIcon :name="DEPENDENCY_POPOVER_ICONS[status]" />
             {{ DEPENDENCY_STATUS_COPY[status] }}
           </p>
-        </div>
-        <dl class="grid grid-cols-2 gap-gc-8">
-          <div>
-            <dt class="text-tx3">
-              {{ copy.declared }}
-            </dt>
-            <dd>
-              {{ insight?.declared.raw ?? copy.unknown }}
-            </dd>
-          </div>
-          <div>
-            <dt class="text-tx3">
-              {{ copy.resolved }}
-            </dt>
-            <dd>
-              {{ insight?.resolved?.version ?? copy.unknown }}
-            </dd>
-          </div>
-        </dl>
-        <dl
-          data-dependency-identity
-          class="text-tx3"
-        >
-          <dt>
-            {{ DEPENDENCY_DETAIL_COPY.manifest }}
-          </dt>
-          <dd>
-            {{ target.identity.manifestPath }}
-          </dd>
-          <dt>
-            {{ DEPENDENCY_DETAIL_COPY.workspace }}
-          </dt>
-          <dd>
-            {{ target.identity.workspaceRoot || DEPENDENCY_DETAIL_COPY.repositoryRoot }}
-          </dd>
-          <dt>
-            {{ DEPENDENCY_DETAIL_COPY.packageSource }}
-          </dt>
-          <dd>
-            {{ target.identity.source }}
-          </dd>
-          <template v-if="target.identity.aliasOf !== null">
-            <dt>
-              {{ DEPENDENCY_DETAIL_COPY.alias }}
-            </dt>
-            <dd>
-              {{ target.identity.aliasOf }}
-            </dd>
-          </template>
-        </dl>
-        <div
+        </section>
+        <GcDefinitionList
           data-release-status
-          class="space-y-gc-4 text-tx2"
+          :section-id="sections.updates.id"
+          :heading="sections.updates.heading"
+          :entries="sections.updates.entries"
         >
-          <h3 class="text-tx3">
-            {{ copy.updates }}
-          </h3>
-          <p class="flex items-center gap-gc-6">
-            <GcIcon name="tag" />
-            {{ releaseStatus }}
-          </p>
-          <dl class="grid grid-cols-2 gap-gc-8">
-            <div>
-              <dt class="text-tx3">
-                {{ copy.within }}
-              </dt>
-              <dd>
-                {{ releases?.latestWithinConstraint ?? copy.unknown }}
-              </dd>
-            </div>
-            <div>
-              <dt class="text-tx3">
-                {{ copy.overall }}
-              </dt>
-              <dd>
-                {{ releases?.latestStableOverall ?? copy.unknown }}
-              </dd>
-            </div>
-          </dl>
-          <p v-if="releases?.majorUpgrade">
-            {{ copy.major }}
-          </p>
-        </div>
+          <template #lead>
+            <p class="flex items-start gap-gc-6 leading-gc-description text-tx2">
+              <GcIcon name="tag" />
+              {{ releaseStatus }}
+            </p>
+          </template>
+          <template #footer>
+            <p
+              v-if="releases?.majorUpgrade"
+              class="leading-gc-description text-tx2"
+            >
+              {{ copy.major }}
+            </p>
+          </template>
+        </GcDefinitionList>
+        <GcDefinitionList
+          :section-id="sections.manifest.id"
+          :heading="sections.manifest.heading"
+          :entries="sections.manifest.entries"
+        />
         <ul
           v-if="findings.length"
           class="space-y-gc-12"
@@ -296,40 +238,11 @@ onBeforeUnmount(() => {
             </p>
           </li>
         </ul>
-        <dl class="text-tx3">
-          <div>
-            <dt>
-              {{ DEPENDENCY_DETAIL_COPY.revision }}
-            </dt>
-            <dd data-bundle-revision>
-              {{ insight?.provenance.bundleRevisionSha256 ?? copy.unknown }}
-            </dd>
-          </div>
-          <div>
-            <dt>
-              {{ DEPENDENCY_DETAIL_COPY.freshness }}
-            </dt>
-            <dd data-bundle-freshness>
-              {{ insight ? DEPENDENCY_DETAIL_COPY[insight.provenance.freshness] : copy.unknown }}
-            </dd>
-          </div>
-          <div>
-            <dt>
-              {{ copy.source }}
-            </dt>
-            <dd>
-              {{ insight ? copy.osv : copy.unknown }}
-            </dd>
-          </div>
-          <div>
-            <dt>
-              {{ copy.checked }}
-            </dt>
-            <dd>
-              {{ fetchedAt }}
-            </dd>
-          </div>
-        </dl>
+        <GcDefinitionList
+          :section-id="sections.advisory.id"
+          :heading="sections.advisory.heading"
+          :entries="sections.advisory.entries"
+        />
         <button
           type="button"
           class="rounded-gc-4 border border-bd px-gc-10 py-gc-6 text-ac2 hover:bg-elev"

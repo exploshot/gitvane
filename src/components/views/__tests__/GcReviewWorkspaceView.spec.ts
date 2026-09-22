@@ -82,6 +82,30 @@ function analysis(): ReviewAnalysis {
   })
 }
 
+function routedAnalysis(): ReviewAnalysis {
+  const plan = analysis()
+  const first = plan.stacks[0]
+  if (first === undefined) throw new Error('Analysis fixture declares no stack')
+  return {
+    ...plan,
+    stacks: [
+      { ...first, id: 'runtime-path', title: 'Runtime path', explanation: 'Runtime first.', fileIds: ['runtime'] },
+      { ...first, id: 'documentation', title: 'Documentation', explanation: 'The guide follows.', fileIds: ['guide', 'bundle'] },
+    ],
+    fileTree: [
+      { stackId: 'runtime-path', tree: { branches: [] } },
+      { stackId: 'documentation', tree: { branches: [] } },
+    ],
+  }
+}
+
+function reviewWithFiles(plan: ReviewAnalysis): ProviderReviewDetail {
+  const detail = review()
+  detail.files.items = plan.files.map(file => ({ path: file.path, previousPath: file.previousPath,
+    kind: 'modified', additions: 1, deletions: 0, binary: false, patch: null }))
+  return detail
+}
+
 function openReviewWorkspace(): string {
   return useWorkspaceStore().openReviewTab(
     { connectionId: account.connectionId, remoteId: repository.remoteId, fullPath: repository.fullPath, number: 7 },
@@ -351,6 +375,42 @@ describe('GcReviewWorkspaceView', () => {
     press(shortcutKey('closePaneOrComposer'))
     await flushPromises()
     expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+  it('scopes the files view to the review route entry chosen in the plan rail', async () => {
+    const plan = routedAnalysis()
+    commands.getProviderReview.mockResolvedValue({ status: 'ok', data: reviewWithFiles(plan) })
+    commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: plan })
+    const id = openReviewWorkspace()
+    const wrapper = mountWorkspace()
+    await flushPromises()
+
+    const [entry, scoped] = plan.stacks
+    if (entry === undefined || scoped === undefined) throw new Error('Routed fixture declares fewer than two stacks')
+    const scopedIds = new Set(scoped.fileIds)
+    const included = plan.files.filter(file => scopedIds.has(file.id))
+    const excluded = plan.files.filter(file => !scopedIds.has(file.id))
+    expect(included.length).toBeGreaterThan(0)
+    expect(excluded.length).toBeGreaterThan(0)
+    expect(included.length + excluded.length).toBe(plan.files.length)
+
+    const listed = (): string[] => wrapper.findAll('[data-file-index]').map(row => row.attributes('title') ?? '')
+    const lists = (path: string): boolean => listed().some(title => title.includes(path))
+    expect(listed()).toHaveLength(entry.fileIds.length)
+
+    await wrapper.get(`[data-review-stack="${scoped.id}"]`).trigger('click')
+    await flushPromises()
+
+    expect(listed()).toHaveLength(included.length)
+    for (const file of included) expect(lists(file.path)).toBe(true)
+    for (const file of excluded) expect(lists(file.path)).toBe(false)
+    expect(useReviewTabsStore().records[id]?.selectedPath).toBe(included[0]?.path)
+
+    await wrapper.get('[data-review-stack="all"]').trigger('click')
+    await flushPromises()
+
+    expect(listed()).toHaveLength(plan.files.length)
+    for (const file of plan.files) expect(lists(file.path)).toBe(true)
     wrapper.unmount()
   })
 })

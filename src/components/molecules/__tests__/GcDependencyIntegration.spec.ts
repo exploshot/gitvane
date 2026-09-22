@@ -410,6 +410,6 @@ it('dismisses earlier pinned evidence during a rescan and reopens the new bundle
   await wrapper.get('[data-dependency-token]').trigger('click')
   await flushPromises()
   expect(document.querySelector('[data-security-status]')?.getAttribute('data-state')).toBe('stale')
-  expect(document.querySelector('[data-bundle-revision]')?.textContent).toContain('c'.repeat(64))
+  expect(document.querySelector('[data-dependency-popover] [data-definition-value="revision"]')?.textContent).toContain('c'.repeat(64))
   expect(commands.getDependencyInsight).not.toHaveBeenCalled()
 })

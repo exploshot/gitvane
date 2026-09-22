@@ -7,6 +7,7 @@ import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
 import { reviewSectionDiffstat } from '@/composables/useReviewSectionStats'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
+import { REVIEW_FILE_TREE_PATH_SEPARATOR } from '@/constants/reviewFileTree'
 import type { ReviewSection } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
@@ -40,12 +41,10 @@ const emit = defineEmits<{
 const label = computed(() => copy.nodeCardLabel(props.path, props.section.title, props.section.explanation))
 const anchors = computed(() => copy.sectionAnchors(props.section.changedLineRanges.length))
 const diffstat = computed(() => reviewSectionDiffstat(props.section))
-const basename = computed(() => props.path.split('/').pop() ?? props.path)
-const dirname = computed(() => {
-  const segments = props.path.split('/')
-  segments.pop()
-  return segments.join('/')
-})
+const pathSegments = computed(() => props.path.split(REVIEW_FILE_TREE_PATH_SEPARATOR))
+const basename = computed(() => pathSegments.value[pathSegments.value.length - 1] ?? props.path)
+const dirnameSegments = computed(() => pathSegments.value.slice(0, -1))
+const dirname = computed(() => dirnameSegments.value.join(REVIEW_FILE_TREE_PATH_SEPARATOR))
 const expandLabel = computed(() => copy.toggleSection(props.section.title, props.expanded))
 
 function openFullDetail(event: MouseEvent): void {
@@ -64,10 +63,10 @@ function openFullDetail(event: MouseEvent): void {
       <button type="button" class="review-canvas-surface" :aria-label="label" @click="emit('activate', section)">
         <span class="review-canvas-heading">
           <span class="review-canvas-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
-          <span class="review-canvas-basename">{{ basename }}</span>
+          <span class="review-canvas-basename" :title="basename">{{ basename }}</span>
           <GcReviewKindBadge :kind="section.changeKind" />
         </span>
-        <span class="review-canvas-title">{{ section.title }}</span>
+        <span class="review-canvas-title" :title="section.title">{{ section.title }}</span>
         <span class="review-canvas-stats">
           <GcReviewPriorityBadge :priority="section.reviewPriority" />
           <span class="review-canvas-anchors">{{ anchors }}</span>
@@ -79,8 +78,12 @@ function openFullDetail(event: MouseEvent): void {
             <GcIcon name="messageSquare" size="tiny" />{{ commentCount }}
           </span>
         </span>
-        <span class="review-canvas-explanation">{{ section.explanation }}</span>
-        <span v-if="dirname" class="review-canvas-dirname">{{ dirname }}</span>
+        <span class="review-canvas-explanation" :title="section.explanation">{{ section.explanation }}</span>
+        <span v-if="dirnameSegments.length > 0" class="review-canvas-dirname" :title="dirname"><span
+          v-for="(segment, index) in dirnameSegments"
+          :key="index"
+          class="review-canvas-dirname-segment"
+        >{{ index === 0 ? segment : `${REVIEW_FILE_TREE_PATH_SEPARATOR}${segment}` }}</span></span>
       </button>
       <div class="review-canvas-actions">
         <button
@@ -96,8 +99,8 @@ function openFullDetail(event: MouseEvent): void {
           v-if="fullDetailAvailable"
           type="button"
           class="review-canvas-open-detail"
-          aria-label="Open full diff"
-          title="Open full diff"
+          :aria-label="REVIEW_DETAIL_PANE_COPY.openFullDiff"
+          :title="REVIEW_DETAIL_PANE_COPY.openFullDiff"
           @click="openFullDetail"
         >
           <GcIcon name="maximize2" size="tiny" aria-hidden="true" />
@@ -184,12 +187,16 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-title {
   display: -webkit-box;
   overflow: hidden;
+  max-width: var(--gc-review-card-measure);
   color: var(--gc-tx);
   font-size: var(--gc-size-12_5);
   font-weight: 600;
+  hyphens: none;
   line-height: var(--gc-line-identity);
+  overflow-wrap: break-word;
+  word-break: normal;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 1;
+  -webkit-line-clamp: var(--gc-review-card-title-lines);
 }
 .review-canvas-stats { display: flex; flex-wrap: wrap; align-items: center; gap: var(--gc-size-6); }
 .review-canvas-anchors { color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
@@ -200,18 +207,32 @@ function openFullDetail(event: MouseEvent): void {
 .review-canvas-explanation {
   display: -webkit-box;
   overflow: hidden;
+  max-width: var(--gc-review-card-measure);
   color: var(--gc-tx3);
   font-size: var(--gc-size-11);
-  line-height: var(--gc-line-body);
+  hyphens: none;
+  line-height: var(--gc-line-description);
+  overflow-wrap: break-word;
+  word-break: normal;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }
 .review-canvas-dirname {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: flex;
+  flex-wrap: wrap;
+  max-width: var(--gc-review-card-measure);
+  min-width: 0;
   color: var(--gc-tx3);
   font-size: var(--gc-size-10_5);
+  line-height: var(--gc-line-description);
+  overflow-wrap: normal;
+  word-break: keep-all;
+}
+.review-canvas-dirname-segment {
+  overflow: hidden;
+  max-width: 100%;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .review-canvas-actions { display: inline-flex; flex: none; align-items: center; gap: var(--gc-size-4); padding: var(--gc-size-16) var(--gc-size-8) 0 0; }
 .review-canvas-reviewed {

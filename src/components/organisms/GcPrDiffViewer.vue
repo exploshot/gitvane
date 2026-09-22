@@ -145,6 +145,7 @@ function fileOfRow(row: ReviewFileTreeRow): ProviderChangedFile | null {
 function fileRowTitle(item: ProviderChangedFile): string {
   return item.previousPath && item.previousPath !== item.path ? `${item.previousPath} → ${item.path}` : item.path
 }
+const selectedFileHeaderTitle = computed(() => selectedFile.value ? fileRowTitle(selectedFile.value) : '')
 function rowTitle(row: ReviewFileTreeRow): string {
   const file = fileOfRow(row)
   return file === null ? row.id : fileRowTitle(file)
@@ -512,10 +513,7 @@ function downloadPatch(): void {
               class="min-w-0 truncate font-mono"
               :title="selectedFile.path"
             >
-              <template v-if="selectedFile.previousPath && selectedFile.previousPath !== selectedFile.path">
-                {{ selectedFile.previousPath }} →
-              </template>
-              {{ selectedFile.path }}
+              {{ selectedFileHeaderTitle }}
             </span>
             <span class="shrink-0 text-tx3">
               {{ reviewDiffKindLabel(selectedFile.kind) }}

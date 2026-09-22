@@ -429,3 +429,77 @@ fn completed_request_selections_are_reclaimed_without_resurrecting_active_old_wo
     drop(current);
     requests.checkpoint(&sibling).expect("sibling retains its lease");
 }
+
+const REVISION_MANIFEST_PATH: &str = "Cargo.toml";
+const REVISION_MANIFEST: &str =
+    "[package]\nname='fixture'\nversion='1.0.0'\n[dependencies]\nunicode-width='0.2'\n";
+const REVISION_BLOB_MODE: i32 = 0o100644;
+const MINIMUM_REVISION_INSIGHTS: usize = 1;
+
+fn dependency_fixture_commit(repository: &git2::Repository) -> git2::Oid {
+    let blob = repository.blob(REVISION_MANIFEST.as_bytes()).expect("manifest blob");
+    let mut builder = repository.treebuilder(None).expect("tree builder");
+    builder.insert(REVISION_MANIFEST_PATH, blob, REVISION_BLOB_MODE).expect("manifest entry");
+    let tree_oid = builder.write().expect("tree written");
+    let tree = repository.find_tree(tree_oid).expect("tree found");
+    let signature = git2::Signature::now("Dependency Test", "dependency@example.test")
+        .expect("signature created");
+    repository
+        .commit(Some("HEAD"), &signature, &signature, "fixture", &tree, &[])
+        .expect("fixture commit")
+}
+
+async fn assert_admitted_dependency_revision(path: &std::path::Path, oid: git2::Oid) {
+    let identity = repository_identity_from_directory(path).expect("repository identity");
+    let identity_text = identity.as_str().to_owned();
+    grant_repository_identity(identity, path, GrantSource::UserDialog)
+        .expect("repository admitted");
+    let admission = ngg::ipc::dispatch::repository_scope().admit(path).expect("read admission");
+    assert_eq!(admission.local(), path);
+    let selection = DependencyAnalysisScope {
+        selection_id: "admitted-revision".to_owned(),
+        generation: 1,
+        head_revision: oid.to_string(),
+        base_revision: Some(oid.to_string()),
+        ecosystems: vec![shared_types::Ecosystem::CratesIo],
+    };
+    let (base, head) = ngg::ipc::dispatch::dependency_insights::read_local(
+        admission.local().to_str().expect("UTF-8 path").to_owned(),
+        selection,
+    )
+    .await
+    .expect("admitted revision read");
+    assert!(base.len() >= MINIMUM_REVISION_INSIGHTS);
+    assert!(head.len() >= MINIMUM_REVISION_INSIGHTS);
+    assert_eq!(base, head);
+    let row =
+        head.iter().find(|row| row.identity.name == "unicode-width").expect("committed dependency");
+    assert_eq!(row.identity.manifest_path, REVISION_MANIFEST_PATH);
+    assert_eq!(row.declared.raw, "0.2");
+    assert_eq!(row.status, shared_types::DependencyInsightStatus::Unknown);
+    assert!(remove_repository_grant(&identity_text).expect("grant removed"));
+}
+
+#[tokio::test]
+async fn dependency_revision_read_uses_linked_worktree_admission_and_committed_content() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    let repository =
+        git2::Repository::init(directory.path().join("main")).expect("main repository");
+    let oid = dependency_fixture_commit(&repository);
+    let path = directory.path().join("linked");
+    repository.worktree("linked", &path, None).expect("linked worktree");
+    let path = path.canonicalize().expect("canonical linked worktree");
+    fs::write(path.join(REVISION_MANIFEST_PATH), "invalid working copy").expect("dirty manifest");
+    assert_admitted_dependency_revision(&path, oid).await;
+}
+
+#[tokio::test]
+async fn dependency_revision_read_accepts_bare_repository_without_a_working_directory() {
+    let directory = tempfile::tempdir().expect("temporary repository");
+    let path = directory.path().canonicalize().expect("canonical bare directory");
+    let repository = git2::Repository::init_bare(&path).expect("bare repository");
+    let oid = dependency_fixture_commit(&repository);
+    assert!(repository.is_bare());
+    assert!(repository.workdir().is_none());
+    assert_admitted_dependency_revision(&path, oid).await;
+}

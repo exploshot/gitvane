@@ -302,3 +302,24 @@ it('preserves unsupported empty constraints alongside normal release rows', asyn
   expect(report.insights.length).toBeGreaterThanOrEqual(2)
   expect(report.insights.map(row => row.releases.state)).toEqual(['unsupported', 'known'])
 })
+
+it('forwards a null-path review target through all four dependency commands', async () => {
+  const target: api.DependencyRepositoryTarget = { repoPath: null,
+    review: { connectionId: 'account', remoteId: 'remote', fullPath: 'owner/repo', number: 2 } }
+  const row = dependencyInsight()
+  const selector = { identity: row.identity, version: row.resolved?.version ?? null }
+  const data: DependencyInsightReport = { schemaVersion: 1, scope: dependencyScope, insights: [row],
+    provenance: [{ ecosystem: row.identity.ecosystem, provenance: row.provenance }], truncated: false }
+  mocks.getDependencyInsight.mockResolvedValue({ status: 'ok', data: row })
+  mocks.analyzeDependencies.mockResolvedValue({ status: 'ok', data })
+  mocks.scanDependenciesOnline.mockResolvedValue({ status: 'ok', data })
+  mocks.compareDependencies.mockResolvedValue({ status: 'ok', data: dependencyComparison() })
+  await api.getDependencyInsight(target, dependencyScope, selector)
+  await api.analyzeDependencies(target, dependencyScope)
+  await api.compareDependencies(target, dependencyScope)
+  await api.scanDependenciesOnline(target, dependencyScope)
+  expect(mocks.getDependencyInsight).toHaveBeenCalledWith(target, dependencyScope, selector)
+  expect(mocks.analyzeDependencies).toHaveBeenCalledWith(target, dependencyScope)
+  expect(mocks.compareDependencies).toHaveBeenCalledWith(target, dependencyScope)
+  expect(mocks.scanDependenciesOnline).toHaveBeenCalledWith(target, dependencyScope)
+})

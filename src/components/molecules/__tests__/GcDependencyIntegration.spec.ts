@@ -106,6 +106,19 @@ describe('dependency integration', () => {
     expect(committed.getComponent(GcDependencyDetailPane).text()).toContain('example')
     expect(committed.get('.diff-viewport').element).toBe(viewport)
   })
+  it.each([null, REPO])('routes PR tab analysis through its review identity with context path %s', async (repoPath) => {
+    const context: DependencyDiffContext = { repoPath, reviewTabId: TAB, headRevision: HEAD, baseRevision: BASE,
+      path: PATH, hunks: historyFile.hunks, surface: 'pr' }
+    const wrapper = mount(GcDependencyDiffInsights, { props: { context } })
+    await flushPromises()
+    expect(commands.analyzeDependencies).toHaveBeenCalledTimes(1)
+    expect(commands.analyzeDependencies).toHaveBeenCalledWith(
+      { repoPath: null, review: { connectionId: 'account', remoteId: 'remote', fullPath: 'owner/repo', number: 1 } },
+      expect.objectContaining({ headRevision: HEAD, baseRevision: BASE }),
+    )
+    expect(wrapper.get('[role="status"]').attributes('data-state')).toBe('unknown')
+    expect(commands.resolveReviewTabRepository).not.toHaveBeenCalled()
+  })
   it('history_view_labels_findings_checked_against_current_advisories', async () => {
     const wrapper = history()
     await flushPromises()

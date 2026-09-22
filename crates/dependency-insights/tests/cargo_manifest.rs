@@ -417,3 +417,48 @@ fn cargo_dotted_inline_and_full_dependency_tables_preserve_spans_and_inheritance
     }
     assert!(analyzed >= MIN_ANALYZED_DECLARATIONS);
 }
+
+#[test]
+fn revision_workspace_and_member_anchors_point_into_their_own_manifests() {
+    const ROOT_PATH: &str = "Cargo.toml";
+    const MEMBER_PATH: &str = "crates/member/Cargo.toml";
+    const MINIMUM_WORKSPACE_INSIGHTS: usize = 4;
+    let documents = std::collections::BTreeMap::from([
+        (ROOT_PATH.to_owned(), WORKSPACE.as_bytes().to_vec()),
+        (MEMBER_PATH.to_owned(), MEMBER.as_bytes().to_vec()),
+        ("Cargo.lock".to_owned(), LOCK.as_bytes().to_vec()),
+    ]);
+    let rows =
+        dependency_insights::revision::analyze(&documents, &[shared_types::Ecosystem::CratesIo])
+            .expect("workspace revision");
+    assert!(rows.len() >= MINIMUM_WORKSPACE_INSIGHTS);
+    let root = rows
+        .iter()
+        .find(|row| row.identity.manifest_path == ROOT_PATH && row.identity.name == "serde")
+        .expect("workspace declaration");
+    let member = rows
+        .iter()
+        .find(|row| row.identity.manifest_path == MEMBER_PATH && row.identity.name == "serde")
+        .expect("inherited declaration");
+    assert_eq!(root.declared.raw, member.declared.raw);
+    assert_eq!(member.declared.kind, ConstraintKind::Inherited);
+    let root_span = root.declared.span.expect("root span");
+    let member_span = member.declared.span.expect("member span");
+    assert_eq!(&WORKSPACE[root_span.byte_start as usize..root_span.byte_end as usize], "\"1\"");
+    assert_eq!(
+        &MEMBER[member_span.byte_start as usize..member_span.byte_end as usize],
+        "{ workspace = true, features = [\"alloc\"], optional = true }"
+    );
+    for row in &rows {
+        let text =
+            std::str::from_utf8(documents.get(&row.identity.manifest_path).expect("own document"))
+                .expect("UTF-8 fixture");
+        let span = row.declared.span.expect("declaration span");
+        let prefix = &text[..span.byte_start as usize];
+        assert_eq!(span.line as usize, prefix.bytes().filter(|byte| *byte == b'\n').count() + 1);
+        assert_eq!(
+            span.column as usize,
+            prefix.len() - prefix.rfind('\n').map_or(0, |offset| offset + 1) + 1
+        );
+    }
+}

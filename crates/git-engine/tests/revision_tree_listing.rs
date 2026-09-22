@@ -351,3 +351,36 @@ fn reading_manifest_blob_bytes_at_an_older_revision_returns_the_older_bytes() {
     assert_eq!(newer_bytes, Some(MANIFEST_BODY_B.as_bytes().to_vec()));
     assert_ne!(older_bytes, newer_bytes);
 }
+
+#[test]
+fn bare_repository_reads_manifest_bytes_at_an_exact_revision_without_a_workdir() {
+    let directory = tempfile::tempdir().expect("temporary bare repository");
+    let repository = Repository::init_bare(directory.path()).expect("bare repository");
+    let blob = repository.blob(MANIFEST_BODY_A.as_bytes()).expect("manifest blob");
+    let mut builder = repository.treebuilder(None).expect("tree builder");
+    builder.insert(PACKAGE_JSON, blob, REGULAR_FILE_MODE as i32).expect("manifest entry");
+    let oid = commit_tree_directly(&repository, builder.write().expect("tree written"), "fixture");
+    assert!(repository.workdir().is_none());
+    let source = RevisionBlobSource::open(directory.path().to_str().expect("UTF-8 path"))
+        .expect("bare revision source");
+    let reader = source.revision(&oid.to_string()).expect("exact revision");
+    let listing = reader
+        .list_blob_paths_by_name(&manifest_name_set(&[PACKAGE_JSON]))
+        .expect("manifest listing");
+    assert!(!listing.paths.is_empty());
+    assert!(listing.entries_walked >= listing.paths.len());
+    assert_eq!(listing.paths, [PACKAGE_JSON]);
+    assert_eq!(
+        reader.read_blob_bytes(PACKAGE_JSON).expect("blob read"),
+        Some(MANIFEST_BODY_A.as_bytes().to_vec())
+    );
+}
+
+#[test]
+fn revision_source_rejects_git_directory_of_a_repository_with_a_workdir() {
+    let (_directory, repository) = init_repo();
+    assert!(matches!(
+        RevisionBlobSource::open(repository.path().to_str().expect("UTF-8 Git directory")),
+        Err(Error::Validation { .. })
+    ));
+}

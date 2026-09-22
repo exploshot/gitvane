@@ -311,3 +311,30 @@ it('a pending exact lookup cannot overwrite refreshed selected evidence', async 
   expect(store.detail.data).toEqual(row)
   expect(store.detail.status).toBe('stale')
 })
+
+it('preserves a PR review identity without a local path for details comparison and scans', async () => {
+  const selection = dependencySelection()
+  const review = { connectionId: 'account', remoteId: 'remote', fullPath: 'owner/repo', number: 2 }
+  selection.target = { repoPath: null, review: { ...review } }
+  const row = dependencyInsight()
+  vi.mocked(api.getDependencyInsight).mockResolvedValue(row)
+  vi.mocked(api.compareDependencies).mockResolvedValue(dependencyComparison())
+  const store = useDependencyInsightsStore()
+  await store.select(selection)
+  if (selection.target.review === null || store.selection === null) throw new Error('Review selection required')
+  selection.target.review.number += 1
+  const data: DependencyInsightReport = { schemaVersion: 1, scope: store.selection.scope, insights: [row],
+    provenance: [{ ecosystem: row.identity.ecosystem, provenance: row.provenance }], truncated: false }
+  vi.mocked(api.analyzeDependencies).mockResolvedValue(data)
+  vi.mocked(api.scanDependenciesOnline).mockResolvedValue(data)
+  await store.compare()
+  await store.analyze()
+  await store.analyze(true)
+  const target = { repoPath: null, review }
+  expect(api.getDependencyInsight).toHaveBeenCalledWith(target, store.selection.scope,
+    { identity: row.identity, version: selection.version })
+  expect(api.compareDependencies).toHaveBeenCalledWith(target, store.selection.scope)
+  expect(api.analyzeDependencies).toHaveBeenCalledWith(target, store.selection.scope)
+  expect(api.scanDependenciesOnline).toHaveBeenCalledWith(target, store.selection.scope)
+  expect(store.selection.target).toEqual(target)
+})

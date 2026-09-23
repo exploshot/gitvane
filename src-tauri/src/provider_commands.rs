@@ -74,14 +74,6 @@ impl Adapter {
         }
     }
 
-    pub(crate) async fn observed_change_request(
-        &self,
-        repository: &identity::RepositoryIdentity,
-        number: u64,
-    ) -> Result<domain::ChangeRequest, Error> {
-        self.request(repository, number).await
-    }
-
     pub(crate) async fn list_all_native_stacks(
         &self,
         repository: &identity::RepositoryIdentity,
@@ -102,7 +94,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.create_stack(repository, numbers).await,
             Self::GitLab(_) => Err(Error::Provider {
-                provider: "GitLab".to_string(),
+                provider: identity::ProviderKind::GitLab.label().to_string(),
                 detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
             }),
         }
@@ -117,7 +109,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.add_to_stack(repository, stack_number, number).await,
             Self::GitLab(_) => Err(Error::Provider {
-                provider: "GitLab".to_string(),
+                provider: identity::ProviderKind::GitLab.label().to_string(),
                 detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
             }),
         }
@@ -132,7 +124,7 @@ impl Adapter {
         match self {
             Self::GitHub(adapter) => adapter.unstack(repository, stack_number, number).await,
             Self::GitLab(_) => Err(Error::Provider {
-                provider: "GitLab".to_string(),
+                provider: identity::ProviderKind::GitLab.label().to_string(),
                 detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
             }),
         }
@@ -232,7 +224,7 @@ impl Adapter {
             Self::GitLab(adapter) => adapter.list_change_requests(repository, cursor).await,
         }
     }
-    async fn request(
+    pub(crate) async fn request(
         &self,
         repository: &identity::RepositoryIdentity,
         number: u64,

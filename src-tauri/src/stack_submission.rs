@@ -28,7 +28,8 @@ const PREVIEW_COMMAND: &str = "preview_stack_submission";
 const CONFIRM_COMMAND: &str = "confirm_stack_submission";
 const STACK_NOT_FOUND: &str = "stack is not present in the local store";
 const REPOSITORY_NOT_CACHED: &str = "bound provider repository is not cached";
-const REMOTE_NOT_UNIQUE: &str = "stack submission requires one matching push remote";
+const PREFERRED_REMOTE: &str = "origin";
+const REMOTE_PUSH_URL: &str = "submission_remote_push_url";
 const CLOCK_OPERATION: &str = "stack_submission_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const SUBMISSION_REJECTED: &str = "stack submission stopped on a rejected write";
@@ -43,7 +44,7 @@ struct BoundRepository {
     full_path: String,
 }
 
-type BoundRepositories = BTreeMap<ProviderRepositoryKey, BoundRepository>;
+type BoundRepositories = BTreeMap<(String, ProviderRepositoryKey), BoundRepository>;
 
 fn rejected(reason: StackRejection) -> Error {
     Error::Stack { reason }
@@ -131,66 +132,76 @@ async fn bound_repositories(
                     account_id: account_id.clone(),
                 })
             })?;
-        let connection = provider.connection(&account.connection_id).await.map_err(|_| {
-            rejected(StackRejection::StackSubmissionProviderAccountUnavailable {
-                account_id: account_id.clone(),
-            })
-        })?;
+        let connection = provider.connection(&account.connection_id).await?;
         let record_id = store::RecordId::parse(&account_id)?;
         let record = store
             .find_provider_repository_by_remote_id(record_id, key.remote_repository_id.clone())
             .await?
-            .ok_or_else(|| Error::Validation { reason: REPOSITORY_NOT_CACHED.to_string() })?;
+            .ok_or_else(|| Error::RecordNotFound {
+                table: store::PROVIDER_REPOSITORY_TABLE,
+                detail: REPOSITORY_NOT_CACHED.to_string(),
+            })?;
         let identity = RepositoryIdentity::new(
             connection.adapter.scope().clone(),
             RemoteRepositoryId::new(&key.remote_repository_id)?,
             RepositoryLocator::parse(&record.full_path)?,
         );
         let host = connection.adapter.scope().instance().web_origin().host().to_string();
-        if repositories
-            .insert(
-                key,
-                BoundRepository { connection, identity, host, full_path: record.full_path },
-            )
-            .is_some()
-        {
-            return Err(stale(stack));
-        }
+        repositories.insert(
+            (account_id, key),
+            BoundRepository { connection, identity, host, full_path: record.full_path },
+        );
     }
     Ok(repositories)
 }
 
-fn remote_name(repo_path: &str, repositories: &BoundRepositories) -> shared_errors::Result<String> {
+fn remote_name(
+    repo_path: &str,
+    stack: &Stack,
+    repositories: &BoundRepositories,
+) -> shared_errors::Result<String> {
     let remotes = git_engine::list_remotes(repo_path)?;
-    if remotes.len() == 1 {
-        let remote = &remotes[0];
-        if remote.sanitized_url.starts_with('/') || remote.sanitized_url.starts_with("file://") {
-            return Ok(remote.name.clone());
-        }
-        let identity = providers::parse_remote_repository_identity(&remote.sanitized_url)?;
-        if repositories.is_empty()
-            || repositories.values().any(|bound| {
-                bound.host == identity.host() && bound.full_path == identity.full_path()
-            })
-        {
-            return Ok(remote.name.clone());
-        }
-        return Err(Error::Validation { reason: REMOTE_NOT_UNIQUE.to_string() });
+    if repositories.is_empty() {
+        return remotes
+            .iter()
+            .find(|remote| remote.name == PREFERRED_REMOTE)
+            .or_else(|| remotes.first())
+            .map(|remote| remote.name.clone())
+            .ok_or_else(|| stale(stack));
     }
+    let repository = git2::Repository::open(repo_path)
+        .map_err(|error| Error::Git { operation: REMOTE_PUSH_URL, detail: error.to_string() })?;
     let mut matches = Vec::new();
     for remote in &remotes {
-        let identity = providers::parse_remote_repository_identity(&remote.sanitized_url)?;
-        if repositories
-            .values()
-            .any(|bound| bound.host == identity.host() && bound.full_path == identity.full_path())
-        {
-            matches.push(remote.name.clone());
+        let configured = repository.find_remote(&remote.name).map_err(|error| Error::Git {
+            operation: REMOTE_PUSH_URL,
+            detail: error.to_string(),
+        })?;
+        let push_url = configured.pushurl().map_err(|error| Error::Git {
+            operation: REMOTE_PUSH_URL,
+            detail: error.to_string(),
+        })?;
+        let url = match push_url {
+            Some(url) => url,
+            None => &remote.sanitized_url,
+        };
+        match providers::parse_remote_repository_identity(url) {
+            Ok(identity)
+                if repositories.values().all(|bound| {
+                    bound.host == identity.host() && bound.full_path == identity.full_path()
+                }) =>
+            {
+                matches.push(remote.name.clone())
+            }
+            Ok(_) => {}
+            Err(Error::Validation { .. }) => {}
+            Err(error) => return Err(error),
         }
     }
     if matches.len() != 1 {
-        return Err(Error::Validation { reason: REMOTE_NOT_UNIQUE.to_string() });
+        return Err(stale(stack));
     }
-    matches.pop().ok_or_else(|| Error::Validation { reason: REMOTE_NOT_UNIQUE.to_string() })
+    matches.pop().ok_or_else(|| stale(stack))
 }
 
 fn bound_for<'a>(
@@ -201,17 +212,11 @@ fn bound_for<'a>(
         provider: binding.provider,
         remote_repository_id: binding.remote_repository_id.clone(),
     };
-    let bound = repositories.get(&key).ok_or_else(|| {
+    repositories.get(&(binding.account_id.clone(), key)).ok_or_else(|| {
         rejected(StackRejection::StackSubmissionProviderAccountUnavailable {
             account_id: binding.account_id.clone(),
         })
-    })?;
-    if bound.connection.account.kind != binding.provider {
-        return Err(rejected(StackRejection::StackSubmissionProviderAccountUnavailable {
-            account_id: binding.account_id.clone(),
-        }));
-    }
-    Ok(bound)
+    })
 }
 
 fn stack_member_state(state: StackPullRequestState) -> ProviderRequestState {
@@ -242,7 +247,7 @@ async fn observed_provider_state(
         let request = bound
             .connection
             .adapter
-            .observed_change_request(&bound.identity, binding.change_request_number)
+            .request(&bound.identity, binding.change_request_number)
             .await?;
         if request.number != binding.change_request_number
             || request.head_oid != binding.last_seen_head_oid
@@ -264,7 +269,11 @@ async fn observed_provider_state(
         });
     }
     let mut native_stack_repositories = Vec::new();
-    for (key, bound) in repositories {
+    let mut seen_native_repositories = BTreeSet::new();
+    for ((_, key), bound) in repositories {
+        if !seen_native_repositories.insert(key.clone()) {
+            continue;
+        }
         let support = match bound.connection.adapter.list_all_native_stacks(&bound.identity).await?
         {
             CapabilityOutcome::Available(stacks) => {
@@ -311,7 +320,7 @@ pub async fn preview_stack_submission_impl(
         load_stack(store, &identity, request.stack_id.as_str()).await.map_err(IpcError::from)?;
     repository_identity(&stack, &identity, PREVIEW_COMMAND).map_err(IpcError::from)?;
     let repositories = bound_repositories(store, provider, &stack).await.map_err(IpcError::from)?;
-    let remote = remote_name(&request.repo_path, &repositories).map_err(IpcError::from)?;
+    let remote = remote_name(&request.repo_path, &stack, &repositories).map_err(IpcError::from)?;
     let observed = observed_provider_state(&stack, &repositories).await.map_err(IpcError::from)?;
     let repo_path = request.repo_path;
     let credentials = Arc::clone(credentials);
@@ -458,6 +467,8 @@ fn terminalize_orphan(
         }));
     }
     let mut journal = SqlStackOperationJournal::new(Arc::clone(store), identity.to_string());
+    let has_dispatching_step =
+        operation.steps.iter().any(|step| step.state == StackStepState::Dispatching);
     for step in &operation.steps {
         if step.state == StackStepState::Dispatching {
             journal.set_step_state(
@@ -473,7 +484,11 @@ fn terminalize_orphan(
         &StackOperationState::Failed { detail: SUBMISSION_INTERRUPTED.to_string() },
         now_unix_ms()?,
     )?;
-    Err(rejected(StackRejection::StackSubmissionInterrupted { operation_id: id }))
+    if has_dispatching_step {
+        Err(rejected(StackRejection::StackSubmissionInterrupted { operation_id: id }))
+    } else {
+        Ok(())
+    }
 }
 
 fn action_bindings(action: &StackSubmissionAction) -> Vec<StackProviderBinding> {
@@ -522,11 +537,80 @@ fn provider_outcome<T>(
             ActionResult::Applied
         }
         Ok(WriteOutcome::Uncertain { .. }) => ActionResult::Uncertain,
-        Err(Error::Provider { .. }) => {
+        Err(Error::Provider { .. } | Error::Validation { .. } | Error::RateLimited { .. }) => {
             ActionResult::Rejected(StackSubmissionRejection::Provider { action: action.clone() })
         }
-        Err(_) => ActionResult::Uncertain,
+        Err(Error::ProviderResponse { status_code: 400..=499, .. }) => {
+            ActionResult::Rejected(StackSubmissionRejection::Provider { action: action.clone() })
+        }
+        Err(error) => classify_action_error(error, action),
     }
+}
+
+fn classify_action_error(error: Error, action: &StackSubmissionAction) -> ActionResult {
+    match error {
+        Error::MissingCredential { .. }
+        | Error::Authentication { .. }
+        | Error::PushRejected { .. }
+        | Error::PushNonFastForward { .. }
+        | Error::Validation { .. }
+        | Error::Stack { .. }
+        | Error::Provider { .. }
+        | Error::RateLimited { .. }
+        | Error::ProviderResponse { status_code: 400..=499, .. } => {
+            ActionResult::Rejected(StackSubmissionRejection::Provider { action: action.clone() })
+        }
+        _ => ActionResult::Uncertain,
+    }
+}
+
+fn record_pushed_binding(
+    store: &store::SqlStore,
+    repository_identity: &str,
+    stack: &Stack,
+    layer: &shared_types::StackSubmissionLayer,
+) -> shared_errors::Result<()> {
+    let Some(binding) = &layer.provider_binding else { return Ok(()) };
+    let mut stored = block_on(
+        store
+            .load_stack_with_import(stack.id.as_str().to_string(), repository_identity.to_string()),
+    )?
+    .ok_or_else(|| Error::RecordNotFound {
+        table: store::STACK_TABLE,
+        detail: stack.id.as_str().to_string(),
+    })?;
+    let node = stored
+        .stack
+        .nodes
+        .iter_mut()
+        .find(|node| node.branch_name == layer.branch_name)
+        .ok_or_else(|| stale(stack))?;
+    let current = node.provider_binding.as_mut().ok_or_else(|| stale(stack))?;
+    if current.account_id != binding.account_id
+        || current.remote_repository_id != binding.remote_repository_id
+        || current.change_request_number
+            != i64::try_from(binding.change_request_number).map_err(|_| stale(stack))?
+    {
+        return Err(stale(stack));
+    }
+    current.last_seen_head_oid = store::CommitOid::parse(&layer.tip_oid)?;
+    stored.stack.updated_at_unix_ms = now_unix_ms()?;
+    match stored.import {
+        Some(import) => block_on(store.import_stack(stored.stack, import)),
+        None => block_on(store.write_stack(stored.stack)),
+    }
+}
+
+fn record_pushed_bindings(
+    store: &store::SqlStore,
+    repository_identity: &str,
+    stack: &Stack,
+    layers: &[shared_types::StackSubmissionLayer],
+) -> shared_errors::Result<()> {
+    for layer in layers {
+        record_pushed_binding(store, repository_identity, stack, layer)?;
+    }
+    Ok(())
 }
 
 fn run_action(
@@ -656,7 +740,7 @@ fn execute_one(
         credentials,
     ) {
         Ok(result) => result,
-        Err(_) => ActionResult::Uncertain,
+        Err(error) => classify_action_error(error, action),
     };
     let state = match &result {
         ActionResult::Applied => StackStepState::Applied,
@@ -679,21 +763,20 @@ pub async fn confirm_stack_submission_impl(
     dispatch::run_resumable_repository_stack_mutation(
         route,
         request.repo_path,
-        Some(job),
-        move |canonical, _context| {
+        Some(job.clone()),
+        move |canonical, context| {
             let repo_path = path_to_string(&canonical)?;
             let identity = path_to_string(&git_engine::repository_identity(&repo_path)?)?;
             let stack = block_on(load_stack(&store, &identity, preview.stack_id.as_str()))?;
             repository_identity(&stack, &identity, CONFIRM_COMMAND)?;
             terminalize_orphan(&store, &identity, &stack)?;
             let repositories = block_on(bound_repositories(&store, &provider, &stack))?;
-            let expected_remote = remote_name(&repo_path, &repositories)?;
+            let expected_remote = remote_name(&repo_path, &stack, &repositories)?;
             let repository = git_engine::StackRepository::open(
                 &repo_path,
                 git_engine::STACK_ANCESTRY_MAX_COMMITS,
             )?;
-            let validated =
-                git_engine::validate_stack(&stack, &repository).map_err(|_| stale(&stack))?;
+            let validated = git_engine::validate_stack(&stack, &repository)?;
             let projection = git_engine::project_for_providers(&validated);
             let observed = block_on(observed_provider_state(&stack, &repositories))?;
             let sync = git_engine::diff_against_observed(&validated, &projection, &observed)?;
@@ -705,16 +788,28 @@ pub async fn confirm_stack_submission_impl(
                 &preview,
                 &expected_remote,
             )?;
-            if preview.repository_identity != identity {
-                return Err(stale(&stack));
-            }
             let id = StackOperationId::new(store::RecordId::generate()?.as_str().to_string());
             let operation = operation_for(&preview, id.clone())?;
-            let mut journal = SqlStackOperationJournal::new(Arc::clone(&store), identity);
+            let mut journal = SqlStackOperationJournal::new(Arc::clone(&store), identity.clone());
             journal.begin(&operation)?;
             let mut confirmed = Vec::new();
+            let mut pushed_layers = Vec::new();
             let mut provider_index = 0usize;
             for (index, action) in preview.planned_actions.iter().enumerate() {
+                if context.cancellation_requested()? {
+                    journal.transition(
+                        &id,
+                        &StackOperationState::Failed { detail: SUBMISSION_INTERRUPTED.to_string() },
+                        now_unix_ms()?,
+                    )?;
+                    record_pushed_bindings(&store, &identity, &stack, &pushed_layers)?;
+                    context.complete_safe_point_cancellation()?;
+                    return Err(Error::JobCancelled {
+                        query_key: job.query_key.clone(),
+                        sequence: job.sequence,
+                        reason: SUBMISSION_INTERRUPTED.to_string(),
+                    });
+                }
                 let ordinal = u32::try_from(index)
                     .map_err(|_| Error::Validation { reason: STEP_MISMATCH.to_string() })?;
                 let sync_step = if matches!(action, StackSubmissionAction::LeasePush { .. }) {
@@ -738,6 +833,9 @@ pub async fn confirm_stack_submission_impl(
                 )?;
                 match result {
                     ActionResult::Applied => {
+                        if let StackSubmissionAction::LeasePush { layer, .. } = action {
+                            pushed_layers.push(layer.clone());
+                        }
                         confirmed.push(action.clone());
                     }
                     ActionResult::Rejected(first_rejection) => {
@@ -748,6 +846,7 @@ pub async fn confirm_stack_submission_impl(
                             },
                             now_unix_ms()?,
                         )?;
+                        record_pushed_bindings(&store, &identity, &stack, &pushed_layers)?;
                         return Ok(StackSubmissionReceipt {
                             operation_id: id,
                             outcome: StackSubmissionOutcome::Rejected {
@@ -767,6 +866,7 @@ pub async fn confirm_stack_submission_impl(
                             },
                             now_unix_ms()?,
                         )?;
+                        record_pushed_bindings(&store, &identity, &stack, &pushed_layers)?;
                         return Ok(StackSubmissionReceipt {
                             operation_id: id,
                             outcome: StackSubmissionOutcome::Uncertain {
@@ -782,6 +882,7 @@ pub async fn confirm_stack_submission_impl(
                 }
             }
             journal.transition(&id, &StackOperationState::Completed, now_unix_ms()?)?;
+            record_pushed_bindings(&store, &identity, &stack, &pushed_layers)?;
             Ok(StackSubmissionReceipt {
                 operation_id: id,
                 outcome: StackSubmissionOutcome::Completed,

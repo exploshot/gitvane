@@ -267,7 +267,7 @@ class LaneWiring(unittest.TestCase):
         self.assertGreater(len(runners), 0)
         self.assertEqual(set(runners), set(names))
         self.assertIn(
-            'let rust = this.withLaneRunId(this.rustToolchainContainer(source), runId)',
+            'let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)',
             body,
         )
         self.assertEqual(runners.get('rust'), 'rust.stdout()')
@@ -275,7 +275,7 @@ class LaneWiring(unittest.TestCase):
             if name == 'rust':
                 continue
             with self.subTest(lane=name):
-                self.assertRegex(expression, r'^this\.\w+\(source, runId\)$')
+                self.assertRegex(expression, r'^this\.\w+\(source, runId(?:, sizing\.cargoJobs)?\)$')
 
     def test_the_hook_lane_runs_the_guard_suites_in_the_container_with_git(self):
         lane = re.search(r'async hookTests\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)

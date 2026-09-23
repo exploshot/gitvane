@@ -35,7 +35,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
     def test_each_capacity_probe_has_a_unique_cache_key(self):
         source = SOURCE.read_text()
         probe = self.method(source, 'engineCapacity')
-        self.assertIn('this.capacityProbeSequence += 1', probe)
+        self.assertIn('${Date.now()}-${Math.random()}', probe)
+        self.assertNotIn('capacityProbeSequence', source)
         self.assertIn('.withEnvVariable(CAPACITY_PROBE_RUN_ID_VARIABLE, probeRunId)', probe)
         self.assertLess(probe.index('CAPACITY_PROBE_RUN_ID_VARIABLE'), probe.index("'--capacity'"))
         self.assertEqual(source.count("'tools/ci/resource_observation.py'"), 1)

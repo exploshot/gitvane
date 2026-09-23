@@ -106,11 +106,9 @@ function remoteLiveTestExecutablePath(buildLog: string, testName: string): strin
 
 @object()
 export class Ci {
-  private capacityProbeSequence = 0
 
   private async engineCapacity(source: Directory, runId: string = ''): Promise<EngineCapacity> {
-    this.capacityProbeSequence += 1
-    const probeRunId = `${runId}-${Date.now()}-${this.capacityProbeSequence}`
+    const probeRunId = `${runId}-${Date.now()}-${Math.random()}`
     const output = await dag.container().from(YOUTRACK_IMAGE)
       .withFile(CAPACITY_PROBE_PATH, source.file(RESOURCE_OBSERVATION_PATH))
       .withEnvVariable(CAPACITY_PROBE_RUN_ID_VARIABLE, probeRunId)

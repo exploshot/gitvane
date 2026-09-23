@@ -6,7 +6,7 @@ use git_engine::StackOperationJournal;
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::dto::{ChangeRequestState, StackPullRequestState, WriteOutcome};
 use providers::contract::identity::{RemoteRepositoryId, RepositoryIdentity, RepositoryLocator};
-use shared_errors::{Error, StackRejection};
+use shared_errors::{DispatchPhase, Error, StackRejection};
 use shared_types::provider::ProviderRequestState;
 use shared_types::{
     ConfirmStackSubmissionRequest, JobId, ProviderRepositoryKey, Stack, StackOperation,
@@ -35,6 +35,9 @@ const SUBMISSION_REJECTED: &str = "stack submission stopped on a rejected write"
 const SUBMISSION_UNCERTAIN: &str = "stack submission write delivery is uncertain";
 const SUBMISSION_INTERRUPTED: &str = "stack submission was interrupted while dispatching";
 const STEP_MISMATCH: &str = "submission action does not match its observed provider step";
+const PROVIDER_CLIENT_ERROR_MIN: u16 = 400;
+const PROVIDER_CLIENT_ERROR_MAX: u16 = 499;
+const PROVIDER_REQUEST_TIMEOUT: u16 = 408;
 
 struct BoundRepository {
     connection: Arc<Connection>,
@@ -523,36 +526,38 @@ fn provider_outcome<T>(
             ActionResult::Applied
         }
         Ok(WriteOutcome::Uncertain { .. }) => ActionResult::Uncertain,
-        Err(Error::Provider { .. } | Error::Validation { .. } | Error::RateLimited { .. }) => {
-            ActionResult::Rejected(Box::new(StackSubmissionRejection::Provider {
-                action: action.clone(),
-            }))
-        }
-        Err(Error::ProviderResponse { status_code: 400..=499, .. }) => {
-            ActionResult::Rejected(Box::new(StackSubmissionRejection::Provider {
-                action: action.clone(),
-            }))
-        }
         Err(error) => classify_action_error(error, action),
     }
 }
 
 fn classify_action_error(error: Error, action: &StackSubmissionAction) -> ActionResult {
     match error {
-        Error::MissingCredential { .. }
-        | Error::Authentication { .. }
-        | Error::PushRejected { .. }
-        | Error::PushNonFastForward { .. }
-        | Error::Validation { .. }
-        | Error::Stack { .. }
-        | Error::Provider { .. }
-        | Error::RateLimited { .. }
-        | Error::ProviderResponse { status_code: 400..=499, .. } => {
+        Error::Dispatch { phase: DispatchPhase::PreSend, .. } => {
+            ActionResult::Rejected(Box::new(StackSubmissionRejection::Provider {
+                action: action.clone(),
+            }))
+        }
+        Error::Dispatch { phase: DispatchPhase::PostSend, source }
+            if definite_post_send_refusal(&source) =>
+        {
             ActionResult::Rejected(Box::new(StackSubmissionRejection::Provider {
                 action: action.clone(),
             }))
         }
         _ => ActionResult::Uncertain,
+    }
+}
+
+fn definite_post_send_refusal(error: &Error) -> bool {
+    match error {
+        Error::PushRejected { .. }
+        | Error::PushNonFastForward { .. }
+        | Error::RateLimited { .. } => true,
+        Error::ProviderResponse { status_code, .. } => {
+            (PROVIDER_CLIENT_ERROR_MIN..=PROVIDER_CLIENT_ERROR_MAX).contains(status_code)
+                && *status_code != PROVIDER_REQUEST_TIMEOUT
+        }
+        _ => false,
     }
 }
 

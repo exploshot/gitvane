@@ -19,7 +19,7 @@ use reqwest::{
     Method, Request, StatusCode,
 };
 use serde_json::{json, Value};
-use shared_errors::Error;
+use shared_errors::{DispatchPhase, Error};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const MOVED_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -362,7 +362,9 @@ async fn github_create_stack_rejects_cross_fork_pull_request() {
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let error = adapter.create_stack(&identity(&scope), &[7]).await.unwrap_err();
     match error {
-        Error::Provider { detail, .. } => assert!(detail.contains("fork")),
+        Error::Dispatch { phase: DispatchPhase::PreSend, source } => {
+            assert!(matches!(*source, Error::Provider { detail, .. } if detail.contains("fork")));
+        }
         other => panic!("expected a typed provider error, got {other:?}"),
     }
     transport.assert_exhausted(2);
@@ -418,7 +420,7 @@ async fn github_create_stack_confirms_after_matching_readback() {
 }
 
 #[tokio::test]
-async fn github_create_stack_readback_membership_mismatch_is_rejected_without_retry() {
+async fn github_create_stack_readback_membership_mismatch_is_post_send_without_retry() {
     let scope = account_scope(ProviderKind::GitHub);
     let stack = github_stack(1, "main", vec![stack_pull_ref(7)]);
     let transport = ScriptedTransport::new(vec![
@@ -431,7 +433,7 @@ async fn github_create_stack_readback_membership_mismatch_is_rejected_without_re
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let error = adapter.create_stack(&identity(&scope), &[7]).await.unwrap_err();
-    assert!(matches!(error, Error::Provider { .. }));
+    assert!(matches!(error, Error::Dispatch { phase: DispatchPhase::PostSend, .. }));
     transport.assert_exhausted(6);
 }
 
@@ -470,7 +472,7 @@ async fn github_add_to_stack_confirms_after_matching_readback() {
 }
 
 #[tokio::test]
-async fn github_add_to_stack_readback_missing_member_is_rejected_without_retry() {
+async fn github_add_to_stack_readback_missing_member_is_post_send_without_retry() {
     let scope = account_scope(ProviderKind::GitHub);
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
@@ -482,7 +484,7 @@ async fn github_add_to_stack_readback_missing_member_is_rejected_without_retry()
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let error = adapter.add_to_stack(&identity(&scope), 1, 8).await.unwrap_err();
-    assert!(matches!(error, Error::Provider { .. }));
+    assert!(matches!(error, Error::Dispatch { phase: DispatchPhase::PostSend, .. }));
     transport.assert_exhausted(6);
 }
 
@@ -502,7 +504,7 @@ async fn github_unstack_confirms_after_readback_without_the_member() {
 }
 
 #[tokio::test]
-async fn github_unstack_readback_still_listing_the_member_is_rejected_without_retry() {
+async fn github_unstack_readback_still_listing_the_member_is_post_send_without_retry() {
     let scope = account_scope(ProviderKind::GitHub);
     let stack = github_stack(1, "main", vec![stack_pull_ref(7)]);
     let transport = ScriptedTransport::new(vec![
@@ -513,7 +515,7 @@ async fn github_unstack_readback_still_listing_the_member_is_rejected_without_re
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let error = adapter.unstack(&identity(&scope), 1, 7).await.unwrap_err();
-    assert!(matches!(error, Error::Provider { .. }));
+    assert!(matches!(error, Error::Dispatch { phase: DispatchPhase::PostSend, .. }));
     transport.assert_exhausted(4);
 }
 

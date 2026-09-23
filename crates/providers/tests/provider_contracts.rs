@@ -34,7 +34,7 @@ use reqwest::{
     Method, Request, StatusCode, Url,
 };
 use serde_json::{json, Value};
-use shared_errors::{Error, Result};
+use shared_errors::{DispatchPhase, Error, Result};
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -639,11 +639,29 @@ async fn a_never_sent_write_is_a_definite_error_not_uncertain() {
         ScriptedTransport::new(vec![Err(TransportFault::new(ConnectionFailure::Trust))]);
     let client =
         client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
-    assert!(client
-        .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
-        .await
-        .is_err());
+    assert!(matches!(
+        client
+            .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+            .await,
+        Err(Error::Dispatch { phase: DispatchPhase::PreSend, .. })
+    ));
     transport.assert_exhausted(1);
+}
+
+#[tokio::test]
+async fn answered_write_errors_carry_post_send_phase() {
+    let statuses = [StatusCode::BAD_REQUEST, StatusCode::REQUEST_TIMEOUT];
+    assert!(!statuses.is_empty());
+    for status in statuses {
+        let transport = ScriptedTransport::new(vec![response_with(status, &[])]);
+        let client =
+            client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
+        let outcome = client
+            .post(&["projects", "42", "merge_requests", "7", "notes"], json!({"body":"review"}))
+            .await;
+        assert!(matches!(outcome, Err(Error::Dispatch { phase: DispatchPhase::PostSend, .. })));
+        transport.assert_exhausted(1);
+    }
 }
 
 #[tokio::test]

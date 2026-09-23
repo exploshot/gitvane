@@ -19,7 +19,7 @@ use reqwest::{
     Method, Request, StatusCode, Url,
 };
 use serde_json::Value;
-use shared_errors::{Error, Result};
+use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::pull_request_inbox::{ConditionalValidatorRecord, PrInboxBucket};
 
 use crate::contract::{
@@ -893,11 +893,17 @@ impl ApiClient {
         segments: &[&str],
         payload: Value,
     ) -> Result<WriteOutcome<Value>> {
-        let url = self.credential.origin().resolve(segments, &[])?;
+        let url = self
+            .credential
+            .origin()
+            .resolve(segments, &[])
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         let bytes = serde_json::to_vec(&payload)
-            .map_err(|_| invalid("provider request could not be encoded"))?;
+            .map_err(|_| invalid("provider request could not be encoded"))
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         if bytes.len() > MAX_REQUEST_BYTES {
-            return Err(invalid("provider request exceeds its size limit"));
+            return Err(invalid("provider request exceeds its size limit")
+                .with_dispatch_phase(DispatchPhase::PreSend));
         }
         let attempted = match self.attempt(method, url, Some(bytes)).await {
             Ok(attempted) => attempted,
@@ -907,7 +913,8 @@ impl ApiClient {
         if status_delivery(response.status) == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
-        self.check_status(&response)?;
+        self.check_status(&response)
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
         match decode_response(&response) {
             Ok(value) => Ok(confirmed_outcome(value, attempted.post_commit_fault)),
             Err(error) => Ok(WriteOutcome::Uncertain {
@@ -1293,8 +1300,9 @@ fn write_outcome_for(refused: RefusedCall) -> Result<WriteOutcome<Value>> {
         WriteDelivery::Unconfirmed => {
             Ok(WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {}", refused.error) })
         }
-        WriteDelivery::NeverSent | WriteDelivery::Rejected | WriteDelivery::Answered => {
-            Err(refused.error)
+        WriteDelivery::NeverSent => Err(refused.error.with_dispatch_phase(DispatchPhase::PreSend)),
+        WriteDelivery::Rejected | WriteDelivery::Answered => {
+            Err(refused.error.with_dispatch_phase(DispatchPhase::PostSend))
         }
     }
 }

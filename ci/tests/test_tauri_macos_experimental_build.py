@@ -20,10 +20,9 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
-        with (root / 'Makefile').open('a') as makefile:
-            makefile.write(
-                '\ngate-lock-acquire:\n\t@mkdir "$(GATE_LOCK)"\n'
-                'gate-lock-release:\n\t@rmdir "$(GATE_LOCK)"\n\t@touch gate-released\n')
+        gate = root / 'tools/ci/gate.py'
+        gate.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
         sdk = root / 'sdk'
         (sdk / 'usr/include').mkdir(parents=True)
         (sdk / 'usr/lib').mkdir()
@@ -32,6 +31,9 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
             (sdk / 'usr/lib/libSystem.tbd').write_text('sdk')
         binary = root / 'bin'
         binary.mkdir()
+        nix = binary / 'nix'
+        nix.write_text('#!/bin/sh\nexit 99\n')
+        nix.chmod(0o700)
         git = binary / 'git'
         git.write_text(
             '#!/bin/sh\n'
@@ -84,7 +86,6 @@ class TauriMacosExperimentalBuildMakeTests(unittest.TestCase):
             text=True,
         )
         self.assertFalse(lock.exists(), result.stderr)
-        self.assertTrue((root / 'gate-released').is_file(), result.stderr)
         return result, json.loads(capture.read_text()) if capture.exists() else None, destination
 
     def test_exports_variant_and_commit_provenance_after_a_successful_dispatch(self):

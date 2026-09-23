@@ -26,6 +26,9 @@ class CliBuildMakeTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         shutil.copyfile(ROOT / 'Makefile', root / 'Makefile')
+        gate = root / 'tools/ci/gate.py'
+        gate.parent.mkdir(parents=True)
+        shutil.copyfile(ROOT / 'tools/ci/gate.py', gate)
         sdk = root / 'SDK with spaces'
         for name in ['usr/include/stdio.h', 'usr/lib/libSystem.tbd']:
             path = sdk / name

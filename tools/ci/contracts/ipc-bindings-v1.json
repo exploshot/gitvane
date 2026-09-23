@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "ce92ee403353e414de058718e740c68b08d68c48",
-  "commandCount": 214,
+  "baselineCommit": "bcbeb68ca41d6f522ef6d60748bbe35541ad5e65",
+  "commandCount": 224,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -68,6 +68,11 @@
     "reply_local_review_thread",
     "resolve_local_review_thread",
     "list_local_review_threads",
+    "list_local_check_definitions",
+    "put_local_check_definition",
+    "remove_local_check_definition",
+    "run_local_checks",
+    "get_latest_local_check_run",
     "get_provider_oauth_availability",
     "begin_provider_sign_in",
     "poll_provider_sign_in",
@@ -223,6 +228,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 148244,
-  "sha256": "afd658638c9629b1f82f401e1514b87daacebd075594902c082ea8654e7965ce"
+  "byteLength": 156882,
+  "sha256": "f1b5bace567c95a1c0626cd392cd006063d3c68abdae7565a4a8526673c1533c"
 }

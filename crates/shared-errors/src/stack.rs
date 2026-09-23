@@ -232,13 +232,14 @@ pub enum StackRejection {
         head_oid: String,
         stale_oid: String,
     },
-    // see NGG-426: refreshing discards the working tree, so the repository's
-    // own checkout is never a target.
+    // see NGG-426, NGG-462: refreshing never discards the caller's checkout.
     #[error(
-        "'{worktree_path}' is this repository's own checkout, so branch '{branch_name}' is not \
+        "'{worktree_path}' is the main or current checkout, so branch '{branch_name}' is not \
          refreshable from the stack panel"
     )]
     StackCheckoutRefreshMainWorktree { branch_name: String, worktree_path: String },
+    #[error("checkout refresh failed at '{worktree_path}'")]
+    StackCheckoutRefreshFailed { worktree_path: String },
     #[error("restack operation '{operation_id}' has no stale checkout to refresh")]
     StackCheckoutRefreshNothingStale { operation_id: String },
 }

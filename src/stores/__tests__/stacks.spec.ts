@@ -914,6 +914,26 @@ describe('useStacksStore', () => {
 
 // see NGG-468: exercise the full wire enum, including graph validation failures.
 describe('stackRefusalMessage', () => {
+  it('renders typed checkout outcomes without relying on the raw error message', () => {
+    const error: IpcError = {
+      code: 'stack',
+      message: 'unstructured engine message',
+      refusal: {
+        kind: 'stackCheckoutRefreshFailed',
+        completedPaths: ['/worktrees/first'],
+        failedPath: '/worktrees/second',
+        untouchedPaths: ['/worktrees/third'],
+      },
+    }
+
+    const message = stackRefusalMessage(error)
+    expect(message).toContain('/worktrees/first')
+    expect(message).toContain('/worktrees/second')
+    expect(message).toContain('/worktrees/third')
+    expect(message).toContain('may have changed')
+    expect(message).not.toContain(error.message)
+  })
+
   it('renders dedicated copy for every refusal declared by Rust', () => {
     const source = readFileSync(resolve(process.cwd(), 'src-tauri/src/error/refusal.rs'), 'utf8')
     const declared = camelCasedRustEnumVariants(source, 'IpcStackRefusal')

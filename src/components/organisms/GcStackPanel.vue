@@ -245,7 +245,7 @@ async function refreshStaleCheckout(): Promise<void> {
           <p v-if="checkoutRefreshedNotice !== null" role="status" data-stack-refresh-checkout-done class="text-gc-12 text-tx2">
             {{ checkoutRefreshedNotice }}
           </p>
-          <p v-if="state.checkoutRefreshError" role="alert" data-stack-refresh-checkout-error class="text-gc-12 text-red">
+          <p v-if="state.checkoutRefreshError" role="alert" data-stack-refresh-checkout-error class="whitespace-pre-line text-gc-12 text-red">
             {{ STACK_COPY.refreshCheckoutFailed }} {{ errorMessage(state.checkoutRefreshError) }}
           </p>
           <p v-if="state.loadState === 'loading'" role="status" class="text-gc-13 text-tx2">{{ STACK_COPY.loading }}</p>

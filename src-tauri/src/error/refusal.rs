@@ -1,23 +1,57 @@
 use serde::Serialize;
 use specta::Type;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IpcRefusal {
-    Stash { reason: IpcStashRefusal },
-    SubmoduleUrl { reason: IpcSubmoduleUrlRefusal },
-    SubmoduleRemoval { reason: IpcSubmoduleRemovalRefusal },
-    SubtreeMutation { reason: IpcSubtreeMutationRefusal },
-    SubtreeTrailer { reason: IpcSubtreeTrailerRefusal },
-    Worktree { reason: IpcWorktreeRefusal },
-    SavedPrView { reason: IpcSavedPrViewRefusal },
-    Stack { reason: IpcStackRefusal },
-    BranchHygiene { reason: IpcBranchHygieneRefusal },
-    BranchUpstream { reason: IpcBranchUpstreamRefusal },
-    ReviewCapture { reason: IpcReviewCaptureRefusal },
-    ReviewRepository { reason: IpcReviewRepositoryRefusal },
-    ReviewOrderRules { table_source: IpcReviewOrderRuleSource, reason: IpcReviewOrderRulesRefusal },
-    DependencyInsights { reason: IpcDependencyInsightsRefusal },
+    Stash {
+        reason: IpcStashRefusal,
+    },
+    SubmoduleUrl {
+        reason: IpcSubmoduleUrlRefusal,
+    },
+    SubmoduleRemoval {
+        reason: IpcSubmoduleRemovalRefusal,
+    },
+    SubtreeMutation {
+        reason: IpcSubtreeMutationRefusal,
+    },
+    SubtreeTrailer {
+        reason: IpcSubtreeTrailerRefusal,
+    },
+    Worktree {
+        reason: IpcWorktreeRefusal,
+    },
+    SavedPrView {
+        reason: IpcSavedPrViewRefusal,
+    },
+    Stack {
+        reason: IpcStackRefusal,
+    },
+    StackCheckoutRefreshFailed {
+        completed_paths: Vec<String>,
+        failed_path: String,
+        untouched_paths: Vec<String>,
+    },
+    BranchHygiene {
+        reason: IpcBranchHygieneRefusal,
+    },
+    BranchUpstream {
+        reason: IpcBranchUpstreamRefusal,
+    },
+    ReviewCapture {
+        reason: IpcReviewCaptureRefusal,
+    },
+    ReviewRepository {
+        reason: IpcReviewRepositoryRefusal,
+    },
+    ReviewOrderRules {
+        table_source: IpcReviewOrderRuleSource,
+        reason: IpcReviewOrderRulesRefusal,
+    },
+    DependencyInsights {
+        reason: IpcDependencyInsightsRefusal,
+    },
 }
 
 // see NGG-178: mirrors DependencyInsightsRejection variant-for-variant.
@@ -381,7 +415,7 @@ impl From<&shared_errors::BranchHygieneRejection> for IpcBranchHygieneRefusal {
     }
 }
 
-// see NGG-374: mirrors shared_errors::StackRejection variant-for-variant.
+// see NGG-374: mirrors StackRejection variant-for-variant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcStackRefusal {
@@ -465,6 +499,7 @@ pub enum IpcStackRefusal {
     ReparentParentBranchGoneUnmerged,
     CheckedOutBranchStale,
     StackCheckoutRefreshMainWorktree,
+    StackCheckoutRefreshFailed,
     StackCheckoutRefreshNothingStale,
 }
 
@@ -664,6 +699,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::StackCheckoutRefreshMainWorktree { .. } => {
                 Self::StackCheckoutRefreshMainWorktree
+            }
+            shared_errors::StackRejection::StackCheckoutRefreshFailed { .. } => {
+                Self::StackCheckoutRefreshFailed
             }
             shared_errors::StackRejection::StackCheckoutRefreshNothingStale { .. } => {
                 Self::StackCheckoutRefreshNothingStale
@@ -895,6 +933,16 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
             Some(IpcRefusal::DependencyInsights { reason: reason.into() })
         }
         shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
+        shared_errors::Error::StackCheckoutRefreshFailed {
+            path,
+            completed_paths,
+            untouched_paths,
+            ..
+        } => Some(IpcRefusal::StackCheckoutRefreshFailed {
+            completed_paths: completed_paths.clone(),
+            failed_path: path.clone(),
+            untouched_paths: untouched_paths.clone(),
+        }),
         shared_errors::Error::BranchHygiene { reason } => {
             Some(IpcRefusal::BranchHygiene { reason: reason.into() })
         }

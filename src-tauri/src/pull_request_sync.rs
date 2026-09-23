@@ -185,6 +185,7 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         | Error::ReviewOrderRules { .. }
         | Error::DependencyInsights { .. }
         | Error::Stack { .. }
+        | Error::StackCheckoutRefreshFailed { .. }
         | Error::BranchHygiene { .. }
         | Error::BranchRemoval { .. }
         | Error::SavedPrView { .. }

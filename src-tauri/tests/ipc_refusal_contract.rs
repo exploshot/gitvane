@@ -366,9 +366,32 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
         source_variant_count(source, "StackRejection"),
         source_variant_count(include_str!("../src/error/refusal.rs"), "IpcStackRefusal")
     );
+    assert_eq!(source_variant_count(source, "StackRejection"), 82);
     for (reason, wire_reason) in cases {
         assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
     }
+}
+
+#[test]
+fn partial_stack_refresh_serializes_typed_outcomes_and_stack_code() {
+    let error = Error::StackCheckoutRefreshFailed {
+        branch: "stack/c".into(),
+        path: "/worktrees/c".into(),
+        completed_paths: vec!["/worktrees/b".into()],
+        untouched_paths: vec!["/worktrees/d".into()],
+        source: Box::new(Error::Git { operation: "checkout", detail: "index locked".into() }),
+    };
+    let ipc = IpcError::from(error);
+    assert_eq!(ipc.code, IpcErrorCode::Stack);
+    assert_eq!(
+        serde_json::to_value(ipc).unwrap()["refusal"],
+        json!({
+            "kind": "stackCheckoutRefreshFailed",
+            "completedPaths": ["/worktrees/b"],
+            "failedPath": "/worktrees/c",
+            "untouchedPaths": ["/worktrees/d"],
+        })
+    );
 }
 
 #[test]

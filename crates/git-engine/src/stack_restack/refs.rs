@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use git2::build::CheckoutBuilder;
-use git2::{ErrorCode, Oid, Repository, Status, StatusOptions};
+use git2::{DiffOptions, ErrorCode, Oid, Repository, Status, StatusOptions};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
@@ -276,25 +276,51 @@ pub(super) fn require_no_stale_checkouts(
     }
 }
 
-// see NGG-426: discards the working tree, so every target is checked to be a
-// linked worktree before the first one is touched.
-pub(super) fn refresh_stale_checkouts(stale: &[StackRefreshedCheckout]) -> Result<(), Error> {
+// see NGG-426: validate every checkout before discarding any working tree.
+pub(super) fn refresh_stale_checkouts(
+    repo_path: &str,
+    stale: &[StackRefreshedCheckout],
+) -> Result<(), Error> {
+    let caller_path = canonical_checkout_path(Path::new(repo_path))?;
     let mut repositories = Vec::with_capacity(stale.len());
     for checkout in stale {
         let repository =
             Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
-        if !repository.is_worktree() {
+        let target_path = canonical_checkout_path(Path::new(&checkout.worktree_path))?;
+        if !repository.is_worktree() || target_path == caller_path {
             return Err(rejected(StackRejection::StackCheckoutRefreshMainWorktree {
                 branch_name: checkout.branch_name.clone(),
                 worktree_path: checkout.worktree_path.clone(),
             }));
         }
-        repositories.push(repository);
+        repositories.push((checkout, repository));
     }
-    for repository in &repositories {
-        force_checkout_head(repository)?;
+    let mut completed_paths = Vec::with_capacity(repositories.len());
+    for (index, (checkout, repository)) in repositories.iter().enumerate() {
+        if let Err(source) = force_checkout_head(repository) {
+            let untouched_paths = repositories[index + 1..]
+                .iter()
+                .map(|(pending, _)| pending.worktree_path.clone())
+                .collect();
+            return Err(Error::StackCheckoutRefreshFailed {
+                branch: checkout.branch_name.clone(),
+                path: checkout.worktree_path.clone(),
+                completed_paths,
+                untouched_paths,
+                source: Box::new(source),
+            });
+        }
+        completed_paths.push(checkout.worktree_path.clone());
     }
     Ok(())
+}
+
+fn canonical_checkout_path(path: &Path) -> Result<PathBuf, Error> {
+    path.canonicalize().map_err(|err| Error::Repo {
+        operation: OPERATION,
+        path: Some(path.to_path_buf()),
+        detail: err.to_string(),
+    })
 }
 
 fn force_checkout_head(repository: &Repository) -> Result<(), Error> {
@@ -304,12 +330,51 @@ fn force_checkout_head(repository: &Repository) -> Result<(), Error> {
 }
 
 fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
-    let commit = repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?;
-    let tree = commit.tree().map_err(|err| git_err(OPERATION, err))?;
+    match repository.find_object(oid, None) {
+        Ok(_) => {}
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(false),
+        Err(err) => return Err(git_err(OPERATION, err)),
+    }
+    let commit = match repository.find_commit(oid) {
+        Ok(commit) => commit,
+        Err(err) => return Err(git_err(OPERATION, err)),
+    };
+    match repository.find_object(commit.tree_id(), None) {
+        Ok(_) => {}
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(false),
+        Err(err) => return Err(git_err(OPERATION, err)),
+    }
+    let tree = match commit.tree() {
+        Ok(tree) => tree,
+        Err(err) => return Err(git_err(OPERATION, err)),
+    };
+    let mut options = DiffOptions::new();
     let diff = repository
-        .diff_tree_to_workdir_with_index(Some(&tree), None)
+        .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
         .map_err(|err| git_err(OPERATION, err))?;
-    Ok(diff.deltas().next().is_none())
+    if diff.deltas().next().is_some() {
+        return Ok(false);
+    }
+    let head_tree = repository
+        .head()
+        .and_then(|head| head.peel_to_tree())
+        .map_err(|err| git_err(OPERATION, err))?;
+    let mut status_options = StatusOptions::new();
+    status_options.include_untracked(true).include_ignored(false).recurse_untracked_dirs(true);
+    let statuses =
+        repository.statuses(Some(&mut status_options)).map_err(|err| git_err(OPERATION, err))?;
+    for entry in statuses.iter() {
+        if !entry.status().contains(Status::WT_NEW) {
+            continue;
+        }
+        let path = entry.path().map_err(|err| git_err(OPERATION, err))?;
+        match head_tree.get_path(Path::new(path)) {
+            Ok(_) => return Ok(false),
+            Err(err) if err.code() == ErrorCode::NotFound => {}
+            Err(err) => return Err(git_err(OPERATION, err)),
+        }
+    }
+    Ok(true)
 }
 
 fn head_commit(repository: &Repository) -> Result<Oid, Error> {

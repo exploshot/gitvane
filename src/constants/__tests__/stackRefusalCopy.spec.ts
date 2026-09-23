@@ -40,6 +40,8 @@ describe('STACK_REFUSAL_COPY', () => {
     }
     expect(declared).toContain(ANCHOR_BOUND_REFUSAL)
     expect(covered).toContain(ANCHOR_BOUND_REFUSAL)
+    expect(STACK_REFUSAL_COPY.stackCheckoutRefreshMainWorktree).toContain('main worktree')
+    expect(STACK_REFUSAL_COPY.stackCheckoutRefreshMainWorktree).toContain('checkout you are using')
   })
 
   // see NGG-458: retain distinct explanations for reparent-specific failures.

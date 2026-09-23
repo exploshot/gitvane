@@ -7,18 +7,25 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
 MAKE = shutil.which('make')
+EXPECTED_RETRY_ATTEMPTS = 2
 
 
 class GateLockTests(unittest.TestCase):
-    def run_gate_lock(self, lock, wait):
+    def run_gate_lock(self, lock, wait, mkdir_script=None, extra_environment=None):
         with tempfile.TemporaryDirectory() as temporary:
             bin_dir = Path(temporary) / 'bin'
             bin_dir.mkdir()
             nix = bin_dir / 'nix'
             nix.touch()
             nix.chmod(0o755)
+            if mkdir_script is not None:
+                mkdir = bin_dir / 'mkdir'
+                mkdir.write_text(mkdir_script)
+                mkdir.chmod(0o755)
             environment = os.environ.copy()
             environment['PATH'] = f'{bin_dir}{os.pathsep}{environment["PATH"]}'
+            if extra_environment is not None:
+                environment.update(extra_environment)
             return subprocess.run(
                 [
                     MAKE,
@@ -56,3 +63,36 @@ class GateLockTests(unittest.TestCase):
             self.assertEqual(result.returncode, 17)
             self.assertIn(
                 f'another build/verification owns the lock at {lock}', result.stderr)
+
+    def test_missing_lock_after_mkdir_failure_retries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'lock'
+            lock.mkdir()
+            marker = Path(temporary) / 'marker'
+            attempts = Path(temporary) / 'attempts'
+            mkdir_script = '\n'.join([
+                '#!/bin/sh',
+                'printf "attempt\\n" >> "$GATE_LOCK_ATTEMPTS"',
+                'if [ ! -e "$GATE_LOCK_RACE_MARKER" ]; then',
+                '  : > "$GATE_LOCK_RACE_MARKER"',
+                '  rmdir "$1"',
+                '  printf "File exists\\n" >&2',
+                '  exit 1',
+                'fi',
+                'exec "$REAL_MKDIR" "$@"',
+                '',
+            ])
+            result = self.run_gate_lock(
+                lock,
+                90,
+                mkdir_script,
+                {
+                    'GATE_LOCK_ATTEMPTS': str(attempts),
+                    'GATE_LOCK_RACE_MARKER': str(marker),
+                    'REAL_MKDIR': shutil.which('mkdir'),
+                },
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(lock.is_dir())
+            self.assertEqual(
+                len(attempts.read_text().splitlines()), EXPECTED_RETRY_ATTEMPTS)

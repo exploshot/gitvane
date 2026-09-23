@@ -34,6 +34,8 @@ class GateLockTests(unittest.TestCase):
                     str(ROOT / 'Makefile'),
                     'gate-lock-acquire',
                     f'GATE_LOCK={lock}',
+                    f'GATE_RAW_LOG={Path(temporary) / "gate.raw.log"}',
+                    'DAGGER_ENGINE=gate-lock-test',
                     f'TE_GATE_LOCK_WAIT={wait}',
                 ],
                 cwd=ROOT,

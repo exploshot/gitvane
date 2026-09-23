@@ -35,7 +35,6 @@ import {
   STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
-import { PROVIDER_ENDPOINTS } from '@/constants/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type {
@@ -175,7 +174,7 @@ function isSubmissionRemoteTip(value: unknown): value is StackSubmissionRemoteTi
 
 function isSubmissionBinding(value: unknown): boolean {
   return isRecord(value) && typeof value.provider === 'string' &&
-    Object.hasOwn(PROVIDER_ENDPOINTS, value.provider) &&
+    (value.provider === 'gitHub' || value.provider === 'gitLab') &&
     typeof value.accountId === 'string' && typeof value.remoteRepositoryId === 'string' &&
     typeof value.changeRequestNumber === 'number' && Number.isSafeInteger(value.changeRequestNumber) &&
     typeof value.lastSeenHeadOid === 'string' && typeof value.targetBranch === 'string' &&

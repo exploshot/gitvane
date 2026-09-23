@@ -111,6 +111,8 @@ import type {
   StackOperation,
   StackPreview,
   StackProviderProjection,
+  StackSubmissionPreview,
+  StackSubmissionReceipt,
   StackReconciliation,
   StashEntry,
   StashListing,
@@ -139,11 +141,13 @@ const ROOT_SHA = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
 const MAIN_BRANCH = 'main'
 const STACK_ID = 'qa-stack'
 const STACK_BRANCH = 'feature/qa-stack'
+const STACK_REMOTE_NAME = 'origin'
 const SYMBOLIC_BRANCH = 'wip/qa-symbolic'
 const STACK_JOIN_PARENT_BRANCH = 'feature/qa-join-parent'
 const STACK_JOIN_POSITION_INDEX = 1
 const STACK_JOIN_POSITION_COUNT = 2
 const STACK_OPERATION_ID = '00000000-0000-4000-8000-000000000001'
+const STACK_SUBMISSION_OPERATION_ID = '00000000-0000-4000-8000-000000000002'
 const STACK_TIMESTAMP_MS = 1788512400000
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST_CHARACTER = 'd'
 const REVIEW_ANALYSIS_ORDER_RULE_DIGEST_HEX_LENGTH = 64
@@ -240,6 +244,24 @@ function stackFixture(): Stack {
     nodes: [{ branchName: STACK_BRANCH, tipOid: HEAD_SHA, providerBinding: null }],
     edges: [STACK_EDGE], nativeChainOverrides: [],
   }
+}
+
+function stackSubmissionPreview(): StackSubmissionPreview {
+  const layer = { branchName: STACK_BRANCH, tipOid: HEAD_SHA, providerBinding: null }
+  return {
+    repositoryIdentity: `${DEFAULT_PATH}/.git`, stackId: STACK_ID, stackSchemaVersion: 2,
+    trunkBranch: MAIN_BRANCH, remoteName: STACK_REMOTE_NAME, layersBottomToTop: [layer],
+    observedRemoteTips: [{ branchName: STACK_BRANCH, tip: { kind: 'absent' } }],
+    providerSyncSteps: [], plannedActions: [{ kind: 'leasePush', layer, leaseFence: { kind: 'absent' } }],
+    providerProjection: {
+      stackId: STACK_ID, nativeChains: [], baseChains: [], changeRequestBases: [],
+      unprojectedEdges: [], rejectedOverrides: [],
+    },
+  }
+}
+
+function stackSubmissionReceipt(): StackSubmissionReceipt {
+  return { operationId: STACK_SUBMISSION_OPERATION_ID, outcome: { kind: 'completed' } }
 }
 
 const IMPORTED_STACK_ID = 'imported-qa-stack'
@@ -586,6 +608,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_latest_local_check_run: (): LocalCheckRun | null => null,
   list_stacks_for_repository: (): Stack[] => [stackFixture()],
   get_stack: stackFixture,
+  preview_stack_submission: stackSubmissionPreview,
+  confirm_stack_submission: stackSubmissionReceipt,
   create_stack: stackFixture,
   update_stack: stackFixture,
   delete_stack: (): null => null,

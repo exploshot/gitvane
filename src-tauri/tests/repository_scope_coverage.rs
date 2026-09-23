@@ -99,10 +99,19 @@ const INDEXED_HISTORY_COMMANDS: usize = 4;
 const MUTATION_REGISTRY_COMMANDS: usize = 38;
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
-const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 2] =
-    ["create_local_pull_request", "advance_local_pull_request"];
-const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 3] =
-    ["open_local_pull_request", "list_local_pull_requests", "read_local_pull_request_diff"];
+const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 5] = [
+    "create_local_pull_request",
+    "advance_local_pull_request",
+    "create_local_review_thread",
+    "reply_local_review_thread",
+    "resolve_local_review_thread",
+];
+const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 4] = [
+    "open_local_pull_request",
+    "list_local_pull_requests",
+    "read_local_pull_request_diff",
+    "list_local_review_threads",
+];
 
 const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
 const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
@@ -114,7 +123,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 18] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 22] = [
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -137,6 +146,10 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 18] = [
     "open_local_pull_request",
     "list_local_pull_requests",
     "read_local_pull_request_diff",
+    "create_local_review_thread",
+    "reply_local_review_thread",
+    "resolve_local_review_thread",
+    "list_local_review_threads",
 ];
 const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 12] = [
     "save_workspace_session",
@@ -193,7 +206,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 34] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 45] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
@@ -251,6 +264,18 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 34] = [
     ("src/local_pull_request_commands.rs", "read_refusal"),
     // see NGG-323
     ("src/local_pull_request_commands.rs", "advance_refusal"),
+    // see NGG-304
+    ("src/local_review_thread_commands.rs", "author"),
+    ("src/local_review_thread_commands.rs", "dto_author"),
+    ("src/local_review_thread_commands.rs", "dto_thread"),
+    ("src/local_review_thread_commands.rs", "refusal"),
+    ("src/local_review_thread_commands.rs", "projection_record"),
+    ("src/local_review_thread_commands.rs", "publish"),
+    ("src/local_review_thread_commands.rs", "mutation_outcome"),
+    ("src/local_review_thread_commands.rs", "create_local_review_thread_impl"),
+    ("src/local_review_thread_commands.rs", "reply_local_review_thread_impl"),
+    ("src/local_review_thread_commands.rs", "resolve_local_review_thread_impl"),
+    ("src/local_review_thread_commands.rs", "list_local_review_threads_impl"),
 ];
 
 fn crate_file(relative: &str) -> PathBuf {
@@ -1128,7 +1153,7 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
         .chain(LOCAL_PULL_REQUEST_READ_COMMANDS.iter())
         .copied()
         .collect::<BTreeSet<_>>();
-    assert_eq!(expected.len(), 5, "local pull request command population changed");
+    assert_eq!(expected.len(), 9, "local pull request command population changed");
     for name in LOCAL_PULL_REQUEST_MUTATION_COMMANDS {
         let (_, block) = universe.commands.get(name).unwrap_or_else(|| {
             panic!("{name} must remain registered for Local PR mutation admission")

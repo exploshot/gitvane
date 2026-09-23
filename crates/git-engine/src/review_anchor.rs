@@ -303,7 +303,7 @@ fn next_path_for<'a>(anchor: &'a ReviewAnchor, transition: &'a HeadTransition) -
     }
 }
 
-fn validate_anchor(anchor: &ReviewAnchor) -> Result<(), Error> {
+pub(crate) fn validate_anchor(anchor: &ReviewAnchor) -> Result<(), Error> {
     validated_anchor_path(&anchor.file_path)?;
     validated_oid(&anchor.base_oid)?;
     validated_oid(&anchor.head_oid)?;

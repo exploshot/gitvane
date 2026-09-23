@@ -3,9 +3,13 @@ import { describe, expect, it } from 'vitest'
 
 import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
 import { STACK_COPY } from '@/constants/stacks'
-import type { StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
+import type {
+  StackProviderBinding,
+  StackSubmissionPreview,
+  StackSubmissionReceipt,
+} from '@/types/generated/bindings'
 
-function bindingFixture() {
+function bindingFixture(): StackProviderBinding {
   return {
     provider: 'gitHub', accountId: 'acct', remoteRepositoryId: 'owner/repo',
     changeRequestNumber: 17, lastSeenHeadOid: 'f'.repeat(40), targetBranch: 'main', state: 'open',

@@ -242,7 +242,7 @@ describe('useStacksStore', () => {
 
     expect(await store.previewSubmission(repoPath, stack)).toBe(true)
 
-    expect(mockCommands.previewStackSubmission).toHaveBeenCalledWith({ request: { repoPath, stackId: stack.id } })
+    expect(mockCommands.previewStackSubmission).toHaveBeenCalledWith({ repoPath, stackId: stack.id })
     expect(store.stateFor(repoPath).submissionPreview).toEqual(preview)
     expect(mockCommands.confirmStackSubmission).not.toHaveBeenCalled()
   })
@@ -260,10 +260,10 @@ describe('useStacksStore', () => {
     expect(await store.confirmSubmission(repoPath, renderedPreview)).toBe(true)
 
     expect(mockCommands.confirmStackSubmission).toHaveBeenCalledTimes(1)
-    expect(mockCommands.confirmStackSubmission.mock.calls[0][0]).toEqual({
-      request: { repoPath, preview: renderedPreview },
-      job: expect.objectContaining({ queryKey: expect.any(String), sequence: expect.any(Number) }),
-    })
+    expect(mockCommands.confirmStackSubmission).toHaveBeenCalledWith(
+      { repoPath, preview: renderedPreview },
+      expect.objectContaining({ queryKey: expect.any(String), sequence: expect.any(Number) }),
+    )
     expect(store.stateFor(repoPath).submissionReceipt).toEqual(submissionReceiptFixture())
     expect(store.stateFor(repoPath).submissionPreview).toBeNull()
   })

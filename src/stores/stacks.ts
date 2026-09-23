@@ -439,7 +439,7 @@ export const useStacksStore = defineStore('stacks', {
       state.submissionError = null
       state.submissionReceipt = null
       try {
-        const result = await commands.previewStackSubmission({ request: { repoPath, stackId: stack.id } })
+        const result = await commands.previewStackSubmission({ repoPath, stackId: stack.id })
         if (this.submissionGenerations[repoPath] !== generation) return false
         if (result.status === 'error') {
           state.submissionPreviewError = result.error
@@ -476,10 +476,10 @@ export const useStacksStore = defineStore('stacks', {
       state.submissionError = null
       try {
         const request = { repoPath, preview }
-        const result = await commands.confirmStackSubmission({
+        const result = await commands.confirmStackSubmission(
           request,
-          job: newJobId(STACK_JOB_SUBMISSION_PREFIX),
-        })
+          newJobId(STACK_JOB_SUBMISSION_PREFIX),
+        )
         if (result.status === 'error') {
           state.submissionError = result.error
           state.submissionPreview = null

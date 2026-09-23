@@ -36,6 +36,8 @@ function notFixtured<K extends CommandName>(name: K): CommandFixture<K> {
 const DEFAULT_FIXTURES: CommandFixtures = {
   listStacksForRepository: notFixtured('listStacksForRepository'),
   getStack: notFixtured('getStack'),
+  previewStackSubmission: notFixtured('previewStackSubmission'),
+  confirmStackSubmission: notFixtured('confirmStackSubmission'),
   previewStackRestack: notFixtured('previewStackRestack'),
   applyStackRestack: notFixtured('applyStackRestack'),
   continueStackRestack: notFixtured('continueStackRestack'),

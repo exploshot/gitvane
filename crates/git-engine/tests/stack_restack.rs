@@ -1303,13 +1303,9 @@ fn partially_merged_anchor_fixture(
     Scenario { fixture, validated, originals, trunk: trunk_tip }
 }
 
-// NGG-404: both of the branch's own layers land upstream (via independent
-// cherry-picks onto an unrelated landing commit, so OIDs differ from the
-// originals while each commit's patch_id/message/author still match), then
-// trunk keeps moving. detect_rebase() must report a full Merged{Rebase} here
-// (matched.len() == population, nothing unmatched) so this exercises the
-// gap the ticket names, not the already-covered PartiallyMerged{Rebase} path.
-fn fully_rebased_anchor_fixture(name: &str) -> Scenario {
+// NGG-404: rebase both layers onto an independent landing commit.
+// NGG-460: the untouched landing base exercises NotMerged.
+fn rebased_or_untouched_anchor_fixture(name: &str, rebase_merged: bool) -> Scenario {
     let fixture = BareRemoteFixture::new(name);
     let start = fixture.local.refname_to_id(MAIN_REF).unwrap();
     let root = commit_file(&fixture.local, start, TRACKED_FILE, ROOT_CONTENT, ROOT_MESSAGE);
@@ -1335,8 +1331,12 @@ fn fully_rebased_anchor_fixture(name: &str) -> Scenario {
         REBASE_LANDING_MARKER_CONTENT,
         REBASE_LANDING_MARKER_MESSAGE,
     );
-    let landing_first_layer = expected_rewrite(&fixture.local, landing_base, first_layer);
-    let landing_branch_head = expected_rewrite(&fixture.local, landing_first_layer, branch_head);
+    let landing_branch_head = if rebase_merged {
+        let landing_first_layer = expected_rewrite(&fixture.local, landing_base, first_layer);
+        expected_rewrite(&fixture.local, landing_first_layer, branch_head)
+    } else {
+        landing_base
+    };
     let trunk_tip = commit_file(
         &fixture.local,
         landing_branch_head,
@@ -3311,7 +3311,7 @@ fn a_partially_rebased_upstream_declines_the_anchor_that_would_discard_the_repla
 
 #[test]
 fn a_fully_rebased_upstream_is_not_accepted_as_a_synthetic_anchor() {
-    let scenario = fully_rebased_anchor_fixture("restack-anchor-full-rebase");
+    let scenario = rebased_or_untouched_anchor_fixture("restack-anchor-full-rebase", true);
     let repo = scenario.repo();
     let (fork, split, detection) = detection_synthetic_anchor_would_see(&scenario);
     let population = branch_range_len(repo, fork, split, scenario.trunk);
@@ -3331,6 +3331,17 @@ fn a_fully_rebased_upstream_is_not_accepted_as_a_synthetic_anchor() {
     assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
     assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::NeedsResolution);
     assert_eq!(verdict(&preview, PR4_BRANCH), StackNodePreviewVerdict::BlockedByUpstreamConflict);
+    let preview_collapse = node(&preview, PR3_BRANCH)
+        .merge_base_collapse
+        .as_ref()
+        .expect("the rebase decline must reach the preview");
+    assert_eq!(
+        preview_collapse.anchor_verdict,
+        StackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged
+    );
+    assert_eq!(preview_collapse.fork_oid, fork.to_string());
+    assert_eq!(preview_collapse.graph_merge_base_oid, split.to_string());
+    assert_eq!(preview_collapse.recovered_anchor_oid, None);
 
     let mut journal = RecordingJournal::default();
     let operation = apply_conflicted(&scenario, &mut journal);
@@ -3341,7 +3352,32 @@ fn a_fully_rebased_upstream_is_not_accepted_as_a_synthetic_anchor() {
     assert_eq!(pauses[0].reason, StackPauseReason::Conflict);
     assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
     assert_eq!(pauses[0].blocked_descendants, vec![PR4_BRANCH.to_string()]);
+    assert_eq!(operation.merge_base_collapses.len(), ONE_PAUSE);
+    assert_eq!(
+        collapse_of(&operation, PR3_BRANCH).map(|collapse| collapse.anchor_verdict),
+        Some(StackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged)
+    );
     scenario.assert_refs_at_originals();
+}
+
+#[test]
+fn an_untouched_upstream_has_no_synthetic_anchor_decline() {
+    let scenario = rebased_or_untouched_anchor_fixture("restack-anchor-not-merged", false);
+    let (fork, split, detection) = detection_synthetic_anchor_would_see(&scenario);
+    let population = branch_range_len(scenario.repo(), fork, split, scenario.trunk);
+    assert!(population >= ONE_PAUSE);
+    assert_eq!(detection, StackMergeDetection::NotMerged);
+
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::NeedsResolution);
+    assert_eq!(node(&preview, PR3_BRANCH).merge_base_collapse, None);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused(&operation).len(), ONE_PAUSE);
+    assert_eq!(collapse_of(&operation, PR3_BRANCH), None);
+    assert!(operation.merge_base_collapses.is_empty());
 }
 
 #[test]

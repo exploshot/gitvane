@@ -100,8 +100,9 @@ def hook_index_check(root=ROOT):
     try:
         hooks = {str(path.relative_to(root)) for path in hooks_dir.iterdir() if path.is_file()}
         result = subprocess.run(['git', 'ls-files', '-s', '-z', '--', str(GIT_HOOKS_PATH)],
-                                cwd=root, capture_output=True, check=True)
-    except (OSError, subprocess.CalledProcessError) as error:
+                                cwd=root, capture_output=True, check=True,
+                                timeout=probe_seconds())
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as error:
         return f'Cannot inspect tracked git hooks at {hooks_dir} ({error})'
     if not hooks:
         return f'No git hooks found under {GIT_HOOKS_PATH}; expected at least one'

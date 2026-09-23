@@ -18,7 +18,7 @@ pub const DIRTY_CONTENT: &str = "uncommitted change\n";
 pub const LOCAL_MESSAGE: &str = "local commit";
 const INITIAL_MESSAGE: &str = "initial commit";
 const REMOTE_MESSAGE: &str = "remote commit";
-const BARE_DIRECTORY: &str = "remote.git";
+pub const BARE_DIRECTORY: &str = "remote.git";
 const CLONE_DIRECTORY: &str = "local";
 const FILE_MODE: i32 = 0o100644;
 

@@ -48,6 +48,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   getStackOperation: notFixtured('getStackOperation'),
   listIncompleteStackOperations: notFixtured('listIncompleteStackOperations'),
   listRecoverableStackOperations: notFixtured('listRecoverableStackOperations'),
+  listStackRestorePoints: notFixtured('listStackRestorePoints'),
   createStack: notFixtured('createStack'),
   updateStack: notFixtured('updateStack'),
   deleteStack: notFixtured('deleteStack'),

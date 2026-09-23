@@ -20,6 +20,7 @@ import {
   STACK_RESOLUTION_TIER_EXPLAINERS,
   STACK_RESOLUTION_TIER_LABELS,
   STACK_RESTORE_REFUSAL_COPY,
+  STACK_RESTORE_POINT_REFUSAL_COPY,
   STACK_SHORT_OID_LENGTH,
   STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UNDOABLE_OPERATION_STATES,
@@ -67,6 +68,7 @@ const mockCommands = vi.hoisted(() => ({
   refreshStackRestoreCheckouts: vi.fn(),
   listIncompleteStackOperations: vi.fn(),
   listRecoverableStackOperations: vi.fn(),
+  listStackRestorePoints: vi.fn(),
   createStack: vi.fn(),
   updateStack: vi.fn(),
   deleteStack: vi.fn(),
@@ -152,6 +154,7 @@ function reparentRefusal(reason: StackReparentRefusal): { status: 'error'; error
 
 const repoPath = '/qa/gitvane'
 const EXPECTED_RESTORE_REFUSAL_COUNT = 7
+const FOREIGN_OPERATION_ID = '00000000-0000-4000-8000-0000000000ff'
 const EXPECTED_REPARENT_REFUSAL_COUNT = 9
 const DELETED_PARENT_BRANCH = 'feature/a'
 const REPARENTED_CHILD_BRANCH = 'feature/b'
@@ -248,6 +251,7 @@ beforeEach(() => {
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
+  mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
   mockCommands.detectStackMerge.mockResolvedValue(ok({ kind: 'notMerged' }))
   mockCommands.previewStackImport.mockResolvedValue(ok(null))
   mockCommands.getStackNavigationView.mockResolvedValue(ok(navigationView(JOIN_SECONDARY_PARENT, null)))
@@ -318,6 +322,55 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('lists durable restore points with refusals even when no stack is selected', async () => {
+    const operation = stackOperationFixture()
+    const points = [
+      {
+        operationId: operation.id, stackId: operation.stackId,
+        branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
+        writtenAtUnixMs: operation.updatedAtUnixMs,
+        status: { kind: 'restorable' },
+      },
+      {
+        operationId: FOREIGN_OPERATION_ID, stackId: operation.stackId,
+        branches: [{ branchName: 'feature/c', targetOid: NODE_B_SHA }],
+        writtenAtUnixMs: null,
+        status: { kind: 'refused', reason: 'stackChanged' },
+      },
+    ]
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok(points))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    expect(points.length).toBeGreaterThan(0)
+    expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(points.length)
+    expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(1)
+    expect(wrapper.get('[data-stack-restore-refused]').text()).toBe(STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged)
+    expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
+  })
+
+  it('confirms a restore point found after reload through restoreStackBackup', async () => {
+    const operation = stackOperationFixture()
+    const point = {
+      operationId: operation.id, stackId: operation.stackId,
+      branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
+      writtenAtUnixMs: operation.updatedAtUnixMs,
+      status: { kind: 'restorable' },
+    }
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([point]))
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(operation.id, ['feature/b'])))
+    const { wrapper } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-restore-action]').trigger('click')
+    expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
+    await wrapper.get('[data-stack-restore-confirm-action]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(1)
+    expect(mockCommands.restoreStackBackup.mock.calls[0].slice(0, 2)).toEqual([repoPath, operation.id])
+  })
+
   it('no push or provider write before confirm', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))

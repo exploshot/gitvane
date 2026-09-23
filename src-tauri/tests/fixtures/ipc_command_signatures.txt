@@ -205,6 +205,7 @@ async refreshStackRestoreCheckouts(repoPath: string, operationId: string, job: J
 async getStackOperation(repoPath: string, operationId: string) : Promise<Result<StackOperation, IpcError>> {
 async listIncompleteStackOperations(repoPath: string) : Promise<Result<StackOperation[], IpcError>> {
 async listRecoverableStackOperations(repoPath: string) : Promise<Result<StackOperation[], IpcError>> {
+async listStackRestorePoints(repoPath: string) : Promise<Result<StackRestorePoint[], IpcError>> {
 async createStack(repoPath: string, stack: Stack) : Promise<Result<Stack, IpcError>> {
 async updateStack(repoPath: string, stack: Stack) : Promise<Result<Stack, IpcError>> {
 async deleteStack(repoPath: string, stackId: string) : Promise<Result<null, IpcError>> {

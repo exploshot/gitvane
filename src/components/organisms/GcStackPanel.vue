@@ -21,6 +21,8 @@ import {
   STACK_COPY,
   STACK_OPERATION_STATE_LABELS,
   STACK_OPERATION_STATE_TONES,
+  STACK_RESTORE_POINT_REFUSAL_COPY,
+  STACK_SHORT_OID_LENGTH,
   STACK_UNDOABLE_OPERATION_STATES,
 } from '@/constants/stacks'
 import { useRepositoryStore } from '@/stores/repository'
@@ -36,6 +38,7 @@ const stack = computed(() => stacks.selectedStack(props.repoPath))
 const showRecoveries = ref(false)
 const confirmingUndo = ref(false)
 const confirmingCheckoutRefresh = ref(false)
+const confirmingRestorePointId = ref<string | null>(null)
 
 const branchTips = computed<ReadonlyMap<string, string>>(() =>
   new Map(repository.localBranches.map((branch) => [branch.name, branch.targetSha])))
@@ -51,6 +54,7 @@ watch(() => props.repoPath, async (repoPath) => {
   }
   await stacks.load(repoPath)
   await stacks.loadRecoveries(repoPath)
+  await stacks.loadRestorePoints(repoPath)
   await stacks.detectImportable(repoPath)
   await stacks.checkUpstreamMerges(repoPath, branchTips.value)
 }, { immediate: true })
@@ -219,6 +223,14 @@ async function undoRestack(): Promise<void> {
   confirmingUndo.value = false
 }
 
+async function restorePoint(operationId: string): Promise<void> {
+  if (props.repoPath === null) return
+  const point = state.value.restorePoints.find((candidate) => candidate.operationId === operationId)
+  if (point?.status.kind !== 'restorable') return
+  await stacks.restoreBackup(props.repoPath, operationId)
+  confirmingRestorePointId.value = null
+}
+
 async function refreshStaleCheckout(): Promise<void> {
   if (props.repoPath === null || operation.value === null) return
   await stacks.refreshStaleCheckouts(props.repoPath, operation.value.id)
@@ -265,6 +277,37 @@ async function refreshStaleCheckout(): Promise<void> {
           <p v-if="state.checkoutRefreshError" role="alert" data-stack-refresh-checkout-error class="whitespace-pre-line text-gc-12 text-red">
             {{ STACK_COPY.refreshCheckoutFailed }} {{ errorMessage(state.checkoutRefreshError) }}
           </p>
+          <div data-stack-restore-points class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">
+            <GcSectionLabel :label="STACK_COPY.restorePointsHeading" />
+            <p v-if="state.restorePointLoadState === 'error'" role="alert" data-stack-restore-points-error class="text-gc-12 text-red">
+              {{ errorMessage(state.restorePointError) ?? STACK_COPY.restorePointsLoadFailed }}
+            </p>
+            <p v-else-if="state.restorePointLoadState === 'ready' && state.restorePoints.length === 0" class="text-gc-12 text-tx2">
+              {{ STACK_COPY.restorePointsEmpty }}
+            </p>
+            <div v-for="point in state.restorePoints" :key="point.operationId" :data-stack-restore-point="point.operationId" class="flex flex-col gap-gc-4 rounded-gc-6 border border-bd p-gc-10">
+              <p class="text-gc-12 font-semibold text-tx">{{ point.stackId ?? STACK_COPY.restorePointUnknownStack }} — {{ point.operationId }}</p>
+              <p v-if="point.writtenAtUnixMs !== null" class="text-gc-12 text-tx2">
+                {{ STACK_COPY.restorePointWritten(new Date(point.writtenAtUnixMs).toLocaleString()) }}
+              </p>
+              <p v-for="branch in point.branches" :key="branch.branchName" class="text-gc-12 font-mono text-tx2">
+                {{ STACK_COPY.restorePointBranch(branch.branchName, branch.targetOid.slice(0, STACK_SHORT_OID_LENGTH)) }}
+              </p>
+              <p v-if="point.status.kind === 'refused'" data-stack-restore-refused class="text-gc-12 text-tx2">
+                {{ STACK_RESTORE_POINT_REFUSAL_COPY[point.status.reason] }}
+              </p>
+              <GcButton v-else-if="confirmingRestorePointId !== point.operationId" data-stack-restore-action :disabled="mutationBusy" @click="confirmingRestorePointId = point.operationId">
+                {{ STACK_COPY.undo }}
+              </GcButton>
+              <div v-else data-stack-restore-confirm class="flex flex-col gap-gc-6">
+                <p class="text-gc-12 text-tx2">{{ STACK_COPY.undoConfirmQuestion }}</p>
+                <div class="flex gap-gc-8">
+                  <GcButton data-stack-restore-confirm-action variant="primary" :disabled="mutationBusy" @click="restorePoint(point.operationId)">{{ STACK_COPY.undoConfirm }}</GcButton>
+                  <GcButton data-stack-restore-cancel :disabled="mutationBusy" @click="confirmingRestorePointId = null">{{ STACK_COPY.undoCancel }}</GcButton>
+                </div>
+              </div>
+            </div>
+          </div>
           <p v-if="state.loadState === 'loading'" role="status" class="text-gc-13 text-tx2">{{ STACK_COPY.loading }}</p>
           <p v-else-if="state.loadState === 'error'" role="alert" data-stack-load-error class="text-gc-13 text-red">
             {{ errorMessage(state.loadError) ?? STACK_COPY.loadFailed }}

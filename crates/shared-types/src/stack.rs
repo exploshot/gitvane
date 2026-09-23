@@ -833,6 +833,43 @@ pub struct StackBackupRestore {
     pub restored_refs: Vec<StackRestoredRef>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackRestorePointBranch {
+    pub branch_name: String,
+    pub target_oid: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackRestorePointRefusal {
+    OperationUnavailable,
+    StackUnavailable,
+    OperationMismatch,
+    OperationUnfinished,
+    StackChanged,
+    PointMissing,
+    BranchMissing,
+    TipDiverged,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum StackRestorePointStatus {
+    Restorable,
+    Refused { reason: StackRestorePointRefusal },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackRestorePoint {
+    pub operation_id: StackOperationId,
+    pub stack_id: Option<StackId>,
+    pub branches: Vec<StackRestorePointBranch>,
+    pub written_at_unix_ms: Option<i64>,
+    pub status: StackRestorePointStatus,
+}
+
 // see NGG-426: names one worktree left at the pre-restore tree by a partly
 // applied restore, and the tree it was refreshed to.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

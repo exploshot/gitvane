@@ -1,8 +1,9 @@
 use super::TransportOperation;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::Error;
-use shared_types::{FetchRequest, PullRequest, PushRequest};
+use shared_types::{DeleteRemoteBranchRequest, FetchRequest, PullRequest, PushRequest};
 
+const OID_HEX_BYTES: usize = 40;
 const MAX_NAME_BYTES: usize = 255;
 const MAX_REFSPEC_BYTES: usize = 1024;
 const MAX_REFSPECS: usize = 256;
@@ -14,6 +15,7 @@ enum WireOperation {
     Fetch { request: FetchRequest },
     Pull { request: PullRequest },
     Push { request: PushRequest },
+    DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
 }
 
 fn text_valid(value: &str, limit: usize) -> bool {
@@ -29,6 +31,12 @@ fn validate(operation: &TransportOperation) -> Result<(), Error> {
                 && request.refspecs.iter().all(|value| text_valid(value, MAX_REFSPEC_BYTES))
         }
         TransportOperation::Pull { .. } => true,
+        TransportOperation::DeleteRemoteBranch { request } => {
+            text_valid(&request.remote_name, MAX_NAME_BYTES)
+                && text_valid(&request.branch_name, MAX_NAME_BYTES)
+                && request.expected_remote_oid.len() == OID_HEX_BYTES
+                && request.expected_remote_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+        }
         TransportOperation::Push { request } => {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
                 && text_valid(&request.branch_name, MAX_NAME_BYTES)
@@ -46,6 +54,9 @@ impl From<&TransportOperation> for WireOperation {
             TransportOperation::Fetch { request } => Self::Fetch { request: request.clone() },
             TransportOperation::Pull { request } => Self::Pull { request: request.clone() },
             TransportOperation::Push { request } => Self::Push { request: request.clone() },
+            TransportOperation::DeleteRemoteBranch { request } => {
+                Self::DeleteRemoteBranch { request: request.clone() }
+            }
         }
     }
 }
@@ -63,6 +74,7 @@ impl<'de> Deserialize<'de> for TransportOperation {
             WireOperation::Fetch { request } => Self::Fetch { request },
             WireOperation::Pull { request } => Self::Pull { request },
             WireOperation::Push { request } => Self::Push { request },
+            WireOperation::DeleteRemoteBranch { request } => Self::DeleteRemoteBranch { request },
         };
         validate(&operation).map_err(serde::de::Error::custom)?;
         Ok(operation)

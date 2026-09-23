@@ -35,7 +35,7 @@ const branchCopy = BRANCH_ACTION_COPY
 const actions = useBranchActions(toRef(props, 'branch'))
 const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const {
-  error, notice, prompt, resetReason, revertReason, mutationReason,
+  error, notice, prompt, resetReason, revertReason, mutationReason, remoteDelete, pending,
 } = actions
 const {
   state: confirmationState, cancel: cancelConfirmation, confirm: confirmDestructive, selectMainline,
@@ -55,20 +55,20 @@ function resetActions(): ContextMenuAction[] {
   ]
 }
 
-function viewPullRequestAction(): ContextMenuAction {
-  if (remoteReview.state.value === 'ready') return menuItem('view-pr', labels.viewPullRequestOnGitHub)
+function remoteReviewAction(id: string, label: string): ContextMenuAction {
+  if (remoteReview.state.value === 'ready') return menuItem(id, label)
   if (remoteReview.state.value === 'loading') {
-    return disabledItem('view-pr', labels.viewPullRequestOnGitHub, 'Looking up the pull request.')
+    return disabledItem(id, label, unavailable.reviewLoading)
   }
   if (remoteReview.state.value === 'unavailable') {
-    return disabledItem('view-pr', labels.viewPullRequestOnGitHub,
+    return disabledItem(id, label,
       remoteReview.unavailable.value ?? unavailable.providerIntegration)
   }
   if (remoteReview.state.value === 'error') {
-    return disabledItem('view-pr', labels.viewPullRequestOnGitHub,
+    return disabledItem(id, label,
       remoteReview.error.value ?? unavailable.providerIntegration)
   }
-  return disabledItem('view-pr', labels.viewPullRequestOnGitHub, unavailable.providerIntegration)
+  return disabledItem(id, label, unavailable.providerIntegration)
 }
 
 function contextActions(): ContextMenuAction[] {
@@ -104,12 +104,12 @@ function contextActions(): ContextMenuAction[] {
     disabledItem('pull-request', remote ? labels.pullRequestTo(props.branch.fullName) : labels.startPullRequest, unavailable.providerIntegration),
     disabledItem('explain', labels.explainBranchChanges, unavailable.aiReview),
     ...(remote ? [
-      disabledItem('view-changes', labels.viewPullRequestChanges, unavailable.providerIntegration),
-      disabledItem('review', labels.reviewOnGitKraken, unavailable.providerIntegration),
-      viewPullRequestAction(),
+      remoteReviewAction('view-changes', labels.viewPullRequestChanges),
+      remoteReviewAction('review', labels.openPullRequestInBrowser),
+      remoteReviewAction('view-pr', labels.viewPullRequestOnGitHub),
     ] : []),
     actionItem(mutationReason.value, 'patch', labels.applyPatch),
-    ...(remote ? [disabledItem('delete-remote', labels.deleteRef(props.branch.fullName), unavailable.branchMutation, true)] : []),
+    ...(remote ? [actionItem(actions.remoteDeleteReason.value, 'delete-remote', labels.deleteRef(props.branch.fullName), true)] : []),
     ...(remote ? [] : [actionItem(mutationReason.value, 'rename', labels.renameRef(props.branch.name))]),
     menuSeparator('separator-copy'),
     menuItem('copy-sha', labels.copyCommitSha),
@@ -141,6 +141,12 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'copy') await navigator.clipboard.writeText(props.branch.fullName)
   else if (action === 'copy-sha') await navigator.clipboard.writeText(props.branch.targetSha)
   else if (action === 'view-pr') remoteReview.openReview()
+  else if (action === 'view-changes') remoteReview.openReview('files')
+  else if (action === 'review') {
+    try { await remoteReview.openBrowser() }
+    catch (reason: unknown) { error.value = reason instanceof Error ? reason.message : branchCopy.failed }
+  }
+  else if (action === 'delete-remote') actions.requestRemoteDelete()
   else if (action === 'open-worktree' && props.worktrees[0] !== undefined) emit('inspectWorktree', props.worktrees[0].row.worktree.path)
   else if (action === RESET_ACTION_IDS.soft) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.soft])
   else if (action === RESET_ACTION_IDS.mixed) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.mixed])
@@ -184,6 +190,17 @@ async function chooseContextAction(action: string): Promise<void> {
         />
       </div>
     </div>
+    <GcDestructiveConfirmation
+      v-if="remoteDelete !== null"
+      :operation="remoteDelete"
+      :consequence="null"
+      :mainline-candidates="[]"
+      :selected-mainline-index="null"
+      :error="null"
+      :pending="pending"
+      @cancel="actions.cancelRemoteDelete()"
+      @confirm="actions.confirmRemoteDelete()"
+    />
     <GcDestructiveConfirmation
       v-if="confirmationState !== null"
       :operation="confirmationState.operation"

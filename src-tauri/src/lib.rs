@@ -124,6 +124,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::list_remotes,
             ipc::fetch_remote,
             ipc::push_branch,
+            ipc::delete_remote_branch,
+            provider_commands::open_change_request_in_browser,
             ipc::pull_branch,
             ipc::get_repository_status,
             ipc::get_repository_change_token,

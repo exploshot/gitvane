@@ -20,11 +20,11 @@ use shared_types::remote_protocol::{
     ServerWelcome, REMOTE_PROTOCOL_VERSION,
 };
 use shared_types::{
-    AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DiffFile, DiffFileStatus,
-    DiffFileSummary, DiffTarget, FetchOutcome, FetchRequest, HistoryIndexStatus,
-    JobCancellationPoint, JobCancellationReason, JobPhase, PullOutcome, PullPolicy, PullRequest,
-    PushOutcome, PushRequest, RefKind, RefUpdate, RemoteEntry, RepositoryStatus, Signature,
-    Worktree, WorktreeState,
+    AgentLeaseStatus, AgentWorktreeLease, BranchRef, CommitNode, DeleteRemoteBranchOutcome,
+    DeleteRemoteBranchRequest, DiffFile, DiffFileStatus, DiffFileSummary, DiffTarget, FetchOutcome,
+    FetchRequest, HistoryIndexStatus, JobCancellationPoint, JobCancellationReason, JobPhase,
+    PullOutcome, PullPolicy, PullRequest, PushOutcome, PushRequest, RefKind, RefUpdate,
+    RemoteEntry, RepositoryStatus, Signature, Worktree, WorktreeState,
 };
 use std::sync::atomic::{AtomicBool, AtomicUsize};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -110,6 +110,7 @@ const PROGRESS_COMMAND: &str = "get_commit_index_progress";
 const FETCH_COMMAND: &str = "fetch_remote";
 const PULL_COMMAND: &str = "pull_branch";
 const PUSH_COMMAND: &str = "push_branch";
+const DELETE_REMOTE_COMMAND: &str = "delete_remote_branch";
 const FETCH_REFSPEC: &str = "+refs/heads/main:refs/remotes/origin/main";
 const REMOTE_REF: &str = "refs/remotes/origin/main";
 const ADVANCED_SHA: &str = "89abcdef0123456789abcdef0123456789abcdef";
@@ -190,6 +191,13 @@ impl Script {
                     new_oid: ADVANCED_SHA.to_owned(),
                 }],
             }),
+            TransportOperation::DeleteRemoteBranch { request } => {
+                TransportResult::DeleteRemoteBranch(DeleteRemoteBranchOutcome {
+                    remote_name: request.remote_name,
+                    branch_name: request.branch_name,
+                    deleted_remote_oid: request.expected_remote_oid,
+                })
+            }
             TransportOperation::Push { request } => TransportResult::Push(PushOutcome {
                 remote_name: request.remote_name,
                 branch_name: request.branch_name,
@@ -421,6 +429,16 @@ fn rotated(operation: TransportOperation) -> TransportOperation {
         TransportOperation::Fetch { .. } => push(),
         TransportOperation::Pull { .. } => fetch(),
         TransportOperation::Push { .. } => pull(PullPolicy::FastForwardOnly),
+        TransportOperation::DeleteRemoteBranch { .. } => push(),
+    }
+}
+fn delete_remote() -> TransportOperation {
+    TransportOperation::DeleteRemoteBranch {
+        request: DeleteRemoteBranchRequest {
+            remote_name: REMOTE_NAME.to_owned(),
+            branch_name: BRANCH.to_owned(),
+            expected_remote_oid: ADVANCED_SHA.to_owned(),
+        },
     }
 }
 fn push() -> TransportOperation {
@@ -1047,10 +1065,12 @@ async fn remote_transports_reach_the_host_without_desktop_credentials() {
     assert_eq!(poll_job(route, &job).unwrap().phase, JobPhase::Succeeded);
     let pushed = transported(route, endpoint, push(), &credentials, None).await.unwrap();
     assert_eq!(pushed.into_push_branch().unwrap().local_oid, ADVANCED_SHA);
+    let deleted = transported(route, endpoint, delete_remote(), &credentials, None).await.unwrap();
+    assert_eq!(deleted.into_delete_remote_branch().unwrap().deleted_remote_oid, ADVANCED_SHA);
 
     let observed = harness.observed(0);
-    assert_eq!(observed.len(), 3, "expected vs actual host transports");
-    assert_eq!(observed, [FETCH_COMMAND, PULL_COMMAND, PUSH_COMMAND]);
+    assert_eq!(observed.len(), 4, "expected vs actual host transports");
+    assert_eq!(observed, [FETCH_COMMAND, PULL_COMMAND, PUSH_COMMAND, DELETE_REMOTE_COMMAND]);
     assert_eq!(credentials.prompts(), 0, "expected vs actual desktop credential prompts");
     harness.finish().await;
 }

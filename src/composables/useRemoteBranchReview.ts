@@ -2,10 +2,12 @@ import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 
 import {
   remoteBranchReviewUnavailableCopy,
+  openChangeRequestInBrowser,
   resolveRemoteBranchReview,
 } from '@/api/remoteBranchReview'
 import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
+import { useReviewTabsStore, type ReviewTabSection } from '@/stores/reviewTabs'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { BranchRef, WorkspaceReview } from '@/types/generated/bindings'
@@ -103,7 +105,7 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
     }
   }
 
-  function openReview(): void {
+  function currentReview(): WorkspaceReview | null {
     const target = review.value
     const captured = scope
     if (state.value !== 'ready' || target === null || captured === null || !current(captured)
@@ -111,10 +113,24 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
       review.value = null
       state.value = 'unavailable'
       unavailable.value = 'The provider connection is no longer available.'
-      return
+      return null
     }
-    useWorkspaceStore().openReviewTab(target, `#${target.number}`)
+    return target
+  }
+
+  function openReview(section?: ReviewTabSection): void {
+    const target = currentReview()
+    if (target === null) return
+    const id = useWorkspaceStore().openReviewTab(target, `#${target.number}`)
+    const tab = useReviewTabsStore().records[id]
+    if (section !== undefined && tab !== undefined) tab.section = section
     useShellStore().navigate({ view: 'review', surface: useShellStore().repositorySurface })
+  }
+
+  async function openBrowser(): Promise<void> {
+    const target = currentReview()
+    if (target === null) return
+    await openChangeRequestInBrowser(target.connectionId, target.remoteId, target.number)
   }
 
   watch([
@@ -133,5 +149,6 @@ export function useRemoteBranchReview(branch: Ref<BranchRef>) {
     open,
     close,
     openReview,
+    openBrowser,
   }
 }

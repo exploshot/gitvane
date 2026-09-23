@@ -183,6 +183,14 @@ pub enum Error {
     )]
     PushRejected { remote_name: String, rejections: Vec<PushRejection> },
 
+    #[error("deletion of '{branch_name}' from '{remote_name}' refused: expected {expected_remote_oid}, advertised {}", remote_oid_display(advertised_remote_oid))]
+    RemoteBranchDeleteRefused {
+        remote_name: String,
+        branch_name: String,
+        expected_remote_oid: String,
+        advertised_remote_oid: Option<String>,
+    },
+
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },
 

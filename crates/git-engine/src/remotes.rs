@@ -31,6 +31,11 @@ const NON_FAST_FORWARD_STATUS: &str = "non-fast-forward";
 const FETCH_FIRST_STATUS: &str = "fetch first";
 const MAX_REMOTE_NAME_LENGTH: usize = 255;
 const MAX_BRANCH_NAME_LENGTH: usize = 255;
+const REMOTE_BRANCH_OID_LENGTH: usize = 40;
+const INVALID_REMOTE_BRANCH_OID: &str = "expected remote oid is not a full hexadecimal object id";
+const DELETE_NEGOTIATION_REFUSED: &str = "remote branch deletion negotiation refused";
+const DELETE_TRACKING_MAPPING_REFUSED: &str =
+    "remote branch deletion requires an unambiguous matching tracking reference";
 
 const OP_REMOTES: &str = "remotes";
 const OP_FIND_REMOTE: &str = "find_remote";
@@ -67,7 +72,8 @@ const REMOTE_TRACKING_REF_PREFIX: &str = "refs/remotes/";
 const HEAD_REF_PREFIX: &str = "refs/heads/";
 
 pub use shared_types::{
-    FetchOutcome, FetchRequest, PushOutcome, PushRequest, RefUpdate, RemoteEntry,
+    DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
+    PushRequest, RefUpdate, RemoteEntry,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -585,6 +591,122 @@ pub fn push_branch_with_checkpoint(
         local_oid: local_oid.to_string(),
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
     })
+}
+
+pub fn delete_remote_branch(
+    repo_path: &str,
+    request: &DeleteRemoteBranchRequest,
+    source: &dyn CredentialSource,
+) -> Result<DeleteRemoteBranchOutcome, Error> {
+    delete_remote_branch_with_checkpoint(repo_path, request, source, &|_| Ok(()))
+}
+
+pub fn delete_remote_branch_with_checkpoint(
+    repo_path: &str,
+    request: &DeleteRemoteBranchRequest,
+    source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+) -> Result<DeleteRemoteBranchOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    let remote_name = validated_remote_name(&request.remote_name)?;
+    let branch_name = validated_branch_name(&request.branch_name)?;
+    if request.expected_remote_oid.len() != REMOTE_BRANCH_OID_LENGTH
+        || !request.expected_remote_oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_string() });
+    }
+    let expected_oid = Oid::from_str(&request.expected_remote_oid)
+        .map_err(|_| Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_string() })?;
+    let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
+    let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
+    let mut remote = find_remote(&repo, &remote_name)?;
+    validate_delete_tracking_mapping(&repo, &remote, &remote_name, &branch_name, &branch_ref)?;
+    let session = RemoteSession::open(push_url(&remote)?, source)?;
+    let refused = |advertised_oid: Option<Oid>| Error::RemoteBranchDeleteRefused {
+        remote_name: remote_name.clone(),
+        branch_name: branch_name.clone(),
+        expected_remote_oid: request.expected_remote_oid.clone(),
+        advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
+    };
+    let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
+    if advertised_oid != Some(expected_oid) {
+        return Err(refused(advertised_oid));
+    }
+    let rejections = Cell::new(Vec::new());
+    let negotiation_failure = RefCell::new(None);
+    let push_result = {
+        let mut callbacks = session.callbacks(RemoteIntent::Push);
+        callbacks.push_negotiation(|updates| {
+            let observed = updates
+                .iter()
+                .find(|update| update.dst_refname_bytes() == branch_ref.as_bytes())
+                .map(|update| update.src())
+                .filter(|oid| !oid.is_zero());
+            let result = if observed != Some(expected_oid) {
+                Err(refused(observed))
+            } else {
+                checkpoint(TransportCheckpointPhase::PushBeforeUpload)
+                    .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload))
+            };
+            match result {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    *negotiation_failure.borrow_mut() = Some(error);
+                    Err(git2::Error::from_str(DELETE_NEGOTIATION_REFUSED))
+                }
+            }
+        });
+        callbacks.push_update_reference(|ref_name, status| {
+            if let Some(status) = status {
+                record_push_status(&rejections, &session.url, ref_name, status);
+            }
+            Ok(())
+        });
+        let mut options = PushOptions::new();
+        options.remote_callbacks(callbacks);
+        options.follow_redirects(RemoteRedirect::None);
+        remote.push(&[refspec], Some(&mut options))
+    };
+    if let Some(error) = negotiation_failure.into_inner() {
+        return Err(error);
+    }
+    push_result.map_err(|err| session.error(OP_PUSH, err))?;
+    let rejected = bounded_push_rejections(rejections.take());
+    if !rejected.is_empty() {
+        return Err(Error::PushRejected { remote_name, rejections: rejected });
+    }
+    Ok(DeleteRemoteBranchOutcome {
+        remote_name,
+        branch_name,
+        deleted_remote_oid: expected_oid.to_string(),
+    })
+}
+
+fn validate_delete_tracking_mapping(
+    repo: &Repository,
+    remote: &Remote<'_>,
+    remote_name: &str,
+    branch_name: &str,
+    branch_ref: &str,
+) -> Result<(), Error> {
+    let refused = || Error::Validation { reason: DELETE_TRACKING_MAPPING_REFUSED.to_string() };
+    let tracking_ref = format!("{REMOTE_TRACKING_REF_PREFIX}{remote_name}/{branch_name}");
+    let mapped_remote = repo.branch_remote_name(&tracking_ref).map_err(|_| refused())?;
+    if mapped_remote.as_str().map_err(|_| refused())? != remote_name {
+        return Err(refused());
+    }
+    let mut mappings = remote
+        .refspecs()
+        .filter(|spec| spec.direction() == Direction::Fetch && spec.dst_matches(&tracking_ref));
+    let mapping = mappings.next().ok_or_else(refused)?;
+    if mappings.next().is_some() {
+        return Err(refused());
+    }
+    let source_ref = mapping.rtransform(&tracking_ref).map_err(|_| refused())?;
+    if source_ref.as_str().map_err(|_| refused())? != branch_ref {
+        return Err(refused());
+    }
+    Ok(())
 }
 
 fn advertised_branch_oid(

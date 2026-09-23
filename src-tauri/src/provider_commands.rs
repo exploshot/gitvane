@@ -43,6 +43,11 @@ const CONNECT_PENDING_ACCOUNT: &str = "pending";
 const PROVIDER_PROFILE_TABLE: &str = "provider_profiles_v1";
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
 pub(crate) const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
+const BROWSER_REVIEW_TARGET_NOT_CACHED: &str = "Pull request repository is not cached";
+const MIN_BROWSER_REVIEW_NUMBER: u64 = 1;
+const BROWSER_REVIEW_NUMBER_INVALID: &str = "Pull request number must be positive";
+const BROWSER_REVIEW_URL_INVALID: &str = "Pull request browser URL is invalid";
+const BROWSER_REVIEW_OPEN_FAILED: &str = "Could not open the pull request in your browser";
 
 pub enum Adapter {
     GitHub(GithubAdapter),
@@ -1495,6 +1500,64 @@ pub async fn list_provider_change_requests(
         items: page.items.into_iter().map(request_dto).collect(),
         next_cursor: page.next.map(|url| url.to_string()),
     })
+}
+
+pub fn validate_change_request_browser_url(
+    origin: &InstanceOrigin,
+    raw: &str,
+) -> Result<String, Error> {
+    if raw.is_empty()
+        || raw.len() > providers::transport::origin::MAX_REQUEST_URL_BYTES
+        || raw.chars().any(char::is_control)
+    {
+        return Err(invalid(BROWSER_REVIEW_URL_INVALID));
+    }
+    let url = tauri::Url::parse(raw).map_err(|_| invalid(BROWSER_REVIEW_URL_INVALID))?;
+    Ok(origin.accept(&url)?.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn open_change_request_in_browser(
+    state: State<'_, Arc<ProviderService>>,
+    connection_id: String,
+    remote_id: String,
+    number: u64,
+) -> Result<(), IpcError> {
+    open_change_request_in_browser_impl(&state, connection_id, remote_id, number).await
+}
+
+async fn open_change_request_in_browser_impl(
+    state: &ProviderService,
+    connection_id: String,
+    remote_id: String,
+    number: u64,
+) -> Result<(), IpcError> {
+    if number < MIN_BROWSER_REVIEW_NUMBER {
+        return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID).into());
+    }
+    let remote_id = identity::RemoteRepositoryId::new(&remote_id)?;
+    let connection = state.connection(&connection_id).await?;
+    let (_, account_id) = state.registered_connected_account_identity(&connection_id).await?;
+    let repository = state
+        .sql
+        .find_provider_repository_by_remote_id(account_id.clone(), remote_id.as_str().to_owned())
+        .await?
+        .ok_or_else(|| invalid(BROWSER_REVIEW_TARGET_NOT_CACHED))?;
+    let repository = identity::RepositoryIdentity::new(
+        connection.adapter.scope().clone(),
+        remote_id,
+        identity::RepositoryLocator::parse(&repository.full_path)?,
+    );
+    let request = connection.adapter.request(&repository, number).await?;
+    let url = validate_change_request_browser_url(
+        connection.adapter.scope().instance().web_origin(),
+        &request.web_url,
+    )?;
+    state.require_connection_registered_account(&connection_id, &account_id).await?;
+    tauri_plugin_opener::open_url(url, None::<&str>)
+        .map_err(|_| Error::Ipc { detail: BROWSER_REVIEW_OPEN_FAILED.to_owned() })?;
+    Ok(())
 }
 
 #[tauri::command]

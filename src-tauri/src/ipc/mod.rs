@@ -13,18 +13,19 @@ use shared_types::{
     AccountRegistry, AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest,
     BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome,
     CheckoutRequest, CommitIdentity, CommitNode, CommitOutcome, CommitRange, CommitRequest,
-    ConflictResolution, DestructiveOperation, DiffContextRequest, DiffFile, DiffFileStats,
-    DiffFileSummary, DiffLine, DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest,
-    GraphSeedFilter, HistoryEdit, HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId,
-    JobProgress, MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest,
-    PullOutcome, PullRequest, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan,
-    RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration,
-    RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest,
-    StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
-    SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
-    SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
-    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
-    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
+    ConflictResolution, DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, DestructiveOperation,
+    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget,
+    FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
+    HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
+    OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
+    PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
+    RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration, RepositoryEndpoint,
+    RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest, StashDropRequest, StashEntry,
+    StashListing, StashPopRequest, StashSaveRequest, StoreIdentity, SubmoduleInspection,
+    SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
+    TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
+    WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+    WorktreeState, WorktreeViewState,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -1158,6 +1159,28 @@ pub async fn push_branch(
     )
     .await?
     .into_push_branch()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_remote_branch(
+    repo_path: String,
+    request: DeleteRemoteBranchRequest,
+    credentials: State<'_, Arc<dyn dispatch::CredentialSource>>,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<DeleteRemoteBranchOutcome, IpcError> {
+    run_repository_transport(
+        route(&window, &remote, &windows),
+        repo_path,
+        TransportOperation::DeleteRemoteBranch { request },
+        Arc::clone(credentials.inner()),
+        None,
+    )
+    .await?
+    .into_delete_remote_branch()
     .map_err(IpcError::from)
 }
 

@@ -147,6 +147,7 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
         | Error::Commit { .. }
         | Error::PushNonFastForward { .. }
         | Error::PushRejected { .. }
+        | Error::RemoteBranchDeleteRefused { .. }
         | Error::MissingCredential { .. }
         | Error::RepositoryUriInvalid { .. }
         | Error::RepositoryEndpointUnsupported { .. }

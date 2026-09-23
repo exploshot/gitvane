@@ -4,8 +4,8 @@ use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use serde::{Deserialize, Serialize};
 use shared_errors::Error;
 use shared_types::{
-    FetchOutcome, FetchRequest, JobId, PullOutcome, PullRequest, PullStatus, PushOutcome,
-    PushRequest,
+    DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, JobId,
+    PullOutcome, PullRequest, PullStatus, PushOutcome, PushRequest,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,6 +20,7 @@ pub enum TransportOperation {
     Fetch { request: FetchRequest },
     Pull { request: PullRequest },
     Push { request: PushRequest },
+    DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "data", rename_all = "camelCase", deny_unknown_fields)]
@@ -27,6 +28,7 @@ pub enum TransportResult {
     Fetch(FetchOutcome),
     Pull(PullOutcome),
     Push(PushOutcome),
+    DeleteRemoteBranch(DeleteRemoteBranchOutcome),
 }
 impl shared_types::remote_protocol::RpcOperation for TransportOperation {
     fn method(&self) -> shared_types::remote_protocol::RpcMethod {
@@ -39,12 +41,15 @@ impl TransportOperation {
             Self::Fetch { .. } => "fetch_remote",
             Self::Pull { .. } => "pull_branch",
             Self::Push { .. } => "push_branch",
+            Self::DeleteRemoteBranch { .. } => "delete_remote_branch",
         }
     }
     fn kind(&self) -> GitOperationKind {
         match self {
             Self::Pull { .. } => GitOperationKind::TransportMutation,
-            Self::Fetch { .. } | Self::Push { .. } => GitOperationKind::Mutation,
+            Self::Fetch { .. } | Self::Push { .. } | Self::DeleteRemoteBranch { .. } => {
+                GitOperationKind::Mutation
+            }
         }
     }
 }
@@ -55,6 +60,7 @@ impl TransportResult {
             (Self::Fetch(_), TransportOperation::Fetch { .. })
                 | (Self::Pull(_), TransportOperation::Pull { .. })
                 | (Self::Push(_), TransportOperation::Push { .. })
+                | (Self::DeleteRemoteBranch(_), TransportOperation::DeleteRemoteBranch { .. })
         )
     }
     pub fn into_fetch_remote(self) -> Result<FetchOutcome, Error> {
@@ -66,6 +72,12 @@ impl TransportResult {
     pub fn into_pull_branch(self) -> Result<PullOutcome, Error> {
         match self {
             Self::Pull(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+    pub fn into_delete_remote_branch(self) -> Result<DeleteRemoteBranchOutcome, Error> {
+        match self {
+            Self::DeleteRemoteBranch(value) => Ok(value),
             _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
         }
     }
@@ -178,6 +190,10 @@ fn dispatch_transport(
         TransportOperation::Fetch { request } => {
             git_engine::fetch_remote_with_checkpoint(path, &request, credentials, authority)
                 .map(TransportResult::Fetch)
+        }
+        TransportOperation::DeleteRemoteBranch { request } => {
+            git_engine::delete_remote_branch_with_checkpoint(path, &request, credentials, authority)
+                .map(TransportResult::DeleteRemoteBranch)
         }
         TransportOperation::Push { request } => {
             git_engine::push_branch_with_checkpoint(path, &request, credentials, authority)

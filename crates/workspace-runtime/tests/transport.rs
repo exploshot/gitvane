@@ -15,6 +15,9 @@ use workspace_runtime::repository_scope::{
 };
 use workspace_runtime::transport::TransportOperation;
 
+const CONFIRMED_OID_HEX_BYTES: usize = 40;
+const OVERSIZED_OID_HEX_BYTES: usize = CONFIRMED_OID_HEX_BYTES + 1;
+
 #[derive(Default)]
 struct Credentials(AtomicUsize);
 impl CredentialSource for Credentials {
@@ -142,4 +145,32 @@ fn transport_wire_has_no_credential_or_command_escape() {
     ] {
         assert!(serde_json::from_value::<TransportOperation>(value).is_err());
     }
+}
+
+#[test]
+fn delete_remote_branch_wire_rejects_unbounded_and_non_hex_confirmation_oids() {
+    let request = shared_types::DeleteRemoteBranchRequest {
+        remote_name: "origin".to_owned(),
+        branch_name: "topic".to_owned(),
+        expected_remote_oid: "1234567890abcdef1234567890abcdef12345678".to_owned(),
+    };
+    let operation = TransportOperation::DeleteRemoteBranch { request: request.clone() };
+    let wire = serde_json::to_value(operation).expect("bounded deletion wire");
+    assert_eq!(wire["operation"], "deleteRemoteBranch");
+    let mut invalid = wire;
+    invalid["parameters"]["request"]["expectedRemoteOid"] =
+        serde_json::json!("z".repeat(CONFIRMED_OID_HEX_BYTES));
+    assert!(serde_json::from_value::<TransportOperation>(invalid.clone()).is_err());
+    invalid["parameters"]["request"]["expectedRemoteOid"] =
+        serde_json::json!("a".repeat(OVERSIZED_OID_HEX_BYTES));
+    assert!(serde_json::from_value::<TransportOperation>(invalid).is_err());
+    let outcome = workspace_runtime::transport::TransportResult::DeleteRemoteBranch(
+        shared_types::DeleteRemoteBranchOutcome {
+            remote_name: request.remote_name,
+            branch_name: request.branch_name,
+            deleted_remote_oid: request.expected_remote_oid,
+        },
+    );
+    assert!(outcome.clone().into_delete_remote_branch().is_ok());
+    assert!(outcome.into_push_branch().is_err());
 }

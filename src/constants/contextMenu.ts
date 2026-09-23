@@ -16,6 +16,8 @@ export const CONTEXT_MENU_KEYS = {
 export const CONTEXT_MENU_COPY = {
   label: 'Context actions',
   unavailable: {
+    remoteDelete: 'Deleting a remote branch requires an open repository and a remote branch commit.',
+    reviewLoading: 'Looking up the pull request.',
     branchMutation: 'Git mutation is not available from this menu yet.',
     providerIntegration: 'Provider integration is not connected yet.',
     graphAction: 'This graph action is not available from this menu yet.',
@@ -66,7 +68,7 @@ export const CONTEXT_MENU_COPY = {
     startPullRequest: 'Start a pull request',
     explainBranchChanges: 'Explain Branch Changes (Preview)',
     viewPullRequestChanges: 'View pull request changes',
-    reviewOnGitKraken: 'Review on GitKraken.dev',
+    openPullRequestInBrowser: 'Open pull request in browser',
     viewPullRequestOnGitHub: 'View pull request',
     applyPatch: 'Apply patch',
     hide: 'Hide',

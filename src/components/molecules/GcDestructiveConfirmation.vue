@@ -10,12 +10,13 @@ import {
   destructiveOperationDescription,
   destructiveOperationTitle,
   MAINLINE_PICKER_MINIMUM,
+  REMOTE_DELETE_COPY,
 } from '@/constants/destructiveConfirmation'
-import type { MainlineCandidate } from '@/constants/destructiveConfirmation'
-import type { DestructiveOperation, IpcError, OperationConsequence } from '@/types/generated/bindings'
+import type { ConfirmationOperation, MainlineCandidate } from '@/constants/destructiveConfirmation'
+import type { IpcError, OperationConsequence } from '@/types/generated/bindings'
 
 const props = defineProps<{
-  operation: DestructiveOperation
+  operation: ConfirmationOperation
   consequence: OperationConsequence | null
   mainlineCandidates: readonly MainlineCandidate[]
   selectedMainlineIndex: number | null
@@ -25,13 +26,13 @@ const props = defineProps<{
 const emit = defineEmits<{ cancel: []; 'update:selectedMainlineIndex': [index: number]; confirm: [] }>()
 
 const mainlineName = `gc-destructive-mainline-${useId()}`
-const title = computed(() => destructiveOperationTitle(props.operation))
-const description = computed(() => destructiveOperationDescription(props.operation))
+const title = computed(() => props.operation.kind === 'deleteRemoteBranch' ? REMOTE_DELETE_COPY.title : destructiveOperationTitle(props.operation))
+const description = computed(() => props.operation.kind === 'deleteRemoteBranch' ? REMOTE_DELETE_COPY.description(props.operation.remoteName, props.operation.branchName, props.operation.expectedRemoteOid) : destructiveOperationDescription(props.operation))
 const sections = computed(() => props.consequence === null ? [] : consequenceSections(props.consequence))
 const blockers = computed(() => props.consequence === null ? [] : props.consequence.blockers.map(consequenceBlockerSentence))
 const truncated = computed(() => props.consequence !== null && props.consequence.truncated)
 const showMainlinePicker = computed(() => props.mainlineCandidates.length >= MAINLINE_PICKER_MINIMUM)
-const confirmDisabled = computed(() => props.pending || props.consequence === null || props.consequence.blockers.length > 0)
+const confirmDisabled = computed(() => props.pending || (props.operation.kind !== 'deleteRemoteBranch' && (props.consequence === null || props.consequence.blockers.length > 0)))
 </script>
 
 <template>

@@ -830,6 +830,22 @@ pub struct PushOutcome {
     pub advertised_remote_oid: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeleteRemoteBranchRequest {
+    pub remote_name: String,
+    pub branch_name: String,
+    pub expected_remote_oid: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteRemoteBranchOutcome {
+    pub remote_name: String,
+    pub branch_name: String,
+    pub deleted_remote_oid: String,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RebaseRecoveryPhase {

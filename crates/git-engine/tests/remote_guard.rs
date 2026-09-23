@@ -438,3 +438,41 @@ fn socket_connection_os_errors_are_typed_without_remote_url_credentials() {
     assert!(!error.to_string().contains(SECRET_TOKEN));
     assert!(!error.to_string().contains(SECRET_USERNAME));
 }
+
+#[test]
+fn push_refspec_accepts_only_unforced_single_branch_deletion() {
+    const DELETE_BRANCH: &str = ":refs/heads/feature/x";
+    assert_eq!(
+        validated_push_refspec(DELETE_BRANCH).expect("delete branch refspec"),
+        DELETE_BRANCH
+    );
+    assert!(matches!(
+        validated_push_refspec("+:refs/heads/main").expect_err("forced deletion"),
+        Error::Validation { .. }
+    ));
+    assert!(matches!(
+        validated_push_refspec(":refs/heads/*").expect_err("wildcard deletion"),
+        Error::Validation { .. }
+    ));
+    assert!(matches!(
+        validated_push_refspec(":refs/tags/v1").expect_err("tag deletion"),
+        Error::Validation { .. }
+    ));
+    assert!(matches!(
+        validated_push_refspec(":refs/remotes/origin/main").expect_err("tracking deletion"),
+        Error::Validation { .. }
+    ));
+    assert!(matches!(
+        validated_push_refspec(":main").expect_err("unqualified deletion"),
+        Error::Validation { .. }
+    ));
+    assert!(matches!(
+        validated_push_refspec(":").expect_err("empty deletion"),
+        Error::Validation { .. }
+    ));
+    assert!(matches!(
+        validated_push_refspec(":refs/heads/main:refs/heads/other")
+            .expect_err("multiple destinations"),
+        Error::Validation { .. }
+    ));
+}

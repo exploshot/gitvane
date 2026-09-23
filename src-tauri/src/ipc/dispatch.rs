@@ -1,3 +1,4 @@
+pub use git_engine::CredentialSource;
 pub mod dependency_insights;
 mod jobs;
 pub mod managed_review;

@@ -14,12 +14,26 @@ use common::{
 };
 use git2::Oid;
 use git_engine::{
-    capture_remote_tracking_snapshot, fetch_remote, fetch_remote_with_checkpoint, list_remotes,
-    push_branch, push_branch_with_checkpoint, CredentialRequest, CredentialSource, FetchRequest,
-    GitCredential, PushRequest, RemoteTrackingSnapshotOutcome, TransportCheckpointPhase,
+    capture_remote_tracking_snapshot, delete_remote_branch, delete_remote_branch_with_checkpoint,
+    fetch_remote, fetch_remote_with_checkpoint, list_remotes, push_branch,
+    push_branch_with_checkpoint, CredentialRequest, CredentialSource, DeleteRemoteBranchRequest,
+    FetchRequest, GitCredential, PushRequest, RemoteTrackingSnapshotOutcome,
+    TransportCheckpointPhase,
 };
 use shared_errors::{Error, Result};
 
+const DELETE_FIXTURE: &str = "remotes-delete";
+const INVALID_EXPECTED_OID: &str = "bad";
+const ALIAS_BRANCH: &str = "alias";
+const ALIAS_REF: &str = "refs/heads/alias";
+const ACTUAL_REF: &str = "refs/heads/actual";
+const ALIAS_FETCH_REFSPEC: &str = "refs/heads/actual:refs/remotes/origin/alias";
+const ORIGIN_FETCH_CONFIG_KEY: &str = "remote.origin.fetch";
+const SLASH_REMOTE_NAME: &str = "origin/team";
+const OVERLAPPING_BRANCH: &str = "team/main";
+const OVERLAPPING_REF: &str = "refs/heads/team/main";
+const FIXTURE_REFLOG: &str = "fixture remote branch";
+const UNREACHABLE_REMOTE_URL: &str = "https://127.0.0.1:1/invalid.git";
 const LIST_FIXTURE: &str = "remotes-list";
 const FETCH_FIXTURE: &str = "remotes-fetch";
 const PUSH_FIXTURE: &str = "remotes-push";
@@ -477,4 +491,151 @@ fn first_push_to_an_empty_bare_remote_advertises_no_previous_oid() {
         assert_eq!(remote.refname_to_id(MAIN_REF).unwrap(), local);
         assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
     }
+}
+
+fn delete_request(fixture: &BareRemoteFixture) -> DeleteRemoteBranchRequest {
+    DeleteRemoteBranchRequest {
+        remote_name: ORIGIN.to_string(),
+        branch_name: MAIN_BRANCH.to_string(),
+        expected_remote_oid: fixture.remote.refname_to_id(MAIN_REF).unwrap().to_string(),
+    }
+}
+
+#[test]
+fn delete_remote_branch_deletes_advertised_branch_and_reports_oid() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let request = delete_request(&fixture);
+    let source = CountingCredentialSource::default();
+    let outcome = delete_remote_branch(repo_path(&fixture), &request, &source)
+        .expect("advertised remote branch must be deleted");
+    assert_eq!(outcome.remote_name, ORIGIN);
+    assert_eq!(outcome.branch_name, MAIN_BRANCH);
+    assert_eq!(outcome.deleted_remote_oid, request.expected_remote_oid);
+    assert_eq!(
+        fixture.remote.refname_to_id(MAIN_REF).expect_err("branch must be absent").code(),
+        git2::ErrorCode::NotFound
+    );
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn delete_remote_branch_refuses_absent_remote_branch() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let mut request = delete_request(&fixture);
+    request.branch_name = UNKNOWN_BRANCH.to_string();
+    let source = CountingCredentialSource::default();
+    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
+        .expect_err("an absent remote branch must be refused");
+    assert!(matches!(error, Error::RemoteBranchDeleteRefused {
+        remote_name, branch_name, expected_remote_oid, advertised_remote_oid: None,
+    } if remote_name == ORIGIN && branch_name == UNKNOWN_BRANCH
+        && expected_remote_oid == request.expected_remote_oid));
+    assert_eq!(
+        fixture.remote.refname_to_id(MAIN_REF).unwrap().to_string(),
+        request.expected_remote_oid
+    );
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn delete_remote_branch_refuses_moved_advertised_oid_without_deleting() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let request = delete_request(&fixture);
+    let moved = fixture.advance_remote();
+    assert_ne!(moved.to_string(), request.expected_remote_oid);
+    let source = CountingCredentialSource::default();
+    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
+        .expect_err("a stale confirmation must not delete the branch");
+    assert!(matches!(error, Error::RemoteBranchDeleteRefused {
+        remote_name, branch_name, expected_remote_oid, advertised_remote_oid: Some(observed),
+    } if remote_name == ORIGIN && branch_name == MAIN_BRANCH
+        && expected_remote_oid == request.expected_remote_oid && observed == moved.to_string()));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), moved);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn delete_remote_branch_refuses_invalid_branch_before_connection() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let mut request = delete_request(&fixture);
+    request.branch_name = INVALID_BRANCH_NAME.to_string();
+    fixture.local.remote_set_url(ORIGIN, UNREACHABLE_REMOTE_URL).unwrap();
+    let source = CountingCredentialSource::default();
+    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
+        .expect_err("invalid branch must fail before connecting to unreachable remote");
+    assert!(matches!(error, Error::Validation { .. }));
+    assert_eq!(
+        fixture.remote.refname_to_id(MAIN_REF).unwrap().to_string(),
+        request.expected_remote_oid
+    );
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn delete_remote_branch_refuses_malformed_expected_oid_before_connection() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let mut request = delete_request(&fixture);
+    request.expected_remote_oid = INVALID_EXPECTED_OID.to_string();
+    fixture.local.remote_set_url(ORIGIN, UNREACHABLE_REMOTE_URL).unwrap();
+    let source = CountingCredentialSource::default();
+    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
+        .expect_err("invalid oid must fail before connecting to unreachable remote");
+    assert!(matches!(error, Error::Validation { .. }));
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn delete_remote_branch_checkpoint_refusal_preserves_remote_branch() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let request = delete_request(&fixture);
+    let source = CountingCredentialSource::default();
+    let phases = std::sync::Mutex::new(Vec::new());
+    let error =
+        delete_remote_branch_with_checkpoint(repo_path(&fixture), &request, &source, &|phase| {
+            phases.lock().unwrap().push(phase);
+            Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_string() })
+        })
+        .expect_err("checkpoint refusal must preserve remote branch");
+    assert!(matches!(error, Error::Validation { reason } if reason == CHECKPOINT_REFUSAL));
+    assert_eq!(phases.lock().unwrap().as_slice(), [TransportCheckpointPhase::PushBeforeUpload]);
+    assert_eq!(
+        fixture.remote.refname_to_id(MAIN_REF).unwrap().to_string(),
+        request.expected_remote_oid
+    );
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn delete_remote_branch_refuses_tracking_alias_with_same_oid_heads() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let mut request = delete_request(&fixture);
+    let oid = Oid::from_str(&request.expected_remote_oid).unwrap();
+    fixture.remote.reference(ACTUAL_REF, oid, false, FIXTURE_REFLOG).unwrap();
+    fixture.remote.reference(ALIAS_REF, oid, false, FIXTURE_REFLOG).unwrap();
+    fixture.local.config().unwrap().set_str(ORIGIN_FETCH_CONFIG_KEY, ALIAS_FETCH_REFSPEC).unwrap();
+    request.branch_name = ALIAS_BRANCH.to_string();
+    let source = CountingCredentialSource::default();
+    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
+        .expect_err("tracking alias must never delete a different same-oid branch");
+    assert!(matches!(error, Error::Validation { .. }));
+    assert_eq!(fixture.remote.refname_to_id(ACTUAL_REF).unwrap(), oid);
+    assert_eq!(fixture.remote.refname_to_id(ALIAS_REF).unwrap(), oid);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
+fn delete_remote_branch_refuses_overlapping_slash_remote_mappings() {
+    let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    let mut request = delete_request(&fixture);
+    let oid = Oid::from_str(&request.expected_remote_oid).unwrap();
+    fixture.remote.reference(OVERLAPPING_REF, oid, false, FIXTURE_REFLOG).unwrap();
+    fixture.local.remote(SLASH_REMOTE_NAME, fixture.remote.path().to_str().unwrap()).unwrap();
+    request.branch_name = OVERLAPPING_BRANCH.to_string();
+    let source = CountingCredentialSource::default();
+    let error = delete_remote_branch(repo_path(&fixture), &request, &source)
+        .expect_err("overlapping remote mappings must never select the wrong remote");
+    assert!(matches!(error, Error::Validation { .. }));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), oid);
+    assert_eq!(fixture.remote.refname_to_id(OVERLAPPING_REF).unwrap(), oid);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
 }

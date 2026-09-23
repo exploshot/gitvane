@@ -12,6 +12,7 @@ pub const MAX_CREDENTIAL_ATTEMPTS: usize = 3;
 
 const SCHEME_SEPARATOR: &str = "://";
 const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/";
+const BRANCH_REF_PREFIX: &str = "refs/heads/";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const FORCE_REFSPEC_PREFIX: &str = "+";
 const REFSPEC_SEPARATOR: char = ':';
@@ -315,6 +316,15 @@ pub fn validated_push_refspec(refspec: &str) -> Result<String, Error> {
     let body = refspec_body(refspec)?;
     match body.split_once(REFSPEC_SEPARATOR) {
         Some((source, destination)) => {
+            if source.is_empty() {
+                if refspec.starts_with(FORCE_REFSPEC_PREFIX)
+                    || !destination.starts_with(BRANCH_REF_PREFIX)
+                    || !Reference::is_valid_name(destination)
+                {
+                    return Err(refspec_error(refspec));
+                }
+                return Ok(refspec.to_string());
+            }
             validated_refspec_side(source, refspec)?;
             validated_refspec_side(destination, refspec)?;
         }

@@ -193,7 +193,8 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 34] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 35] = [
+    (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "new_review_control"),
@@ -2350,7 +2351,7 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
         })
         .flatten()
         .collect();
-    assert_eq!(variants.len(), 3, "transport registry must contain the reviewed transport family");
+    assert_eq!(variants.len(), 4, "transport registry must contain the reviewed transport family");
     assert!(matches!(functions["dispatch_transport"].vis, syn::Visibility::Inherited));
     let mut local_guard = OrderedReadCalls::default();
     local_guard.visit_block(&functions["execute_guarded_transport"].block);
@@ -2491,13 +2492,13 @@ fn verified_transport_registry_commands() -> BTreeSet<String> {
         }
     }
     assert_eq!(operations, variants);
-    assert_eq!(covered.len(), 3);
+    assert_eq!(covered.len(), 4);
     covered
 }
 
 #[test]
 fn typed_transport_keeps_grant_boundary() {
-    assert_eq!(verified_transport_registry_commands().len(), 3);
+    assert_eq!(verified_transport_registry_commands().len(), 4);
 }
 
 #[test]

@@ -1,5 +1,14 @@
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
-import type { ConsequenceBlocker, DestructiveOperation, IpcError, OperationConsequence } from '@/types/generated/bindings'
+import type { ConsequenceBlocker, DeleteRemoteBranchRequest, DestructiveOperation, IpcError, OperationConsequence } from '@/types/generated/bindings'
+
+export type RemoteDeleteOperation = DeleteRemoteBranchRequest & { kind: 'deleteRemoteBranch' }
+export type ConfirmationOperation = DestructiveOperation | RemoteDeleteOperation
+
+export const REMOTE_DELETE_COPY = {
+  title: 'Delete remote branch',
+  description: (remoteName: string, branchName: string, oid: string) => `Delete branch ${branchName} from remote ${remoteName} at ${oid}.`,
+  deleted: (remoteName: string, branchName: string) => `Deleted ${branchName} from remote ${remoteName}.`,
+} as const
 
 export interface MainlineCandidate {
   index: number

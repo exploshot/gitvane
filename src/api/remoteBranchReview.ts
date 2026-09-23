@@ -45,3 +45,8 @@ export function remoteBranchReviewUnavailableCopy(reason: RemoteBranchReviewUnav
     case 'inventoryTruncated': return 'The provider pull request inventory is incomplete.'
   }
 }
+
+export async function openChangeRequestInBrowser(connectionId: string, remoteId: string, number: number): Promise<void> {
+  const result = await commands.openChangeRequestInBrowser(connectionId, remoteId, number)
+  if (result.status === 'error') throw new RemoteBranchReviewApiError(result.error)
+}

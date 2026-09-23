@@ -2,6 +2,10 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import { storeToRefs } from 'pinia'
 
+import { deleteRemoteBranch } from '@/api/remoteBranches'
+import { localBranchNameOf } from '@/composables/useBranchTargets'
+import { REMOTE_DELETE_COPY } from '@/constants/destructiveConfirmation'
+import type { RemoteDeleteOperation } from '@/constants/destructiveConfirmation'
 import { useDestructiveConfirmation } from '@/composables/useDestructiveConfirmation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { BRANCH_ACTION_COPY as copy } from '@/constants/branchActions'
@@ -22,6 +26,8 @@ import type {
   BranchRef, DestructiveOperation, IpcError, IpcErrorCode, PatchApplyOutcome, Result,
   TagCreateOutcome,
 } from '@/types/generated/bindings'
+
+const REMOTE_BRANCH_SEPARATOR = '/'
 
 class BranchActionFailure extends Error {
   readonly code: IpcErrorCode
@@ -52,6 +58,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   const error = ref<string | null>(null)
   const notice = ref<string | null>(null)
   const prompt = ref<BranchActionPrompt | null>(null)
+  const remoteDelete = ref<RemoteDeleteOperation | null>(null)
   let epoch = 0
 
   const confirmationPath = computed(() => repoPath.value ?? '')
@@ -68,7 +75,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     }))
   })
 
-  const busy = computed(() => pending.value || repoPath.value === null || confirmation.state.value !== null)
+  const busy = computed(() => pending.value || repoPath.value === null || confirmation.state.value !== null || remoteDelete.value !== null)
   const busyReason = computed(() => repoPath.value === null ? history.refusals.noRepository : copy.unavailable.busy)
   const resetReason = computed(() => busy.value ? busyReason.value
     : currentBranchName.value === null ? history.refusals.detachedHead : null)
@@ -82,6 +89,10 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   const upstreamReason = computed(() => branch.value.kind !== 'localBranch' ? copy.unavailable.localBranchOnly
     : busy.value ? busyReason.value : upstreamTargets.value.length === 0 ? copy.unavailable.noRemoteBranches : null)
 
+  const remoteDeleteReason = computed(() => repoPath.value === null || branch.value.kind !== 'remoteBranch'
+    || localBranchNameOf(branch.value) === null || !branch.value.targetSha
+    ? CONTEXT_MENU_COPY.unavailable.remoteDelete : busy.value ? busyReason.value : null)
+
   const mutationReason = computed(() => busy.value ? busyReason.value : null)
 
   watch([repoPath, loadGeneration, () => branch.value.fullName], () => {
@@ -91,6 +102,7 @@ export function useBranchActions(branch: Ref<BranchRef>) {
     notice.value = null
     prompt.value = null
     confirmation.cancel()
+    remoteDelete.value = null
   })
   onScopeDispose(() => { epoch += 1 })
 
@@ -154,6 +166,29 @@ export function useBranchActions(branch: Ref<BranchRef>) {
         throw new BranchActionFailure({ code: 'validation', message: copy.unsupportedOperation })
     }
   })
+
+  function requestRemoteDelete(): void {
+    if (remoteDeleteReason.value !== null) { error.value = remoteDeleteReason.value; return }
+    const branchName = localBranchNameOf(branch.value)
+    if (branchName === null) { error.value = CONTEXT_MENU_COPY.unavailable.remoteDelete; return }
+    const remoteName = branch.value.name.slice(0, branch.value.name.length - branchName.length - REMOTE_BRANCH_SEPARATOR.length)
+    error.value = null
+    notice.value = null
+    remoteDelete.value = { kind: 'deleteRemoteBranch', remoteName, branchName, expectedRemoteOid: branch.value.targetSha }
+  }
+
+  function cancelRemoteDelete(): void {
+    if (!pending.value) remoteDelete.value = null
+  }
+
+  async function confirmRemoteDelete(): Promise<void> {
+    const opened = remoteDelete.value
+    if (opened === null || pending.value) return
+    await run(path => deleteRemoteBranch(path, {
+      remoteName: opened.remoteName, branchName: opened.branchName, expectedRemoteOid: opened.expectedRemoteOid,
+    }), () => REMOTE_DELETE_COPY.deleted(opened.remoteName, opened.branchName))
+    if (remoteDelete.value === opened) remoteDelete.value = null
+  }
 
   function resetTo(mode: DirectResetMode): void {
     const branchName = currentBranchName.value
@@ -251,7 +286,8 @@ export function useBranchActions(branch: Ref<BranchRef>) {
   }
 
   return {
-    pending, error, notice, prompt,
+    pending, error, notice, prompt, remoteDelete, remoteDeleteReason,
+    requestRemoteDelete, cancelRemoteDelete, confirmRemoteDelete,
     confirmation,
     resetReason, revertReason, mutationReason, upstreamTargets, upstreamReason,
     resetTo, requestResetHard, requestDropCommit, requestRevertCommit, moveCommitDown,

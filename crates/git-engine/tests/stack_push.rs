@@ -458,10 +458,9 @@ fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path, race: &mut O
         if line.is_empty() {
             continue;
         }
-        let separator = line.iter().position(|byte| *byte == HTTP_HEADER_SEPARATOR as u8).unwrap();
-        let (name, value) = line.split_at(separator);
-        let name = std::str::from_utf8(name).unwrap();
-        let value = std::str::from_utf8(value).unwrap().trim();
+        let line = std::str::from_utf8(line).unwrap();
+        let (name, value) = line.split_once(HTTP_HEADER_SEPARATOR).unwrap();
+        let value = value.trim();
         if name.eq_ignore_ascii_case(HTTP_HEADER_STATUS) {
             status = value;
         } else if !name.eq_ignore_ascii_case(HTTP_HEADER_CONTENT_LENGTH)

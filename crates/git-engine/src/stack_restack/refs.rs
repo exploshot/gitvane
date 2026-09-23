@@ -26,7 +26,6 @@ const BACKUP_ALREADY_PRESENT: &str = "stack operation already holds a backup ref
 const REF_NAME_INVALID: &str = "derived stack restack ref name is invalid";
 const RESTORE_REF_MALFORMED: &str = "stack restore ref name is not a scoped branch path";
 const RESTORE_REF_SYMBOLIC: &str = "stack restore ref does not resolve to a commit";
-const UNTRACKED_PATH_NOT_UTF8: &str = "untracked checkout path is not UTF-8";
 
 pub(super) struct BranchMove {
     pub branch_name: String,
@@ -368,9 +367,7 @@ fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
         if !entry.status().contains(Status::WT_NEW) {
             continue;
         }
-        let path = entry
-            .path()
-            .ok_or_else(|| Error::Validation { reason: UNTRACKED_PATH_NOT_UTF8.to_string() })?;
+        let path = entry.path().map_err(|err| git_err(OPERATION, err))?;
         match head_tree.get_path(Path::new(path)) {
             Ok(_) => return Ok(false),
             Err(err) if err.code() == ErrorCode::NotFound => {}

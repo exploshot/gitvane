@@ -19,6 +19,7 @@ use crate::wire;
 
 pub const MINIMUM_GHES_VERSION: [u32; 2] = [3, 21];
 pub const MAX_VIEWER_TEAM_PAGES: usize = 10;
+pub const MAX_OBSERVED_NATIVE_STACK_PAGES: usize = 100;
 
 pub struct GithubAdapter {
     client: ApiClient,
@@ -213,6 +214,22 @@ impl GithubAdapter {
             self.scope().instance(),
             repository.remote_id(),
         )
+    }
+
+    async fn get_stack_once(
+        &self,
+        repository: &RepositoryIdentity,
+        stack_number: u64,
+    ) -> Result<CapabilityOutcome<ProviderStack>> {
+        let mut path = self.repository_path_once(repository).await?;
+        path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
+        match self.client.get_once(&borrow_path(&path)).await {
+            Ok(value) => Ok(CapabilityOutcome::Available(parse_provider_stack(&value)?)),
+            Err(Error::ProviderResponse { status_code: 404 | 422, .. }) => {
+                Ok(CapabilityOutcome::unavailable(Capability::NativeStacks))
+            }
+            Err(error) => Err(error),
+        }
     }
 
     pub async fn changed_files(
@@ -435,6 +452,33 @@ impl GithubAdapter {
         }
     }
 
+    pub async fn list_all_stacks(
+        &self,
+        repository: &RepositoryIdentity,
+    ) -> Result<CapabilityOutcome<Vec<ProviderStack>>> {
+        let mut cursor = PageCursor::First;
+        let mut stacks = Vec::new();
+        for page_number in 0..MAX_OBSERVED_NATIVE_STACK_PAGES {
+            match self.list_stacks(repository, cursor).await? {
+                CapabilityOutcome::Unavailable { capability, detail } => {
+                    return Ok(CapabilityOutcome::Unavailable { capability, detail });
+                }
+                CapabilityOutcome::Available(page) => {
+                    let next = page.cursor();
+                    stacks.extend(page.items);
+                    match next {
+                        Some(_) if page_number + 1 == MAX_OBSERVED_NATIVE_STACK_PAGES => {
+                            return Err(native_stack_page_limit_exceeded());
+                        }
+                        Some(next) => cursor = next,
+                        None => return Ok(CapabilityOutcome::Available(stacks)),
+                    }
+                }
+            }
+        }
+        Err(native_stack_page_limit_exceeded())
+    }
+
     pub async fn get_stack(
         &self,
         repository: &RepositoryIdentity,
@@ -470,11 +514,25 @@ impl GithubAdapter {
         }
         let mut path = self.repository_path(repository).await?;
         path.push("stacks".into());
-        map_write(
-            self.client
-                .post(&borrow_path(&path), json!({ "pull_requests": pull_requests_bottom_to_top }))
-                .await?,
-            parse_provider_stack,
+        let outcome = self
+            .client
+            .post(&borrow_path(&path), json!({ "pull_requests": pull_requests_bottom_to_top }))
+            .await?;
+        let outcome = map_write(outcome, parse_provider_stack)?;
+        let (written, fault) = match outcome {
+            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
+            WriteOutcome::Confirmed(stack) => (stack, None),
+            WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
+        };
+        let verified = match self.get_stack_once(repository, written.number).await {
+            Ok(CapabilityOutcome::Available(stack)) => stack,
+            _ => return Ok(WriteOutcome::uncertain()),
+        };
+        confirm_native_stack(
+            verified,
+            pull_requests_bottom_to_top,
+            fault,
+            self.scope().instance().kind().label(),
         )
     }
 
@@ -484,14 +542,29 @@ impl GithubAdapter {
         stack_number: u64,
         pull_request_number: u64,
     ) -> Result<WriteOutcome<ProviderStack>> {
+        positive(pull_request_number, "pull request number")?;
         self.reject_cross_fork(repository, pull_request_number).await?;
         let mut path = self.repository_path(repository).await?;
         path.extend(["stacks".into(), positive_stack_number(stack_number)?, "add".into()]);
-        map_write(
-            self.client
-                .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
-                .await?,
-            parse_provider_stack,
+        let outcome = self
+            .client
+            .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
+            .await?;
+        let outcome = map_write(outcome, parse_provider_stack)?;
+        let (_written, fault) = match outcome {
+            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
+            WriteOutcome::Confirmed(stack) => (stack, None),
+            WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
+        };
+        let verified = match self.get_stack_once(repository, stack_number).await {
+            Ok(CapabilityOutcome::Available(stack)) => stack,
+            _ => return Ok(WriteOutcome::uncertain()),
+        };
+        confirm_native_stack_member_at_top(
+            verified,
+            pull_request_number,
+            fault,
+            self.scope().instance().kind().label(),
         )
     }
 
@@ -501,14 +574,39 @@ impl GithubAdapter {
         stack_number: u64,
         pull_request_number: u64,
     ) -> Result<WriteOutcome<ProviderStack>> {
+        positive(pull_request_number, "pull request number")?;
         let mut path = self.repository_path(repository).await?;
         path.extend(["stacks".into(), positive_stack_number(stack_number)?, "unstack".into()]);
-        map_write(
-            self.client
-                .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
-                .await?,
-            parse_provider_stack,
-        )
+        let outcome = self
+            .client
+            .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
+            .await?;
+        let outcome = map_write(outcome, parse_provider_stack)?;
+        let (written, fault) = match outcome {
+            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
+            WriteOutcome::Confirmed(stack) => (stack, None),
+            WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
+        };
+        let readback = self.get_stack_once(repository, stack_number).await;
+        match readback {
+            Ok(CapabilityOutcome::Unavailable { .. }) => {
+                let mut absent = written;
+                absent.pull_requests.retain(|item| item.number != pull_request_number);
+                confirm_unstacked(
+                    absent,
+                    pull_request_number,
+                    fault,
+                    self.scope().instance().kind().label(),
+                )
+            }
+            Ok(CapabilityOutcome::Available(verified)) => confirm_unstacked(
+                verified,
+                pull_request_number,
+                fault,
+                self.scope().instance().kind().label(),
+            ),
+            Err(_) => Ok(WriteOutcome::uncertain()),
+        }
     }
 
     async fn reject_cross_fork(&self, repository: &RepositoryIdentity, number: u64) -> Result<()> {
@@ -528,6 +626,10 @@ const RETARGET_HEAD_MOVED: &str =
     "the head moved during retarget: the read-back head no longer matches expected_head";
 const CROSS_FORK_NATIVE_STACK: &str =
     "GitHub native stacks do not support a pull request sourced from a fork";
+const NATIVE_STACK_READBACK_MISMATCH: &str =
+    "the provider confirmed the native stack write but the read-back does not match";
+const NATIVE_STACK_PAGE_LIMIT_EXCEEDED: &str =
+    "the provider native stack list exceeded the observation page limit";
 const DESCRIPTION_READBACK_MISMATCH: &str =
     "the provider confirmed the description update but the read-back body does not match";
 const DESCRIPTION_HEAD_MOVED: &str =
@@ -634,6 +736,71 @@ pub(crate) fn positive_stack_number(number: u64) -> Result<String> {
     positive(number, "stack number")
 }
 
+pub(crate) fn confirm_native_stack(
+    verified: ProviderStack,
+    expected_bottom_to_top: &[u64],
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ProviderStack>> {
+    let actual = verified.pull_requests.iter().map(|item| item.number).collect::<Vec<_>>();
+    if actual != expected_bottom_to_top {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!("{NATIVE_STACK_READBACK_MISMATCH}: expected {expected_bottom_to_top:?}, found {actual:?}"),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
+
+pub(crate) fn confirm_unstacked(
+    verified: ProviderStack,
+    removed: u64,
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ProviderStack>> {
+    if verified.pull_requests.iter().any(|item| item.number == removed) {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!(
+                "{NATIVE_STACK_READBACK_MISMATCH}: pull request {removed} remains in stack {}",
+                verified.number
+            ),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
+
+fn confirm_native_stack_member_at_top(
+    verified: ProviderStack,
+    expected_top: u64,
+    fault: Option<String>,
+    provider: &str,
+) -> Result<WriteOutcome<ProviderStack>> {
+    if verified.pull_requests.last().map(|item| item.number) != Some(expected_top) {
+        return Err(Error::Provider {
+            provider: provider.to_string(),
+            detail: format!("{NATIVE_STACK_READBACK_MISMATCH}: pull request {expected_top} is not at the stack top"),
+        });
+    }
+    Ok(match fault {
+        Some(fault) => WriteOutcome::ConfirmedWithFault { value: verified, fault },
+        None => WriteOutcome::Confirmed(verified),
+    })
+}
+
+fn native_stack_page_limit_exceeded() -> Error {
+    Error::Provider {
+        provider: ProviderKind::GitHub.label().to_string(),
+        detail: NATIVE_STACK_PAGE_LIMIT_EXCEEDED.to_string(),
+    }
+}
+
 pub fn parse_repository(value: &Value, instance: &ProviderInstance) -> Result<RepositorySummary> {
     let permissions = match wire::optional_object(value, "permissions")? {
         Some(value) => RepositoryPermissions {
@@ -728,12 +895,15 @@ pub fn parse_provider_stack(value: &Value) -> Result<ProviderStack> {
     }
     let pull_requests =
         items.iter().map(parse_stack_pull_request_ref).collect::<Result<Vec<_>>>()?;
-    Ok(ProviderStack {
-        number: wire::count(value, "number")?,
+    let number = wire::count(value, "number")?;
+    positive_stack_number(number)?;
+    let stack = ProviderStack {
+        number,
         base_ref: wire::ref_name_field(base, "ref")?,
         open: wire::flag(value, "open")?,
         pull_requests,
-    })
+    };
+    Ok(stack)
 }
 
 fn parse_stack_pull_request_ref(value: &Value) -> Result<StackPullRequestRef> {
@@ -746,7 +916,11 @@ fn parse_stack_pull_request_ref(value: &Value) -> Result<StackPullRequestRef> {
         _ => return Err(wire::rejected("state")),
     };
     Ok(StackPullRequestRef {
-        number: wire::count(value, "number")?,
+        number: {
+            let number = wire::count(value, "number")?;
+            positive(number, "pull_requests.number")?;
+            number
+        },
         state,
         draft: wire::optional_flag(value, "draft")? == Some(true),
         head_ref: wire::ref_name_field(head, "ref")?,

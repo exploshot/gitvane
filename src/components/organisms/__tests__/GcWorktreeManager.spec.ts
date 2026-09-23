@@ -1,6 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
-import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcWorktreeManager from '@/components/organisms/GcWorktreeManager.vue'
@@ -327,7 +326,6 @@ describe('GcWorktreeManager', () => {
     const { wrapper, store } = await mountManager()
     if (kind === 'remove') await wrapper.get(`[data-worktree-path="${linked.path}"] [data-worktree-remove]`).trigger('click')
     else await button(wrapper, WORKTREE_COPY.prune).trigger('click')
-    await nextTick()
     expect(wrapper.findAll('[role="alertdialog"]')).toHaveLength(1)
     const confirmation = wrapper.get('[role="alertdialog"]')
     expect(store.worktreeConfirmation?.kind).toBe(kind)
@@ -336,8 +334,6 @@ describe('GcWorktreeManager', () => {
     expect(commands.pruneWorktrees).not.toHaveBeenCalled()
     await button(confirmation, WORKTREE_COPY.cancel).trigger('click')
     expect(store.worktreeConfirmation).toBeNull()
-    await flushPromises()
-    await nextTick()
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(commands.removeWorktree).not.toHaveBeenCalled()
     expect(commands.pruneWorktrees).not.toHaveBeenCalled()

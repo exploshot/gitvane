@@ -674,6 +674,7 @@ pub enum StackNodePreviewVerdict {
 pub enum StackSyntheticAnchorVerdict {
     Recovered,
     DeclinedUpstreamPartiallyMerged,
+    DeclinedUpstreamRebaseMerged,
     DeclinedForkPatchUnpaired,
     Unrecorded,
 }

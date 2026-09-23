@@ -127,12 +127,18 @@ impl<'p> Anchors<'p> {
         };
         let matched = match &detection {
             StackMergeDetection::Merged { merge_kind: StackMergeKind::Squash, matched } => matched,
-            // see NGG-404: rebase only proves per-commit patch identity, not
-            // the tree equivalence the anchor math in detect_squash verifies.
-            StackMergeDetection::Merged {
-                merge_kind: StackMergeKind::Rebase | StackMergeKind::MergeCommit,
-                ..
+            // see NGG-404: only squash detection proves tree equivalence.
+            StackMergeDetection::Merged { merge_kind: StackMergeKind::Rebase, .. } => {
+                self.record_collapse(
+                    branch_name,
+                    &fork_oid,
+                    split,
+                    None,
+                    StackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged,
+                );
+                return Ok(None);
             }
+            StackMergeDetection::Merged { merge_kind: StackMergeKind::MergeCommit, .. }
             | StackMergeDetection::NotMerged => return Ok(None),
             StackMergeDetection::PartiallyMerged { .. } => {
                 self.record_collapse(

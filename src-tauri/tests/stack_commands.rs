@@ -17,7 +17,8 @@ use shared_types::{
     ForeignStackTool, JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId,
     JobPhase, Stack, StackEdge, StackId, StackMembershipChoice, StackMembershipKeep,
     StackMergeDetection, StackMergeKind, StackMergeProviderHint, StackNodeOutcome,
-    StackOperationState, StackPauseReason, StackProvenance, StackProviderBinding,
+    StackNodePreviewVerdict, StackOperationState, StackPauseReason, StackProvenance,
+    StackProviderBinding, StackSyntheticAnchorVerdict,
 };
 
 const TEST_IDENTITY: &str = "ngg-374-test-identity";
@@ -27,6 +28,16 @@ const TRUNK_FILE: &str = "trunk.txt";
 const UNKNOWN_COMMIT_OID: &str = "1234567890abcdef1234567890abcdef12345678";
 const BRANCH_A: &str = "stack/a";
 const BRANCH_B: &str = "stack/b";
+const ANCHOR_BRANCH_CONTENT: &str = "branch layer\n";
+const ANCHOR_DESCENDANT_CONTENT: &str = "descendant edit\n";
+const ANCHOR_TRUNK_CONTENT: &str = "trunk edit\n";
+const ANCHOR_LANDING_FILE: &str = "landing.txt";
+const ANCHOR_LANDING_CONTENT: &str = "landing marker\n";
+const ANCHOR_UPSTREAM_MESSAGE: &str = "upstream layer";
+const ANCHOR_DESCENDANT_MESSAGE: &str = "descendant layer";
+const ANCHOR_LANDING_MESSAGE: &str = "land elsewhere";
+const ANCHOR_TRUNK_MESSAGE: &str = "edit after landing";
+const ANCHOR_STACK_ID: &str = "anchor-decline-ipc";
 // see NGG-453: the secondary parent of the join at BRANCH_B.
 const BRANCH_C: &str = "stack/c";
 const JOIN_STACK_ID: &str = "ngg-453-join-stack";
@@ -155,6 +166,48 @@ fn build_conflicting_two_node_stack(path: &Path) -> Stack {
     commit_all(path, "b edits the trunk file");
     git(path, &["checkout", TRUNK_BRANCH]);
     discover_stack(path)
+}
+
+enum AnchorLanding {
+    RebaseMerged,
+    Untouched,
+}
+
+fn build_anchor_landing_stack(path: &Path, landing: AnchorLanding) -> (Stack, String, String) {
+    init_repo_with_trunk_file(path);
+    let split = git(path, &["rev-parse", TRUNK_BRANCH]);
+    git(path, &["checkout", "-b", BRANCH_A]);
+    write_file(path, TRUNK_FILE, ANCHOR_BRANCH_CONTENT);
+    commit_all(path, ANCHOR_UPSTREAM_MESSAGE);
+    let fork = git(path, &["rev-parse", BRANCH_A]);
+    git(path, &["checkout", "-b", BRANCH_B]);
+    write_file(path, TRUNK_FILE, ANCHOR_DESCENDANT_CONTENT);
+    commit_all(path, ANCHOR_DESCENDANT_MESSAGE);
+    let descendant = git(path, &["rev-parse", BRANCH_B]);
+    git(path, &["checkout", TRUNK_BRANCH]);
+    write_file(path, ANCHOR_LANDING_FILE, ANCHOR_LANDING_CONTENT);
+    commit_all(path, ANCHOR_LANDING_MESSAGE);
+    match landing {
+        AnchorLanding::RebaseMerged => {
+            git(path, &["cherry-pick", BRANCH_A]);
+        }
+        AnchorLanding::Untouched => {}
+    }
+    write_file(path, TRUNK_FILE, ANCHOR_TRUNK_CONTENT);
+    commit_all(path, ANCHOR_TRUNK_MESSAGE);
+
+    let identity = git_engine::repository_identity(path.to_str().unwrap()).unwrap();
+    let stack = Stack {
+        id: StackId::new(ANCHOR_STACK_ID.to_string()),
+        repository_identity: identity.to_str().unwrap().to_string(),
+        trunk_branch: TRUNK_BRANCH.to_string(),
+        schema_version: shared_types::STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![stack_node(BRANCH_B, &descendant)],
+        edges: vec![stack_edge(BRANCH_B, TRUNK_BRANCH, &fork, true)],
+        native_chain_overrides: Vec::new(),
+    };
+    (stack, fork, split)
 }
 
 fn advance_trunk(path: &Path, content: &str, message: &str) {
@@ -554,6 +607,104 @@ async fn a_conflicted_apply_pauses_into_a_resumable_journal_that_survives_a_stor
     .await
     .unwrap();
     assert_eq!(fetched.id, operation.id);
+}
+
+#[tokio::test]
+async fn a_rebase_merged_upstream_has_an_ipc_anchor_verdict_but_an_untouched_one_does_not() {
+    let rebased_directory = tempfile::tempdir().unwrap();
+    let rebased_path = rebased_directory.path();
+    let (rebased_stack, rebased_fork, rebased_split) =
+        build_anchor_landing_stack(rebased_path, AnchorLanding::RebaseMerged);
+    enroll(rebased_path);
+    let rebased_repo_path = rebased_path.to_str().unwrap().to_string();
+    let rebased_detection = ngg::stack_commands::detect_stack_merge_impl(
+        rebased_repo_path.clone(),
+        rebased_fork.clone(),
+        rebased_split.clone(),
+        git(rebased_path, &["rev-parse", TRUNK_BRANCH]),
+        StackMergeProviderHint::Unknown,
+    )
+    .await
+    .unwrap();
+    match rebased_detection {
+        StackMergeDetection::Merged { merge_kind: StackMergeKind::Rebase, matched } => {
+            assert!(!matched.is_empty());
+            assert_eq!(matched[0].branch_commit_oid, rebased_fork);
+        }
+        other => panic!("expected a rebase-merged upstream: {other:?}"),
+    }
+    let rebased_preview = ngg::stack_commands::preview_stack_restack_impl(
+        rebased_repo_path.clone(),
+        rebased_stack.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(!rebased_stack.nodes.is_empty());
+    assert_eq!(rebased_preview.nodes.len(), rebased_stack.nodes.len());
+    assert_eq!(rebased_preview.nodes[0].verdict, StackNodePreviewVerdict::NeedsResolution);
+    let collapse = rebased_preview.nodes[0]
+        .merge_base_collapse
+        .as_ref()
+        .expect("the rebase decline must reach the IPC preview");
+    assert_eq!(collapse.anchor_verdict, StackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged);
+    assert_eq!(collapse.fork_oid, rebased_fork);
+    assert_eq!(collapse.graph_merge_base_oid, rebased_split);
+    assert_eq!(collapse.recovered_anchor_oid, None);
+    let rebased_verdict = collapse.anchor_verdict;
+
+    let untouched_directory = tempfile::tempdir().unwrap();
+    let untouched_path = untouched_directory.path();
+    let (untouched_stack, untouched_fork, untouched_split) =
+        build_anchor_landing_stack(untouched_path, AnchorLanding::Untouched);
+    enroll(untouched_path);
+    let untouched_repo_path = untouched_path.to_str().unwrap().to_string();
+    let untouched_detection = ngg::stack_commands::detect_stack_merge_impl(
+        untouched_repo_path.clone(),
+        untouched_fork,
+        untouched_split,
+        git(untouched_path, &["rev-parse", TRUNK_BRANCH]),
+        StackMergeProviderHint::Unknown,
+    )
+    .await
+    .unwrap();
+    assert_eq!(untouched_detection, StackMergeDetection::NotMerged);
+    let untouched_preview = ngg::stack_commands::preview_stack_restack_impl(
+        untouched_repo_path,
+        untouched_stack.clone(),
+    )
+    .await
+    .unwrap();
+    assert!(!untouched_stack.nodes.is_empty());
+    assert_eq!(untouched_preview.nodes.len(), untouched_stack.nodes.len());
+    assert_eq!(untouched_preview.nodes[0].verdict, rebased_preview.nodes[0].verdict);
+    assert_eq!(untouched_preview.nodes[0].merge_base_collapse, None);
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    let operation = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        rebased_repo_path.clone(),
+        rebased_stack,
+        rebased_preview,
+        job(20),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(operation.state, StackOperationState::Paused { .. }));
+    assert!(!operation.merge_base_collapses.is_empty());
+    assert_eq!(operation.merge_base_collapses[0].collapse.anchor_verdict, rebased_verdict);
+    drop(store);
+    let restarted = sql_store_fixture(store_directory.path()).await;
+    let fetched = ngg::stack_commands::get_stack_operation_impl(
+        &restarted,
+        rebased_repo_path,
+        operation.id.as_str().to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fetched.merge_base_collapses, operation.merge_base_collapses);
 }
 
 #[tokio::test]

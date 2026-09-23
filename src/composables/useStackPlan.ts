@@ -81,16 +81,16 @@ export function isStackNodePreviewVerdict(value: unknown): value is StackNodePre
   return STACK_NODE_PREVIEW_VERDICTS.some((verdict) => verdict === value)
 }
 
-const STACK_SYNTHETIC_ANCHOR_VERDICTS: readonly StackSyntheticAnchorVerdict[] = [
-  'recovered', 'declinedUpstreamPartiallyMerged', 'declinedForkPatchUnpaired', 'unrecorded',
-]
-
-const DECLINED_SYNTHETIC_ANCHOR_VERDICTS: readonly StackSyntheticAnchorVerdict[] = [
-  'declinedUpstreamPartiallyMerged', 'declinedForkPatchUnpaired',
-]
+const STACK_SYNTHETIC_ANCHOR_VERDICTS = {
+  recovered: false,
+  declinedUpstreamPartiallyMerged: true,
+  declinedUpstreamRebaseMerged: true,
+  declinedForkPatchUnpaired: true,
+  unrecorded: false,
+} as const satisfies Record<StackSyntheticAnchorVerdict, boolean>
 
 export function isStackSyntheticAnchorVerdict(value: unknown): value is StackSyntheticAnchorVerdict {
-  return STACK_SYNTHETIC_ANCHOR_VERDICTS.some((verdict) => verdict === value)
+  return typeof value === 'string' && Object.hasOwn(STACK_SYNTHETIC_ANCHOR_VERDICTS, value)
 }
 
 // see NGG-427: a pause on a branch that journalled a declined anchor is an
@@ -99,7 +99,9 @@ export function declinedAnchorVerdict(
   collapse: StackMergeBaseCollapse | null,
 ): StackSyntheticAnchorVerdict | null {
   if (collapse === null) return null
-  return DECLINED_SYNTHETIC_ANCHOR_VERDICTS.includes(collapse.anchorVerdict) ? collapse.anchorVerdict : null
+  return isStackSyntheticAnchorVerdict(collapse.anchorVerdict) && STACK_SYNTHETIC_ANCHOR_VERDICTS[collapse.anchorVerdict]
+    ? collapse.anchorVerdict
+    : null
 }
 
 function isStackMergeBaseCollapse(value: unknown): value is StackMergeBaseCollapse {

@@ -31,7 +31,7 @@ import {
   stackUpstreamMergeUnresolvedEdgeCount,
   verdictForBranch,
 } from '@/composables/useStackPlan'
-import { STACK_NODE_VERDICT_LABELS } from '@/constants/stacks'
+import { STACK_ANCHOR_VERDICT_TONES, STACK_NODE_VERDICT_LABELS } from '@/constants/stacks'
 import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
@@ -113,12 +113,22 @@ describe('useStackPlan type guards', () => {
 
   // see NGG-427: a declined anchor and a plain conflict differ only here.
   it('names the declined synthetic anchor verdicts and reports nothing for the recovered one', () => {
-    const declined = ['declinedUpstreamPartiallyMerged', 'declinedForkPatchUnpaired'] as const
-    expect(declined.length).toBeGreaterThan(0)
+    const declined = [
+      'declinedUpstreamPartiallyMerged',
+      'declinedUpstreamRebaseMerged',
+      'declinedForkPatchUnpaired',
+    ] as const
+    const failedToneCount = Object.values(STACK_ANCHOR_VERDICT_TONES).filter((tone) => tone === 'failed').length
+    expect(failedToneCount).toBeGreaterThan(0)
+    expect(declined).toHaveLength(failedToneCount)
     declined.forEach((anchorVerdict) => {
       expect(isStackSyntheticAnchorVerdict(anchorVerdict)).toBe(true)
       const collapse = stackMergeBaseCollapseFixture({ recoveredAnchorOid: null, anchorVerdict })
       expect(declinedAnchorVerdict(collapse)).toBe(anchorVerdict)
+      expect(isStackPreview(stackPreviewFixture('x', [stackNodePreview('a', 'needsResolution', collapse)]))).toBe(true)
+      expect(isStackOperation(stackOperationFixture({
+        mergeBaseCollapses: [stackNodeMergeBaseCollapseFixture('a', { recoveredAnchorOid: null, anchorVerdict })],
+      }))).toBe(true)
     })
     expect(declinedAnchorVerdict(stackMergeBaseCollapseFixture())).toBeNull()
     expect(declinedAnchorVerdict(stackMergeBaseCollapseFixture({ anchorVerdict: 'unrecorded' }))).toBeNull()

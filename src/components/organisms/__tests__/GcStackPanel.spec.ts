@@ -646,7 +646,10 @@ describe('GcStackPanel', () => {
 
   // see NGG-427: a declined synthetic anchor and a tier-1 content conflict pause
   // with the same reason and paths; only the journalled verdict separates them.
-  it('separates a declined synthetic anchor from a byte-identical content conflict pause', async () => {
+  it.each([
+    { anchorVerdict: 'declinedUpstreamPartiallyMerged', explain: STACK_COPY.anchorDeclinePartiallyMerged },
+    { anchorVerdict: 'declinedUpstreamRebaseMerged', explain: STACK_COPY.anchorDeclineRebaseMerged },
+  ] as const)('separates $anchorVerdict from a byte-identical content conflict pause', async ({ anchorVerdict, explain }) => {
     const stack = diamondStackFixture()
     const declinedBranch = 'feature/c'
     const conflictedBranch = 'feature/b'
@@ -657,7 +660,7 @@ describe('GcStackPanel', () => {
     expect(declinedPause.conflictedPaths.length).toBeGreaterThan(0)
     const declinedCollapse = stackMergeBaseCollapseFixture({
       recoveredAnchorOid: null,
-      anchorVerdict: 'declinedUpstreamPartiallyMerged',
+      anchorVerdict,
     })
     const preview = stackPreviewFixture(stack.id, [
       stackNodePreview('feature/a', 'unchanged'),
@@ -668,7 +671,7 @@ describe('GcStackPanel', () => {
       state: { kind: 'paused', pauses: [declinedPause, conflictedPause] },
       mergeBaseCollapses: [stackNodeMergeBaseCollapseFixture(declinedBranch, {
         recoveredAnchorOid: null,
-        anchorVerdict: 'declinedUpstreamPartiallyMerged',
+        anchorVerdict,
       })],
     })
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
@@ -690,14 +693,14 @@ describe('GcStackPanel', () => {
     await wrapper.get(`[data-stack-select-pause="${declinedBranch}"]`).trigger('click')
     await flushPromises()
     const notice = wrapper.get('[data-stack-pause-anchor-decline]')
-    expect(notice.attributes('data-stack-pause-anchor-decline')).toBe('declinedUpstreamPartiallyMerged')
+    expect(notice.attributes('data-stack-pause-anchor-decline')).toBe(anchorVerdict)
     expect(notice.text()).toContain(STACK_COPY.anchorDeclineHeading)
-    expect(notice.text()).toContain(STACK_COPY.anchorDeclinePartiallyMerged(declinedCollapse.graphMergeBaseOid))
+    expect(notice.text()).toContain(explain(declinedCollapse.graphMergeBaseOid))
     expect(wrapper.get('[data-stack-pause-anchor-next-step]').text()).toBe(STACK_COPY.anchorDeclineNoReparent)
     expect(wrapper.find('[data-stack-pause-reparent-upstream-merge]').exists()).toBe(false)
     const declinedBadge = wrapper.get(`[data-stack-merge-base-collapse="${declinedBranch}"]`)
-    expect(declinedBadge.attributes('data-stack-anchor-verdict')).toBe('declinedUpstreamPartiallyMerged')
-    expect(declinedBadge.text()).toBe(STACK_ANCHOR_VERDICT_LABELS.declinedUpstreamPartiallyMerged)
+    expect(declinedBadge.attributes('data-stack-anchor-verdict')).toBe(anchorVerdict)
+    expect(declinedBadge.text()).toBe(STACK_ANCHOR_VERDICT_LABELS[anchorVerdict])
     expect(declinedBadge.text()).not.toBe(STACK_COPY.mergeBaseCollapseBadge)
 
     await wrapper.get(`[data-stack-select-pause="${conflictedBranch}"]`).trigger('click')

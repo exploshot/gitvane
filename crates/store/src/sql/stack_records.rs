@@ -500,6 +500,7 @@ pub(crate) fn deserialize_pauses(raw: &str) -> Result<Vec<StoredStackPause>> {
 pub enum StoredStackSyntheticAnchorVerdict {
     Recovered,
     DeclinedUpstreamPartiallyMerged,
+    DeclinedUpstreamRebaseMerged,
     DeclinedForkPatchUnpaired,
     #[default]
     Unrecorded,

@@ -70,20 +70,6 @@ impl ConnectionFailure {
                 | Self::Unclassified
         )
     }
-
-    pub fn delivery(self) -> WriteDelivery {
-        match self {
-            Self::Dns | Self::Trust | Self::Proxy | Self::Routing => WriteDelivery::NeverSent,
-            Self::Timeout | Self::Protocol | Self::ServerUnavailable | Self::Unclassified => {
-                WriteDelivery::Unconfirmed
-            }
-            Self::Redirect
-            | Self::Authentication
-            | Self::Authorization
-            | Self::UnsupportedVersion => WriteDelivery::Answered,
-            Self::RateLimited => WriteDelivery::Rejected,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +78,17 @@ pub enum WriteDelivery {
     Unconfirmed,
     Answered,
     Rejected,
+}
+
+impl WriteDelivery {
+    pub fn across(self, attempt: Self) -> Self {
+        match (self, attempt) {
+            (Self::Unconfirmed, _) | (_, Self::Unconfirmed) => Self::Unconfirmed,
+            (Self::Answered, _) | (_, Self::Answered) => Self::Answered,
+            (Self::Rejected, _) | (_, Self::Rejected) => Self::Rejected,
+            (Self::NeverSent, Self::NeverSent) => Self::NeverSent,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -142,6 +139,14 @@ impl ErrorSignature {
             redirect: error.is_redirect(),
             decode: error.is_decode(),
             chain,
+        }
+    }
+
+    pub fn delivery(&self, response_received: bool) -> WriteDelivery {
+        if self.connect && !response_received {
+            WriteDelivery::NeverSent
+        } else {
+            WriteDelivery::Unconfirmed
         }
     }
 }

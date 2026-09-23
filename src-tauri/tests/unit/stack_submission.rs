@@ -14,6 +14,89 @@ const REMOTE_ID: &str = "42";
 const BRANCH: &str = "stack/one";
 const OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
+fn classification_action() -> StackSubmissionAction {
+    StackSubmissionAction::LeasePush {
+        layer: StackSubmissionLayer {
+            branch_name: BRANCH.to_string(),
+            tip_oid: OID.to_string(),
+            provider_binding: None,
+        },
+        lease_fence: StackSubmissionRemoteTip::Absent,
+    }
+}
+
+#[test]
+fn dispatch_phase_classifies_pre_send_post_send_and_unknown_errors() {
+    let action = classification_action();
+    let pre_send = Error::Validation { reason: STEP_MISMATCH.to_string() }
+        .with_dispatch_phase(DispatchPhase::PreSend);
+    assert!(matches!(classify_action_error(pre_send, &action), ActionResult::Rejected(_)));
+
+    let post_send = Error::Provider {
+        provider: "github".to_string(),
+        detail: SUBMISSION_UNCERTAIN.to_string(),
+    }
+    .with_dispatch_phase(DispatchPhase::PostSend);
+    assert!(matches!(classify_action_error(post_send, &action), ActionResult::Uncertain));
+
+    let post_send_validation = Error::Validation { reason: STEP_MISMATCH.to_string() }
+        .with_dispatch_phase(DispatchPhase::PostSend);
+    assert!(matches!(
+        classify_action_error(post_send_validation, &action),
+        ActionResult::Uncertain
+    ));
+
+    let refusal = Error::ProviderResponse {
+        provider: "github".to_string(),
+        status_code: 400,
+        detail: SUBMISSION_REJECTED.to_string(),
+    }
+    .with_dispatch_phase(DispatchPhase::PostSend);
+    assert!(matches!(classify_action_error(refusal, &action), ActionResult::Rejected(_)));
+
+    let timeout = Error::ProviderResponse {
+        provider: "github".to_string(),
+        status_code: PROVIDER_REQUEST_TIMEOUT,
+        detail: SUBMISSION_UNCERTAIN.to_string(),
+    }
+    .with_dispatch_phase(DispatchPhase::PostSend);
+    assert!(matches!(classify_action_error(timeout, &action), ActionResult::Uncertain));
+
+    let auth_during_push =
+        Error::Authentication { host: "example.com".to_string(), username: None }
+            .with_dispatch_phase(DispatchPhase::PostSend);
+    assert!(matches!(classify_action_error(auth_during_push, &action), ActionResult::Uncertain));
+
+    let push_refusal = Error::PushRejected {
+        remote_name: "origin".to_string(),
+        rejections: vec![shared_errors::PushRejection {
+            ref_name: BRANCH.to_string(),
+            reason: SUBMISSION_REJECTED.to_string(),
+        }],
+    }
+    .with_dispatch_phase(DispatchPhase::PostSend);
+    assert!(matches!(classify_action_error(push_refusal, &action), ActionResult::Rejected(_)));
+
+    assert!(matches!(classify_action_error(step_mismatch(), &action), ActionResult::Rejected(_)));
+    let binding = stack().nodes[0].provider_binding.clone().unwrap();
+    let repositories = BoundRepositories::new();
+    assert!(matches!(
+        bound_for(&repositories, &binding),
+        Err(Error::Dispatch { phase: DispatchPhase::PreSend, .. })
+    ));
+    let unknown = Error::Validation { reason: SUBMISSION_UNCERTAIN.to_string() };
+    assert!(matches!(classify_action_error(unknown, &action), ActionResult::Uncertain));
+    let unknown_answer = Error::ProviderResponse {
+        provider: "github".to_string(),
+        status_code: 400,
+        detail: SUBMISSION_REJECTED.to_string(),
+    };
+    assert!(matches!(
+        provider_outcome::<()>(Err(unknown_answer), &action),
+        ActionResult::Uncertain
+    ));
+}
+
 fn stack() -> Stack {
     Stack {
         id: StackId::new(STACK_ID.to_string()),
@@ -672,9 +755,12 @@ fn provider_refusals_and_unknown_delivery_have_distinct_receipts() {
             provider: "github".to_string(),
             status_code: 422,
             detail: "refused".to_string(),
-        },
-        Error::RateLimited { provider: "github".to_string(), detail: "limited".to_string() },
-        Error::Validation { reason: "preflight".to_string() },
+        }
+        .with_dispatch_phase(DispatchPhase::PostSend),
+        Error::RateLimited { provider: "github".to_string(), detail: "limited".to_string() }
+            .with_dispatch_phase(DispatchPhase::PostSend),
+        Error::Validation { reason: "preflight".to_string() }
+            .with_dispatch_phase(DispatchPhase::PreSend),
     ];
     assert!(!rejected_errors.is_empty());
     for error in rejected_errors {
@@ -688,7 +774,8 @@ fn provider_refusals_and_unknown_delivery_have_distinct_receipts() {
         provider: "github".to_string(),
         status_code: 503,
         detail: "unavailable".to_string(),
-    };
+    }
+    .with_dispatch_phase(DispatchPhase::PostSend);
     assert!(matches!(provider_outcome::<()>(Err(uncertain), &action), ActionResult::Uncertain));
 }
 

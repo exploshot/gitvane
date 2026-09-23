@@ -37,7 +37,7 @@ use openssl::{
         X509NameBuilder, X509,
     },
 };
-use shared_errors::{Error, Result, StackRejection};
+use shared_errors::{DispatchPhase, Error, Result, StackRejection};
 use shared_types::{StackSubmissionLayer, StackSubmissionRemoteTip};
 
 const ORIGIN: &str = "origin";
@@ -833,7 +833,11 @@ fn held_remote_ref_lock_refuses_the_lease_and_leaves_the_remote_untouched() {
     let lock_path = fixture.remote.path().join(format!("{}{LOCK_SUFFIX}", branch_ref(BRANCH_A)));
     std::fs::write(&lock_path, FOREIGN_LOCK_CONTENT).unwrap();
     let before = remote_snapshot(&fixture.remote);
-    assert!(matches!(push(&fixture, BRANCH_A, restacked, at(previous)), Err(Error::Git { .. })));
+    assert!(matches!(
+        push(&fixture, BRANCH_A, restacked, at(previous)),
+        Err(Error::Dispatch { phase: DispatchPhase::PreSend, source })
+            if matches!(*source, Error::Git { .. })
+    ));
     assert_eq!(remote_snapshot(&fixture.remote), before);
     assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), FOREIGN_LOCK_CONTENT);
 }
@@ -844,24 +848,28 @@ fn malformed_lease_requests_are_refused_before_any_transport() {
     let base = main_tip(&fixture.local);
     let local = commit_branch(&fixture.local, BRANCH_A, base, PUBLISHED_MESSAGE);
     let before = remote_snapshot(&fixture.remote);
-    for (branch, oid, fence) in [
+    let cases = [
         (INVALID_BRANCH_NAME, local.to_string(), StackSubmissionRemoteTip::Absent),
         (BRANCH_A, "short".to_string(), StackSubmissionRemoteTip::Absent),
         (BRANCH_A, local.to_string(), at(Oid::ZERO_SHA1)),
-    ] {
+    ];
+    assert!(!cases.is_empty());
+    for (branch, oid, fence) in cases {
         let candidate = StackSubmissionLayer {
             branch_name: branch.to_string(),
             tip_oid: oid,
             provider_binding: None,
         };
-        assert!(lease_push_submission_layer(
-            repo_path(&fixture),
-            ORIGIN,
-            &candidate,
-            &fence,
-            &RefusingCredentialSource
-        )
-        .is_err());
+        assert!(matches!(
+            lease_push_submission_layer(
+                repo_path(&fixture),
+                ORIGIN,
+                &candidate,
+                &fence,
+                &RefusingCredentialSource
+            ),
+            Err(Error::Dispatch { phase: DispatchPhase::PreSend, .. })
+        ));
         assert_eq!(remote_snapshot(&fixture.remote), before);
     }
 }
@@ -926,8 +934,9 @@ fn local_tip_drift_reports_the_expected_and_observed_tips() {
     let result = push(&fixture, BRANCH_A, original, StackSubmissionRemoteTip::Absent);
     assert!(matches!(
         result,
-        Err(Error::Stack { reason: StackRejection::ExpectedTipMismatch { branch_name, expected_oid, observed_oid } })
-            if branch_name == BRANCH_A && expected_oid == original.to_string() && observed_oid == moved.to_string()
+        Err(Error::Dispatch { phase: DispatchPhase::PreSend, source })
+            if matches!(*source, Error::Stack { reason: StackRejection::ExpectedTipMismatch { branch_name, expected_oid, observed_oid } }
+                if branch_name == BRANCH_A && expected_oid == original.to_string() && observed_oid == moved.to_string())
     ));
     assert!(fixture.remote.find_reference(&branch_ref(BRANCH_A)).is_err());
 }

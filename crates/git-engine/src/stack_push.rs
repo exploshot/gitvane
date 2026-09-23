@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, io::Write, path::Path};
 
 use git2::{Buf, Direction, ErrorCode, Oid, Remote, RemoteRedirect, Repository};
-use shared_errors::{Error, StackRejection};
+use shared_errors::{DispatchPhase, Error, StackRejection};
 use shared_types::{StackSubmissionLayer, StackSubmissionObservedTip, StackSubmissionRemoteTip};
 
 use crate::{
@@ -91,25 +91,37 @@ pub fn lease_push_submission_layer(
     lease_fence: &StackSubmissionRemoteTip,
     source: &dyn CredentialSource,
 ) -> Result<SubmissionLeasePushOutcome, Error> {
-    let repo = open_repository(repo_path)?;
-    let remote_name = validated_remote_name(remote_name)?;
-    let branch_name = validated_branch_name(&layer.branch_name)?;
+    let repo = open_repository(repo_path)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+    let remote_name = validated_remote_name(remote_name)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+    let branch_name = validated_branch_name(&layer.branch_name)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
-    let local_oid = canonical_oid(&layer.tip_oid)?;
+    let local_oid = canonical_oid(&layer.tip_oid)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let expected_oid = match lease_fence {
         StackSubmissionRemoteTip::Absent => None,
-        StackSubmissionRemoteTip::AtOid { oid } => Some(canonical_oid(oid)?),
+        StackSubmissionRemoteTip::AtOid { oid } => Some(
+            canonical_oid(oid)
+                .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?,
+        ),
     };
-    let current_local_oid = local_branch_oid(&repo, &branch_ref)?;
+    let current_local_oid = local_branch_oid(&repo, &branch_ref)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     if current_local_oid != local_oid {
         return Err(rejected(StackRejection::ExpectedTipMismatch {
             branch_name,
             expected_oid: local_oid.to_string(),
             observed_oid: current_local_oid.to_string(),
-        }));
+        })
+        .with_dispatch_phase(DispatchPhase::PreSend));
     }
-    let mut remote = find_remote(&repo, &remote_name)?;
-    match filesystem_push_path(&remote)? {
+    let mut remote = find_remote(&repo, &remote_name)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+    match filesystem_push_path(&remote)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?
+    {
         Some(remote_path) => {
             lease_push_to_filesystem(&repo, &remote_path, &branch_ref, local_oid, expected_oid)
         }
@@ -180,7 +192,8 @@ fn lease_push_over_network(
                     observed_remote_tip: remote_tip(observed_oid),
                 });
             }
-            Err(Error::PushRejected { remote_name: remote_name.to_string(), rejections })
+            Err(Error::PushRejected { remote_name: remote_name.to_string(), rejections }
+                .with_dispatch_phase(DispatchPhase::PostSend))
         }
     }
 }
@@ -192,12 +205,17 @@ fn lease_push_to_filesystem(
     local_oid: Oid,
     expected_oid: Option<Oid>,
 ) -> Result<SubmissionLeasePushOutcome, Error> {
-    let remote_repo = Repository::open_bare(remote_path)
-        .map_err(|err| git_err(OP_OPEN_FILESYSTEM_REMOTE, err))?;
-    let mut transaction =
-        remote_repo.transaction().map_err(|err| git_err(OP_LOCK_REMOTE_REF, err))?;
-    transaction.lock_ref(branch_ref).map_err(|err| git_err(OP_LOCK_REMOTE_REF, err))?;
-    let observed_oid = filesystem_ref_oid(&remote_repo, branch_ref)?;
+    let remote_repo = Repository::open_bare(remote_path).map_err(|err| {
+        git_err(OP_OPEN_FILESYSTEM_REMOTE, err).with_dispatch_phase(DispatchPhase::PreSend)
+    })?;
+    let mut transaction = remote_repo.transaction().map_err(|err| {
+        git_err(OP_LOCK_REMOTE_REF, err).with_dispatch_phase(DispatchPhase::PreSend)
+    })?;
+    transaction.lock_ref(branch_ref).map_err(|err| {
+        git_err(OP_LOCK_REMOTE_REF, err).with_dispatch_phase(DispatchPhase::PreSend)
+    })?;
+    let observed_oid = filesystem_ref_oid(&remote_repo, branch_ref)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     match decide_submission_lease(local_oid, expected_oid, observed_oid) {
         PushDecision::AlreadyApplied => {
             return Ok(SubmissionLeasePushOutcome::AlreadyApplied);
@@ -209,11 +227,14 @@ fn lease_push_to_filesystem(
         }
         PushDecision::Push => {}
     }
-    transfer_objects(repo, &remote_repo, remote_path, local_oid)?;
-    transaction
-        .set_target(branch_ref, local_oid, None, LEASE_REFLOG_MESSAGE)
-        .map_err(|err| git_err(OP_UPDATE_REMOTE_REF, err))?;
-    transaction.commit().map_err(|err| git_err(OP_UPDATE_REMOTE_REF, err))?;
+    transfer_objects(repo, &remote_repo, remote_path, local_oid)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+    transaction.set_target(branch_ref, local_oid, None, LEASE_REFLOG_MESSAGE).map_err(|err| {
+        git_err(OP_UPDATE_REMOTE_REF, err).with_dispatch_phase(DispatchPhase::PreSend)
+    })?;
+    transaction.commit().map_err(|err| {
+        git_err(OP_UPDATE_REMOTE_REF, err).with_dispatch_phase(DispatchPhase::PostSend)
+    })?;
     Ok(SubmissionLeasePushOutcome::Pushed)
 }
 

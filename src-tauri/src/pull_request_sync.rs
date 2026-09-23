@@ -109,6 +109,7 @@ pub fn map_observation(item: PullRequestSyncItem) -> Result<PullRequestObservati
 
 pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
     match err {
+        Error::Dispatch { source, .. } => classify_error_to_sync_failure(source),
         Error::Authentication { .. } => PullRequestSyncFailure::Authentication,
         Error::Transport { .. } => PullRequestSyncFailure::Offline,
         Error::Validation { .. } => PullRequestSyncFailure::InvalidPage,

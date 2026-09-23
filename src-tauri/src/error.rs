@@ -229,6 +229,9 @@ impl From<shared_errors::Error> for IpcError {
 
 impl From<&shared_errors::Error> for IpcError {
     fn from(err: &shared_errors::Error) -> Self {
+        if let shared_errors::Error::Dispatch { source, .. } = err {
+            return Self::from(source.as_ref());
+        }
         let message = match err {
             shared_errors::Error::LeaseSettlement { .. } => LEASE_SETTLEMENT_MESSAGE.to_owned(),
             _ => err.to_string(),

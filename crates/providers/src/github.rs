@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use shared_errors::{Error, Result};
+use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::{
     PrTeamMembershipUnavailableReason, ViewerTeam, ViewerTeams, ViewerTeamsOutcome,
     MAX_VIEWER_TEAMS,
@@ -361,14 +361,14 @@ impl GithubAdapter {
         expected_head: &str,
         target_branch: &str,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
-        let target_branch = wire::ref_name(target_branch, "target_branch")?;
-        let current = self.change_request(repository, number).await?;
+        let expected_head = pre_send(wire::commit_oid(expected_head, "expected_head"))?;
+        let target_branch = pre_send(wire::ref_name(target_branch, "target_branch"))?;
+        let current = pre_send(self.change_request(repository, number).await)?;
         if current.head_oid != expected_head {
-            return Err(wire::rejected("review head changed"));
+            return pre_send(Err(wire::rejected("review head changed")));
         }
-        let mut path = self.repository_path(repository).await?;
-        path.extend(["pulls".into(), positive_number(number)?]);
+        let mut path = pre_send(self.repository_path(repository).await)?;
+        path.extend(["pulls".into(), pre_send(positive_number(number))?]);
         let outcome =
             self.client.patch(&borrow_path(&path), json!({ "base": target_branch })).await?;
         let fault = match outcome {
@@ -507,12 +507,12 @@ impl GithubAdapter {
         if pull_requests_bottom_to_top.is_empty()
             || pull_requests_bottom_to_top.len() > MAX_NATIVE_STACK_PULL_REQUESTS
         {
-            return Err(wire::rejected("pull_requests"));
+            return pre_send(Err(wire::rejected("pull_requests")));
         }
         for &number in pull_requests_bottom_to_top {
-            self.reject_cross_fork(repository, number).await?;
+            pre_send(self.reject_cross_fork(repository, number).await)?;
         }
-        let mut path = self.repository_path(repository).await?;
+        let mut path = pre_send(self.repository_path(repository).await)?;
         path.push("stacks".into());
         let outcome = self
             .client
@@ -528,12 +528,12 @@ impl GithubAdapter {
             Ok(CapabilityOutcome::Available(stack)) => stack,
             _ => return Ok(WriteOutcome::uncertain()),
         };
-        confirm_native_stack(
+        post_send(confirm_native_stack(
             verified,
             pull_requests_bottom_to_top,
             fault,
             self.scope().instance().kind().label(),
-        )
+        ))
     }
 
     pub async fn add_to_stack(
@@ -542,10 +542,14 @@ impl GithubAdapter {
         stack_number: u64,
         pull_request_number: u64,
     ) -> Result<WriteOutcome<ProviderStack>> {
-        positive(pull_request_number, "pull request number")?;
-        self.reject_cross_fork(repository, pull_request_number).await?;
-        let mut path = self.repository_path(repository).await?;
-        path.extend(["stacks".into(), positive_stack_number(stack_number)?, "add".into()]);
+        pre_send(positive(pull_request_number, "pull request number"))?;
+        pre_send(self.reject_cross_fork(repository, pull_request_number).await)?;
+        let mut path = pre_send(self.repository_path(repository).await)?;
+        path.extend([
+            "stacks".into(),
+            pre_send(positive_stack_number(stack_number))?,
+            "add".into(),
+        ]);
         let outcome = self
             .client
             .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
@@ -560,12 +564,12 @@ impl GithubAdapter {
             Ok(CapabilityOutcome::Available(stack)) => stack,
             _ => return Ok(WriteOutcome::uncertain()),
         };
-        confirm_native_stack_member_at_top(
+        post_send(confirm_native_stack_member_at_top(
             verified,
             pull_request_number,
             fault,
             self.scope().instance().kind().label(),
-        )
+        ))
     }
 
     pub async fn unstack(
@@ -574,9 +578,13 @@ impl GithubAdapter {
         stack_number: u64,
         pull_request_number: u64,
     ) -> Result<WriteOutcome<ProviderStack>> {
-        positive(pull_request_number, "pull request number")?;
-        let mut path = self.repository_path(repository).await?;
-        path.extend(["stacks".into(), positive_stack_number(stack_number)?, "unstack".into()]);
+        pre_send(positive(pull_request_number, "pull request number"))?;
+        let mut path = pre_send(self.repository_path(repository).await)?;
+        path.extend([
+            "stacks".into(),
+            pre_send(positive_stack_number(stack_number))?,
+            "unstack".into(),
+        ]);
         let outcome = self
             .client
             .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
@@ -592,19 +600,19 @@ impl GithubAdapter {
             Ok(CapabilityOutcome::Unavailable { .. }) => {
                 let mut absent = written;
                 absent.pull_requests.retain(|item| item.number != pull_request_number);
-                confirm_unstacked(
+                post_send(confirm_unstacked(
                     absent,
                     pull_request_number,
                     fault,
                     self.scope().instance().kind().label(),
-                )
+                ))
             }
-            Ok(CapabilityOutcome::Available(verified)) => confirm_unstacked(
+            Ok(CapabilityOutcome::Available(verified)) => post_send(confirm_unstacked(
                 verified,
                 pull_request_number,
                 fault,
                 self.scope().instance().kind().label(),
-            ),
+            )),
             Err(_) => Ok(WriteOutcome::uncertain()),
         }
     }
@@ -616,6 +624,14 @@ impl GithubAdapter {
         }
         Ok(())
     }
+}
+
+fn pre_send<T>(result: Result<T>) -> Result<T> {
+    result.map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))
+}
+
+fn post_send<T>(result: Result<T>) -> Result<T> {
+    result.map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))
 }
 
 const RETARGET_READBACK_MISMATCH: &str =

@@ -1,5 +1,5 @@
 use serde_json::{json, Value};
-use shared_errors::Result;
+use shared_errors::{DispatchPhase, Result};
 
 use crate::contract::{
     capability::{Capability, CapabilityOutcome, CapabilitySet},
@@ -326,14 +326,27 @@ impl GitlabAdapter {
         expected_head: &str,
         target_branch: &str,
     ) -> Result<WriteOutcome<ChangeRequest>> {
-        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
-        let target_branch = wire::ref_name(target_branch, "target_branch")?;
-        let current = self.change_request(repository, number).await?;
+        let expected_head = wire::commit_oid(expected_head, "expected_head")
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let target_branch = wire::ref_name(target_branch, "target_branch")
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        let current = self
+            .change_request(repository, number)
+            .await
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
         if current.head_oid != expected_head {
-            return Err(wire::rejected("review head changed"));
+            return Err(
+                wire::rejected("review head changed").with_dispatch_phase(DispatchPhase::PreSend)
+            );
         }
-        let mut path = self.repository_path(repository)?;
-        path.extend(["merge_requests".into(), positive_number(number)?]);
+        let mut path = self
+            .repository_path(repository)
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
+        path.extend([
+            "merge_requests".into(),
+            positive_number(number)
+                .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?,
+        ]);
         let outcome =
             self.client.put(&borrow_path(&path), json!({ "target_branch": target_branch })).await?;
         let fault = match outcome {

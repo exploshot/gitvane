@@ -72,8 +72,20 @@ fn repository_absent_detail() -> String {
     std::io::Error::from_raw_os_error(REPOSITORY_ABSENT_OS_ERROR).to_string()
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DispatchPhase {
+    PreSend,
+    PostSend,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("{source}")]
+    Dispatch {
+        phase: DispatchPhase,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("worktree {worktree_path} is occupied by agent {owner} on task {task_id}")]
     WorktreeOccupiedByAgent { worktree_path: String, owner: String, task_id: String },
     #[error("agent lease '{lease_id}' was not found in this repository session")]
@@ -384,6 +396,13 @@ pub enum Error {
 }
 
 impl Error {
+    pub fn with_dispatch_phase(self, phase: DispatchPhase) -> Self {
+        match self {
+            dispatch @ Self::Dispatch { .. } => dispatch,
+            source => Self::Dispatch { phase, source: Box::new(source) },
+        }
+    }
+
     pub fn primary(&self) -> Option<&Error> {
         match self {
             Self::LeaseSettlement { primary, .. } => Some(primary),

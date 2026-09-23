@@ -8,7 +8,7 @@ use git2::{
     Oid, PushOptions, Remote, RemoteCallbacks, RemoteHead, RemoteRedirect, RemoteUpdateFlags,
     Repository,
 };
-use shared_errors::{Error, PushRejection};
+use shared_errors::{DispatchPhase, Error, PushRejection};
 
 use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
@@ -784,10 +784,14 @@ pub(crate) fn force_push_ref_under_lease(
     source_oid: Oid,
     decide: impl FnOnce(Option<Oid>) -> Result<PushDecision, Error>,
 ) -> Result<AdvertisedPush, Error> {
-    validated_push_refspec(&format!("{FORCE_REFSPEC_PREFIX}{branch_ref}:{branch_ref}"))?;
+    validated_push_refspec(&format!("{FORCE_REFSPEC_PREFIX}{branch_ref}:{branch_ref}"))
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let refspec = format!("{FORCE_REFSPEC_PREFIX}{source_oid}:{branch_ref}");
-    let url = push_url(remote)?.to_string();
-    let session = RemoteSession::open(&url, source)?;
+    let url = push_url(remote)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?
+        .to_string();
+    let session = RemoteSession::open(&url, source)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     {
         let mut callbacks = session.callbacks(RemoteIntent::Push);
@@ -806,26 +810,32 @@ pub(crate) fn force_push_ref_under_lease(
                 session.callbacks(RemoteIntent::Push),
                 RemoteRedirect::None,
             )
-            .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
-        let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
+            .map_err(|err| {
+                session.error(OP_CONNECT_REMOTE, err).with_dispatch_phase(DispatchPhase::PreSend)
+            })?;
+        let heads = connection.list().map_err(|err| {
+            session.error(OP_LIST_REMOTE_HEADS, err).with_dispatch_phase(DispatchPhase::PreSend)
+        })?;
         let observed_oid = advertised_ref_oid(heads, branch_ref);
-        match decide(observed_oid)? {
+        match decide(observed_oid)
+            .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?
+        {
             PushDecision::AlreadyApplied => return Ok(AdvertisedPush::AlreadyApplied),
             PushDecision::LeaseMismatch => {
                 return Ok(AdvertisedPush::LeaseMismatch { observed_oid });
             }
             PushDecision::Push => {}
         }
-        connection
-            .remote()
-            .push(&[refspec], Some(&mut options))
-            .map_err(|err| session.error(OP_PUSH, err))?;
+        connection.remote().push(&[refspec], Some(&mut options)).map_err(|err| {
+            session.error(OP_PUSH, err).with_dispatch_phase(DispatchPhase::PostSend)
+        })?;
     }
     let rejected = bounded_push_rejections(rejections.take());
     if rejected.is_empty() {
         return Ok(AdvertisedPush::Applied);
     }
-    let observed_oid = advertised_branch_oid(remote, branch_ref, &session)?;
+    let observed_oid = advertised_branch_oid(remote, branch_ref, &session)
+        .map_err(|error| error.with_dispatch_phase(DispatchPhase::PostSend))?;
     Ok(AdvertisedPush::Refused { rejections: rejected, observed_oid })
 }
 

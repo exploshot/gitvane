@@ -79,7 +79,7 @@ where
 
 pub enum RemoteCloneFailure {
     Operation(Error),
-    Rpc(RpcErrorResponse),
+    Rpc(Box<RpcErrorResponse>),
 }
 
 pub async fn start_remote_clone_impl<F, Fut>(
@@ -99,7 +99,7 @@ where
                 reason: REMOTE_CLONE_RESULT_MISMATCH,
             })),
         },
-        RpcResponse::Failure(failure) => Err(RemoteCloneFailure::Rpc(failure)),
+        RpcResponse::Failure(failure) => Err(RemoteCloneFailure::Rpc(Box::new(failure))),
     }
 }
 
@@ -121,6 +121,6 @@ where
                 reason: REMOTE_CLONE_RESULT_MISMATCH,
             })),
         },
-        RpcResponse::Failure(failure) => Err(RemoteCloneFailure::Rpc(failure)),
+        RpcResponse::Failure(failure) => Err(RemoteCloneFailure::Rpc(Box::new(failure))),
     }
 }

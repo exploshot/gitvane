@@ -1208,7 +1208,7 @@ pub(crate) fn outcome_unknown_ipc_error() -> IpcError {
 fn remote_clone_ipc_error(error: RemoteCloneFailure) -> IpcError {
     match error {
         RemoteCloneFailure::Operation(error) => IpcError::from(error),
-        RemoteCloneFailure::Rpc(failure) => rpc_failure_ipc_error(failure),
+        RemoteCloneFailure::Rpc(failure) => rpc_failure_ipc_error(*failure),
     }
 }
 

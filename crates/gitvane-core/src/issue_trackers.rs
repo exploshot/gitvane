@@ -24,8 +24,8 @@ pub enum TrackerPersistence {
     Partial {
         connection: TrackerConnection,
         previously_configured: bool,
-        metadata_error: Error,
-        cleanup_error: Option<Error>,
+        metadata_error: Box<Error>,
+        cleanup_error: Option<Box<Error>>,
     },
 }
 
@@ -40,7 +40,7 @@ pub fn persist_connected_tracker(
         Err(metadata_error) if previously_configured => Ok(TrackerPersistence::Partial {
             connection,
             previously_configured,
-            metadata_error,
+            metadata_error: Box::new(metadata_error),
             cleanup_error: None,
         }),
         Err(metadata_error) => match cleanup() {
@@ -48,8 +48,8 @@ pub fn persist_connected_tracker(
             Err(cleanup_error) => Ok(TrackerPersistence::Partial {
                 connection,
                 previously_configured,
-                metadata_error,
-                cleanup_error: Some(cleanup_error),
+                metadata_error: Box::new(metadata_error),
+                cleanup_error: Some(Box::new(cleanup_error)),
             }),
         },
     }

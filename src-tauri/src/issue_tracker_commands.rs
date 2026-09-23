@@ -51,8 +51,8 @@ impl From<TrackerPersistence> for TrackerConnectOutcome {
                 } else {
                     TrackerCredentialState::CleanupUncertain
                 },
-                metadata_error: Box::new(metadata_error.into()),
-                cleanup_error: cleanup_error.map(|error| Box::new(error.into())),
+                metadata_error: Box::new(IpcError::from(*metadata_error)),
+                cleanup_error: cleanup_error.map(|error| Box::new(IpcError::from(*error))),
             },
         }
     }

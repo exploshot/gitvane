@@ -289,10 +289,13 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
         match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {}
             Err(error) if error == Errno::WOULDBLOCK => {
+                let control = existing_control(self)?;
+                established(&lock, &state, &control)?;
+                let incumbent = frame(&control, &state.instance, state.lock)?;
                 return Err(LeaseError::RepositoryLeaseOccupied {
-                    owner: request.holder().owner().to_owned(),
-                    task_id: request.holder().task_id().to_owned(),
-                })
+                    owner: incumbent.record.holder().owner().to_owned(),
+                    task_id: incumbent.record.holder().task_id().to_owned(),
+                });
             }
             Err(error) => return Err(io(error)),
         }

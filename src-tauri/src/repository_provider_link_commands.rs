@@ -560,8 +560,10 @@ pub async fn resolve_review_tab_repository_impl(
     connection_id: String,
     remote_id: String,
 ) -> Result<ReviewTabRepositoryResolution, IpcError> {
-    let identity =
-        provider.connected_account_identity(&connection_id).await.map_err(IpcError::from)?;
+    let identity = provider
+        .connected_account_identity_from_connection(&connection_id)
+        .await
+        .map_err(IpcError::from)?;
     let account = store
         .find_provider_account_by_natural_key(
             identity.provider_kind,

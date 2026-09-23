@@ -36,7 +36,7 @@ use crate::ipc::dispatch::managed_review::{
     missing_review_commits, CredentialSource, RemoteEntry, ReviewCommitFetch,
 };
 use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
-use crate::provider_commands::{ConnectedAccountIdentity, ProviderService};
+use crate::provider_commands::ProviderService;
 use crate::pull_request_commands::normalize_pull_request;
 use crate::pull_request_inbox_commands::{
     account_statuses, every_bucket_filter, provider_account_ids, PR_INBOX_BUCKETS,
@@ -45,6 +45,7 @@ use crate::review_repository::{
     linked_repository, managed_identity, progress as send_review_progress,
     refused as repository_refused, ResolvedReviewRepository, ReviewRepositoryService,
 };
+use gitvane_core::review_drafts::ConnectedAccountIdentity;
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";
 const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
@@ -341,8 +342,10 @@ async fn require_current_connection_ownership(
     connection_id: &str,
     target: &ResolvedReviewTarget,
 ) -> Result<(), IpcError> {
-    let current =
-        provider.connected_account_identity(connection_id).await.map_err(IpcError::from)?;
+    let current = provider
+        .connected_account_identity_from_connection(connection_id)
+        .await
+        .map_err(IpcError::from)?;
     if current.provider_kind != target.account.provider_kind
         || current.deployment != target.account.deployment
         || current.host != target.account.host

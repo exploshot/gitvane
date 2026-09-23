@@ -55,6 +55,9 @@ import {
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
 
+const EXPECTED_MOVED_BRANCH_COUNT = 2
+const EXPECTED_UNMOVED_BRANCH_COUNT = 1
+
 describe('useStackPlan type guards', () => {
   it('accepts a well-formed stack and its nodes/edges', () => {
     const stack = diamondStackFixture()
@@ -170,8 +173,10 @@ describe('useStackPlan type guards', () => {
     const operationId = stackOperationFixture().id
     const movedBranches = ['feature/b', 'feature/c']
     const unmovedBranches = ['feature/a']
+    expect(movedBranches).toHaveLength(EXPECTED_MOVED_BRANCH_COUNT)
+    expect(unmovedBranches).toHaveLength(EXPECTED_UNMOVED_BRANCH_COUNT)
     const restore = stackBackupRestoreFixture(operationId, movedBranches, unmovedBranches)
-    expect(restore.restoredRefs).toHaveLength(movedBranches.length + unmovedBranches.length)
+    expect(restore.restoredRefs).toHaveLength(EXPECTED_MOVED_BRANCH_COUNT + EXPECTED_UNMOVED_BRANCH_COUNT)
     expect(stackRestoreMovedRefCount(restore)).toBe(movedBranches.length)
     expect(stackRestoreMovedRefCount(stackBackupRestoreFixture(operationId, [], unmovedBranches))).toBe(0)
     expect(stackRestoreMovedRefCount(stackBackupRestoreFixture(operationId, movedBranches))).toBe(movedBranches.length)

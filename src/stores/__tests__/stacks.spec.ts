@@ -130,6 +130,7 @@ const repoPath = '/qa/gitvane'
 const FOREIGN_OPERATION_ID = '00000000-0000-4000-8000-0000000000ff'
 const RESTORED_BRANCHES = ['feature/b', 'feature/c']
 const STALE_CHECKOUT_BRANCHES = ['feature/c']
+const EXPECTED_STALE_CHECKOUT_COUNT = 1
 
 function liveTips(stacks: readonly Stack[], overrides: Readonly<Record<string, string>> = {}): ReadonlyMap<string, string> {
   const recorded = Object.fromEntries(stacks.flatMap((stack) => stack.nodes.map((node) => [node.branchName, node.tipOid])))
@@ -921,14 +922,25 @@ describe('useStacksStore', () => {
     expect(isStaleCheckoutRefusal(store.stateFor(repoPath).restoreError)).toBe(true)
 
     const refresh = stackCheckoutRefreshFixture(operation.id, STALE_CHECKOUT_BRANCHES)
-    expect(refresh.refreshedCheckouts).toHaveLength(STALE_CHECKOUT_BRANCHES.length)
+    expect(refresh.refreshedCheckouts).toHaveLength(EXPECTED_STALE_CHECKOUT_COUNT)
     mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(refresh))
+    const reloadSequence: string[] = []
+    vi.spyOn(store, 'load').mockImplementation(async () => { reloadSequence.push('load') })
+    vi.spyOn(store, 'loadRecoveries').mockImplementation(async () => { reloadSequence.push('loadRecoveries') })
+    vi.spyOn(store, 'afterMutation').mockImplementation(async () => { reloadSequence.push('afterMutation') })
     expect(await store.refreshStaleCheckouts(repoPath, operation.id)).toBe(true)
 
-    expect(store.stateFor(repoPath).checkoutRefresh?.refreshedCheckouts).toHaveLength(STALE_CHECKOUT_BRANCHES.length)
+    expect(reloadSequence).toEqual(['load', 'loadRecoveries', 'afterMutation'])
+    expect(store.stateFor(repoPath).checkoutRefresh?.refreshedCheckouts).toHaveLength(EXPECTED_STALE_CHECKOUT_COUNT)
     expect(store.stateFor(repoPath).checkoutRefreshError).toBeNull()
     expect(store.stateFor(repoPath).restoreError).toBeNull()
     expect(isStaleCheckoutRefusal(store.stateFor(repoPath).restoreError)).toBe(false)
+
+    store.stateFor(repoPath).checkoutRefreshError = refused('restackRestorePointMissing').error
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(operation.id, RESTORED_BRANCHES)))
+    expect(await store.restoreBackup(repoPath, operation.id)).toBe(true)
+    expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
+    expect(store.stateFor(repoPath).checkoutRefreshError).toBeNull()
   })
 
   it('rejects a refresh payload that does not belong to the operation it was asked to refresh', async () => {

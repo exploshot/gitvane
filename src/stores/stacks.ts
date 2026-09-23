@@ -575,6 +575,8 @@ export const useStacksStore = defineStore('stacks', {
         state.restore = result.data
         state.preview = null
         state.previewState = 'idle'
+        state.checkoutRefresh = null
+        state.checkoutRefreshError = null
         await this.load(repoPath)
         await this.loadRecoveries(repoPath)
         await this.afterMutation(repoPath)
@@ -609,6 +611,9 @@ export const useStacksStore = defineStore('stacks', {
         }
         state.checkoutRefresh = result.data
         state.restoreError = null
+        await this.load(repoPath)
+        await this.loadRecoveries(repoPath)
+        await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
         state.checkoutRefreshError = rejectedIpcError(reason)

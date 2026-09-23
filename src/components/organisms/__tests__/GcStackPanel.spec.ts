@@ -159,6 +159,7 @@ const TRUNK_BRANCH = 'main'
 const FAILURE_DETAIL = 'the restack engine stopped on feature/c'
 const MOVED_UNDO_BRANCHES = ['feature/b', 'feature/c']
 const STALE_CHECKOUT_BRANCHES = ['feature/c']
+const EXPECTED_STALE_CHECKOUT_COUNT = 1
 const UNMOVED_UNDO_BRANCHES = ['feature/a']
 
 const ipcFailure = () => ({ status: 'error' as const, error: { code: 'ipc' as const, message: RAW_IPC_MESSAGE } })
@@ -794,10 +795,23 @@ describe('GcStackPanel', () => {
 
     expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
     expect(mockCommands.refreshStackRestoreCheckouts.mock.calls[0].slice(0, 2)).toEqual([repoPath, operation.id])
-    expect(store.stateFor(repoPath).checkoutRefresh?.refreshedCheckouts).toHaveLength(STALE_CHECKOUT_BRANCHES.length)
+    expect(store.stateFor(repoPath).checkoutRefresh?.refreshedCheckouts).toHaveLength(EXPECTED_STALE_CHECKOUT_COUNT)
     expect(wrapper.get('[data-stack-refresh-checkout-done]').text())
-      .toBe(STACK_COPY.refreshCheckoutDone(STALE_CHECKOUT_BRANCHES.length))
+      .toBe(STACK_COPY.refreshCheckoutDone(EXPECTED_STALE_CHECKOUT_COUNT))
     expect(wrapper.find('[data-stack-refresh-checkout-error]').exists()).toBe(false)
+
+    mockCommands.restoreStackBackup.mockResolvedValue(ok(stackBackupRestoreFixture(
+      operation.id,
+      MOVED_UNDO_BRANCHES,
+      UNMOVED_UNDO_BRANCHES,
+    )))
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+
+    expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
+    expect(store.stateFor(repoPath).checkoutRefreshError).toBeNull()
+    expect(wrapper.find('[data-stack-refresh-checkout-done]').exists()).toBe(false)
   })
 
   it('leaves the worktree alone when the refresh confirmation is declined', async () => {

@@ -233,36 +233,49 @@ async function assertHeldThenFreed(port, teardown) {
 
 const fixtureRepository = '/fixture/repository';
 
-function viteHolder(ppid, ancestors) {
+function viteHolder(ppid, ancestors, repository = fixtureRepository) {
   return {
     pid: 300,
     ppid,
-    cmdline: [`${fixtureRepository}/node_modules/vite/bin/vite.js`],
+    cmdline: [`${repository}/node_modules/vite/bin/vite.js`],
     command: 'vite',
-    cwd: fixtureRepository,
+    cwd: repository,
     ancestors,
   };
 }
 
-test('a reparented Vite of this repository is a stale orphan', () => {
-  const holder = viteHolder(1, [{ pid: 1, ppid: 0, cmdline: ['init'], command: 'init' }]);
-  assert.equal(holder.ancestors.length, 1, 'fixture ancestry must reach init');
+test('a direct orphaned dev launcher is a stale orphan', () => {
+  const holder = viteHolder(400, [
+    { pid: 400, ppid: 1, cmdline: ['node', 'tools/tauri-mcp/vite-dev.mjs'], command: 'node' },
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ]);
+  assert.ok(holder.ancestors.length > 0, 'fixture ancestry must populate');
   assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), true);
 });
 
-test('a live Vite launched from a terminal is not a stale orphan', () => {
-  const holder = viteHolder(200, [
-    { pid: 200, ppid: 150, cmdline: ['pnpm'], command: 'pnpm' },
-    { pid: 150, ppid: 90, cmdline: ['zsh'], command: 'zsh' },
-    { pid: 90, ppid: 1, cmdline: ['terminal'], command: 'terminal' },
+test('an orphaned pnpm dev launcher is a stale orphan', () => {
+  const holder = viteHolder(400, [
+    { pid: 400, ppid: 1, cmdline: ['pnpm dev:mcp'], command: 'pnpm dev:mcp' },
     { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
   ]);
-  assert.equal(holder.ancestors.length, 4, 'fixture must model a full terminal ancestry');
-  assert.equal(
-    holder.ancestors.filter(ancestor => ancestor.ppid === 1).length,
-    1,
-    'a real ancestry always contains a child of init',
-  );
+  assert.ok(holder.ancestors.length > 0, 'fixture ancestry must populate');
+  assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), true);
+});
+
+test('a foreign process with only an init ancestor is not a stale orphan', () => {
+  const holder = viteHolder(1, [
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ], '/other/repository');
+  assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), false);
+});
+
+test('a live-parent Vite chain is not a stale orphan', () => {
+  const holder = viteHolder(200, [
+    { pid: 200, ppid: 150, cmdline: ['node', 'tools/tauri-mcp/dev.mjs'], command: 'node' },
+    { pid: 150, ppid: 1, cmdline: ['zsh'], command: 'zsh' },
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ]);
+  assert.equal(holder.ancestors.length, 3, 'fixture ancestry must populate');
   assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), false);
 });
 

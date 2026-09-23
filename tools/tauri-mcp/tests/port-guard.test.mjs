@@ -5,11 +5,15 @@ import { createServer } from 'node:net';
 import { findPortHolder, parseLsofPortOutput } from '../port-guard.mjs';
 
 const capturedLsofOutput = [
-  'p4123',
-  'cvite',
+  'p701',
+  'ccrapportd',
+  'f10',
   'n*:5173',
+  'f11',
+  'n[::]:5173',
   'p4124',
   'cnode',
+  'f12',
   'n*:5173',
 ].join('\n');
 const lsofAvailable = spawnSync('lsof', ['-v'], { encoding: 'utf8' }).status === 0;
@@ -20,14 +24,20 @@ test('parses captured lsof process, command, and listener fields', () => {
   const processes = parseLsofPortOutput(capturedLsofOutput);
   assert.ok(processes.length > 0, 'captured output must populate process records');
   assert.equal(processes.length, 2);
+  assert.ok(processes[0].sockets.length > 0, 'first process must populate socket records');
+  assert.equal(processes[0].sockets.length, 2);
+  assert.ok(processes[1].sockets.length > 0, 'second process must populate socket records');
   assert.deepEqual(processes, [
-    { pid: 4123, commandName: 'vite', name: '*:5173' },
-    { pid: 4124, commandName: 'node', name: '*:5173' },
+    { pid: 701, commandName: 'rapportd', sockets: [
+      { fd: '10', name: '*:5173' },
+      { fd: '11', name: '[::]:5173' },
+    ] },
+    { pid: 4124, commandName: 'node', sockets: [{ fd: '12', name: '*:5173' }] },
   ]);
 });
 
 test('rejects incomplete captured lsof process records', () => {
-  assert.throws(() => parseLsofPortOutput('p4123\ncnode'), /incomplete process data/);
+  assert.throws(() => parseLsofPortOutput('p4123\ncnode\nf10'), /incomplete process data/);
   assert.throws(() => parseLsofPortOutput(''), /no process records/);
 });
 

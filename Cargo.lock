@@ -1948,6 +1948,7 @@ dependencies = [
  "shared-types",
  "store",
  "tokio",
+ "url",
  "workspace-runtime",
 ]
 

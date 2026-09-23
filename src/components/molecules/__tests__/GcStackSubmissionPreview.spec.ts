@@ -7,7 +7,7 @@ import type { StackSubmissionPreview, StackSubmissionReceipt } from '@/types/gen
 
 function bindingFixture() {
   return {
-    provider: 'github', accountId: 'acct', remoteRepositoryId: 'owner/repo',
+    provider: 'gitHub', accountId: 'acct', remoteRepositoryId: 'owner/repo',
     changeRequestNumber: 17, lastSeenHeadOid: 'f'.repeat(40), targetBranch: 'main', state: 'open',
   }
 }

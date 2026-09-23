@@ -7,7 +7,6 @@ import type {
   StackNodePreviewVerdict,
   StackOperationState,
   StackResolutionTier,
-  StackStepState,
   StackSyntheticAnchorVerdict,
   StackUnimportableReason,
 } from '@/types/generated/bindings'
@@ -84,16 +83,6 @@ export const STACK_OPERATION_STATE_TONES = {
   aborted: 'neutral',
   failed: 'failed',
 } as const satisfies Record<StackOperationState['kind'], StackTone>
-
-export const STACK_STEP_STATE_LABELS = {
-  pending: 'Pending',
-  dispatching: 'Dispatching',
-  applied: 'Applied',
-  failed: 'Failed',
-  uncertain: 'Uncertain',
-  rolledBack: 'Rolled back',
-  skipped: 'Skipped',
-} as const satisfies Record<StackStepState, string>
 
 export const STACK_ABORTABLE_OPERATION_STATES: readonly StackOperationState['kind'][] = [
   'planned', 'running', 'paused',

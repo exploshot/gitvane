@@ -188,9 +188,8 @@ async function confirmSubmission(): Promise<void> {
 }
 
 function cancelSubmissionPreview(): void {
-  state.value.submissionPreview = null
-  state.value.submissionPreviewState = 'idle'
-  state.value.submissionPreviewError = null
+  if (props.repoPath === null) return
+  stacks.cancelSubmissionPreview(props.repoPath)
 }
 
 async function continueNode(branchName: string): Promise<void> {

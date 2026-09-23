@@ -7,6 +7,7 @@ import type {
   StackSubmissionPreview,
   StackSubmissionReceipt,
   StackSubmissionRemoteTip,
+  StackProviderBinding,
 } from '@/types/generated/bindings'
 
 const props = defineProps<{
@@ -34,7 +35,7 @@ function actionLabel(action: StackSubmissionAction): string {
   }
 }
 
-function inconsistentBindingLabel(binding: { provider: string; remoteRepositoryId: string; changeRequestNumber: number }): string {
+function inconsistentBindingLabel(binding: StackProviderBinding): string {
   return `${binding.provider} ${binding.remoteRepositoryId}#${binding.changeRequestNumber}`
 }
 </script>
@@ -69,7 +70,7 @@ function inconsistentBindingLabel(binding: { provider: string; remoteRepositoryI
     </div>
   </section>
 
-  <section v-if="receipt !== null" data-stack-submission-receipt role="status" class="flex flex-col gap-gc-6 border-t border-bd pt-gc-12">
+  <section v-if="receipt !== null" data-stack-submission-receipt :role="receipt.outcome.kind === 'completed' ? 'status' : 'alert'" class="flex flex-col gap-gc-6 border-t border-bd pt-gc-12">
     <p v-if="receipt.outcome.kind === 'completed'" data-stack-submission-completed>{{ STACK_COPY.submissionCompleted }}</p>
     <template v-else-if="receipt.outcome.kind === 'rejected'">
       <p data-stack-submission-rejected>{{ STACK_COPY.submissionRejected }}</p>
@@ -81,7 +82,7 @@ function inconsistentBindingLabel(binding: { provider: string; remoteRepositoryI
         <p>{{ STACK_COPY.submissionExpected }} {{ STACK_COPY.submissionNotApplicable }}</p>
         <p>{{ STACK_COPY.submissionActual }} {{ STACK_COPY.submissionNotApplicable }}</p>
       </template>
-      <div>
+      <div v-if="receipt.outcome.inconsistentProviderBindings.length > 0">
         <h4>{{ STACK_COPY.submissionInconsistent }}</h4>
         <ul>
           <li v-for="(binding, index) in receipt.outcome.inconsistentProviderBindings" :key="`${binding.remoteRepositoryId}-${binding.changeRequestNumber}-${index}`">
@@ -89,7 +90,7 @@ function inconsistentBindingLabel(binding: { provider: string; remoteRepositoryI
           </li>
         </ul>
       </div>
-      <div>
+      <div v-if="receipt.outcome.unattemptedActions.length > 0">
         <h4>{{ STACK_COPY.submissionUnattempted }}</h4>
         <ul>
           <li v-for="(action, index) in receipt.outcome.unattemptedActions" :key="`${action.kind}-${index}`">{{ actionLabel(action) }}</li>

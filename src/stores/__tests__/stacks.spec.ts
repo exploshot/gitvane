@@ -19,6 +19,7 @@ import {
   NODE_A_SHA,
   partiallyMergedDetectionFixture,
   pausedStackOperationFixture,
+  providerBinding,
   stackEdge,
   stackNode,
   stackBackupRestoreFixture,
@@ -51,19 +52,33 @@ function chainStackFixture(id: string, seed: number): Stack {
 }
 
 function submissionPreviewFixture(stackId: string): StackSubmissionPreview {
-  const layer = { branchName: 'feature/a', tipOid: 'a'.repeat(40), providerBinding: null }
+  const binding = providerBinding(17, 'main')
+  const layer = { branchName: 'feature/a', tipOid: 'a'.repeat(40), providerBinding: binding }
   return {
     repositoryIdentity: 'repo', stackId, stackSchemaVersion: 1, trunkBranch: 'main', remoteName: 'origin',
     layersBottomToTop: [layer],
     observedRemoteTips: [{ branchName: layer.branchName, tip: { kind: 'atOid', oid: 'b'.repeat(40) } }],
     providerSyncSteps: [],
-    plannedActions: [{ kind: 'leasePush', layer, leaseFence: { kind: 'atOid', oid: 'b'.repeat(40) } }],
+    plannedActions: [
+      { kind: 'leasePush', layer, leaseFence: { kind: 'atOid', oid: 'b'.repeat(40) } },
+      { kind: 'retargetBase', branchName: layer.branchName, binding, projectedBase: { branchName: layer.branchName, targetBranch: 'main' } },
+    ],
     providerProjection: { stackId, nativeChains: [], baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
   }
 }
 
 function submissionReceiptFixture(): StackSubmissionReceipt {
   return { operationId: 'submission-1', outcome: { kind: 'completed' } }
+}
+
+function rejectedSubmissionReceiptFixture(): StackSubmissionReceipt {
+  const binding = providerBinding(17, 'main')
+  const layer = { branchName: 'feature/a', tipOid: 'a'.repeat(40), providerBinding: binding }
+  const action = { kind: 'retargetBase' as const, branchName: layer.branchName, binding, projectedBase: { branchName: layer.branchName, targetBranch: 'main' } }
+  return {
+    operationId: 'submission-1',
+    outcome: { kind: 'rejected', firstRejection: { kind: 'provider', action }, inconsistentProviderBindings: [binding], unattemptedActions: [action] },
+  }
 }
 
 const mockCommands = vi.hoisted(() => ({
@@ -227,7 +242,7 @@ describe('useStacksStore', () => {
 
     expect(await store.previewSubmission(repoPath, stack)).toBe(true)
 
-    expect(mockCommands.previewStackSubmission).toHaveBeenCalledWith({ repoPath, stackId: stack.id })
+    expect(mockCommands.previewStackSubmission).toHaveBeenCalledWith({ request: { repoPath, stackId: stack.id } })
     expect(store.stateFor(repoPath).submissionPreview).toEqual(preview)
     expect(mockCommands.confirmStackSubmission).not.toHaveBeenCalled()
   })
@@ -245,9 +260,26 @@ describe('useStacksStore', () => {
     expect(await store.confirmSubmission(repoPath, renderedPreview)).toBe(true)
 
     expect(mockCommands.confirmStackSubmission).toHaveBeenCalledTimes(1)
-    expect(mockCommands.confirmStackSubmission.mock.calls[0][0]).toEqual({ repoPath, preview: renderedPreview })
+    expect(mockCommands.confirmStackSubmission.mock.calls[0][0]).toEqual({
+      request: { repoPath, preview: renderedPreview },
+      job: expect.objectContaining({ queryKey: expect.any(String), sequence: expect.any(Number) }),
+    })
     expect(store.stateFor(repoPath).submissionReceipt).toEqual(submissionReceiptFixture())
     expect(store.stateFor(repoPath).submissionPreview).toBeNull()
+  })
+
+  it('accepts rejected receipts carrying provider bindings', async () => {
+    const stack = diamondStackFixture()
+    const preview = submissionPreviewFixture(stack.id)
+    const receipt = rejectedSubmissionReceiptFixture()
+    const store = useStacksStore()
+    store.repoState(repoPath).selectedStackId = stack.id
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(preview))
+    mockCommands.confirmStackSubmission.mockResolvedValue(ok(receipt))
+    await store.previewSubmission(repoPath, stack)
+
+    expect(await store.confirmSubmission(repoPath, preview)).toBe(true)
+    expect(store.stateFor(repoPath).submissionReceipt).toEqual(receipt)
   })
 
   it('applyRestack never previews or confirms a submission', async () => {
@@ -278,6 +310,23 @@ describe('useStacksStore', () => {
     expect(mockCommands.confirmStackSubmission).toHaveBeenCalledTimes(1)
     release?.(ok(submissionReceiptFixture()))
     expect(await first).toBe(true)
+  })
+
+  it('discards a stale submission preview after cancellation', async () => {
+    const stack = diamondStackFixture()
+    const preview = submissionPreviewFixture(stack.id)
+    const store = useStacksStore()
+    store.repoState(repoPath).selectedStackId = stack.id
+    let release: ((value: unknown) => void) | undefined
+    mockCommands.previewStackSubmission.mockImplementation(() => new Promise((resolve) => { release = resolve }))
+
+    const pending = store.previewSubmission(repoPath, stack)
+    store.cancelSubmissionPreview(repoPath)
+    release?.(ok(preview))
+
+    expect(await pending).toBe(false)
+    expect(store.stateFor(repoPath).submissionPreview).toBeNull()
+    expect(store.stateFor(repoPath).submissionPreviewState).toBe('idle')
   })
 
   it('carries every declared verdict through one preview payload', async () => {

@@ -35,6 +35,7 @@ import {
   STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
+import { PROVIDER_ENDPOINTS } from '@/constants/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type {
@@ -173,7 +174,8 @@ function isSubmissionRemoteTip(value: unknown): value is StackSubmissionRemoteTi
 }
 
 function isSubmissionBinding(value: unknown): boolean {
-  return isRecord(value) && (value.provider === 'github' || value.provider === 'gitlab') &&
+  return isRecord(value) && typeof value.provider === 'string' &&
+    Object.hasOwn(PROVIDER_ENDPOINTS, value.provider) &&
     typeof value.accountId === 'string' && typeof value.remoteRepositoryId === 'string' &&
     typeof value.changeRequestNumber === 'number' && Number.isSafeInteger(value.changeRequestNumber) &&
     typeof value.lastSeenHeadOid === 'string' && typeof value.targetBranch === 'string' &&
@@ -437,7 +439,7 @@ export const useStacksStore = defineStore('stacks', {
       state.submissionError = null
       state.submissionReceipt = null
       try {
-        const result = await commands.previewStackSubmission({ repoPath, stackId: stack.id })
+        const result = await commands.previewStackSubmission({ request: { repoPath, stackId: stack.id } })
         if (this.submissionGenerations[repoPath] !== generation) return false
         if (result.status === 'error') {
           state.submissionPreviewError = result.error
@@ -459,6 +461,13 @@ export const useStacksStore = defineStore('stacks', {
         return false
       }
     },
+    cancelSubmissionPreview(repoPath: string): void {
+      const state = this.repoState(repoPath)
+      state.submissionPreview = null
+      state.submissionPreviewState = 'idle'
+      state.submissionPreviewError = null
+      this.submissionGenerations[repoPath] = (this.submissionGenerations[repoPath] ?? 0) + 1
+    },
     async confirmSubmission(repoPath: string, preview: StackSubmissionPreview): Promise<boolean> {
       const state = this.repoState(repoPath)
       if (state.submissionBusy || state.selectedStackId !== preview.stackId || state.submissionPreview !== preview ||
@@ -467,7 +476,10 @@ export const useStacksStore = defineStore('stacks', {
       state.submissionError = null
       try {
         const request = { repoPath, preview }
-        const result = await commands.confirmStackSubmission(request, newJobId(STACK_JOB_SUBMISSION_PREFIX))
+        const result = await commands.confirmStackSubmission({
+          request,
+          job: newJobId(STACK_JOB_SUBMISSION_PREFIX),
+        })
         if (result.status === 'error') {
           state.submissionError = result.error
           state.submissionPreview = null

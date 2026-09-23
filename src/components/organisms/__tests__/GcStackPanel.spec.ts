@@ -39,6 +39,7 @@ import {
   NODE_B_SHA,
   partiallyMergedDetectionFixture,
   pausedStackOperationFixture,
+  providerBinding,
   RESTACKED_B_SHA,
   stackBackupRestoreFixture,
   stackCheckoutRefreshFixture,
@@ -223,13 +224,17 @@ function navigationView(branchName: string, gateOpen: boolean | null): StackNavi
 }
 
 function submissionPreviewFixture(stackId: string): StackSubmissionPreview {
-  const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: null }
+  const binding = providerBinding(17, 'main')
+  const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: binding }
   return {
     repositoryIdentity: 'repo', stackId, stackSchemaVersion: 1, trunkBranch: 'main', remoteName: 'origin',
     layersBottomToTop: [layer],
     observedRemoteTips: [{ branchName: layer.branchName, tip: { kind: 'atOid', oid: NODE_B_SHA } }],
     providerSyncSteps: [],
-    plannedActions: [{ kind: 'leasePush', layer, leaseFence: { kind: 'atOid', oid: NODE_B_SHA } }],
+    plannedActions: [
+      { kind: 'leasePush', layer, leaseFence: { kind: 'atOid', oid: NODE_B_SHA } },
+      { kind: 'retargetBase', branchName: layer.branchName, binding, projectedBase: { branchName: layer.branchName, targetBranch: 'main' } },
+    ],
     providerProjection: { stackId, nativeChains: [], baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
   }
 }
@@ -348,6 +353,23 @@ describe('GcStackPanel', () => {
 
     expect(mockCommands.confirmStackSubmission).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-stack-submission-completed]').text()).toContain(STACK_COPY.submissionCompleted)
+  })
+
+  it('cancel clears the submission preview through the store action', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack.id)))
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-submission-preview-open]').trigger('click')
+    await flushPromises()
+    expect(store.stateFor(repoPath).submissionPreviewState).toBe('ready')
+
+    await wrapper.get('[data-stack-submission-cancel]').trigger('click')
+
+    expect(store.stateFor(repoPath).submissionPreview).toBeNull()
+    expect(store.stateFor(repoPath).submissionPreviewState).toBe('idle')
+    expect(store.stateFor(repoPath).submissionPreviewError).toBeNull()
   })
 
   it('a completed restack does not open or submit the submission preview', async () => {

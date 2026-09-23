@@ -231,5 +231,5 @@ async fn an_out_of_range_line_number_is_a_typed_error_not_a_clamp() {
         .await
         .unwrap_err();
 
-    assert_eq!(error.code, IpcErrorCode::ReviewAnchorRejected);
+    assert_eq!(crate::error::IpcError::from(error).code, IpcErrorCode::ReviewAnchorRejected);
 }

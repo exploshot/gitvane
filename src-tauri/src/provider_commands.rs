@@ -1760,16 +1760,15 @@ pub(crate) async fn submit_review_to_provider(
     verdict: domain::ReviewVerdict,
     body: String,
     comments: Vec<domain::DraftComment>,
-) -> Result<ProviderReviewReceipt, IpcError> {
+) -> Result<ProviderReviewReceipt, Error> {
     let connection = state.connection(&repository.connection_id).await?;
     if !connection.can_review() {
-        return Err(invalid("This account is connected with read-only OAuth permissions.").into());
+        return Err(invalid("This account is connected with read-only OAuth permissions."));
     }
     if matches!(&connection.adapter, Adapter::GitLab(_)) && !comments.is_empty() {
         return Err(invalid(
             "GitLab review submission does not support inline comments yet; remove this draft's comments or approve/comment without them",
-        )
-        .into());
+        ));
     }
     let repository = repository_identity(&connection.adapter, &repository)?;
     let receipt = match &connection.adapter {
@@ -1798,8 +1797,7 @@ pub(crate) async fn submit_review_to_provider(
                 if !body.trim().is_empty() {
                     return Err(invalid(
                         "GitLab approvals do not include comments. Send the comment separately.",
-                    )
-                    .into());
+                    ));
                 }
                 receipt(adapter.approve(&repository, number, &expected_head).await?, |_| {
                     number.to_string()
@@ -1808,13 +1806,10 @@ pub(crate) async fn submit_review_to_provider(
             domain::ReviewVerdict::ChangesRequested => {
                 return Err(invalid(
                     "This GitLab adapter does not support request-changes reviews.",
-                )
-                .into())
+                ))
             }
             domain::ReviewVerdict::Pending | domain::ReviewVerdict::Dismissed => {
-                return Err(
-                    invalid("This GitLab adapter does not support that review verdict.").into()
-                )
+                return Err(invalid("This GitLab adapter does not support that review verdict."))
             }
         },
     };
@@ -1842,6 +1837,7 @@ pub async fn submit_provider_review(
         Vec::new(),
     )
     .await
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

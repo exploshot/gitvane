@@ -6,6 +6,7 @@ members = [
     "crates/shared-errors",
     "crates/shared-types",
     "crates/git-engine",
+    "crates/gitvane-core",
     "crates/review-analysis",
     "crates/dependency-insights",
     "crates/store",
@@ -37,6 +38,7 @@ notify = "=7.0.0"
 shared-errors = { path = "crates/shared-errors" }
 shared-types = { path = "crates/shared-types" }
 git-engine = { path = "crates/git-engine" }
+gitvane-core = { path = "crates/gitvane-core" }
 review-analysis = { path = "crates/review-analysis" }
 dependency-insights = { path = "crates/dependency-insights" }
 store = { path = "crates/store" }

@@ -40,11 +40,13 @@ endif
 DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || { printf '%s\n' 'Docker is unavailable; start Docker or name an engine in .env.dagger.local.' >&2; exit 1; }; )
 DAGGER_CALL := $(DAGGER_PREFLIGHT)nix develop --command dagger call --progress plain
 DAGGER_RUN := $(DAGGER_CALL) -m ci
+GATE_DAGGER_RUN := $(if $(filter command line,$(origin DAGGER_RUN)),$(DAGGER_RUN),nix develop --command dagger call --progress plain -m ci)
 LANE_CACHE_BUST ?=
 LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
+GATE_SILENCE_SECONDS ?= 300
 GATE_CARGO_JOBS ?= $(call read-dagger-var,GATE_CARGO_JOBS)
 GATE_LANES ?= $(call read-dagger-var,GATE_LANES)
 GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
@@ -80,8 +82,9 @@ build-cli: gate-lock-acquire
 	@set -eu; temporary=; \
 	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
 		if [ -n "$$temporary" ]; then rm -f "$$temporary" || status=1; fi; \
-		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+			python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --pid "$$$$" || status=1; exit "$$status"; }; \
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	python3 tools/ci/gate.py owner --lock "$(GATE_LOCK)" --pid "$$$$"; \
 	target="$${CLI_TARGET:-}"; \
 	test -n "$$target" || { echo 'build-cli: no CLI_TARGET for this host; pass CLI_TARGET explicitly' >&2; exit 1; }; \
 	case "$$target" in \
@@ -279,8 +282,11 @@ gate-lock-acquire:
 	@waited=0; absent_failures=0; max_absent_failures=2; \
 	while :; do \
 		mkdir_status=0; mkdir_error=$$(mkdir "$(GATE_LOCK)" 2>&1) || mkdir_status=$$?; \
-		if [ "$$mkdir_status" -eq 0 ]; then break; fi; \
+		if [ "$$mkdir_status" -eq 0 ]; then \
+			python3 tools/ci/gate.py owner --lock "$(GATE_LOCK)" --pid "$$PPID" || { rmdir "$(GATE_LOCK)"; exit 1; }; break; \
+		fi; \
 		if [ -d "$(GATE_LOCK)" ]; then \
+			if python3 tools/ci/gate.py stale --lock "$(GATE_LOCK)"; then continue; fi; \
 			absent_failures=0; \
 		elif [ -e "$(GATE_LOCK)" ] || [ -L "$(GATE_LOCK)" ]; then \
 			echo "gate-lock: failed to create lock at $(GATE_LOCK): $$mkdir_error" >&2; \
@@ -303,25 +309,34 @@ gate-lock-acquire:
 	done
 
 gate-lock-release:
-	@rmdir "$(GATE_LOCK)" 2>/dev/null || true
+	@python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --pid "$$PPID"
 
 verify-fast: gate-lock-acquire
-	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
-	$(DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS)
+	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --pid "$$$$"' EXIT; \
+	python3 tools/ci/gate.py owner --lock "$(GATE_LOCK)" --pid "$$$$"; \
+	rm -f .gate.log .gate.sha; \
+	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log .gate.log; \
+	python3 tools/ci/gate.py run --log .gate.log --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS)
 
 verify: gate-lock-acquire
-	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --pid "$$$$"' EXIT; \
+	python3 tools/ci/gate.py owner --lock "$(GATE_LOCK)" --pid "$$$$"; \
+	rm -f .gate.log .gate.sha; \
+	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log .gate.log; \
 	if [ -n "$$(git status --porcelain)" ]; then \
+		printf '%s\n' 'GATE RED' 'verify refuses a dirty tree: commit or stash first' > .gate.log; \
 		echo "verify refuses a dirty tree: commit or stash first" >&2; \
 		exit 1; \
 	fi; \
-	rm -f .gate.log .gate.sha; \
-	if $(DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS) > "$(GATE_RAW_LOG)" 2>&1; then \
+	if python3 tools/ci/gate.py run --log .gate.log --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS); then \
 		{ echo "GATE GREEN"; echo "failing tests: none"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
 		rm -f "$(GATE_RAW_LOG)"; \
 		git rev-parse HEAD > .gate.sha; \
 		echo "GATE GREEN"; \
 	else \
+		if [ "$$(sed -n '1p' .gate.log 2>/dev/null)" = 'GATE STALLED' ]; then \
+			rm -f "$(GATE_RAW_LOG)"; exit 1; \
+		fi; \
 		{ python3 tools/agent-queue/agentq_gate.py summary "$(GATE_RAW_LOG)"; echo "---"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
 		rm -f "$(GATE_RAW_LOG)"; \
 		echo "GATE RED"; \

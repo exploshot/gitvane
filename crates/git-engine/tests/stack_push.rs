@@ -709,9 +709,10 @@ fn network_lease_push_reports_a_remote_refusal() {
     let restacked = restack(&fixture, BRANCH_A);
     assert!(!fixture.local.graph_descendant_of(restacked, previous).unwrap());
     let outcome = push(&fixture, BRANCH_A, restacked, at(previous));
-    assert!(matches!(outcome, Err(Error::PushRejected { remote_name, rejections })
-        if remote_name == ORIGIN && !rejections.is_empty()
-            && rejections.iter().all(|rejection| rejection.ref_name == branch_ref(BRANCH_A))));
+    assert!(matches!(outcome, Err(Error::Dispatch { phase: DispatchPhase::PostSend, source })
+        if matches!(&*source, Error::PushRejected { remote_name, rejections }
+            if remote_name == ORIGIN && !rejections.is_empty()
+                && rejections.iter().all(|rejection| rejection.ref_name == branch_ref(BRANCH_A)))));
     assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), previous);
 }
 

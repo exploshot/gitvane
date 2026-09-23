@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewStackRail from '@/components/molecules/GcReviewStackRail.vue'
 import { REVIEW_ANALYSIS_COPY } from '@/constants/reviewAnalysis'
@@ -44,6 +45,8 @@ function analysis(stackCount: number): ReviewAnalysis {
 }
 
 const STACK_RAIL_FIXTURE_STACKS = 12
+
+beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewStackRail', () => {
   it('renders every stack without an inner max-height box', () => {

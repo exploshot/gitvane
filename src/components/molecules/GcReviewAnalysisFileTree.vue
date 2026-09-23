@@ -6,6 +6,8 @@ import GcReviewFoldCard from '@/components/molecules/GcReviewFoldCard.vue'
 import GcReviewKindBadge from '@/components/atoms/GcReviewKindBadge.vue'
 import GcReviewNodeCard from '@/components/molecules/GcReviewNodeCard.vue'
 import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
+import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewFoldGroup } from '@/composables/useReviewDensity'
 import {
   REVIEW_ANALYSIS_COPY as copy,
@@ -28,6 +30,7 @@ interface OrderedSection {
   branch: ReviewBranch | null
 }
 
+const marks = useReviewMarksStore()
 const props = withDefaults(defineProps<{
   file: ReviewFile
   scope: ReviewAnalysisScope
@@ -54,6 +57,8 @@ function nodeIsExpanded(nodeId: ReviewNodeId): boolean {
 }
 
 const fileNode = computed<ReviewNodeId>(() => ({ kind: 'file', fileId: props.file.id }))
+const fileMarkStatus = computed(() => marks.status(fileNode.value))
+const fileMarkLabel = computed(() => fileMarkStatus.value === 'reviewed' ? REVIEW_DETAIL_PANE_COPY.unmarkReviewed : REVIEW_DETAIL_PANE_COPY.markReviewed)
 const expanded = computed(() => nodeIsExpanded(fileNode.value))
 const unavailable = computed(() => reviewLineCoverageLabel(props.file.lineCoverage))
 const fileDisclosureIcon = computed(() => expanded.value ? REVIEW_DISCLOSURE_ICONS.expanded : REVIEW_DISCLOSURE_ICONS.collapsed)
@@ -98,7 +103,7 @@ function toggle(nodeId: ReviewNodeId): void {
 </script>
 
 <template>
-  <article :data-review-analysis-file="file.path" class="review-analysis-file" :data-review-priority="file.reviewPriority">
+  <article :data-review-analysis-file="file.path" class="review-analysis-file" :data-review-mark="fileMarkStatus" :data-review-priority="file.reviewPriority">
     <header class="review-analysis-file-header">
       <button
         type="button"
@@ -113,6 +118,7 @@ function toggle(nodeId: ReviewNodeId): void {
         <span class="review-analysis-file-path" :title="file.path">{{ file.path }}</span>
         <span v-if="file.previousPath" class="review-analysis-file-previous">{{ copy.renamedFrom(file.previousPath) }}</span>
       </div>
+      <button type="button" :disabled="marks.pending || marks.scope === null" :aria-label="fileMarkLabel" :title="fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel" @click="marks.toggle(fileNode)">{{ fileMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : fileMarkLabel }}</button>
       <div class="review-analysis-file-badges">
         <GcReviewKindBadge :kind="file.changeKind" />
         <GcReviewPriorityBadge :priority="file.reviewPriority" />
@@ -136,6 +142,7 @@ function toggle(nodeId: ReviewNodeId): void {
           >{{ entry.branch.explanation }}</p>
           <GcReviewNodeCard
             :path="file.path"
+            :file-id="file.id"
             :section="entry.section"
             :expanded="nodeIsExpanded(sectionNode(entry.section))"
             :selected-anchor="selectedAnchor"
@@ -157,6 +164,8 @@ function toggle(nodeId: ReviewNodeId): void {
 </template>
 
 <style scoped>
+.review-analysis-file[data-review-mark="reviewed"] { border-color: var(--gc-ac); }
+.review-analysis-file[data-review-mark="olderHead"] { opacity: var(--gc-review-visited-opacity); }
 .review-analysis-file { border-bottom: var(--gc-size-1) solid var(--gc-bd2); }
 .review-analysis-file-header { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; padding: var(--gc-size-7) var(--gc-size-8); background: var(--gc-panel); }
 .review-analysis-disclosure { display: grid; width: var(--gc-size-18); height: var(--gc-size-18); flex: none; place-items: center; border-radius: var(--gc-size-3); color: var(--gc-tx3); font-size: var(--gc-size-15); line-height: 1; }

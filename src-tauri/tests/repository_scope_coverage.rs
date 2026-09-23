@@ -138,7 +138,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 18] = [
     "list_local_pull_requests",
     "read_local_pull_request_diff",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 12] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 15] = [
     "save_workspace_session",
     "list_provider_change_requests",
     "get_provider_review",
@@ -151,6 +151,9 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 12] = [
     "submit_review_draft",
     "analyze_pull_request",
     "get_review_analysis",
+    "set_review_mark",
+    "clear_review_mark",
+    "list_review_marks",
 ];
 const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
 const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";

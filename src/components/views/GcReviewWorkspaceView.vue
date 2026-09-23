@@ -18,6 +18,7 @@ import { useReviewTabsStore, REVIEW_TAB_COPY } from '@/stores/reviewTabs'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { useShellStore } from '@/stores/shell'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { useReviewAnalysisStore } from '@/stores/reviewAnalysis'
 import type { DiffFile, ReviewAnchor, ReviewFile, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 import { DEPENDENCY_DETAIL_COPY } from '@/constants/dependencyInsights'
@@ -32,6 +33,7 @@ const reviews = useReviewTabsStore()
 const drafts = useReviewDraftsStore()
 const shell = useShellStore()
 const analysis = useReviewAnalysisStore()
+const marks = useReviewMarksStore()
 const selectedAnchor = ref<ReviewAnchor | null>(null)
 const selectedStackId = ref<string | null>(null)
 const scopedStackId = ref<string | null>(null)
@@ -57,6 +59,16 @@ const showAnalysis = computed(() => analysis.active.analysis !== null || analysi
 const tab = computed(() => workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
 const record = computed(() => tab.value === null ? null : reviews.records[tab.value.id] ?? null)
 watch(() => tab.value?.id, () => { dependencyPaneOpen.value = false; dependencyInsights.clearSelection() })
+watch(() => [analysis.active.analysis?.scope, tab.value?.review] as const, ([scope, review]) => {
+  if (scope !== undefined && review !== undefined) void marks.activate(review, scope)
+}, { immediate: true })
+const detailReviewNodeId = computed(() => {
+  const diff = detailDiffOverride.value ?? analysis.selectedDiff
+  const path = diff?.newPath ?? diff?.oldPath
+  if (path === null || path === undefined) return null
+  const file = analysis.active.analysis?.files.find(candidate => candidate.path === path || candidate.previousPath === path)
+  return file === undefined ? null : { kind: 'file' as const, fileId: file.id }
+})
 const account = computed(() => providers.accounts.find(account => account.connectionId === tab.value?.review.connectionId))
 const draft = computed(() => reviews.draft(tab.value?.id ?? ''))
 const pageTitle = computed(() => tab.value?.label ?? PROVIDER_COPY.review)
@@ -373,6 +385,7 @@ watch(mode, (next) => {
                     v-if="detailPaneVisible"
                     ref="detailPane"
                     :diff="detailDiffOverride ?? analysis.selectedDiff"
+                    :review-node-id="detailReviewNodeId"
                     :anchor="detailDiffOverride === null ? analysis.selectedAnchor : detailAnchorOverride"
                     :loading="detailDiffOverride === null && analysis.diffLoading"
                     :error="detailDiffOverride === null ? analysis.diffError : null"

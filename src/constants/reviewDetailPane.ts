@@ -1,5 +1,11 @@
 import type { IconName } from '@/constants/shell'
 
+export const REVIEW_MARK_LIMITS = {
+  maxItems: 4096,
+  maxNodeIdBytes: 256,
+  maxHeadOidBytes: 64,
+} as const
+
 export const REVIEW_DETAIL_PANE_STORAGE_PREFIX = 'gc.review.detailPane:'
 
 export const REVIEW_DETAIL_PANE_DEFAULT_WIDTH_PX = 480
@@ -22,7 +28,10 @@ export const REVIEW_DETAIL_PANE_COPY = {
   collapsedRailLabel: 'Review pane collapsed',
   loading: 'Loading diff…',
   empty: 'Select a change to review its diff.',
-  markReviewedBlocked: 'Marking as reviewed is not available yet.',
+  unmarkReviewed: 'Clear reviewed mark',
+  reviewedAtOlderHead: 'Reviewed at an older head',
+  reviewProgress: (reviewed: number, total: number) => `${reviewed} of ${total} reviewed`,
+  markFailed: 'Could not update reviewed mark.',
   openFullDiff: 'Open full diff',
   retry: 'Retry',
   errorTitle: 'This diff could not be loaded',

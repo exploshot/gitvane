@@ -109,6 +109,10 @@ pub use account_registry::{
 pub use schema::ACCOUNT_REGISTRY_TABLE;
 
 pub use secure_fs::{PRIVATE_DIRECTORY_MODE, PRIVATE_FILE_MODE};
+pub use sql::review_marks::{
+    clear_review_mark, list_review_marks, prune_review_marks, set_review_mark,
+    MAX_REVIEW_MARKS_PER_PR, MAX_REVIEW_MARK_NODE_ID_BYTES, RETAINED_REVIEW_MARK_HEADS,
+};
 pub use sql::schema as sql_schema;
 pub use sql::{
     advance_pull_request_head, append_draft_comment, apply_pull_request_inbox_page,

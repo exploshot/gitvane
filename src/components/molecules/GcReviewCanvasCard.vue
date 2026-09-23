@@ -7,11 +7,13 @@ import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
 import { reviewSectionDiffstat } from '@/composables/useReviewSectionStats'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_CONSTELLATION_COPY } from '@/constants/reviewAnalysis'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
 import { REVIEW_FILE_TREE_PATH_SEPARATOR } from '@/constants/reviewFileTree'
 import type { ReviewSection } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   section: ReviewSection
+  fileId: string
   path: string
   active?: boolean
   current?: boolean
@@ -38,6 +40,11 @@ const emit = defineEmits<{
   openDetail: [trigger: HTMLElement]
 }>()
 
+const marks = useReviewMarksStore()
+const nodeId = computed(() => ({ kind: 'section' as const, fileId: props.fileId, sectionId: props.section.id }))
+const markStatus = computed(() => marks.status(nodeId.value))
+const markLabel = computed(() => markStatus.value === 'reviewed' ? REVIEW_DETAIL_PANE_COPY.unmarkReviewed : REVIEW_DETAIL_PANE_COPY.markReviewed)
+
 const label = computed(() => copy.nodeCardLabel(props.path, props.section.title, props.section.explanation))
 const anchors = computed(() => copy.sectionAnchors(props.section.changedLineRanges.length))
 const diffstat = computed(() => reviewSectionDiffstat(props.section))
@@ -56,6 +63,7 @@ function openFullDetail(event: MouseEvent): void {
   <article
     class="review-canvas-card"
     :class="{ active, current }"
+    :data-review-mark="markStatus"
     :data-review-canvas-card="section.id"
     :aria-current="current ? 'step' : undefined"
   >
@@ -89,12 +97,14 @@ function openFullDetail(event: MouseEvent): void {
         <button
           type="button"
           class="review-canvas-reviewed"
-          disabled
-          :aria-label="REVIEW_DETAIL_PANE_COPY.markReviewed"
-          :title="REVIEW_DETAIL_PANE_COPY.markReviewedBlocked"
+          :disabled="marks.pending || marks.scope === null"
+          :aria-label="markLabel"
+          :title="markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel"
+          @click="marks.toggle(nodeId)"
         >
           <GcIcon name="check" size="tiny" />
         </button>
+        <span v-if="markStatus === 'olderHead'" class="review-canvas-older-head">{{ REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead }}</span>
         <button
           v-if="fullDetailAvailable"
           type="button"
@@ -155,6 +165,9 @@ function openFullDetail(event: MouseEvent): void {
   transition: border-color var(--gc-review-motion) ease, background var(--gc-review-motion) ease;
 }
 .review-canvas-card.active { background: var(--gc-review-node-bg-active); border-color: var(--gc-ac); }
+.review-canvas-card[data-review-mark='reviewed'] { border-color: var(--gc-ac); }
+.review-canvas-card[data-review-mark='olderHead'] { opacity: var(--gc-review-visited-opacity); }
+.review-canvas-older-head { color: var(--gc-tx3); font-size: var(--gc-size-10_5); }
 .review-canvas-card.current { box-shadow: 0 0 0 var(--gc-size-2) var(--gc-review-anchor-ring); }
 .review-canvas-header { display: flex; min-width: 0; align-items: flex-start; gap: var(--gc-size-8); }
 .review-canvas-surface {

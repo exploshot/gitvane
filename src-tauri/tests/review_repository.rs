@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{parse::Parser, punctuated::Punctuated, FnArg, Item, Path, Token, Type};
 
-const EXPECTED_COMMAND_COUNT: usize = 211;
+const EXPECTED_COMMAND_COUNT: usize = 214;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 2;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
@@ -35,7 +35,7 @@ fn command_registrations(tokens: TokenStream, registrations: &mut Vec<String>) {
 }
 
 #[test]
-fn ipc_inventory_remains_211_commands() {
+fn ipc_inventory_remains_214_commands() {
     let source = include_str!("../src/lib.rs");
     syn::parse_file(source).expect("IPC source must parse");
     let mut registrations = Vec::new();

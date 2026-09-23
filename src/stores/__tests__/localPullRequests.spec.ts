@@ -116,4 +116,30 @@ describe('local pull requests', () => {
       expected_revision_oid: record.revision_oid,
     })
   })
+
+  it('changes a review section by tab id and ignores missing reviews', () => {
+    const store = useLocalPullRequestsStore()
+    store.registerReview('tab-1', { repoPath: REPO_PATH, localPullRequestId: record.id })
+
+    store.showSection('tab-1', 'comments')
+
+    const activeReview = store.reviews['tab-1']
+    if (activeReview === undefined) throw new Error('local review state is missing')
+    expect(activeReview.section).toBe('comments')
+    expect(() => store.showSection('missing-tab', 'checks')).not.toThrow()
+  })
+
+  it('selects or clears a review file by tab id and ignores missing reviews', () => {
+    const store = useLocalPullRequestsStore()
+    store.registerReview('tab-1', { repoPath: REPO_PATH, localPullRequestId: record.id })
+
+    store.selectFile('tab-1', file.newPath)
+    const activeReview = store.reviews['tab-1']
+    if (activeReview === undefined) throw new Error('local review state is missing')
+    expect(activeReview.selectedPath).toBe(file.newPath)
+
+    store.selectFile('tab-1', null)
+    expect(activeReview.selectedPath).toBeNull()
+    expect(() => store.selectFile('missing-tab', file.newPath)).not.toThrow()
+  })
 })

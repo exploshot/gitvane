@@ -8,6 +8,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 MAKE = shutil.which('make')
 EXPECTED_RETRY_ATTEMPTS = 2
+EXPECTED_ABSENT_FAILURE_ATTEMPTS = 2
 
 
 class GateLockTests(unittest.TestCase):
@@ -65,6 +66,35 @@ class GateLockTests(unittest.TestCase):
             self.assertEqual(result.returncode, 17)
             self.assertIn(
                 f'another build/verification owns the lock at {lock}', result.stderr)
+
+    def test_persistent_mkdir_failure_exhausts_absent_lock_retries(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            lock = Path(temporary) / 'lock'
+            attempts = Path(temporary) / 'attempts'
+            mkdir_script = '\n'.join([
+                '#!/bin/sh',
+                'printf "attempt\\n" >> "$GATE_LOCK_ATTEMPTS"',
+                'printf "Operation not permitted\\n" >&2',
+                'exit 1',
+                '',
+            ])
+            result = self.run_gate_lock(
+                lock,
+                90,
+                mkdir_script,
+                {'GATE_LOCK_ATTEMPTS': str(attempts)},
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn('failed to create lock', result.stderr)
+            self.assertIn('Operation not permitted', result.stderr)
+            self.assertIn(str(lock), result.stderr)
+            self.assertNotIn(
+                'another build/verification owns the lock', result.stderr)
+            self.assertFalse(lock.exists())
+            self.assertEqual(
+                len(attempts.read_text().splitlines()),
+                EXPECTED_ABSENT_FAILURE_ATTEMPTS,
+            )
 
     def test_missing_lock_after_mkdir_failure_retries(self):
         with tempfile.TemporaryDirectory() as temporary:

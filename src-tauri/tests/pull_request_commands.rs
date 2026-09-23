@@ -4,11 +4,13 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::pull_requests::{
+    get_pull_request_details_impl, list_cached_pull_requests_for_scope, process_cache_snapshot,
+};
 use ngg::error::IpcErrorCode;
 use ngg::provider_commands::{repository_identity, Adapter, Connection};
 use ngg::pull_request_commands::{
-    get_pull_request_details_impl, list_cached_pull_requests_for_connection,
-    list_cached_pull_requests_for_scope, process_cache_snapshot, sync_pull_requests_for_connection,
+    list_cached_pull_requests_for_connection, sync_pull_requests_for_connection,
     sync_pull_requests_with_source,
 };
 use ngg::pull_request_sync::PullRequestPageSource;
@@ -921,7 +923,9 @@ async fn details_for_an_unknown_id_is_a_typed_not_found() {
     let (_dir, store, _scope) = setup_test_store().await;
     let unknown_id = RecordId::generate().unwrap();
 
-    let res = get_pull_request_details_impl(&store, unknown_id.as_str().to_string()).await;
+    let res = get_pull_request_details_impl(&store, unknown_id.as_str().to_string())
+        .await
+        .map_err(ngg::error::IpcError::from);
     match res {
         Err(err) => {
             assert_eq!(err.code, IpcErrorCode::NotFound);
@@ -934,7 +938,9 @@ async fn details_for_an_unknown_id_is_a_typed_not_found() {
 async fn details_for_a_malformed_id_is_a_validation_error() {
     let (_dir, store, _scope) = setup_test_store().await;
 
-    let res = get_pull_request_details_impl(&store, "bad-hex-pr-id".to_string()).await;
+    let res = get_pull_request_details_impl(&store, "bad-hex-pr-id".to_string())
+        .await
+        .map_err(ngg::error::IpcError::from);
     match res {
         Err(err) => {
             assert_eq!(err.code, IpcErrorCode::Validation);

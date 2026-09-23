@@ -37,7 +37,6 @@ use crate::ipc::dispatch::managed_review::{
 };
 use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
 use crate::provider_commands::ProviderService;
-use crate::pull_request_commands::normalize_pull_request;
 use crate::pull_request_inbox_commands::{
     account_statuses, every_bucket_filter, provider_account_ids, PR_INBOX_BUCKETS,
 };
@@ -45,6 +44,7 @@ use crate::review_repository::{
     linked_repository, managed_identity, progress as send_review_progress,
     refused as repository_refused, ResolvedReviewRepository, ReviewRepositoryService,
 };
+use gitvane_core::pull_requests::normalize_pull_request;
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 
 const REVIEW_TARGET_NOT_CACHED: &str = "Review target is not present in the local cache";

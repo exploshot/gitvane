@@ -2,15 +2,15 @@ use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use gitvane_core::repository_provider_links::{
+    partition_remote_identities, resolve_forward_link, resolve_reverse_link,
+    RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery,
+};
 use ngg::error::IpcErrorCode;
 use ngg::ipc::dispatch::{
     grant_repository_identity, repository_identity_from_directory, GrantSource,
 };
 use ngg::pull_request_commands::account_git_host;
-use ngg::repository_provider_link_commands::{
-    partition_remote_identities, resolve_forward_link, resolve_reverse_link,
-    RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery,
-};
 use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
 use providers::oauth::config::{api_origin, web_origin};
@@ -1195,8 +1195,8 @@ async fn resolve_review_tab_repository_fails_when_repository_not_local() {
 
     assert!(error
         .message
-        .contains(ngg::repository_provider_link_commands::REVIEW_TAB_RESOLUTION_OPERATION));
+        .contains(gitvane_core::repository_provider_links::REVIEW_TAB_RESOLUTION_OPERATION));
     assert!(error
         .message
-        .contains(ngg::repository_provider_link_commands::REVIEW_TAB_NO_LOCAL_LINK));
+        .contains(gitvane_core::repository_provider_links::REVIEW_TAB_NO_LOCAL_LINK));
 }

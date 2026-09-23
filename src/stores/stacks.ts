@@ -28,12 +28,14 @@ import {
   STACK_FIRST_JOB_SEQUENCE,
   STACK_JOB_RESTACK_PREFIX,
   STACK_JOB_RESTORE_PREFIX,
+  STACK_JOB_SUBMISSION_PREFIX,
   STACK_JOB_SEQUENCE_STEP,
   STACK_REFUSAL_COPY,
   STACK_REFRESH_FAILURE_COPY,
   STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
+import { PROVIDER_ENDPOINTS } from '@/constants/providers'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type {
@@ -43,6 +45,10 @@ import type {
   Stack,
   StackBackupRestore,
   StackCheckoutRefresh,
+  StackSubmissionAction,
+  StackSubmissionPreview,
+  StackSubmissionReceipt,
+  StackSubmissionRemoteTip,
   StackEdge,
   StackImportPreview,
   StackMembershipChoice,
@@ -77,6 +83,13 @@ interface StackRepoState {
   previewState: StackLoadState
   preview: StackPreview | null
   previewError: IpcError | null
+
+  submissionPreviewState: StackLoadState
+  submissionPreview: StackSubmissionPreview | null
+  submissionPreviewError: IpcError | null
+  submissionBusy: boolean
+  submissionError: IpcError | null
+  submissionReceipt: StackSubmissionReceipt | null
 
   applyBusy: boolean
   applyError: IpcError | null
@@ -124,6 +137,9 @@ function initialRepoState(): StackRepoState {
   return {
     loadState: 'idle', stacks: [], loadError: null, selectedStackId: null,
     previewState: 'idle', preview: null, previewError: null,
+    submissionPreviewState: 'idle', submissionPreview: null,
+    submissionPreviewError: null, submissionBusy: false,
+    submissionError: null, submissionReceipt: null,
     applyBusy: false, applyError: null,
     operation: null, operationBusy: false, operationError: null, selectedPauseBranch: null,
     restoreBusy: false, restoreError: null, restore: null,
@@ -146,6 +162,92 @@ function rejectedIpcError(reason: unknown): IpcError {
 
 function malformedPayloadError(): IpcError {
   return { code: 'validation', message: STACK_COPY.ipcFailed }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isSubmissionRemoteTip(value: unknown): value is StackSubmissionRemoteTip {
+  return isRecord(value) && (value.kind === 'absent' ||
+    (value.kind === 'atOid' && typeof value.oid === 'string' && value.oid.length > 0))
+}
+
+function isSubmissionBinding(value: unknown): boolean {
+  return isRecord(value) && typeof value.provider === 'string' &&
+    Object.hasOwn(PROVIDER_ENDPOINTS, value.provider) &&
+    typeof value.accountId === 'string' && typeof value.remoteRepositoryId === 'string' &&
+    typeof value.changeRequestNumber === 'number' && Number.isSafeInteger(value.changeRequestNumber) &&
+    typeof value.lastSeenHeadOid === 'string' && typeof value.targetBranch === 'string' &&
+    (value.state === 'open' || value.state === 'closed' || value.state === 'merged' || value.state === 'locked')
+}
+
+function isProjectedBase(value: unknown): boolean {
+  return isRecord(value) && typeof value.branchName === 'string' && typeof value.targetBranch === 'string'
+}
+
+function isProjectedChain(value: unknown): boolean {
+  return isRecord(value) && Array.isArray(value.bottomToTopBranches) &&
+    value.bottomToTopBranches.every((branchName) => typeof branchName === 'string')
+}
+
+function isSubmissionLayer(value: unknown): boolean {
+  return isRecord(value) && typeof value.branchName === 'string' && value.branchName.length > 0 &&
+    typeof value.tipOid === 'string' && value.tipOid.length > 0 &&
+    (value.providerBinding === null || isSubmissionBinding(value.providerBinding))
+}
+
+function isSubmissionAction(value: unknown): value is StackSubmissionAction {
+  if (!isRecord(value)) return false
+  if (value.kind === 'leasePush') {
+    return isSubmissionLayer(value.layer) && isSubmissionRemoteTip(value.leaseFence)
+  }
+  if (value.kind === 'retargetBase' || value.kind === 'unstackPullRequest' || value.kind === 'addToNativeStack') {
+    return typeof value.branchName === 'string' && isSubmissionBinding(value.binding) &&
+      (value.kind === 'retargetBase' ? isProjectedBase(value.projectedBase) : isProjectedChain(value.projectedChain))
+  }
+  return value.kind === 'createNativeStack' && isProjectedChain(value.projectedChain) &&
+    Array.isArray(value.bindings) && value.bindings.every(isSubmissionBinding)
+}
+
+function isSubmissionPreview(value: unknown): value is StackSubmissionPreview {
+  if (!isRecord(value) || typeof value.repositoryIdentity !== 'string' || value.repositoryIdentity.length === 0) return false
+  if (typeof value.stackId !== 'string' || value.stackId.length === 0 ||
+    typeof value.remoteName !== 'string' || value.remoteName.length === 0 ||
+    typeof value.stackSchemaVersion !== 'number' || !Number.isSafeInteger(value.stackSchemaVersion) ||
+    typeof value.trunkBranch !== 'string' ||
+    !Array.isArray(value.layersBottomToTop) || value.layersBottomToTop.length === 0 ||
+    !value.layersBottomToTop.every(isSubmissionLayer) || !Array.isArray(value.observedRemoteTips) ||
+    value.observedRemoteTips.length !== value.layersBottomToTop.length ||
+    !value.observedRemoteTips.every((tip) => isRecord(tip) && typeof tip.branchName === 'string' && isSubmissionRemoteTip(tip.tip)) ||
+    !Array.isArray(value.plannedActions) || !value.plannedActions.every(isSubmissionAction) ||
+    !isRecord(value.providerProjection)) return false
+  const layerNames = value.layersBottomToTop.map((layer) => (layer as Record<string, unknown>).branchName)
+  const observedNames = value.observedRemoteTips.map((tip) => (tip as Record<string, unknown>).branchName)
+  return new Set(layerNames).size === layerNames.length &&
+    new Set(observedNames).size === observedNames.length &&
+    layerNames.every((branchName) => observedNames.includes(branchName))
+}
+
+function isSubmissionReceipt(value: unknown): value is StackSubmissionReceipt {
+  if (!isRecord(value) || typeof value.operationId !== 'string' || value.operationId.length === 0 || !isRecord(value.outcome)) return false
+  const outcome = value.outcome
+  if (outcome.kind === 'completed') return true
+  if (outcome.kind === 'rejected') {
+    const rejection = outcome.firstRejection
+    const validRejection = isRecord(rejection) && (
+      (rejection.kind === 'provider' && isSubmissionAction(rejection.action)) ||
+      (rejection.kind === 'leasePush' && isSubmissionLayer(rejection.layer) &&
+        isSubmissionRemoteTip(rejection.leaseFence) && isSubmissionRemoteTip(rejection.observedRemoteTip))
+    )
+    return validRejection && Array.isArray(outcome.inconsistentProviderBindings) &&
+      outcome.inconsistentProviderBindings.every(isSubmissionBinding) && Array.isArray(outcome.unattemptedActions) &&
+      outcome.unattemptedActions.every(isSubmissionAction)
+  }
+  return outcome.kind === 'uncertain' && isRecord(outcome.delivery) &&
+    Array.isArray(outcome.delivery.confirmedActions) && outcome.delivery.confirmedActions.every(isSubmissionAction) &&
+    isSubmissionAction(outcome.delivery.uncertainAction) && Array.isArray(outcome.delivery.unattemptedActions) &&
+    outcome.delivery.unattemptedActions.every(isSubmissionAction)
 }
 
 export function stackRefusalMessage(error: IpcError): string {
@@ -190,6 +292,7 @@ interface StackStoreState {
   generations: Record<string, number>
   previewGenerations: Record<string, number>
   joinGenerations: Record<string, number>
+  submissionGenerations: Record<string, number>
 }
 
 export const ipcForeignStackSource: StackForeignStackSource = {
@@ -212,7 +315,7 @@ export const ipcForeignStackSource: StackForeignStackSource = {
 }
 
 export const useStacksStore = defineStore('stacks', {
-  state: (): StackStoreState => ({ repos: {}, generations: {}, previewGenerations: {}, joinGenerations: {} }),
+  state: (): StackStoreState => ({ repos: {}, generations: {}, previewGenerations: {}, joinGenerations: {}, submissionGenerations: {} }),
   getters: {
     stateFor(state) {
       return (repoPath: string | null): StackRepoState => (repoPath === null ? initialRepoState() : state.repos[repoPath] ?? initialRepoState())
@@ -238,7 +341,12 @@ export const useStacksStore = defineStore('stacks', {
       return this.repos[repoPath]
     },
     async afterMutation(repoPath: string): Promise<void> {
-      this.repoState(repoPath).upstreamMergeChecked.clear()
+      const state = this.repoState(repoPath)
+      state.upstreamMergeChecked.clear()
+      state.submissionPreview = null
+      state.submissionPreviewState = 'idle'
+      state.submissionPreviewError = null
+      this.submissionGenerations[repoPath] = (this.submissionGenerations[repoPath] ?? 0) + 1
       const repository = useRepositoryStore()
       const tabId = Object.keys(repository.tabStates).find((candidate) => repository.tabStates[candidate].repoPath === repoPath) ?? null
       await repository.refreshRepository(tabId)
@@ -249,6 +357,12 @@ export const useStacksStore = defineStore('stacks', {
       state.preview = null
       state.previewState = 'idle'
       state.previewError = null
+      state.submissionPreviewState = 'idle'
+      state.submissionPreview = null
+      state.submissionPreviewError = null
+      state.submissionError = null
+      state.submissionReceipt = null
+      this.submissionGenerations[repoPath] = (this.submissionGenerations[repoPath] ?? 0) + 1
       state.restore = null
       state.restoreError = null
       state.checkoutRefresh = null
@@ -312,6 +426,83 @@ export const useStacksStore = defineStore('stacks', {
         state.previewError = rejectedIpcError(reason)
         state.previewState = 'error'
         return false
+      }
+    },
+    async previewSubmission(repoPath: string, stack: Stack): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      if (state.submissionBusy || state.selectedStackId !== stack.id) return false
+      const generation = (this.submissionGenerations[repoPath] ?? 0) + 1
+      this.submissionGenerations[repoPath] = generation
+      state.submissionPreviewState = 'loading'
+      state.submissionPreview = null
+      state.submissionPreviewError = null
+      state.submissionError = null
+      state.submissionReceipt = null
+      try {
+        const result = await commands.previewStackSubmission({ request: { repoPath, stackId: stack.id } })
+        if (this.submissionGenerations[repoPath] !== generation) return false
+        if (result.status === 'error') {
+          state.submissionPreviewError = result.error
+          state.submissionPreviewState = 'error'
+          return false
+        }
+        if (!isSubmissionPreview(result.data) || result.data.stackId !== stack.id) {
+          state.submissionPreviewError = malformedPayloadError()
+          state.submissionPreviewState = 'error'
+          return false
+        }
+        state.submissionPreview = result.data
+        state.submissionPreviewState = 'ready'
+        return true
+      } catch (reason: unknown) {
+        if (this.submissionGenerations[repoPath] !== generation) return false
+        state.submissionPreviewError = rejectedIpcError(reason)
+        state.submissionPreviewState = 'error'
+        return false
+      }
+    },
+    cancelSubmissionPreview(repoPath: string): void {
+      const state = this.repoState(repoPath)
+      state.submissionPreview = null
+      state.submissionPreviewState = 'idle'
+      state.submissionPreviewError = null
+      this.submissionGenerations[repoPath] = (this.submissionGenerations[repoPath] ?? 0) + 1
+    },
+    async confirmSubmission(repoPath: string, preview: StackSubmissionPreview): Promise<boolean> {
+      const state = this.repoState(repoPath)
+      if (state.submissionBusy || state.selectedStackId !== preview.stackId || state.submissionPreview !== preview ||
+        state.submissionPreviewState !== 'ready') return false
+      state.submissionBusy = true
+      state.submissionError = null
+      try {
+        const request = { repoPath, preview }
+        const result = await commands.confirmStackSubmission({
+          request,
+          job: newJobId(STACK_JOB_SUBMISSION_PREFIX),
+        })
+        if (result.status === 'error') {
+          state.submissionError = result.error
+          state.submissionPreview = null
+          state.submissionPreviewState = 'idle'
+          return false
+        }
+        if (!isSubmissionReceipt(result.data)) {
+          state.submissionError = malformedPayloadError()
+          state.submissionPreview = null
+          state.submissionPreviewState = 'idle'
+          return false
+        }
+        state.submissionReceipt = result.data
+        state.submissionPreview = null
+        state.submissionPreviewState = 'idle'
+        return true
+      } catch (reason: unknown) {
+        state.submissionError = rejectedIpcError(reason)
+        state.submissionPreview = null
+        state.submissionPreviewState = 'idle'
+        return false
+      } finally {
+        state.submissionBusy = false
       }
     },
     // NGG-379: the single mutating call on the clean restack path — invoked

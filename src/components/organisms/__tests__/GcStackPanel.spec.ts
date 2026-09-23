@@ -39,6 +39,7 @@ import {
   NODE_B_SHA,
   partiallyMergedDetectionFixture,
   pausedStackOperationFixture,
+  providerBinding,
   RESTACKED_B_SHA,
   stackBackupRestoreFixture,
   stackCheckoutRefreshFixture,
@@ -53,7 +54,7 @@ import {
   stackPreviewFixture,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
-import type { IpcError, Stack, StackImportPreview, StackNavigationView, StackOperation, StackResolutionTier } from '@/types/generated/bindings'
+import type { IpcError, Stack, StackImportPreview, StackNavigationView, StackOperation, StackResolutionTier, StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   listStacksForRepository: vi.fn(),
@@ -77,6 +78,8 @@ const mockCommands = vi.hoisted(() => ({
   reparentStackOntoMergedUpstream: vi.fn(),
   resetBranch: vi.fn(),
   pushBranch: vi.fn(),
+  previewStackSubmission: vi.fn(),
+  confirmStackSubmission: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', async () => {
@@ -196,6 +199,7 @@ const MUTATING_COMMANDS = [
   mockCommands.reparentStackOntoMergedUpstream,
   mockCommands.resetBranch,
   mockCommands.pushBranch,
+  mockCommands.confirmStackSubmission,
 ]
 
 function mutatingCalls(): number {
@@ -217,6 +221,26 @@ function navigationView(branchName: string, gateOpen: boolean | null): StackNavi
       ? null
       : { secondaryParents: [{ branchName: JOIN_SECONDARY_PARENT, changeRequestNumber: null }], gateOpen },
   }
+}
+
+function submissionPreviewFixture(stackId: string): StackSubmissionPreview {
+  const binding = providerBinding(17, 'main')
+  const layer = { branchName: 'feature/a', tipOid: NODE_A_SHA, providerBinding: binding }
+  return {
+    repositoryIdentity: 'repo', stackId, stackSchemaVersion: 1, trunkBranch: 'main', remoteName: 'origin',
+    layersBottomToTop: [layer],
+    observedRemoteTips: [{ branchName: layer.branchName, tip: { kind: 'atOid', oid: NODE_B_SHA } }],
+    providerSyncSteps: [],
+    plannedActions: [
+      { kind: 'leasePush', layer, leaseFence: { kind: 'atOid', oid: NODE_B_SHA } },
+      { kind: 'retargetBase', branchName: layer.branchName, binding, projectedBase: { branchName: layer.branchName, targetBranch: 'main' } },
+    ],
+    providerProjection: { stackId, nativeChains: [], baseChains: [], changeRequestBases: [], unprojectedEdges: [], rejectedOverrides: [] },
+  }
+}
+
+function submissionReceiptFixture(): StackSubmissionReceipt {
+  return { operationId: 'submission-1', outcome: { kind: 'completed' } }
 }
 
 beforeEach(() => {
@@ -293,6 +317,71 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('no push or provider write before confirm', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack.id)))
+    mockCommands.confirmStackSubmission.mockResolvedValue(ok(submissionReceiptFixture()))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    await wrapper.get('[data-stack-submission-preview-open]').trigger('click')
+    await flushPromises()
+    expect(MUTATING_COMMANDS.length).toBeGreaterThan(0)
+    expect(mockCommands.confirmStackSubmission).not.toHaveBeenCalled()
+    expect(mutatingCalls()).toBe(0)
+
+    await wrapper.get('[data-stack-submission-confirm]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.confirmStackSubmission).toHaveBeenCalledTimes(1)
+    expect(mutatingCalls()).toBe(1)
+  })
+
+  it('confirm submits once and renders the receipt', async () => {
+    const stack = diamondStackFixture()
+    const receipt = submissionReceiptFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack.id)))
+    mockCommands.confirmStackSubmission.mockResolvedValue(ok(receipt))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    await wrapper.get('[data-stack-submission-preview-open]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-submission-confirm]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.confirmStackSubmission).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-stack-submission-completed]').text()).toContain(STACK_COPY.submissionCompleted)
+  })
+
+  it('cancel clears the submission preview through the store action', async () => {
+    const stack = diamondStackFixture()
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackSubmission.mockResolvedValue(ok(submissionPreviewFixture(stack.id)))
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-submission-preview-open]').trigger('click')
+    await flushPromises()
+    expect(store.stateFor(repoPath).submissionPreviewState).toBe('ready')
+
+    await wrapper.get('[data-stack-submission-cancel]').trigger('click')
+
+    expect(store.stateFor(repoPath).submissionPreview).toBeNull()
+    expect(store.stateFor(repoPath).submissionPreviewState).toBe('idle')
+    expect(store.stateFor(repoPath).submissionPreviewError).toBeNull()
+  })
+
+  it('a completed restack does not open or submit the submission preview', async () => {
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([diamondStackFixture()]))
+    const { wrapper } = await appliedRestack()
+
+    expect(mockCommands.previewStackSubmission).not.toHaveBeenCalled()
+    expect(mockCommands.confirmStackSubmission).not.toHaveBeenCalled()
+    expect(wrapper.find('[data-stack-submission-preview]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-submission-confirm]').exists()).toBe(false)
+  })
+
   it('renders every verdict and a before/after oid column for the diamond, mutating nothing until the single apply confirmation', async () => {
     const stack = diamondStackFixture()
     const preview = diamondPreviewAllVerdicts()

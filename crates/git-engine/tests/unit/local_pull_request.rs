@@ -69,7 +69,7 @@ fn create(fixture: &Fixture) -> LocalPullRequest {
 
 fn candidate_oid(base: Oid, head: Oid, expected: &str) -> Oid {
     let manifest = format!(
-        "{{\"schema_version\":1,\"id\":\"{ID}\",\"title\":\"{TITLE}\",\"state\":\"open\",\"base_oid\":\"{base}\",\"head_oid\":\"{head}\",\"revision\":1}}"
+        "{{\"schema_version\":2,\"id\":\"{ID}\",\"title\":\"{TITLE}\",\"state\":\"open\",\"base_oid\":\"{base}\",\"head_oid\":\"{head}\",\"revision\":1,\"threads\":[]}}"
     );
     let blob = Oid::hash_object(ObjectType::Blob, manifest.as_bytes()).unwrap();
     let mut tree = b"100644 manifest.json\0".to_vec();

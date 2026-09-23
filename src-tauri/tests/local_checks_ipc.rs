@@ -39,5 +39,5 @@ fn moved_head_refusal_is_typed_on_the_wire() {
     let value = serde_json::to_value(outcome).expect("refusal wire value");
     assert_eq!(value["kind"], "Refused");
     assert_eq!(value["data"]["reason"]["kind"], "HeadMoved");
-    assert_eq!(value["data"]["reason"]["data"]["observed_head_oid"], HEAD);
+    assert_eq!(value["data"]["reason"]["data"]["observedHeadOid"], HEAD);
 }

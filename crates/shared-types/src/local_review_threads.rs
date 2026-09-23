@@ -120,7 +120,9 @@ pub enum LocalReviewThreadListOutcome {
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum LocalReviewThreadRefusal {
     Changed {
+        #[serde(rename = "expectedRevisionOid")]
         expected_revision_oid: LocalPullRequestRevisionOid,
+        #[serde(rename = "observedRevisionOid")]
         observed_revision_oid: Option<LocalPullRequestRevisionOid>,
     },
     PullRequestMissing,
@@ -135,6 +137,7 @@ pub enum LocalReviewThreadRefusal {
         max: u64,
     },
     BodyTooLarge {
+        #[serde(rename = "maxBytes")]
         max_bytes: u64,
     },
     AnchorOutsideDiff,

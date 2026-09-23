@@ -8,7 +8,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, OnceLock,
+        Arc,
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -67,8 +67,54 @@ const NETWORK_PUSH_FIXTURE: &str = "stack-network-push";
 const NETWORK_APPLIED_FIXTURE: &str = "stack-network-applied";
 const NETWORK_MISMATCH_FIXTURE: &str = "stack-network-mismatch";
 const NETWORK_REFUSED_FIXTURE: &str = "stack-network-refused";
+const NETWORK_APPLIED_RACE_FIXTURE: &str = "stack-network-applied-race";
+const NETWORK_MISMATCH_RACE_FIXTURE: &str = "stack-network-mismatch-race";
 const LOOPBACK_BIND: &str = "127.0.0.1:0";
 const LOOPBACK_HOST: &str = "localhost";
+const LOOPBACK_ADDRESS: &str = "127.0.0.1";
+const HTTPS_SCHEME: &str = "https";
+const HTTP_PATH_PREFIX: &str = "/";
+const HTTP_PATH_SUFFIX: &str = "/";
+const HTTP_REQUEST_LINE_METHODS: [&str; 2] = ["GET", "POST"];
+const HTTP_HEADER_CONTENT_LENGTH: &str = "Content-Length";
+const HTTP_HEADER_TRANSFER_ENCODING: &str = "Transfer-Encoding";
+const HTTP_HEADER_EXPECT: &str = "Expect";
+const HTTP_HEADER_CONTENT_TYPE: &str = "Content-Type";
+const HTTP_HEADER_GIT_PROTOCOL: &str = "Git-Protocol";
+const HTTP_HEADER_CONNECTION: &str = "Connection";
+const HTTP_HEADER_STATUS: &str = "Status";
+const HTTP_HEADER_CHUNKED: &str = "chunked";
+const HTTP_EXPECT_CONTINUE: &str = "100-continue";
+const HTTP_STATUS_OK: &str = "200 OK";
+const HTTP_VERSION: &str = "HTTP/1.1";
+const HTTP_LINE_ENDING: &[u8] = b"\r\n";
+const HTTP_HEADER_ENDING: &[u8] = b"\r\n\r\n";
+const HTTP_CONTINUE_RESPONSE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+const HTTP_SSL_VERIFY: &str = "http.sslVerify";
+const HTTP_QUERY_SEPARATOR: char = '?';
+const HTTP_HEADER_SEPARATOR: char = ':';
+const HTTP_CHUNK_EXTENSION_SEPARATOR: char = ';';
+const HTTP_CHUNK_SIZE_RADIX: u32 = 16;
+const PATH_TRAVERSAL_SEGMENT: &str = "..";
+const GIT_COMMAND: &str = "git";
+const GIT_HTTP_BACKEND: &str = "http-backend";
+const GIT_RECEIVE_PACK_PATH: &str = "git-receive-pack";
+const GIT_PROJECT_ROOT: &str = "GIT_PROJECT_ROOT";
+const GIT_HTTP_EXPORT_ALL: &str = "GIT_HTTP_EXPORT_ALL";
+const GIT_HTTP_EXPORT_ENABLED: &str = "1";
+const REQUEST_METHOD: &str = "REQUEST_METHOD";
+const PATH_INFO: &str = "PATH_INFO";
+const QUERY_STRING: &str = "QUERY_STRING";
+const CONTENT_LENGTH: &str = "CONTENT_LENGTH";
+const REMOTE_ADDR: &str = "REMOTE_ADDR";
+const CONTENT_TYPE: &str = "CONTENT_TYPE";
+const HTTP_GIT_PROTOCOL: &str = "HTTP_GIT_PROTOCOL";
+const HTTP_CONNECTION_CLOSE: &str = "close";
+const SERVER_IO_FAILURE: &str = "smart HTTP listener failed";
+const CGI_FAILURE: &str = "git http-backend failed";
+const CGI_MISSING: &str = "git http-backend must be available in the Rust test image";
+const REMOTE_RACE_REFLOG: &str = "network lease race fixture";
+const REMOTE_RACE_OBJECTS_REF: &str = "refs/heads/network-race-objects";
 const SERVER_IO_TIMEOUT: Duration = Duration::from_secs(5);
 const SERVER_POLL_INTERVAL: Duration = Duration::from_millis(10);
 const MAX_HTTP_HEADER_BYTES: usize = 32_768;
@@ -78,29 +124,37 @@ const CERT_VERSION: i32 = 2;
 const CERT_SERIAL: u32 = 1;
 const CERT_START_DAYS: u32 = 0;
 const CERT_END_DAYS: u32 = 1;
+const HTTP_SSL_VERIFY_ENABLED: bool = false;
 const HTTP_RECEIVE_PACK: &str = "http.receivepack";
 const RECEIVE_DENY_NON_FAST_FORWARDS: &str = "receive.denyNonFastForwards";
 
 struct ServerTls {
     cert: X509,
     key: PKey<Private>,
-    _trust: tempfile::TempDir,
 }
-
-static SERVER_TLS: OnceLock<ServerTls> = OnceLock::new();
 
 struct SmartHttpServer {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
+struct RemoteRace {
+    branch_ref: String,
+    observed_oid: Oid,
+}
+
 impl SmartHttpServer {
     fn start(fixture: &BareRemoteFixture) -> Self {
+        Self::start_with_race(fixture, None)
+    }
+
+    fn start_with_race(fixture: &BareRemoteFixture, race: Option<RemoteRace>) -> Self {
         let listener = TcpListener::bind(LOOPBACK_BIND).unwrap();
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         fixture.remote.config().unwrap().set_bool(HTTP_RECEIVE_PACK, true).unwrap();
-        let tls = SERVER_TLS.get_or_init(server_identity);
+        fixture.local.config().unwrap().set_bool(HTTP_SSL_VERIFY, HTTP_SSL_VERIFY_ENABLED).unwrap();
+        let tls = server_identity();
         let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
         acceptor.set_private_key(&tls.key).unwrap();
         acceptor.set_certificate(&tls.cert).unwrap();
@@ -110,24 +164,32 @@ impl SmartHttpServer {
         let stop = Arc::new(AtomicBool::new(false));
         let worker_stop = stop.clone();
         let worker = thread::spawn(move || {
+            let mut race = race;
             while !worker_stop.load(Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((stream, _)) => {
+                        stream.set_nonblocking(false).unwrap();
                         stream.set_read_timeout(Some(SERVER_IO_TIMEOUT)).unwrap();
                         stream.set_write_timeout(Some(SERVER_IO_TIMEOUT)).unwrap();
                         let mut stream = acceptor.accept(stream).unwrap();
-                        serve_smart_http(&mut stream, &root);
+                        serve_smart_http(&mut stream, &root, &mut race);
                     }
                     Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
                         thread::sleep(SERVER_POLL_INTERVAL);
                     }
-                    Err(err) => panic!("smart HTTP listener failed: {err}"),
+                    Err(err) => panic!("{SERVER_IO_FAILURE}: {err}"),
                 }
             }
         });
         fixture
             .local
-            .remote_set_url(ORIGIN, &format!("https://{LOOPBACK_HOST}:{port}/remote.git"))
+            .remote_set_url(
+                ORIGIN,
+                &format!(
+                    "{HTTPS_SCHEME}://{LOOPBACK_HOST}:{port}{HTTP_PATH_PREFIX}{}{HTTP_PATH_SUFFIX}",
+                    common::bare_remote::BARE_DIRECTORY
+                ),
+            )
             .unwrap();
         Self { stop, worker: Some(worker) }
     }
@@ -167,13 +229,7 @@ fn server_identity() -> ServerTls {
     .unwrap();
     cert.sign(&key, MessageDigest::sha256()).unwrap();
     let cert = cert.build();
-    let trust = tempfile::tempdir().unwrap();
-    let ca = trust.path().join("ca.pem");
-    std::fs::write(&ca, cert.to_pem().unwrap()).unwrap();
-    unsafe {
-        git2::opts::set_ssl_cert_file(&ca).unwrap();
-    }
-    ServerTls { cert, key, _trust: trust }
+    ServerTls { cert, key }
 }
 
 fn read_http_line(stream: &mut SslStream<TcpStream>) -> Vec<u8> {
@@ -183,21 +239,24 @@ fn read_http_line(stream: &mut SslStream<TcpStream>) -> Vec<u8> {
         stream.read_exact(&mut byte).unwrap();
         line.push(byte[0]);
         assert!(line.len() <= MAX_HTTP_HEADER_BYTES);
-        if line.ends_with(b"\r\n") {
+        if line.ends_with(HTTP_LINE_ENDING) {
             return line;
         }
     }
 }
 
-fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path) {
+fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path, race: &mut Option<RemoteRace>) {
     let request_line = String::from_utf8(read_http_line(stream)).unwrap();
     let mut parts = request_line.split_whitespace();
     let method = parts.next().unwrap();
     let target = parts.next().unwrap();
-    assert!(matches!(method, "GET" | "POST"));
-    let (path, query) = target.split_once('?').map_or((target, ""), |(path, query)| (path, query));
-    assert!(path.starts_with("/remote.git/"));
-    assert!(!path.contains(".."));
+    assert!(HTTP_REQUEST_LINE_METHODS.contains(&method));
+    let (path, query) =
+        target.split_once(HTTP_QUERY_SEPARATOR).map_or((target, ""), |(path, query)| (path, query));
+    let remote_path_prefix =
+        format!("{HTTP_PATH_PREFIX}{}{HTTP_PATH_SUFFIX}", common::bare_remote::BARE_DIRECTORY);
+    assert!(path.starts_with(&remote_path_prefix));
+    assert!(!path.contains(PATH_TRAVERSAL_SEGMENT));
     let mut content_length = None;
     let mut chunked = false;
     let mut expect_continue = false;
@@ -208,26 +267,26 @@ fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path) {
         let line = read_http_line(stream);
         header_bytes += line.len();
         assert!(header_bytes <= MAX_HTTP_HEADER_BYTES);
-        if line == b"\r\n" {
+        if line == HTTP_LINE_ENDING {
             break;
         }
         let line = String::from_utf8(line).unwrap();
-        let (name, value) = line.split_once(':').unwrap();
+        let (name, value) = line.split_once(HTTP_HEADER_SEPARATOR).unwrap();
         let value = value.trim();
-        if name.eq_ignore_ascii_case("Content-Length") {
+        if name.eq_ignore_ascii_case(HTTP_HEADER_CONTENT_LENGTH) {
             content_length = Some(value.parse::<usize>().unwrap());
-        } else if name.eq_ignore_ascii_case("Transfer-Encoding") {
-            chunked = value.eq_ignore_ascii_case("chunked");
-        } else if name.eq_ignore_ascii_case("Expect") {
-            expect_continue = value.eq_ignore_ascii_case("100-continue");
-        } else if name.eq_ignore_ascii_case("Content-Type") {
+        } else if name.eq_ignore_ascii_case(HTTP_HEADER_TRANSFER_ENCODING) {
+            chunked = value.eq_ignore_ascii_case(HTTP_HEADER_CHUNKED);
+        } else if name.eq_ignore_ascii_case(HTTP_HEADER_EXPECT) {
+            expect_continue = value.eq_ignore_ascii_case(HTTP_EXPECT_CONTINUE);
+        } else if name.eq_ignore_ascii_case(HTTP_HEADER_CONTENT_TYPE) {
             content_type = Some(value.to_string());
-        } else if name.eq_ignore_ascii_case("Git-Protocol") {
+        } else if name.eq_ignore_ascii_case(HTTP_HEADER_GIT_PROTOCOL) {
             git_protocol = Some(value.to_string());
         }
     }
     if expect_continue {
-        stream.write_all(b"HTTP/1.1 100 Continue\r\n\r\n").unwrap();
+        stream.write_all(HTTP_CONTINUE_RESPONSE).unwrap();
         stream.flush().unwrap();
     }
     let mut body = Vec::new();
@@ -235,10 +294,14 @@ fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path) {
         loop {
             let line = read_http_line(stream);
             let text = String::from_utf8(line).unwrap();
-            let size = usize::from_str_radix(text.trim().split(';').next().unwrap(), 16).unwrap();
+            let size = usize::from_str_radix(
+                text.trim().split(HTTP_CHUNK_EXTENSION_SEPARATOR).next().unwrap(),
+                HTTP_CHUNK_SIZE_RADIX,
+            )
+            .unwrap();
             assert!(body.len() + size <= MAX_HTTP_BODY_BYTES);
             if size == 0 {
-                while read_http_line(stream) != b"\r\n" {}
+                while read_http_line(stream) != HTTP_LINE_ENDING {}
                 break;
             }
             let start = body.len();
@@ -251,36 +314,73 @@ fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path) {
         body.resize(length, 0);
         stream.read_exact(&mut body).unwrap();
     }
-    let mut backend = Command::new("git");
+    if method == HTTP_REQUEST_LINE_METHODS[1] && path.ends_with(GIT_RECEIVE_PACK_PATH) {
+        if let Some(race) = race.take() {
+            let remote_path = root.join(common::bare_remote::BARE_DIRECTORY);
+            let remote = Repository::open_bare(remote_path).unwrap();
+            remote
+                .reference(&race.branch_ref, race.observed_oid, true, REMOTE_RACE_REFLOG)
+                .unwrap();
+        }
+    }
+    let mut backend = Command::new(GIT_COMMAND);
     backend
-        .arg("http-backend")
-        .env("GIT_PROJECT_ROOT", root)
-        .env("GIT_HTTP_EXPORT_ALL", "1")
-        .env("REQUEST_METHOD", method)
-        .env("PATH_INFO", path)
-        .env("QUERY_STRING", query)
-        .env("CONTENT_LENGTH", body.len().to_string())
-        .env("REMOTE_ADDR", "127.0.0.1")
+        .arg(GIT_HTTP_BACKEND)
+        .env(GIT_PROJECT_ROOT, root)
+        .env(GIT_HTTP_EXPORT_ALL, GIT_HTTP_EXPORT_ENABLED)
+        .env(REQUEST_METHOD, method)
+        .env(PATH_INFO, path)
+        .env(QUERY_STRING, query)
+        .env(CONTENT_LENGTH, body.len().to_string())
+        .env(REMOTE_ADDR, LOOPBACK_ADDRESS)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     if let Some(value) = content_type {
-        backend.env("CONTENT_TYPE", value);
+        backend.env(CONTENT_TYPE, value);
     }
     if let Some(value) = git_protocol {
-        backend.env("HTTP_GIT_PROTOCOL", value);
+        backend.env(HTTP_GIT_PROTOCOL, value);
     }
-    let mut child =
-        backend.spawn().expect("git http-backend must be available in the Rust test image");
+    let mut child = backend.spawn().expect(CGI_MISSING);
     child.stdin.take().unwrap().write_all(&body).unwrap();
     let output = child.wait_with_output().unwrap();
-    assert!(
-        output.status.success(),
-        "git http-backend failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    stream.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\n").unwrap();
-    stream.write_all(&output.stdout).unwrap();
+    assert!(output.status.success(), "{CGI_FAILURE}: {}", String::from_utf8_lossy(&output.stderr));
+    let header_end = output
+        .stdout
+        .windows(HTTP_HEADER_ENDING.len())
+        .position(|window| window == HTTP_HEADER_ENDING)
+        .unwrap();
+    let body_start = header_end + HTTP_HEADER_ENDING.len();
+    let cgi_headers = &output.stdout[..header_end];
+    let response_body = &output.stdout[body_start..];
+    let mut status = HTTP_STATUS_OK;
+    let mut response_headers = Vec::new();
+    for line in cgi_headers.split(|byte| byte == b'\n') {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        if line.is_empty() {
+            continue;
+        }
+        let separator = line.iter().position(|byte| *byte == b':').unwrap();
+        let (name, value) = line.split_at(separator);
+        let name = std::str::from_utf8(name).unwrap();
+        let value = std::str::from_utf8(value).unwrap().trim();
+        if name.eq_ignore_ascii_case(HTTP_HEADER_STATUS) {
+            status = value;
+        } else if !name.eq_ignore_ascii_case(HTTP_HEADER_CONTENT_LENGTH)
+            && !name.eq_ignore_ascii_case(HTTP_HEADER_TRANSFER_ENCODING)
+            && !name.eq_ignore_ascii_case(HTTP_HEADER_CONNECTION)
+        {
+            response_headers.push((name, value));
+        }
+    }
+    write!(stream, "{HTTP_VERSION} {status}\r\n").unwrap();
+    for (name, value) in response_headers {
+        write!(stream, "{name}: {value}\r\n").unwrap();
+    }
+    write!(stream, "{HTTP_HEADER_CONTENT_LENGTH}: {}\r\n", response_body.len()).unwrap();
+    writeln!(stream, "{HTTP_HEADER_CONNECTION}: {HTTP_CONNECTION_CLOSE}\r\n").unwrap();
+    stream.write_all(response_body).unwrap();
     stream.flush().unwrap();
 }
 
@@ -506,6 +606,42 @@ fn network_lease_push_reports_a_remote_refusal() {
         if remote_name == ORIGIN && !rejections.is_empty()
             && rejections.iter().all(|rejection| rejection.ref_name == branch_ref(BRANCH_A))));
     assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), previous);
+}
+
+#[test]
+fn network_refusal_after_remote_applied_the_local_oid_reports_already_applied() {
+    let fixture = BareRemoteFixture::new(NETWORK_APPLIED_RACE_FIXTURE);
+    let previous = publish(&fixture, &[BRANCH_A])[0];
+    let local_oid = restack(&fixture, BRANCH_A);
+    let object_refspec = format!("{local_oid}:{REMOTE_RACE_OBJECTS_REF}");
+    fixture.local.find_remote(ORIGIN).unwrap().push(&[object_refspec.as_str()], None).unwrap();
+    fixture.remote.find_reference(REMOTE_RACE_OBJECTS_REF).unwrap().delete().unwrap();
+    let _server = SmartHttpServer::start_with_race(
+        &fixture,
+        Some(RemoteRace { branch_ref: branch_ref(BRANCH_A), observed_oid: local_oid }),
+    );
+    assert_eq!(
+        push(&fixture, BRANCH_A, local_oid, at(previous)).unwrap(),
+        SubmissionLeasePushOutcome::AlreadyApplied
+    );
+    assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), local_oid);
+}
+
+#[test]
+fn network_refusal_after_a_different_remote_advance_reports_the_observed_oid() {
+    let fixture = BareRemoteFixture::new(NETWORK_MISMATCH_RACE_FIXTURE);
+    let previous = publish(&fixture, &[BRANCH_A])[0];
+    let foreign = advance_from_other_clone(&fixture, BRANCH_A);
+    let local_oid = restack(&fixture, BRANCH_A);
+    let _server = SmartHttpServer::start_with_race(
+        &fixture,
+        Some(RemoteRace { branch_ref: branch_ref(BRANCH_A), observed_oid: foreign }),
+    );
+    assert_eq!(
+        rejected_tip(push(&fixture, BRANCH_A, local_oid, at(previous)).unwrap()),
+        at(foreign)
+    );
+    assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), foreign);
 }
 
 #[test]

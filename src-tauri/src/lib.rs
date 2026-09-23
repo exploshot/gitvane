@@ -22,6 +22,7 @@ pub mod repository_provider_link_commands;
 pub mod repository_watch;
 pub mod review_analysis_commands;
 pub mod review_draft_commands;
+pub mod review_mark_commands;
 pub mod review_repository;
 pub mod saved_pr_view_commands;
 pub mod stack_commands;
@@ -87,6 +88,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             review_analysis_commands::get_review_node_expansions,
             review_analysis_commands::rank_pull_request_inbox,
             review_analysis_commands::get_review_file_diff,
+            review_mark_commands::set_review_mark,
+            review_mark_commands::clear_review_mark,
+            review_mark_commands::list_review_marks,
             local_pull_request_commands::create_local_pull_request,
             local_pull_request_commands::advance_local_pull_request,
             local_pull_request_commands::open_local_pull_request,

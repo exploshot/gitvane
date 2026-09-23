@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
 import { reviewSection } from '@/tests/support/reviewAnalysisFixtures'
@@ -26,8 +27,10 @@ function section(): ReviewSection {
 }
 
 function card() {
-  return mount(GcReviewCanvasCard, { props: { section: section(), path } })
+  return mount(GcReviewCanvasCard, { props: { section: section(), fileId: 'file-1', path } })
 }
+
+beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewCanvasCard', () => {
   it('shows the file path, anchors and diffstat, with the explanation demoted', () => {
@@ -56,14 +59,14 @@ describe('GcReviewCanvasCard', () => {
     expect(wrapper.emitted('update:expanded')?.[0]).toEqual([true])
   })
 
-  it('keeps the reviewed toggle disabled with no DTO to back it', () => {
+  it('requires a loaded analysis scope before marking', () => {
     const wrapper = card()
     const reviewedButton = wrapper.get('.review-canvas-reviewed')
     expect(reviewedButton.attributes('disabled')).toBeDefined()
   })
 
   it('exposes the long-diff action in the card header when available', async () => {
-    const wrapper = mount(GcReviewCanvasCard, { props: { section: section(), path, fullDetailAvailable: true } })
+    const wrapper = mount(GcReviewCanvasCard, { props: { section: section(), fileId: 'file-1', path, fullDetailAvailable: true } })
     expect(wrapper.get('.review-canvas-actions').find('.review-canvas-open-detail').exists()).toBe(true)
     const button = wrapper.get('.review-canvas-open-detail')
     expect(button.attributes('aria-label')).toBe('Open full diff')

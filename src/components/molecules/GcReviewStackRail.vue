@@ -3,6 +3,8 @@ import { computed } from 'vue'
 
 import GcReviewPriorityBadge from '@/components/atoms/GcReviewPriorityBadge.vue'
 import { REVIEW_ANALYSIS_COPY as copy, REVIEW_PRIORITY_ORDER } from '@/constants/reviewAnalysis'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
+import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewAnalysis, ReviewPriority, ReviewStack } from '@/types/generated/bindings'
 
 interface StackRow {
@@ -11,9 +13,13 @@ interface StackRow {
   priority: ReviewPriority
   fileCount: number
   changedLineCount: number | null
+  reviewed: number
+  total: number
 }
 
 const props = defineProps<{ analysis: ReviewAnalysis; selectedStackId: string | null }>()
+
+const marks = useReviewMarksStore()
 
 const emit = defineEmits<{ select: [stack: ReviewStack | null] }>()
 
@@ -42,6 +48,7 @@ const rows = computed<readonly StackRow[]>(() => {
       priority: REVIEW_PRIORITY_ORDER[priorityRank] ?? 'skim',
       fileCount,
       changedLineCount,
+      ...marks.progress(stack, props.analysis),
     }
   })
 })
@@ -49,6 +56,7 @@ const rows = computed<readonly StackRow[]>(() => {
 
 <template>
   <div class="review-stack-rail" role="group" :aria-label="copy.stackRail">
+    <p v-if="marks.error" role="alert">{{ marks.error }}</p>
     <button
       v-for="row in rows"
       :key="row.stack.id"
@@ -70,6 +78,7 @@ const rows = computed<readonly StackRow[]>(() => {
         <span class="review-stack-meta">
           <GcReviewPriorityBadge :priority="row.priority" />
           <span class="review-stack-counts">{{ copy.stackCounts(row.fileCount, row.changedLineCount) }}</span>
+          <span class="review-stack-counts" data-review-progress>{{ REVIEW_DETAIL_PANE_COPY.reviewProgress(row.reviewed, row.total) }}</span>
         </span>
       </span>
     </button>

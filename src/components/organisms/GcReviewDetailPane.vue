@@ -26,12 +26,14 @@ import {
   REVIEW_DETAIL_PANE_MAX_WIDTH_PX,
   REVIEW_DETAIL_PANE_MIN_WIDTH_PX,
 } from '@/constants/reviewDetailPane'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
 import type { ReviewAnalysisRecovery } from '@/stores/reviewAnalysis'
-import type { DiffFile, ProviderReviewComment, ReviewAnchor } from '@/types/generated/bindings'
+import type { DiffFile, ProviderReviewComment, ReviewAnchor, ReviewNodeId } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   contentTitle?: string
   diff: DiffFile | null
+  reviewNodeId?: ReviewNodeId | null
   anchor: ReviewAnchor | null
   loading: boolean
   error: string | null
@@ -48,6 +50,7 @@ const props = withDefaults(defineProps<{
   animationOrigin?: { left: number; top: number; width: number; height: number } | null
   maximizeOnMount?: boolean
 }>(), {
+  reviewNodeId: null,
   recovery: null,
   recovering: false,
   returnFocusTo: null,
@@ -62,6 +65,9 @@ const props = withDefaults(defineProps<{
 })
 const emit = defineEmits<{ close: []; retry: []; recover: [] }>()
 
+const marks = useReviewMarksStore()
+const reviewMarkStatus = computed(() => props.reviewNodeId === null ? 'unreviewed' : marks.status(props.reviewNodeId))
+const reviewMarkLabel = computed(() => reviewMarkStatus.value === 'reviewed' ? REVIEW_DETAIL_PANE_COPY.unmarkReviewed : REVIEW_DETAIL_PANE_COPY.markReviewed)
 const dependencyContent = ref(false)
 const dependencyReturnFocus = ref<HTMLElement | null>(null)
 function openDependencyContent(anchor: HTMLElement | null): void {
@@ -244,11 +250,13 @@ defineExpose({ toggleCollapsed: layout.toggleCollapsed, toggleMaximized: layout.
         <GcButton
           size="row"
           variant="ghost"
-          disabled
-          :title="REVIEW_DETAIL_PANE_COPY.markReviewedBlocked"
-          :aria-label="REVIEW_DETAIL_PANE_COPY.markReviewedBlocked"
+          :disabled="dependencyContent || reviewNodeId === null || marks.pending || marks.scope === null"
+          :title="reviewMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : reviewMarkLabel"
+          :aria-label="reviewMarkLabel"
+          :data-review-mark="reviewMarkStatus"
+          @click="reviewNodeId && marks.toggle(reviewNodeId)"
         >
-          {{ REVIEW_DETAIL_PANE_COPY.markReviewed }}
+          {{ reviewMarkStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : reviewMarkLabel }}
         </GcButton>
         <button
           type="button"

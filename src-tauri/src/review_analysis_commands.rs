@@ -52,6 +52,7 @@ const REVIEW_REPOSITORY_PATH_MISMATCH: &str =
 const REVIEW_NUMBER_OUT_OF_RANGE: &str = "Review pull request number is out of range";
 const REVIEW_FILE_REPOSITORY_MISMATCH: &str =
     "Review analysis scope does not match the stored pull request";
+const REVIEW_MARK_NODE_UNKNOWN: &str = "Review mark node is absent from the current analysis";
 const REVIEW_REMOTE_UNRESOLVED: &str =
     "No git remote in this repository matches the review provider repository";
 const REVIEW_COMMITS_UNAVAILABLE: &str =
@@ -166,6 +167,36 @@ async fn resolve_review_target(
         .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
     let repository_access = linked_repository(store, &repository.id).await?.map(Arc::new);
     Ok(ResolvedReviewTarget { account, repository, pull_request, repository_access })
+}
+
+pub(crate) async fn validate_review_mark_scope(
+    review: &WorkspaceReview,
+    scope: &ReviewAnalysisScope,
+    node_id: Option<&ReviewNodeId>,
+    store: &store::SqlStore,
+    provider: &ProviderService,
+) -> Result<(), IpcError> {
+    let target = resolve_review_target(review, store, provider).await?;
+    if cached_scope(&target)? != *scope {
+        return Err(IpcError::from(invalid(REVIEW_FILE_REPOSITORY_MISMATCH)));
+    }
+    let analysis = store.get_review_analysis(scope.clone()).await.map_err(IpcError::from)?;
+    let analysis = analysis.ok_or_else(|| IpcError::not_found(REVIEW_TARGET_NOT_CACHED))?;
+    if let Some(node_id) = node_id {
+        let known = match node_id {
+            ReviewNodeId::File { file_id } => analysis.files.iter().any(|file| &file.id == file_id),
+            ReviewNodeId::Section { file_id, section_id } => analysis.files.iter().any(|file| {
+                &file.id == file_id
+                    && file.section_tree.as_ref().is_some_and(|tree| {
+                        tree.sections.iter().any(|section| &section.id == section_id)
+                    })
+            }),
+        };
+        if !known {
+            return Err(IpcError::from(invalid(REVIEW_MARK_NODE_UNKNOWN)));
+        }
+    }
+    Ok(())
 }
 
 fn repository_access(

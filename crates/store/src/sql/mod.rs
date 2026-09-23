@@ -16,6 +16,7 @@ pub mod pull_request_inbox_filters;
 pub mod pull_request_sync;
 mod records;
 mod repositories;
+pub mod review_marks;
 pub mod schema;
 mod sqlite_catalog;
 pub mod stack;

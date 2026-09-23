@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewNodeCard from '@/components/molecules/GcReviewNodeCard.vue'
 import {
@@ -32,8 +33,10 @@ function section(): ReviewSection {
 }
 
 function card(expanded: boolean, selectedAnchor: ReviewAnchor | null = null) {
-  return mount(GcReviewNodeCard, { props: { path, section: section(), expanded, selectedAnchor } })
+  return mount(GcReviewNodeCard, { props: { path, fileId: 'file-1', section: section(), expanded, selectedAnchor } })
 }
+
+beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewNodeCard', () => {
   it('caps the collapsed preview at a single changed range', () => {

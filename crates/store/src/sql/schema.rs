@@ -354,6 +354,28 @@ diesel::table! {
 }
 
 diesel::table! {
+    review_mark (provider_account_id, provider_repository_id, pull_request_id, head_oid, node_kind, file_id, section_id) {
+        provider_account_id -> Text,
+        provider_repository_id -> Text,
+        pull_request_id -> Text,
+        head_oid -> Text,
+        node_kind -> Text,
+        file_id -> Text,
+        section_id -> Text,
+    }
+}
+
+diesel::table! {
+    review_mark_head (provider_account_id, provider_repository_id, pull_request_id) {
+        provider_account_id -> Text,
+        provider_repository_id -> Text,
+        pull_request_id -> Text,
+        current_head_oid -> Text,
+        previous_head_oid -> Nullable<Text>,
+    }
+}
+
+diesel::table! {
     review_analysis_node_expansion (id) {
         id -> Integer,
         review_analysis_id -> Text,
@@ -533,6 +555,13 @@ diesel::joinable!(stack_node -> stack (stack_id));
 diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 
+diesel::joinable!(review_mark -> provider_account (provider_account_id));
+diesel::joinable!(review_mark -> provider_repository (provider_repository_id));
+diesel::joinable!(review_mark -> pull_request (pull_request_id));
+diesel::joinable!(review_mark_head -> provider_account (provider_account_id));
+diesel::joinable!(review_mark_head -> provider_repository (provider_repository_id));
+diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
+
 diesel::allow_tables_to_appear_in_same_query!(
     advisory_corpus_pointer,
     dependency_analysis_provenance,
@@ -569,6 +598,8 @@ diesel::allow_tables_to_appear_in_same_query!(
     review_analysis_configured_teammate,
     review_analysis_node_expansion,
     review_analysis_settings,
+    review_mark,
+    review_mark_head,
     saved_pr_inbox_filter,
     saved_pr_view,
     saved_pr_view_preset_seed,

@@ -2,7 +2,8 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewCanvasCard from '@/components/molecules/GcReviewCanvasCard.vue'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
@@ -37,7 +38,7 @@ function section(): ReviewSection {
 }
 
 function card() {
-  return mount(GcReviewCanvasCard, { props: { section: section(), path: LONG_PATH, fullDetailAvailable: true } })
+  return mount(GcReviewCanvasCard, { props: { section: section(), fileId: 'file-1', path: LONG_PATH, fullDetailAvailable: true } })
 }
 
 function sourceOf(path: string): string {
@@ -57,6 +58,8 @@ function titleLineAllowance(): number {
   if (match?.[1] === undefined) throw new Error('Missing --gc-review-card-title-lines token')
   return Number(match[1])
 }
+
+beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewCanvasCard typography', () => {
   it('clamps a long title over several lines and keeps the full text reachable as a tooltip', () => {

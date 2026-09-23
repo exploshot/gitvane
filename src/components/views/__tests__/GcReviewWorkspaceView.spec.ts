@@ -34,6 +34,9 @@ const commands = vi.hoisted(() => ({
   getReviewDensity: vi.fn(),
   getReviewNodeExpansions: vi.fn(),
   getReviewFileDiff: vi.fn(),
+  listReviewMarks: vi.fn(),
+  setReviewMark: vi.fn(),
+  clearReviewMark: vi.fn(),
 }))
 vi.mock('@tauri-apps/api/core', () => ({ Channel: class { onmessage = vi.fn() } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -122,6 +125,7 @@ beforeEach(() => {
   commands.getReviewAnalysis.mockResolvedValue({ status: 'ok', data: null })
   commands.getReviewDensity.mockResolvedValue({ status: 'ok', data: '1x' })
   commands.getReviewNodeExpansions.mockResolvedValue({ status: 'ok', data: [] })
+  commands.listReviewMarks.mockResolvedValue({ status: 'ok', data: { current: [], olderHead: [] } })
 })
 
 function mountWorkspace() {

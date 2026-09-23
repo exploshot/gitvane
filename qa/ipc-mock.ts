@@ -86,6 +86,7 @@ import type {
   ResolveRemoteBranchReviewResolution,
   ReverseRepositoryLinkResolution,
   ReviewAnalysis,
+  ReviewMarkSet,
   ReviewAnalysisScope,
   ReviewDensity,
   ReviewNodeId,
@@ -151,6 +152,7 @@ const REVIEW_SCOPE: ReviewAnalysisScope = {
   baseOid: ROOT_SHA,
   headOid: HEAD_SHA,
 }
+const REVIEW_MARKS: ReviewMarkSet = { current: [], olderHead: [] }
 const REVIEW_DENSITY: ReviewDensity = '1x'
 const REVIEW_EXPANDED_NODES: ReviewNodeId[] = []
 const LOCAL_PULL_REQUEST_ID: LocalPullRequestId = 'qa-local-pull-request'
@@ -524,6 +526,9 @@ export function noFixtureMessage(command: string): string {
 export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   analyze_pull_request: (): ReviewAnalysis => REVIEW_ANALYSIS,
   get_review_analysis: (): ReviewAnalysis => REVIEW_ANALYSIS,
+  set_review_mark: (): ReviewMarkSet => REVIEW_MARKS,
+  clear_review_mark: (): ReviewMarkSet => REVIEW_MARKS,
+  list_review_marks: (): ReviewMarkSet => REVIEW_MARKS,
   get_review_density: (): ReviewDensity => REVIEW_DENSITY,
   set_review_density: (): ReviewDensity => REVIEW_DENSITY,
   get_review_node_expansions: (): ReviewNodeId[] => REVIEW_EXPANDED_NODES,

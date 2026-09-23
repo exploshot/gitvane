@@ -32,6 +32,7 @@ mod reset;
 mod revert;
 mod review_diff;
 mod stack_push;
+mod stack_submission;
 mod staging;
 mod stash;
 mod status;
@@ -133,9 +134,10 @@ pub use review_diff::{
     REVIEW_RENAME_SIMILARITY_THRESHOLD, REVIEW_SIMILARITY_SOURCE_LIMIT,
 };
 pub use stack_push::{
-    lease_push_branches, LeasePushBranch, LeasePushBranchOutcome, LeasePushReport,
-    LeasePushRequest, LeasePushStatus,
+    decide_submission_lease, lease_push_submission_layer, observe_remote_branch_tips,
+    ObservedRemoteBranchTip, SubmissionLeaseDecision, SubmissionLeasePushOutcome,
 };
+pub use stack_submission::{plan_stack_submission, verify_submission_preview_is_current};
 pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_file, unstage_hunk};
 pub use stash::{apply_stash, drop_stash, list_stashes, pop_stash, save_stash};
 pub use status::get_repository_status;

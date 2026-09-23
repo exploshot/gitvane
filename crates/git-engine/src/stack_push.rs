@@ -1,25 +1,24 @@
 use std::{collections::BTreeSet, io::Write, path::Path};
 
-use git2::{Buf, ErrorCode, Oid, Remote, Repository};
+use git2::{Buf, Direction, ErrorCode, Oid, Remote, RemoteRedirect, Repository};
 use shared_errors::{Error, StackRejection};
-use shared_types::{StackStepAction, StackStepState};
+pub use shared_types::StackSubmissionObservedTip as ObservedRemoteBranchTip;
+use shared_types::{StackSubmissionLayer, StackSubmissionRemoteTip};
 
 use crate::{
-    credentials::CredentialSource,
+    credentials::{CredentialSource, RemoteIntent},
     remotes::{
-        filesystem_push_path, find_remote, force_push_ref_under_lease, local_branch_oid,
-        validated_branch_name, validated_remote_name, AdvertisedPush, PushDecision,
+        filesystem_push_path, find_remote, force_push_ref_under_lease, local_branch_oid, push_url,
+        validated_branch_name, validated_remote_name, AdvertisedPush, PushDecision, RemoteSession,
         LOCAL_BRANCH_PREFIX,
     },
     repository::{git_err, open_repository},
-    stack_graph::STACK_MAX_NODES,
+    stack_graph::{rejected, STACK_MAX_NODES},
     validation::validated_oid,
 };
 
-const EMPTY_LEASE_PUSH: &str = "a lease push requires at least one branch";
-const NON_CANONICAL_EXPECTED_OID: &str = "expected remote OID must be a full lowercase commit OID";
-const ZERO_EXPECTED_OID: &str =
-    "an absent remote branch is expected as no OID, never as the zero OID";
+const NON_CANONICAL_OID: &str = "submission OID must be a full lowercase nonzero object ID";
+const DUPLICATE_REMOTE_BRANCH: &str = "submission remote branch observation is duplicated";
 const REMOTE_REF_WITHOUT_TARGET: &str = "filesystem remote branch does not resolve to a commit";
 const LEASE_REFLOG_MESSAGE: &str = "push: expected-remote-tip lease";
 const REMOTE_BRANCH_GLOB: &str = "refs/heads/*";
@@ -28,194 +27,172 @@ const OP_LOCK_REMOTE_REF: &str = "lock_remote_ref";
 const OP_READ_REMOTE_REF: &str = "read_remote_ref";
 const OP_UPDATE_REMOTE_REF: &str = "update_remote_ref";
 const OP_TRANSFER_OBJECTS: &str = "transfer_objects";
+const OP_CONNECT_REMOTE: &str = "connect_remote";
+const OP_LIST_REMOTE_HEADS: &str = "list_remote_heads";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LeasePushBranch {
-    pub branch_name: String,
-    pub expected_remote_oid: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LeasePushRequest {
-    pub remote_name: String,
-    pub branches: Vec<LeasePushBranch>,
-}
-
-#[derive(Debug)]
-pub enum LeasePushStatus {
+pub enum SubmissionLeasePushOutcome {
     Pushed,
-    Rejected { error: Error },
-    NotAttempted,
+    AlreadyApplied,
+    Rejected { observed_remote_tip: StackSubmissionRemoteTip },
 }
 
-#[derive(Debug)]
-pub struct LeasePushBranchOutcome {
-    pub branch_name: String,
-    pub expected_remote_oid: Option<String>,
-    pub local_oid: String,
-    pub status: LeasePushStatus,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubmissionLeaseDecision {
+    Push,
+    AlreadyApplied,
+    Rejected { observed_remote_tip: StackSubmissionRemoteTip },
 }
 
-impl LeasePushBranchOutcome {
-    pub fn journal_action(&self, remote_name: &str) -> StackStepAction {
-        StackStepAction::Push {
-            remote_name: remote_name.to_string(),
-            expected_remote_oid: self.expected_remote_oid.clone(),
-            new_oid: self.local_oid.clone(),
-        }
-    }
-
-    pub fn journal_state(&self) -> StackStepState {
-        match self.status {
-            LeasePushStatus::Pushed => StackStepState::Applied,
-            LeasePushStatus::Rejected { .. } => StackStepState::Failed,
-            LeasePushStatus::NotAttempted => StackStepState::Pending,
-        }
-    }
-}
-
-#[derive(Debug)]
-pub struct LeasePushReport {
-    pub remote_name: String,
-    pub branches: Vec<LeasePushBranchOutcome>,
-}
-
-struct LeasedBranch {
-    branch_name: String,
-    branch_ref: String,
-    expected_remote_oid: Option<Oid>,
-    local_oid: Oid,
-}
-
-impl LeasedBranch {
-    fn into_outcome(self, status: LeasePushStatus) -> LeasePushBranchOutcome {
-        LeasePushBranchOutcome {
-            branch_name: self.branch_name,
-            expected_remote_oid: self.expected_remote_oid.map(|oid| oid.to_string()),
-            local_oid: self.local_oid.to_string(),
-            status,
-        }
-    }
-}
-
-pub fn lease_push_branches(
+pub fn observe_remote_branch_tips(
     repo_path: &str,
-    request: &LeasePushRequest,
+    remote_name: &str,
+    branch_names: &[String],
     source: &dyn CredentialSource,
-) -> Result<LeasePushReport, Error> {
+) -> Result<Vec<ObservedRemoteBranchTip>, Error> {
     let repo = open_repository(repo_path)?;
-    let remote_name = validated_remote_name(&request.remote_name)?;
-    let branches = leased_branches(&repo, &request.branches)?;
-    find_remote(&repo, &remote_name)?;
-    let mut outcomes = Vec::with_capacity(branches.len());
-    let mut halted = false;
-    for branch in branches {
-        let status = if halted {
-            LeasePushStatus::NotAttempted
-        } else {
-            match lease_push_branch(&repo, &remote_name, &branch, source) {
-                Ok(()) => LeasePushStatus::Pushed,
-                Err(error) => {
-                    halted = true;
-                    LeasePushStatus::Rejected { error }
-                }
-            }
-        };
-        outcomes.push(branch.into_outcome(status));
+    let remote_name = validated_remote_name(remote_name)?;
+    if branch_names.len() > STACK_MAX_NODES {
+        return Err(rejected(StackRejection::TooManyNodes {
+            count: branch_names.len(),
+            max: STACK_MAX_NODES,
+        }));
     }
-    Ok(LeasePushReport { remote_name, branches: outcomes })
-}
-
-fn leased_branches(
-    repo: &Repository,
-    requested: &[LeasePushBranch],
-) -> Result<Vec<LeasedBranch>, Error> {
-    if requested.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_LEASE_PUSH.to_string() });
-    }
-    if requested.len() > STACK_MAX_NODES {
-        return Err(Error::Stack {
-            reason: StackRejection::TooManyNodes { count: requested.len(), max: STACK_MAX_NODES },
-        });
-    }
+    let mut branch_refs = Vec::with_capacity(branch_names.len());
     let mut seen = BTreeSet::new();
-    let mut leased = Vec::with_capacity(requested.len());
-    for branch in requested {
-        let branch_name = validated_branch_name(&branch.branch_name)?;
-        if !seen.insert(branch_name.clone()) {
-            return Err(Error::Stack {
-                reason: StackRejection::DuplicateBranchName { branch_name },
-            });
+    for branch in branch_names {
+        if !seen.insert(branch) {
+            return Err(Error::Validation { reason: DUPLICATE_REMOTE_BRANCH.to_string() });
         }
-        let expected_remote_oid =
-            branch.expected_remote_oid.as_deref().map(expected_oid).transpose()?;
-        let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
-        let local_oid = local_branch_oid(repo, &branch_ref)?;
-        leased.push(LeasedBranch { branch_name, branch_ref, expected_remote_oid, local_oid });
+        branch_refs.push(format!("{LOCAL_BRANCH_PREFIX}{}", validated_branch_name(branch)?));
     }
-    Ok(leased)
+    if branch_names.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut remote = find_remote(&repo, &remote_name)?;
+    let url = push_url(&remote)?;
+    let session = RemoteSession::open(url, source)?;
+    let connection = remote
+        .connect_auth_with_redirects(
+            Direction::Push,
+            session.callbacks(RemoteIntent::Push),
+            RemoteRedirect::None,
+        )
+        .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
+    let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
+    Ok(branch_names
+        .iter()
+        .zip(&branch_refs)
+        .map(|(branch_name, branch_ref)| ObservedRemoteBranchTip {
+            branch_name: branch_name.clone(),
+            tip: remote_tip(
+                heads.iter().find(|head| head.name() == branch_ref).map(|head| head.oid()),
+            ),
+        })
+        .collect())
 }
 
-fn expected_oid(value: &str) -> Result<Oid, Error> {
-    let oid = validated_oid(value)?;
-    if oid.to_string() != value {
-        return Err(Error::Validation { reason: NON_CANONICAL_EXPECTED_OID.to_string() });
+pub fn lease_push_submission_layer(
+    repo_path: &str,
+    remote_name: &str,
+    layer: &StackSubmissionLayer,
+    lease_fence: &StackSubmissionRemoteTip,
+    source: &dyn CredentialSource,
+) -> Result<SubmissionLeasePushOutcome, Error> {
+    let repo = open_repository(repo_path)?;
+    let remote_name = validated_remote_name(remote_name)?;
+    let branch_name = validated_branch_name(&layer.branch_name)?;
+    let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
+    let local_oid = canonical_oid(&layer.tip_oid)?;
+    let expected_oid = match lease_fence {
+        StackSubmissionRemoteTip::Absent => None,
+        StackSubmissionRemoteTip::AtOid { oid } => Some(canonical_oid(oid)?),
+    };
+    let current_local_oid = local_branch_oid(&repo, &branch_ref)?;
+    if current_local_oid != local_oid {
+        return Err(rejected(StackRejection::ExpectedTipMismatch {
+            branch_name,
+            expected_oid: local_oid.to_string(),
+            observed_oid: current_local_oid.to_string(),
+        }));
     }
-    if oid.is_zero() {
-        return Err(Error::Validation { reason: ZERO_EXPECTED_OID.to_string() });
+    let mut remote = find_remote(&repo, &remote_name)?;
+    match filesystem_push_path(&remote)? {
+        Some(remote_path) => {
+            lease_push_to_filesystem(&repo, &remote_path, &branch_ref, local_oid, expected_oid)
+        }
+        None => lease_push_over_network(
+            &mut remote,
+            &remote_name,
+            &branch_ref,
+            local_oid,
+            expected_oid,
+            source,
+        ),
+    }
+}
+
+fn canonical_oid(value: &str) -> Result<Oid, Error> {
+    let oid = validated_oid(value)?;
+    if oid.is_zero() || oid.to_string() != value {
+        return Err(Error::Validation { reason: NON_CANONICAL_OID.to_string() });
     }
     Ok(oid)
 }
 
-fn lease_push_branch(
-    repo: &Repository,
-    remote_name: &str,
-    branch: &LeasedBranch,
-    source: &dyn CredentialSource,
-) -> Result<(), Error> {
-    let current_local_oid = local_branch_oid(repo, &branch.branch_ref)?;
-    if current_local_oid != branch.local_oid {
-        return Err(tip_mismatch(
-            &branch.branch_name,
-            Some(branch.local_oid),
-            Some(current_local_oid),
-        ));
-    }
-    let mut remote = find_remote(repo, remote_name)?;
-    match filesystem_push_path(&remote)? {
-        Some(remote_path) => lease_push_to_filesystem(repo, &remote_path, branch),
-        None => lease_push_over_network(&mut remote, remote_name, branch, source),
+fn remote_tip(oid: Option<Oid>) -> StackSubmissionRemoteTip {
+    match oid {
+        Some(oid) => StackSubmissionRemoteTip::AtOid { oid: oid.to_string() },
+        None => StackSubmissionRemoteTip::Absent,
     }
 }
 
-fn lease_decision(branch: &LeasedBranch, observed_oid: Option<Oid>) -> Result<PushDecision, Error> {
-    if observed_oid == Some(branch.local_oid) {
-        return Ok(PushDecision::AlreadyApplied);
+pub fn decide_submission_lease(
+    local_oid: Oid,
+    expected_oid: Option<Oid>,
+    observed_oid: Option<Oid>,
+) -> SubmissionLeaseDecision {
+    if observed_oid == Some(local_oid) {
+        return SubmissionLeaseDecision::AlreadyApplied;
     }
-    if observed_oid != branch.expected_remote_oid {
-        return Err(tip_mismatch(&branch.branch_name, branch.expected_remote_oid, observed_oid));
+    if observed_oid == expected_oid {
+        return SubmissionLeaseDecision::Push;
     }
-    Ok(PushDecision::Push)
+    SubmissionLeaseDecision::Rejected { observed_remote_tip: remote_tip(observed_oid) }
 }
 
 fn lease_push_over_network(
     remote: &mut Remote<'_>,
     remote_name: &str,
-    branch: &LeasedBranch,
+    branch_ref: &str,
+    local_oid: Oid,
+    expected_oid: Option<Oid>,
     source: &dyn CredentialSource,
-) -> Result<(), Error> {
-    let pushed = force_push_ref_under_lease(remote, source, &branch.branch_ref, |observed_oid| {
-        lease_decision(branch, observed_oid)
-    })?;
-    match pushed {
-        AdvertisedPush::Applied | AdvertisedPush::AlreadyApplied => Ok(()),
+) -> Result<SubmissionLeasePushOutcome, Error> {
+    match force_push_ref_under_lease(remote, source, branch_ref, local_oid, |observed_oid| {
+        Ok(match decide_submission_lease(local_oid, expected_oid, observed_oid) {
+            SubmissionLeaseDecision::Push => PushDecision::Push,
+            SubmissionLeaseDecision::AlreadyApplied => PushDecision::AlreadyApplied,
+            SubmissionLeaseDecision::Rejected { .. } => PushDecision::LeaseMismatch,
+        })
+    })? {
+        AdvertisedPush::Applied => Ok(SubmissionLeasePushOutcome::Pushed),
+        AdvertisedPush::AlreadyApplied => Ok(SubmissionLeasePushOutcome::AlreadyApplied),
+        AdvertisedPush::LeaseMismatch { observed_oid } => {
+            Ok(SubmissionLeasePushOutcome::Rejected {
+                observed_remote_tip: remote_tip(observed_oid),
+            })
+        }
         AdvertisedPush::Refused { rejections, observed_oid } => {
-            match lease_decision(branch, observed_oid)? {
-                PushDecision::AlreadyApplied => Ok(()),
-                PushDecision::Push => {
-                    Err(Error::PushRejected { remote_name: remote_name.to_string(), rejections })
-                }
+            if observed_oid == Some(local_oid) {
+                return Ok(SubmissionLeasePushOutcome::AlreadyApplied);
             }
+            if observed_oid != expected_oid {
+                return Ok(SubmissionLeasePushOutcome::Rejected {
+                    observed_remote_tip: remote_tip(observed_oid),
+                });
+            }
+            Err(Error::PushRejected { remote_name: remote_name.to_string(), rejections })
         }
     }
 }
@@ -223,22 +200,31 @@ fn lease_push_over_network(
 fn lease_push_to_filesystem(
     repo: &Repository,
     remote_path: &Path,
-    branch: &LeasedBranch,
-) -> Result<(), Error> {
+    branch_ref: &str,
+    local_oid: Oid,
+    expected_oid: Option<Oid>,
+) -> Result<SubmissionLeasePushOutcome, Error> {
     let remote_repo = Repository::open_bare(remote_path)
         .map_err(|err| git_err(OP_OPEN_FILESYSTEM_REMOTE, err))?;
     let mut transaction =
         remote_repo.transaction().map_err(|err| git_err(OP_LOCK_REMOTE_REF, err))?;
-    transaction.lock_ref(&branch.branch_ref).map_err(|err| git_err(OP_LOCK_REMOTE_REF, err))?;
-    let observed_oid = filesystem_ref_oid(&remote_repo, &branch.branch_ref)?;
-    if let PushDecision::AlreadyApplied = lease_decision(branch, observed_oid)? {
-        return Ok(());
+    transaction.lock_ref(branch_ref).map_err(|err| git_err(OP_LOCK_REMOTE_REF, err))?;
+    let observed_oid = filesystem_ref_oid(&remote_repo, branch_ref)?;
+    match decide_submission_lease(local_oid, expected_oid, observed_oid) {
+        SubmissionLeaseDecision::AlreadyApplied => {
+            return Ok(SubmissionLeasePushOutcome::AlreadyApplied);
+        }
+        SubmissionLeaseDecision::Rejected { observed_remote_tip } => {
+            return Ok(SubmissionLeasePushOutcome::Rejected { observed_remote_tip });
+        }
+        SubmissionLeaseDecision::Push => {}
     }
-    transfer_objects(repo, &remote_repo, remote_path, branch.local_oid)?;
+    transfer_objects(repo, &remote_repo, remote_path, local_oid)?;
     transaction
-        .set_target(&branch.branch_ref, branch.local_oid, None, LEASE_REFLOG_MESSAGE)
+        .set_target(branch_ref, local_oid, None, LEASE_REFLOG_MESSAGE)
         .map_err(|err| git_err(OP_UPDATE_REMOTE_REF, err))?;
-    transaction.commit().map_err(|err| git_err(OP_UPDATE_REMOTE_REF, err))
+    transaction.commit().map_err(|err| git_err(OP_UPDATE_REMOTE_REF, err))?;
+    Ok(SubmissionLeasePushOutcome::Pushed)
 }
 
 fn filesystem_ref_oid(remote_repo: &Repository, branch_ref: &str) -> Result<Option<Oid>, Error> {
@@ -290,22 +276,4 @@ fn transfer_objects(
 
 fn transfer_err(err: git2::Error) -> Error {
     git_err(OP_TRANSFER_OBJECTS, err)
-}
-
-fn tip_mismatch(branch_name: &str, expected_oid: Option<Oid>, observed_oid: Option<Oid>) -> Error {
-    Error::Stack {
-        reason: StackRejection::ExpectedTipMismatch {
-            branch_name: branch_name.to_string(),
-            expected_oid: lease_oid_text(expected_oid),
-            observed_oid: lease_oid_text(observed_oid),
-        },
-    }
-}
-
-// see NGG-380: an absent remote ref is reported as git's zero OID
-fn lease_oid_text(oid: Option<Oid>) -> String {
-    match oid {
-        Some(oid) => oid.to_string(),
-        None => Oid::ZERO_SHA1.to_string(),
-    }
 }

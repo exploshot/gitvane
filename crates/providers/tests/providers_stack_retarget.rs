@@ -378,6 +378,8 @@ async fn github_create_stack_succeeds_for_same_repository_pull_requests() {
         response(same_repo_pull),
         response(github_repository(scope.instance())),
         response(stack),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7)])),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.create_stack(&identity(&scope), &[7]).await.unwrap();
@@ -387,13 +389,173 @@ async fn github_create_stack_succeeds_for_same_repository_pull_requests() {
     assert_eq!(stack.pull_requests.len(), 1);
     assert_eq!(stack.pull_requests[0].number, 7);
     assert_eq!(stack.pull_requests[0].state, StackPullRequestState::Open);
-    transport.assert_exhausted(4);
+    transport.assert_exhausted(6);
     let requests = transport.requests.lock().unwrap();
     let post = &requests[3];
     assert_eq!(post.method(), Method::POST);
     assert!(post.url().path().ends_with("/repositories/42/stacks"));
     let payload: Value = serde_json::from_slice(post.body().unwrap().as_bytes().unwrap()).unwrap();
     assert_eq!(payload["pull_requests"], json!([7]));
+}
+
+#[tokio::test]
+async fn github_create_stack_confirms_after_matching_readback() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.create_stack(&identity(&scope), &[7, 8]).await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
+    transport.assert_exhausted(8);
+}
+
+#[tokio::test]
+async fn github_create_stack_readback_membership_mismatch_is_rejected_without_retry() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let stack = github_stack(1, "main", vec![stack_pull_ref(7)]);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_repository(scope.instance())),
+        response(stack.clone()),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(8)])),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter.create_stack(&identity(&scope), &[7]).await.unwrap_err();
+    assert!(matches!(error, Error::Provider { .. }));
+    transport.assert_exhausted(6);
+}
+
+#[tokio::test]
+async fn github_create_stack_readback_transport_failure_is_uncertain_without_retry() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7)])),
+        response(github_repository(scope.instance())),
+        transport_failure(),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.create_stack(&identity(&scope), &[7]).await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
+    transport.assert_exhausted(6);
+}
+
+#[tokio::test]
+async fn github_add_to_stack_confirms_after_matching_readback() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.add_to_stack(&identity(&scope), 1, 8).await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
+    transport.assert_exhausted(6);
+}
+
+#[tokio::test]
+async fn github_add_to_stack_readback_missing_member_is_rejected_without_retry() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(8), stack_pull_ref(7)])),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter.add_to_stack(&identity(&scope), 1, 8).await.unwrap_err();
+    assert!(matches!(error, Error::Provider { .. }));
+    transport.assert_exhausted(6);
+}
+
+#[tokio::test]
+async fn github_unstack_confirms_after_readback_without_the_member() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7)])),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![])),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
+    transport.assert_exhausted(4);
+}
+
+#[tokio::test]
+async fn github_unstack_readback_still_listing_the_member_is_rejected_without_retry() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let stack = github_stack(1, "main", vec![stack_pull_ref(7)]);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(stack.clone()),
+        response(github_repository(scope.instance())),
+        response(stack),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter.unstack(&identity(&scope), 1, 7).await.unwrap_err();
+    assert!(matches!(error, Error::Provider { .. }));
+    transport.assert_exhausted(4);
+}
+
+#[tokio::test]
+async fn github_list_all_stacks_stops_at_the_page_cap_with_a_typed_error() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let mut replies = Vec::new();
+    for page_number in 1..=providers::github::MAX_OBSERVED_NATIVE_STACK_PAGES {
+        let mut page = response(json!([github_stack(page_number as u64, "main", vec![])])).unwrap();
+        page.headers.insert(
+            "link",
+            HeaderValue::from_str(&format!(
+                "<{}/repositories/42/stacks?per_page=100&page={}>; rel=\"next\"",
+                scope.instance().origin().canonical(),
+                page_number + 1
+            ))
+            .unwrap(),
+        );
+        replies.push(response(github_repository(scope.instance())));
+        replies.push(Ok(page));
+    }
+    let transport = ScriptedTransport::new(replies);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let error = adapter.list_all_stacks(&identity(&scope)).await.unwrap_err();
+    assert!(matches!(error, Error::Provider { .. }));
+    transport.assert_exhausted(providers::github::MAX_OBSERVED_NATIVE_STACK_PAGES * 2);
+}
+
+#[tokio::test]
+async fn github_list_all_stacks_reports_capability_absent_on_404() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response_with(StatusCode::NOT_FOUND, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.list_all_stacks(&identity(&scope)).await.unwrap();
+    assert!(matches!(
+        outcome,
+        CapabilityOutcome::Unavailable { capability: Capability::NativeStacks, .. }
+    ));
+    transport.assert_exhausted(2);
 }
 
 #[tokio::test]

@@ -9,18 +9,18 @@ use std::fs;
 use git2::{ObjectType, Oid, Repository, Signature, Time};
 use git_engine::{
     advance_local_pull_request_head, create_local_pull_request, diff_tree_to_tree,
-    lease_push_branches, list_local_pull_requests, open_local_pull_request,
+    lease_push_submission_layer, list_local_pull_requests, open_local_pull_request,
     AdvanceLocalPullRequestHeadOutcome, AdvanceLocalPullRequestHeadRequest,
     CreateLocalPullRequestOutcome, CreateLocalPullRequestRequest, CredentialRequest,
-    CredentialSource, GitCredential, LeasePushBranch, LeasePushRequest, LeasePushStatus,
-    ListLocalPullRequestsOutcome, LocalPullRequest, LocalPullRequestAdvanceRefusal,
-    LocalPullRequestCorruption, LocalPullRequestCreateRefusal, LocalPullRequestId,
-    LocalPullRequestReadRefusal, OpenLocalPullRequestOutcome, PushRequest,
+    CredentialSource, GitCredential, ListLocalPullRequestsOutcome, LocalPullRequest,
+    LocalPullRequestAdvanceRefusal, LocalPullRequestCorruption, LocalPullRequestCreateRefusal,
+    LocalPullRequestId, LocalPullRequestReadRefusal, OpenLocalPullRequestOutcome, PushRequest,
     LOCAL_PULL_REQUEST_REF_PREFIX, MAX_LOCAL_PR_MANIFEST_BYTES, MAX_LOCAL_PR_METADATA_COMMIT_BYTES,
     MAX_LOCAL_PR_METADATA_TREE_BYTES, MAX_LOCAL_PULL_REQUESTS, MAX_LOCAL_PULL_REQUEST_ID_BYTES,
     MAX_LOCAL_PULL_REQUEST_TITLE_BYTES,
 };
 use shared_errors::{Error, Result};
+use shared_types::{StackSubmissionLayer, StackSubmissionRemoteTip};
 use tempfile::TempDir;
 
 const BASE_REF: &str = "refs/heads/base";
@@ -1189,19 +1189,19 @@ fn gitvane_branch_push_apis_do_not_export_local_pull_request_refs_or_metadata() 
     assert_remote_has_no_local_pr_objects(&remote, metadata);
 
     let lease_head = commit(&local, Some("refs/heads/lease"), &[advanced_main], "lease\n", "lease");
-    let report = lease_push_branches(
+    let outcome = lease_push_submission_layer(
         local_path.to_str().unwrap(),
-        &LeasePushRequest {
-            remote_name: "origin".to_string(),
-            branches: vec![LeasePushBranch {
-                branch_name: "lease".to_string(),
-                expected_remote_oid: None,
-            }],
+        "origin",
+        &StackSubmissionLayer {
+            branch_name: "lease".to_string(),
+            tip_oid: lease_head.to_string(),
+            provider_binding: None,
         },
+        &StackSubmissionRemoteTip::Absent,
         &RefusingCredentials,
     )
     .unwrap();
-    assert!(matches!(report.branches[0].status, LeasePushStatus::Pushed));
+    assert!(matches!(outcome, git_engine::SubmissionLeasePushOutcome::Pushed));
     assert_eq!(remote.refname_to_id("refs/heads/lease").unwrap(), lease_head);
     assert_remote_has_no_local_pr_objects(&remote, metadata);
 }

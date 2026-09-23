@@ -1,0 +1,512 @@
+pub mod common;
+
+use common::bare_remote::BareRemoteFixture;
+use git2::Oid;
+use git_engine::{
+    plan_stack_submission, validate_stack, verify_submission_preview_is_current, ChangeRequestKey,
+    CommitAncestry, ObservedRemoteBranchTip, ProviderRepositoryKey, StackProviderSyncPlan,
+    StackProviderSyncStep, ValidatedStack,
+};
+use shared_errors::{Error, StackRejection};
+use shared_types::provider::{ProviderKind, ProviderRequestState};
+use shared_types::{
+    Stack, StackEdge, StackId, StackNode, StackProjectedBase, StackProjectedChain, StackProvenance,
+    StackProviderBinding, StackProviderProjection, StackSubmissionAction, StackSubmissionRemoteTip,
+    STACK_SCHEMA_VERSION,
+};
+
+const STACK_ID: &str = "submission-plan";
+const REPOSITORY_IDENTITY: &str = "repository";
+const REMOTE: &str = "origin";
+const MAIN: &str = "main";
+const A: &str = "stack/a";
+const B: &str = "stack/b";
+const C: &str = "stack/c";
+const ACCOUNT: &str = "account";
+const REPOSITORY: &str = "repository-1";
+const STACK_NUMBER: u64 = 42;
+const PR_A: u64 = 11;
+const PR_B: u64 = 12;
+const PR_C: u64 = 13;
+const PR_UNBOUND: u64 = 99;
+const STALE_FIXTURE: &str = "submission-plan-stale";
+const ACTION_INTEGRITY_FIXTURE: &str = "submission-plan-action-integrity";
+const MAIN_REF: &str = "refs/heads/main";
+const HEADS_PREFIX: &str = "refs/heads/";
+const REFLOG_MESSAGE: &str = "test";
+const MOVED_MESSAGE: &str = "moved";
+
+struct AllAncestry;
+
+impl CommitAncestry for AllAncestry {
+    fn is_ancestor(&self, _: &str, _: &str) -> Result<bool, Error> {
+        Ok(true)
+    }
+}
+
+fn oid(number: u8) -> String {
+    format!("{:040x}", u128::from(number) + 1)
+}
+
+fn repository() -> ProviderRepositoryKey {
+    ProviderRepositoryKey {
+        provider: ProviderKind::GitHub,
+        remote_repository_id: REPOSITORY.to_string(),
+    }
+}
+
+fn key(number: u64) -> ChangeRequestKey {
+    ChangeRequestKey { repository: repository(), number }
+}
+
+fn binding(number: u64) -> StackProviderBinding {
+    StackProviderBinding {
+        provider: ProviderKind::GitHub,
+        account_id: ACCOUNT.to_string(),
+        remote_repository_id: REPOSITORY.to_string(),
+        change_request_number: number,
+        last_seen_head_oid: oid(number as u8),
+        target_branch: MAIN.to_string(),
+        state: ProviderRequestState::Open,
+    }
+}
+
+fn node(branch: &str, number: u64) -> StackNode {
+    StackNode {
+        branch_name: branch.to_string(),
+        tip_oid: oid(number as u8),
+        provider_binding: Some(binding(number)),
+    }
+}
+
+fn candidate(identity: &str) -> Stack {
+    Stack {
+        id: StackId::new(STACK_ID.to_string()),
+        repository_identity: identity.to_string(),
+        trunk_branch: MAIN.to_string(),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![node(A, PR_A), node(B, PR_B), node(C, PR_C)],
+        edges: vec![
+            StackEdge {
+                child_branch: A.to_string(),
+                parent_branch: MAIN.to_string(),
+                fork_oid: oid(PR_A as u8),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: B.to_string(),
+                parent_branch: A.to_string(),
+                fork_oid: oid(PR_A as u8),
+                primary: true,
+            },
+            StackEdge {
+                child_branch: C.to_string(),
+                parent_branch: B.to_string(),
+                fork_oid: oid(PR_B as u8),
+                primary: true,
+            },
+        ],
+        native_chain_overrides: Vec::new(),
+    }
+}
+
+fn validated(identity: &str) -> ValidatedStack {
+    validate_stack(&candidate(identity), &AllAncestry).unwrap()
+}
+
+fn chain() -> StackProjectedChain {
+    StackProjectedChain {
+        bottom_to_top_branches: [A, B, C].into_iter().map(str::to_string).collect(),
+    }
+}
+
+fn projection() -> StackProviderProjection {
+    StackProviderProjection {
+        stack_id: StackId::new(STACK_ID.to_string()),
+        native_chains: vec![chain()],
+        base_chains: Vec::new(),
+        change_request_bases: vec![StackProjectedBase {
+            branch_name: B.to_string(),
+            target_branch: A.to_string(),
+        }],
+        unprojected_edges: Vec::new(),
+        rejected_overrides: Vec::new(),
+    }
+}
+
+fn sync(steps: Vec<StackProviderSyncStep>) -> StackProviderSyncPlan {
+    StackProviderSyncPlan { steps, native_fallbacks: Vec::new(), rejections: Vec::new() }
+}
+
+fn tips(entries: &[(&str, StackSubmissionRemoteTip)]) -> Vec<ObservedRemoteBranchTip> {
+    entries
+        .iter()
+        .map(|(branch, tip)| ObservedRemoteBranchTip {
+            branch_name: (*branch).to_string(),
+            tip: tip.clone(),
+        })
+        .collect()
+}
+
+fn at(number: u8) -> StackSubmissionRemoteTip {
+    StackSubmissionRemoteTip::AtOid { oid: oid(number) }
+}
+
+fn all_absent() -> Vec<ObservedRemoteBranchTip> {
+    tips(&[
+        (A, StackSubmissionRemoteTip::Absent),
+        (B, StackSubmissionRemoteTip::Absent),
+        (C, StackSubmissionRemoteTip::Absent),
+    ])
+}
+
+fn no_push() -> Vec<ObservedRemoteBranchTip> {
+    tips(&[(A, at(PR_A as u8)), (B, at(PR_B as u8)), (C, at(PR_C as u8))])
+}
+
+fn plan(
+    steps: Vec<StackProviderSyncStep>,
+    observations: Vec<ObservedRemoteBranchTip>,
+) -> shared_types::StackSubmissionPreview {
+    plan_stack_submission(
+        &validated(REPOSITORY_IDENTITY),
+        &projection(),
+        &sync(steps),
+        REMOTE,
+        &observations,
+    )
+    .unwrap()
+}
+
+#[test]
+fn three_layer_plan_orders_lease_pushes_bottom_to_top_before_provider_steps() {
+    let preview = plan(
+        vec![StackProviderSyncStep::RetargetChangeRequestBase {
+            change_request: key(PR_B),
+            branch_name: B.to_string(),
+            target_branch: A.to_string(),
+        }],
+        all_absent(),
+    );
+    assert_eq!(preview.layers_bottom_to_top.len(), 3);
+    assert_eq!(preview.planned_actions.len(), 4);
+    for (action, branch) in preview.planned_actions.iter().take(3).zip([A, B, C]) {
+        assert!(
+            matches!(action, StackSubmissionAction::LeasePush { layer, .. } if layer.branch_name == branch)
+        );
+    }
+    assert!(matches!(preview.planned_actions[3], StackSubmissionAction::RetargetBase { .. }));
+}
+
+#[test]
+fn plan_fences_each_layer_with_the_observed_remote_tip() {
+    let preview = plan(Vec::new(), tips(&[(A, at(1)), (B, at(2)), (C, at(3))]));
+    assert_eq!(preview.planned_actions.len(), 3);
+    for (action, expected) in preview.planned_actions.iter().zip([at(1), at(2), at(3)]) {
+        assert!(
+            matches!(action, StackSubmissionAction::LeasePush { lease_fence, .. } if *lease_fence == expected)
+        );
+    }
+}
+
+#[test]
+fn plan_fences_an_unpublished_layer_as_absent() {
+    let preview = plan(
+        Vec::new(),
+        tips(&[(A, at(PR_A as u8)), (B, StackSubmissionRemoteTip::Absent), (C, at(PR_C as u8))]),
+    );
+    assert_eq!(preview.planned_actions.len(), 1);
+    assert!(
+        matches!(&preview.planned_actions[0], StackSubmissionAction::LeasePush { layer, lease_fence: StackSubmissionRemoteTip::Absent } if layer.branch_name == B)
+    );
+}
+
+#[test]
+fn plan_omits_a_layer_whose_remote_already_holds_the_local_tip() {
+    let preview = plan(
+        Vec::new(),
+        tips(&[
+            (A, at(PR_A as u8)),
+            (B, StackSubmissionRemoteTip::Absent),
+            (C, StackSubmissionRemoteTip::Absent),
+        ]),
+    );
+    assert_eq!(preview.planned_actions.len(), 2);
+    assert!(preview.planned_actions.iter().all(|action| matches!(action, StackSubmissionAction::LeasePush { layer, .. } if layer.branch_name != A)));
+}
+
+#[test]
+fn plan_maps_retarget_steps_to_the_layer_binding_and_projected_base() {
+    let preview = plan(
+        vec![StackProviderSyncStep::RetargetChangeRequestBase {
+            change_request: key(PR_B),
+            branch_name: B.to_string(),
+            target_branch: A.to_string(),
+        }],
+        no_push(),
+    );
+    assert_eq!(preview.planned_actions.len(), 1);
+    assert!(
+        matches!(&preview.planned_actions[0], StackSubmissionAction::RetargetBase { branch_name, binding, projected_base } if branch_name == B && binding.change_request_number == PR_B && projected_base.target_branch == A)
+    );
+}
+
+#[test]
+fn plan_maps_native_stack_steps_in_sync_plan_order() {
+    let steps = vec![
+        StackProviderSyncStep::UnstackPullRequest {
+            pull_request: key(PR_A),
+            stack_number: STACK_NUMBER,
+        },
+        StackProviderSyncStep::AddToNativeStack {
+            pull_request: key(PR_B),
+            stack_number: STACK_NUMBER,
+        },
+        StackProviderSyncStep::CreateNativeStack {
+            repository: repository(),
+            pull_requests_bottom_to_top: vec![PR_A, PR_B, PR_C],
+        },
+    ];
+    let preview = plan(steps, no_push());
+    assert_eq!(preview.planned_actions.len(), 3);
+    assert!(
+        matches!(&preview.planned_actions[0], StackSubmissionAction::UnstackPullRequest { binding, .. } if binding.change_request_number == PR_A)
+    );
+    assert!(
+        matches!(&preview.planned_actions[1], StackSubmissionAction::AddToNativeStack { binding, .. } if binding.change_request_number == PR_B)
+    );
+    assert!(
+        matches!(&preview.planned_actions[2], StackSubmissionAction::CreateNativeStack { bindings, projected_chain } if bindings.len() == 3 && projected_chain.bottom_to_top_branches.len() == 3)
+    );
+}
+
+#[test]
+fn plan_refuses_when_the_sync_plan_carries_a_rejection() {
+    let rejection =
+        StackRejection::StackSubmissionUnboundChangeRequest { change_request_number: PR_UNBOUND };
+    let mut sync = sync(Vec::new());
+    sync.rejections.push(rejection.clone());
+    let error = plan_stack_submission(
+        &validated(REPOSITORY_IDENTITY),
+        &projection(),
+        &sync,
+        REMOTE,
+        &all_absent(),
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Stack { reason } if reason == rejection));
+}
+
+#[test]
+fn plan_refuses_a_sync_step_for_an_unbound_change_request() {
+    let steps = vec![StackProviderSyncStep::AddToNativeStack {
+        pull_request: key(PR_UNBOUND),
+        stack_number: STACK_NUMBER,
+    }];
+    let error = plan_stack_submission(
+        &validated(REPOSITORY_IDENTITY),
+        &projection(),
+        &sync(steps),
+        REMOTE,
+        &no_push(),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Stack {
+            reason: StackRejection::StackSubmissionUnboundChangeRequest {
+                change_request_number: PR_UNBOUND
+            }
+        }
+    ));
+}
+
+#[test]
+fn plan_refuses_an_empty_submission() {
+    let error = plan_stack_submission(
+        &validated(REPOSITORY_IDENTITY),
+        &projection(),
+        &sync(Vec::new()),
+        REMOTE,
+        &no_push(),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Stack { reason: StackRejection::StackSubmissionNothingToSubmit { .. } }
+    ));
+}
+
+#[test]
+fn plan_refuses_unstack_without_a_projected_chain() {
+    let mut unprojected = projection();
+    unprojected.native_chains.clear();
+    let error = plan_stack_submission(
+        &validated(REPOSITORY_IDENTITY),
+        &unprojected,
+        &sync(vec![StackProviderSyncStep::UnstackPullRequest {
+            pull_request: key(PR_A),
+            stack_number: STACK_NUMBER,
+        }]),
+        REMOTE,
+        &no_push(),
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
+    ));
+}
+
+#[test]
+fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
+    let fixture = BareRemoteFixture::new(ACTION_INTEGRITY_FIXTURE);
+    let repo_path = fixture.local.workdir().unwrap().to_str().unwrap();
+    let identity =
+        git_engine::repository_identity(repo_path).unwrap().to_str().unwrap().to_string();
+    let root = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let mut stack = candidate(&identity);
+    for node in &mut stack.nodes {
+        node.tip_oid = root.to_string();
+        fixture
+            .local
+            .reference(&format!("{HEADS_PREFIX}{}", node.branch_name), root, true, REFLOG_MESSAGE)
+            .unwrap();
+    }
+    let validated = validate_stack(&stack, &AllAncestry).unwrap();
+    let preview =
+        plan_stack_submission(&validated, &projection(), &sync(Vec::new()), REMOTE, &all_absent())
+            .unwrap();
+    assert_eq!(preview.planned_actions.len(), stack.nodes.len());
+    assert!(verify_submission_preview_is_current(
+        repo_path,
+        &validated,
+        &projection(),
+        &sync(Vec::new()),
+        &preview
+    )
+    .is_ok());
+    let trunk = StackSubmissionAction::LeasePush {
+        layer: shared_types::StackSubmissionLayer {
+            branch_name: MAIN.to_string(),
+            tip_oid: root.to_string(),
+            provider_binding: None,
+        },
+        lease_fence: StackSubmissionRemoteTip::Absent,
+    };
+    let mut tampered = preview.clone();
+    tampered.planned_actions[0] = trunk.clone();
+    assert!(matches!(
+        verify_submission_preview_is_current(
+            repo_path,
+            &validated,
+            &projection(),
+            &sync(Vec::new()),
+            &tampered
+        ),
+        Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
+    ));
+    let mut tampered = preview.clone();
+    tampered.planned_actions.push(trunk);
+    assert!(matches!(
+        verify_submission_preview_is_current(
+            repo_path,
+            &validated,
+            &projection(),
+            &sync(Vec::new()),
+            &tampered
+        ),
+        Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
+    ));
+    let mut tampered = preview.clone();
+    tampered.planned_actions.swap(0, 1);
+    assert!(matches!(
+        verify_submission_preview_is_current(
+            repo_path,
+            &validated,
+            &projection(),
+            &sync(Vec::new()),
+            &tampered
+        ),
+        Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
+    ));
+    let tampered = plan_stack_submission(
+        &validated,
+        &projection(),
+        &sync(vec![StackProviderSyncStep::RetargetChangeRequestBase {
+            change_request: key(PR_B),
+            branch_name: B.to_string(),
+            target_branch: A.to_string(),
+        }]),
+        REMOTE,
+        &all_absent(),
+    )
+    .unwrap();
+    assert!(matches!(
+        verify_submission_preview_is_current(
+            repo_path,
+            &validated,
+            &projection(),
+            &sync(Vec::new()),
+            &tampered
+        ),
+        Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
+    ));
+}
+
+#[test]
+fn preview_is_stale_when_a_local_layer_tip_moved() {
+    let fixture = BareRemoteFixture::new(STALE_FIXTURE);
+    let repo_path = fixture.local.workdir().unwrap().to_str().unwrap();
+    let identity =
+        git_engine::repository_identity(repo_path).unwrap().to_string_lossy().to_string();
+    let root = fixture.local.refname_to_id(MAIN_REF).unwrap();
+    let mut stack = candidate(&identity);
+    for node in &mut stack.nodes {
+        node.tip_oid = root.to_string();
+        fixture
+            .local
+            .reference(&format!("{HEADS_PREFIX}{}", node.branch_name), root, true, REFLOG_MESSAGE)
+            .unwrap();
+    }
+    let validated = validate_stack(&stack, &AllAncestry).unwrap();
+    let preview =
+        plan_stack_submission(&validated, &projection(), &sync(Vec::new()), REMOTE, &all_absent())
+            .unwrap();
+    assert!(verify_submission_preview_is_current(
+        repo_path,
+        &validated,
+        &projection(),
+        &sync(Vec::new()),
+        &preview
+    )
+    .is_ok());
+    let tree = fixture.local.find_commit(root).unwrap().tree().unwrap();
+    let signature = common::test_signature();
+    let moved = fixture
+        .local
+        .commit(
+            None,
+            &signature,
+            &signature,
+            MOVED_MESSAGE,
+            &tree,
+            &[&fixture.local.find_commit(root).unwrap()],
+        )
+        .unwrap();
+    assert_ne!(Oid::from_str(&stack.nodes[0].tip_oid).unwrap(), moved);
+    fixture.local.reference(&format!("{HEADS_PREFIX}{A}"), moved, true, REFLOG_MESSAGE).unwrap();
+    let error = verify_submission_preview_is_current(
+        repo_path,
+        &validated,
+        &projection(),
+        &sync(Vec::new()),
+        &preview,
+    )
+    .unwrap_err();
+    assert!(matches!(
+        error,
+        Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
+    ));
+}

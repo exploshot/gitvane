@@ -743,11 +743,13 @@ fn record_push_status(
 pub(crate) enum PushDecision {
     Push,
     AlreadyApplied,
+    LeaseMismatch,
 }
 
 pub(crate) enum AdvertisedPush {
     Applied,
     AlreadyApplied,
+    LeaseMismatch { observed_oid: Option<Oid> },
     Refused { rejections: Vec<PushRejection>, observed_oid: Option<Oid> },
 }
 
@@ -755,10 +757,11 @@ pub(crate) fn force_push_ref_under_lease(
     remote: &mut Remote<'_>,
     source: &dyn CredentialSource,
     branch_ref: &str,
+    source_oid: Oid,
     decide: impl FnOnce(Option<Oid>) -> Result<PushDecision, Error>,
 ) -> Result<AdvertisedPush, Error> {
-    let refspec =
-        validated_push_refspec(&format!("{FORCE_REFSPEC_PREFIX}{branch_ref}:{branch_ref}"))?;
+    validated_push_refspec(&format!("{FORCE_REFSPEC_PREFIX}{branch_ref}:{branch_ref}"))?;
+    let refspec = format!("{FORCE_REFSPEC_PREFIX}{source_oid}:{branch_ref}");
     let url = push_url(remote)?.to_string();
     let session = RemoteSession::open(&url, source)?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
@@ -781,8 +784,13 @@ pub(crate) fn force_push_ref_under_lease(
             )
             .map_err(|err| session.error(OP_CONNECT_REMOTE, err))?;
         let heads = connection.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
-        if let PushDecision::AlreadyApplied = decide(advertised_ref_oid(heads, branch_ref))? {
-            return Ok(AdvertisedPush::AlreadyApplied);
+        let observed_oid = advertised_ref_oid(heads, branch_ref);
+        match decide(observed_oid)? {
+            PushDecision::AlreadyApplied => return Ok(AdvertisedPush::AlreadyApplied),
+            PushDecision::LeaseMismatch => {
+                return Ok(AdvertisedPush::LeaseMismatch { observed_oid });
+            }
+            PushDecision::Push => {}
         }
         connection
             .remote()
@@ -855,7 +863,7 @@ fn fetch_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
     remote.url().map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })
 }
 
-fn push_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
+pub(crate) fn push_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
     match remote
         .pushurl()
         .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })?

@@ -191,16 +191,19 @@ class DaemonBundleExport(unittest.TestCase):
                 (destination / 'gitvane-daemon').write_text('previous')
                 (destination / 'manifest.json').write_text('previous manifest')
                 (directory / 'Makefile').write_text((ROOT / 'Makefile').read_text())
-                override = directory / 'override.mk'
-                override.write_text('gate-lock-acquire:\n\t@true\ngate-lock-release:\n\t@true\n')
+                gate = directory / 'tools/ci/gate.py'
+                gate.parent.mkdir(parents=True)
+                gate.write_text((ROOT / 'tools/ci/gate.py').read_text())
                 exporter = directory / 'exporter'
                 exporter.write_text("#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_text('new')\nmode=os.environ['EXPORT_MODE']\nif mode=='failed': sys.exit(1)\nif mode=='valid': (output/'manifest.json').write_text('new manifest')\n")
                 exporter.chmod(0o700)
-                result = subprocess.run(['make', '-f', str(ROOT / 'Makefile'), '-f', str(override),
+                lock = directory / 'gate.lock'
+                result = subprocess.run(['make',
                     'daemon-bundle', f'DAEMON_TARGET={TARGET}', f'DAGGER_RUN={exporter}',
-                    'GATE_LOCK=unused', 'GATE_RAW_LOG=unused'], cwd=directory,
+                    f'GATE_LOCK={lock}', 'GATE_RAW_LOG=unused'], cwd=directory,
                     env={**os.environ, 'EXPORT_MODE': mode}, capture_output=True, text=True)
                 self.assertEqual(result.returncode == 0, mode == 'valid', result.stderr)
+                self.assertFalse(lock.exists(), result.stderr)
                 self.assertEqual((destination / 'gitvane-daemon').read_text(), 'new' if mode == 'valid' else 'previous')
                 self.assertEqual((destination / 'manifest.json').read_text(), 'new manifest' if mode == 'valid' else 'previous manifest')
                 self.assertEqual({path.name for path in destination.parent.iterdir()}, {TARGET})

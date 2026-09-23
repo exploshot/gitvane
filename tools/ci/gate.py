@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import argparse
+import fcntl
 import os
 from pathlib import Path
 import shutil
@@ -7,7 +8,9 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
+import uuid
 from urllib.parse import urlparse
 
 
@@ -41,20 +44,22 @@ def daemon_states():
 
 
 def nix_check(socket_path=NIX_SOCKET):
+    if not socket_path.is_socket():
+        return f'Nix daemon socket {socket_path} is unavailable; recover: {NIX_RECOVERY}'
+    try:
+        result = subprocess.run(['nix', 'store', 'ping', '--store', 'daemon'],
+                                capture_output=True, text=True, timeout=PROBE_SECONDS,
+                                check=False)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f'Nix daemon protocol probe failed ({error}); recover: {NIX_RECOVERY}'
+    if result.returncode:
+        return f'Nix daemon protocol probe failed at {socket_path}; recover: {NIX_RECOVERY}'
     try:
         states = daemon_states()
     except (OSError, subprocess.SubprocessError) as error:
         return f'Nix daemon process probe failed ({error}); recover: {NIX_RECOVERY}'
-    if not states:
-        return f'Nix daemon process absent; recover: {NIX_RECOVERY}'
-    if all(state.startswith('Z') for state in states):
+    if states and all(state.startswith('Z') for state in states):
         return f'Nix daemon process is a zombie; recover: {NIX_RECOVERY}'
-    try:
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.settimeout(PROBE_SECONDS)
-            connection.connect(str(socket_path))
-    except OSError as error:
-        return f'Nix daemon socket {socket_path} is not accepting connections ({error}); recover: {NIX_RECOVERY}'
     return None
 
 
@@ -117,7 +122,7 @@ def owner_file(lock):
 
 
 def owner(args):
-    owner_file(args.lock).write_text(f'{args.pid}\n')
+    owner_file(args.lock).write_text(f'{args.pid} {args.token}\n')
     return 0
 
 
@@ -132,18 +137,24 @@ def alive(pid):
 
 
 def stale(args):
-    path = owner_file(args.lock)
-    try:
-        pid = int(path.read_text().strip())
-    except (OSError, ValueError):
-        return 1
-    if pid <= 0 or alive(pid):
-        return 1
-    try:
-        path.unlink()
-        Path(args.lock).rmdir()
-    except OSError:
-        return 1
+    lock = Path(args.lock)
+    recovery = lock.with_name(f'{lock.name}.recovery')
+    with recovery.open('a+b') as guard:
+        fcntl.flock(guard, fcntl.LOCK_EX)
+        try:
+            recorded = owner_file(lock).read_text().strip()
+            pid = int(recorded.split()[0])
+            if pid <= 0 or alive(pid) or owner_file(lock).read_text().strip() != recorded:
+                return 1
+            tombstone = lock.with_name(f'{lock.name}.stale.{uuid.uuid4().hex}')
+            lock.rename(tombstone)
+        except (OSError, ValueError, IndexError):
+            return 1
+        try:
+            (tombstone / 'pid').unlink()
+            tombstone.rmdir()
+        except OSError:
+            return 1
     print(f'gate-lock: recovered stale lock at {args.lock} (owner pid {pid} exited)', file=sys.stderr)
     return 0
 
@@ -151,7 +162,7 @@ def stale(args):
 def release(args):
     path = owner_file(args.lock)
     try:
-        if int(path.read_text().strip()) != args.pid:
+        if path.read_text().strip().split()[1:] != [args.token]:
             return 1
         path.unlink()
         Path(args.lock).rmdir()
@@ -161,12 +172,19 @@ def release(args):
 
 
 def stop(group):
-    os.killpg(group.pid, signal.SIGTERM)
+    try:
+        os.killpg(group.pid, signal.SIGTERM)
+    except ProcessLookupError:
+        pass
     try:
         group.wait(timeout=STOP_SECONDS)
     except subprocess.TimeoutExpired:
+        pass
+    try:
         os.killpg(group.pid, signal.SIGKILL)
-        group.wait()
+    except ProcessLookupError:
+        pass
+    group.wait()
 
 
 def run(args):
@@ -176,26 +194,53 @@ def run(args):
     raw = Path(args.raw)
     with raw.open('wb') as output:
         try:
-            process = subprocess.Popen(args.command, stdout=output, stderr=subprocess.STDOUT,
+            process = subprocess.Popen(args.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                        start_new_session=True)
         except OSError as error:
             verdict(args.log, RED, f'Gate command could not start ({error})')
             return 1
+        def copy_output():
+            with process.stdout:
+                while chunk := process.stdout.read1(65536):
+                    output.write(chunk)
+                    output.flush()
+                    if args.stream:
+                        sys.stdout.buffer.write(chunk)
+                        sys.stdout.buffer.flush()
+
+        copier = threading.Thread(target=copy_output, daemon=True)
+        copier.start()
+        received = []
+        previous = {}
+        def forward(signum, _frame):
+            received.append(signum)
+            stop(process)
+
+        for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            previous[signum] = signal.signal(signum, forward)
         last_size = 0
         last_growth = time.monotonic()
-        while process.poll() is None:
-            size = raw.stat().st_size
-            if size > last_size:
-                last_size = size
-                last_growth = time.monotonic()
-            if time.monotonic() - last_growth >= args.silence_seconds:
-                stop(process)
-                message = (f'No gate.raw.log growth for {args.silence_seconds:g}s; '
-                           'recover: check the Nix daemon and Dagger engine, then run make verify')
-                verdict(args.log, STALLED, message)
-                print(f'gate: {STALLED}: {message}', file=sys.stderr)
-                return 1
-            time.sleep(POLL_SECONDS)
+        try:
+            while process.poll() is None and not received:
+                size = raw.stat().st_size
+                if size > last_size:
+                    last_size = size
+                    last_growth = time.monotonic()
+                if time.monotonic() - last_growth >= args.silence_seconds:
+                    stop(process)
+                    message = (f'No gate.raw.log growth for {args.silence_seconds:g}s; '
+                               'recover: check the Nix daemon and Dagger engine, then run make verify')
+                    verdict(args.log, STALLED, message)
+                    print(f'gate: {STALLED}: {message}', file=sys.stderr)
+                    return 1
+                time.sleep(POLL_SECONDS)
+        finally:
+            for signum, handler in previous.items():
+                signal.signal(signum, handler)
+            copier.join(timeout=STOP_SECONDS)
+        if received:
+            verdict(args.log, RED, f'Gate command interrupted by signal {received[0]}')
+            return 128 + received[0]
         if process.returncode:
             verdict(args.log, RED, f'Gate command exited {process.returncode}; inspect {raw}')
         return process.returncode
@@ -211,12 +256,15 @@ def main():
     for action in ('owner', 'stale', 'release'):
         sub = commands.add_parser(action)
         sub.add_argument('--lock', required=True)
-        if action != 'stale':
+        if action == 'owner':
             sub.add_argument('--pid', required=True, type=int)
+        if action != 'stale':
+            sub.add_argument('--token', required=True)
     supervise = commands.add_parser('run')
     supervise.add_argument('--log', required=True)
     supervise.add_argument('--raw', required=True)
     supervise.add_argument('--silence-seconds', required=True, type=float)
+    supervise.add_argument('--stream', action='store_true')
     supervise.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()
     if args.action == 'run':

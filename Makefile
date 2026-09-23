@@ -46,7 +46,10 @@ LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uu
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
-GATE_SILENCE_SECONDS ?= 300
+GATE_SILENCE_DEFAULT_SECONDS := 1500
+GATE_SILENCE_SECONDS ?= $(GATE_SILENCE_DEFAULT_SECONDS)
+GATE_LOCK_TOKEN := $(if $(GATE_LOCK_TOKEN),$(GATE_LOCK_TOKEN),$(shell python3 -c "import secrets; print(secrets.token_hex(16))"))
+export GATE_LOCK_TOKEN
 GATE_CARGO_JOBS ?= $(call read-dagger-var,GATE_CARGO_JOBS)
 GATE_LANES ?= $(call read-dagger-var,GATE_LANES)
 GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
@@ -82,9 +85,8 @@ build-cli: gate-lock-acquire
 	@set -eu; temporary=; \
 	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
 		if [ -n "$$temporary" ]; then rm -f "$$temporary" || status=1; fi; \
-			python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --pid "$$$$" || status=1; exit "$$status"; }; \
+		python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" || status=1; exit "$$status"; }; \
 	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
-	python3 tools/ci/gate.py owner --lock "$(GATE_LOCK)" --pid "$$$$"; \
 	target="$${CLI_TARGET:-}"; \
 	test -n "$$target" || { echo 'build-cli: no CLI_TARGET for this host; pass CLI_TARGET explicitly' >&2; exit 1; }; \
 	case "$$target" in \
@@ -283,7 +285,7 @@ gate-lock-acquire:
 	while :; do \
 		mkdir_status=0; mkdir_error=$$(mkdir "$(GATE_LOCK)" 2>&1) || mkdir_status=$$?; \
 		if [ "$$mkdir_status" -eq 0 ]; then \
-			python3 tools/ci/gate.py owner --lock "$(GATE_LOCK)" --pid "$$PPID" || { rmdir "$(GATE_LOCK)"; exit 1; }; break; \
+			python3 tools/ci/gate.py owner --lock "$(GATE_LOCK)" --pid "$$PPID" --token "$$GATE_LOCK_TOKEN" || { rmdir "$(GATE_LOCK)"; exit 1; }; break; \
 		fi; \
 		if [ -d "$(GATE_LOCK)" ]; then \
 			if python3 tools/ci/gate.py stale --lock "$(GATE_LOCK)"; then continue; fi; \
@@ -309,18 +311,15 @@ gate-lock-acquire:
 	done
 
 gate-lock-release:
-	@python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --pid "$$PPID"
+	@python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"
 
 verify-fast: gate-lock-acquire
-	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --pid "$$$$"' EXIT; \
-	python3 tools/ci/gate.py owner --lock "$(GATE_LOCK)" --pid "$$$$"; \
-	rm -f .gate.log .gate.sha; \
-	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log .gate.log; \
-	python3 tools/ci/gate.py run --log .gate.log --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS)
+	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"' EXIT; \
+	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log "$(GATE_RAW_LOG).fast.verdict"; \
+	python3 tools/ci/gate.py run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS)
 
 verify: gate-lock-acquire
-	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --pid "$$$$"' EXIT; \
-	python3 tools/ci/gate.py owner --lock "$(GATE_LOCK)" --pid "$$$$"; \
+	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"' EXIT; \
 	rm -f .gate.log .gate.sha; \
 	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log .gate.log; \
 	if [ -n "$$(git status --porcelain)" ]; then \
@@ -328,7 +327,7 @@ verify: gate-lock-acquire
 		echo "verify refuses a dirty tree: commit or stash first" >&2; \
 		exit 1; \
 	fi; \
-	if python3 tools/ci/gate.py run --log .gate.log --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS); then \
+	if python3 tools/ci/gate.py run --stream --log .gate.log --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS); then \
 		{ echo "GATE GREEN"; echo "failing tests: none"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
 		rm -f "$(GATE_RAW_LOG)"; \
 		git rev-parse HEAD > .gate.sha; \

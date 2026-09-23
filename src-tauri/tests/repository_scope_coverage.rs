@@ -222,7 +222,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 51] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 54] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -234,6 +234,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 51] = [
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     ("../crates/workspace-runtime/src/local_checks.rs", "run_one"),
     ("../crates/workspace-runtime/src/local_checks.rs", "run_local_checks"),
+    // see NGG-304
+    ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
     // see NGG-285
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
     // see NGG-291
@@ -256,6 +258,12 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 51] = [
     ("../crates/workspace-runtime/src/reads.rs", "dispatch_read"),
     ("../crates/workspace-runtime/src/reads.rs", "graph_page"),
     ("../crates/workspace-runtime/src/mutations.rs", "dispatch_mutation"),
+    // see NGG-304
+    ("../crates/workspace-runtime/src/mutations.rs", "merge_local_pull_request"),
+    // see NGG-304
+    ("../crates/workspace-runtime/src/mutations.rs", "merge_outcome"),
+    // see NGG-304
+    ("../crates/workspace-runtime/src/mutations.rs", "merge_refusal"),
     ("../crates/workspace-runtime/src/transport.rs", "dispatch_transport"),
     (
         "../crates/workspace-runtime/src/history_index.rs",
@@ -284,12 +292,12 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 51] = [
     // see NGG-323
     ("src/local_pull_request_commands.rs", "advance_refusal"),
     // see NGG-304
+    ("src/local_pull_request_commands.rs", "record"),
+    // see NGG-304
     ("src/local_review_thread_commands.rs", "author"),
     ("src/local_review_thread_commands.rs", "dto_author"),
     ("src/local_review_thread_commands.rs", "dto_thread"),
     ("src/local_review_thread_commands.rs", "refusal"),
-    ("src/local_review_thread_commands.rs", "projection_record"),
-    ("src/local_review_thread_commands.rs", "publish"),
     ("src/local_review_thread_commands.rs", "mutation_outcome"),
     ("src/local_review_thread_commands.rs", "create_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "reply_local_review_thread_impl"),

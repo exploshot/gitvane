@@ -9,7 +9,7 @@ use crate::repository::{git_err, open_repository};
 
 pub const LOCAL_CHECK_WORKTREE_ROOT_PREFIX: &str = "gitvane-local-checks-v1";
 const WORKTREE_PREFIX: &str = "check-";
-const TEMP_REF_PREFIX: &str = "refs/gitvane/local-checks/";
+const TEMP_REF_PREFIX: &str = "refs/heads/gitvane/local-checks/";
 const REFLOG_MESSAGE: &str = "GitVane local check worktree";
 const RANDOM_BYTES: usize = 16;
 const CREATE_OPERATION: &str = "create_local_check_worktree";
@@ -43,7 +43,7 @@ impl LocalCheckWorktree {
             .find_worktree(&self.name)
             .map_err(|error| git_err(REMOVE_OPERATION, error))?;
         let mut options = WorktreePruneOptions::new();
-        options.valid(true).working_tree(true);
+        options.valid(true).working_tree(false);
         worktree.prune(Some(&mut options)).map_err(|error| git_err(REMOVE_OPERATION, error))?;
         self.directory.close().map_err(|error| Error::Repo {
             operation: REMOVE_OPERATION,
@@ -114,6 +114,11 @@ pub fn create_local_check_worktree(
         Error::Repo { operation: CREATE_OPERATION, path: Some(root), detail: error.to_string() }
     })?;
     let path = directory.path().to_path_buf();
+    std::fs::remove_dir(&path).map_err(|error| Error::Repo {
+        operation: CREATE_OPERATION,
+        path: Some(path.clone()),
+        detail: error.to_string(),
+    })?;
     let reference = repository
         .reference(&reference_name, oid, true, REFLOG_MESSAGE)
         .map_err(|error| git_err(CREATE_OPERATION, error))?;

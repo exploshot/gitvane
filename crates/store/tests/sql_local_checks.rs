@@ -26,17 +26,45 @@ fn definition(name: &str, program: &str) -> LocalCheckDefinition {
 }
 
 fn run(head_oid: &str, started_at: i64, verdict: LocalCheckVerdict) -> LocalCheckRun {
-    LocalCheckRun {
-        head_oid: LocalCommitOid::new(head_oid),
-        started_at,
-        finished_at: started_at + 1,
-        checks: vec![LocalCheckResult {
+    let checks = match &verdict {
+        LocalCheckVerdict::NotRun => Vec::new(),
+        LocalCheckVerdict::Green => vec![LocalCheckResult {
             name: "test".to_owned(),
             status: LocalCheckStatus::Passed,
             output_excerpt: String::new(),
         }],
+        LocalCheckVerdict::Red { failed } => failed
+            .iter()
+            .map(|name| LocalCheckResult {
+                name: name.clone(),
+                status: LocalCheckStatus::Failed { exit_code: 1 },
+                output_excerpt: String::new(),
+            })
+            .collect(),
+    };
+    LocalCheckRun {
+        head_oid: LocalCommitOid::new(head_oid),
+        started_at,
+        finished_at: started_at + 1,
+        checks,
         verdict,
     }
+}
+
+#[test]
+fn run_with_verdict_disagreeing_with_checks_is_refused() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let repository = LocalRepositoryIdentity::new(REPOSITORY);
+    let pull_request = LocalPullRequestId::new(PULL_REQUEST);
+    let mut inconsistent = run(HEAD_A, 10, LocalCheckVerdict::Green);
+    assert_eq!(inconsistent.checks.len(), 1, "check population");
+    inconsistent.verdict = LocalCheckVerdict::Red { failed: vec!["test".to_owned()] };
+
+    assert!(matches!(
+        record_local_check_run(&mut connection, &repository, &pull_request, &inconsistent),
+        Err(shared_errors::Error::Validation { .. })
+    ));
 }
 
 #[test]

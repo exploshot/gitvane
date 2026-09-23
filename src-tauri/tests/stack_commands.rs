@@ -1967,8 +1967,7 @@ async fn apply_refuses_overlapping_stack_membership_without_persisting_the_other
 }
 
 #[tokio::test]
-async fn startup_recovery_scan_counts_paused_and_crash_orphaned_operations_once_per_repository(
-) {
+async fn startup_recovery_scan_counts_paused_and_crash_orphaned_operations_once_per_repository() {
     common::initialize_desktop_workers();
     let sql_store_directory = tempfile::tempdir().unwrap();
     let sql_store = sql_store_fixture(sql_store_directory.path()).await;

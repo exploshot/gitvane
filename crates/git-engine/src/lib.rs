@@ -203,9 +203,6 @@ pub use stack_navigation::stack_navigation_view;
 
 mod stack_restack;
 mod stack_restore_points;
-pub use stack_restore_points::{
-    inspect_stack_restore_point, list_stack_restore_point_refs, StackRestorePointRefs,
-};
 pub use stack_restack::{
     abort_restack, apply_restack, continue_restack, delete_restore_points,
     list_restore_point_operations, preview_restack, refresh_stack_restore_checkouts,
@@ -214,6 +211,9 @@ pub use stack_restack::{
     STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
     STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
     STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
+};
+pub use stack_restore_points::{
+    inspect_stack_restore_point, list_stack_restore_point_refs, StackRestorePointRefs,
 };
 
 mod stack_repository;

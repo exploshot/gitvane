@@ -17,9 +17,10 @@ use git2::{Direction, Oid, RemoteCallbacks, RemoteRedirect, Repository, Signatur
 use git_engine::{
     checked_review_file_diff,
     managed_review::{
-        ensure_managed_review_repository_with_driver as ensure,
+        ensure_managed_review_repository_with_driver as ensure, managed_review_account_copy_bytes,
+        managed_review_copy_commit_with_budget, managed_review_full_scan_count,
         managed_review_matching_fallback_refs, FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS,
-        MAX_OBJECT_BYTES,
+        MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
     },
     open_managed_review_repository, ManagedReviewControl, ManagedReviewKey, ManagedReviewRemote,
     ManagedReviewRequest, ManagedReviewRoot,
@@ -41,12 +42,19 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_base_files(1)
+    }
+    fn with_base_files(base_files: usize) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path().join("app");
         fs::create_dir(&app).unwrap();
         let source = temp.path().join("fixture.git");
         let repo = Repository::init_bare(&source).unwrap();
-        let base = commit(&repo, "base\n", None);
+        let base = if base_files == 1 {
+            commit(&repo, "base\n", None)
+        } else {
+            commit_with_files(&repo, "base\n", base_files)
+        };
         let head = commit(&repo, "head\n", Some(base));
         let next = commit(&repo, "next\n", Some(head));
         let mut population = 0;
@@ -99,6 +107,16 @@ impl Fixture {
     fn path(&self) -> PathBuf {
         self.app.join("review-sandboxes-v1/github.com/123")
     }
+}
+fn commit_with_files(repo: &Repository, text: &str, count: usize) -> Oid {
+    let mut builder = repo.treebuilder(None).unwrap();
+    for index in 0..count {
+        let blob = repo.blob(format!("{text}{index}").as_bytes()).unwrap();
+        builder.insert(format!("file-{index}.txt"), blob, 0o100644).unwrap();
+    }
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = Signature::now("Fixture", "fixture@example.test").unwrap();
+    repo.commit(None, &signature, &signature, text, &tree, &[]).unwrap()
 }
 fn commit(repo: &Repository, text: &str, parent: Option<Oid>) -> Oid {
     let blob = repo.blob(text.as_bytes()).unwrap();
@@ -184,6 +202,68 @@ fn second_request_reuses_clone_and_fetches_only_missing_commits() {
     assert_eq!(wants[1], [fixture.next]);
     assert!(open_managed_review_repository(&fixture.root, &fixture.request).is_ok());
     assert!(open_managed_review_repository(&fixture.root, &next).is_ok());
+}
+
+#[test]
+fn copied_object_count_does_not_increase_usage_scans() {
+    const BASE_FILES: usize = 128;
+    let fixture = Fixture::with_base_files(BASE_FILES);
+    let source = Repository::open_bare(&fixture.source).unwrap();
+    let destination = Repository::init_bare(fixture._temp.path().join("copy.git")).unwrap();
+    let base = source.find_commit(fixture.request.base).unwrap();
+    let file_count = base.tree().unwrap().len();
+    assert_eq!(file_count, BASE_FILES);
+    let before = managed_review_full_scan_count();
+    managed_review_copy_commit_with_budget(&source, &destination, fixture.request.base, 0).unwrap();
+    let scans = managed_review_full_scan_count() - before;
+    let mut copied = 0;
+    destination
+        .odb()
+        .unwrap()
+        .foreach(|_| {
+            copied += 1;
+            true
+        })
+        .unwrap();
+    assert_eq!(copied, file_count + 2);
+    assert!(copied > 2);
+    assert_eq!(scans, 0);
+}
+
+#[test]
+fn copied_object_accounting_refuses_first_byte_over_quota() {
+    assert_eq!(
+        managed_review_account_copy_bytes(MAX_REPOSITORY_BYTES - 1, 1).unwrap(),
+        MAX_REPOSITORY_BYTES
+    );
+    assert_eq!(
+        reason(managed_review_account_copy_bytes(MAX_REPOSITORY_BYTES - 1, 2)),
+        Rejection::OverBudget { resource: Budget::DiskBytes }
+    );
+}
+
+#[test]
+fn copy_path_refuses_object_over_quota() {
+    let fixture = Fixture::new();
+    let source = Repository::open_bare(&fixture.source).unwrap();
+    let destination = Repository::init_bare(fixture._temp.path().join("copy.git")).unwrap();
+    let result = managed_review_copy_commit_with_budget(
+        &source,
+        &destination,
+        fixture.request.base,
+        MAX_REPOSITORY_BYTES,
+    );
+    assert_eq!(reason(result), Rejection::OverBudget { resource: Budget::DiskBytes });
+    let mut copied = 0;
+    destination
+        .odb()
+        .unwrap()
+        .foreach(|_| {
+            copied += 1;
+            true
+        })
+        .unwrap();
+    assert!(copied > 0);
 }
 
 #[test]
@@ -963,7 +1043,6 @@ fn symlinked_sandbox_entry_is_refused_not_followed() {
 
 #[test]
 fn over_budget_yields_typed_refusal_never_success() {
-    use git_engine::managed_review::MAX_REPOSITORY_BYTES;
     let fixture = Fixture::new();
     let result = ensure(
         &fixture.root,
@@ -1047,7 +1126,7 @@ fn eviction_skips_a_fetch_in_flight() {
 
 #[test]
 fn byte_budget_evicts_oldest_repository_before_fetching() {
-    use git_engine::managed_review::{MAX_REPOSITORY_BYTES, MAX_SANDBOX_BYTES};
+    use git_engine::managed_review::MAX_SANDBOX_BYTES;
     const BYTE_BUDGET_FIXTURE_REPOSITORIES: usize = 12;
     let fixture = Fixture::new();
     for index in 0..BYTE_BUDGET_FIXTURE_REPOSITORIES {

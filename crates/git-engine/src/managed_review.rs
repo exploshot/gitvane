@@ -68,9 +68,9 @@ const VERIFIED_PACK_DIRECTORY: &str = "verified-pack";
 const PACK_NAME_PREFIX: &str = "pack-";
 const PACK_EXTENSIONS: [&str; 2] = ["pack", "idx"];
 const FILESYSTEM_BLOCK_BYTES: u64 = 512;
-const COPY_STORAGE_CHECK_INTERVAL: usize = 8;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 const OID_HEX_BYTES: usize = 40;
+const LOOSE_PREFIX_BYTES: usize = 2;
 const STAGING_RESERVATION_BYTES: u64 =
     MAX_REPOSITORY_BYTES * (MAX_REQUESTED_COMMITS as u64) + MAX_REPOSITORY_BYTES * 2;
 const PROVIDER_GITHUB: &str = "github";
@@ -103,8 +103,6 @@ const _: () = assert!(MAX_ACTIVE_PREPARATIONS <= MAX_SANDBOX_REPOSITORIES);
 const _: () = assert!(MAX_REPOSITORY_BYTES <= MAX_SANDBOX_BYTES);
 const _: () = assert!(MAX_REQUESTED_COMMITS == 2);
 const _: () = assert!(MAX_VERIFIED_PACK_BYTES as u64 <= MAX_REPOSITORY_BYTES);
-const _: () =
-    assert!((COPY_STORAGE_CHECK_INTERVAL * MAX_OBJECT_BYTES) as u64 <= MAX_REPOSITORY_BYTES);
 
 fn refused(reason: Rejection) -> Error {
     Error::ReviewRepository { reason }
@@ -375,7 +373,15 @@ struct DiskUsage {
     bytes: u64,
     entries: usize,
 }
+#[cfg(debug_assertions)]
+thread_local! {
+    static FULL_SCAN_COUNT: Cell<usize> = const { Cell::new(0) };
+}
 fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) -> Result<()> {
+    #[cfg(debug_assertions)]
+    if depth == 0 {
+        FULL_SCAN_COUNT.with(|count| count.set(count.get() + 1));
+    }
     if depth > MAX_DIRECTORY_DEPTH {
         return Err(budget(Budget::TreeDepth));
     }
@@ -403,21 +409,14 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
             if remove {
                 unlinkat(directory, name, AtFlags::REMOVEDIR).map_err(storage)?;
             }
-        } else if kind == FileType::RegularFile
-            && info.st_nlink == 1
-            && info.st_uid == rustix::process::geteuid().as_raw()
-        {
+        } else {
             usage.bytes = usage
                 .bytes
-                .checked_add(
-                    allocated_bytes(&info)?.max(u64::try_from(info.st_size).map_err(storage)?),
-                )
+                .checked_add(file_usage(&info)?)
                 .ok_or_else(|| budget(Budget::DiskBytes))?;
             if remove {
                 unlinkat(directory, name, AtFlags::empty()).map_err(storage)?;
             }
-        } else {
-            return Err(refused(Rejection::UnsafeDirectory));
         }
     }
     Ok(())
@@ -428,11 +427,24 @@ fn allocated_bytes(info: &rustix::fs::Stat) -> Result<u64> {
         .checked_mul(FILESYSTEM_BLOCK_BYTES)
         .ok_or_else(|| budget(Budget::DiskBytes))
 }
+fn file_usage(info: &rustix::fs::Stat) -> Result<u64> {
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_nlink != 1
+        || info.st_uid != rustix::process::geteuid().as_raw()
+    {
+        return Err(refused(Rejection::UnsafeDirectory));
+    }
+    Ok(allocated_bytes(info)?.max(u64::try_from(info.st_size).map_err(storage)?))
+}
 
 fn usage(directory: &OwnedFd) -> Result<DiskUsage> {
     let mut usage = DiskUsage { bytes: 0, entries: 0 };
     scan(directory, 0, &mut usage, false)?;
     Ok(usage)
+}
+#[cfg(debug_assertions)]
+pub fn managed_review_full_scan_count() -> usize {
+    FULL_SCAN_COUNT.with(Cell::get)
 }
 fn cleanup_stage(
     root: &ManagedReviewRoot,
@@ -678,15 +690,21 @@ fn prepare(
     let staged = open_or_init(&stage, &stage_path, request)?;
     let outcome = (|| {
         let mut missing = Vec::new();
+        let mut copied = false;
+        let mut staged_usage = usage(&stage)?;
         for oid in [request.base, request.head] {
             if missing.contains(&oid) {
                 continue;
             }
             if published_commit(&repo, oid)? {
-                copy_commit(&repo, &staged, oid, control)?;
+                copy_commit(&repo, &staged, oid, control, &mut staged_usage)?;
+                copied = true;
             } else {
                 missing.push(oid);
             }
+        }
+        if copied && usage(&stage)?.bytes > MAX_REPOSITORY_BYTES {
+            return Err(budget(Budget::DiskBytes));
         }
         if !missing.is_empty() {
             driver(&staged, &missing, control)?;
@@ -1018,28 +1036,101 @@ fn copy_commit(
     to: &Repository,
     oid: Oid,
     control: &ManagedReviewControl,
+    usage: &mut DiskUsage,
 ) -> Result<()> {
     let objects = collect_commit(from, oid, control)?;
     let destination = open(to.path(), DIRECTORY_FLAGS, Mode::empty()).map_err(storage)?;
+    let object_directory = child_directory_relaxed(&destination, "objects")?;
     let from = from.odb().map_err(corrupt)?;
     let to = to.odb().map_err(corrupt)?;
-    for (index, oid) in objects.into_iter().enumerate() {
+    for oid in objects {
         control.check()?;
-        if index % COPY_STORAGE_CHECK_INTERVAL == 0
-            && usage(&destination)?.bytes > MAX_REPOSITORY_BYTES
-        {
-            return Err(budget(Budget::DiskBytes));
-        }
+        let name = oid.to_string();
+        let (prefix, filename) = name
+            .get(..LOOSE_PREFIX_BYTES)
+            .zip(name.get(LOOSE_PREFIX_BYTES..))
+            .ok_or_else(|| refused(Rejection::CorruptRepository))?;
+        let before = loose_object_usage(&object_directory, prefix, filename)?;
         let object = from.read(oid).map_err(corrupt)?;
         let copied = to.write(object.kind(), object.data()).map_err(corrupt)?;
         if copied != oid {
             return Err(refused(Rejection::CorruptRepository));
         }
-    }
-    if usage(&destination)?.bytes > MAX_REPOSITORY_BYTES {
-        return Err(budget(Budget::DiskBytes));
+        let after = loose_object_usage(&object_directory, prefix, filename)?;
+        account_copied_object(usage, before, after)?;
     }
     Ok(())
+}
+
+fn loose_object_usage(objects: &OwnedFd, prefix: &str, filename: &str) -> Result<DiskUsage> {
+    let objects_bytes = allocated_bytes(&fstat(objects).map_err(storage)?)?;
+    let directory = match openat(objects, prefix, DIRECTORY_FLAGS, Mode::empty()) {
+        Ok(directory) => directory,
+        Err(Errno::NOENT) => return Ok(DiskUsage { bytes: objects_bytes, entries: 0 }),
+        Err(_) => return Err(refused(Rejection::UnsafeDirectory)),
+    };
+    let mut result = DiskUsage {
+        bytes: objects_bytes
+            .checked_add(allocated_bytes(&fstat(&directory).map_err(storage)?)?)
+            .ok_or_else(|| budget(Budget::DiskBytes))?,
+        entries: 1,
+    };
+    match statat(&directory, filename, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(info) => {
+            result.bytes = result
+                .bytes
+                .checked_add(file_usage(&info)?)
+                .ok_or_else(|| budget(Budget::DiskBytes))?;
+            result.entries += 1;
+        }
+        Err(Errno::NOENT) => {}
+        Err(error) => return Err(storage(error)),
+    }
+    Ok(result)
+}
+
+fn account_copied_object(usage: &mut DiskUsage, before: DiskUsage, after: DiskUsage) -> Result<()> {
+    let added_bytes = after
+        .bytes
+        .checked_sub(before.bytes)
+        .ok_or_else(|| refused(Rejection::CorruptRepository))?;
+    let added_entries = after
+        .entries
+        .checked_sub(before.entries)
+        .ok_or_else(|| refused(Rejection::CorruptRepository))?;
+    usage.bytes = usage.bytes.checked_add(added_bytes).ok_or_else(|| budget(Budget::DiskBytes))?;
+    usage.entries =
+        usage.entries.checked_add(added_entries).ok_or_else(|| budget(Budget::TreeEntries))?;
+    if usage.bytes > MAX_REPOSITORY_BYTES {
+        return Err(budget(Budget::DiskBytes));
+    }
+    if usage.entries > MAX_DIRECTORY_ENTRIES {
+        return Err(budget(Budget::TreeEntries));
+    }
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_account_copy_bytes(current: u64, added: u64) -> Result<u64> {
+    let mut usage = DiskUsage { bytes: current, entries: 0 };
+    account_copied_object(
+        &mut usage,
+        DiskUsage { bytes: 0, entries: 0 },
+        DiskUsage { bytes: added, entries: 0 },
+    )?;
+    Ok(usage.bytes)
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_copy_commit_with_budget(
+    from: &Repository,
+    to: &Repository,
+    oid: Oid,
+    current_bytes: u64,
+) -> Result<u64> {
+    let mut usage = DiskUsage { bytes: current_bytes, entries: 0 };
+    copy_commit(from, to, oid, &ManagedReviewControl::new(), &mut usage)?;
+    Ok(usage.bytes)
 }
 
 fn install_verified_pack(

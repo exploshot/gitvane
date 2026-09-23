@@ -392,8 +392,6 @@ export const STACK_COPY = {
     `Part of the parent branch was squashed or rebased onto the trunk and part of it was not, so the graph merge base (${graphMergeBaseOid}) no longer describes where this branch forked. GitVane declined to replay against a recovered anchor that would have discarded the parent commits still waiting to land, and fell back to a commit-by-commit replay. The conflicts below come from that upstream rewrite.`,
   anchorDeclineRebaseMerged: (graphMergeBaseOid: string) =>
     `The parent branch landed on the trunk through a rebase, so the graph merge base (${graphMergeBaseOid}) no longer describes where this branch forked. GitVane could not prove a safe content-equivalent anchor and fell back to a commit-by-commit replay. The conflicts below come from that upstream rewrite.`,
-  anchorDeclineMergeCommitMerged: (graphMergeBaseOid: string) =>
-    `The parent branch landed on the trunk through a merge commit, so the graph merge base (${graphMergeBaseOid}) no longer describes where this branch forked. GitVane did not synthesize an anchor and fell back to a commit-by-commit replay. The conflicts below come from that upstream merge.`,
   anchorDeclineForkUnpaired: (graphMergeBaseOid: string) =>
     `The parent branch landed on the trunk, but this branch's fork commit has no content-equivalent commit there, so the graph merge base (${graphMergeBaseOid}) cannot be replaced safely. GitVane declined the recovered anchor and fell back to a commit-by-commit replay. The conflicts below come from that upstream rewrite.`,
   anchorDeclineReparentNextStep: 'The parent has fully landed on the trunk, so reparenting this branch onto the merged upstream avoids replaying it against a rewritten base.',
@@ -404,7 +402,6 @@ export const STACK_ANCHOR_VERDICT_LABELS = {
   recovered: STACK_COPY.mergeBaseCollapseBadge,
   declinedUpstreamPartiallyMerged: STACK_COPY.anchorDeclineBadge,
   declinedUpstreamRebaseMerged: STACK_COPY.anchorDeclineBadge,
-  declinedUpstreamMergeCommitMerged: STACK_COPY.anchorDeclineBadge,
   declinedForkPatchUnpaired: STACK_COPY.anchorDeclineBadge,
   unrecorded: STACK_COPY.mergeBaseCollapseBadge,
 } as const satisfies Record<StackSyntheticAnchorVerdict, string>
@@ -413,7 +410,6 @@ export const STACK_ANCHOR_VERDICT_TONES = {
   recovered: 'running',
   declinedUpstreamPartiallyMerged: 'failed',
   declinedUpstreamRebaseMerged: 'failed',
-  declinedUpstreamMergeCommitMerged: 'failed',
   declinedForkPatchUnpaired: 'failed',
   unrecorded: 'running',
 } as const satisfies Record<StackSyntheticAnchorVerdict, StackTone>
@@ -426,8 +422,6 @@ export const STACK_ANCHOR_VERDICT_EXPLAINERS = {
     STACK_COPY.anchorDeclinePartiallyMerged(collapse.graphMergeBaseOid),
   declinedUpstreamRebaseMerged: (collapse: StackMergeBaseCollapse) =>
     STACK_COPY.anchorDeclineRebaseMerged(collapse.graphMergeBaseOid),
-  declinedUpstreamMergeCommitMerged: (collapse: StackMergeBaseCollapse) =>
-    STACK_COPY.anchorDeclineMergeCommitMerged(collapse.graphMergeBaseOid),
   declinedForkPatchUnpaired: (collapse: StackMergeBaseCollapse) =>
     STACK_COPY.anchorDeclineForkUnpaired(collapse.graphMergeBaseOid),
   unrecorded: (collapse: StackMergeBaseCollapse) =>

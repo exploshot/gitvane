@@ -291,9 +291,6 @@ fn stack_synthetic_anchor_verdict_to_stored(
         StackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged => {
             store::StoredStackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged
         }
-        StackSyntheticAnchorVerdict::DeclinedUpstreamMergeCommitMerged => {
-            store::StoredStackSyntheticAnchorVerdict::DeclinedUpstreamMergeCommitMerged
-        }
         StackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired => {
             store::StoredStackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired
         }
@@ -315,9 +312,6 @@ fn stored_synthetic_anchor_verdict_to_dto(
         }
         store::StoredStackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged => {
             StackSyntheticAnchorVerdict::DeclinedUpstreamRebaseMerged
-        }
-        store::StoredStackSyntheticAnchorVerdict::DeclinedUpstreamMergeCommitMerged => {
-            StackSyntheticAnchorVerdict::DeclinedUpstreamMergeCommitMerged
         }
         store::StoredStackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired => {
             StackSyntheticAnchorVerdict::DeclinedForkPatchUnpaired

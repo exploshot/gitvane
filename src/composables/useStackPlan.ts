@@ -85,7 +85,6 @@ const STACK_SYNTHETIC_ANCHOR_VERDICTS = {
   recovered: false,
   declinedUpstreamPartiallyMerged: true,
   declinedUpstreamRebaseMerged: true,
-  declinedUpstreamMergeCommitMerged: true,
   declinedForkPatchUnpaired: true,
   unrecorded: false,
 } as const satisfies Record<StackSyntheticAnchorVerdict, boolean>

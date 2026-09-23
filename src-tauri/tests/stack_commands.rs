@@ -37,7 +37,6 @@ const ANCHOR_UPSTREAM_MESSAGE: &str = "upstream layer";
 const ANCHOR_DESCENDANT_MESSAGE: &str = "descendant layer";
 const ANCHOR_LANDING_MESSAGE: &str = "land elsewhere";
 const ANCHOR_TRUNK_MESSAGE: &str = "edit after landing";
-const ANCHOR_MERGE_MESSAGE: &str = "merge upstream branch";
 const ANCHOR_STACK_ID: &str = "anchor-decline-ipc";
 // see NGG-453: the secondary parent of the join at BRANCH_B.
 const BRANCH_C: &str = "stack/c";
@@ -171,7 +170,6 @@ fn build_conflicting_two_node_stack(path: &Path) -> Stack {
 
 enum AnchorLanding {
     RebaseMerged,
-    MergeCommitMerged,
     Untouched,
 }
 
@@ -192,9 +190,6 @@ fn build_anchor_landing_stack(path: &Path, landing: AnchorLanding) -> (Stack, St
     match landing {
         AnchorLanding::RebaseMerged => {
             git(path, &["cherry-pick", BRANCH_A]);
-        }
-        AnchorLanding::MergeCommitMerged => {
-            git(path, &["merge", "--no-ff", "-m", ANCHOR_MERGE_MESSAGE, BRANCH_A]);
         }
         AnchorLanding::Untouched => {}
     }
@@ -705,83 +700,6 @@ async fn a_rebase_merged_upstream_has_an_ipc_anchor_verdict_but_an_untouched_one
     let fetched = ngg::stack_commands::get_stack_operation_impl(
         &restarted,
         rebased_repo_path,
-        operation.id.as_str().to_string(),
-    )
-    .await
-    .unwrap();
-    assert_eq!(fetched.merge_base_collapses, operation.merge_base_collapses);
-}
-
-#[tokio::test]
-async fn a_merge_commit_merged_upstream_has_an_ipc_anchor_verdict() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path();
-    let (stack, fork, split) = build_anchor_landing_stack(path, AnchorLanding::MergeCommitMerged);
-    let merge_commit = git(path, &["rev-parse", "main^"]);
-    let merge_record = git(path, &["rev-list", "--parents", "-n", "1", &merge_commit]);
-    assert_eq!(merge_record.split_whitespace().count(), 3);
-    assert_eq!(git(path, &["rev-parse", "main^^2"]), fork);
-    enroll(path);
-    let repo_path = path.to_str().unwrap().to_string();
-    let detection = ngg::stack_commands::detect_stack_merge_impl(
-        repo_path.clone(),
-        fork.clone(),
-        split,
-        git(path, &["rev-parse", TRUNK_BRANCH]),
-        StackMergeProviderHint::Unknown,
-    )
-    .await
-    .unwrap();
-    assert_eq!(
-        detection,
-        StackMergeDetection::Merged {
-            merge_kind: StackMergeKind::MergeCommit,
-            matched: Vec::new()
-        }
-    );
-
-    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
-        .await
-        .unwrap();
-    assert!(!stack.nodes.is_empty());
-    assert_eq!(preview.nodes.len(), stack.nodes.len());
-    assert_eq!(preview.nodes[0].verdict, StackNodePreviewVerdict::NeedsResolution);
-    let collapse = preview.nodes[0]
-        .merge_base_collapse
-        .as_ref()
-        .expect("the merge commit decline must reach the IPC preview");
-    assert_eq!(
-        collapse.anchor_verdict,
-        StackSyntheticAnchorVerdict::DeclinedUpstreamMergeCommitMerged
-    );
-    assert_eq!(collapse.fork_oid, fork);
-    assert_eq!(collapse.graph_merge_base_oid, fork);
-    assert_eq!(collapse.recovered_anchor_oid, None);
-
-    let store_directory = tempfile::tempdir().unwrap();
-    let store = sql_store_fixture(store_directory.path()).await;
-    let operation = ngg::stack_commands::apply_stack_restack_impl(
-        None,
-        store.clone(),
-        repo_path.clone(),
-        stack,
-        preview,
-        job(21),
-        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
-    )
-    .await
-    .unwrap();
-    assert!(matches!(operation.state, StackOperationState::Paused { .. }));
-    assert_eq!(operation.merge_base_collapses.len(), 1);
-    assert_eq!(
-        operation.merge_base_collapses[0].collapse.anchor_verdict,
-        StackSyntheticAnchorVerdict::DeclinedUpstreamMergeCommitMerged
-    );
-    drop(store);
-    let restarted = sql_store_fixture(store_directory.path()).await;
-    let fetched = ngg::stack_commands::get_stack_operation_impl(
-        &restarted,
-        repo_path,
         operation.id.as_str().to_string(),
     )
     .await

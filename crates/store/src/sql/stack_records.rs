@@ -501,7 +501,6 @@ pub enum StoredStackSyntheticAnchorVerdict {
     Recovered,
     DeclinedUpstreamPartiallyMerged,
     DeclinedUpstreamRebaseMerged,
-    DeclinedUpstreamMergeCommitMerged,
     DeclinedForkPatchUnpaired,
     #[default]
     Unrecorded,

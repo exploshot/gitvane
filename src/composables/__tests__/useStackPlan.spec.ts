@@ -116,7 +116,6 @@ describe('useStackPlan type guards', () => {
     const declined = [
       'declinedUpstreamPartiallyMerged',
       'declinedUpstreamRebaseMerged',
-      'declinedUpstreamMergeCommitMerged',
       'declinedForkPatchUnpaired',
     ] as const
     const failedToneCount = Object.values(STACK_ANCHOR_VERDICT_TONES).filter((tone) => tone === 'failed').length

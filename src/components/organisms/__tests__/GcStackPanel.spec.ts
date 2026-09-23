@@ -649,7 +649,6 @@ describe('GcStackPanel', () => {
   it.each([
     { anchorVerdict: 'declinedUpstreamPartiallyMerged', explain: STACK_COPY.anchorDeclinePartiallyMerged },
     { anchorVerdict: 'declinedUpstreamRebaseMerged', explain: STACK_COPY.anchorDeclineRebaseMerged },
-    { anchorVerdict: 'declinedUpstreamMergeCommitMerged', explain: STACK_COPY.anchorDeclineMergeCommitMerged },
   ] as const)('separates $anchorVerdict from a byte-identical content conflict pause', async ({ anchorVerdict, explain }) => {
     const stack = diamondStackFixture()
     const declinedBranch = 'feature/c'

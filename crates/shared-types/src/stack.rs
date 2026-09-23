@@ -675,7 +675,6 @@ pub enum StackSyntheticAnchorVerdict {
     Recovered,
     DeclinedUpstreamPartiallyMerged,
     DeclinedUpstreamRebaseMerged,
-    DeclinedUpstreamMergeCommitMerged,
     DeclinedForkPatchUnpaired,
     Unrecorded,
 }

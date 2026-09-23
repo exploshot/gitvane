@@ -17,9 +17,9 @@ use git2::{Direction, Oid, RemoteCallbacks, RemoteRedirect, Repository, Signatur
 use git_engine::{
     checked_review_file_diff,
     managed_review::{
-        ensure_managed_review_repository_with_driver as ensure,
-        managed_review_matching_fallback_refs, FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS,
-        MAX_OBJECT_BYTES,
+        ensure_managed_review_repository_with_driver as ensure, managed_review_account_copy_bytes,
+        managed_review_matching_fallback_refs, managed_review_usage_scan_count, FETCH_DEPTH,
+        MAX_FETCH_BYTES, MAX_FETCH_OBJECTS, MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
     },
     open_managed_review_repository, ManagedReviewControl, ManagedReviewKey, ManagedReviewRemote,
     ManagedReviewRequest, ManagedReviewRoot,
@@ -41,12 +41,19 @@ struct Fixture {
 }
 impl Fixture {
     fn new() -> Self {
+        Self::with_base_files(1)
+    }
+    fn with_base_files(base_files: usize) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path().join("app");
         fs::create_dir(&app).unwrap();
         let source = temp.path().join("fixture.git");
         let repo = Repository::init_bare(&source).unwrap();
-        let base = commit(&repo, "base\n", None);
+        let base = if base_files == 1 {
+            commit(&repo, "base\n", None)
+        } else {
+            commit_with_files(&repo, "base\n", base_files)
+        };
         let head = commit(&repo, "head\n", Some(base));
         let next = commit(&repo, "next\n", Some(head));
         let mut population = 0;
@@ -99,6 +106,16 @@ impl Fixture {
     fn path(&self) -> PathBuf {
         self.app.join("review-sandboxes-v1/github.com/123")
     }
+}
+fn commit_with_files(repo: &Repository, text: &str, count: usize) -> Oid {
+    let mut builder = repo.treebuilder(None).unwrap();
+    for index in 0..count {
+        let blob = repo.blob(format!("{text}{index}").as_bytes()).unwrap();
+        builder.insert(format!("file-{index}.txt"), blob, 0o100644).unwrap();
+    }
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = Signature::now("Fixture", "fixture@example.test").unwrap();
+    repo.commit(None, &signature, &signature, text, &tree, &[]).unwrap()
 }
 fn commit(repo: &Repository, text: &str, parent: Option<Oid>) -> Oid {
     let blob = repo.blob(text.as_bytes()).unwrap();
@@ -184,6 +201,48 @@ fn second_request_reuses_clone_and_fetches_only_missing_commits() {
     assert_eq!(wants[1], [fixture.next]);
     assert!(open_managed_review_repository(&fixture.root, &fixture.request).is_ok());
     assert!(open_managed_review_repository(&fixture.root, &next).is_ok());
+}
+
+#[test]
+fn copied_object_count_does_not_increase_usage_scans() {
+    const LARGE_BASE_FILES: usize = 48;
+    fn copy_scan_count(base_files: usize) -> usize {
+        let fixture = Fixture::with_base_files(base_files);
+        let source = Repository::open_bare(&fixture.source).unwrap();
+        let base = source.find_commit(fixture.request.base).unwrap();
+        assert_eq!(base.tree().unwrap().len(), base_files);
+        ensure(
+            &fixture.root,
+            &fixture.request,
+            &ManagedReviewControl::new(),
+            &|repo, wanted, control| fixture.fetch(repo, wanted, control),
+        )
+        .unwrap();
+        let mut next = fixture.request.clone();
+        next.head = fixture.next;
+        let before = managed_review_usage_scan_count();
+        ensure(&fixture.root, &next, &ManagedReviewControl::new(), &|repo, wanted, control| {
+            fixture.fetch(repo, wanted, control)
+        })
+        .unwrap();
+        managed_review_usage_scan_count() - before
+    }
+    let small = copy_scan_count(1);
+    let large = copy_scan_count(LARGE_BASE_FILES);
+    assert!(small > 0);
+    assert_eq!(large, small);
+}
+
+#[test]
+fn copied_object_accounting_refuses_first_byte_over_quota() {
+    assert_eq!(
+        managed_review_account_copy_bytes(MAX_REPOSITORY_BYTES - 1, 1).unwrap(),
+        MAX_REPOSITORY_BYTES
+    );
+    assert_eq!(
+        reason(managed_review_account_copy_bytes(MAX_REPOSITORY_BYTES - 1, 2)),
+        Rejection::OverBudget { resource: Budget::DiskBytes }
+    );
 }
 
 #[test]

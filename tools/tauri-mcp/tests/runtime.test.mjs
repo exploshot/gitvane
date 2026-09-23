@@ -7,10 +7,10 @@ import { join, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { tokenAtPath, serverEnvironment, repositoryDirectory, toolDirectory } from '../runtime.mjs';
 import { findPortHolder, isStaleOrphanOfThisTool, portIsFree } from '../port-guard.mjs';
+import { findTauriAncestor } from '../vite-dev.mjs';
 
 const supervisorFixture = resolve(toolDirectory, 'tests/supervised-port-fixture.mjs');
 const portHolderFixture = resolve(toolDirectory, 'tests/port-holder-fixture.mjs');
-const viteDevScript = resolve(toolDirectory, 'vite-dev.mjs');
 const loopbackHost = '127.0.0.1';
 const teardownTimeoutMs = 5000;
 const recheckMs = 25;
@@ -51,14 +51,22 @@ test('server environment removes inherited credentials and remote endpoint overr
   }
 });
 
-test('vite launcher frees its child port and terminates the child with its parent', async () => {
+test('vite launcher frees its child port when its matching tauri ancestor exits', async () => {
   const port = await reservePort();
-  const launcher = spawn(process.execPath, [viteDevScript], {
-    env: {
-      ...process.env,
-      GITVANE_VITE_DEV_COMMAND: process.execPath,
-      GITVANE_VITE_DEV_ARGUMENTS: JSON.stringify([portHolderFixture, String(port), loopbackHost]),
-    },
+  const runScript = `
+    const { runViteDev } = await import(${JSON.stringify(new URL('../vite-dev.mjs', import.meta.url).href)});
+    await runViteDev({
+      command: process.execPath,
+      args: ${JSON.stringify([portHolderFixture, String(port), loopbackHost])},
+      matchesTauriCommand: command => command.includes('stand-in-tauri'),
+    });
+  `;
+  const parentScript = `
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.execPath, ['--input-type=module', '-e', ${JSON.stringify(runScript)}], { stdio: 'inherit' });
+    child.once('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
+  `;
+  const launcher = spawn(process.execPath, ['--input-type=module', '-e', parentScript, 'stand-in-tauri'], {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   let holder;
@@ -69,7 +77,7 @@ test('vite launcher frees its child port and terminates the child with its paren
     assert.equal(await portIsFree(port, [loopbackHost]), false, 'child must hold the port');
     holder = findPortHolder(port);
     assert.equal(Number.isInteger(holder.pid), true, 'port lookup must populate the child pid');
-    assert.notEqual(holder.pid, launcher.pid, 'port holder must be the launched child');
+    assert.notEqual(holder.pid, launcher.pid, 'port holder must be below the tauri stand-in');
     launcher.kill('SIGTERM');
     await exited;
     await waitForFreePort(port);
@@ -85,6 +93,24 @@ test('vite launcher frees its child port and terminates the child with its paren
       }
     }
   }
+});
+
+test('tauri ancestor lookup distinguishes an absent match from a process table failure', () => {
+  const visited = [];
+  const ancestor = findTauriAncestor(30, {
+    readProcess: pid => {
+      visited.push(pid);
+      return { pid, ppid: pid === 30 ? 20 : 1, command: 'node fixture' };
+    },
+    matchesTauriCommand: () => false,
+  });
+  assert.equal(visited.length, 2, 'fixture process ancestry must be populated');
+  assert.equal(ancestor, null, 'no matching ancestor is a successful lookup');
+  const cause = new Error('ps unavailable');
+  assert.throws(
+    () => findTauriAncestor(30, { readProcess: () => { throw cause; } }),
+    error => error.cause === cause && error.message.includes('process table'),
+  );
 });
 
 test('installed locked dependency closure has no executable install hooks', () => {

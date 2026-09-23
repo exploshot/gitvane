@@ -1,63 +1,58 @@
 import { execFileSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { superviseChild } from './supervised-child.mjs';
 
 const initPid = 1;
 const parentCheckMs = 250;
-const tauriCommand = /(?:^|\/)tauri(?:\.js)?\s+dev(?:\s|$)/;
-const commandEnvironment = 'GITVANE_VITE_DEV_COMMAND';
-const argumentsEnvironment = 'GITVANE_VITE_DEV_ARGUMENTS';
-let launch = null;
-
-function abandonLaunch(error) {
-  if (launch !== null) launch.stop();
-  console.error(`Vite launch failed: ${error instanceof Error ? error.message : String(error)}`);
-  process.exitCode = 1;
-}
-
-process.on('uncaughtException', abandonLaunch);
-process.on('unhandledRejection', abandonLaunch);
+const defaultTauriCommand = /(?:^|\/)tauri(?:\.js)?\s+dev(?:\s|$)/;
 
 function processDetails(pid) {
+  let output;
   try {
-    const output = execFileSync('ps', ['-p', String(pid), '-o', 'ppid=', '-o', 'command='], {
+    output = execFileSync('ps', ['-p', String(pid), '-o', 'ppid=', '-o', 'command='], {
       encoding: 'utf8',
     }).trim();
-    const match = /^(\d+)\s+(.+)$/.exec(output);
-    if (!match) return null;
-    return { pid: Number(pid), ppid: Number(match[1]), command: match[2] };
-  } catch {
-    return null;
+  } catch (cause) {
+    throw new Error(`Could not read the process table for pid ${pid}: ${cause.message}`, { cause });
   }
+  const match = /^(\d+)\s+(.+)$/.exec(output);
+  if (!match) throw new Error(`Could not read the process table for pid ${pid}: invalid ps output`);
+  return { pid: Number(pid), ppid: Number(match[1]), command: match[2] };
 }
 
-function findTauriAncestor(pid) {
+export function findTauriAncestor(
+  pid,
+  { matchesTauriCommand = command => defaultTauriCommand.test(command), readProcess = processDetails } = {},
+) {
   const visited = new Set();
   let currentPid = pid;
   while (currentPid > 0 && currentPid !== initPid && !visited.has(currentPid)) {
     visited.add(currentPid);
-    const current = processDetails(currentPid);
-    if (current === null) return null;
-    if (tauriCommand.test(current.command)) return current.pid;
+    const current = readProcess(currentPid);
+    if (matchesTauriCommand(current.command)) return current.pid;
     currentPid = current.ppid;
   }
   return null;
 }
 
-const watchedPid = findTauriAncestor(process.ppid);
-const command = process.env[commandEnvironment] ?? 'pnpm';
-const args = process.env[argumentsEnvironment]
-  ? JSON.parse(process.env[argumentsEnvironment])
-  : ['exec', 'vite'];
-
-launch = superviseChild(command, args, {
-  stdio: 'inherit',
-  watchedPid,
-  parentCheckMs,
-});
-
-launch.done.then(({ code, signal }) => {
+export async function runViteDev({
+  command = 'pnpm',
+  args = ['exec', 'vite'],
+  matchesTauriCommand,
+} = {}) {
+  const watchedPid = findTauriAncestor(process.ppid, { matchesTauriCommand });
+  const launch = superviseChild(command, args, {
+    stdio: 'inherit',
+    watchedPid,
+    parentCheckMs,
+  });
+  const { code, signal } = await launch.done;
   process.exitCode = code ?? (signal ? 1 : 0);
-}).catch(error => {
-  console.error(`Vite launch failed: ${error.message}`);
-  process.exitCode = 1;
-});
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  runViteDev().catch(error => {
+    console.error(`Vite launch failed: ${error.message}`);
+    process.exitCode = 1;
+  });
+}

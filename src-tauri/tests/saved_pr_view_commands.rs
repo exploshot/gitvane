@@ -1,11 +1,11 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 
-use ngg::error::IpcErrorCode;
-use ngg::saved_pr_view_commands::{
+use gitvane_core::saved_pr_views::{
     delete_saved_pr_view_impl, list_saved_pr_views_impl, preview_saved_pr_view_matches_impl,
     reorder_saved_pr_views_impl, upsert_saved_pr_view_impl,
 };
+use ngg::error::IpcErrorCode;
 use providers::contract::time::Clock;
 use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::pr_query::{PrQuery, PrQueryState};

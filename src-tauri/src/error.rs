@@ -93,12 +93,14 @@ macro_rules! define_error_codes {
 
         pub fn error_variant_code(err: &shared_errors::Error) -> &'static str {
             match err {
+                shared_errors::Error::Dispatch { source, .. } => error_variant_code(source),
                 $($pattern => $name,)+
             }
         }
 
         fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {
             match err {
+                shared_errors::Error::Dispatch { source, .. } => ipc_error_code(source),
                 $($pattern => IpcErrorCode::$ipc,)+
             }
         }

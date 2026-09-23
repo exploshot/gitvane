@@ -4,6 +4,7 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ngg::error::error_variant_code;
 use ngg::pull_request_commands::{
     list_cached_pull_requests_for_scope, sync_pull_requests_with_source,
 };
@@ -38,7 +39,7 @@ use providers::transport::{
 };
 use reqwest::header::HeaderMap;
 use reqwest::{Request, StatusCode};
-use shared_errors::{Error, Result};
+use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::PrSyncSummary as PrSyncSummaryDto;
 use shared_types::{ViewerTeams, ViewerTeamsOutcome};
 use store::{
@@ -56,6 +57,7 @@ const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
 const EXPECTED_ERROR_VARIANT_COUNT: usize = 88;
+const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
 const EXPECTED_GIT_FAILURE_CODE: &str = "git";
 const EXPECTED_LEASE_SETTLEMENT_FAILURE_CODE: &str = "lease_settlement";
 const EXPECTED_STORE_FAILURE_CODE: &str = "store";
@@ -201,9 +203,32 @@ fn shared_error_variant_count(source: &str) -> usize {
             _ => None,
         })
         .expect("shared-errors Error enum exists");
-    let count = error.variants.len();
+    let transparent =
+        error.variants.iter().filter(|variant| variant.ident == TRANSPARENT_ERROR_VARIANT).count();
+    assert_eq!(transparent, 1, "{TRANSPARENT_ERROR_VARIANT} variant exists once");
+    let count = error.variants.len() - transparent;
     assert!(count > 0, "empty shared-errors Error enum");
     count
+}
+
+#[test]
+fn dispatch_wrapped_errors_report_their_source_variant_code() {
+    let cases = [
+        (Error::Git { operation: "push", detail: "refused".to_owned() }, DispatchPhase::PreSend),
+        (Error::Git { operation: "push", detail: "refused".to_owned() }, DispatchPhase::PostSend),
+    ];
+    assert!(!cases.is_empty());
+    for (source, phase) in cases {
+        let expected = error_variant_code(&source);
+        assert_eq!(expected, EXPECTED_GIT_FAILURE_CODE);
+        let wrapped = source.with_dispatch_phase(phase);
+        assert!(matches!(wrapped, Error::Dispatch { .. }));
+        assert_eq!(error_variant_code(&wrapped), expected);
+        assert_eq!(
+            classify_error_to_sync_failure(&wrapped).provider_cause().expect("cause").code(),
+            expected
+        );
+    }
 }
 
 struct TestClock(AtomicI64);

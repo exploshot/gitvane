@@ -9,8 +9,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 use shared_types::{
-    ConditionalValidatorRecord, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter,
-    PrQuery, ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
+    ConditionalValidatorRecord, LocalCheckDefinition, LocalCheckRun, LocalCheckVerdict,
+    LocalCommitOid, LocalPullRequestId, LocalRepositoryIdentity, PrInboxFilter, PrQuery,
+    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewDensity,
     ReviewOrderRuleTable, SetReviewDensityRequest, SetReviewNodeExpandedRequest, ViewerTeams,
 };
 use tokio::sync::{mpsc, oneshot};
@@ -236,6 +237,84 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
 }
 
 impl SqlStore {
+    pub async fn list_local_check_definitions(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+    ) -> Result<Vec<LocalCheckDefinition>> {
+        self.call(move |connection| {
+            store::list_local_check_definitions(connection, &repository_identity)
+        })
+        .await
+    }
+
+    pub async fn put_local_check_definition(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        definition: LocalCheckDefinition,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::put_local_check_definition(connection, &repository_identity, &definition)
+        })
+        .await
+    }
+
+    pub async fn remove_local_check_definition(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        name: String,
+    ) -> Result<bool> {
+        self.call(move |connection| {
+            store::remove_local_check_definition(connection, &repository_identity, &name)
+        })
+        .await
+    }
+
+    pub async fn record_local_check_run(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        pull_request_id: LocalPullRequestId,
+        run: LocalCheckRun,
+    ) -> Result<()> {
+        self.call(move |connection| {
+            store::record_local_check_run(connection, &repository_identity, &pull_request_id, &run)
+        })
+        .await
+    }
+
+    pub async fn latest_local_check_run(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        pull_request_id: LocalPullRequestId,
+        head_oid: LocalCommitOid,
+    ) -> Result<Option<LocalCheckRun>> {
+        self.call(move |connection| {
+            store::latest_local_check_run(
+                connection,
+                &repository_identity,
+                &pull_request_id,
+                &head_oid,
+            )
+        })
+        .await
+    }
+
+    pub async fn latest_local_check_verdict(
+        &self,
+        repository_identity: LocalRepositoryIdentity,
+        pull_request_id: LocalPullRequestId,
+        head_oid: LocalCommitOid,
+    ) -> Result<LocalCheckVerdict> {
+        self.call(move |connection| {
+            store::latest_local_check_verdict(
+                connection,
+                &repository_identity,
+                &pull_request_id,
+                &head_oid,
+            )
+        })
+        .await
+    }
+
     pub async fn upsert_local_pull_request_projection(
         &self,
         projection: LocalPullRequestProjectionRecord,

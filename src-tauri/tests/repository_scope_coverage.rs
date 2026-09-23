@@ -108,11 +108,16 @@ const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 6] = [
     "reply_local_review_thread",
     "resolve_local_review_thread",
 ];
-const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 4] = [
+const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 9] = [
     "open_local_pull_request",
     "list_local_pull_requests",
     "read_local_pull_request_diff",
     "list_local_review_threads",
+    "list_local_check_definitions",
+    "put_local_check_definition",
+    "remove_local_check_definition",
+    "run_local_checks",
+    "get_latest_local_check_run",
 ];
 
 const SHARED_TYPES_SOURCE_ROOT: &str = "../crates/shared-types/src";
@@ -153,6 +158,11 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 23] = [
     "resolve_local_review_thread",
     "list_local_review_threads",
     "merge_local_pull_request",
+    "list_local_check_definitions",
+    "put_local_check_definition",
+    "remove_local_check_definition",
+    "run_local_checks",
+    "get_latest_local_check_run",
 ];
 const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 12] = [
     "save_workspace_session",
@@ -209,7 +219,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 46] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 48] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -219,6 +229,8 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 46] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "prepare_review_sandbox"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
+    ("../crates/workspace-runtime/src/local_checks.rs", "run_one"),
+    ("../crates/workspace-runtime/src/local_checks.rs", "run_local_checks"),
     // see NGG-285
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
     // see NGG-291
@@ -1157,7 +1169,7 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
         .chain(LOCAL_PULL_REQUEST_READ_COMMANDS.iter())
         .copied()
         .collect::<BTreeSet<_>>();
-    assert_eq!(expected.len(), 10, "local pull request command population changed");
+    assert_eq!(expected.len(), 15, "local pull request command population changed");
     for name in LOCAL_PULL_REQUEST_MUTATION_COMMANDS {
         let (_, block) = universe.commands.get(name).unwrap_or_else(|| {
             panic!("{name} must remain registered for Local PR mutation admission")

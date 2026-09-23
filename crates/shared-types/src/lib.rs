@@ -29,6 +29,7 @@ pub mod remote_workers;
 
 pub mod endpoint;
 pub mod local_merge;
+pub mod local_checks;
 pub mod local_review;
 pub mod local_review_threads;
 
@@ -37,6 +38,7 @@ pub use local_merge::{
     LocalCheckVerdict, LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
     MergeLocalPullRequestRequest,
 };
+pub use local_checks::*;
 pub use local_review::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
     ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,

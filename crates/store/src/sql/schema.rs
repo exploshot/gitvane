@@ -2,6 +2,27 @@
 // Guarded by crates/store/tests/sql_schema_conformance.rs; see NGG-326.
 
 diesel::table! {
+    local_check_definitions (repository_identity, name) {
+        repository_identity -> Text,
+        name -> Text,
+        program -> Text,
+        args_json -> Text,
+        timeout_secs -> BigInt,
+    }
+}
+
+diesel::table! {
+    local_check_runs (repository_identity, local_pull_request_id, head_oid, started_at) {
+        repository_identity -> Text,
+        local_pull_request_id -> Text,
+        head_oid -> Text,
+        started_at -> BigInt,
+        finished_at -> BigInt,
+        run_json -> Text,
+    }
+}
+
+diesel::table! {
     advisory_corpus_pointer (singleton) {
         singleton -> Integer,
         corpus_path -> Text,
@@ -534,6 +555,8 @@ diesel::joinable!(stack_operation_step -> stack_operation (operation_id));
 diesel::joinable!(worktree -> repository (repository_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    local_check_definitions,
+    local_check_runs,
     advisory_corpus_pointer,
     dependency_analysis_provenance,
     durable_account_registry,

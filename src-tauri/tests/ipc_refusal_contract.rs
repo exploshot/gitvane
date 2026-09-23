@@ -4,6 +4,8 @@ use shared_errors::{Error, StashMutationRefusal};
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
+const STACK_REFUSAL_VARIANTS: usize = 87;
+const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 5;
 
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {
     let message = error.to_string();
@@ -366,7 +368,60 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
         source_variant_count(source, "StackRejection"),
         source_variant_count(include_str!("../src/error/refusal.rs"), "IpcStackRefusal")
     );
-    assert_eq!(source_variant_count(source, "StackRejection"), 82);
+    assert_eq!(source_variant_count(source, "StackRejection"), STACK_REFUSAL_VARIANTS);
+    for (reason, wire_reason) in cases {
+        assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
+    }
+}
+
+#[test]
+fn stack_submission_refusals_preserve_codes_and_serialize_only_discriminants() {
+    use shared_errors::StackRejection as Reason;
+    let cases = [
+        (
+            Reason::StackSubmissionNothingToSubmit { stack_id: "private-stack".into() },
+            "stackSubmissionNothingToSubmit",
+        ),
+        (
+            Reason::StackSubmissionPreviewStale { stack_id: "private-stack".into() },
+            "stackSubmissionPreviewStale",
+        ),
+        (
+            Reason::StackSubmissionInterrupted { operation_id: "private-operation".into() },
+            "stackSubmissionInterrupted",
+        ),
+        (
+            Reason::StackSubmissionProviderAccountUnavailable {
+                account_id: "private-account".into(),
+            },
+            "stackSubmissionProviderAccountUnavailable",
+        ),
+        (
+            Reason::StackSubmissionUnboundChangeRequest { change_request_number: 42 },
+            "stackSubmissionUnboundChangeRequest",
+        ),
+    ];
+    let source = include_str!("../../crates/shared-errors/src/stack.rs");
+    let parsed = syn::parse_file(source).unwrap();
+    let variants = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "StackRejection" => Some(&item.variants),
+            _ => None,
+        })
+        .unwrap();
+    let submission_count = variants
+        .iter()
+        .filter(|variant| variant.ident.to_string().starts_with("StackSubmission"))
+        .count();
+    assert!(submission_count > 0);
+    assert_eq!(submission_count, STACK_SUBMISSION_REFUSAL_VARIANTS);
+    assert_eq!(cases.len(), submission_count);
+    assert_eq!(
+        source_variant_count(source, "StackRejection"),
+        source_variant_count(include_str!("../src/error/refusal.rs"), "IpcStackRefusal")
+    );
     for (reason, wire_reason) in cases {
         assert_mapping(Error::Stack { reason }, IpcErrorCode::Stack, "stack", wire_reason);
     }

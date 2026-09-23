@@ -502,6 +502,11 @@ pub enum IpcStackRefusal {
     StackCheckoutRefreshMainWorktree,
     StackCheckoutRefreshUntrackedCollision,
     StackCheckoutRefreshNothingStale,
+    StackSubmissionNothingToSubmit,
+    StackSubmissionPreviewStale,
+    StackSubmissionInterrupted,
+    StackSubmissionProviderAccountUnavailable,
+    StackSubmissionUnboundChangeRequest,
 }
 
 impl From<&shared_errors::StackRejection> for IpcStackRefusal {
@@ -706,6 +711,21 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::StackCheckoutRefreshNothingStale { .. } => {
                 Self::StackCheckoutRefreshNothingStale
+            }
+            shared_errors::StackRejection::StackSubmissionNothingToSubmit { .. } => {
+                Self::StackSubmissionNothingToSubmit
+            }
+            shared_errors::StackRejection::StackSubmissionPreviewStale { .. } => {
+                Self::StackSubmissionPreviewStale
+            }
+            shared_errors::StackRejection::StackSubmissionInterrupted { .. } => {
+                Self::StackSubmissionInterrupted
+            }
+            shared_errors::StackRejection::StackSubmissionProviderAccountUnavailable { .. } => {
+                Self::StackSubmissionProviderAccountUnavailable
+            }
+            shared_errors::StackRejection::StackSubmissionUnboundChangeRequest { .. } => {
+                Self::StackSubmissionUnboundChangeRequest
             }
         }
     }

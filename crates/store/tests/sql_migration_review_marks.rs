@@ -10,6 +10,7 @@ const REVIEW_MARKS_VERSION: &str = "00000000000030";
 const REVIEW_MARKS_TABLES: [&str; 2] = ["review_mark_head", "review_mark"];
 const REVIEW_MARKS_TRIGGER: &str = "review_mark_head_advanced";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
+const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const LOCAL_CHECKS_TABLES: [&str; 2] = ["local_check_definitions", "local_check_runs"];
 const UP_SQL: &str = include_str!("../migrations/00000000000030_review_marks/up.sql");
 
@@ -46,6 +47,9 @@ fn review_marks_migration_drops_only_its_own_tables() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let reverted_dispatch =
+        connection.revert_last_migration(MIGRATIONS).expect("revert dispatch states");
+    assert_eq!(reverted_dispatch.to_string(), STEP_DISPATCH_VERSION);
     let before_local_checks_revert = user_table_names(&mut connection);
     assert!(before_local_checks_revert.len() > LOCAL_CHECKS_TABLES.len());
     for table in LOCAL_CHECKS_TABLES {
@@ -102,6 +106,9 @@ fn review_marks_migration_drops_only_its_own_tables() {
     let reapplied_local_checks =
         connection.run_next_migration(MIGRATIONS).expect("re-apply local checks");
     assert_eq!(reapplied_local_checks.to_string(), LOCAL_CHECKS_VERSION);
+    let reapplied_dispatch =
+        connection.run_next_migration(MIGRATIONS).expect("re-apply dispatch states");
+    assert_eq!(reapplied_dispatch.to_string(), STEP_DISPATCH_VERSION);
     assert_eq!(user_table_names(&mut connection).len(), before_local_checks_revert.len());
     for table in REVIEW_MARKS_TABLES {
         assert_eq!(row_count(&mut connection, table), 0);

@@ -10,6 +10,7 @@ use crate::sql_support::{created_table_names, open_in, scratch, user_table_names
 const DEPENDENCY_INSIGHTS_VERSION: &str = "00000000000029";
 const REVIEW_MARKS_VERSION: &str = "00000000000030";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
+const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const UP_SQL: &str = include_str!("../migrations/00000000000029_dependency_insights/up.sql");
 const REVIEW_MARKS_TABLES: [&str; 2] = ["review_mark_head", "review_mark"];
 const LOCAL_CHECKS_TABLES: [&str; 2] = ["local_check_definitions", "local_check_runs"];
@@ -81,6 +82,9 @@ fn dependency_insights_migration_drops_only_its_own_tables() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let reverted_dispatch =
+        connection.revert_last_migration(MIGRATIONS).expect("revert dispatch states");
+    assert_eq!(reverted_dispatch.to_string(), STEP_DISPATCH_VERSION);
     let before_local_checks_revert = user_table_names(&mut connection);
     assert!(before_local_checks_revert.len() > LOCAL_CHECKS_TABLES.len());
     for table in LOCAL_CHECKS_TABLES {
@@ -169,6 +173,9 @@ fn dependency_insights_migration_drops_only_its_own_tables() {
     let reapplied_local_checks =
         connection.run_next_migration(MIGRATIONS).expect("re-apply local checks");
     assert_eq!(reapplied_local_checks.to_string(), LOCAL_CHECKS_VERSION);
+    let reapplied_dispatch =
+        connection.run_next_migration(MIGRATIONS).expect("re-apply dispatch states");
+    assert_eq!(reapplied_dispatch.to_string(), STEP_DISPATCH_VERSION);
     let reapplied = user_table_names(&mut connection);
     assert_eq!(reapplied.len(), before_local_checks_revert.len());
     for table in REVIEW_MARKS_TABLES {

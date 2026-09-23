@@ -1,6 +1,6 @@
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    StackProjectedBase, StackProjectedChain, StackProviderBinding, StackStepAction,
+    StackProjectedBase, StackProjectedChain, StackProviderBinding, StackStepAction, StackStepState,
     StackSubmissionLayer, StackSubmissionRemoteTip,
 };
 
@@ -78,4 +78,17 @@ fn submission_actions_round_trip_through_the_store_mapping() {
         .expect("submission actions restored");
 
     assert_eq!(restored, actions);
+}
+
+#[test]
+fn dispatching_and_uncertain_step_states_round_trip_through_the_store_mapping() {
+    let cases = [
+        (StackStepState::Dispatching, store::StoredStackStepState::Dispatching),
+        (StackStepState::Uncertain, store::StoredStackStepState::Uncertain),
+    ];
+    assert!(!cases.is_empty());
+    for (dto, stored) in cases {
+        assert_eq!(ngg::stack_convert::stack_step_state_to_stored(dto), stored);
+        assert_eq!(ngg::stack_convert::stored_stack_step_state_to_dto(stored), dto);
+    }
 }

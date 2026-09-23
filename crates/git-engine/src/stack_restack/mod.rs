@@ -564,7 +564,10 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let settled = match step.state {
             StackStepState::Applied | StackStepState::Skipped => true,
             StackStepState::Pending => branch_tip(&self.repository, &line.branch_name)? == new_tip,
-            StackStepState::Failed | StackStepState::RolledBack => false,
+            StackStepState::Failed
+            | StackStepState::RolledBack
+            | StackStepState::Dispatching
+            | StackStepState::Uncertain => false,
         };
         Ok(settled.then_some(new_tip))
     }
@@ -995,7 +998,11 @@ fn require_backups(repository: &Repository, operation: &StackOperation) -> Resul
             StackStepState::Pending => {
                 branch_tip(repository, &step.branch_name)?.to_string() == update.new_oid
             }
-            StackStepState::Skipped | StackStepState::Failed | StackStepState::RolledBack => false,
+            StackStepState::Skipped
+            | StackStepState::Failed
+            | StackStepState::RolledBack
+            | StackStepState::Dispatching
+            | StackStepState::Uncertain => false,
         };
         if !moved {
             continue;

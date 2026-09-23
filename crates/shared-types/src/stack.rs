@@ -403,8 +403,10 @@ pub enum StackStepAction {
 #[serde(rename_all = "camelCase")]
 pub enum StackStepState {
     Pending,
+    Dispatching,
     Applied,
     Failed,
+    Uncertain,
     RolledBack,
     Skipped,
 }

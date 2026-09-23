@@ -4,10 +4,21 @@ use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     ConfirmStackSubmissionRequest, StackId, StackOperationId, StackProjectedBase,
     StackProjectedChain, StackProviderBinding, StackProviderProjection, StackStepAction,
-    StackSubmissionAction, StackSubmissionLayer, StackSubmissionOutcome, StackSubmissionPreview,
-    StackSubmissionPreviewRequest, StackSubmissionReceipt, StackSubmissionRejection,
-    StackSubmissionRemoteTip, StackSubmissionUncertainDelivery,
+    StackStepState, StackSubmissionAction, StackSubmissionLayer, StackSubmissionOutcome,
+    StackSubmissionPreview, StackSubmissionPreviewRequest, StackSubmissionReceipt,
+    StackSubmissionRejection, StackSubmissionRemoteTip, StackSubmissionUncertainDelivery,
 };
+
+#[test]
+fn step_state_serializes_dispatching_and_uncertain_in_camel_case() {
+    let cases =
+        [(StackStepState::Dispatching, "dispatching"), (StackStepState::Uncertain, "uncertain")];
+    assert!(!cases.is_empty());
+    for (state, wire) in cases {
+        assert_eq!(serde_json::to_value(state).unwrap(), json!(wire));
+        assert_eq!(serde_json::from_value::<StackStepState>(json!(wire)).unwrap(), state);
+    }
+}
 
 const JOURNAL_ACTION_COUNT: usize = 5;
 

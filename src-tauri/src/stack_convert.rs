@@ -92,8 +92,10 @@ pub fn stored_stack_operation_kind_to_dto(
 pub fn stack_step_state_to_stored(state: StackStepState) -> store::StoredStackStepState {
     match state {
         StackStepState::Pending => store::StoredStackStepState::Pending,
+        StackStepState::Dispatching => store::StoredStackStepState::Dispatching,
         StackStepState::Applied => store::StoredStackStepState::Applied,
         StackStepState::Failed => store::StoredStackStepState::Failed,
+        StackStepState::Uncertain => store::StoredStackStepState::Uncertain,
         StackStepState::RolledBack => store::StoredStackStepState::RolledBack,
         StackStepState::Skipped => store::StoredStackStepState::Skipped,
     }
@@ -102,8 +104,10 @@ pub fn stack_step_state_to_stored(state: StackStepState) -> store::StoredStackSt
 pub fn stored_stack_step_state_to_dto(state: store::StoredStackStepState) -> StackStepState {
     match state {
         store::StoredStackStepState::Pending => StackStepState::Pending,
+        store::StoredStackStepState::Dispatching => StackStepState::Dispatching,
         store::StoredStackStepState::Applied => StackStepState::Applied,
         store::StoredStackStepState::Failed => StackStepState::Failed,
+        store::StoredStackStepState::Uncertain => StackStepState::Uncertain,
         store::StoredStackStepState::RolledBack => StackStepState::RolledBack,
         store::StoredStackStepState::Skipped => StackStepState::Skipped,
     }

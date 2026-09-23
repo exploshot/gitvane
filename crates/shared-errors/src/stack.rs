@@ -246,4 +246,16 @@ pub enum StackRejection {
     },
     #[error("restack operation '{operation_id}' has no stale checkout to refresh")]
     StackCheckoutRefreshNothingStale { operation_id: String },
+    #[error("stack '{stack_id}' has no submission actions to perform")]
+    StackSubmissionNothingToSubmit { stack_id: String },
+    #[error("stack '{stack_id}' changed since the submission preview was built")]
+    StackSubmissionPreviewStale { stack_id: String },
+    #[error(
+        "submission operation '{operation_id}' was interrupted; review its journal before retrying"
+    )]
+    StackSubmissionInterrupted { operation_id: String },
+    #[error("provider account '{account_id}' is unavailable for stack submission")]
+    StackSubmissionProviderAccountUnavailable { account_id: String },
+    #[error("change request {change_request_number} has no stack provider binding")]
+    StackSubmissionUnboundChangeRequest { change_request_number: u64 },
 }

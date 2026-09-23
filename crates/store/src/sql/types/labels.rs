@@ -325,8 +325,10 @@ labelled_enum!(StoredStackResolutionTier {
 
 labelled_enum!(StoredStackStepState {
     Pending => "pending",
+    Dispatching => "dispatching",
     Applied => "applied",
     Failed => "failed",
+    Uncertain => "uncertain",
     RolledBack => "rolled_back",
     Skipped => "skipped",
 });

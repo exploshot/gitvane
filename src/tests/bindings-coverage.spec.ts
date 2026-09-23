@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
+import { registeredCommandPaths, rustTokens } from '@/tests/support/rustSource'
+import type { RustToken } from '@/tests/support/rustSource'
 
 const BASELINE_COMMAND_COUNT = 55
 const REVIEW_ANALYSIS_COMMANDS = [
@@ -18,7 +20,6 @@ const ROOT = process.cwd()
 const REGISTRY_PATH = 'src-tauri/src/lib.rs'
 const BINDINGS_PATH = 'src/types/generated/bindings.ts'
 const IDENTIFIER = /^[A-Za-z_][A-Za-z_0-9]*$/
-const CLOSERS: Record<string, string> = { '(': ')', '[': ']', '{': '}' }
 const PRIMITIVES: Record<string, string> = {
   String: 'string', bool: 'boolean', u8: 'number', u16: 'number',
   u32: 'number', u64: 'number', usize: 'number', i8: 'number',
@@ -26,7 +27,7 @@ const PRIMITIVES: Record<string, string> = {
   f32: 'number', f64: 'number',
 }
 
-type Token = string | { open: string; children: Token[] }
+type Token = RustToken
 type Parameter = { name: string; type: string }
 type Signature = { name: string; parameters: Parameter[]; returns: string }
 
@@ -50,61 +51,6 @@ function group(token: Token | undefined, open: string): Token[] {
   return token.children
 }
 
-function rustTokens(source: string): Token[] {
-  let offset = 0
-  function parse(close?: string): Token[] {
-    const tokens: Token[] = []
-    while (offset < source.length) {
-      const rest = source.slice(offset)
-      const whitespace = /^\s+/.exec(rest)
-      if (whitespace) { offset += whitespace[0].length; continue }
-      if (rest.startsWith('//')) {
-        const end = source.indexOf('\n', offset)
-        offset = end < 0 ? source.length : end
-        continue
-      }
-      if (rest.startsWith('/*')) {
-        let depth = 1
-        offset += '/*'.length
-        while (depth > 0 && offset < source.length) {
-          if (source.startsWith('/*', offset)) { depth++; offset += '/*'.length }
-          else if (source.startsWith('*/', offset)) { depth--; offset += '*/'.length }
-          else offset++
-        }
-        if (depth !== 0) throw new Error('Unterminated Rust comment')
-        continue
-      }
-      const raw = /^r(#+)?"/.exec(rest)
-      if (raw) {
-        const hashes = raw[1] ?? ''
-        const terminator = `"${hashes}`
-        const end = source.indexOf(terminator, offset + raw[0].length)
-        if (end < 0) throw new Error('Unterminated Rust raw string')
-        tokens.push(source.slice(offset, end + terminator.length))
-        offset = end + terminator.length
-        continue
-      }
-      const literal = /^(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])')/s.exec(rest)
-      if (literal) { tokens.push(literal[0]); offset += literal[0].length; continue }
-      const character = source[offset]
-      if (character === close) { offset++; return tokens }
-      if (Object.values(CLOSERS).includes(character)) throw new Error(`Unexpected ${character}`)
-      if (Object.hasOwn(CLOSERS, character)) {
-        offset++
-        tokens.push({ open: character, children: parse(CLOSERS[character]) })
-        continue
-      }
-      const atom = /^(?:'[A-Za-z_][A-Za-z_0-9]*|[A-Za-z_][A-Za-z_0-9]*|::|->|.)/s.exec(rest)
-      const token = required(atom?.[0], 'Rust token')
-      tokens.push(token)
-      offset += token.length
-    }
-    if (close) throw new Error(`Unclosed ${close}`)
-    return tokens
-  }
-  return parse()
-}
-
 function splitArguments(tokens: Token[]): Token[][] {
   const parts: Token[][] = []
   let current: Token[] = []
@@ -122,34 +68,6 @@ function splitArguments(tokens: Token[]): Token[][] {
   if (depth !== 0) throw new Error('Unclosed Rust generic')
   if (current.length) parts.push(current)
   return parts
-}
-
-type CommandPath = { module: string[]; name: string }
-
-function registeredCommandPaths(source: string): CommandPath[] {
-  const invocations: Token[][] = []
-  function visit(tokens: Token[]) {
-    tokens.forEach((token, index) => {
-      if (token === 'collect_commands' && tokens[index + 1] === '!') {
-        const argument = tokens[index + 2]
-        if (typeof argument !== 'object') throw new Error('Missing command macro arguments')
-        invocations.push(argument.children)
-      }
-      if (typeof token === 'object') visit(token.children)
-    })
-  }
-  visit(rustTokens(source))
-  expect(invocations).toHaveLength(1)
-  return splitArguments(invocations[0]).map((path) => {
-    path.forEach((token, index) => {
-      if (typeof token !== 'string' || (index % 2 === 0 ? !IDENTIFIER.test(token) : token !== '::')) {
-        throw new Error(`Unsupported command path ${JSON.stringify(path)}`)
-      }
-    })
-    if (path.length % 2 !== 1) throw new Error('Incomplete command path')
-    const identifiers = path.filter((_, index) => index % 2 === 0).map(String)
-    return { module: identifiers.slice(0, -1), name: identifiers[identifiers.length - 1] }
-  })
 }
 
 function registeredCommands(source: string): string[] {

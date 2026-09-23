@@ -4,7 +4,7 @@ import { resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 import { STACK_REFUSAL_COPY, STACK_RESTACK_MAX_REPLAY_COMMITS } from '@/constants/stacks'
-import { camelCasedRustEnumVariants } from '@/tests/support/rustEnumVariants'
+import { camelCasedRustEnumVariants } from '@/tests/support/rustSource'
 
 const ROOT = process.cwd()
 const REFUSAL_PATH = 'src-tauri/src/error/refusal.rs'
@@ -48,6 +48,7 @@ describe('STACK_REFUSAL_COPY', () => {
   // see NGG-458: retain distinct explanations for reparent-specific failures.
   it('gives every reparent refusal the Rust enum declares its own distinct copy', () => {
     const declared = camelCasedRustEnumVariants(read(REFUSAL_PATH), REFUSAL_ENUM)
+    expect(declared.length).toBeGreaterThan(0)
     const declaredReparent = declared.filter((variant) => variant.startsWith(REPARENT_PREFIX))
     expect(declaredReparent).toHaveLength(EXPECTED_REPARENT_REFUSAL_COUNT)
 

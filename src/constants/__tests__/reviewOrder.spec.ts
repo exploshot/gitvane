@@ -15,7 +15,7 @@ import {
   REVIEW_SIGNAL_WEIGHTS,
   defaultReviewOrderRules,
 } from '@/constants/reviewOrder'
-import { camelCasedRustEnumVariants } from '@/tests/support/rustEnumVariants'
+import { camelCasedRustEnumVariants } from '@/tests/support/rustSource'
 
 const ROOT = process.cwd()
 const RULES_PATH = 'crates/shared-types/src/review_order.rs'

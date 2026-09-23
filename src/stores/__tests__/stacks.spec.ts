@@ -837,7 +837,10 @@ describe('useStacksStore', () => {
     expect(await store.refreshStaleCheckouts(repoPath, operationId)).toBe(false)
 
     expect(store.stateFor(repoPath).checkoutRefresh).toBeNull()
-    expect(store.stateFor(repoPath).checkoutRefreshError?.refusal?.reason).toBe('stackCheckoutRefreshNothingStale')
+    expect(store.stateFor(repoPath).checkoutRefreshError?.refusal).toEqual({
+      kind: 'stack',
+      reason: 'stackCheckoutRefreshNothingStale',
+    })
     expect(isStaleCheckoutRefusal(store.stateFor(repoPath).restoreError)).toBe(true)
   })
 

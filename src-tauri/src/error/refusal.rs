@@ -28,6 +28,7 @@ pub enum IpcRefusal {
     Stack {
         reason: IpcStackRefusal,
     },
+    #[serde(rename_all = "camelCase")]
     StackCheckoutRefreshFailed {
         completed_paths: Vec<String>,
         failed_path: String,

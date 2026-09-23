@@ -361,15 +361,20 @@ pub struct HttpResponse {
 pub struct TransportFault {
     pub failure: ConnectionFailure,
     pub error: Error,
+    pub delivery: WriteDelivery,
 }
 
 impl TransportFault {
     pub fn new(failure: ConnectionFailure) -> Self {
-        Self { failure, error: provider_error(failure) }
+        Self::with_delivery(failure, WriteDelivery::Unconfirmed)
+    }
+
+    pub fn with_delivery(failure: ConnectionFailure, delivery: WriteDelivery) -> Self {
+        Self { failure, error: provider_error(failure), delivery }
     }
 
     pub fn with_error(failure: ConnectionFailure, error: Error) -> Self {
-        Self { failure, error }
+        Self { failure, error, delivery: WriteDelivery::Unconfirmed }
     }
 }
 
@@ -378,11 +383,12 @@ pub type TransportResult = std::result::Result<HttpResponse, TransportFault>;
 struct Attempted {
     response: HttpResponse,
     post_commit_fault: Option<Error>,
+    delivery: WriteDelivery,
 }
 
 impl Attempted {
-    fn clean(response: HttpResponse) -> Self {
-        Self { response, post_commit_fault: None }
+    fn clean(response: HttpResponse, delivery: WriteDelivery) -> Self {
+        Self { response, post_commit_fault: None, delivery }
     }
 }
 
@@ -450,8 +456,11 @@ impl ReqwestTransport {
 impl HttpTransport for ReqwestTransport {
     fn send(&self, request: Request) -> ResponseFuture<'_> {
         Box::pin(async move {
-            let mut response =
-                self.client.execute(request).await.map_err(|error| transport_fault(&error))?;
+            let mut response = self
+                .client
+                .execute(request)
+                .await
+                .map_err(|error| transport_fault(&error, false))?;
             if response.content_length().is_some_and(|size| size > MAX_RESPONSE_BYTES as u64) {
                 return Err(oversized_response());
             }
@@ -459,7 +468,7 @@ impl HttpTransport for ReqwestTransport {
             let headers = response.headers().clone();
             let mut body = Vec::new();
             while let Some(chunk) =
-                response.chunk().await.map_err(|error| transport_fault(&error))?
+                response.chunk().await.map_err(|error| transport_fault(&error, true))?
             {
                 if body.len() + chunk.len() > MAX_RESPONSE_BYTES {
                     return Err(oversized_response());
@@ -910,7 +919,7 @@ impl ApiClient {
             Err(refused) => return write_outcome_for(refused),
         };
         let response = attempted.response;
-        if status_delivery(response.status) == WriteDelivery::Unconfirmed {
+        if !response.status.is_success() && attempted.delivery == WriteDelivery::Unconfirmed {
             return Ok(WriteOutcome::uncertain());
         }
         self.check_status(&response)
@@ -1068,21 +1077,22 @@ impl ApiClient {
                 .map_err(|error| refused(error, delivery))?;
             if let RateLimitStatus::Limited { retry_in_seconds, .. } = pre_flight.status {
                 let error = rate_limited(&provider, retry_in_seconds, &pre_flight.header_faults);
-                return Err(refused(error, WriteDelivery::NeverSent));
+                return Err(refused(error, delivery));
             }
             let request = self
                 .signed_request(&method, &url, body.as_ref(), conditional)
                 .await
-                .map_err(|error| refused(error, WriteDelivery::NeverSent))?;
+                .map_err(|error| refused(error, delivery))?;
             let response = match self.transport.send(request).await {
                 Ok(response) => response,
                 Err(fault) => {
                     rate_limited_active = false;
-                    delivery = fault.failure.delivery();
+                    let attempt_delivery = fault.delivery;
+                    delivery = delivery.across(attempt_delivery);
                     let context = RetryContext {
                         method: &classify,
                         failure: fault.failure,
-                        delivery,
+                        delivery: attempt_delivery,
                         advice: RetryAdvice::Absent,
                         budget,
                     };
@@ -1095,7 +1105,8 @@ impl ApiClient {
                     }
                 }
             };
-            delivery = status_delivery(response.status);
+            let attempt_delivery = status_delivery(response.status);
+            delivery = delivery.across(attempt_delivery);
             let Some(failure) = classify_conditional_response(
                 response.status,
                 &response.headers,
@@ -1103,14 +1114,14 @@ impl ApiClient {
                 validator_sent,
             ) else {
                 let post_commit_fault = self.observe_delivery(&response).err();
-                return Ok(Attempted { response, post_commit_fault });
+                return Ok(Attempted { response, post_commit_fault, delivery });
             };
             let verdict =
                 self.observe_delivery(&response).map_err(|error| refused(error, delivery))?;
             rate_limited_active = failure == ConnectionFailure::RateLimited
                 || matches!(verdict.status, RateLimitStatus::Limited { .. });
             if !failure.retryable() {
-                return Ok(Attempted::clean(response));
+                return Ok(Attempted::clean(response, delivery));
             }
             let advice = match verdict.status {
                 RateLimitStatus::Limited { retry_in_seconds, clamped, .. } => {
@@ -1123,12 +1134,18 @@ impl ApiClient {
                 }
                 RateLimitStatus::Available { .. } => RetryAdvice::Absent,
             };
-            let context = RetryContext { method: &classify, failure, delivery, advice, budget };
+            let context = RetryContext {
+                method: &classify,
+                failure,
+                delivery: attempt_delivery,
+                advice,
+                budget,
+            };
             match schedule.wait_for_retry(context).await {
                 Err(error) => return Err(refused(error, delivery)),
                 Ok(RetryDecision::Retry { .. }) => continue,
                 Ok(RetryDecision::GiveUp { reason: RetryStop::UnsafeToRepeat }) => {
-                    return Ok(Attempted::clean(response));
+                    return Ok(Attempted::clean(response, delivery));
                 }
                 Ok(RetryDecision::GiveUp { reason }) => {
                     let mut detail = reason.detail().to_string();
@@ -1345,8 +1362,10 @@ fn oversized_response() -> TransportFault {
     TransportFault::with_error(ConnectionFailure::Protocol, invalid(OVERSIZED_RESPONSE))
 }
 
-fn transport_fault(error: &reqwest::Error) -> TransportFault {
-    TransportFault::new(classify_transport(&ErrorSignature::from_transport_error(error)))
+fn transport_fault(error: &reqwest::Error, response_received: bool) -> TransportFault {
+    let signature = ErrorSignature::from_transport_error(error);
+    let failure = classify_transport(&signature);
+    TransportFault::with_delivery(failure, signature.delivery(response_received))
 }
 
 fn transport_error(error: &reqwest::Error) -> Error {

@@ -205,7 +205,13 @@ fn bound_for<'a>(
         rejected(StackRejection::StackSubmissionProviderAccountUnavailable {
             account_id: binding.account_id.clone(),
         })
+        .with_dispatch_phase(DispatchPhase::PreSend)
     })
+}
+
+fn step_mismatch() -> Error {
+    Error::Validation { reason: STEP_MISMATCH.to_string() }
+        .with_dispatch_phase(DispatchPhase::PreSend)
 }
 
 fn stack_member_state(state: StackPullRequestState) -> ProviderRequestState {
@@ -386,11 +392,9 @@ fn action_branch(action: &StackSubmissionAction) -> shared_errors::Result<String
         StackSubmissionAction::RetargetBase { branch_name, .. }
         | StackSubmissionAction::UnstackPullRequest { branch_name, .. }
         | StackSubmissionAction::AddToNativeStack { branch_name, .. } => branch_name.clone(),
-        StackSubmissionAction::CreateNativeStack { projected_chain, .. } => projected_chain
-            .bottom_to_top_branches
-            .first()
-            .cloned()
-            .ok_or_else(|| Error::Validation { reason: STEP_MISMATCH.to_string() })?,
+        StackSubmissionAction::CreateNativeStack { projected_chain, .. } => {
+            projected_chain.bottom_to_top_branches.first().cloned().ok_or_else(step_mismatch)?
+        }
     })
 }
 
@@ -403,8 +407,7 @@ fn planned_steps(
         .enumerate()
         .map(|(index, action)| {
             Ok(StackOperationStep {
-                ordinal: u32::try_from(index)
-                    .map_err(|_| Error::Validation { reason: STEP_MISMATCH.to_string() })?,
+                ordinal: u32::try_from(index).map_err(|_| step_mismatch())?,
                 branch_name: action_branch(action)?,
                 action: action_step(action, &preview.remote_name),
                 state: StackStepState::Pending,
@@ -653,7 +656,7 @@ fn submission_run_action(
                 .layers_bottom_to_top
                 .iter()
                 .find(|layer| layer.branch_name == *branch_name)
-                .ok_or_else(|| Error::Validation { reason: STEP_MISMATCH.to_string() })?;
+                .ok_or_else(step_mismatch)?;
             let result = block_on(bound.connection.adapter.retarget_change_request_base(
                 &bound.identity,
                 binding.change_request_number,
@@ -665,7 +668,7 @@ fn submission_run_action(
         StackSubmissionAction::UnstackPullRequest { binding, .. } => {
             let Some(StackProviderSyncStep::UnstackPullRequest { stack_number, .. }) = sync_step
             else {
-                return Err(Error::Validation { reason: STEP_MISMATCH.to_string() });
+                return Err(step_mismatch());
             };
             let bound = bound_for(repositories, binding)?;
             Ok(provider_outcome(
@@ -680,7 +683,7 @@ fn submission_run_action(
         StackSubmissionAction::AddToNativeStack { binding, .. } => {
             let Some(StackProviderSyncStep::AddToNativeStack { stack_number, .. }) = sync_step
             else {
-                return Err(Error::Validation { reason: STEP_MISMATCH.to_string() });
+                return Err(step_mismatch());
             };
             let bound = bound_for(repositories, binding)?;
             Ok(provider_outcome(
@@ -698,16 +701,14 @@ fn submission_run_action(
                 pull_requests_bottom_to_top,
             }) = sync_step
             else {
-                return Err(Error::Validation { reason: STEP_MISMATCH.to_string() });
+                return Err(step_mismatch());
             };
-            let binding = bindings
-                .first()
-                .ok_or_else(|| Error::Validation { reason: STEP_MISMATCH.to_string() })?;
+            let binding = bindings.first().ok_or_else(step_mismatch)?;
             let bound = bound_for(repositories, binding)?;
             if binding.provider != repository.provider
                 || binding.remote_repository_id != repository.remote_repository_id
             {
-                return Err(Error::Validation { reason: STEP_MISMATCH.to_string() });
+                return Err(step_mismatch());
             }
             Ok(provider_outcome(
                 block_on(
@@ -811,8 +812,7 @@ pub async fn confirm_stack_submission_impl(
                         reason: SUBMISSION_INTERRUPTED.to_string(),
                     });
                 }
-                let ordinal = u32::try_from(index)
-                    .map_err(|_| Error::Validation { reason: STEP_MISMATCH.to_string() })?;
+                let ordinal = u32::try_from(index).map_err(|_| step_mismatch())?;
                 let sync_step = if matches!(action, StackSubmissionAction::LeasePush { .. }) {
                     None
                 } else {

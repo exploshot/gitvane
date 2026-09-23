@@ -77,7 +77,14 @@ fn dispatch_phase_classifies_pre_send_post_send_and_unknown_errors() {
     .with_dispatch_phase(DispatchPhase::PostSend);
     assert!(matches!(classify_action_error(push_refusal, &action), ActionResult::Rejected(_)));
 
-    let unknown = Error::Validation { reason: STEP_MISMATCH.to_string() };
+    assert!(matches!(classify_action_error(step_mismatch(), &action), ActionResult::Rejected(_)));
+    let binding = stack().nodes[0].provider_binding.clone().unwrap();
+    let repositories = BoundRepositories::new();
+    assert!(matches!(
+        bound_for(&repositories, &binding),
+        Err(Error::Dispatch { phase: DispatchPhase::PreSend, .. })
+    ));
+    let unknown = Error::Validation { reason: SUBMISSION_UNCERTAIN.to_string() };
     assert!(matches!(classify_action_error(unknown, &action), ActionResult::Uncertain));
     let unknown_answer = Error::ProviderResponse {
         provider: "github".to_string(),

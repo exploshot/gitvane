@@ -11,6 +11,7 @@ use providers::transport::backoff::{
 use providers::transport::diagnostics::{ConnectionFailure, WriteDelivery};
 use providers::transport::jitter::Jitter;
 use providers::transport::rate_limit::{RetryAdvice, MAX_RETRY_AFTER_SECONDS};
+use providers::transport::TransportFault;
 use reqwest::Method;
 use shared_errors::Result;
 
@@ -168,36 +169,17 @@ fn only_idempotent_methods_may_repeat_a_request_that_reached_the_provider() {
 }
 
 #[test]
-fn a_connection_failure_states_whether_the_request_left_the_client() {
-    let expectations: Vec<(ConnectionFailure, WriteDelivery)> = vec![
-        (ConnectionFailure::Dns, WriteDelivery::NeverSent),
-        (ConnectionFailure::Trust, WriteDelivery::NeverSent),
-        (ConnectionFailure::Proxy, WriteDelivery::NeverSent),
-        (ConnectionFailure::Routing, WriteDelivery::NeverSent),
-        (ConnectionFailure::Timeout, WriteDelivery::Unconfirmed),
-        (ConnectionFailure::Protocol, WriteDelivery::Unconfirmed),
-        (ConnectionFailure::ServerUnavailable, WriteDelivery::Unconfirmed),
-        (ConnectionFailure::Redirect, WriteDelivery::Answered),
-        (ConnectionFailure::Authentication, WriteDelivery::Answered),
-        (ConnectionFailure::Authorization, WriteDelivery::Answered),
-        (ConnectionFailure::RateLimited, WriteDelivery::Rejected),
-        (ConnectionFailure::UnsupportedVersion, WriteDelivery::Answered),
-        (ConnectionFailure::Unclassified, WriteDelivery::Unconfirmed),
-    ];
+fn a_connection_failure_alone_does_not_prove_delivery() {
     let mut listed: Vec<usize> =
-        expectations.iter().map(|(failure, _)| failure_index(*failure)).collect();
+        ALL_FAILURES.iter().map(|failure| failure_index(*failure)).collect();
+    assert!(!listed.is_empty());
     assert!(contiguous(&mut listed), "the delivery table skips or repeats a failure");
-    assert_eq!(listed.len(), ALL_FAILURES.len(), "the delivery table misses a failure");
-    let mut classes: Vec<usize> =
-        expectations.iter().map(|(_, delivery)| delivery_index(*delivery)).collect();
-    assert!(contiguous(&mut classes), "the delivery table skips a delivery class");
-    assert_eq!(classes.len(), ALL_DELIVERIES.len(), "the delivery table misses a delivery class");
-    let wrong: Vec<&ConnectionFailure> = expectations
+    let wrong: Vec<ConnectionFailure> = ALL_FAILURES
         .iter()
-        .filter(|(failure, delivery)| failure.delivery() != *delivery)
-        .map(|(failure, _)| failure)
+        .copied()
+        .filter(|failure| TransportFault::new(*failure).delivery != WriteDelivery::Unconfirmed)
         .collect();
-    assert!(wrong.is_empty(), "misclassified deliveries: {wrong:?}");
+    assert!(wrong.is_empty(), "delivery inferred from diagnostic class: {wrong:?}");
 }
 
 #[test]

@@ -131,7 +131,6 @@ impl From<&shared_errors::Error> for IpcError {
             _ => None,
         };
         let code = match err {
-            shared_errors::Error::Dispatch { source, .. } => Self::from(source.as_ref()).code,
             shared_errors::Error::Repo { .. } => IpcErrorCode::Repo,
             shared_errors::Error::Git { .. } => IpcErrorCode::Git,
             shared_errors::Error::Diff { .. } => IpcErrorCode::Diff,

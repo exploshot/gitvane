@@ -96,7 +96,8 @@ impl Adapter {
             Self::GitLab(_) => Err(Error::Provider {
                 provider: identity::ProviderKind::GitLab.label().to_string(),
                 detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
-            }),
+            }
+            .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)),
         }
     }
 
@@ -111,7 +112,8 @@ impl Adapter {
             Self::GitLab(_) => Err(Error::Provider {
                 provider: identity::ProviderKind::GitLab.label().to_string(),
                 detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
-            }),
+            }
+            .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)),
         }
     }
 
@@ -126,7 +128,8 @@ impl Adapter {
             Self::GitLab(_) => Err(Error::Provider {
                 provider: identity::ProviderKind::GitLab.label().to_string(),
                 detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
-            }),
+            }
+            .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)),
         }
     }
 

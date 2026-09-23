@@ -377,7 +377,28 @@ fn a_structural_timeout_outranks_a_text_marker_carried_by_the_request_url() {
         ConnectionFailure::Timeout,
         "a timed-out send must classify as Timeout even when the URL contains a trust marker"
     );
-    assert_eq!(ConnectionFailure::Timeout.delivery(), WriteDelivery::Unconfirmed);
+}
+
+#[test]
+fn text_markers_never_prove_a_request_was_not_sent() {
+    let markers = [
+        ("tlsv1 alert internal error", ConnectionFailure::Trust),
+        ("certificate verify failed", ConnectionFailure::Trust),
+        ("proxy tunnel", ConnectionFailure::Proxy),
+        ("dns lookup", ConnectionFailure::Dns),
+    ];
+    let mut checked = 0;
+    for (chain, expected_failure) in markers {
+        let signature = ErrorSignature { chain: chain.to_string(), ..Default::default() };
+        assert_eq!(classify_transport(&signature), expected_failure);
+        assert_eq!(signature.delivery(false), WriteDelivery::Unconfirmed);
+        assert_eq!(signature.delivery(true), WriteDelivery::Unconfirmed);
+        checked += 1;
+    }
+    assert!(checked > 0);
+    let connect = ErrorSignature { connect: true, ..Default::default() };
+    assert_eq!(connect.delivery(false), WriteDelivery::NeverSent);
+    assert_eq!(connect.delivery(true), WriteDelivery::Unconfirmed);
 }
 
 #[tokio::test]
@@ -414,7 +435,6 @@ async fn a_mid_flight_failure_is_not_classified_from_the_request_url() {
         ConnectionFailure::Unclassified,
         "a mid-flight failure must not be classified from marker text embedded in the request url"
     );
-    assert_eq!(ConnectionFailure::Unclassified.delivery(), WriteDelivery::Unconfirmed);
 }
 
 #[test]
@@ -635,8 +655,10 @@ async fn github_review_submission_is_pinned_to_the_inspected_head() {
 
 #[tokio::test]
 async fn a_never_sent_write_is_a_definite_error_not_uncertain() {
-    let transport =
-        ScriptedTransport::new(vec![Err(TransportFault::new(ConnectionFailure::Trust))]);
+    let transport = ScriptedTransport::new(vec![Err(TransportFault::with_delivery(
+        ConnectionFailure::Trust,
+        WriteDelivery::NeverSent,
+    ))]);
     let client =
         client(account_scope(ProviderKind::GitLab, Deployment::Cloud, "1"), transport.clone());
     assert!(matches!(
@@ -651,7 +673,7 @@ async fn a_never_sent_write_is_a_definite_error_not_uncertain() {
 #[tokio::test]
 async fn answered_write_errors_carry_post_send_phase() {
     let statuses = [StatusCode::BAD_REQUEST, StatusCode::REQUEST_TIMEOUT];
-    assert!(!statuses.is_empty());
+    let mut checked = 0;
     for status in statuses {
         let transport = ScriptedTransport::new(vec![response_with(status, &[])]);
         let client =
@@ -661,7 +683,9 @@ async fn answered_write_errors_carry_post_send_phase() {
             .await;
         assert!(matches!(outcome, Err(Error::Dispatch { phase: DispatchPhase::PostSend, .. })));
         transport.assert_exhausted(1);
+        checked += 1;
     }
+    assert!(checked > 0);
 }
 
 #[tokio::test]
@@ -692,7 +716,7 @@ async fn a_rate_limited_write_is_retried_then_surfaces_a_definite_error() {
 #[tokio::test]
 async fn a_write_refused_before_it_left_the_client_is_retried() {
     let transport = ScriptedTransport::new(vec![
-        Err(TransportFault::new(ConnectionFailure::Routing)),
+        Err(TransportFault::with_delivery(ConnectionFailure::Routing, WriteDelivery::NeverSent)),
         response(json!({"id": 1})),
     ]);
     let client =
@@ -709,6 +733,65 @@ async fn a_write_refused_before_it_left_the_client_is_retried() {
         .unwrap();
     assert!(matches!(outcome, WriteOutcome::Confirmed(_)));
     transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn a_timeout_before_connect_failures_keeps_the_write_uncertain() {
+    let replies: Vec<TransportResult> =
+        std::iter::once(Err(TransportFault::new(ConnectionFailure::Timeout)))
+            .chain((1..MAX_RETRY_ATTEMPTS).map(|_| {
+                Err(TransportFault::with_delivery(
+                    ConnectionFailure::Routing,
+                    WriteDelivery::NeverSent,
+                ))
+            }))
+            .collect();
+    assert!(replies.len() > 1);
+    let transport = ScriptedTransport::new(replies);
+    let client = client(
+        account_scope(ProviderKind::GitLab, Deployment::Cloud, "retry-delivery"),
+        transport.clone(),
+    )
+    .with_retry_environment(
+        Arc::new(RateLimitLedger::new().unwrap()),
+        RetryTestClock::new(),
+        Arc::new(StillSleeper),
+        Arc::new(ZeroJitter),
+    );
+    let outcome = client
+        .put(&["projects", "42", "merge_requests", "7"], json!({"target_branch":"main"}))
+        .await;
+    assert!(matches!(outcome, Ok(WriteOutcome::Uncertain { .. })));
+    transport.assert_exhausted(MAX_RETRY_ATTEMPTS as usize);
+}
+
+#[tokio::test]
+async fn a_timeout_before_a_provider_refusal_keeps_the_write_uncertain() {
+    let statuses = [StatusCode::BAD_REQUEST, StatusCode::TOO_MANY_REQUESTS];
+    let mut checked = 0;
+    for status in statuses {
+        let transport = ScriptedTransport::new(vec![
+            Err(TransportFault::new(ConnectionFailure::Timeout)),
+            response_with(status, &[]),
+        ]);
+        let client = client(
+            account_scope(ProviderKind::GitLab, Deployment::Cloud, "retry-refusal"),
+            transport.clone(),
+        )
+        .with_retry_environment(
+            Arc::new(RateLimitLedger::new().unwrap()),
+            RetryTestClock::new(),
+            Arc::new(StillSleeper),
+            Arc::new(ZeroJitter),
+        );
+        let outcome = client
+            .put(&["projects", "42", "merge_requests", "7"], json!({"target_branch":"main"}))
+            .await;
+        assert!(matches!(outcome, Ok(WriteOutcome::Uncertain { .. })));
+        transport.assert_exhausted(2);
+        checked += 1;
+    }
+    assert!(checked > 0);
 }
 
 #[tokio::test]

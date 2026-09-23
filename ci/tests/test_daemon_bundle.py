@@ -195,13 +195,21 @@ class DaemonBundleExport(unittest.TestCase):
                 gate.parent.mkdir(parents=True)
                 gate.write_text((ROOT / 'tools/ci/gate.py').read_text())
                 exporter = directory / 'exporter'
-                exporter.write_text("#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_text('new')\nmode=os.environ['EXPORT_MODE']\nif mode=='failed': sys.exit(1)\nif mode=='valid': (output/'manifest.json').write_text('new manifest')\n")
+                exporter.write_text("#!/usr/bin/env python3\nimport os,sys\nfrom pathlib import Path\noutput=Path(next(arg.split('=',1)[1] for arg in sys.argv if arg.startswith('--path=')))\noutput.mkdir()\n(output/'gitvane-daemon').write_text('new')\nmode=os.environ['EXPORT_MODE']\nPath('export-ran').write_text(mode)\nif mode=='failed': sys.exit(1)\nif mode=='valid': (output/'manifest.json').write_text('new manifest')\n")
                 exporter.chmod(0o700)
+                binary = directory / 'bin'
+                binary.mkdir()
+                nix = binary / 'nix'
+                nix.write_text('#!/bin/sh\nexit 99\n')
+                nix.chmod(0o700)
                 lock = directory / 'gate.lock'
                 result = subprocess.run(['make',
                     'daemon-bundle', f'DAEMON_TARGET={TARGET}', f'DAGGER_RUN={exporter}',
                     f'GATE_LOCK={lock}', 'GATE_RAW_LOG=unused'], cwd=directory,
-                    env={**os.environ, 'EXPORT_MODE': mode}, capture_output=True, text=True)
+                    env={**os.environ, 'EXPORT_MODE': mode,
+                         'PATH': str(binary) + os.pathsep + os.environ['PATH']},
+                    capture_output=True, text=True)
+                self.assertEqual((directory / 'export-ran').read_text(), mode, result.stderr)
                 self.assertEqual(result.returncode == 0, mode == 'valid', result.stderr)
                 self.assertFalse(lock.exists(), result.stderr)
                 self.assertEqual((destination / 'gitvane-daemon').read_text(), 'new' if mode == 'valid' else 'previous')

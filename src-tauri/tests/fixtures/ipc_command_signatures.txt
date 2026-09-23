@@ -1,0 +1,226 @@
+async listIssueTrackerConnections() : Promise<Result<TrackerConnection[], IpcError>> {
+async connectIssueTracker(connection: TrackerConnection, accessToken: string) : Promise<Result<TrackerConnectOutcome, IpcError>> {
+async disconnectIssueTracker(connection: TrackerConnection) : Promise<Result<null, IpcError>> {
+async getIssueTrackerBindings(repoPath: string) : Promise<Result<RepositoryTrackerBinding[], IpcError>> {
+async putIssueTrackerBinding(binding: RepositoryTrackerBinding) : Promise<Result<null, IpcError>> {
+async removeIssueTrackerBinding(repoPath: string, connectionId: string) : Promise<Result<null, IpcError>> {
+async getIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {
+async getIssueTrackerAsset(repoPath: string, connectionId: string, issueId: string, assetId: string) : Promise<Result<number[], IpcError>> {
+async openIssueTrackerIssue(repoPath: string, connectionId: string, issueId: string) : Promise<Result<null, IpcError>> {
+async connectProvider(request: ProviderConnectRequest) : Promise<Result<ProviderAccountView, IpcError>> {
+async listProviderAccounts() : Promise<Result<ProviderAccountListing, IpcError>> {
+async disconnectProvider(connectionId: string) : Promise<Result<null, IpcError>> {
+async listProviderRepositories(connectionId: string, cursor: string | null) : Promise<Result<ProviderRepositoryPage, IpcError>> {
+async mapProviderRepository(connectionId: string, fullPath: string) : Promise<Result<ProviderRepository, IpcError>> {
+async listProviderChangeRequests(repository: ProviderRepository, cursor: string | null) : Promise<Result<ProviderChangeRequestPage, IpcError>> {
+async getProviderReview(repository: ProviderRepository, number: number) : Promise<Result<ProviderReviewDetail, IpcError>> {
+async loadProviderReviewPage(repository: ProviderRepository, number: number, expectedHead: string, section: ProviderReviewSection, cursor: string) : Promise<Result<ProviderReviewPage, IpcError>> {
+async submitProviderReview(request: ProviderReviewSubmit) : Promise<Result<ProviderReviewReceipt, IpcError>> {
+async getProviderJobLog(request: ProviderJobLogRequest) : Promise<Result<ProviderJobLog, IpcError>> {
+async syncPullRequests(repository: ProviderRepository) : Promise<Result<PrSyncSummary, IpcError>> {
+async listCachedPullRequests(repository: ProviderRepository, stateFilter: PrQueryState | null, page: number, limit: number) : Promise<Result<PrPageResponse, IpcError>> {
+async getPullRequestDetails(prId: string) : Promise<Result<NormalizedPullRequest, IpcError>> {
+async sweepPullRequestInbox() : Promise<Result<PrInboxSyncSummary, IpcError>> {
+async pollPullRequestInbox() : Promise<Result<PrInboxPollOutcome, IpcError>> {
+async listPullRequestInbox(request: PrInboxListRequest) : Promise<Result<PrInboxPage, IpcError>> {
+async listSavedPrInboxFilters() : Promise<Result<SavedPrInboxFilterPage, IpcError>> {
+async upsertSavedPrInboxFilter(filter: SavedPrInboxFilterInput) : Promise<Result<SavedPrInboxFilterDto, IpcError>> {
+async deleteSavedPrInboxFilter(filterId: string) : Promise<Result<null, IpcError>> {
+async reorderSavedPrInboxFilters(orderedIds: string[]) : Promise<Result<null, IpcError>> {
+async getPrInboxLastUsedFilter() : Promise<Result<PrInboxLastUsedFilter | null, IpcError>> {
+async setPrInboxLastUsedFilter(lastUsed: PrInboxLastUsedFilter) : Promise<Result<PrInboxLastUsedFilter, IpcError>> {
+async listSavedPrViews(providerAccountId: string) : Promise<Result<SavedPrViewPage, IpcError>> {
+async upsertSavedPrView(providerAccountId: string, view: SavedPrViewInput) : Promise<Result<SavedPrViewDto, IpcError>> {
+async deleteSavedPrView(providerAccountId: string, viewId: string) : Promise<Result<null, IpcError>> {
+async reorderSavedPrViews(providerAccountId: string, orderedIds: string[]) : Promise<Result<null, IpcError>> {
+async previewSavedPrViewMatches(providerAccountId: string, filter: PrQuery) : Promise<Result<SavedPrViewMatchPreview, IpcError>> {
+async saveReviewDraft(draft: SaveReviewDraftRequest) : Promise<Result<ReviewDraftDto, IpcError>> {
+async deleteDraftComment(commentId: string) : Promise<Result<boolean, IpcError>> {
+async discardReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>> {
+async confirmReviewDraftSubmission(reviewDraftId: string) : Promise<Result<null, IpcError>> {
+async reopenUnconfirmedReviewDraft(reviewDraftId: string) : Promise<Result<null, IpcError>> {
+async submitReviewDraft(request: SubmitReviewDraftRequest) : Promise<Result<SubmitReviewDraftReceipt, IpcError>> {
+async reconcileReviewDraftAnchors(reviewDraftId: string, repoPath: string) : Promise<Result<ReconcileReviewDraftAnchorsResponse, IpcError>> {
+async computeAnchorContextHash(request: AnchorContextHashRequest) : Promise<Result<string, IpcError>> {
+async analyzePullRequest(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysis, IpcError>> {
+async getReviewAnalysis(review: WorkspaceReview, progress: TAURI_CHANNEL<ReviewRepositoryProgress>) : Promise<Result<ReviewAnalysis | null, IpcError>> {
+async setReviewDensity(request: SetReviewDensityRequest) : Promise<Result<ReviewDensity, IpcError>> {
+async getReviewDensity(providerAccountId: string) : Promise<Result<ReviewDensity | null, IpcError>> {
+async setReviewNodeExpanded(request: SetReviewNodeExpandedRequest) : Promise<Result<ReviewNodeId[], IpcError>> {
+async getReviewNodeExpansions(scope: ReviewAnalysisScope) : Promise<Result<ReviewNodeId[] | null, IpcError>> {
+async rankPullRequestInbox() : Promise<Result<InboxRanking, IpcError>> {
+async getReviewFileDiff(scope: ReviewAnalysisScope, fileId: string) : Promise<Result<DiffFile | null, IpcError>> {
+async setReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {
+async clearReviewMark(request: ReviewMarkRequest) : Promise<Result<ReviewMarkSet, IpcError>> {
+async listReviewMarks(review: WorkspaceReview, scope: ReviewAnalysisScope) : Promise<Result<ReviewMarkSet, IpcError>> {
+async createLocalPullRequest(request: CreateLocalPullRequestRequest) : Promise<Result<LocalPullRequestCreateOutcome, IpcError>> {
+async advanceLocalPullRequest(request: AdvanceLocalPullRequestHeadRequest) : Promise<Result<LocalPullRequestAdvanceOutcome, IpcError>> {
+async mergeLocalPullRequest(request: MergeLocalPullRequestRequest) : Promise<Result<MergeLocalPullRequestOutcome, IpcError>> {
+async openLocalPullRequest(request: OpenLocalPullRequestRequest) : Promise<Result<LocalPullRequestOpenOutcome, IpcError>> {
+async listLocalPullRequests(request: ListLocalPullRequestsRequest) : Promise<Result<LocalPullRequestListOutcome, IpcError>> {
+async readLocalPullRequestDiff(request: ReadLocalPullRequestDiffRequest) : Promise<Result<ReadLocalPullRequestDiffOutcome, IpcError>> {
+async createLocalReviewThread(request: CreateLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
+async replyLocalReviewThread(request: ReplyLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
+async resolveLocalReviewThread(request: ResolveLocalReviewThreadRequest) : Promise<Result<LocalReviewThreadMutationOutcome, IpcError>> {
+async listLocalReviewThreads(request: ListLocalReviewThreadsRequest) : Promise<Result<LocalReviewThreadListOutcome, IpcError>> {
+async listLocalCheckDefinitions(request: ListLocalCheckDefinitionsRequest) : Promise<Result<LocalCheckDefinition[], IpcError>> {
+async putLocalCheckDefinition(request: PutLocalCheckDefinitionRequest) : Promise<Result<null, IpcError>> {
+async removeLocalCheckDefinition(request: RemoveLocalCheckDefinitionRequest) : Promise<Result<boolean, IpcError>> {
+async runLocalChecks(request: RunLocalChecksRequest) : Promise<Result<RunLocalChecksOutcome, IpcError>> {
+async getLatestLocalCheckRun(request: GetLatestLocalCheckRunRequest) : Promise<Result<LocalCheckRun | null, IpcError>> {
+async getProviderOauthAvailability() : Promise<Result<ProviderOAuthAvailability, IpcError>> {
+async beginProviderSignIn(request: ProviderSignInRequest) : Promise<Result<ProviderSignInStatus, IpcError>> {
+async pollProviderSignIn(attemptId: string) : Promise<Result<ProviderSignInStatus, IpcError>> {
+async cancelProviderSignIn(attemptId: string) : Promise<Result<ProviderSignInStatus, IpcError>> {
+async openProviderSignInVerification(attemptId: string) : Promise<Result<null, IpcError>> {
+async getFeedbackKinds() : Promise<Result<FeedbackKind[], IpcError>> {
+async submitFeedback(draft: FeedbackDraft) : Promise<Result<FeedbackReceipt, IpcError>> {
+async getCommitGraph(repoPath: string, seedFilter: GraphSeedFilter | null) : Promise<Result<CommitNode[], IpcError>> {
+async getCommitIndexStatus(repoPath: string, seedFilter: GraphSeedFilter | null, retryFailed: boolean) : Promise<Result<HistoryIndexStatus, IpcError>> {
+async getCommitIndexProgress(repoPath: string, snapshot: string) : Promise<Result<HistoryIndexStatus, IpcError>> {
+async getCommitRange(repoPath: string, snapshot: string, start: number, count: number) : Promise<Result<CommitRange, IpcError>> {
+async getCommitPosition(repoPath: string, snapshot: string, sha: string) : Promise<Result<number | null, IpcError>> {
+async getCommitGraphPage(repoPath: string, request: GraphPageRequest, job: JobId) : Promise<Result<GraphPage, IpcError>> {
+async getJobProgress(job: JobId) : Promise<Result<JobProgress, IpcError>> {
+async cancelJob(request: JobCancelRequest) : Promise<Result<JobProgress, IpcError>> {
+async listBranches(repoPath: string) : Promise<Result<BranchRef[], IpcError>> {
+async checkoutBranch(repoPath: string, request: CheckoutRequest) : Promise<Result<CheckoutOutcome, IpcError>> {
+async getCommitIdentity(repoPath: string) : Promise<Result<CommitIdentity | null, IpcError>> {
+async createCommit(repoPath: string, request: CommitRequest) : Promise<Result<CommitOutcome, IpcError>> {
+async amendCommit(repoPath: string, request: CommitRequest) : Promise<Result<CommitOutcome, IpcError>> {
+async resetBranch(repoPath: string, request: ResetRequest) : Promise<Result<CommitOutcome, IpcError>> {
+async revertCommit(repoPath: string, request: RevertRequest) : Promise<Result<CommitOutcome, IpcError>> {
+async applyHistoryEdit(repoPath: string, edit: HistoryEdit) : Promise<Result<RebaseExecution, IpcError>> {
+async previewDestructiveOperation(repoPath: string, operation: DestructiveOperation) : Promise<Result<OperationConsequence, IpcError>> {
+async createBranch(repoPath: string, request: BranchCreateRequest) : Promise<Result<null, IpcError>> {
+async deleteBranch(repoPath: string, request: BranchDeleteRequest) : Promise<Result<null, IpcError>> {
+async renameBranch(repoPath: string, request: BranchRenameRequest) : Promise<Result<null, IpcError>> {
+async setBranchUpstream(repoPath: string, request: BranchUpstreamRequest) : Promise<Result<null, IpcError>> {
+async createTag(repoPath: string, request: TagCreateRequest) : Promise<Result<TagCreateOutcome, IpcError>> {
+async listRemotes(repoPath: string) : Promise<Result<RemoteEntry[], IpcError>> {
+async fetchRemote(repoPath: string, request: FetchRequest) : Promise<Result<FetchOutcome, IpcError>> {
+async pushBranch(repoPath: string, request: PushRequest) : Promise<Result<PushOutcome, IpcError>> {
+async deleteRemoteBranch(repoPath: string, request: DeleteRemoteBranchRequest) : Promise<Result<DeleteRemoteBranchOutcome, IpcError>> {
+async openChangeRequestInBrowser(connectionId: string, remoteId: string, number: number) : Promise<Result<null, IpcError>> {
+async pullBranch(repoPath: string, request: PullRequest, job: JobId) : Promise<Result<PullOutcome, IpcError>> {
+async getRepositoryStatus(repoPath: string) : Promise<Result<RepositoryStatus, IpcError>> {
+async getRepositoryChangeToken(repoPath: string) : Promise<Result<string, IpcError>> {
+async watchRepository(repoPath: string, generation: number, tabId: string) : Promise<Result<RepositoryWatchSubscription, IpcError>> {
+async unwatchRepository(subscription: number, tabId: string) : Promise<Result<null, IpcError>> {
+async listSubmodules(repoPath: string, job: JobId) : Promise<Result<SubmoduleListing, IpcError>> {
+async inspectSubmodule(repoPath: string, submodulePath: string, job: JobId) : Promise<Result<SubmoduleInspection, IpcError>> {
+async initSubmodule(repoPath: string, submodulePath: string) : Promise<Result<null, IpcError>> {
+async syncSubmoduleUrl(repoPath: string, submodulePath: string) : Promise<Result<null, IpcError>> {
+async updateSubmoduleToRecordedCommit(repoPath: string, submodulePath: string) : Promise<Result<null, IpcError>> {
+async removeSubmodule(repoPath: string, submodulePath: string) : Promise<Result<null, IpcError>> {
+async listSubtrees(repoPath: string, job: JobId) : Promise<Result<SubtreeListing, IpcError>> {
+async addSubtree(repoPath: string, request: SubtreeAddRequest) : Promise<Result<SubtreeEntry, IpcError>> {
+async pullSubtree(repoPath: string, request: SubtreePullRequest) : Promise<Result<SubtreeEntry, IpcError>> {
+async listStashes(repoPath: string, job: JobId) : Promise<Result<StashListing, IpcError>> {
+async saveStash(repoPath: string, request: StashSaveRequest) : Promise<Result<StashEntry, IpcError>> {
+async applyStash(repoPath: string, request: StashApplyRequest) : Promise<Result<StashListing, IpcError>> {
+async popStash(repoPath: string, request: StashPopRequest) : Promise<Result<StashListing, IpcError>> {
+async dropStash(repoPath: string, request: StashDropRequest) : Promise<Result<StashListing, IpcError>> {
+async getDiff(repoPath: string, target: DiffTarget) : Promise<Result<DiffFile[], IpcError>> {
+async listDiffFiles(repoPath: string, target: DiffTarget) : Promise<Result<DiffFileSummary[], IpcError>> {
+async getDiffFile(repoPath: string, target: DiffTarget, path: string) : Promise<Result<DiffFile, IpcError>> {
+async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {
+async getDiffContext(repoPath: string, request: DiffContextRequest) : Promise<Result<DiffLine[], IpcError>> {
+async readWorkingFile(repoPath: string, path: string) : Promise<Result<WorkingFileRead, IpcError>> {
+async saveWorkingFile(repoPath: string, request: WorkingFileSaveRequest) : Promise<Result<WorkingFileSave, IpcError>> {
+async stageFile(repoPath: string, path: string) : Promise<Result<null, IpcError>> {
+async ignoreFile(repoPath: string, path: string) : Promise<Result<null, IpcError>> {
+async openWorkdirFile(repoPath: string, path: string) : Promise<Result<null, IpcError>> {
+async revealWorkdirFile(repoPath: string, path: string) : Promise<Result<null, IpcError>> {
+async unstageFile(repoPath: string, path: string) : Promise<Result<null, IpcError>> {
+async stageHunk(repoPath: string, selection: HunkSelection) : Promise<Result<null, IpcError>> {
+async unstageHunk(repoPath: string, selection: HunkSelection) : Promise<Result<null, IpcError>> {
+async discardHunk(repoPath: string, selection: HunkSelection) : Promise<Result<null, IpcError>> {
+async applyPatch(repoPath: string, request: PatchApplyRequest) : Promise<Result<PatchApplyOutcome, IpcError>> {
+async buildRebasePlan(repoPath: string, upstreamOid: string, headOid: string) : Promise<Result<RebasePlan, IpcError>> {
+async parseRebasePlan(repoPath: string, plan: RebasePlan) : Promise<Result<RebasePlan, IpcError>> {
+async executeRebasePlan(repoPath: string, plan: RebasePlan) : Promise<Result<RebaseExecution, IpcError>> {
+async continueRebasePlan(repoPath: string, pause: RebasePause) : Promise<Result<RebaseExecution, IpcError>> {
+async listRebaseRecoveries(repoPath: string) : Promise<Result<RebaseRecoveryListing, IpcError>> {
+async abortRebase(repoPath: string, pause: RebasePause) : Promise<Result<RebaseRecovery, IpcError>> {
+async getMergeConflicts(repoPath: string) : Promise<Result<MergeConflict[], IpcError>> {
+async resolveMergeConflicts(repoPath: string, resolutions: ConflictResolution[]) : Promise<Result<null, IpcError>> {
+async listWorktrees(repoPath: string) : Promise<Result<Worktree[], IpcError>> {
+async addWorktree(repoPath: string, name: string, worktreePath: string, branchName: string) : Promise<Result<WorktreeState, IpcError>> {
+async removeWorktree(repoPath: string, worktreePath: string) : Promise<Result<WorktreeState, IpcError>> {
+async removeWorktreeWithBranch(repoPath: string, request: WorktreeRemoveWithBranchRequest) : Promise<Result<WorktreeState, IpcError>> {
+async setWorktreeLock(repoPath: string, request: WorktreeLockRequest) : Promise<Result<WorktreeState, IpcError>> {
+async pruneWorktrees(repoPath: string) : Promise<Result<Worktree[], IpcError>> {
+async listAgentWorktreeLeases(repoPath: string) : Promise<Result<AgentWorktreeLease[], IpcError>> {
+async breakAgentWorktreeLease(repoPath: string, leaseId: string) : Promise<Result<null, IpcError>> {
+async listRemoteWorkerProfiles(repoPath: string) : Promise<Result<RemoteWorkerProfile[], IpcError>> {
+async launchRemoteWorker(repoPath: string, profileId: string, taskId: string, input: string) : Promise<Result<RemoteWorkerLaunch, IpcError>> {
+async getWorktreeState(repoPath: string, worktreePath: string) : Promise<Result<WorktreeState, IpcError>> {
+async getWorktreeViewState(repoPath: string) : Promise<Result<WorktreeViewRead, IpcError>> {
+async saveWorktreeViewState(view: WorktreeViewState) : Promise<Result<null, IpcError>> {
+async getRepositoryConfiguration(repoPath: string) : Promise<Result<RepositoryConfigurationRead, IpcError>> {
+async putRepositoryConfiguration(repoPath: string, configuration: RepositoryConfiguration) : Promise<Result<null, IpcError>> {
+async getAccountRegistry() : Promise<Result<AccountRegistry, IpcError>> {
+async putAccountRegistry(registry: AccountRegistry) : Promise<Result<null, IpcError>> {
+async getAppSettings() : Promise<Result<AppSettings, IpcError>> {
+async saveAppSettings(settings: AppSettings) : Promise<Result<null, IpcError>> {
+async getWorkspaceSession() : Promise<Result<WorkspaceSession | null, IpcError>> {
+async saveWorkspaceSession(session: WorkspaceSession) : Promise<Result<null, IpcError>> {
+async getStoreIdentity() : Promise<Result<StoreIdentity, IpcError>> {
+async getApplicationIdentity() : Promise<Result<ApplicationIdentity, IpcError>> {
+async openRepository() : Promise<Result<RepositoryEndpoint | null, IpcError>> {
+async listRepositoryGrants() : Promise<Result<RepositoryGrantList, IpcError>> {
+async revokeRepositoryGrant(identity: string) : Promise<Result<boolean, IpcError>> {
+async resolveRepositoryProviderLink(repoPath: string) : Promise<Result<ForwardRepositoryLinkOutcome, IpcError>> {
+async resolveLocalRepositoryForProviderRemote(remoteUrl: string) : Promise<Result<ReverseRepositoryLinkResolution, IpcError>> {
+async resolveRemoteBranchReview(request: ResolveRemoteBranchReviewRequest) : Promise<Result<ResolveRemoteBranchReviewResolution, IpcError>> {
+async resolveReviewTabRepository(connectionId: string, remoteId: string) : Promise<Result<ReviewTabRepositoryResolution, IpcError>> {
+async registerWindow() : Promise<Result<null, IpcError>> {
+async connect(intent: RemoteConnectIntent) : Promise<Result<RemoteConnectionCatalog, IpcError>> {
+async closeWindow() : Promise<Result<null, IpcError>> {
+async subscribeRemoteWorkerOutput(output: TAURI_CHANNEL<RemoteWorkerOutputEvent>) : Promise<Result<RemoteWorkerSubscription, IpcError>> {
+async acknowledgeRemoteWorkerOutput(subscription: number, delivered: number) : Promise<Result<null, IpcError>> {
+async listSshConfigHosts() : Promise<Result<SshConfigHosts, IpcError>> {
+async listRemoteDirectory(request: RemoteDirectoryRequest) : Promise<Result<RemoteDirectoryListing, IpcError>> {
+async remoteHostSpecs(request: RemoteHostSpecsRequest) : Promise<Result<RemoteHostSpecs, IpcError>> {
+async startRemoteClone(sessionId: string, incarnation: string, request: RemoteCloneRequest) : Promise<Result<CloneStartOutcome, IpcError>> {
+async cancelRemoteClone(sessionId: string, incarnation: string, jobId: string) : Promise<Result<CloneCancelOutcome, IpcError>> {
+async startLocalClone(request: RemoteCloneRequest) : Promise<Result<CloneStartOutcome, IpcError>> {
+async cancelLocalClone(jobId: string) : Promise<Result<CloneCancelOutcome, IpcError>> {
+async prepareRemoteDeploymentConsent(target: RemoteDeploymentTarget) : Promise<Result<RemoteDeploymentConsentRequest, IpcError>> {
+async grantRemoteDeploymentConsent(target: RemoteDeploymentTarget) : Promise<Result<RemoteDeploymentConsentGrant, IpcError>> {
+async revokeRemoteDeploymentConsent(target: RemoteDeploymentTarget) : Promise<Result<boolean, IpcError>> {
+async listRemoteDeploymentConsent() : Promise<Result<RemoteDeploymentConsentList, IpcError>> {
+async listStacksForRepository(repoPath: string) : Promise<Result<Stack[], IpcError>> {
+async getStack(repoPath: string, stackId: string) : Promise<Result<Stack, IpcError>> {
+async previewStackRestack(repoPath: string, stack: Stack) : Promise<Result<StackPreview, IpcError>> {
+async applyStackRestack(repoPath: string, stack: Stack, preview: StackPreview, job: JobId) : Promise<Result<StackOperation, IpcError>> {
+async previewStackSubmission(request: StackSubmissionPreviewRequest) : Promise<Result<StackSubmissionPreview, IpcError>> {
+async confirmStackSubmission(request: ConfirmStackSubmissionRequest, job: JobId) : Promise<Result<StackSubmissionReceipt, IpcError>> {
+async continueStackRestack(repoPath: string, operationId: string, branchName: string, job: JobId) : Promise<Result<StackOperation, IpcError>> {
+async skipStackRestackNode(repoPath: string, operationId: string, branchName: string, job: JobId) : Promise<Result<StackOperation, IpcError>> {
+async abortStackRestack(repoPath: string, operationId: string, job: JobId) : Promise<Result<StackOperation, IpcError>> {
+async restoreStackBackup(repoPath: string, operationId: string, job: JobId) : Promise<Result<StackBackupRestore, IpcError>> {
+async refreshStackRestoreCheckouts(repoPath: string, operationId: string, job: JobId) : Promise<Result<StackCheckoutRefresh, IpcError>> {
+async getStackOperation(repoPath: string, operationId: string) : Promise<Result<StackOperation, IpcError>> {
+async listIncompleteStackOperations(repoPath: string) : Promise<Result<StackOperation[], IpcError>> {
+async listRecoverableStackOperations(repoPath: string) : Promise<Result<StackOperation[], IpcError>> {
+async createStack(repoPath: string, stack: Stack) : Promise<Result<Stack, IpcError>> {
+async updateStack(repoPath: string, stack: Stack) : Promise<Result<Stack, IpcError>> {
+async deleteStack(repoPath: string, stackId: string) : Promise<Result<null, IpcError>> {
+async previewStackImport(repoPath: string, tool: ForeignStackTool) : Promise<Result<StackImportPreview | null, IpcError>> {
+async confirmStackImport(repoPath: string, tool: ForeignStackTool, preview: StackImportPreview, choices: StackMembershipChoice[]) : Promise<Result<StackImportOutcome, IpcError>> {
+async reconcileStack(repoPath: string, stack: Stack) : Promise<Result<StackReconciliation[], IpcError>> {
+async getStackProviderProjection(repoPath: string, stack: Stack) : Promise<Result<StackProviderProjection, IpcError>> {
+async getStackNavigationView(repoPath: string, stack: Stack, branchName: string) : Promise<Result<StackNavigationView, IpcError>> {
+async detectStackMerge(repoPath: string, parentTipOid: string, forkOid: string, upstreamTipOid: string, providerHint: StackMergeProviderHint) : Promise<Result<StackMergeDetection, IpcError>> {
+async reparentStackOntoMergedUpstream(repoPath: string, stackId: string, edge: StackEdge, upstreamBranch: string, recordedParentTipOid: string, detection: StackMergeDetection) : Promise<Result<Stack, IpcError>> {
+async classifyBranchHygiene(repoPath: string, baseRef: string) : Promise<Result<BranchHygieneReport, IpcError>> {
+async removeBranchAndWorktree(repoPath: string, baseRef: string, request: BranchRemovalRequest) : Promise<Result<BranchRemovalOutcome, IpcError>> {
+async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<BranchRemovalUndo, IpcError>> {
+async analyzeDependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope) : Promise<Result<DependencyInsightReport, IpcError>> {
+async getDependencyInsight(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, selector: DependencyInsightSelector) : Promise<Result<DependencyInsight, IpcError>> {
+async compareDependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope) : Promise<Result<DependencyComparison, IpcError>> {
+async getAdvisoryCorpusStatus() : Promise<Result<AdvisoryCorpusStatus, IpcError>> {
+async syncAdvisoryCorpus(request: SyncAdvisoryCorpusRequest) : Promise<Result<AdvisoryCorpusStatus, IpcError>> {
+async scanDependenciesOnline(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope) : Promise<Result<DependencyInsightReport, IpcError>> {

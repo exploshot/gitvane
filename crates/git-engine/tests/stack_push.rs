@@ -935,8 +935,8 @@ fn local_tip_drift_reports_the_expected_and_observed_tips() {
     assert!(matches!(
         result,
         Err(Error::Dispatch { phase: DispatchPhase::PreSend, source })
-            if matches!(*source, Error::Stack { reason: StackRejection::ExpectedTipMismatch { branch_name, expected_oid, observed_oid } }
-                if branch_name == BRANCH_A && expected_oid == original.to_string() && observed_oid == moved.to_string())
+            if matches!(&*source, Error::Stack { reason: StackRejection::ExpectedTipMismatch { branch_name, expected_oid, observed_oid } }
+                if branch_name == BRANCH_A && *expected_oid == original.to_string() && *observed_oid == moved.to_string())
     ));
     assert!(fixture.remote.find_reference(&branch_ref(BRANCH_A)).is_err());
 }

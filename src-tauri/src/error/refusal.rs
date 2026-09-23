@@ -381,7 +381,7 @@ impl From<&shared_errors::BranchHygieneRejection> for IpcBranchHygieneRefusal {
     }
 }
 
-// see NGG-374: mirrors shared_errors::StackRejection variant-for-variant.
+// see NGG-374, NGG-465: stack refusals include partial refresh failure.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "camelCase")]
 pub enum IpcStackRefusal {
@@ -465,6 +465,7 @@ pub enum IpcStackRefusal {
     ReparentParentBranchGoneUnmerged,
     CheckedOutBranchStale,
     StackCheckoutRefreshMainWorktree,
+    StackCheckoutRefreshFailed,
     StackCheckoutRefreshNothingStale,
 }
 
@@ -895,6 +896,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
             Some(IpcRefusal::DependencyInsights { reason: reason.into() })
         }
         shared_errors::Error::Stack { reason } => Some(IpcRefusal::Stack { reason: reason.into() }),
+        shared_errors::Error::StackCheckoutRefreshFailed { .. } => {
+            Some(IpcRefusal::Stack { reason: IpcStackRefusal::StackCheckoutRefreshFailed })
+        }
         shared_errors::Error::BranchHygiene { reason } => {
             Some(IpcRefusal::BranchHygiene { reason: reason.into() })
         }

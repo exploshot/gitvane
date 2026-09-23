@@ -43,6 +43,10 @@ const NOW_UNIX_MS: i64 = 1_700_000_000_000;
 const PAUSE_ROOT: &str = "restack-pauses";
 const LINKED_WORKTREE: &str = "linked-worktree";
 const LINKED_WORKTREE_NAME: &str = "linked";
+const FIRST_WORKTREE_NAME: &str = "refresh-first";
+const SECOND_WORKTREE_NAME: &str = "refresh-second";
+const RECREATED_CONTENT: &str = "user recreated this file\n";
+const TRUNK_REMOVAL_MESSAGE: &str = "remove tracked file";
 const TRUNK_CONTENT: &str = "trunk moved\n";
 const BRANCH_CONTENT: &str = "branch edit\n";
 const RESOLVED_CONTENT: &str = "resolved by hand\n";
@@ -591,17 +595,30 @@ fn path_absent(repo: &Repository, oid: Oid, path: &str) -> bool {
 }
 
 fn link_worktree(scenario: &Scenario, branch_name: &str) -> Repository {
+    link_named_worktree(scenario, branch_name, LINKED_WORKTREE_NAME, LINKED_WORKTREE)
+}
+
+fn link_named_worktree(
+    scenario: &Scenario,
+    branch_name: &str,
+    name: &str,
+    directory: &str,
+) -> Repository {
     let repo = scenario.repo();
     let branch = repo.find_branch(branch_name, git2::BranchType::Local).unwrap();
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
-    let path = scenario.fixture.root().join(LINKED_WORKTREE);
-    let worktree = repo.worktree(LINKED_WORKTREE_NAME, &path, Some(&options)).unwrap();
+    let path = scenario.fixture.root().join(directory);
+    let worktree = repo.worktree(name, &path, Some(&options)).unwrap();
     Repository::open_from_worktree(&worktree).unwrap()
 }
 
 fn unlink_worktree(scenario: &Scenario) {
-    let worktree = scenario.repo().find_worktree(LINKED_WORKTREE_NAME).unwrap();
+    unlink_named_worktree(scenario, LINKED_WORKTREE_NAME);
+}
+
+fn unlink_named_worktree(scenario: &Scenario, name: &str) {
+    let worktree = scenario.repo().find_worktree(name).unwrap();
     let mut options = git2::WorktreePruneOptions::new();
     options.valid(true).working_tree(true);
     worktree.prune(Some(&mut options)).unwrap();
@@ -901,6 +918,7 @@ fn restore_points(repo: &Repository) -> Vec<String> {
 
 fn completed_linear_restack(name: &str) -> (Scenario, StackOperation, StackPreview) {
     let scenario = linear_scenario(name);
+    assert!(!scenario.validated.ordered_nodes().is_empty());
     let preview = scenario.preview();
     let mut journal = RecordingJournal::default();
     let operation = apply_with(&scenario, &(), &mut journal).unwrap();
@@ -4588,6 +4606,147 @@ fn refresh_refuses_when_no_checkout_is_stale() {
         }
         other => panic!("expected a nothing-stale rejection: {other:?}"),
     }
+}
+
+#[test]
+fn refresh_refuses_the_callers_linked_checkout_through_a_canonical_alias() {
+    let (scenario, operation, _) = completed_linear_restack("refresh-caller-linked-alias");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    revert_ref(&scenario, BRANCH_C);
+    let alias = linked.workdir().unwrap().join(".");
+    let tracked = linked.workdir().unwrap().join(TRACKED_FILE);
+    let content_before = std::fs::read(&tracked).unwrap();
+    let index_path = linked.index().unwrap().path().unwrap().to_path_buf();
+    let index_before = std::fs::read(&index_path).unwrap();
+    let tip_before = tip(scenario.repo(), BRANCH_C);
+
+    let refused = refresh_stack_restore_checkouts(
+        alias.to_str().unwrap(),
+        &scenario.validated,
+        &operation,
+        &InFlight(Vec::new()),
+    )
+    .unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::StackCheckoutRefreshMainWorktree { branch_name, worktree_path } => {
+            assert_eq!(branch_name, BRANCH_C);
+            assert_eq!(
+                Path::new(&worktree_path).canonicalize().unwrap(),
+                alias.canonicalize().unwrap()
+            );
+        }
+        other => panic!("expected a caller checkout rejection: {other:?}"),
+    }
+    assert_eq!(std::fs::read(&tracked).unwrap(), content_before);
+    assert_eq!(std::fs::read(&index_path).unwrap(), index_before);
+    assert_eq!(tip(scenario.repo(), BRANCH_C), tip_before);
+    drop(linked);
+    unlink_worktree(&scenario);
+}
+
+#[test]
+fn refresh_refuses_recreated_untracked_content_at_a_removed_restore_path() {
+    let mut scenario = linear_scenario("refresh-recreated-untracked");
+    let parent = scenario.repo().find_commit(scenario.trunk).unwrap();
+    let mut builder = scenario.repo().treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    builder.remove(TRACKED_FILE).unwrap();
+    let tree = scenario.repo().find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    let new_trunk = scenario
+        .repo()
+        .commit(None, &signature, &signature, TRUNK_REMOVAL_MESSAGE, &tree, &[&parent])
+        .unwrap();
+    scenario.repo().reference(MAIN_REF, new_trunk, true, REF_LOG).unwrap();
+    scenario.trunk = new_trunk;
+    let preview = scenario.preview();
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert!(path_absent(scenario.repo(), proposed(&preview, BRANCH_C), TRACKED_FILE));
+    assert!(!path_absent(scenario.repo(), scenario.original(BRANCH_C), TRACKED_FILE));
+    let linked = link_worktree(&scenario, BRANCH_C);
+    revert_ref(&scenario, BRANCH_C);
+    let recreated = linked.workdir().unwrap().join(TRACKED_FILE);
+    std::fs::write(&recreated, RECREATED_CONTENT).unwrap();
+    let index_path = linked.index().unwrap().path().unwrap().to_path_buf();
+    let index_before = std::fs::read(&index_path).unwrap();
+
+    let refused = refresh(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::StackCheckoutRefreshNothingStale { .. } => {}
+        other => panic!("expected an untracked checkout refusal: {other:?}"),
+    }
+    assert_eq!(std::fs::read_to_string(&recreated).unwrap(), RECREATED_CONTENT);
+    assert_eq!(std::fs::read(&index_path).unwrap(), index_before);
+    drop(linked);
+    unlink_worktree(&scenario);
+}
+
+#[test]
+fn refresh_refuses_a_pruned_restacked_commit_without_blocking_restore() {
+    let (scenario, operation, preview) = completed_linear_restack("refresh-pruned-commit");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    revert_ref(&scenario, BRANCH_C);
+    let restacked = proposed(&preview, BRANCH_C);
+    let oid = restacked.to_string();
+    let loose_object = scenario.repo().path().join("objects").join(&oid[..2]).join(&oid[2..]);
+    assert!(loose_object.is_file());
+    std::fs::remove_file(&loose_object).unwrap();
+    let reopened = Repository::open(scenario.repo_path()).unwrap();
+    assert_eq!(reopened.find_commit(restacked).unwrap_err().code(), git2::ErrorCode::NotFound);
+
+    let refused = refresh(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match stack_rejection(refused) {
+        StackRejection::StackCheckoutRefreshNothingStale { .. } => {}
+        other => panic!("expected a missing-object refresh refusal: {other:?}"),
+    }
+    restore(&scenario, &scenario.validated, &operation).unwrap();
+    scenario.assert_refs_at_originals();
+    drop(linked);
+    unlink_worktree(&scenario);
+}
+
+#[test]
+fn refresh_reports_completed_paths_when_a_later_checkout_index_is_locked() {
+    let (scenario, operation, _) = completed_linear_restack("refresh-partial-index-lock");
+    let first = link_named_worktree(&scenario, BRANCH_B, FIRST_WORKTREE_NAME, FIRST_WORKTREE_NAME);
+    let second =
+        link_named_worktree(&scenario, BRANCH_C, SECOND_WORKTREE_NAME, SECOND_WORKTREE_NAME);
+    revert_ref(&scenario, BRANCH_B);
+    revert_ref(&scenario, BRANCH_C);
+    let first_path = first.workdir().unwrap().to_str().unwrap().to_string();
+    let second_path = second.workdir().unwrap().to_str().unwrap().to_string();
+    let index_lock = second.index().unwrap().path().unwrap().with_extension("lock");
+    std::fs::write(&index_lock, b"").unwrap();
+
+    let failed = refresh(&scenario, &scenario.validated, &operation).unwrap_err();
+
+    match failed {
+        Error::StackCheckoutRefreshFailed { branch, path, completed_paths, source } => {
+            assert_eq!(branch, BRANCH_C);
+            assert_eq!(path, second_path);
+            assert_eq!(completed_paths, vec![first_path.clone()]);
+            assert!(source.to_string().contains("stack_restack_refs"));
+            let message =
+                Error::StackCheckoutRefreshFailed { branch, path, completed_paths, source }
+                    .to_string();
+            assert!(message.contains(&first_path));
+            assert!(message.contains(&second_path));
+        }
+        other => panic!("expected a partial refresh failure: {other:?}"),
+    }
+    assert_eq!(
+        std::fs::read(first.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        file_at(scenario.repo(), scenario.original(BRANCH_B), TRACKED_FILE).as_bytes()
+    );
+    std::fs::remove_file(index_lock).unwrap();
+    drop(first);
+    drop(second);
+    unlink_named_worktree(&scenario, FIRST_WORKTREE_NAME);
+    unlink_named_worktree(&scenario, SECOND_WORKTREE_NAME);
 }
 
 #[test]

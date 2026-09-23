@@ -315,6 +315,16 @@ pub enum Error {
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },
 
+    #[error(
+        "checkout refresh failed for branch '{branch}' at '{path}' after refreshing {completed_paths:?}: {source}"
+    )]
+    StackCheckoutRefreshFailed {
+        branch: String,
+        path: String,
+        completed_paths: Vec<String>,
+        source: Box<Error>,
+    },
+
     #[error("branch hygiene refused: {reason}")]
     BranchHygiene { reason: BranchHygieneRejection },
 

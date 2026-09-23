@@ -411,7 +411,7 @@ pub fn restore_stack_backup(
 }
 
 // see NGG-426: the explicit, confirmed way out of a partly applied restore —
-// discards a linked worktree's stale tree and never the repository's own.
+// discards a linked worktree's stale tree after checking the caller's path.
 pub fn refresh_stack_restore_checkouts(
     repo_path: &str,
     validated: &ValidatedStack,
@@ -429,7 +429,7 @@ pub fn refresh_stack_restore_checkouts(
             operation_id: operation.id.as_str().to_string(),
         }));
     }
-    refresh_stale_checkouts(&stale)?;
+    refresh_stale_checkouts(repo_path, &stale)?;
     Ok(StackCheckoutRefresh {
         operation_id: operation.id.clone(),
         stack_id: validated.stack().id.clone(),

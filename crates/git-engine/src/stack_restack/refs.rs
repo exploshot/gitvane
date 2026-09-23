@@ -199,7 +199,7 @@ pub(super) fn checked_out_branches(
     repo_path: &str,
     branch_names: &BTreeSet<&str>,
 ) -> Result<Vec<CheckedOutBranch>, Error> {
-    Ok(list_worktrees(repo_path)?
+    let mut checkouts: Vec<CheckedOutBranch> = list_worktrees(repo_path)?
         .into_iter()
         .filter_map(|worktree| {
             let branch_name = worktree.branch_name?;
@@ -208,7 +208,9 @@ pub(super) fn checked_out_branches(
                 worktree_path: PathBuf::from(worktree.path),
             })
         })
-        .collect())
+        .collect();
+    checkouts.sort_by(|left, right| left.worktree_path.cmp(&right.worktree_path));
+    Ok(checkouts)
 }
 
 pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
@@ -314,6 +316,7 @@ pub(super) fn refresh_stale_checkouts(
             .to_string();
         repositories.push((checkout, repository, canonical_path));
     }
+    repositories.sort_by(|left, right| left.2.cmp(&right.2));
     let mut completed_paths = Vec::with_capacity(repositories.len());
     for (index, (checkout, repository, canonical_path)) in repositories.iter().enumerate() {
         if let Err(source) = force_checkout_head(repository) {

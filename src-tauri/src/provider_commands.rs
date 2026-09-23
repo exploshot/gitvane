@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
     capability::{CapabilityOutcome, CapabilitySet},
@@ -404,13 +405,6 @@ pub(crate) fn connected_login(account: &ProviderAccount) -> Option<String> {
 }
 
 // NGG-345: the identity a connected account's own credential is bound to.
-pub(crate) struct ConnectedAccountIdentity {
-    pub(crate) provider_kind: store::StoredProviderKind,
-    pub(crate) deployment: store::StoredDeployment,
-    pub(crate) host: store::ProviderHost,
-    pub(crate) remote_account_id: String,
-}
-
 fn scope_identity(scope: &identity::AccountScope) -> Result<ConnectedAccountIdentity, Error> {
     let provider_kind = match scope.instance().kind() {
         identity::ProviderKind::GitHub => store::StoredProviderKind::GitHub,
@@ -708,7 +702,7 @@ impl ProviderService {
     }
 
     // NGG-345: no verify_connection call; safe on a mismatch-check path.
-    pub(crate) async fn connected_account_identity(
+    pub(crate) async fn connected_account_identity_from_connection(
         &self,
         id: &str,
     ) -> Result<ConnectedAccountIdentity, Error> {
@@ -1760,16 +1754,15 @@ pub(crate) async fn submit_review_to_provider(
     verdict: domain::ReviewVerdict,
     body: String,
     comments: Vec<domain::DraftComment>,
-) -> Result<ProviderReviewReceipt, IpcError> {
+) -> Result<ProviderReviewReceipt, Error> {
     let connection = state.connection(&repository.connection_id).await?;
     if !connection.can_review() {
-        return Err(invalid("This account is connected with read-only OAuth permissions.").into());
+        return Err(invalid("This account is connected with read-only OAuth permissions."));
     }
     if matches!(&connection.adapter, Adapter::GitLab(_)) && !comments.is_empty() {
         return Err(invalid(
             "GitLab review submission does not support inline comments yet; remove this draft's comments or approve/comment without them",
-        )
-        .into());
+        ));
     }
     let repository = repository_identity(&connection.adapter, &repository)?;
     let receipt = match &connection.adapter {
@@ -1798,8 +1791,7 @@ pub(crate) async fn submit_review_to_provider(
                 if !body.trim().is_empty() {
                     return Err(invalid(
                         "GitLab approvals do not include comments. Send the comment separately.",
-                    )
-                    .into());
+                    ));
                 }
                 receipt(adapter.approve(&repository, number, &expected_head).await?, |_| {
                     number.to_string()
@@ -1808,13 +1800,10 @@ pub(crate) async fn submit_review_to_provider(
             domain::ReviewVerdict::ChangesRequested => {
                 return Err(invalid(
                     "This GitLab adapter does not support request-changes reviews.",
-                )
-                .into())
+                ))
             }
             domain::ReviewVerdict::Pending | domain::ReviewVerdict::Dismissed => {
-                return Err(
-                    invalid("This GitLab adapter does not support that review verdict.").into()
-                )
+                return Err(invalid("This GitLab adapter does not support that review verdict."))
             }
         },
     };
@@ -1842,6 +1831,7 @@ pub async fn submit_provider_review(
         Vec::new(),
     )
     .await
+    .map_err(IpcError::from)
 }
 
 #[tauri::command]

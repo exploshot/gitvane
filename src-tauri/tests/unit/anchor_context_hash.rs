@@ -129,9 +129,8 @@ async fn command_digest_matches_the_engine_computation_and_an_independent_refere
     assert_eq!(expected_engine, expected_reference);
     assert_eq!(expected_engine.len(), HEX_DIGEST_LEN);
 
-    let response = compute_anchor_context_hash_impl(request(&repo_path, "target.rs", &head, 4, 4))
-        .await
-        .unwrap();
+    let response =
+        compute_anchor_context_hash(request(&repo_path, "target.rs", &head, 4, 4)).await.unwrap();
     assert_eq!(response, expected_engine);
 }
 
@@ -151,9 +150,8 @@ async fn a_tab_indented_line_produces_a_digest_that_passes_store_validation() {
     let head = commit_file(&repo, &canonical, "indented.rs", &lines);
     let repo_path = canonical.to_str().unwrap().to_string();
 
-    let digest = compute_anchor_context_hash_impl(request(&repo_path, "indented.rs", &head, 4, 4))
-        .await
-        .unwrap();
+    let digest =
+        compute_anchor_context_hash(request(&repo_path, "indented.rs", &head, 4, 4)).await.unwrap();
 
     assert_eq!(digest.len(), HEX_DIGEST_LEN);
     store::validate_text_field(&digest, store::MAX_TEXT_FIELD_BYTES).unwrap();
@@ -181,17 +179,12 @@ async fn a_unit_separator_line_does_not_collide_with_its_split_halves() {
     let split_head = commit_file(&split_repo, &split_canonical, "split.rs", &split_lines);
     let split_repo_path = split_canonical.to_str().unwrap().to_string();
 
-    let joined_digest = compute_anchor_context_hash_impl(request(
-        &joined_repo_path,
-        "joined.rs",
-        &joined_head,
-        3,
-        3,
-    ))
-    .await
-    .unwrap();
+    let joined_digest =
+        compute_anchor_context_hash(request(&joined_repo_path, "joined.rs", &joined_head, 3, 3))
+            .await
+            .unwrap();
     let split_digest =
-        compute_anchor_context_hash_impl(request(&split_repo_path, "split.rs", &split_head, 4, 4))
+        compute_anchor_context_hash(request(&split_repo_path, "split.rs", &split_head, 4, 4))
             .await
             .unwrap();
 
@@ -227,9 +220,24 @@ async fn an_out_of_range_line_number_is_a_typed_error_not_a_clamp() {
     let head = commit_file(&repo, &canonical, "short.rs", &lines);
     let repo_path = canonical.to_str().unwrap().to_string();
 
-    let error = compute_anchor_context_hash_impl(request(&repo_path, "short.rs", &head, 50, 50))
+    let error = compute_anchor_context_hash(request(&repo_path, "short.rs", &head, 50, 50))
         .await
         .unwrap_err();
 
     assert_eq!(error.code, IpcErrorCode::ReviewAnchorRejected);
+}
+
+#[tokio::test]
+async fn an_unadmitted_repository_is_refused_before_reading_its_anchor() {
+    let directory = tempfile::tempdir().unwrap();
+    let canonical = directory.path().canonicalize().unwrap();
+    let repo = init_repo(&canonical);
+    let head = commit_file(&repo, &canonical, "target.rs", &["first", "second", "third"]);
+    let repo_path = canonical.to_str().unwrap();
+
+    let error = compute_anchor_context_hash(request(repo_path, "target.rs", &head, 2, 2))
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.code, IpcErrorCode::Repo);
 }

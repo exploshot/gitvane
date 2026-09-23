@@ -11,7 +11,7 @@ use serde_json::{json, Value};
 use super::*;
 
 use crate::error::IpcErrorCode;
-use crate::review_draft_commands::{
+use gitvane_core::review_drafts::{
     apply_review_draft_anchors, confirm_review_draft_submission_impl, delete_draft_comment_impl,
     discard_review_draft_impl, plan_review_draft_anchors, reopen_unconfirmed_review_draft_impl,
     save_review_draft_impl, submit_review_draft_impl, submit_review_draft_within,
@@ -636,7 +636,7 @@ async fn an_uncertain_github_write_leaves_the_draft_unconfirmed_and_blocks_resub
     let stale_autosave =
         draft_dto(&returned.id, &ids, HEAD, ReviewDraftVerdictDto::Commented, Vec::new());
     let stale_autosave_refused = save_review_draft_impl(&sql, stale_autosave).await.unwrap_err();
-    assert_eq!(stale_autosave_refused.code, IpcErrorCode::Validation);
+    assert_eq!(IpcError::from(stale_autosave_refused).code, IpcErrorCode::Validation);
     let after_autosave =
         sql.find_review_draft(RecordId::parse(&returned.id).unwrap()).await.unwrap().unwrap();
     assert_eq!(after_autosave.state, store::ReviewDraftState::Unconfirmed);
@@ -649,7 +649,7 @@ async fn an_uncertain_github_write_leaves_the_draft_unconfirmed_and_blocks_resub
     let refused = submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), retry)
         .await
         .unwrap_err();
-    assert_eq!(refused.code, IpcErrorCode::Validation);
+    assert_eq!(IpcError::from(refused).code, IpcErrorCode::Validation);
 
     // The deliberate reopen is the only door back to Drafting; once taken,
     // a fresh submit is legal again (NGG-343).
@@ -801,7 +801,7 @@ async fn resubmitting_an_already_submitted_draft_is_refused_without_a_second_pro
         submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), second_request)
             .await
             .unwrap_err();
-    assert_eq!(refused.code, IpcErrorCode::Validation);
+    assert_eq!(IpcError::from(refused).code, IpcErrorCode::Validation);
 
     // The scripted transport carries exactly the replies the first submit
     // consumed; a second real provider call pops an empty queue and panics
@@ -839,7 +839,7 @@ async fn submitting_against_a_mismatched_target_makes_no_provider_call_and_a_mat
         submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), wrong_number)
             .await
             .unwrap_err();
-    assert_eq!(refused_number.code, IpcErrorCode::Validation);
+    assert_eq!(IpcError::from(refused_number).code, IpcErrorCode::Validation);
     assert_eq!(transport.requests.lock().unwrap().len(), 0);
 
     let mut wrong_repository = provider_repository(scope.id());
@@ -857,7 +857,7 @@ async fn submitting_against_a_mismatched_target_makes_no_provider_call_and_a_mat
     )
     .await
     .unwrap_err();
-    assert_eq!(refused_repository.code, IpcErrorCode::Validation);
+    assert_eq!(IpcError::from(refused_repository).code, IpcErrorCode::Validation);
     assert_eq!(transport.requests.lock().unwrap().len(), 0);
 
     let stored =
@@ -945,7 +945,7 @@ async fn submitting_from_a_mismatched_connected_account_makes_no_provider_call()
         submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
             .await
             .unwrap_err();
-    assert_eq!(refused.code, IpcErrorCode::Validation);
+    assert_eq!(IpcError::from(refused).code, IpcErrorCode::Validation);
     assert!(transport.requests.lock().unwrap().is_empty());
 
     let stored =
@@ -1015,7 +1015,7 @@ async fn submitting_inline_comments_to_gitlab_is_refused_before_the_network() {
     let error = submit_review_draft_impl(&sql, &service, &TestClock::new(BASE_TIMESTAMP), request)
         .await
         .unwrap_err();
-    assert_eq!(error.code, IpcErrorCode::Validation);
+    assert_eq!(IpcError::from(error).code, IpcErrorCode::Validation);
     assert!(transport.requests.lock().unwrap().is_empty());
 
     let stored =

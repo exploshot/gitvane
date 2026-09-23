@@ -11,7 +11,7 @@ use ngg::repository_provider_link_commands::{
     partition_remote_identities, resolve_forward_link, resolve_reverse_link,
     RemoteRepositoryIdentitySnapshot, RepositoryLinkDiscovery,
 };
-use ngg::review_draft_commands::compute_anchor_context_hash_impl;
+use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
 use providers::oauth::config::{api_origin, web_origin};
 use providers::transport::origin::InstanceOrigin;
@@ -1083,7 +1083,7 @@ async fn resolved_review_repository_computes_an_anchor_from_its_admitted_worktre
     assert_eq!(persisted.canonical_git_dir.as_str(), clone.canonical_git_dir);
 
     let line = NonZeroU32::new(2).expect("non-zero line");
-    let digest = compute_anchor_context_hash_impl(AnchorContextHashRequest {
+    let digest = compute_anchor_context_hash(AnchorContextHashRequest {
         repo_path: resolution.repo_path,
         file_path: "review.txt".into(),
         side: DiffSide::New,

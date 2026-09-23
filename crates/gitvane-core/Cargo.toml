@@ -1,0 +1,16 @@
+[package]
+name = "gitvane-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+git-engine = { workspace = true }
+providers = { workspace = true }
+shared-errors = { workspace = true }
+shared-types = { workspace = true }
+store = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+
+[dev-dependencies]
+serde_json = { workspace = true }

@@ -32,6 +32,7 @@ tokio = { workspace = true, features = ["sync", "time"] }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }
 git-engine = { workspace = true }
+gitvane-core = { workspace = true }
 store = { workspace = true }
 workspace-runtime = { workspace = true }
 providers = { workspace = true }

@@ -867,6 +867,11 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackCheckoutRefreshMainWorktree { .. } => 78,
         StackRejection::StackCheckoutRefreshNothingStale { .. } => 79,
         StackRejection::StackCheckoutRefreshUntrackedCollision { .. } => 81,
+        StackRejection::StackSubmissionNothingToSubmit { .. } => 82,
+        StackRejection::StackSubmissionPreviewStale { .. } => 83,
+        StackRejection::StackSubmissionInterrupted { .. } => 84,
+        StackRejection::StackSubmissionProviderAccountUnavailable { .. } => 85,
+        StackRejection::StackSubmissionUnboundChangeRequest { .. } => 86,
     }
 }
 

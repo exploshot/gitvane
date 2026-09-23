@@ -22,6 +22,9 @@ const STACK_ID: &str = "stack-step-dispatch";
 const STEP_STATES: [StoredStackStepState; 2] =
     [StoredStackStepState::Dispatching, StoredStackStepState::Uncertain];
 
+type StepRow = (String, i32, String, String, String, Option<String>, i32);
+type ForeignKeyRow = (i32, i32, String, String, String, String, String, String);
+
 fn seed_stack(connection: &mut SqliteConnection) {
     let record = stack(
         STACK_ID,
@@ -32,9 +35,7 @@ fn seed_stack(connection: &mut SqliteConnection) {
     store::write_stack(connection, &record).expect("stack seeded");
 }
 
-fn step_rows(
-    connection: &mut SqliteConnection,
-) -> Vec<(String, i32, String, String, String, Option<String>, i32)> {
+fn step_rows(connection: &mut SqliteConnection) -> Vec<StepRow> {
     use store::sql_schema::stack_operation_step::dsl;
 
     dsl::stack_operation_step
@@ -94,7 +95,7 @@ struct TableDefinition {
 #[derive(Debug, PartialEq, Eq)]
 struct StepTableStructure {
     columns: Vec<(String, String, i32, i32)>,
-    foreign_keys: Vec<(i32, i32, String, String, String, String, String, String)>,
+    foreign_keys: Vec<ForeignKeyRow>,
     sql: String,
 }
 
@@ -283,7 +284,7 @@ fn stack_step_dispatch_states_carry_legacy_rows_through_up_and_down() {
         ),
         stack_step(2, "feature", StoredStackStepState::Failed),
     ];
-    let expected_population = steps.iter().count();
+    let expected_population = steps.len();
     let mut operation = stack_operation(
         STACK_ID,
         STACK_REPOSITORY_IDENTITY,
@@ -309,7 +310,7 @@ fn stack_step_dispatch_states_carry_legacy_rows_through_up_and_down() {
     .expect("legacy action version seeded");
     let before = step_rows(&mut connection);
     assert!(expected_population >= 3);
-    assert_eq!(before.iter().count(), expected_population);
+    assert_eq!(before.len(), expected_population);
     assert_eq!(before[0].5, None);
     assert_eq!(before[0].6, 1);
     assert_eq!(before[1].5.as_deref(), Some("synthetic_anchor"));
@@ -319,11 +320,11 @@ fn stack_step_dispatch_states_carry_legacy_rows_through_up_and_down() {
 
     connection.run_next_migration(MIGRATIONS).expect("apply dispatch states");
     let after_up = step_rows(&mut connection);
-    assert_eq!(after_up.iter().count(), expected_population);
+    assert_eq!(after_up.len(), expected_population);
     assert_eq!(after_up, before);
     connection.revert_last_migration(MIGRATIONS).expect("revert dispatch states");
     let after_down = step_rows(&mut connection);
-    assert_eq!(after_down.iter().count(), expected_population);
+    assert_eq!(after_down.len(), expected_population);
     assert_eq!(after_down, before);
 }
 

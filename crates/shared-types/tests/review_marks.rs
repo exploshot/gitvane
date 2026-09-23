@@ -35,7 +35,7 @@ fn review_mark_contract_uses_camel_case_and_preserves_head_identity() {
         older_head: Vec::new(),
     };
     let encoded = serde_json::to_value(&marks).expect("encode marks");
-    assert!(encoded["current"].as_array().expect("current marks").len() >= 1);
+    assert_eq!(encoded["current"].as_array().expect("current marks").len(), 1);
     assert!(encoded.get("olderHead").is_some());
     assert_eq!(serde_json::from_value::<ReviewMarkSet>(encoded).expect("decode"), marks);
 }

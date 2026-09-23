@@ -23,9 +23,9 @@ pub enum TrackerConnectOutcome {
         connection: TrackerConnection,
         credentials: TrackerCredentialState,
         #[serde(rename = "metadataError")]
-        metadata_error: IpcError,
+        metadata_error: Box<IpcError>,
         #[serde(rename = "cleanupError")]
-        cleanup_error: Option<IpcError>,
+        cleanup_error: Option<Box<IpcError>>,
     },
 }
 
@@ -47,7 +47,7 @@ pub fn persist_connected_tracker(
         Err(metadata_error) if previously_configured => Ok(TrackerConnectOutcome::Partial {
             connection,
             credentials: TrackerCredentialState::Saved,
-            metadata_error: metadata_error.into(),
+            metadata_error: Box::new(metadata_error.into()),
             cleanup_error: None,
         }),
         Err(metadata_error) => match cleanup() {
@@ -55,8 +55,8 @@ pub fn persist_connected_tracker(
             Err(cleanup_error) => Ok(TrackerConnectOutcome::Partial {
                 connection,
                 credentials: TrackerCredentialState::CleanupUncertain,
-                metadata_error: metadata_error.into(),
-                cleanup_error: Some(cleanup_error.into()),
+                metadata_error: Box::new(metadata_error.into()),
+                cleanup_error: Some(Box::new(cleanup_error.into())),
             }),
         },
     }
@@ -167,7 +167,7 @@ pub async fn connect_issue_tracker(
         Err(metadata_error) if previous.is_some() => Ok(TrackerConnectOutcome::Partial {
             connection: canonical,
             credentials: TrackerCredentialState::Saved,
-            metadata_error,
+            metadata_error: Box::new(metadata_error),
             cleanup_error: None,
         }),
         Err(metadata_error) => match issue_tracker::disconnect(&canonical) {
@@ -175,8 +175,8 @@ pub async fn connect_issue_tracker(
             Err(cleanup_error) => Ok(TrackerConnectOutcome::Partial {
                 connection: canonical,
                 credentials: TrackerCredentialState::CleanupUncertain,
-                metadata_error,
-                cleanup_error: Some(cleanup_error.into()),
+                metadata_error: Box::new(metadata_error),
+                cleanup_error: Some(Box::new(cleanup_error.into())),
             }),
         },
     }

@@ -373,6 +373,21 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
 }
 
 #[test]
+fn untracked_checkout_collision_preserves_a_typed_stack_refusal() {
+    let reason = shared_errors::StackRejection::StackCheckoutRefreshUntrackedCollision {
+        branch_name: "stack/c".into(),
+        worktree_path: "/worktrees/c".into(),
+        untracked_path: "a/b/notes.txt".into(),
+    };
+    assert_mapping(
+        Error::Stack { reason },
+        IpcErrorCode::Stack,
+        "stack",
+        "stackCheckoutRefreshUntrackedCollision",
+    );
+}
+
+#[test]
 fn partial_stack_refresh_serializes_typed_outcomes_and_stack_code() {
     let error = Error::StackCheckoutRefreshFailed {
         branch: "stack/c".into(),

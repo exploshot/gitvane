@@ -934,6 +934,15 @@ describe('stackRefusalMessage', () => {
     expect(message).not.toContain(error.message)
   })
 
+  it('renders the untracked collision refusal from its typed reason', () => {
+    const error: IpcError = {
+      code: 'stack',
+      message: 'raw path detail',
+      refusal: { kind: 'stack', reason: 'stackCheckoutRefreshUntrackedCollision' },
+    }
+    expect(stackRefusalMessage(error)).toBe(STACK_REFUSAL_COPY.stackCheckoutRefreshUntrackedCollision)
+  })
+
   it('renders dedicated copy for every refusal declared by Rust', () => {
     const source = readFileSync(resolve(process.cwd(), 'src-tauri/src/error/refusal.rs'), 'utf8')
     const declared = camelCasedRustEnumVariants(source, 'IpcStackRefusal')

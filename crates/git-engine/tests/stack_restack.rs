@@ -46,6 +46,11 @@ const LINKED_WORKTREE_NAME: &str = "linked";
 const FIRST_WORKTREE_NAME: &str = "refresh-first";
 const SECOND_WORKTREE_NAME: &str = "refresh-second";
 const RECREATED_CONTENT: &str = "user recreated this file\n";
+const NESTED_BLOB_PATH: &str = "a/b";
+const NESTED_UNTRACKED_PATH: &str = "a/b/notes.txt";
+const NESTED_TREE_NAME: &str = "a";
+const NESTED_BLOB_NAME: &str = "b";
+const TREE_MODE: i32 = 0o040000;
 const TRUNK_REMOVAL_MESSAGE: &str = "remove tracked file";
 const TRUNK_CONTENT: &str = "trunk moved\n";
 const BRANCH_CONTENT: &str = "branch edit\n";
@@ -412,6 +417,49 @@ fn linear_scenario(name: &str) -> Scenario {
         let b = branch_commit(repo, BRANCH_B, a);
         branch_commit(repo, BRANCH_C, b);
     })
+}
+
+fn nested_blob_removal_scenario(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let repo = &fixture.local;
+    let base = repo.find_commit(repo.refname_to_id(MAIN_REF).unwrap()).unwrap();
+    let blob = repo.blob(BRANCH_CONTENT.as_bytes()).unwrap();
+    let mut nested_builder = repo.treebuilder(None).unwrap();
+    nested_builder.insert(NESTED_BLOB_NAME, blob, FILE_MODE).unwrap();
+    let nested_tree = nested_builder.write().unwrap();
+    let mut original_builder = repo.treebuilder(Some(&base.tree().unwrap())).unwrap();
+    original_builder.insert(NESTED_TREE_NAME, nested_tree, TREE_MODE).unwrap();
+    let original_tree = repo.find_tree(original_builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    let original_trunk = repo
+        .commit(None, &signature, &signature, BRANCH_CONTENT, &original_tree, &[&base])
+        .unwrap();
+    repo.reference(MAIN_REF, original_trunk, true, REF_LOG).unwrap();
+    let a = branch_commit(repo, BRANCH_A, original_trunk);
+    let b = branch_commit(repo, BRANCH_B, a);
+    branch_commit(repo, BRANCH_C, b);
+    let validated = discover(&fixture);
+    assert_eq!(validated.ordered_nodes().len(), LINEAR_BRANCHES.len());
+    let originals = LINEAR_BRANCHES
+        .iter()
+        .map(|branch_name| (branch_name.to_string(), tip(repo, branch_name)))
+        .collect();
+    let mut restored_builder = repo.treebuilder(Some(&original_tree)).unwrap();
+    restored_builder.remove(NESTED_TREE_NAME).unwrap();
+    let restored_tree = repo.find_tree(restored_builder.write().unwrap()).unwrap();
+    let original_commit = repo.find_commit(original_trunk).unwrap();
+    let trunk = repo
+        .commit(
+            None,
+            &signature,
+            &signature,
+            TRUNK_REMOVAL_MESSAGE,
+            &restored_tree,
+            &[&original_commit],
+        )
+        .unwrap();
+    repo.reference(MAIN_REF, trunk, true, REF_LOG).unwrap();
+    Scenario { fixture, validated, originals, trunk }
 }
 
 fn forked_scenario(name: &str) -> Scenario {
@@ -4713,13 +4761,65 @@ fn refresh_refuses_recreated_untracked_content_at_a_removed_restore_path() {
     let index_path = linked.index().unwrap().path().unwrap().to_path_buf();
     let index_before = std::fs::read(&index_path).unwrap();
 
+    let restore_refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
+    assert!(matches!(
+        stack_rejection(restore_refused),
+        StackRejection::CheckedOutBranchStale { .. }
+    ));
     let refused = refresh(&scenario, &scenario.validated, &operation).unwrap_err();
 
     match stack_rejection(refused) {
-        StackRejection::StackCheckoutRefreshNothingStale { .. } => {}
+        StackRejection::StackCheckoutRefreshUntrackedCollision {
+            branch_name,
+            untracked_path,
+            ..
+        } => {
+            assert_eq!(branch_name, BRANCH_C);
+            assert_eq!(untracked_path, TRACKED_FILE);
+        }
         other => panic!("expected an untracked checkout refusal: {other:?}"),
     }
     assert_eq!(std::fs::read_to_string(&recreated).unwrap(), RECREATED_CONTENT);
+    assert_eq!(std::fs::read(&index_path).unwrap(), index_before);
+    drop(linked);
+    unlink_worktree(&scenario);
+}
+
+#[test]
+fn refresh_refuses_untracked_content_beneath_a_restored_blob() {
+    let scenario = nested_blob_removal_scenario("refresh-nested-blob-collision");
+    let preview = scenario.preview();
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert!(path_absent(scenario.repo(), proposed(&preview, BRANCH_C), NESTED_BLOB_PATH));
+    assert!(!path_absent(scenario.repo(), scenario.original(BRANCH_C), NESTED_BLOB_PATH));
+    let linked = link_worktree(&scenario, BRANCH_C);
+    revert_ref(&scenario, BRANCH_C);
+    let notes = linked.workdir().unwrap().join(NESTED_UNTRACKED_PATH);
+    std::fs::create_dir_all(notes.parent().unwrap()).unwrap();
+    std::fs::write(&notes, RECREATED_CONTENT).unwrap();
+    let index_path = linked.index().unwrap().path().unwrap().to_path_buf();
+    let index_before = std::fs::read(&index_path).unwrap();
+
+    let restore_refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
+    assert!(matches!(
+        stack_rejection(restore_refused),
+        StackRejection::CheckedOutBranchStale { .. }
+    ));
+    let refresh_refused = refresh(&scenario, &scenario.validated, &operation).unwrap_err();
+    match stack_rejection(refresh_refused) {
+        StackRejection::StackCheckoutRefreshUntrackedCollision {
+            branch_name,
+            untracked_path,
+            ..
+        } => {
+            assert_eq!(branch_name, BRANCH_C);
+            assert_eq!(untracked_path, NESTED_UNTRACKED_PATH);
+        }
+        other => panic!("expected a nested untracked collision: {other:?}"),
+    }
+    assert_eq!(std::fs::read_to_string(&notes).unwrap(), RECREATED_CONTENT);
     assert_eq!(std::fs::read(&index_path).unwrap(), index_before);
     drop(linked);
     unlink_worktree(&scenario);
@@ -4802,7 +4902,7 @@ fn refresh_propagates_a_restacked_oid_that_is_not_a_commit() {
 
 #[test]
 fn refresh_reports_completed_paths_when_a_later_checkout_index_is_locked() {
-    let (scenario, operation, _) = completed_linear_restack("refresh-partial-index-lock");
+    let (scenario, operation, preview) = completed_linear_restack("refresh-partial-index-lock");
     let first = link_named_worktree(&scenario, BRANCH_B, FIRST_WORKTREE_NAME, FIRST_WORKTREE_NAME);
     let second =
         link_named_worktree(&scenario, BRANCH_C, SECOND_WORKTREE_NAME, SECOND_WORKTREE_NAME);
@@ -4853,6 +4953,18 @@ fn refresh_reports_completed_paths_when_a_later_checkout_index_is_locked() {
         second_target.as_bytes()
     );
     std::fs::remove_file(index_lock).unwrap();
+    let index_tree = second.index().unwrap().write_tree_to(scenario.repo()).unwrap();
+    let stale_tree = scenario.repo().find_commit(proposed(&preview, BRANCH_C)).unwrap().tree_id();
+    assert_eq!(index_tree, stale_tree);
+    let restore_refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
+    assert!(matches!(
+        stack_rejection(restore_refused),
+        StackRejection::CheckedOutBranchStale { .. }
+    ));
+    let retried = refresh(&scenario, &scenario.validated, &operation).unwrap();
+    assert_eq!(retried.refreshed_checkouts.len(), 1);
+    assert_eq!(retried.refreshed_checkouts[0].worktree_path, second_path);
+    restore(&scenario, &scenario.validated, &operation).unwrap();
     drop(first);
     drop(second);
     unlink_named_worktree(&scenario, FIRST_WORKTREE_NAME);

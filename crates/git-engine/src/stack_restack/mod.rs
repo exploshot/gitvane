@@ -429,7 +429,7 @@ pub fn refresh_stack_restore_checkouts(
             operation_id: operation.id.as_str().to_string(),
         }));
     }
-    refresh_stale_checkouts(repo_path, &stale)?;
+    refresh_stale_checkouts(&repository, &stale)?;
     Ok(StackCheckoutRefresh {
         operation_id: operation.id.clone(),
         stack_id: validated.stack().id.clone(),

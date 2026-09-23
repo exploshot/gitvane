@@ -42,6 +42,7 @@ describe('STACK_REFUSAL_COPY', () => {
     expect(covered).toContain(ANCHOR_BOUND_REFUSAL)
     expect(STACK_REFUSAL_COPY.stackCheckoutRefreshMainWorktree).toContain('main worktree')
     expect(STACK_REFUSAL_COPY.stackCheckoutRefreshMainWorktree).toContain('checkout you are using')
+    expect(STACK_REFUSAL_COPY.stackCheckoutRefreshUntrackedCollision).toContain('untracked file')
   })
 
   // see NGG-458: retain distinct explanations for reparent-specific failures.

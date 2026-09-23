@@ -25,9 +25,14 @@ pub struct LocalCheckDefinition {
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalCheckStatus {
     Passed,
-    Failed { exit_code: i32 },
+    Failed {
+        #[serde(rename = "exitCode")]
+        exit_code: i32,
+    },
     TimedOut,
-    LaunchFailed { reason: String },
+    LaunchFailed {
+        reason: String,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
@@ -104,7 +109,10 @@ pub enum RunLocalChecksOutcome {
 pub enum LocalCheckRunRefusal {
     Missing,
     NotOpen,
-    HeadMoved { observed_head_oid: LocalCommitOid },
+    HeadMoved {
+        #[serde(rename = "observedHeadOid")]
+        observed_head_oid: LocalCommitOid,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

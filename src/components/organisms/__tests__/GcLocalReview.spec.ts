@@ -141,7 +141,7 @@ describe('GcLocalReview', () => {
 
   it('shows not-run checks and never paints a run refusal green', async () => {
     commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
-    const refusal = { kind: 'HeadMoved', data: { observed_head_oid: 'e'.repeat(40) } } as const
+    const refusal = { kind: 'HeadMoved', data: { observedHeadOid: 'e'.repeat(40) } } as const
     commands.runLocalChecks.mockResolvedValue({
       status: 'ok',
       data: { kind: 'Refused', data: { reason: refusal } },

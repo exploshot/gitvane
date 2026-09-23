@@ -9,6 +9,8 @@ use shared_types::{
 };
 use tauri::{Manager, Window};
 
+use workspace_runtime::mutations::MutationOperation;
+
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
     run_repository_identity_operation, run_repository_mutation, GitOperationKind,
@@ -147,11 +149,8 @@ pub async fn merge_local_pull_request(
         }
     };
     let projection_id = request.id.clone();
-    let operation = workspace_runtime::mutations::MutationOperation::MergeLocalPullRequest {
-        request,
-        checks,
-        unresolved_threads,
-    };
+    let operation =
+        MutationOperation::MergeLocalPullRequest { request, checks, unresolved_threads };
     let outcome = run_repository_mutation(None, repo_path.clone(), operation, None)
         .await?
         .into_merge_local_pull_request()

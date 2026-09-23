@@ -44,6 +44,13 @@ pub enum LocalMergeRefusal {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum MergeLocalPullRequestOutcome {
-    Merged { merge_oid: LocalCommitOid, target_branch: String },
-    Refused { reason: LocalMergeRefusal },
+    Merged {
+        #[serde(rename = "mergeOid")]
+        merge_oid: LocalCommitOid,
+        #[serde(rename = "targetBranch")]
+        target_branch: String,
+    },
+    Refused {
+        reason: LocalMergeRefusal,
+    },
 }

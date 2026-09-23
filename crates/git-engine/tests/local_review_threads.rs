@@ -29,10 +29,14 @@ struct Fixture {
 
 impl Fixture {
     fn new() -> Self {
+        Self::with_content("keep\nold\n", "keep\nnew\n")
+    }
+
+    fn with_content(base_content: &str, head_content: &str) -> Self {
         let directory = tempfile::tempdir().expect("directory");
         let repository = Repository::init(directory.path()).expect("repository");
-        let base = commit(&repository, None, "keep\nold\n", "base");
-        let head = commit(&repository, Some(base), "keep\nnew\n", "head");
+        let base = commit(&repository, None, base_content, "base");
+        let head = commit(&repository, Some(base), head_content, "head");
         let path = directory.path().to_str().expect("path").to_string();
         Self { _directory: directory, repository, path, base, head }
     }
@@ -225,11 +229,19 @@ fn stale_revision_and_body_bound_refuse_without_replacing_the_ref() {
 
 #[test]
 fn advancing_the_head_keeps_and_orphans_thread_anchors() {
-    let fixture = Fixture::new();
+    let fixture = Fixture::with_content(
+        "old\none\ntwo\nthree\nfour\nfive\nsix\nold-eight\n",
+        "keep\none\ntwo\nthree\nfour\nfive\nsix\nnew-eight\n",
+    );
     let initial = fixture.create();
     let (first, _) = create_thread(&fixture, &initial.revision_oid, "thread-keep", 1);
-    let (second, _) = create_thread(&fixture, &first.revision_oid, "thread-orphan", 2);
-    let next_head = commit(&fixture.repository, Some(fixture.head), "keep\nchanged\n", "next");
+    let (second, _) = create_thread(&fixture, &first.revision_oid, "thread-orphan", 8);
+    let next_head = commit(
+        &fixture.repository,
+        Some(fixture.head),
+        "keep\none\ntwo\nthree\nfour\nfive\nsix\nchanged-eight\n",
+        "next",
+    );
     let advanced = match advance_local_pull_request_head(
         &fixture.path,
         &AdvanceLocalPullRequestHeadRequest {

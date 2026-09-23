@@ -86,5 +86,8 @@ fn green_checks_and_zero_threads_pass_the_ipc_gate() {
         &LocalMergeGate { checks: LocalCheckVerdict::Green, unresolved_threads: 0 },
     )
     .expect_err("missing repository must be reached after the gate passes");
-    assert!(matches!(error, shared_errors::Error::Repo { .. }));
+    assert!(matches!(
+        error,
+        shared_errors::Error::Validation { reason } if reason.contains("cannot be canonicalized")
+    ));
 }

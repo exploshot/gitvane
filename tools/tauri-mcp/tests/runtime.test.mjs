@@ -49,6 +49,14 @@ test('server environment removes inherited credentials and remote endpoint overr
   }
 });
 
+test('Tauri development starts Vite through its supervising launcher', () => {
+  const manifest = JSON.parse(readFileSync(join(repositoryDirectory, 'package.json'), 'utf8'));
+  const config = JSON.parse(readFileSync(join(repositoryDirectory, 'src-tauri/tauri.conf.json'), 'utf8'));
+  assert.equal(manifest.scripts.dev, 'node tools/tauri-mcp/vite-dev.mjs');
+  assert.equal(config.build.beforeDevCommand, 'pnpm dev');
+  assert.equal(statSync(join(repositoryDirectory, 'tools/tauri-mcp/vite-dev.mjs')).isFile(), true);
+});
+
 test('installed locked dependency closure has no executable install hooks', () => {
   const manifest = JSON.parse(readFileSync(join(toolDirectory, 'package.json'), 'utf8'));
   assert.equal(manifest.dependencies['@hypothesi/tauri-mcp-server'], '0.13.0');

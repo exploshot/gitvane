@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@11.25.0",
   "scripts": {
-    "dev": "vite",
+    "dev": "node tools/tauri-mcp/vite-dev.mjs",
     "dev:qa": "vite --mode qa",
     "build": "vue-tsc --noEmit && vite build",
     "generate:types": "make generate-types",

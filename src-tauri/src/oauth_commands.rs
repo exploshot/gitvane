@@ -1,11 +1,8 @@
 use std::sync::Arc;
 
-use providers::contract::time::{SystemClock, TokioSleeper};
 use providers::oauth::attempt::{
     BrowserOpener, ConnectFuture, SignInCompletion, SignInRegistry, SignInSink,
 };
-use providers::oauth::config::{availability, domain_kind};
-use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_errors::Error;
 use shared_types::provider::{
     ProviderOAuthAvailability, ProviderSignInRequest, ProviderSignInStatus,
@@ -39,28 +36,23 @@ impl SignInSink for ProviderSignInSink {
 pub fn sign_in_registry(
     service: Arc<ProviderService>,
 ) -> shared_errors::Result<Arc<SignInRegistry>> {
-    let transport: Arc<dyn HttpTransport> =
-        Arc::new(ReqwestTransport::new(TransportConfig::default())?);
-    Ok(Arc::new(SignInRegistry::new(
-        transport,
+    gitvane_core::oauth::sign_in_registry(
         Arc::new(SystemBrowserOpener),
-        Arc::new(TokioSleeper),
-        Arc::new(SystemClock),
         Arc::new(ProviderSignInSink { service }),
-    )))
+    )
 }
 
 pub async fn deliver_oauth_callback(
     registry: &Arc<SignInRegistry>,
     url: &str,
 ) -> shared_errors::Result<()> {
-    registry.deliver_callback(url).await
+    gitvane_core::oauth::deliver_oauth_callback(registry, url).await
 }
 
 #[tauri::command]
 #[specta::specta]
 pub async fn get_provider_oauth_availability() -> Result<ProviderOAuthAvailability, IpcError> {
-    Ok(availability())
+    Ok(gitvane_core::oauth::get_provider_oauth_availability_impl())
 }
 
 #[tauri::command]
@@ -69,9 +61,7 @@ pub async fn begin_provider_sign_in(
     state: State<'_, Arc<SignInRegistry>>,
     request: ProviderSignInRequest,
 ) -> Result<ProviderSignInStatus, IpcError> {
-    state
-        .inner()
-        .begin(domain_kind(request.kind), request.scope_profile)
+    gitvane_core::oauth::begin_provider_sign_in_impl(state.inner(), request)
         .await
         .map_err(IpcError::from)
 }
@@ -82,7 +72,9 @@ pub async fn poll_provider_sign_in(
     state: State<'_, Arc<SignInRegistry>>,
     attempt_id: String,
 ) -> Result<ProviderSignInStatus, IpcError> {
-    state.status(&attempt_id).await.map_err(IpcError::from)
+    gitvane_core::oauth::poll_provider_sign_in_impl(state.inner(), &attempt_id)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -91,7 +83,9 @@ pub async fn cancel_provider_sign_in(
     state: State<'_, Arc<SignInRegistry>>,
     attempt_id: String,
 ) -> Result<ProviderSignInStatus, IpcError> {
-    state.cancel(&attempt_id).await.map_err(IpcError::from)
+    gitvane_core::oauth::cancel_provider_sign_in_impl(state.inner(), &attempt_id)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -100,5 +94,7 @@ pub async fn open_provider_sign_in_verification(
     state: State<'_, Arc<SignInRegistry>>,
     attempt_id: String,
 ) -> Result<(), IpcError> {
-    state.reopen_verification(&attempt_id).await.map_err(IpcError::from)
+    gitvane_core::oauth::open_provider_sign_in_verification_impl(state.inner(), &attempt_id)
+        .await
+        .map_err(IpcError::from)
 }

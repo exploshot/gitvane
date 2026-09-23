@@ -177,6 +177,16 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
     closeReview(tabId: string): void {
       delete this.reviews[tabId]
     },
+    showSection(tabId: string, section: LocalReviewState['section']): void {
+      const review = this.reviews[tabId]
+      if (review === undefined) return
+      review.section = section
+    },
+    selectFile(tabId: string, path: string | null): void {
+      const review = this.reviews[tabId]
+      if (review === undefined) return
+      review.selectedPath = path
+    },
     async loadReview(tabId: string): Promise<boolean> {
       const review = this.reviews[tabId]
       if (review === undefined || review.loading) return false

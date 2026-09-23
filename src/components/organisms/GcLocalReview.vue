@@ -28,7 +28,11 @@ const selectedPath = computed(() => selectedFile.value === null ? null : diffFil
 const checkStatus = computed(() => localCheckVerdictCopy(props.review.checkVerdict))
 
 function selectFile(event: Event): void {
-  if (event.target instanceof HTMLSelectElement) props.review.selectedPath = event.target.value
+  if (event.target instanceof HTMLSelectElement) localPullRequests.selectFile(props.tabId, event.target.value)
+}
+
+function showSection(section: LocalReviewState['section']): void {
+  localPullRequests.showSection(props.tabId, section)
 }
 
 async function reply(threadId: string): Promise<void> {
@@ -63,13 +67,13 @@ watch(() => props.review.section, (section) => {
 <template>
   <section class="local-review">
     <nav class="local-review-tabs" :aria-label="copy.title">
-      <button type="button" :class="{ active: review.section === 'files' }" @click="review.section = 'files'">
+      <button type="button" :class="{ active: review.section === 'files' }" @click="showSection('files')">
         {{ copy.files }} ({{ review.files.length }})
       </button>
-      <button type="button" :class="{ active: review.section === 'comments' }" @click="review.section = 'comments'">
+      <button type="button" :class="{ active: review.section === 'comments' }" @click="showSection('comments')">
         {{ copy.comments }}
       </button>
-      <button type="button" :class="{ active: review.section === 'checks' }" @click="review.section = 'checks'">
+      <button type="button" :class="{ active: review.section === 'checks' }" @click="showSection('checks')">
         {{ copy.checks }}
       </button>
     </nav>

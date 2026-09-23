@@ -59,8 +59,8 @@ describe('workspace issue integration', () => {
   })
   it('requires explicit PR repository association and clears it on another review tab', async () => {
     const workspace = useWorkspaceStore()
-    workspace.tabs.push({ id: 'review1', kind: 'review', repoPath: null, label: 'PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
-    workspace.tabs.push({ id: 'review2', kind: 'review', repoPath: null, label: 'Other PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 2 } })
+    workspace.tabs.push({ id: 'review1', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 1 } })
+    workspace.tabs.push({ id: 'review2', kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, label: 'Other PR', available: true, review: { connectionId: 'github', remoteId: 'r', fullPath: 'owner/repo', number: 2 } })
     workspace.activeTabId = 'review1'
     const wrapper = mount(GcIssueHoverWorkspace, { attachTo: document.body, props: { view: 'review' }, slots: { default: () => [h(GcReviewHeader, { detail: reviewDetailFixture, mode: 'files' }), h(GcIssueText, { text: 'NGG-1' })] } })
     await flushPromises(); expect(wrapper.findAll('.issue-pill')).toHaveLength(0)

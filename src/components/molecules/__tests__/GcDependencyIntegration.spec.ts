@@ -69,7 +69,7 @@ beforeEach(() => {
   commands.resolveReviewTabRepository.mockResolvedValue({ status: 'ok', data: { localRepositoryId: 'local', repoPath: REPO } })
   commands.saveAppSettings.mockResolvedValue({ status: 'ok', data: null })
   const workspace = useWorkspaceStore()
-  workspace.tabs.push({ id: TAB, kind: 'review', repoPath: null, review: {
+  workspace.tabs.push({ id: TAB, kind: 'review', reviewSource: 'provider', repoPath: null, localReview: null, review: {
     connectionId: 'account', remoteId: 'remote', fullPath: 'owner/repo', number: 1,
   }, label: 'Review', available: true })
 })

@@ -99,7 +99,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
       let target: api.DependencyRepositoryTarget
       if (input.value.reviewTabId !== null || input.value.repoPath === null) {
         const tab = workspace.tabs.find(item => item.id === input.value.reviewTabId)
-        if (tab === undefined || tab.kind !== 'review') {
+        if (tab === undefined || tab.kind !== 'review' || tab.reviewSource !== 'provider') {
           status.value = 'unsupported'
           message.value = COPY.repositoryUnavailable
           return

@@ -21,7 +21,8 @@ const { bindings } = storeToRefs(tracker)
 const reviewRepository = ref<string | null>(null)
 const repositoryTabs = computed(() => workspace.tabs.filter(tab => tab.kind === 'repository' && tab.available))
 const reviewing = computed(() => props.view === 'review' && workspace.activeTab?.kind === 'review')
-const reviewIdentity = computed(() => workspace.activeTab?.kind === 'review' ? JSON.stringify(workspace.activeTab.review) : null)
+const reviewIdentity = computed(() => workspace.activeTab?.kind === 'review'
+  ? JSON.stringify([workspace.activeTab.review, workspace.activeTab.localReview]) : null)
 watch(() => [workspace.activeTabId, props.view, reviewIdentity.value], () => { reviewRepository.value = null }, { flush: 'sync' })
 const path = computed(() => {
   if (reviewing.value) {

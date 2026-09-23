@@ -11,10 +11,27 @@ const FIRST_REPO = '/Volumes/repos/next-git-gui'
 const SECOND_REPO = '/Volumes/repos/agent-queue'
 const THIRD_REPO = '/Volumes/repos/store'
 const ABSENT_TAB = 'tab-absent'
+const WORKSPACE_TAB_POPULATION_FLOOR = 1
 
 beforeEach(() => { setActivePinia(createPinia()) })
 
 describe('useWorkspaceStore', () => {
+  it('opens one local review tab per repository and local pull request identity', () => {
+    const store = useWorkspaceStore()
+    const identity = { repoPath: FIRST_REPO, localPullRequestId: 'local-review-1' }
+    const first = store.openLocalReviewTab(identity, 'Local review')
+    const reopened = store.openLocalReviewTab(identity, 'Renamed label')
+
+    expect(store.tabs.length).toBeGreaterThanOrEqual(WORKSPACE_TAB_POPULATION_FLOOR)
+    expect(reopened).toBe(first)
+    expect(store.activeTab).toMatchObject({
+      kind: 'review',
+      reviewSource: 'local',
+      repoPath: FIRST_REPO,
+      localReview: identity,
+    })
+  })
+
   it('keeps explorer offsets per tab and removes closed-tab positions', () => {
     const store = useWorkspaceStore()
     const first = store.openRepositoryTab(FIRST_REPO)

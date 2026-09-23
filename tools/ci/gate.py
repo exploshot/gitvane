@@ -15,10 +15,10 @@ from urllib.parse import urlparse
 
 
 NIX_SOCKET = Path('/nix/var/nix/daemon-socket/socket')
-DAEMON_NAMES = frozenset({'determinate-nixd', 'nix-daemon'})
-PROBE_SECONDS = 5
+PROBE_DEFAULT_SECONDS = 5
 POLL_SECONDS = 1
 STOP_SECONDS = 3
+OUTPUT_CHUNK_BYTES = 65536
 RED = 'GATE RED'
 STALLED = 'GATE STALLED'
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
@@ -29,18 +29,11 @@ def verdict(path, state, message):
     Path(path).write_text(f'{state}\n{message}\n')
 
 
-def daemon_states():
-    result = subprocess.run(['ps', '-axo', 'stat=,command='], capture_output=True,
-                            text=True, timeout=PROBE_SECONDS, check=True)
-    states = []
-    for line in result.stdout.splitlines():
-        fields = line.split(maxsplit=1)
-        if len(fields) != 2:
-            continue
-        name = Path(fields[1].split()[0]).name
-        if name in DAEMON_NAMES:
-            states.append(fields[0])
-    return states
+def probe_seconds():
+    seconds = float(os.environ.get('GATE_PROBE_SECONDS', PROBE_DEFAULT_SECONDS))
+    if seconds <= 0:
+        raise ValueError('GATE_PROBE_SECONDS must be positive')
+    return seconds
 
 
 def nix_check(socket_path=NIX_SOCKET):
@@ -48,29 +41,23 @@ def nix_check(socket_path=NIX_SOCKET):
         return f'Nix daemon socket {socket_path} is unavailable; recover: {NIX_RECOVERY}'
     try:
         result = subprocess.run(['nix', 'store', 'ping', '--store', 'daemon'],
-                                capture_output=True, text=True, timeout=PROBE_SECONDS,
+                                capture_output=True, text=True, timeout=probe_seconds(),
                                 check=False)
     except (OSError, subprocess.SubprocessError) as error:
         return f'Nix daemon protocol probe failed ({error}); recover: {NIX_RECOVERY}'
     if result.returncode:
         return f'Nix daemon protocol probe failed at {socket_path}; recover: {NIX_RECOVERY}'
-    try:
-        states = daemon_states()
-    except (OSError, subprocess.SubprocessError) as error:
-        return f'Nix daemon process probe failed ({error}); recover: {NIX_RECOVERY}'
-    if states and all(state.startswith('Z') for state in states):
-        return f'Nix daemon process is a zombie; recover: {NIX_RECOVERY}'
     return None
 
 
 def engine_check(engine, docker_host):
     parsed = urlparse(engine)
-    if parsed.scheme in {'docker-container', 'docker-image'}:
+    if not engine or parsed.scheme in {'docker-container', 'docker-image'}:
         if shutil.which('docker') is None:
             return 'Dagger engine unreachable: docker is missing; recover: start Docker and run docker info'
         try:
             result = subprocess.run(['docker', 'info'], capture_output=True, text=True,
-                                    timeout=PROBE_SECONDS, check=False)
+                                    timeout=probe_seconds(), check=False)
         except (OSError, subprocess.SubprocessError) as error:
             return f'Dagger engine unreachable at {docker_host or "local Docker"} ({error}); recover: start Docker and run docker info'
         if result.returncode:
@@ -79,7 +66,7 @@ def engine_check(engine, docker_host):
             name = parsed.netloc or parsed.path.lstrip('/')
             try:
                 result = subprocess.run(['docker', 'inspect', '--format', '{{.State.Running}}', name],
-                                        capture_output=True, text=True, timeout=PROBE_SECONDS,
+                                        capture_output=True, text=True, timeout=probe_seconds(),
                                         check=False)
             except (OSError, subprocess.SubprocessError) as error:
                 return f'Dagger engine unreachable at {engine} ({error}); recover: docker ps -a'
@@ -90,14 +77,14 @@ def engine_check(engine, docker_host):
         return None
     if parsed.scheme in {'tcp', 'http', 'https'}:
         try:
-            with socket.create_connection((parsed.hostname, parsed.port), PROBE_SECONDS):
+            with socket.create_connection((parsed.hostname, parsed.port), probe_seconds()):
                 return None
         except (OSError, ValueError, TypeError) as error:
             return f'Dagger engine unreachable at {engine} ({error}); recover: verify the runner host and restart the engine'
     if parsed.scheme == 'unix':
         try:
             with socket.socket(socket.AF_UNIX) as connection:
-                connection.settimeout(PROBE_SECONDS)
+                connection.settimeout(probe_seconds())
                 connection.connect(parsed.path)
         except OSError as error:
             return f'Dagger engine unreachable at {engine} ({error}); recover: start the engine at {parsed.path}'
@@ -108,7 +95,7 @@ def engine_check(engine, docker_host):
 def preflight(args):
     try:
         failure = nix_check() or engine_check(args.engine, args.docker_host)
-    except (OSError, subprocess.SubprocessError) as error:
+    except (OSError, subprocess.SubprocessError, ValueError) as error:
         failure = f'Gate preflight failed ({error}); recover: check the Nix daemon and Dagger engine'
     if failure:
         verdict(args.log, RED, failure)
@@ -119,6 +106,10 @@ def preflight(args):
 
 def owner_file(lock):
     return Path(lock) / 'pid'
+
+
+def group_file(lock):
+    return Path(lock) / 'pgid'
 
 
 def owner(args):
@@ -136,6 +127,22 @@ def alive(pid):
     return True
 
 
+def group_alive(pgid):
+    try:
+        os.killpg(pgid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def record_group(lock, token, pgid):
+    if owner_file(lock).read_text().strip().split()[1:] != [token]:
+        raise ValueError('Gate lock owner changed before group registration')
+    group_file(lock).write_text(f'{pgid}\n')
+
+
 def stale(args):
     lock = Path(args.lock)
     recovery = lock.with_name(f'{lock.name}.recovery')
@@ -144,7 +151,12 @@ def stale(args):
         try:
             recorded = owner_file(lock).read_text().strip()
             pid = int(recorded.split()[0])
-            if pid <= 0 or alive(pid) or owner_file(lock).read_text().strip() != recorded:
+            group = group_file(lock)
+            pgid = int(group.read_text().strip()) if group.exists() else None
+            if (pid <= 0 or alive(pid) or
+                    (pgid is not None and (pgid <= 0 or group_alive(pgid))) or
+                    owner_file(lock).read_text().strip() != recorded or
+                    (pgid is not None and group.read_text().strip() != str(pgid))):
                 return 1
             tombstone = lock.with_name(f'{lock.name}.stale.{uuid.uuid4().hex}')
             lock.rename(tombstone)
@@ -152,6 +164,9 @@ def stale(args):
             return 1
         try:
             (tombstone / 'pid').unlink()
+            orphan = tombstone / 'pgid'
+            if orphan.exists():
+                orphan.unlink()
             tombstone.rmdir()
         except OSError:
             return 1
@@ -164,6 +179,12 @@ def release(args):
     try:
         if path.read_text().strip().split()[1:] != [args.token]:
             return 1
+        group = group_file(args.lock)
+        if group.exists():
+            pgid = int(group.read_text().strip())
+            if pgid <= 0 or group_alive(pgid):
+                return 1
+            group.unlink()
         path.unlink()
         Path(args.lock).rmdir()
     except (OSError, ValueError):
@@ -193,34 +214,45 @@ def run(args):
         return 1
     raw = Path(args.raw)
     with raw.open('wb') as output:
-        try:
-            process = subprocess.Popen(args.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                       start_new_session=True)
-        except OSError as error:
-            verdict(args.log, RED, f'Gate command could not start ({error})')
-            return 1
-        def copy_output():
-            with process.stdout:
-                while chunk := process.stdout.read1(65536):
-                    output.write(chunk)
-                    output.flush()
-                    if args.stream:
-                        sys.stdout.buffer.write(chunk)
-                        sys.stdout.buffer.flush()
-
-        copier = threading.Thread(target=copy_output, daemon=True)
-        copier.start()
         received = []
         previous = {}
+        process = None
         def forward(signum, _frame):
             received.append(signum)
-            stop(process)
+            if process is not None:
+                try:
+                    os.killpg(process.pid, signum)
+                except ProcessLookupError:
+                    pass
 
         for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
             previous[signum] = signal.signal(signum, forward)
-        last_size = 0
-        last_growth = time.monotonic()
         try:
+            if received:
+                verdict(args.log, RED, f'Gate command interrupted by signal {received[0]}')
+                return 128 + received[0]
+            process = subprocess.Popen(args.command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                       start_new_session=True)
+            if getattr(args, 'lock', None):
+                record_group(args.lock, args.token, process.pid)
+            if received:
+                try:
+                    os.killpg(process.pid, received[0])
+                except ProcessLookupError:
+                    pass
+            def copy_output():
+                with process.stdout:
+                    while chunk := process.stdout.read1(OUTPUT_CHUNK_BYTES):
+                        output.write(chunk)
+                        output.flush()
+                        if args.stream:
+                            sys.stdout.buffer.write(chunk)
+                            sys.stdout.buffer.flush()
+
+            copier = threading.Thread(target=copy_output, daemon=True)
+            copier.start()
+            last_size = 0
+            last_growth = time.monotonic()
             while process.poll() is None and not received:
                 size = raw.stat().st_size
                 if size > last_size:
@@ -234,16 +266,22 @@ def run(args):
                     print(f'gate: {STALLED}: {message}', file=sys.stderr)
                     return 1
                 time.sleep(POLL_SECONDS)
+            copier.join(timeout=STOP_SECONDS)
+            if received:
+                stop(process)
+                verdict(args.log, RED, f'Gate command interrupted by signal {received[0]}')
+                return 128 + received[0]
+            if process.returncode:
+                verdict(args.log, RED, f'Gate command exited {process.returncode}; inspect {raw}')
+            return process.returncode
+        except (OSError, ValueError) as error:
+            if process is not None:
+                stop(process)
+            verdict(args.log, RED, f'Gate command could not start ({error})')
+            return 1
         finally:
             for signum, handler in previous.items():
                 signal.signal(signum, handler)
-            copier.join(timeout=STOP_SECONDS)
-        if received:
-            verdict(args.log, RED, f'Gate command interrupted by signal {received[0]}')
-            return 128 + received[0]
-        if process.returncode:
-            verdict(args.log, RED, f'Gate command exited {process.returncode}; inspect {raw}')
-        return process.returncode
 
 
 def main():
@@ -264,6 +302,8 @@ def main():
     supervise.add_argument('--log', required=True)
     supervise.add_argument('--raw', required=True)
     supervise.add_argument('--silence-seconds', required=True, type=float)
+    supervise.add_argument('--lock')
+    supervise.add_argument('--token')
     supervise.add_argument('--stream', action='store_true')
     supervise.add_argument('command', nargs=argparse.REMAINDER)
     args = parser.parse_args()

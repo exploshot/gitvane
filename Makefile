@@ -16,13 +16,13 @@ DAGGER_ENGINE_OPTIONAL := yes
 endif
 
 ifeq ($(DAGGER_ENGINE),)
+DAGGER_LOCAL_DEFAULT := yes
 ifeq ($(DAGGER_ENGINE_OPTIONAL),)
 DAGGER_VERSION := $(strip $(shell sed -n 's/^[[:space:]]*daggerVersion = "\([^"]*\)";[[:space:]]*$$/\1/p' flake.nix))
 ifeq ($(DAGGER_VERSION),)
 $(error unable to read daggerVersion from flake.nix)
 endif
 DAGGER_ENGINE := docker-image://registry.dagger.io/engine:v$(DAGGER_VERSION)
-DAGGER_LOCAL_DEFAULT := yes
 endif
 endif
 
@@ -32,15 +32,16 @@ ifneq ($(findstring environment,$(origin DOCKER_HOST)),)
 export DOCKER_HOST
 else
 unexport DOCKER_HOST
+DAGGER_DOCKER_HOST :=
 endif
 else ifneq ($(DAGGER_DOCKER_HOST),)
 export DOCKER_HOST := $(DAGGER_DOCKER_HOST)
 endif
 
 DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || { printf '%s\n' 'Docker is unavailable; start Docker or name an engine in .env.dagger.local.' >&2; exit 1; }; )
-DAGGER_CALL := $(DAGGER_PREFLIGHT)nix develop --command dagger call --progress plain
-DAGGER_RUN := $(DAGGER_CALL) -m ci
-GATE_DAGGER_RUN := $(if $(filter command line,$(origin DAGGER_RUN)),$(DAGGER_RUN),nix develop --command dagger call --progress plain -m ci)
+DAGGER_CALL := nix develop --command dagger call --progress plain
+DAGGER_RUN := $(DAGGER_PREFLIGHT)$(DAGGER_CALL) -m ci
+GATE_DAGGER_RUN := $(if $(filter command line,$(origin DAGGER_RUN)),$(DAGGER_RUN),$(DAGGER_CALL) -m ci)
 LANE_CACHE_BUST ?=
 LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
@@ -151,11 +152,11 @@ capture-ipc-bindings-contract:
 	baseline_source=$$(mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-baseline.XXXXXX"); \
 	baseline_export=$$(mktemp -d "$${TMPDIR:-/tmp}/ngg-ipc-export.XXXXXX"); \
 	git archive "$$baseline" | tar -x -C "$$baseline_source"; \
-	$(DAGGER_CALL) -m "$$baseline_source/ci" generate-types --source="$$baseline_source" export --path="$$baseline_export/generated"; \
+	$(DAGGER_PREFLIGHT)$(DAGGER_CALL) -m "$$baseline_source/ci" generate-types --source="$$baseline_source" export --path="$$baseline_export/generated"; \
 	baseline_bindings="$$baseline_export/generated/bindings.ts"; \
 	test -f "$$baseline_bindings" && test ! -L "$$baseline_bindings" && test -s "$$baseline_bindings" || { echo "capture-ipc-bindings-contract: baseline generation produced no regular bindings file" >&2; exit 1; }; \
 	temporary=$$(mktemp "$$workspace/.gate.ipc-bindings-v1.XXXXXX"); \
-	$(DAGGER_CALL) -m "$$workspace/ci" ipc-bindings-contract --source="$$workspace" --baseline-bindings="$$baseline_bindings" --baseline-commit="$$manifest_commit" $$rebaseline_argument export --path="$$temporary"; \
+	$(DAGGER_PREFLIGHT)$(DAGGER_CALL) -m "$$workspace/ci" ipc-bindings-contract --source="$$workspace" --baseline-bindings="$$baseline_bindings" --baseline-commit="$$manifest_commit" $$rebaseline_argument export --path="$$temporary"; \
 	test -s "$$temporary" || { echo "capture-ipc-bindings-contract: capture produced no manifest" >&2; exit 1; }; \
 	mv "$$temporary" "$(IPC_BINDINGS_CONTRACT)"; temporary=
 
@@ -314,9 +315,9 @@ gate-lock-release:
 	@python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"
 
 verify-fast: gate-lock-acquire
-	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"' EXIT; \
+	@trap 'status=$$?; trap - EXIT; python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" || status=1; rm -f "$(GATE_RAW_LOG).fast.verdict" || status=1; exit "$$status"' EXIT; \
 	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log "$(GATE_RAW_LOG).fast.verdict"; \
-	python3 tools/ci/gate.py run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS)
+	python3 tools/ci/gate.py run --stream --log "$(GATE_RAW_LOG).fast.verdict" --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --tests=false --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS)
 
 verify: gate-lock-acquire
 	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"' EXIT; \
@@ -327,14 +328,14 @@ verify: gate-lock-acquire
 		echo "verify refuses a dirty tree: commit or stash first" >&2; \
 		exit 1; \
 	fi; \
-	if python3 tools/ci/gate.py run --stream --log .gate.log --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS); then \
+	if python3 tools/ci/gate.py run --stream --log .gate.log --raw "$(GATE_RAW_LOG)" --silence-seconds "$(GATE_SILENCE_SECONDS)" --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN" -- $(GATE_DAGGER_RUN) verify --source=. --run-id="$(LANE_RUN_ID)" $(GATE_SIZING_ARGS); then \
 		{ echo "GATE GREEN"; echo "failing tests: none"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
 		rm -f "$(GATE_RAW_LOG)"; \
 		git rev-parse HEAD > .gate.sha; \
 		echo "GATE GREEN"; \
 	else \
 		if [ "$$(sed -n '1p' .gate.log 2>/dev/null)" = 'GATE STALLED' ]; then \
-			rm -f "$(GATE_RAW_LOG)"; exit 1; \
+			exit 1; \
 		fi; \
 		{ python3 tools/agent-queue/agentq_gate.py summary "$(GATE_RAW_LOG)"; echo "---"; cat "$(GATE_RAW_LOG)"; } > .gate.log; \
 		rm -f "$(GATE_RAW_LOG)"; \

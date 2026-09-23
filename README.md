@@ -29,8 +29,9 @@ Dagger generation pipeline and `.gitignore` policy.
 
 From the repository root, contributors run `make generate-types` to export fresh
 bindings for their editor. The `generate:types` package script delegates to that
-same target. Make uses the Nix toolchain and pinned remote Dagger engine; the Rust
-generator runs inside Dagger with `--locked`, with no local Cargo build.
+same target. Make uses the Nix toolchain and starts the pinned Dagger engine in
+local Docker by default. Start Docker first, or configure an engine in
+`.env.dagger.local`; the Rust generator runs inside Dagger with `--locked`.
 
 Dagger mounts freshly generated bindings before each frontend typecheck, lint,
 Vitest run and Tauri build. Package scripts for those steps are container entry

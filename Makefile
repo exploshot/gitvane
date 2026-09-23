@@ -15,18 +15,30 @@ ifeq ($(origin DAGGER_RUN),command line)
 DAGGER_ENGINE_OPTIONAL := yes
 endif
 
-ifeq ($(DAGGER_ENGINE)$(DAGGER_ENGINE_OPTIONAL),)
-$(error no Dagger engine: export _EXPERIMENTAL_DAGGER_RUNNER_HOST, name one in .env.dagger, or pass DAGGER_ENGINE= for a local one)
+ifeq ($(DAGGER_ENGINE),)
+ifeq ($(DAGGER_ENGINE_OPTIONAL),)
+DAGGER_VERSION := $(strip $(shell sed -n 's/^[[:space:]]*daggerVersion = "\([^"]*\)";[[:space:]]*$$/\1/p' flake.nix))
+ifeq ($(DAGGER_VERSION),)
+$(error unable to read daggerVersion from flake.nix)
+endif
+DAGGER_ENGINE := docker-image://registry.dagger.io/engine:v$(DAGGER_VERSION)
+DAGGER_LOCAL_DEFAULT := yes
+endif
 endif
 
 export _EXPERIMENTAL_DAGGER_RUNNER_HOST := $(DAGGER_ENGINE)
-ifeq ($(DAGGER_ENGINE),)
+ifeq ($(DAGGER_LOCAL_DEFAULT),yes)
+ifneq ($(findstring environment,$(origin DOCKER_HOST)),)
+export DOCKER_HOST
+else
 unexport DOCKER_HOST
+endif
 else ifneq ($(DAGGER_DOCKER_HOST),)
 export DOCKER_HOST := $(DAGGER_DOCKER_HOST)
 endif
 
-DAGGER_CALL := nix develop --command dagger call --progress plain
+DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || { printf '%s\n' 'Docker is unavailable; start Docker or name an engine in .env.dagger.local.' >&2; exit 1; }; )
+DAGGER_CALL := $(DAGGER_PREFLIGHT)nix develop --command dagger call --progress plain
 DAGGER_RUN := $(DAGGER_CALL) -m ci
 LANE_CACHE_BUST ?=
 LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)

@@ -502,20 +502,28 @@ pub struct ChangeRequestKey {
 )]
 pub enum StackProviderSyncStep {
     UnstackPullRequest {
+        #[serde(rename = "pullRequest")]
         pull_request: ChangeRequestKey,
+        #[serde(rename = "stackNumber")]
         stack_number: u64,
     },
     RetargetChangeRequestBase {
+        #[serde(rename = "changeRequest")]
         change_request: ChangeRequestKey,
+        #[serde(rename = "branchName")]
         branch_name: String,
+        #[serde(rename = "targetBranch")]
         target_branch: String,
     },
     AddToNativeStack {
+        #[serde(rename = "pullRequest")]
         pull_request: ChangeRequestKey,
+        #[serde(rename = "stackNumber")]
         stack_number: u64,
     },
     CreateNativeStack {
         repository: ProviderRepositoryKey,
+        #[serde(rename = "pullRequestsBottomToTop")]
         pull_requests_bottom_to_top: Vec<u64>,
     },
 }

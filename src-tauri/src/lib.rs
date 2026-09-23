@@ -247,6 +247,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stack_commands::get_stack_operation,
             stack_commands::list_incomplete_stack_operations,
             stack_commands::list_recoverable_stack_operations,
+            stack_commands::list_stack_restore_points,
             stack_commands::create_stack,
             stack_commands::update_stack,
             stack_commands::delete_stack,

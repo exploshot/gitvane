@@ -7,7 +7,7 @@ use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
     StackCheckoutRefresh, StackEdge, StackImportOutcome, StackImportPreview, StackMembershipChoice,
     StackMergeDetection, StackMergeProviderHint, StackNavigationView, StackOperation, StackPreview,
-    StackProviderProjection, StackReconciliation, StackSubmissionPreview,
+    StackProviderProjection, StackReconciliation, StackRestorePoint, StackSubmissionPreview,
     StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
 use tauri::{Manager, State};
@@ -340,6 +340,21 @@ pub async fn list_recoverable_stack_operations_impl(
     )
     .await
     .map_err(stack_read_error)
+}
+
+pub async fn list_stack_restore_points_impl(
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+) -> Result<Vec<StackRestorePoint>, IpcError> {
+    let target = repo_path.clone();
+    dispatch::run_repository_operation(repo_path, GitOperationKind::Read, move || {
+        gitvane_core::stack_commands::list_stack_restore_points_impl(
+            &STACK_SERVICES,
+            store.as_ref(),
+            &target,
+        )
+    })
+    .await
 }
 
 pub async fn create_stack_impl(
@@ -803,6 +818,15 @@ pub async fn list_recoverable_stack_operations(
     store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<Vec<StackOperation>, IpcError> {
     list_recoverable_stack_operations_impl(store.inner(), repo_path).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_stack_restore_points(
+    repo_path: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<Vec<StackRestorePoint>, IpcError> {
+    list_stack_restore_points_impl(store.inner().clone(), repo_path).await
 }
 
 #[tauri::command]

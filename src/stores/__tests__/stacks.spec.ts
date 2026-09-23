@@ -92,6 +92,7 @@ const mockCommands = vi.hoisted(() => ({
   refreshStackRestoreCheckouts: vi.fn(),
   listIncompleteStackOperations: vi.fn(),
   listRecoverableStackOperations: vi.fn(),
+  listStackRestorePoints: vi.fn(),
   createStack: vi.fn(),
   updateStack: vi.fn(),
   deleteStack: vi.fn(),
@@ -176,9 +177,31 @@ beforeEach(() => {
   Object.values(mockCommands).forEach((command) => { command.mockReset() })
   mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([]))
   mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([]))
+  mockCommands.listStackRestorePoints.mockResolvedValue(ok([]))
 })
 
 describe('useStacksStore', () => {
+  it('loads restore points independently of the selected stack and rejects malformed data', async () => {
+    const operation = stackOperationFixture()
+    const point = {
+      operationId: operation.id, stackId: operation.stackId,
+      branches: [{ branchName: 'feature/b', targetOid: NODE_A_SHA }],
+      writtenAtUnixMs: operation.updatedAtUnixMs,
+      status: { kind: 'restorable' },
+    }
+    const store = useStacksStore()
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([point]))
+    await store.loadRestorePoints(repoPath)
+    expect(store.stateFor(repoPath).selectedStackId).toBeNull()
+    expect(store.stateFor(repoPath).restorePoints).toHaveLength(1)
+    expect(store.stateFor(repoPath).restorePointLoadState).toBe('ready')
+
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([{ ...point, branches: [] }]))
+    await store.loadRestorePoints(repoPath)
+    expect(store.stateFor(repoPath).restorePointLoadState).toBe('error')
+    expect(store.stateFor(repoPath).restorePoints).toHaveLength(0)
+  })
+
   it('loads stacks for a repo and selects the first one', async () => {
     const stacks = [diamondStackFixture(), linearStackFixture()]
     expect(new Set(stacks.map((stack) => stack.id)).size).toBe(stacks.length)

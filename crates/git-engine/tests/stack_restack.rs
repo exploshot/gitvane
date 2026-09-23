@@ -11,7 +11,8 @@ use common::{
 use git2::{Oid, Repository, WorktreeAddOptions};
 use git_engine::{
     abort_restack, apply_restack, continue_restack, delete_restore_points,
-    evaluate_join_merge_gate, list_restore_point_operations, list_worktrees, preview_restack,
+    evaluate_join_merge_gate, inspect_stack_restore_point, list_restore_point_operations,
+    list_stack_restore_point_refs, list_worktrees, preview_restack,
     refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
     skip_restack_node, validate_stack, StackMergeDetector, StackOperationJournal,
     StackOperationsInFlight, StackRepository, StackRestackCancellation, StackRestackContext,
@@ -26,8 +27,9 @@ use shared_types::{
     StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint, StackNode,
     StackNodePreview, StackNodePreviewVerdict, StackOperation, StackOperationId,
     StackOperationKind, StackOperationState, StackOperationStep, StackPauseReason, StackPreview,
-    StackPreviewEdge, StackProvenance, StackResolutionTier, StackStepAction, StackStepState,
-    StackSyntheticAnchorVerdict, STACK_SCHEMA_VERSION,
+    StackPreviewEdge, StackProvenance, StackResolutionTier, StackRestorePointRefusal,
+    StackRestorePointStatus, StackStepAction, StackStepState, StackSyntheticAnchorVerdict,
+    STACK_SCHEMA_VERSION,
 };
 
 const BRANCH_A: &str = "stack/a";
@@ -4470,6 +4472,69 @@ fn the_join_merge_gate_opens_when_the_secondary_parent_was_squashed_into_the_tru
     ));
 
     evaluate_join_merge_gate(path, &scenario.validated, BRANCH_D).unwrap();
+}
+
+#[test]
+fn listing_restore_points_reads_ref_targets_without_moving_branches() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-list");
+    let refs_before = restore_points(scenario.repo());
+    assert!(refs_before.len() >= LINEAR_BRANCHES.len());
+
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert_eq!(points.len(), refs_before.len() / LINEAR_BRANCHES.len());
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    assert_eq!(point.branches.len(), scenario.validated.ordered_nodes().len());
+    for branch_name in LINEAR_BRANCHES {
+        let branch =
+            point.branches.iter().find(|branch| branch.branch_name == branch_name).unwrap();
+        assert_eq!(branch.target_oid, scenario.original(branch_name).to_string());
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+    assert_eq!(
+        inspect_stack_restore_point(scenario.repo_path(), point, &operation, &scenario.validated)
+            .unwrap(),
+        StackRestorePointStatus::Restorable,
+    );
+    assert_eq!(restore_points(scenario.repo()), refs_before);
+}
+
+#[test]
+fn listing_restore_points_marks_lost_stack_membership_as_refused() {
+    let (scenario, operation, preview) = completed_linear_restack("restack-restore-list-changed");
+    let trimmed = stack_without_leaf(&scenario, BRANCH_C);
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!points.is_empty());
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    assert_eq!(
+        inspect_stack_restore_point(scenario.repo_path(), point, &operation, &trimmed).unwrap(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackChanged },
+    );
+    for branch_name in LINEAR_BRANCHES {
+        assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
+    }
+}
+
+#[test]
+fn listing_restore_points_refuses_missing_ref_and_diverged_tip() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-list-missing");
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!points.is_empty());
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    branch_commit(scenario.repo(), BRANCH_B, tip(scenario.repo(), BRANCH_B));
+    assert_eq!(
+        inspect_stack_restore_point(scenario.repo_path(), point, &operation, &scenario.validated)
+            .unwrap(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::TipDiverged },
+    );
+    scenario.repo().find_reference(&restore_name(BRANCH_A)).unwrap().delete().unwrap();
+    let incomplete = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!incomplete.is_empty());
+    let point = incomplete.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    assert_eq!(
+        inspect_stack_restore_point(scenario.repo_path(), point, &operation, &scenario.validated)
+            .unwrap(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::PointMissing },
+    );
 }
 
 #[test]

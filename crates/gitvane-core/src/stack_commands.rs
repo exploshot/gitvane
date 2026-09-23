@@ -10,7 +10,8 @@ use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,
     StackImportOutcome, StackImportPreview, StackMembershipChoice, StackMergeDetection,
     StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId, StackPreview,
-    StackProviderProjection, StackReconciliation,
+    StackProviderProjection, StackReconciliation, StackRestorePoint, StackRestorePointRefusal,
+    StackRestorePointStatus,
 };
 
 pub struct StackServices {
@@ -543,6 +544,58 @@ pub fn abort_stack_restack_impl(
     };
     let mut journal = (services.new_journal)(store, workspace.repository_identity);
     git_engine::abort_restack(context, &validated, &operation, journal.as_mut())
+}
+
+pub fn list_stack_restore_points_impl(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repo_path: &str,
+) -> shared_errors::Result<Vec<StackRestorePoint>> {
+    let identity = git_engine::repository_identity(repo_path)?;
+    let repository_identity = path_to_utf8_owned(&identity)?;
+    let refs = git_engine::list_stack_restore_point_refs(repo_path)?;
+    let mut points = Vec::with_capacity(refs.len());
+    for point in refs {
+        let mut stack_id = None;
+        let mut status = StackRestorePointStatus::Refused {
+            reason: StackRestorePointRefusal::OperationUnavailable,
+        };
+        let record_id = store::RecordId::parse(&point.operation_id)?;
+        let record = block_on(store.find_stack_operation(record_id, repository_identity.clone()))?;
+        if let Some(record) = record {
+            let operation = stored_stack_operation_to_dto(services, record)?;
+            stack_id = Some(operation.stack_id.clone());
+            let stored_stack = block_on(store.load_stack_with_import(
+                operation.stack_id.as_str().to_string(),
+                repository_identity.clone(),
+            ))?;
+            status = match stored_stack {
+                Some(stored_stack) => {
+                    let stack = stack_with_import_to_dto(services, stored_stack)?;
+                    match validated_stack(repo_path, &stack) {
+                        Ok(validated) => git_engine::inspect_stack_restore_point(
+                            repo_path, &point, &operation, &validated,
+                        )?,
+                        Err(Error::Stack { .. }) => StackRestorePointStatus::Refused {
+                            reason: StackRestorePointRefusal::StackChanged,
+                        },
+                        Err(error) => return Err(error),
+                    }
+                }
+                None => StackRestorePointStatus::Refused {
+                    reason: StackRestorePointRefusal::StackUnavailable,
+                },
+            };
+        }
+        points.push(StackRestorePoint {
+            operation_id: shared_types::StackOperationId::new(point.operation_id),
+            stack_id,
+            branches: point.branches,
+            written_at_unix_ms: point.written_at_unix_ms,
+            status,
+        });
+    }
+    Ok(points)
 }
 
 pub fn restore_stack_backup_impl(

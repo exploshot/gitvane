@@ -27,8 +27,10 @@ import type {
   StackRefreshedCheckout,
   StackResolutionTier,
   StackRestoredRef,
+  StackRestorePoint,
   StackSyntheticAnchorVerdict,
 } from '@/types/generated/bindings'
+import { STACK_RESTORE_POINT_REFUSAL_COPY } from '@/constants/stacks'
 
 const REF_HEADS_PREFIX = 'refs/heads/'
 
@@ -203,6 +205,19 @@ export function stackRestoreMovedRefCount(restore: StackBackupRestore): number {
 export function isStackBackupRestore(value: unknown): value is StackBackupRestore {
   return record(value) && typeof value.operationId === 'string' && typeof value.stackId === 'string' &&
     Array.isArray(value.restoredRefs) && value.restoredRefs.every(isStackRestoredRef)
+}
+
+export function isStackRestorePointList(value: unknown): value is StackRestorePoint[] {
+  return Array.isArray(value) && value.every((point) =>
+    record(point) && typeof point.operationId === 'string' &&
+    (point.stackId === null || typeof point.stackId === 'string') &&
+    (point.writtenAtUnixMs === null || (typeof point.writtenAtUnixMs === 'number' && Number.isFinite(point.writtenAtUnixMs))) &&
+    Array.isArray(point.branches) && point.branches.length > 0 &&
+    point.branches.every((branch: unknown) => record(branch) &&
+      typeof branch.branchName === 'string' && isOidString(branch.targetOid)) &&
+    record(point.status) && (point.status.kind === 'restorable' ||
+      (point.status.kind === 'refused' && typeof point.status.reason === 'string' &&
+        point.status.reason in STACK_RESTORE_POINT_REFUSAL_COPY)))
 }
 
 function isStackRefreshedCheckout(value: unknown): value is StackRefreshedCheckout {

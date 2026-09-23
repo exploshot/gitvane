@@ -202,6 +202,10 @@ mod stack_navigation;
 pub use stack_navigation::stack_navigation_view;
 
 mod stack_restack;
+mod stack_restore_points;
+pub use stack_restore_points::{
+    inspect_stack_restore_point, list_stack_restore_point_refs, StackRestorePointRefs,
+};
 pub use stack_restack::{
     abort_restack, apply_restack, continue_restack, delete_restore_points,
     list_restore_point_operations, preview_restack, refresh_stack_restore_checkouts,

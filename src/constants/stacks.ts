@@ -128,6 +128,17 @@ export const STACK_RESTORE_REFUSAL_COPY = {
   restackRestoreBranchMissing: 'A branch this restack touched no longer exists, so the undo was refused.',
 } as const satisfies Record<StackRestoreRefusal, string>
 
+export const STACK_RESTORE_POINT_REFUSAL_COPY = {
+  operationUnavailable: 'The operation journal is gone, so this restore point cannot be safely replayed.',
+  stackUnavailable: 'The stack was deleted, so this restore point cannot be replayed.',
+  operationMismatch: 'The operation no longer matches this stack restore point.',
+  operationUnfinished: 'This restack did not finish, so its restore point cannot be replayed.',
+  stackChanged: 'The stack no longer contains every branch in this restore point.',
+  pointMissing: 'A branch in this stack has no restore ref.',
+  branchMissing: 'A branch in this stack no longer exists.',
+  tipDiverged: 'A branch moved after this restack; restoring it would discard work.',
+} as const satisfies Record<import('@/types/generated/bindings').StackRestorePointRefusal, string>
+
 // see NGG-409: mirrored from crates/git-engine/src/stack_restack/replay.rs
 // because specta emits field types, not const values. Drift-guarded by
 // src/constants/__tests__/stackRefusalCopy.spec.ts.
@@ -318,6 +329,12 @@ export const STACK_COPY = {
   undoFailed: 'The undo did not finish. Check the branch tips before retrying.',
   undoRestored: (count: number) => `${count} ${count === 1 ? 'branch' : 'branches'} moved back to the pre-restack commit.`,
   undoRestoredNone: 'Every branch was already at its pre-restack commit.',
+  restorePointsHeading: 'Restore points',
+  restorePointsEmpty: 'No saved restacks are available.',
+  restorePointsLoadFailed: 'Restore points could not be loaded.',
+  restorePointWritten: (timestamp: string) => `Saved ${timestamp}`,
+  restorePointUnknownStack: 'Unknown stack',
+  restorePointBranch: (branch: string, oid: string) => `${branch} → ${oid}`,
 
   refreshCheckout: 'Refresh the stale worktree',
   refreshCheckoutConfirmQuestion: 'Discard the files in that worktree and put it back on its branch? Uncommitted work there is lost.',

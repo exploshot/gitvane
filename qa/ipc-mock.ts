@@ -101,6 +101,7 @@ import type {
   StoreIdentity,
   Stack,
   StackBackupRestore,
+  StackRestorePoint,
   StackCheckoutRefresh,
   StackEdge,
   StackForeignSnapshot,
@@ -643,6 +644,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_stack_operation: stackOperation,
   list_incomplete_stack_operations: (): StackOperation[] => [],
   list_recoverable_stack_operations: (): StackOperation[] => [],
+  list_stack_restore_points: (): StackRestorePoint[] => [],
   reconcile_stack: (): StackReconciliation[] => [
     { branchName: STACK_BRANCH, outcome: { kind: 'inSync' } },
   ],

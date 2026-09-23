@@ -5,6 +5,7 @@ import {
   foreignDetectionDigest,
   isStack,
   isStackBackupRestore,
+  isStackRestorePointList,
   isStackCheckoutRefresh,
   isStackImportPreview,
   isStackList,
@@ -57,6 +58,7 @@ import type {
   StackOperation,
   StackPause,
   StackPreview,
+  StackRestorePoint,
 } from '@/types/generated/bindings'
 
 export type StackLoadState = 'idle' | 'loading' | 'ready' | 'error'
@@ -101,6 +103,9 @@ interface StackRepoState {
   restoreBusy: boolean
   restoreError: IpcError | null
   restore: StackBackupRestore | null
+  restorePointLoadState: StackLoadState
+  restorePointError: IpcError | null
+  restorePoints: StackRestorePoint[]
 
   checkoutRefreshBusy: boolean
   checkoutRefreshError: IpcError | null
@@ -142,6 +147,7 @@ function initialRepoState(): StackRepoState {
     applyBusy: false, applyError: null,
     operation: null, operationBusy: false, operationError: null, selectedPauseBranch: null,
     restoreBusy: false, restoreError: null, restore: null,
+    restorePointLoadState: 'idle', restorePointError: null, restorePoints: [],
     checkoutRefreshBusy: false, checkoutRefreshError: null, checkoutRefresh: null,
     recoveryLoadState: 'idle', recoveryError: null, incompleteOperations: [], recoverableOperations: [],
     joinNavigation: {}, joinNavigationError: null,
@@ -576,7 +582,9 @@ export const useStacksStore = defineStore('stacks', {
           state.restoreError = malformedPayloadError()
           return false
         }
-        if (result.data.operationId !== operationId || (state.operation !== null && result.data.stackId !== state.operation.stackId)) {
+        const point = state.restorePoints.find((entry) => entry.operationId === operationId)
+        const expectedStackId = point?.stackId ?? (state.operation?.id === operationId ? state.operation.stackId : null)
+        if (result.data.operationId !== operationId || (expectedStackId !== null && result.data.stackId !== expectedStackId)) {
           state.restoreError = malformedPayloadError()
           return false
         }
@@ -587,6 +595,7 @@ export const useStacksStore = defineStore('stacks', {
         state.checkoutRefreshError = null
         await this.load(repoPath)
         await this.loadRecoveries(repoPath)
+        await this.loadRestorePoints(repoPath)
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
@@ -661,6 +670,30 @@ export const useStacksStore = defineStore('stacks', {
     },
     selectPause(repoPath: string, branchName: string | null): void {
       this.repoState(repoPath).selectedPauseBranch = branchName
+    },
+    async loadRestorePoints(repoPath: string): Promise<void> {
+      const state = this.repoState(repoPath)
+      state.restorePointLoadState = 'loading'
+      state.restorePointError = null
+      state.restorePoints = []
+      try {
+        const result = await commands.listStackRestorePoints(repoPath)
+        if (result.status === 'error') {
+          state.restorePointError = result.error
+          state.restorePointLoadState = 'error'
+          return
+        }
+        if (!isStackRestorePointList(result.data)) {
+          state.restorePointError = malformedPayloadError()
+          state.restorePointLoadState = 'error'
+          return
+        }
+        state.restorePoints = result.data
+        state.restorePointLoadState = 'ready'
+      } catch (reason: unknown) {
+        state.restorePointError = rejectedIpcError(reason)
+        state.restorePointLoadState = 'error'
+      }
     },
     async loadRecoveries(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)

@@ -3,10 +3,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::Duration;
 
+use gitvane_core::remote_connections::{
+    self as core, RemoteCloneFailure, SshConfigListingFailure, SshProbeFailure,
+};
 use providers_remote::{
     Cancellation, ClientCloneProgress, ClientInvalidations, ClientWorkerOutput, OwnedRemoteDaemon,
-    RemoteClient, SshDirectoryConfig, SshHostSpecsConfig, SshTunnel,
-    REMOTE_DIRECTORY_LISTING_LIMIT, REMOTE_HOST_SPECS_PROBE_LIMIT,
+    RemoteClient, SshTunnel,
 };
 use shared_errors::{
     Error, RemoteConnectError as ConnectError, RemoteConnectPhase, SshConfigError,
@@ -25,7 +27,7 @@ use shared_types::remote_events::RepositoryInvalidation;
 use shared_types::remote_host_specs::{RemoteHostSpecs, RemoteHostSpecsRequest};
 use shared_types::remote_leases::LeaseControlOperation;
 use shared_types::remote_protocol::{
-    ProtocolText, RemoteCloneJobId, RemoteGrantId, RpcErrorResponse, RpcFailureCode, RpcResponse,
+    ProtocolText, RemoteGrantId, RpcErrorResponse, RpcFailureCode, RpcResponse,
 };
 use shared_types::remote_workers::{WorkerControlOperation, WorkerOutputFrame};
 use shared_types::{
@@ -36,7 +38,6 @@ use tauri::{Emitter, State};
 use tokio::runtime::Handle;
 use tokio::sync::{Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
-use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::repository_operation::{RepositoryOperation, RepositoryResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -1026,16 +1027,16 @@ fn ssh_config_ipc_error(error: SshConfigError) -> IpcError {
 #[tauri::command]
 #[specta::specta]
 pub async fn list_ssh_config_hosts() -> Result<SshConfigHosts, IpcError> {
-    tokio::task::spawn_blocking(providers_remote::list_ssh_config_hosts)
-        .await
-        .map_err(|_| IpcError {
+    core::list_ssh_config_hosts_impl().await.map_err(|error| match error {
+        SshConfigListingFailure::Task => IpcError {
             code: IpcErrorCode::SshConfig,
             message: "ssh config listing task failed".to_owned(),
             remote_connect: None,
             remote_clone: None,
             refusal: None,
-        })?
-        .map_err(ssh_config_ipc_error)
+        },
+        SshConfigListingFailure::Config(error) => ssh_config_ipc_error(error),
+    })
 }
 
 fn remote_directory_message(request: &RemoteDirectoryRequest, error: &SshDirectoryError) -> String {
@@ -1098,18 +1099,12 @@ fn ssh_directory_ipc_error(request: &RemoteDirectoryRequest, error: SshDirectory
 pub async fn list_remote_directory(
     request: RemoteDirectoryRequest,
 ) -> Result<RemoteDirectoryListing, IpcError> {
-    let known_hosts = match providers_remote::user_known_hosts() {
-        Ok(known_hosts) => known_hosts,
-        Err(error) => return Err(ssh_directory_ipc_error(&request, error)),
-    };
-    let config = SshDirectoryConfig {
-        ssh_binary: service::discover_ssh_binary()?,
-        known_hosts,
-        timeout: REMOTE_DIRECTORY_LISTING_LIMIT,
-    };
-    providers_remote::list_remote_directory(config, &request)
-        .await
-        .map_err(|error| ssh_directory_ipc_error(&request, error))
+    core::list_remote_directory_impl(&request, service::discover_ssh_binary).await.map_err(
+        |error| match error {
+            SshProbeFailure::Setup(error) => IpcError::from(error),
+            SshProbeFailure::Probe(error) => ssh_directory_ipc_error(&request, error),
+        },
+    )
 }
 
 fn remote_host_specs_message(
@@ -1171,32 +1166,12 @@ fn host_specs_ipc_error(request: &RemoteHostSpecsRequest, error: SshHostSpecsErr
 pub async fn remote_host_specs(
     request: RemoteHostSpecsRequest,
 ) -> Result<RemoteHostSpecs, IpcError> {
-    let known_hosts = match providers_remote::user_known_hosts() {
-        Ok(known_hosts) => known_hosts,
-        Err(SshDirectoryError::HostTrustUnusable { reason }) => {
-            return Err(host_specs_ipc_error(
-                &request,
-                SshHostSpecsError::HostTrustUnusable { reason },
-            ))
+    core::remote_host_specs_impl(&request, service::discover_ssh_binary).await.map_err(|error| {
+        match error {
+            SshProbeFailure::Setup(error) => IpcError::from(error),
+            SshProbeFailure::Probe(error) => host_specs_ipc_error(&request, error),
         }
-        Err(error) => {
-            return Err(host_specs_ipc_error(
-                &request,
-                SshHostSpecsError::Io {
-                    operation: "resolve_known_hosts",
-                    source: std::io::Error::other(error.to_string()),
-                },
-            ))
-        }
-    };
-    let config = SshHostSpecsConfig {
-        ssh_binary: service::discover_ssh_binary()?,
-        known_hosts,
-        timeout: REMOTE_HOST_SPECS_PROBE_LIMIT,
-    };
-    providers_remote::probe_host_specs(config, &request)
-        .await
-        .map_err(|error| host_specs_ipc_error(&request, error))
+    })
 }
 
 pub(crate) fn rpc_failure_ipc_error(failure: RpcErrorResponse) -> IpcError {
@@ -1230,6 +1205,13 @@ pub(crate) fn outcome_unknown_ipc_error() -> IpcError {
     }
 }
 
+fn remote_clone_ipc_error(error: RemoteCloneFailure) -> IpcError {
+    match error {
+        RemoteCloneFailure::Operation(error) => IpcError::from(error),
+        RemoteCloneFailure::Rpc(failure) => rpc_failure_ipc_error(failure),
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn start_remote_clone(
@@ -1241,19 +1223,11 @@ pub async fn start_remote_clone(
     registry: State<'_, RemoteWindowRegistry>,
 ) -> Result<CloneStartOutcome, IpcError> {
     let registered = registry.inner().get(window.label()).map_err(ipc_error)?;
-    let operation = RepositoryOperation::HostClone(CloneOperation::Start(request));
-    let response = service
-        .inner()
-        .request_host(&registered, &session_id, &incarnation, operation)
-        .await
-        .map_err(IpcError::from)?;
-    match response {
-        RpcResponse::Success(success) => match success.result {
-            RepositoryResult::HostClone(CloneResult::Start(outcome)) => Ok(outcome),
-            _ => Err(IpcError::from(transport("remote clone result mismatch"))),
-        },
-        RpcResponse::Failure(failure) => Err(rpc_failure_ipc_error(failure)),
-    }
+    core::start_remote_clone_impl(request, |operation| {
+        service.inner().request_host(&registered, &session_id, &incarnation, operation)
+    })
+    .await
+    .map_err(remote_clone_ipc_error)
 }
 
 #[tauri::command]
@@ -1267,20 +1241,11 @@ pub async fn cancel_remote_clone(
     registry: State<'_, RemoteWindowRegistry>,
 ) -> Result<CloneCancelOutcome, IpcError> {
     let registered = registry.inner().get(window.label()).map_err(ipc_error)?;
-    let job_id = RemoteCloneJobId::try_from(job_id).map_err(IpcError::from)?;
-    let operation = RepositoryOperation::HostClone(CloneOperation::Cancel(job_id));
-    let response = service
-        .inner()
-        .request_host(&registered, &session_id, &incarnation, operation)
-        .await
-        .map_err(IpcError::from)?;
-    match response {
-        RpcResponse::Success(success) => match success.result {
-            RepositoryResult::HostClone(CloneResult::Cancel(outcome)) => Ok(outcome),
-            _ => Err(IpcError::from(transport("remote clone result mismatch"))),
-        },
-        RpcResponse::Failure(failure) => Err(rpc_failure_ipc_error(failure)),
-    }
+    core::cancel_remote_clone_impl(job_id, |operation| {
+        service.inner().request_host(&registered, &session_id, &incarnation, operation)
+    })
+    .await
+    .map_err(remote_clone_ipc_error)
 }
 
 #[cfg(test)]

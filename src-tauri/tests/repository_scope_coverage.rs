@@ -1522,6 +1522,7 @@ fn remote_host_payload_commands_route_through_the_shared_trust_anchor() {
     let universe = universe();
     let remote_host: BTreeSet<String> =
         REMOTE_HOST_PAYLOAD_COMMANDS.iter().map(|name| (*name).to_owned()).collect();
+    assert!(remote_host.len() >= REMOTE_HOST_PAYLOAD_COMMAND_FLOOR);
     assert!(
         remote_host.is_subset(&universe.registered),
         "REMOTE_HOST_PAYLOAD_COMMANDS names a command absent from the registration macro"
@@ -1530,18 +1531,29 @@ fn remote_host_payload_commands_route_through_the_shared_trust_anchor() {
     let (_, directory_block) = &universe.commands[LIST_REMOTE_DIRECTORY_COMMAND];
     let directory_calls = history_call_names(directory_block);
     assert!(
-        directory_calls.contains(REMOTE_TRUST_ANCHOR_FUNCTION),
-        "{LIST_REMOTE_DIRECTORY_COMMAND} must call {REMOTE_TRUST_ANCHOR_FUNCTION} directly so \
-         every browsed host is checked against the user's own SSH known-hosts store"
+        directory_calls.contains("list_remote_directory_impl"),
+        "{LIST_REMOTE_DIRECTORY_COMMAND} must call the core directory implementation"
     );
 
     let (_, specs_block) = &universe.commands[REMOTE_HOST_SPECS_COMMAND];
     let specs_calls = history_call_names(specs_block);
     assert!(
-        specs_calls.contains(REMOTE_TRUST_ANCHOR_FUNCTION),
-        "{REMOTE_HOST_SPECS_COMMAND} must call {REMOTE_TRUST_ANCHOR_FUNCTION} directly so every \
-         probed host is checked against the user's own SSH known-hosts store"
+        specs_calls.contains("remote_host_specs_impl"),
+        "{REMOTE_HOST_SPECS_COMMAND} must call the core host specs implementation"
     );
+
+    let core_source = parse("../crates/gitvane-core/src/remote_connections.rs");
+    let core_functions = free_functions(&core_source);
+    assert!(!core_functions.is_empty());
+    for implementation in ["list_remote_directory_impl", "remote_host_specs_impl"] {
+        let function = core_functions
+            .get(implementation)
+            .unwrap_or_else(|| panic!("core remote implementation {implementation} is missing"));
+        assert!(
+            history_call_names(&function.block).contains(REMOTE_TRUST_ANCHOR_FUNCTION),
+            "{implementation} must call {REMOTE_TRUST_ANCHOR_FUNCTION}"
+        );
+    }
 
     let main_source = parse(BINARY_ROOT);
     #[derive(Default)]

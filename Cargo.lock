@@ -1942,6 +1942,7 @@ version = "0.1.0"
 dependencies = [
  "git-engine",
  "providers",
+ "providers-remote",
  "serde",
  "serde_json",
  "shared-errors",

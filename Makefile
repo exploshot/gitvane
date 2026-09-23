@@ -261,7 +261,13 @@ lint-fe:
 gate-lock-acquire:
 	@command -v nix >/dev/null || { echo "gate-lock: nix not found, cannot pin the Dagger engine" >&2; exit 1; }
 	@waited=0; \
-	until mkdir "$(GATE_LOCK)" 2>/dev/null; do \
+	while :; do \
+		mkdir_error=$$(mkdir "$(GATE_LOCK)" 2>&1); mkdir_status=$$?; \
+		if [ "$$mkdir_status" -eq 0 ]; then break; fi; \
+		if [ ! -d "$(GATE_LOCK)" ]; then \
+			echo "gate-lock: failed to create lock at $(GATE_LOCK): $$mkdir_error" >&2; \
+			exit 1; \
+		fi; \
 		if [ "$$waited" -ge "$(TE_GATE_LOCK_WAIT)" ]; then \
 			echo "gate-lock: another build/verification owns the lock at $(GATE_LOCK) (busy after $${waited}s, not retrying)" >&2; \
 			echo "gate-lock: to wait for it, retry with: TE_GATE_LOCK_WAIT=1800 make $(if $(MAKECMDGOALS),$(MAKECMDGOALS),daemon-bundle)" >&2; \

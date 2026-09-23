@@ -8,7 +8,7 @@ use std::{
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        Arc, OnceLock,
     },
     thread::{self, JoinHandle},
     time::Duration,
@@ -45,6 +45,7 @@ const FOREIGN_LOCK_CONTENT: &str = "held by another writer\n";
 const BRANCH_A: &str = "stack-a";
 const OTHER_CLONE_DIRECTORY: &str = "other-clone";
 const HEADS_PREFIX: &str = "refs/heads/";
+const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/";
 const PUBLISHED_MESSAGE: &str = "published layer";
 const RESTACKED_MESSAGE: &str = "restacked layer";
 const FOREIGN_MESSAGE: &str = "work from another clone";
@@ -89,8 +90,9 @@ const HTTP_STATUS_OK: &str = "200 OK";
 const HTTP_VERSION: &str = "HTTP/1.1";
 const HTTP_LINE_ENDING: &[u8] = b"\r\n";
 const HTTP_HEADER_ENDING: &[u8] = b"\r\n\r\n";
+const HTTP_CARRIAGE_RETURN: &[u8] = b"\r";
+const HTTP_LINE_FEED: u8 = b'\n';
 const HTTP_CONTINUE_RESPONSE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
-const HTTP_SSL_VERIFY: &str = "http.sslVerify";
 const HTTP_QUERY_SEPARATOR: char = '?';
 const HTTP_HEADER_SEPARATOR: char = ':';
 const HTTP_CHUNK_EXTENSION_SEPARATOR: char = ';';
@@ -124,9 +126,11 @@ const CERT_VERSION: i32 = 2;
 const CERT_SERIAL: u32 = 1;
 const CERT_START_DAYS: u32 = 0;
 const CERT_END_DAYS: u32 = 1;
-const HTTP_SSL_VERIFY_ENABLED: bool = false;
+const CERT_COMMON_NAME: &str = "CN";
+const CERT_FILE_NAME: &str = "stack-push-ca.pem";
 const HTTP_RECEIVE_PACK: &str = "http.receivepack";
 const RECEIVE_DENY_NON_FAST_FORWARDS: &str = "receive.denyNonFastForwards";
+static SERVER_TLS: OnceLock<ServerTls> = OnceLock::new();
 
 struct ServerTls {
     cert: X509,
@@ -153,7 +157,6 @@ impl SmartHttpServer {
         listener.set_nonblocking(true).unwrap();
         let port = listener.local_addr().unwrap().port();
         fixture.remote.config().unwrap().set_bool(HTTP_RECEIVE_PACK, true).unwrap();
-        fixture.local.config().unwrap().set_bool(HTTP_SSL_VERIFY, HTTP_SSL_VERIFY_ENABLED).unwrap();
         let tls = server_identity();
         let mut acceptor = SslAcceptor::mozilla_intermediate(SslMethod::tls()).unwrap();
         acceptor.set_private_key(&tls.key).unwrap();
@@ -205,10 +208,24 @@ impl Drop for SmartHttpServer {
     }
 }
 
-fn server_identity() -> ServerTls {
+fn server_identity() -> &'static ServerTls {
+    SERVER_TLS.get_or_init(|| {
+        let tls = create_server_identity();
+        let ca_directory = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        std::fs::create_dir_all(ca_directory).unwrap();
+        let ca = ca_directory.join(CERT_FILE_NAME);
+        std::fs::write(&ca, tls.cert.to_pem().unwrap()).unwrap();
+        unsafe {
+            git2::opts::set_ssl_cert_file(&ca).unwrap();
+        }
+        tls
+    })
+}
+
+fn create_server_identity() -> ServerTls {
     let key = PKey::from_rsa(Rsa::generate(CERT_RSA_BITS).unwrap()).unwrap();
     let mut name = X509NameBuilder::new().unwrap();
-    name.append_entry_by_text("CN", LOOPBACK_HOST).unwrap();
+    name.append_entry_by_text(CERT_COMMON_NAME, LOOPBACK_HOST).unwrap();
     let name = name.build();
     let mut cert = X509::builder().unwrap();
     cert.set_version(CERT_VERSION).unwrap();
@@ -307,7 +324,7 @@ fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path, race: &mut O
             let start = body.len();
             body.resize(start + size, 0);
             stream.read_exact(&mut body[start..]).unwrap();
-            assert_eq!(read_http_line(stream), b"\r\n");
+            assert_eq!(read_http_line(stream), HTTP_LINE_ENDING);
         }
     } else if let Some(length) = content_length {
         assert!(length <= MAX_HTTP_BODY_BYTES);
@@ -356,12 +373,12 @@ fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path, race: &mut O
     let response_body = &output.stdout[body_start..];
     let mut status = HTTP_STATUS_OK;
     let mut response_headers = Vec::new();
-    for line in cgi_headers.split(|byte| byte == b'\n') {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
+    for line in cgi_headers.split(|byte| byte == HTTP_LINE_FEED) {
+        let line = line.strip_suffix(HTTP_CARRIAGE_RETURN).unwrap_or(line);
         if line.is_empty() {
             continue;
         }
-        let separator = line.iter().position(|byte| *byte == b':').unwrap();
+        let separator = line.iter().position(|byte| *byte == HTTP_HEADER_SEPARATOR as u8).unwrap();
         let (name, value) = line.split_at(separator);
         let name = std::str::from_utf8(name).unwrap();
         let value = std::str::from_utf8(value).unwrap().trim();
@@ -374,12 +391,18 @@ fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path, race: &mut O
             response_headers.push((name, value));
         }
     }
-    write!(stream, "{HTTP_VERSION} {status}\r\n").unwrap();
+    write!(stream, "{HTTP_VERSION} {status}").unwrap();
+    stream.write_all(HTTP_LINE_ENDING).unwrap();
     for (name, value) in response_headers {
-        write!(stream, "{name}: {value}\r\n").unwrap();
+        write!(stream, "{name}{HTTP_HEADER_SEPARATOR} {value}").unwrap();
+        stream.write_all(HTTP_LINE_ENDING).unwrap();
     }
-    write!(stream, "{HTTP_HEADER_CONTENT_LENGTH}: {}\r\n", response_body.len()).unwrap();
-    writeln!(stream, "{HTTP_HEADER_CONNECTION}: {HTTP_CONNECTION_CLOSE}\r\n").unwrap();
+    write!(stream, "{HTTP_HEADER_CONTENT_LENGTH}{HTTP_HEADER_SEPARATOR} {}", response_body.len())
+        .unwrap();
+    stream.write_all(HTTP_LINE_ENDING).unwrap();
+    write!(stream, "{HTTP_HEADER_CONNECTION}{HTTP_HEADER_SEPARATOR} {HTTP_CONNECTION_CLOSE}")
+        .unwrap();
+    stream.write_all(HTTP_HEADER_ENDING).unwrap();
     stream.write_all(response_body).unwrap();
     stream.flush().unwrap();
 }
@@ -533,7 +556,8 @@ fn advance_from_other_clone(fixture: &BareRemoteFixture, branch: &str) -> Oid {
         fixture.root().join(OTHER_CLONE_DIRECTORY),
     )
     .unwrap();
-    let tracked = other.refname_to_id(&format!("refs/remotes/{ORIGIN}/{branch}")).unwrap();
+    let tracked =
+        other.refname_to_id(&format!("{REMOTE_TRACKING_PREFIX}{ORIGIN}/{branch}")).unwrap();
     let advanced = commit_branch(&other, branch, tracked, FOREIGN_MESSAGE);
     let refspec = format!("{}:{}", branch_ref(branch), branch_ref(branch));
     other.find_remote(ORIGIN).unwrap().push(&[refspec.as_str()], None).unwrap();
@@ -632,6 +656,7 @@ fn network_refusal_after_a_different_remote_advance_reports_the_observed_oid() {
     let fixture = BareRemoteFixture::new(NETWORK_MISMATCH_RACE_FIXTURE);
     let previous = publish(&fixture, &[BRANCH_A])[0];
     let foreign = advance_from_other_clone(&fixture, BRANCH_A);
+    fixture.remote.reference(&branch_ref(BRANCH_A), previous, true, REMOTE_RACE_REFLOG).unwrap();
     let local_oid = restack(&fixture, BRANCH_A);
     let _server = SmartHttpServer::start_with_race(
         &fixture,

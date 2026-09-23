@@ -5,7 +5,7 @@ use std::path::Path;
 
 use git2::{IndexAddOption, Repository, Signature};
 use shared_types::{LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict};
-use workspace_runtime::local_checks::run_local_checks;
+use workspace_runtime::local_checks::run_local_check_suite;
 
 const PR_ID: &str = "fixture-pr";
 const AUTHOR: &str = "GitVane";
@@ -88,7 +88,7 @@ impl Fixture {
 async fn passing_and_failing_checks_produce_green_and_red_verdicts() {
     let fixture = Fixture::new();
     let path = fixture.path().to_str().expect("fixture path");
-    let green = run_local_checks(
+    let green = run_local_check_suite(
         path,
         PR_ID,
         &fixture.head_oid,
@@ -101,7 +101,7 @@ async fn passing_and_failing_checks_produce_green_and_red_verdicts() {
     assert_eq!(green.checks[0].status, LocalCheckStatus::Passed);
     assert_eq!(green.checks[0].output_excerpt, FILE_CONTENT);
 
-    let red = run_local_checks(
+    let red = run_local_check_suite(
         path,
         PR_ID,
         &fixture.head_oid,
@@ -118,7 +118,7 @@ async fn passing_and_failing_checks_produce_green_and_red_verdicts() {
 #[tokio::test]
 async fn sleeping_check_times_out_and_cleans_its_worktree() {
     let fixture = Fixture::new();
-    let run = run_local_checks(
+    let run = run_local_check_suite(
         fixture.path().to_str().expect("fixture path"),
         PR_ID,
         &fixture.head_oid,
@@ -135,7 +135,7 @@ async fn sleeping_check_times_out_and_cleans_its_worktree() {
 #[tokio::test]
 async fn empty_definitions_are_not_run_and_do_not_create_a_worktree() {
     let fixture = Fixture::new();
-    let run = run_local_checks(
+    let run = run_local_check_suite(
         fixture.path().to_str().expect("fixture path"),
         PR_ID,
         &fixture.head_oid,

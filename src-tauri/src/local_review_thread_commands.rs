@@ -80,7 +80,7 @@ fn dto_thread(value: git_engine::LocalReviewThread) -> LocalReviewThread {
     }
 }
 
-fn refusal(value: git_engine::LocalReviewThreadRefusal) -> LocalReviewThreadRefusal {
+fn review_thread_refusal(value: git_engine::LocalReviewThreadRefusal) -> LocalReviewThreadRefusal {
     match value {
         git_engine::LocalReviewThreadRefusal::Changed {
             expected_revision_oid,
@@ -167,7 +167,7 @@ fn mutation_outcome(
             })
         }
         git_engine::LocalReviewThreadMutationOutcome::Refused(reason) => {
-            Ok(LocalReviewThreadMutationOutcome::Refused { reason: refusal(reason) })
+            Ok(LocalReviewThreadMutationOutcome::Refused { reason: review_thread_refusal(reason) })
         }
     }
 }
@@ -267,7 +267,7 @@ fn list_local_review_threads_impl(
             })
         }
         git_engine::ListLocalReviewThreadsOutcome::Refused(reason) => {
-            Ok(LocalReviewThreadListOutcome::Refused { reason: refusal(reason) })
+            Ok(LocalReviewThreadListOutcome::Refused { reason: review_thread_refusal(reason) })
         }
     }
 }

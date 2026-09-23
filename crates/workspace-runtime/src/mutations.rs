@@ -792,12 +792,12 @@ fn dispatch_mutation(
             git_engine::drop_stash(path, &request).map(MutationResult::DropStash)
         }
         MutationOperation::MergeLocalPullRequest { request, checks, unresolved_threads } => {
-            merge_local_pull_request(path, request, checks, unresolved_threads)
+            merge_local_pull_request_mutation(path, request, checks, unresolved_threads)
         }
     }
 }
 
-fn merge_local_pull_request(
+fn merge_local_pull_request_mutation(
     path: &str,
     request: MergeLocalPullRequestRequest,
     checks: LocalCheckVerdict,

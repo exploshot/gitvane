@@ -7,16 +7,11 @@ const parentCheckMs = 250;
 const defaultTauriCommand = /(?:^|\/)tauri(?:\.js)?\s+dev(?:\s|$)/;
 
 function processDetails(pid) {
-  let output;
-  try {
-    output = execFileSync('ps', ['-p', String(pid), '-o', 'ppid=', '-o', 'command='], {
-      encoding: 'utf8',
-    }).trim();
-  } catch (cause) {
-    throw new Error(`Could not read the process table for pid ${pid}: ${cause.message}`, { cause });
-  }
+  const output = execFileSync('ps', ['-p', String(pid), '-o', 'ppid=', '-o', 'command='], {
+    encoding: 'utf8',
+  }).trim();
   const match = /^(\d+)\s+(.+)$/.exec(output);
-  if (!match) throw new Error(`Could not read the process table for pid ${pid}: invalid ps output`);
+  if (!match) throw new Error('invalid ps output');
   return { pid: Number(pid), ppid: Number(match[1]), command: match[2] };
 }
 
@@ -28,7 +23,12 @@ export function findTauriAncestor(
   let currentPid = pid;
   while (currentPid > 0 && currentPid !== initPid && !visited.has(currentPid)) {
     visited.add(currentPid);
-    const current = readProcess(currentPid);
+    let current;
+    try {
+      current = readProcess(currentPid);
+    } catch (cause) {
+      throw new Error(`Could not read the process table for pid ${currentPid}: ${cause.message}`, { cause });
+    }
     if (matchesTauriCommand(current.command)) return current.pid;
     currentPid = current.ppid;
   }

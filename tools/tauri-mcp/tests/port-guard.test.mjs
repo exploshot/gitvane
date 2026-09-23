@@ -6,7 +6,7 @@ import { findPortHolder, parseLsofPortOutput } from '../port-guard.mjs';
 
 const capturedLsofOutput = [
   'p701',
-  'ccrapportd',
+  'crapportd',
   'f10',
   'n*:5173',
   'f11',

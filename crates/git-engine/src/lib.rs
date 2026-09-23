@@ -16,6 +16,7 @@ mod diff_context;
 mod diff_stats;
 mod graph_pages;
 mod history_edit;
+mod local_check_worktree;
 mod local_pull_request;
 #[cfg(unix)]
 pub mod managed_review;
@@ -73,6 +74,9 @@ pub use diff_context::get_diff_context;
 pub use diff_stats::get_diff_file_stats;
 pub use graph_pages::{GraphPageLimits, GraphPageSession, GraphPageStore};
 pub use history_edit::{apply_history_edit, preview_drop_commit};
+pub use local_check_worktree::{
+    create_local_check_worktree, LocalCheckWorktree, LOCAL_CHECK_WORKTREE_ROOT_PREFIX,
+};
 pub use local_pull_request::{
     advance_local_pull_request_head, create_local_pull_request, list_local_pull_requests,
     open_local_pull_request, AdvanceLocalPullRequestHeadOutcome,

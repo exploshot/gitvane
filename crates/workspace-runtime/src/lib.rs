@@ -2,6 +2,7 @@ pub mod agent_leases;
 pub mod graph_cache;
 pub mod jobs;
 pub mod lease_gate;
+pub mod local_checks;
 pub mod mutations;
 pub mod reads;
 pub mod remote_codec;

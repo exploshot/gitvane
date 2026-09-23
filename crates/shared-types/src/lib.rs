@@ -28,9 +28,11 @@ pub mod remote_protocol;
 pub mod remote_workers;
 
 pub mod endpoint;
+pub mod local_checks;
 pub mod local_review;
 
 pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
+pub use local_checks::*;
 pub use local_review::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
     ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,

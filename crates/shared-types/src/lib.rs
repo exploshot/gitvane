@@ -28,10 +28,15 @@ pub mod remote_protocol;
 pub mod remote_workers;
 
 pub mod endpoint;
+pub mod local_merge;
 pub mod local_review;
 pub mod local_review_threads;
 
 pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
+pub use local_merge::{
+    LocalCheckVerdict, LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
+    MergeLocalPullRequestRequest,
+};
 pub use local_review::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
     ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,

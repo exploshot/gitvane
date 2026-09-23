@@ -57,6 +57,7 @@
     "get_review_file_diff",
     "create_local_pull_request",
     "advance_local_pull_request",
+    "merge_local_pull_request",
     "open_local_pull_request",
     "list_local_pull_requests",
     "read_local_pull_request_diff",

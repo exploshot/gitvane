@@ -17,6 +17,7 @@ mod diff_stats;
 mod graph_pages;
 mod history_edit;
 mod local_pull_request;
+mod local_pull_request_merge;
 #[cfg(unix)]
 pub mod managed_review;
 pub mod network_timeouts;
@@ -91,6 +92,15 @@ pub use local_pull_request::{
     MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, MAX_LOCAL_REVIEW_AUTHOR_NAME_BYTES,
     MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD, MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES,
     MAX_LOCAL_REVIEW_ID_BYTES, MAX_LOCAL_REVIEW_THREADS,
+};
+pub use local_pull_request_merge::{
+    merge_local_pull_request, LocalCheckVerdict, LocalMergeGate, LocalMergeRefusal,
+    LocalMergeStrategy, MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
+    MAX_LOCAL_MERGE_CHECK_NAME_BYTES, MAX_LOCAL_MERGE_CONFLICT_PATHS,
+    MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES, MAX_LOCAL_MERGE_FAILED_CHECKS,
+    MAX_LOCAL_MERGE_INDEX_ENTRIES, MAX_LOCAL_MERGE_MESSAGE_BYTES,
+    MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES, MAX_LOCAL_MERGE_WORKTREES,
+    MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES,
 };
 pub use patch::{apply_patch, MAX_PATCH_BYTES};
 pub use pull::pull_branch;

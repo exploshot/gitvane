@@ -9,6 +9,7 @@ pub mod issue_tracker_commands;
 #[cfg(target_os = "linux")]
 pub mod linux_display;
 pub mod local_clone;
+pub mod local_merge_commands;
 pub mod local_pull_request_commands;
 pub mod local_review_thread_commands;
 pub mod oauth_commands;
@@ -90,6 +91,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             review_analysis_commands::get_review_file_diff,
             local_pull_request_commands::create_local_pull_request,
             local_pull_request_commands::advance_local_pull_request,
+            local_merge_commands::merge_local_pull_request,
             local_pull_request_commands::open_local_pull_request,
             local_pull_request_commands::list_local_pull_requests,
             local_pull_request_commands::read_local_pull_request_diff,

@@ -13,6 +13,7 @@ use shared_types::{BranchRef, RefKind};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicUsize;
+use workspace_runtime::clone_operation::{CloneOperation, CloneResult};
 use workspace_runtime::mutations::MutationOperation;
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -1455,10 +1456,21 @@ async fn request_host_rejects_a_window_that_is_not_the_session_owner() {
     await_closed(root.path(), server).await;
 }
 
-#[test]
-fn cancel_remote_clone_rejects_a_malformed_job_id_with_a_typed_ipc_error() {
-    let error =
-        RemoteCloneJobId::try_from("not a valid remote clone job id".to_owned()).unwrap_err();
+#[tokio::test]
+async fn cancel_remote_clone_rejects_a_malformed_job_id_with_a_typed_ipc_error() {
+    let called = AtomicBool::new(false);
+    let result = core::cancel_remote_clone_impl(
+        "not a valid remote clone job id".to_owned(),
+        |_operation| {
+            called.store(true, Ordering::SeqCst);
+            async { Err::<RpcResponse<RepositoryResult>, Error>(transport("unexpected request")) }
+        },
+    )
+    .await;
+    assert!(!called.load(Ordering::SeqCst));
+    let Err(RemoteCloneFailure::Operation(error)) = result else {
+        panic!("expected a malformed remote clone job refusal")
+    };
     let mapped = IpcError::from(error);
     assert_eq!(mapped.code, IpcErrorCode::RemoteProtocol);
     assert!(!mapped.message.is_empty());

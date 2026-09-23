@@ -419,12 +419,14 @@ pub fn created_table_names(migration_sql: &str) -> Vec<String> {
 pub fn applied_migration_versions(connection: &mut SqliteConnection) -> Vec<String> {
     use diesel_migrations::MigrationHarness;
 
-    connection
+    let mut versions: Vec<String> = connection
         .applied_migrations()
         .expect("applied migrations")
         .iter()
         .map(|version| version.to_string())
-        .collect()
+        .collect();
+    versions.sort_by_key(|version| version.parse::<u64>().expect("numeric migration version"));
+    versions
 }
 
 pub fn revert_through(connection: &mut SqliteConnection, version: &str) {

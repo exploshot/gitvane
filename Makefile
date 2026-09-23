@@ -51,7 +51,17 @@ TE_GATE_LOCK_WAIT ?= 0
 fmt:
 	$(DAGGER_RUN) fmt --source=. export --path=.
 
-CLI_HOST_TARGET := $(shell python3 -c "import platform; machine = {'x86_64': 'x86_64', 'amd64': 'x86_64', 'aarch64': 'aarch64', 'arm64': 'aarch64'}.get(platform.machine().lower(), ''); system = platform.system(); print('aarch64-apple-darwin' if system == 'Darwin' else (machine + '-unknown-linux-gnu' if machine and system == 'Linux' else ''))")
+CLI_HOST_OS := $(shell uname -s)
+CLI_HOST_ARCH := $(shell uname -m)
+ifeq ($(CLI_HOST_OS),Darwin)
+CLI_HOST_TARGET := aarch64-apple-darwin
+else ifeq ($(CLI_HOST_OS),Linux)
+ifneq ($(filter x86_64 amd64,$(CLI_HOST_ARCH)),)
+CLI_HOST_TARGET := x86_64-unknown-linux-gnu
+else ifneq ($(filter aarch64 arm64,$(CLI_HOST_ARCH)),)
+CLI_HOST_TARGET := aarch64-unknown-linux-gnu
+endif
+endif
 CLI_TARGET ?= $(CLI_HOST_TARGET)
 export MACOS_SDK
 export CLI_TARGET

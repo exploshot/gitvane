@@ -144,8 +144,8 @@ describe('GcPullRequestInbox', () => {
   })
 
   it.each([
-    [503, 'provider error (provider_response, HTTP 503): Provider temporarily unavailable'],
-    [null, 'provider error (provider_response): Provider temporarily unavailable'],
+    [503, 'sync failed (provider_response, HTTP 503): Provider temporarily unavailable'],
+    [null, 'sync failed (provider_response): Provider temporarily unavailable'],
   ])('names the provider cause in the failure line when the status is %s', async (statusCode, expected) => {
     const cause = { code: 'provider_response', statusCode, message: 'Provider temporarily unavailable' }
     const providerFailure = {
@@ -172,7 +172,7 @@ describe('GcPullRequestInbox', () => {
     const wrapper = await mountInbox()
 
     expect(wrapper.get('[data-ui="pr-inbox.failed"]').text()).toBe(
-      `reviewer: ${PR_INBOX_COPY.failed('provider error (store): pull request sync failed with an unclassified error')}`,
+      `reviewer: ${PR_INBOX_COPY.failed('sync failed (store): pull request sync failed with an unclassified error')}`,
     )
   })
 

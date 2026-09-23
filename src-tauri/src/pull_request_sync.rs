@@ -1,6 +1,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
+pub use crate::error::{
+    error_variant_code, ERROR_VARIANT_CODES, PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE,
+};
 use providers::contract::{
     sync::{
         PullRequestReviewDecision as ProviderReviewDecision,
@@ -24,8 +27,6 @@ const PULL_REQUEST_SYNC_FAIL_OPERATION: &str = "fail_pull_request_refresh";
 const PR_NUMBER_OUT_OF_RANGE: &str = "pull request number must be positive and within i32 bounds";
 const PAGE_LIMIT_EXCEEDED: &str = "pull request sync exceeded maximum page limit";
 const INVALID_NEXT_CURSOR: &str = "pull request sync next cursor is missing a checkpoint";
-pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
-pub const PROVIDER_FAILURE_CODE: &str = "provider";
 pub const UNCLASSIFIED_FAILURE_MESSAGE: &str =
     "pull request sync failed with an unclassified error";
 
@@ -116,110 +117,7 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
             provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(*status_code))
         }
         Error::Provider { .. } => provider_failure(err, PROVIDER_FAILURE_CODE, None),
-        Error::WorktreeOccupiedByAgent { .. } => unclassified_failure("worktree_occupied_by_agent"),
-        Error::AgentLeaseNotFound { .. } => unclassified_failure("agent_lease_not_found"),
-        Error::RemoteTransport { .. } => unclassified_failure("remote_transport"),
-        Error::RemoteProtocol { .. } => unclassified_failure("remote_protocol"),
-        Error::RemoteClone { .. } => unclassified_failure("remote_clone"),
-        Error::AccountRegistry { .. } => unclassified_failure("account_registry"),
-        Error::RemoteDaemonArtifactUnavailable => {
-            unclassified_failure("remote_daemon_artifact_unavailable")
-        }
-        Error::Repo { .. } => unclassified_failure("repo"),
-        Error::Git { .. } => unclassified_failure("git"),
-        Error::Diff { .. } => unclassified_failure("diff"),
-        Error::Staging { .. } => unclassified_failure("staging"),
-        Error::Rebase { .. } => unclassified_failure("rebase"),
-        Error::RebasePlanEmpty => unclassified_failure("rebase_plan_empty"),
-        Error::RebasePlanCommitOutsideRange { .. } => {
-            unclassified_failure("rebase_plan_commit_outside_range")
-        }
-        Error::RebasePlanDuplicateCommit { .. } => {
-            unclassified_failure("rebase_plan_duplicate_commit")
-        }
-        Error::RebasePlanMissingCommit { .. } => unclassified_failure("rebase_plan_missing_commit"),
-        Error::RebasePlanIllegalReorder { .. } => {
-            unclassified_failure("rebase_plan_illegal_reorder")
-        }
-        Error::RebaseConflict { .. } => unclassified_failure("rebase_conflict"),
-        Error::Conflict { .. } => unclassified_failure("conflict"),
-        Error::Worktree { .. } => unclassified_failure("worktree"),
-        Error::WorktreeLockedByAgent { .. } => unclassified_failure("worktree_locked_by_agent"),
-        Error::Store { .. } => unclassified_failure("store"),
-        Error::RecordNotFound { .. } => unclassified_failure("record_not_found"),
-        Error::Migration { .. } => unclassified_failure("migration"),
-        Error::Agent { .. } => unclassified_failure("agent"),
-        Error::Ipc { .. } => unclassified_failure("ipc"),
-        Error::CheckoutRefused { .. } => unclassified_failure("checkout_refused"),
-        Error::Commit { .. } => unclassified_failure("commit"),
-        Error::PushNonFastForward { .. } => unclassified_failure("push_non_fast_forward"),
-        Error::PushRejected { .. } => unclassified_failure("push_rejected"),
-        Error::RemoteBranchDeleteRefused { .. } => {
-            unclassified_failure("remote_branch_delete_refused")
-        }
-        Error::MissingCredential { .. } => unclassified_failure("missing_credential"),
-        Error::RepositoryUriInvalid { .. } => unclassified_failure("repository_uri_invalid"),
-        Error::RepositoryEndpointUnsupported { .. } => {
-            unclassified_failure("repository_endpoint_unsupported")
-        }
-        Error::RepositoryNotInSession { .. } => unclassified_failure("repository_not_in_session"),
-        Error::GitDirectoryAccessRefused { .. } => {
-            unclassified_failure("git_directory_access_refused")
-        }
-        Error::NonRegularFileAccessRefused { .. } => {
-            unclassified_failure("non_regular_file_access_refused")
-        }
-        Error::ExecutableFileAccessRefused { .. } => {
-            unclassified_failure("executable_file_access_refused")
-        }
-        Error::WorkdirFileReplaced { .. } => unclassified_failure("workdir_file_replaced"),
-        Error::GraphCursorRejected { .. } => unclassified_failure("graph_cursor_rejected"),
-        Error::JobCancelled { .. } => unclassified_failure("job_cancelled"),
-        Error::JobNotFound { .. } => unclassified_failure("job_not_found"),
-        Error::SchedulerSaturated { .. } => unclassified_failure("scheduler_saturated"),
-        Error::ViewStateRecovery { .. } => unclassified_failure("view_state_recovery"),
-        Error::WorkingFileStale { .. } => unclassified_failure("working_file_stale"),
-        Error::WorkingFileUnsupported { .. } => unclassified_failure("working_file_unsupported"),
-        Error::WorkingFilePublished { .. } => unclassified_failure("working_file_published"),
-        Error::WorkingFile { .. } => unclassified_failure("working_file"),
-        Error::ResetRefused { .. } => unclassified_failure("reset_refused"),
-        Error::BranchUpstreamRefused { .. } => unclassified_failure("branch_upstream_refused"),
-        Error::BranchRenameRefused { .. } => unclassified_failure("branch_rename_refused"),
-        Error::TagExists { .. } => unclassified_failure("tag_exists"),
-        Error::TagTargetInvalid { .. } => unclassified_failure("tag_target_invalid"),
-        Error::PatchRejected { .. } => unclassified_failure("patch_rejected"),
-        Error::PatchPathRefused { .. } => unclassified_failure("patch_path_refused"),
-        Error::PatchConflict { .. } => unclassified_failure("patch_conflict"),
-        Error::WorktreeLockRefused { .. } => unclassified_failure("worktree_lock_refused"),
-        Error::RevertRefused { .. } => unclassified_failure("revert_refused"),
-        Error::RevertConflict { .. } => unclassified_failure("revert_conflict"),
-        Error::RevertMainlineInvalid { .. } => unclassified_failure("revert_mainline_invalid"),
-        Error::HistoryEditRefused { .. } => unclassified_failure("history_edit_refused"),
-        Error::WorktreeRemovalPartiallySucceeded { .. } => {
-            unclassified_failure("worktree_removal_partially_succeeded")
-        }
-        Error::ReviewAnchor { .. } => unclassified_failure("review_anchor"),
-        Error::ReviewCapture { .. } => unclassified_failure("review_capture"),
-        Error::ReviewRepository { .. } => unclassified_failure("review_repository"),
-        Error::ReviewOrderRules { .. } => unclassified_failure("review_order_rules"),
-        Error::DependencyInsights { .. } => unclassified_failure("dependency_insights"),
-        Error::Stack { .. } => unclassified_failure("stack"),
-        Error::StackCheckoutRefreshFailed { .. } => {
-            unclassified_failure("stack_checkout_refresh_failed")
-        }
-        Error::BranchHygiene { .. } => unclassified_failure("branch_hygiene"),
-        Error::BranchRemoval { .. } => unclassified_failure("branch_removal"),
-        Error::SavedPrView { .. } => unclassified_failure("saved_pr_view"),
-        Error::LeaseSettlement { .. } => unclassified_failure("lease_settlement"),
-        Error::RepositoryConfiguration { .. } => unclassified_failure("repository_configuration"),
-        Error::SubmoduleUrlUnusable { .. } => unclassified_failure("submodule_url_unusable"),
-        Error::SubtreeTrailerMalformed { .. } => unclassified_failure("subtree_trailer_malformed"),
-        Error::SubtreeMutationRefused { .. } => unclassified_failure("subtree_mutation_refused"),
-        Error::SubtreeMergeConflict { .. } => unclassified_failure("subtree_merge_conflict"),
-        Error::GitRefNotFound { .. } => unclassified_failure("git_ref_not_found"),
-        Error::SubmoduleRemovalRefused { .. } => unclassified_failure("submodule_removal_refused"),
-        Error::StashMutationRefused { .. } => unclassified_failure("stash_mutation_refused"),
-        Error::SubtreeRollbackFailed { .. } => unclassified_failure("subtree_rollback_failed"),
+        _ => unclassified_failure(error_variant_code(err)),
     }
 }
 

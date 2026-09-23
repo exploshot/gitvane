@@ -41,8 +41,8 @@ export const PR_INBOX_STALE_REASON_COPY: Record<Extract<PrInboxStaleReason, stri
 
 export function providerFailureCopy(failure: PrInboxProviderFailure): string {
   return failure.statusCode === null
-    ? `provider error (${failure.code}): ${failure.message}`
-    : `provider error (${failure.code}, HTTP ${failure.statusCode}): ${failure.message}`
+    ? `sync failed (${failure.code}): ${failure.message}`
+    : `sync failed (${failure.code}, HTTP ${failure.statusCode}): ${failure.message}`
 }
 
 export const PR_INBOX_COPY = {

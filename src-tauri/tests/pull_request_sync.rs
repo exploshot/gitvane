@@ -1,4 +1,4 @@
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
@@ -8,10 +8,11 @@ use ngg::pull_request_commands::{
     list_cached_pull_requests_for_scope, sync_pull_requests_with_source,
 };
 use ngg::pull_request_sync::{
-    classify_error_to_sync_failure, map_observation, map_pull_request_state, map_reviewer_kind,
-    map_reviewer_state, partial_sync_in_progress, sync_pull_requests, PullRequestPageSource,
-    MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE,
-    PROVIDER_RESPONSE_FAILURE_CODE, UNCLASSIFIED_FAILURE_MESSAGE,
+    classify_error_to_sync_failure, error_variant_code, map_observation, map_pull_request_state,
+    map_reviewer_kind, map_reviewer_state, partial_sync_in_progress, sync_pull_requests,
+    PullRequestPageSource, ERROR_VARIANT_CODES, MAX_SYNC_PAGE_COUNT,
+    PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE,
+    UNCLASSIFIED_FAILURE_MESSAGE,
 };
 use ngg::pull_request_teams::TeamMembershipSource;
 use providers::contract::{
@@ -46,7 +47,7 @@ use store::{
     PullRequestPage, PullRequestReviewerKind as StoreReviewerKind,
     PullRequestReviewerState as StoreReviewerState, PullRequestState, PullRequestSyncFailure,
     PullRequestSyncScope, PullRequestSyncStatus, RecordId, SqlStore, StoredDeployment,
-    StoredProviderKind,
+    StoredProviderKind, MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES,
 };
 use tempfile::TempDir;
 
@@ -103,9 +104,17 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
     let failure = classify_error_to_sync_failure(&unclassified);
     assert_eq!(
         failure,
-        PullRequestSyncFailure::provider("git", None, UNCLASSIFIED_FAILURE_MESSAGE)
+        PullRequestSyncFailure::provider(
+            error_variant_code(&unclassified),
+            None,
+            UNCLASSIFIED_FAILURE_MESSAGE,
+        )
     );
-    assert!(!failure.to_string().contains(sensitive_detail));
+    assert!(!failure
+        .provider_cause()
+        .expect("unclassified cause")
+        .message()
+        .contains(sensitive_detail));
 
     let settlement = Error::LeaseSettlement {
         operation: "repository_mutation",
@@ -121,42 +130,53 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
     let settlement_failure = classify_error_to_sync_failure(&settlement);
     assert_eq!(
         settlement_failure,
-        PullRequestSyncFailure::provider("lease_settlement", None, UNCLASSIFIED_FAILURE_MESSAGE)
+        PullRequestSyncFailure::provider(
+            error_variant_code(&settlement),
+            None,
+            UNCLASSIFIED_FAILURE_MESSAGE,
+        )
     );
-    assert!(!settlement_failure.to_string().contains("token=primary"));
-    assert!(!settlement_failure.to_string().contains("token=cleanup"));
+    let cause = settlement_failure.provider_cause().expect("unclassified cause");
+    assert!(!cause.message().contains("token=primary"));
+    assert!(!cause.message().contains("token=cleanup"));
 }
 
 #[test]
 fn unclassified_sync_failures_expose_variant_codes_without_details() {
     let sensitive_detail = "/private/repository/.git/config token=secret";
     let errors = [
-        (
-            Error::Store {
-                operation: "read",
-                table: "pull_request_sync_state".to_owned(),
-                detail: sensitive_detail.to_owned(),
-            },
-            "store",
-        ),
-        (Error::Git { operation: "fetch", detail: sensitive_detail.to_owned() }, "git"),
-        (Error::Migration { version_found: 1, version_expected: 2 }, "migration"),
+        Error::Store {
+            operation: "read",
+            table: "pull_request_sync_state".to_owned(),
+            detail: sensitive_detail.to_owned(),
+        },
+        Error::Git { operation: "fetch", detail: sensitive_detail.to_owned() },
+        Error::Migration { version_found: 1, version_expected: 2 },
     ];
-    let classified: Vec<_> = errors
-        .iter()
-        .filter_map(|(error, expected_code)| {
-            classify_error_to_sync_failure(error)
-                .provider_cause()
-                .map(|cause| (cause.code().to_owned(), cause.message().to_owned(), *expected_code))
-        })
-        .collect();
+    assert!(!errors.is_empty());
+    for error in &errors {
+        let failure = classify_error_to_sync_failure(error);
+        let cause = failure.provider_cause().expect("unclassified cause");
+        assert_eq!(cause.code(), error_variant_code(error));
+        assert_eq!(cause.message(), UNCLASSIFIED_FAILURE_MESSAGE);
+        assert!(!cause.message().contains(sensitive_detail));
+    }
+}
 
-    assert!(classified.len() >= 2);
-    assert_eq!(classified.len(), errors.len());
-    for (code, message, expected_code) in classified {
-        assert_eq!(code, expected_code);
-        assert_eq!(message, UNCLASSIFIED_FAILURE_MESSAGE);
-        assert!(!message.contains(sensitive_detail));
+#[test]
+fn error_variant_codes_are_unique_snake_case_and_within_the_store_label_bound() {
+    assert!(!ERROR_VARIANT_CODES.is_empty());
+    let mut seen = HashSet::new();
+    for code in ERROR_VARIANT_CODES {
+        assert!(code.len() <= MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, "{code}");
+        assert!(
+            code.split('_').all(|part| {
+                part.bytes().next().is_some_and(|first| first.is_ascii_lowercase())
+                    && part.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+            }),
+            "{code}"
+        );
+        assert!(seen.insert(code), "duplicate code: {code}");
     }
 }
 

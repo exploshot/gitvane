@@ -338,7 +338,14 @@ pub(super) fn refresh_stale_checkouts(
 fn force_checkout_head(repository: &Repository) -> Result<(), Error> {
     let mut builder = CheckoutBuilder::new();
     builder.force();
-    repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))
+    repository.checkout_head(Some(&mut builder)).map_err(|err| git_err(OPERATION, err))?;
+    let head_tree = repository
+        .head()
+        .and_then(|head| head.peel_to_tree())
+        .map_err(|err| git_err(OPERATION, err))?;
+    let mut index = repository.index().map_err(|err| git_err(OPERATION, err))?;
+    index.read_tree(&head_tree).map_err(|err| git_err(OPERATION, err))?;
+    index.write().map_err(|err| git_err(OPERATION, err))
 }
 
 fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {

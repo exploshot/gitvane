@@ -1,12 +1,12 @@
 use std::sync::Arc;
 
+use gitvane_core::inbox_filters::rejection_reason;
 use providers::contract::time::{Clock, SystemClock};
 use shared_errors::{Error, SavedPrViewRejection};
 use shared_types::pr_query::PrQuery;
 use shared_types::saved_pr_view_ipc::{
     SavedPrViewDto, SavedPrViewInput, SavedPrViewMatchPreview, SavedPrViewOrigin, SavedPrViewPage,
-    SavedPrViewRejectionDto, SavedPrViewRejectionReason, SAVED_PR_VIEW_LIST_LIMIT,
-    SAVED_PR_VIEW_MATCH_LIMIT,
+    SavedPrViewRejectionDto, SAVED_PR_VIEW_LIST_LIMIT, SAVED_PR_VIEW_MATCH_LIMIT,
 };
 use tauri::State;
 
@@ -65,19 +65,6 @@ fn saved_view_dto(
         updated_at: record.updated_at,
         origin: marker,
     })
-}
-
-pub(crate) fn rejection_reason(defect: store::SavedPrViewDefect) -> SavedPrViewRejectionReason {
-    match defect {
-        store::SavedPrViewDefect::UnsupportedPredicate { predicate } => {
-            SavedPrViewRejectionReason::UnsupportedPredicate {
-                predicate: predicate.name().to_string(),
-            }
-        }
-        store::SavedPrViewDefect::Undecodable { detail } => {
-            SavedPrViewRejectionReason::Undecodable { detail }
-        }
-    }
 }
 
 fn rejection_dto(

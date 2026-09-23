@@ -988,12 +988,23 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
     assert!(incomplete.iter().all(|entry| entry.id != operation.id));
 
     let recoverable =
-        ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path)
+        ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path.clone())
             .await
             .unwrap();
     assert_eq!(recoverable.len(), 1);
     assert_eq!(recoverable[0].id, operation.id);
     assert!(matches!(recoverable[0].state, StackOperationState::Failed { .. }));
+
+    let aborted = ngg::stack_commands::abort_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path,
+        operation.id.as_str().to_string(),
+        job(5),
+    )
+    .await
+    .unwrap();
+    assert_eq!(aborted.state, StackOperationState::Aborted);
 }
 
 #[tokio::test]
@@ -1956,7 +1967,7 @@ async fn apply_refuses_overlapping_stack_membership_without_persisting_the_other
 }
 
 #[tokio::test]
-async fn startup_recovery_scan_skips_an_unavailable_repository_and_still_finds_a_later_paused_restack(
+async fn startup_recovery_scan_counts_paused_and_crash_orphaned_operations_once_per_repository(
 ) {
     common::initialize_desktop_workers();
     let sql_store_directory = tempfile::tempdir().unwrap();
@@ -2014,12 +2025,31 @@ async fn startup_recovery_scan_skips_an_unavailable_repository_and_still_finds_a
     .unwrap();
     assert!(matches!(operation.state, StackOperationState::Paused { .. }));
 
+    for state in
+        [store::StackOperationStateRecord::Planned, store::StackOperationStateRecord::Running]
+    {
+        sql_store
+            .begin_stack_operation(store::StackOperationRecord {
+                id: store::RecordId::generate().unwrap(),
+                stack_id: "crash-orphaned-stack".to_string(),
+                repository_identity: paused_identity.as_str().to_string(),
+                kind: store::StoredStackOperationKind::Restack,
+                state,
+                steps: Vec::new(),
+                merge_base_collapses: Vec::new(),
+                created_at_unix_ms: 0,
+                updated_at_unix_ms: 0,
+            })
+            .await
+            .unwrap();
+    }
+
     let seed = ngg::ipc::recover_stack_operations(&sql_store).await.unwrap();
 
     assert_eq!(seed.repositories_scanned, 1);
     assert_eq!(seed.repositories_unavailable, 1);
     assert_eq!(seed.repositories_with_recoverable, 1);
-    assert_eq!(seed.recoverable_operations, 1);
+    assert_eq!(seed.recoverable_operations, 3);
 }
 
 // see NGG-419: restore_stack_backup had no IPC coverage, so a wrong

@@ -85,7 +85,7 @@ export const STACK_OPERATION_STATE_TONES = {
 } as const satisfies Record<StackOperationState['kind'], StackTone>
 
 export const STACK_ABORTABLE_OPERATION_STATES: readonly StackOperationState['kind'][] = [
-  'planned', 'running', 'paused',
+  'planned', 'running', 'paused', 'failed',
 ]
 
 export const STACK_UNDOABLE_OPERATION_STATES: readonly StackOperationState['kind'][] = ['completed']
@@ -192,7 +192,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   stackSubmissionUnboundChangeRequest: 'A change request in this stack has no provider binding. Refresh the stack before submitting.',
   restackNodeNotPaused: 'This node is not paused, so it cannot be continued, skipped or resumed.',
   restackResolutionUnfinished: 'Conflicts on this node are not fully resolved yet.',
-  restackOperationFinished: 'This restack already finished and cannot be continued, skipped or aborted.',
+  restackOperationFinished: 'This action is unavailable for this restack state.',
   restackPauseHeadMoved: 'The paused worktree HEAD moved since the pause. Restore it before continuing.',
   restackBackupMissing: 'No backup ref was found for this operation, so it cannot be restored.',
   restackBackupDiverged: 'A ref moved since the backup was taken. The restore was refused to avoid discarding work.',
@@ -345,10 +345,10 @@ export const STACK_COPY = {
   upstreamMergeScanContinue: 'Check the rest',
 
   recoveryBannerHeading: 'Unfinished stack operations',
-  recoveryBannerBody: (count: number) => `${count} ${count === 1 ? 'stack operation' : 'stack operations'} can be resumed or aborted.`,
+  recoveryBannerBody: (count: number) => `${count} ${count === 1 ? 'stack operation needs' : 'stack operations need'} recovery.`,
   recoveryBannerAction: 'Review',
   recoveryIncompleteHeading: 'Unfinished',
-  recoveryRecoverableHeading: 'Resumable',
+  recoveryRecoverableHeading: 'Needs recovery',
   recoveryLoadFailed: 'Could not load unfinished stack operations.',
 
   importOfferHeading: (tool: string) => `Import your ${tool} stack`,

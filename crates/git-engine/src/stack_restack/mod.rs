@@ -21,11 +21,11 @@ use crate::stack_graph::{rejected, ValidatedStack};
 
 use pause::{materialize, pause_path, resolve, Resolution};
 use refs::{
-    backup_ref, branch_ref, branch_tip, checked_out_branches, delete_ref, delete_restore_scope,
-    move_branches, ref_tip, refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
-    require_no_stale_checkouts, require_tip, restore_point, restore_point_operation_ids,
-    restore_ref, stale_checkouts, tip_mismatch, validate_operation_id, write_backups,
-    write_restore_point, BranchMove,
+    backup_ref, base_ref, branch_ref, branch_tip, checked_out_branches, delete_ref,
+    delete_restore_scope, move_branches, pick_ref, ref_tip, refresh_checkouts,
+    refresh_stale_checkouts, require_clean_checkouts, require_no_stale_checkouts, require_tip,
+    restore_point, restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts,
+    tip_mismatch, validate_operation_id, write_backups, write_restore_point, BranchMove,
 };
 use replay::{
     drive, drive_seeded, restack_lines, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine,
@@ -49,6 +49,7 @@ const ORDINAL_OVERFLOW: &str = "stack operation step ordinal exceeds its bound";
 const PREVIEW_SCRATCH_ODB_PRIORITY: i32 = 1_000;
 const PAUSE_WITHOUT_STOP: &str = "restack pause has no matching stop in the replayed outcomes";
 const STOP_WITHOUT_PAUSE: &str = "restack outcomes stop at a node that no pause owns";
+const COMPLETION_EMPTY_PLAN: &str = "restack completion has no stack nodes";
 
 pub trait StackRestackCancellation {
     fn cancellation_requested(&self) -> Result<bool, Error>;
@@ -244,7 +245,10 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
     branch_name: &str,
     journal: &mut J,
 ) -> Result<StackOperation, Error> {
-    let session = Session::resume(context, validated, operation, journal)?;
+    if let Some(completed) = recover_completion(context, validated, operation, journal)? {
+        return Ok(completed);
+    }
+    let session = Session::resume(context, validated, operation, journal, false)?;
     let PausedNode { line, reason } = session.paused_node(branch_name)?;
     if reason == StackPauseReason::Cancelled {
         return session.advance(&line, Target::Replay);
@@ -280,7 +284,10 @@ pub fn skip_restack_node<J: StackOperationJournal + ?Sized>(
     branch_name: &str,
     journal: &mut J,
 ) -> Result<StackOperation, Error> {
-    let session = Session::resume(context, validated, operation, journal)?;
+    if let Some(completed) = recover_completion(context, validated, operation, journal)? {
+        return Ok(completed);
+    }
+    let session = Session::resume(context, validated, operation, journal, false)?;
     let PausedNode { line, .. } = session.paused_node(branch_name)?;
     session.advance(&line, Target::Skipped)
 }
@@ -291,7 +298,7 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     operation: &StackOperation,
     journal: &mut J,
 ) -> Result<StackOperation, Error> {
-    let mut session = Session::resume(context, validated, operation, journal)?;
+    let mut session = Session::resume(context, validated, operation, journal, true)?;
     let mut restores = Vec::new();
     let mut originals = Vec::new();
     for line in &session.lines {
@@ -315,6 +322,7 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     session.move_refs(&restores, &checkouts)?;
     refresh_checkouts(&checkouts)?;
     session.remove_pause_sites()?;
+    delete_restore_scope(&session.repository, &session.operation.id)?;
     for (branch_name, original) in &originals {
         require_tip(&session.repository, branch_name, *original)?;
         delete_ref(&session.repository, &backup_ref(&session.operation.id, branch_name))?;
@@ -459,12 +467,68 @@ pub fn delete_restore_points(
     Ok(())
 }
 
+fn recover_completion<J: StackOperationJournal + ?Sized>(
+    context: StackRestackContext<'_>,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+    journal: &mut J,
+) -> Result<Option<StackOperation>, Error> {
+    if !matches!(operation.state, StackOperationState::Running | StackOperationState::Paused { .. })
+    {
+        return Ok(None);
+    }
+    validate_operation_id(&operation.id)?;
+    if operation.stack_id != validated.stack().id || operation.kind != StackOperationKind::Restack {
+        return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
+    }
+    if validated.ordered_nodes().is_empty() {
+        return Err(Error::Validation { reason: COMPLETION_EMPTY_PLAN.to_string() });
+    }
+    if operation
+        .steps
+        .iter()
+        .any(|step| !matches!(step.state, StackStepState::Applied | StackStepState::Skipped))
+    {
+        return Ok(None);
+    }
+    let repository = open_repository(context.repo_path)?;
+    let recorded = restore_point(&repository, &operation.id)?;
+    if recorded.len() != validated.ordered_nodes().len() {
+        return Ok(None);
+    }
+    for node in validated.ordered_nodes() {
+        if !recorded.contains_key(&node.branch_name)
+            || ref_tip(&repository, &backup_ref(&operation.id, &node.branch_name))?.is_some()
+            || ref_tip(&repository, &pick_ref(&operation.id, &node.branch_name))?.is_some()
+            || ref_tip(&repository, &base_ref(&operation.id, &node.branch_name))?.is_some()
+            || ref_tip(&repository, &secondary_ref(&operation.id, &node.branch_name))?.is_some()
+            || pause::path_occupied(Path::new(&pause_path(
+                context.worktree_root,
+                &operation.id,
+                &node.branch_name,
+            )?))?
+        {
+            return Ok(None);
+        }
+    }
+    let plan = restore_plan(&repository, validated, operation)?;
+    if plan.iter().any(|entry| entry.reverted != entry.restacked) {
+        return Ok(None);
+    }
+    journal.transition(&operation.id, &StackOperationState::Completed, context.now_unix_ms)?;
+    let mut completed = operation.clone();
+    completed.state = StackOperationState::Completed;
+    completed.updated_at_unix_ms = context.now_unix_ms;
+    Ok(Some(completed))
+}
+
 impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     fn resume(
         context: StackRestackContext<'a>,
         validated: &'a ValidatedStack,
         operation: &StackOperation,
         journal: &'a mut J,
+        allow_failed: bool,
     ) -> Result<Self, Error> {
         validate_operation_id(&operation.id)?;
         if operation.stack_id != validated.stack().id
@@ -472,12 +536,9 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         {
             return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
         }
-        if matches!(
-            operation.state,
-            StackOperationState::Completed
-                | StackOperationState::Aborted
-                | StackOperationState::Failed { .. }
-        ) {
+        if matches!(operation.state, StackOperationState::Completed | StackOperationState::Aborted)
+            || (!allow_failed && matches!(operation.state, StackOperationState::Failed { .. }))
+        {
             return Err(rejected(StackRejection::RestackOperationFinished {
                 operation_id: operation.id.as_str().to_string(),
             }));

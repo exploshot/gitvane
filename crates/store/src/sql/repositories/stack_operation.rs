@@ -48,9 +48,7 @@ const TERMINAL_STATES: [StoredStackOperationStateTag; 3] = [
     StoredStackOperationStateTag::Failed,
 ];
 
-// see NGG-374: recoverable means resumable via continue_restack (Paused,
-// Failed). Planned/Running is not resumable but is abortable; surfacing a
-// crash-orphaned Planned/Running row for abort is tracked on NGG-392.
+// see NGG-374, NGG-392: startup also scans incomplete operations for abort.
 const RECOVERABLE_STATES: [StoredStackOperationStateTag; 2] =
     [StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Failed];
 
@@ -69,6 +67,7 @@ fn is_allowed_transition(
             | (StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Running)
             | (StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Aborted)
             | (StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Failed)
+            | (StoredStackOperationStateTag::Failed, StoredStackOperationStateTag::Aborted)
     )
 }
 
@@ -233,7 +232,10 @@ impl StackOperationRepository {
         let Some(current) = current else {
             return Err(Error::Validation { reason: OPERATION_NOT_FOUND.to_string() });
         };
-        if current.state.is_terminal() {
+        if current.state.is_terminal()
+            && !(current.state == StoredStackOperationStateTag::Failed
+                && next_state.tag() == StoredStackOperationStateTag::Aborted)
+        {
             return Err(Error::Validation { reason: OPERATION_ALREADY_TERMINAL.to_string() });
         }
         if !is_allowed_transition(current.state, next_state.tag()) {
@@ -291,7 +293,10 @@ impl StackOperationRepository {
         let Some(current) = current else {
             return Err(Error::Validation { reason: OPERATION_NOT_FOUND.to_string() });
         };
-        if current.state.is_terminal() {
+        if current.state.is_terminal()
+            && !(current.state == StoredStackOperationStateTag::Failed
+                && state == crate::sql::types::StoredStackStepState::RolledBack)
+        {
             return Err(Error::Validation { reason: OPERATION_ALREADY_TERMINAL.to_string() });
         }
 

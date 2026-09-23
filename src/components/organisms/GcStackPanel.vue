@@ -414,12 +414,15 @@ async function refreshStaleCheckout(): Promise<void> {
               </p>
               <div v-for="group in recoveries" :key="group.heading" class="flex flex-col gap-gc-4">
                 <h3 class="text-gc-11_5 font-semibold uppercase text-tx3">{{ group.heading }}</h3>
-                <p
+                <button
                   v-for="entry in group.operations" :key="entry.id"
-                  :data-stack-recovery-operation="entry.id" class="text-gc-12 text-tx2"
+                  type="button" :data-stack-recovery-operation="entry.id"
+                  class="text-left text-gc-12 text-tx2 hover:text-tx"
+                  :disabled="mutationBusy || !state.stacks.some((candidate) => candidate.id === entry.stackId)"
+                  @click="repoPath !== null && stacks.selectRecovery(repoPath, entry)"
                 >
                   {{ entry.stackId }} — {{ operationLabel(entry) }}
-                </p>
+                </button>
               </div>
             </div>
           </template>

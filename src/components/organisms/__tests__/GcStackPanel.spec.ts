@@ -736,6 +736,28 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-abort]').exists()).toBe(false)
   })
 
+  it('offers abort for a failed restack recovery', async () => {
+    const stack = diamondStackFixture()
+    const failed = stackOperationFixture({ state: { kind: 'failed', detail: 'replay failed' } })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
+    mockCommands.applyStackRestack.mockResolvedValue(ok(failed))
+    mockCommands.abortStackRestack.mockResolvedValue(ok(stackOperationFixture({ state: { kind: 'aborted' } })))
+
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-build-preview]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-apply-restack]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-stack-continue]').exists()).toBe(false)
+    await wrapper.get('[data-stack-abort]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
+    expect(store.stateFor(repoPath).operation?.state.kind).toBe('aborted')
+  })
+
   it('renders the refusal copy for a refused apply instead of the raw IPC message', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
@@ -1236,6 +1258,7 @@ describe('GcStackPanel', () => {
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
     mockCommands.listIncompleteStackOperations.mockResolvedValue(ok([incomplete]))
     mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([recoverable]))
+    mockCommands.abortStackRestack.mockResolvedValue(ok(stackOperationFixture({ state: { kind: 'aborted' } })))
 
     const { wrapper } = panel()
     await flushPromises()
@@ -1254,6 +1277,13 @@ describe('GcStackPanel', () => {
     expect(recoveries).toContain(STACK_COPY.recoveryIncompleteHeading)
     expect(recoveries).toContain(STACK_COPY.recoveryRecoverableHeading)
     expect(mutatingCalls()).toBe(0)
+
+    await entries[0].trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-stack-abort]').exists()).toBe(true)
+    await wrapper.get('[data-stack-abort]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
   })
 
   it('names the foreign tool a stack was imported from', async () => {

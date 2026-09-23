@@ -257,6 +257,53 @@ fn a_terminal_operation_rejects_a_further_transition_and_a_step_state_update_on_
 }
 
 #[test]
+fn a_failed_operation_can_roll_back_steps_and_transition_to_aborted() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+    let operation = stack_operation(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        StackOperationStateRecord::Planned,
+        vec![stack_step(0, "feature", StoredStackStepState::Applied)],
+    );
+    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+    for state in [
+        StackOperationStateRecord::Running,
+        StackOperationStateRecord::Failed { detail: "replay failed".to_string() },
+    ] {
+        store::transition_stack_operation_state(
+            &mut connection,
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            &state,
+            BASE_TIMESTAMP + 1,
+        )
+        .expect("operation reaches failed");
+    }
+    store::set_stack_operation_step_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        0,
+        StoredStackStepState::RolledBack,
+        BASE_TIMESTAMP + 2,
+    )
+    .expect("failed operation step rolled back");
+    let aborted = store::transition_stack_operation_state(
+        &mut connection,
+        &operation.id,
+        STACK_REPOSITORY_IDENTITY,
+        &StackOperationStateRecord::Aborted,
+        BASE_TIMESTAMP + 3,
+    )
+    .expect("failed operation aborted");
+    assert_eq!(aborted.state, StackOperationStateRecord::Aborted);
+    assert_eq!(aborted.steps.len(), 1);
+    assert_eq!(aborted.steps[0].state, StoredStackStepState::RolledBack);
+}
+
+#[test]
 fn an_unknown_step_ordinal_on_a_non_terminal_operation_is_rejected() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

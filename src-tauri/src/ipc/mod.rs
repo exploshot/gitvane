@@ -1814,9 +1814,7 @@ pub struct StackRecoverySeed {
     pub repositories_failed: usize,
 }
 
-// see NGG-374: startup recovery scan surfaces only resumable stack ops
-// (Paused, Failed); surfacing crash-orphaned Planned/Running for abort is
-// tracked on NGG-392.
+// see NGG-374, NGG-392
 pub async fn recover_stack_operations(
     sql_store: &store::SqlStore,
 ) -> shared_errors::Result<StackRecoverySeed> {
@@ -1851,10 +1849,17 @@ pub async fn recover_stack_operations(
                 Err(error) => return Err(error),
             };
         seed.repositories_scanned += 1;
-        let operations = sql_store.list_recoverable_stack_operations(repository_identity).await?;
-        if !operations.is_empty() {
+        let incomplete =
+            sql_store.list_incomplete_stack_operations(repository_identity.clone()).await?;
+        let recoverable = sql_store.list_recoverable_stack_operations(repository_identity).await?;
+        let operation_ids: std::collections::BTreeSet<&str> = incomplete
+            .iter()
+            .chain(recoverable.iter())
+            .map(|operation| operation.id.as_str())
+            .collect();
+        if !operation_ids.is_empty() {
             seed.repositories_with_recoverable += 1;
-            seed.recoverable_operations += operations.len();
+            seed.recoverable_operations += operation_ids.len();
         }
     }
     Ok(seed)

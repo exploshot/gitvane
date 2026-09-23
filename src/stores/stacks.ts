@@ -370,6 +370,15 @@ export const useStacksStore = defineStore('stacks', {
       state.joinNavigationError = null
       this.previewGenerations[repoPath] = (this.previewGenerations[repoPath] ?? 0) + 1
     },
+    selectRecovery(repoPath: string, candidate: StackOperation): void {
+      const state = this.repoState(repoPath)
+      if (!state.stacks.some((stack) => stack.id === candidate.stackId)) return
+      this.selectStack(repoPath, candidate.stackId)
+      state.operation = candidate
+      state.selectedPauseBranch = candidate.state.kind === 'paused'
+        ? candidate.state.pauses[0]?.branchName ?? null
+        : null
+    },
     async load(repoPath: string): Promise<void> {
       const state = this.repoState(repoPath)
       const generation = (this.generations[repoPath] ?? 0) + 1
@@ -678,7 +687,8 @@ export const useStacksStore = defineStore('stacks', {
           return
         }
         state.incompleteOperations = incomplete.data
-        state.recoverableOperations = recoverable.data
+        const incompleteIds = new Set(incomplete.data.map((operation) => operation.id))
+        state.recoverableOperations = recoverable.data.filter((operation) => !incompleteIds.has(operation.id))
         state.recoveryLoadState = 'ready'
       } catch (reason: unknown) {
         state.recoveryError = rejectedIpcError(reason)

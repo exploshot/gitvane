@@ -159,11 +159,11 @@ fn mutation_outcome(
         git_engine::LocalReviewThreadMutationOutcome::Updated { pull_request, thread } => {
             let projection = publish(projection_store, identity, &pull_request)?;
             Ok(LocalReviewThreadMutationOutcome::Updated {
-                result: LocalReviewThreadMutation {
+                result: Box::new(LocalReviewThreadMutation {
                     revision_oid: LocalPullRequestRevisionOid::new(pull_request.revision_oid),
-                    thread: dto_thread(thread),
+                    thread: dto_thread(*thread),
                     projection,
-                },
+                }),
             })
         }
         git_engine::LocalReviewThreadMutationOutcome::Refused(reason) => {

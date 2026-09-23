@@ -92,11 +92,11 @@ fn local_review_thread_requests_and_outcomes_round_trip() {
     assert!(requests.iter().all(|request| request.get("repositoryPath").is_some()));
 
     let mutation = LocalReviewThreadMutationOutcome::Updated {
-        result: LocalReviewThreadMutation {
+        result: Box::new(LocalReviewThreadMutation {
             revision_oid: LocalPullRequestRevisionOid::new("next"),
             thread: thread(),
             projection: LocalPullRequestProjection::Current,
-        },
+        }),
     };
     let listing = LocalReviewThreadListOutcome::Listed {
         result: LocalReviewThreadListing {

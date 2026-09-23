@@ -22,6 +22,7 @@ use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
+use crate::sql::local_checks;
 use crate::sql::migrate::apply_migrations;
 use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
 use crate::sql::presets::PresetSeedOutcome;
@@ -242,7 +243,7 @@ impl SqlStore {
         repository_identity: LocalRepositoryIdentity,
     ) -> Result<Vec<LocalCheckDefinition>> {
         self.call(move |connection| {
-            store::list_local_check_definitions(connection, &repository_identity)
+            local_checks::list_local_check_definitions(connection, &repository_identity)
         })
         .await
     }
@@ -253,7 +254,7 @@ impl SqlStore {
         definition: LocalCheckDefinition,
     ) -> Result<()> {
         self.call(move |connection| {
-            store::put_local_check_definition(connection, &repository_identity, &definition)
+            local_checks::put_local_check_definition(connection, &repository_identity, &definition)
         })
         .await
     }
@@ -264,7 +265,7 @@ impl SqlStore {
         name: String,
     ) -> Result<bool> {
         self.call(move |connection| {
-            store::remove_local_check_definition(connection, &repository_identity, &name)
+            local_checks::remove_local_check_definition(connection, &repository_identity, &name)
         })
         .await
     }
@@ -276,7 +277,12 @@ impl SqlStore {
         run: LocalCheckRun,
     ) -> Result<()> {
         self.call(move |connection| {
-            store::record_local_check_run(connection, &repository_identity, &pull_request_id, &run)
+            local_checks::record_local_check_run(
+                connection,
+                &repository_identity,
+                &pull_request_id,
+                &run,
+            )
         })
         .await
     }
@@ -288,7 +294,7 @@ impl SqlStore {
         head_oid: LocalCommitOid,
     ) -> Result<Option<LocalCheckRun>> {
         self.call(move |connection| {
-            store::latest_local_check_run(
+            local_checks::latest_local_check_run(
                 connection,
                 &repository_identity,
                 &pull_request_id,
@@ -305,7 +311,7 @@ impl SqlStore {
         head_oid: LocalCommitOid,
     ) -> Result<LocalCheckVerdict> {
         self.call(move |connection| {
-            store::latest_local_check_verdict(
+            local_checks::latest_local_check_verdict(
                 connection,
                 &repository_identity,
                 &pull_request_id,

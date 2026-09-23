@@ -215,7 +215,7 @@ fn squash_creates_one_commit_with_requested_message_and_pr_tree() {
     );
     let commit = fixture.repository.find_commit(oid).expect("squash commit");
     assert_eq!(commit.parent_count(), 1);
-    assert_eq!(commit.message(), Some(SQUASH_MESSAGE));
+    assert_eq!(commit.message().expect("squash message"), SQUASH_MESSAGE);
     let head = fixture.repository.find_commit(fixture.head).expect("head");
     assert_eq!(commit.tree_id(), head.tree_id());
 }

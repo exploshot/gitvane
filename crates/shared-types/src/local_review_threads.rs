@@ -105,7 +105,7 @@ pub struct LocalReviewThreadListing {
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
 pub enum LocalReviewThreadMutationOutcome {
-    Updated { result: LocalReviewThreadMutation },
+    Updated { result: Box<LocalReviewThreadMutation> },
     Refused { reason: LocalReviewThreadRefusal },
 }
 

@@ -88,7 +88,7 @@ fn create_thread(
     };
     match create_local_review_thread(&fixture.path, &request).expect("create thread") {
         LocalReviewThreadMutationOutcome::Updated { pull_request, thread } => {
-            (pull_request, thread)
+            (pull_request, *thread)
         }
         other => panic!("expected updated, got {other:?}"),
     }

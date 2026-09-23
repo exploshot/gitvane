@@ -135,9 +135,9 @@ pub fn merge_local_pull_request(
     let head = repository
         .find_commit(expected_head)
         .map_err(|error| git_err("find_local_merge_head", error))?;
-    let mut options = MergeOptions::new();
+    let options = MergeOptions::new();
     let mut index = repository
-        .merge_commits(&base, &head, Some(&mut options))
+        .merge_commits(&base, &head, Some(&options))
         .map_err(|error| git_err("merge_local_pull_request_commits", error))?;
     if index.len() > MAX_LOCAL_MERGE_INDEX_ENTRIES {
         return Err(validation("local merge index exceeds its entry limit"));

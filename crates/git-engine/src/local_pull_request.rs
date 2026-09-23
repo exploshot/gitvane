@@ -189,7 +189,7 @@ pub enum LocalReviewThreadRefusal {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LocalReviewThreadMutationOutcome {
-    Updated { pull_request: LocalPullRequest, thread: LocalReviewThread },
+    Updated { pull_request: LocalPullRequest, thread: Box<LocalReviewThread> },
     Refused(LocalReviewThreadRefusal),
 }
 
@@ -823,7 +823,7 @@ fn write_thread_mutation(
     match result {
         Ok(()) => Ok(LocalReviewThreadMutationOutcome::Updated {
             pull_request: record(&context.manifest, metadata_oid)?,
-            thread,
+            thread: Box::new(thread),
         }),
         Err(error) if error.code() == ErrorCode::Modified => {
             Ok(LocalReviewThreadMutationOutcome::Refused(LocalReviewThreadRefusal::Changed {

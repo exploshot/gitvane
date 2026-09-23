@@ -412,8 +412,8 @@ fn capture_rejection<T>(result: Result<T, Error>) -> ReviewCaptureRejection {
 
 fn ipc_capture_refusal(error: &IpcError) -> IpcReviewCaptureRefusal {
     assert_eq!(error.code, IpcErrorCode::ReviewCaptureRejected);
-    match error.refusal {
-        Some(IpcRefusal::ReviewCapture { reason }) => reason,
+    match error.refusal.as_ref() {
+        Some(IpcRefusal::ReviewCapture { reason }) => *reason,
         ref other => panic!("expected a review capture refusal payload, got {other:?}"),
     }
 }
@@ -1303,8 +1303,8 @@ fn ipc_order_rules_refusal(
     error: &IpcError,
 ) -> (IpcReviewOrderRuleSource, IpcReviewOrderRulesRefusal) {
     assert_eq!(error.code, IpcErrorCode::ReviewOrderRulesRejected);
-    match error.refusal {
-        Some(IpcRefusal::ReviewOrderRules { table_source, reason }) => (table_source, reason),
+    match error.refusal.as_ref() {
+        Some(IpcRefusal::ReviewOrderRules { table_source, reason }) => (*table_source, *reason),
         ref other => panic!("expected a review order rules refusal payload, got {other:?}"),
     }
 }

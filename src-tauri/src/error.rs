@@ -227,6 +227,7 @@ impl From<&shared_errors::Error> for IpcError {
             }
             shared_errors::Error::SavedPrView { .. } => IpcErrorCode::SavedPrView,
             shared_errors::Error::Stack { .. } => IpcErrorCode::Stack,
+            shared_errors::Error::StackCheckoutRefreshFailed { .. } => IpcErrorCode::Stack,
             shared_errors::Error::BranchHygiene { .. } => IpcErrorCode::BranchHygiene,
             shared_errors::Error::LeaseSettlement { .. } => IpcErrorCode::LeaseSettlement,
             _ => IpcErrorCode::Unknown,

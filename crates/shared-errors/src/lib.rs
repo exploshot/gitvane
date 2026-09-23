@@ -316,12 +316,13 @@ pub enum Error {
     Stack { reason: StackRejection },
 
     #[error(
-        "checkout refresh failed for branch '{branch}' at '{path}' after refreshing {completed_paths:?}: {source}"
+        "checkout refresh failed for branch '{branch}' at '{path}' after refreshing {completed_paths:?}; later checkouts {untouched_paths:?} were untouched; failed checkout may have changed: {source}"
     )]
     StackCheckoutRefreshFailed {
         branch: String,
         path: String,
         completed_paths: Vec<String>,
+        untouched_paths: Vec<String>,
         source: Box<Error>,
     },
 

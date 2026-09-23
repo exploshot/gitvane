@@ -30,6 +30,7 @@ import {
   STACK_JOB_RESTORE_PREFIX,
   STACK_JOB_SEQUENCE_STEP,
   STACK_REFUSAL_COPY,
+  STACK_REFRESH_FAILURE_COPY,
   STACK_STALE_CHECKOUT_REFUSAL,
   STACK_UPSTREAM_MERGE_SCAN_LIMIT,
 } from '@/constants/stacks'
@@ -148,6 +149,14 @@ function malformedPayloadError(): IpcError {
 }
 
 export function stackRefusalMessage(error: IpcError): string {
+  if (error.refusal?.kind === 'stackCheckoutRefreshFailed') {
+    const { completedPaths, failedPath, untouchedPaths } = error.refusal
+    return [
+      ...completedPaths.map((path) => `${STACK_REFRESH_FAILURE_COPY.completed} ${path}`),
+      `${STACK_REFRESH_FAILURE_COPY.failed} ${failedPath}`,
+      ...untouchedPaths.map((path) => `${STACK_REFRESH_FAILURE_COPY.untouched} ${path}`),
+    ].join('\n')
+  }
   if (error.refusal?.kind !== 'stack') return error.message
   return STACK_REFUSAL_COPY[error.refusal.reason]
 }

@@ -26,6 +26,7 @@ const BACKUP_ALREADY_PRESENT: &str = "stack operation already holds a backup ref
 const REF_NAME_INVALID: &str = "derived stack restack ref name is invalid";
 const RESTORE_REF_MALFORMED: &str = "stack restore ref name is not a scoped branch path";
 const RESTORE_REF_SYMBOLIC: &str = "stack restore ref does not resolve to a commit";
+const UNTRACKED_PATH_NOT_UTF8: &str = "untracked checkout path is not UTF-8";
 
 pub(super) struct BranchMove {
     pub branch_name: String,
@@ -296,13 +297,20 @@ pub(super) fn refresh_stale_checkouts(
         repositories.push((checkout, repository));
     }
     let mut completed_paths = Vec::with_capacity(repositories.len());
-    for (checkout, repository) in &repositories {
-        force_checkout_head(repository).map_err(|source| Error::StackCheckoutRefreshFailed {
-            branch: checkout.branch_name.clone(),
-            path: checkout.worktree_path.clone(),
-            completed_paths: completed_paths.clone(),
-            source: Box::new(source),
-        })?;
+    for (index, (checkout, repository)) in repositories.iter().enumerate() {
+        if let Err(source) = force_checkout_head(repository) {
+            let untouched_paths = repositories[index + 1..]
+                .iter()
+                .map(|(pending, _)| pending.worktree_path.clone())
+                .collect();
+            return Err(Error::StackCheckoutRefreshFailed {
+                branch: checkout.branch_name.clone(),
+                path: checkout.worktree_path.clone(),
+                completed_paths,
+                untouched_paths,
+                source: Box::new(source),
+            });
+        }
         completed_paths.push(checkout.worktree_path.clone());
     }
     Ok(())
@@ -323,22 +331,53 @@ fn force_checkout_head(repository: &Repository) -> Result<(), Error> {
 }
 
 fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
-    let commit = match repository.find_commit(oid) {
-        Ok(commit) => commit,
+    match repository.find_object(oid, None) {
+        Ok(_) => {}
         Err(err) if err.code() == ErrorCode::NotFound => return Ok(false),
         Err(err) => return Err(git_err(OPERATION, err)),
+    }
+    let commit = match repository.find_commit(oid) {
+        Ok(commit) => commit,
+        Err(err) => return Err(git_err(OPERATION, err)),
     };
+    match repository.find_object(commit.tree_id(), None) {
+        Ok(_) => {}
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(false),
+        Err(err) => return Err(git_err(OPERATION, err)),
+    }
     let tree = match commit.tree() {
         Ok(tree) => tree,
-        Err(err) if err.code() == ErrorCode::NotFound => return Ok(false),
         Err(err) => return Err(git_err(OPERATION, err)),
     };
     let mut options = DiffOptions::new();
-    options.include_untracked(true).include_ignored(false).recurse_untracked_dirs(true);
     let diff = repository
         .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
         .map_err(|err| git_err(OPERATION, err))?;
-    Ok(diff.deltas().next().is_none())
+    if diff.deltas().next().is_some() {
+        return Ok(false);
+    }
+    let head_tree = repository
+        .head()
+        .and_then(|head| head.peel_to_tree())
+        .map_err(|err| git_err(OPERATION, err))?;
+    let mut status_options = StatusOptions::new();
+    status_options.include_untracked(true).include_ignored(false).recurse_untracked_dirs(true);
+    let statuses =
+        repository.statuses(Some(&mut status_options)).map_err(|err| git_err(OPERATION, err))?;
+    for entry in statuses.iter() {
+        if !entry.status().contains(Status::WT_NEW) {
+            continue;
+        }
+        let path = entry
+            .path()
+            .ok_or_else(|| Error::Validation { reason: UNTRACKED_PATH_NOT_UTF8.to_string() })?;
+        match head_tree.get_path(Path::new(path)) {
+            Ok(_) => return Ok(false),
+            Err(err) if err.code() == ErrorCode::NotFound => {}
+            Err(err) => return Err(git_err(OPERATION, err)),
+        }
+    }
+    Ok(true)
 }
 
 fn head_commit(repository: &Repository) -> Result<Oid, Error> {

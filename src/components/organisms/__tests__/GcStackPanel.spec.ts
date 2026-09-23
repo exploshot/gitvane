@@ -726,6 +726,38 @@ describe('GcStackPanel', () => {
     expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
   })
 
+  it('shows every checkout outcome when a refresh stops after a partial write', async () => {
+    const { wrapper } = await appliedRestack()
+    mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())
+    mockCommands.refreshStackRestoreCheckouts.mockResolvedValue({
+      status: 'error',
+      error: {
+        code: 'stack',
+        message: 'unstructured engine message',
+        refusal: {
+          kind: 'stackCheckoutRefreshFailed',
+          completedPaths: ['/worktrees/first'],
+          failedPath: '/worktrees/second',
+          untouchedPaths: ['/worktrees/third'],
+        },
+      },
+    })
+
+    await wrapper.get('[data-stack-undo]').trigger('click')
+    await wrapper.get('[data-stack-undo-confirm]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-refresh-checkout]').trigger('click')
+    await wrapper.get('[data-stack-refresh-checkout-confirm]').trigger('click')
+    await flushPromises()
+
+    const alert = wrapper.get('[data-stack-refresh-checkout-error]')
+    expect(alert.text()).toContain('/worktrees/first')
+    expect(alert.text()).toContain('/worktrees/second')
+    expect(alert.text()).toContain('/worktrees/third')
+    expect(alert.text()).toContain('may have changed')
+    expect(alert.text()).not.toContain('unstructured engine message')
+  })
+
   it('offers no worktree refresh for an undo refusal that is not a stale checkout', async () => {
     const { wrapper } = await appliedRestack()
     mockCommands.restoreStackBackup.mockResolvedValue(restoreRefusal('restackRestorePointMissing'))

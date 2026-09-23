@@ -238,6 +238,8 @@ pub enum StackRejection {
          refreshable from the stack panel"
     )]
     StackCheckoutRefreshMainWorktree { branch_name: String, worktree_path: String },
+    #[error("checkout refresh failed at '{worktree_path}'")]
+    StackCheckoutRefreshFailed { worktree_path: String },
     #[error("restack operation '{operation_id}' has no stale checkout to refresh")]
     StackCheckoutRefreshNothingStale { operation_id: String },
 }

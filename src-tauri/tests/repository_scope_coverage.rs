@@ -35,12 +35,15 @@ const CHOKEPOINTS: [&str; 10] = [
 ];
 const ENDPOINT_DISPATCH_MODULE: &str = "src/ipc/dispatch.rs";
 const STACK_COMMANDS_MODULE: &str = "src/stack_commands.rs";
+const STACK_SUBMISSION_MODULE: &str = "src/stack_submission.rs";
 const STACK_MUTATION_SUBMISSION: &str = "run_mutation_job";
 const STACK_MUTATION_INTERRUPTION_BINDING: &str = "interruption";
 const STACK_MUTATION_HELPER: &str = "run_repository_stack_mutation";
 const RESUMABLE_STACK_MUTATION_HELPER: &str = "run_resumable_repository_stack_mutation";
 const STACK_MUTATION_FENCE_HELPER: &str = "stack_mutation";
-const RESUMABLE_STACK_COMMAND: &str = "apply_stack_restack_impl";
+// see NGG-235
+const RESUMABLE_STACK_COMMANDS: [&str; 2] =
+    ["apply_stack_restack_impl", "confirm_stack_submission_impl"];
 const STACK_MUTATION_PROPERTY_TYPE: &str = "MutationInterruption";
 const RESUMABLE_PROPERTY: &str = "ResumableAtSafePoint";
 const REFUSING_PROPERTY: &str = "Unsupported";
@@ -130,7 +133,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -163,6 +166,9 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
     "remove_local_check_definition",
     "run_local_checks",
     "get_latest_local_check_run",
+    // see NGG-235: repo_path names the checkout the stack is submitted from.
+    "preview_stack_submission",
+    "confirm_stack_submission",
 ];
 const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 15] = [
     "save_workspace_session",
@@ -503,19 +509,32 @@ fn admitted_history_status_preserves_the_capability_inside_read_dispatch() {
     assert!(!checkpoint_calls.contains("admit"));
 }
 
-const STACK_COMMAND_SOURCE: &str = "src/stack_commands.rs";
-const STACK_ENGINE_HELPERS: [&str; 2] = ["validated_stack", "restack_workspace"];
+const STACK_COMMAND_SOURCES: [&str; 2] = [STACK_COMMANDS_MODULE, STACK_SUBMISSION_MODULE];
+const STACK_ENGINE_HELPERS: [&str; 6] = [
+    "validated_stack",
+    "restack_workspace",
+    // see NGG-235
+    "submission_push_remote",
+    "submission_observed_provider_state",
+    "submission_run_action",
+    "execute_submission_action",
+];
 
 thread_local! {
     static STACK_HELPER_BODIES: BTreeMap<String, Block> = {
-        let source = parse(STACK_COMMAND_SOURCE);
-        let helpers: BTreeMap<_, _> = source.items.into_iter().filter_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident.to_string().ends_with("_impl")
-                || STACK_ENGINE_HELPERS.contains(&function.sig.ident.to_string().as_str()) => {
-                Some((function.sig.ident.to_string(), *function.block))
+        let mut helpers = BTreeMap::new();
+        for file in STACK_COMMAND_SOURCES {
+            for item in parse(file).items {
+                let syn::Item::Fn(function) = item else { continue };
+                let name = function.sig.ident.to_string();
+                if name.ends_with("_impl") || STACK_ENGINE_HELPERS.contains(&name.as_str()) {
+                    assert!(
+                        helpers.insert(name.clone(), *function.block).is_none(),
+                        "stack helper {name} is defined in more than one stack command source"
+                    );
+                }
             }
-            _ => None,
-        }).collect();
+        }
         assert!(helpers.len() > STACK_ENGINE_HELPERS.len());
         for name in STACK_ENGINE_HELPERS {
             assert!(helpers.contains_key(name));
@@ -692,7 +711,7 @@ impl<'ast> Visit<'ast> for ModuleScan<'_> {
         if is_test_only(&function.attrs) {
             return;
         }
-        if self.file == STACK_COMMAND_SOURCE
+        if STACK_COMMAND_SOURCES.contains(&self.file.as_str())
             && STACK_ENGINE_HELPERS.contains(&function.sig.ident.to_string().as_str())
         {
             assert!(matches!(function.vis, syn::Visibility::Inherited));
@@ -3482,8 +3501,8 @@ fn interruption_properties(block: &Block) -> Vec<String> {
 }
 
 #[test]
-fn only_the_restack_apply_command_submits_through_the_resumable_stack_lane() {
-    let source = parse(STACK_COMMANDS_MODULE);
+fn only_restack_apply_and_submission_confirm_submit_through_the_resumable_stack_lane() {
+    let sources: Vec<_> = STACK_COMMAND_SOURCES.iter().map(|file| parse(file)).collect();
     #[derive(Default)]
     struct StackSubmissions(Vec<String>);
     impl<'ast> Visit<'ast> for StackSubmissions {
@@ -3497,28 +3516,33 @@ fn only_the_restack_apply_command_submits_through_the_resumable_stack_lane() {
         }
     }
     let mut submissions = StackSubmissions::default();
-    submissions.visit_file(&source);
+    for source in &sources {
+        submissions.visit_file(source);
+    }
     let population = submissions.0.len();
-    assert!(population > 1, "the stack lane must have more than one submission site");
+    assert!(
+        population > RESUMABLE_STACK_COMMANDS.len(),
+        "the stack lane must have a refusing submission site besides the resumable commands"
+    );
     let resumable =
         submissions.0.iter().filter(|name| name.as_str() == RESUMABLE_STACK_MUTATION_HELPER);
-    assert_eq!(resumable.count(), 1);
+    assert_eq!(resumable.count(), RESUMABLE_STACK_COMMANDS.len());
     let refusing = submissions.0.iter().filter(|name| name.as_str() == STACK_MUTATION_HELPER);
-    assert_eq!(refusing.count(), population - 1);
+    assert_eq!(refusing.count(), population - RESUMABLE_STACK_COMMANDS.len());
 
-    let resumable_command = source
-        .items
-        .iter()
-        .find_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident == RESUMABLE_STACK_COMMAND => {
-                Some(function)
-            }
-            _ => None,
-        })
-        .expect("restack apply command");
-    let mut declared = StackSubmissions::default();
-    declared.visit_block(&resumable_command.block);
-    assert_eq!(declared.0, [RESUMABLE_STACK_MUTATION_HELPER.to_owned()]);
+    for command in RESUMABLE_STACK_COMMANDS {
+        let resumable_command = sources
+            .iter()
+            .flat_map(|source| source.items.iter())
+            .find_map(|item| match item {
+                syn::Item::Fn(function) if function.sig.ident == command => Some(function),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("resumable stack command {command}"));
+        let mut declared = StackSubmissions::default();
+        declared.visit_block(&resumable_command.block);
+        assert_eq!(declared.0, [RESUMABLE_STACK_MUTATION_HELPER.to_owned()], "{command}");
+    }
 }
 
 #[test]

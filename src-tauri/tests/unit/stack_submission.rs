@@ -304,7 +304,7 @@ fn remote_advanced_by_another_clone_stops_with_both_oids_and_no_further_writes()
     let actions = lease_actions(&fixture.layers);
     let preview = empty_preview(fixture.layers.clone(), actions.clone());
     let repositories = BoundRepositories::new();
-    let first = run_action(
+    let first = submission_run_action(
         fixture.local.to_str().unwrap(),
         "origin",
         &actions[0],
@@ -315,7 +315,7 @@ fn remote_advanced_by_another_clone_stops_with_both_oids_and_no_further_writes()
     )
     .unwrap();
     assert!(matches!(first, ActionResult::Applied));
-    let second = run_action(
+    let second = submission_run_action(
         fixture.local.to_str().unwrap(),
         "origin",
         &actions[1],
@@ -573,9 +573,12 @@ fn scripted_repositories(transport: Arc<ScriptedProviderTransport>) -> BoundRepo
 fn remote_selection_uses_origin_for_unbound_stacks() {
     let fixture = BareRemoteFixture::new();
     git(&fixture.local, &["remote", "add", "backup", "/tmp/backup.git"]);
-    let selected =
-        remote_name(fixture.local.to_str().unwrap(), &fixture_stack(&fixture), &BTreeMap::new())
-            .unwrap();
+    let selected = submission_push_remote(
+        fixture.local.to_str().unwrap(),
+        &fixture_stack(&fixture),
+        &BTreeMap::new(),
+    )
+    .unwrap();
     assert_eq!(selected, "origin");
 }
 
@@ -591,14 +594,15 @@ fn bound_remote_selection_checks_the_push_endpoint_and_ignores_bad_siblings() {
     git(&fixture.local, &["remote", "add", "backup", "/tmp/backup.git"]);
     let stack = fixture_stack(&fixture);
     assert_eq!(
-        remote_name(fixture.local.to_str().unwrap(), &stack, &repositories).unwrap(),
+        submission_push_remote(fixture.local.to_str().unwrap(), &stack, &repositories).unwrap(),
         "origin"
     );
     git(
         &fixture.local,
         &["remote", "set-url", "--push", "origin", fixture.remote.to_str().unwrap()],
     );
-    let error = remote_name(fixture.local.to_str().unwrap(), &stack, &repositories).unwrap_err();
+    let error =
+        submission_push_remote(fixture.local.to_str().unwrap(), &stack, &repositories).unwrap_err();
     assert!(matches!(
         error,
         Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
@@ -634,7 +638,7 @@ async fn provider_readback_mismatch_is_uncertain_after_the_patch() {
         vec![action.clone()],
     );
     let result = tokio::task::spawn_blocking(move || {
-        run_action(
+        submission_run_action(
             "unused",
             "origin",
             &action,
@@ -1007,7 +1011,7 @@ async fn journaled_provider_action(
         let mut journal =
             SqlStackOperationJournal::new(execute_store, preview.repository_identity.clone());
         journal.begin(&operation).unwrap();
-        let result = execute_one(
+        let result = execute_submission_action(
             &mut journal,
             &operation_id,
             0,

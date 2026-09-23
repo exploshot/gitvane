@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{parse::Parser, punctuated::Punctuated, FnArg, Item, Path, Token, Type};
 
-const EXPECTED_COMMAND_COUNT: usize = 224;
+const EXPECTED_COMMAND_COUNT: usize = 226;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 2;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;
@@ -35,7 +35,7 @@ fn command_registrations(tokens: TokenStream, registrations: &mut Vec<String>) {
 }
 
 #[test]
-fn ipc_inventory_remains_224_commands() {
+fn ipc_inventory_remains_226_commands() {
     let source = include_str!("../src/lib.rs");
     syn::parse_file(source).expect("IPC source must parse");
     let mut registrations = Vec::new();
@@ -44,7 +44,13 @@ fn ipc_inventory_remains_224_commands() {
     let unique: BTreeSet<_> = registrations.iter().collect();
     assert_eq!(registrations.len(), EXPECTED_COMMAND_COUNT);
     assert_eq!(unique.len(), registrations.len());
-    for command in ["analyze_pull_request", "get_review_analysis", "get_review_file_diff"] {
+    for command in [
+        "analyze_pull_request",
+        "get_review_analysis",
+        "get_review_file_diff",
+        "preview_stack_submission",
+        "confirm_stack_submission",
+    ] {
         assert!(unique.contains(&command.to_owned()));
     }
 }

@@ -154,7 +154,7 @@ async fn bound_repositories(
     Ok(repositories)
 }
 
-fn remote_name(
+fn submission_push_remote(
     repo_path: &str,
     stack: &Stack,
     repositories: &BoundRepositories,
@@ -222,7 +222,7 @@ fn provider_request_state(state: ChangeRequestState) -> ProviderRequestState {
     }
 }
 
-async fn observed_provider_state(
+async fn submission_observed_provider_state(
     stack: &Stack,
     repositories: &BoundRepositories,
 ) -> shared_errors::Result<git_engine::ObservedProviderState> {
@@ -306,8 +306,6 @@ pub async fn preview_stack_submission_impl(
         load_stack(store, &identity, request.stack_id.as_str()).await.map_err(IpcError::from)?;
     repository_identity(&stack, &identity, PREVIEW_COMMAND).map_err(IpcError::from)?;
     let repositories = bound_repositories(store, provider, &stack).await.map_err(IpcError::from)?;
-    let remote = remote_name(&request.repo_path, &stack, &repositories).map_err(IpcError::from)?;
-    let observed = observed_provider_state(&stack, &repositories).await.map_err(IpcError::from)?;
     let repo_path = request.repo_path;
     let credentials = Arc::clone(credentials);
     dispatch::run_repository_identity_operation(
@@ -316,6 +314,8 @@ pub async fn preview_stack_submission_impl(
         move |identity_path| {
             let identity = path_to_string(&identity_path)?;
             repository_identity(&stack, &identity, PREVIEW_COMMAND)?;
+            let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
+            let observed = block_on(submission_observed_provider_state(&stack, &repositories))?;
             let repository = git_engine::StackRepository::open(
                 &repo_path,
                 git_engine::STACK_ANCESTRY_MAX_COMMITS,
@@ -613,7 +613,7 @@ struct ActionExecutionContext<'a> {
     credentials: &'a dyn CredentialSource,
 }
 
-fn run_action(
+fn submission_run_action(
     repo_path: &str,
     remote_name: &str,
     action: &StackSubmissionAction,
@@ -717,7 +717,7 @@ fn run_action(
     }
 }
 
-fn execute_one(
+fn execute_submission_action(
     journal: &mut SqlStackOperationJournal,
     operation_id: &StackOperationId,
     ordinal: u32,
@@ -726,7 +726,7 @@ fn execute_one(
     context: &ActionExecutionContext<'_>,
 ) -> shared_errors::Result<ActionResult> {
     journal.set_step_state(operation_id, ordinal, StackStepState::Dispatching, now_unix_ms()?)?;
-    let result = match run_action(
+    let result = match submission_run_action(
         context.repo_path,
         context.remote_name,
         action,
@@ -767,14 +767,14 @@ pub async fn confirm_stack_submission_impl(
             repository_identity(&stack, &identity, CONFIRM_COMMAND)?;
             terminalize_orphan(&store, &identity, &stack)?;
             let repositories = block_on(bound_repositories(&store, &provider, &stack))?;
-            let expected_remote = remote_name(&repo_path, &stack, &repositories)?;
+            let expected_remote = submission_push_remote(&repo_path, &stack, &repositories)?;
             let repository = git_engine::StackRepository::open(
                 &repo_path,
                 git_engine::STACK_ANCESTRY_MAX_COMMITS,
             )?;
             let validated = git_engine::validate_stack(&stack, &repository)?;
             let projection = git_engine::project_for_providers(&validated);
-            let observed = block_on(observed_provider_state(&stack, &repositories))?;
+            let observed = block_on(submission_observed_provider_state(&stack, &repositories))?;
             let sync = git_engine::diff_against_observed(&validated, &projection, &observed)?;
             git_engine::verify_submission_preview_is_current(
                 &repo_path,
@@ -815,7 +815,7 @@ pub async fn confirm_stack_submission_impl(
                     provider_index += 1;
                     step
                 };
-                let result = execute_one(
+                let result = execute_submission_action(
                     &mut journal,
                     &id,
                     ordinal,

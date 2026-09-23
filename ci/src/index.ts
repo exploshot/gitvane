@@ -1,7 +1,8 @@
 import { Container, Directory, File, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
+import { sizeGate } from './resource-sizing.js'
 import { VERIFY_LANE_NAMES } from './verify-lane-names.js'
-import { MAX_CONCURRENT_LANES, verifyLanes } from './verify-lanes.js'
+import { verifyLanes } from './verify-lanes.js'
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
@@ -22,7 +23,6 @@ const AGENTQ_WEB_IMAGE = 'node:24-bookworm'
 const PNPM_CACHE_PATH = '/root/.local/share/pnpm/store'
 const PNPM_CACHE_VOLUME = 'ngg-pnpm-store'
 const PNPM_STORE_SETTING = 'pnpm_config_store_dir'
-const CARGO_BUILD_JOBS = '1'
 const CARGO_REGISTRY_PATH = '/usr/local/cargo/registry'
 const CARGO_REGISTRY_VOLUME = 'ngg-cargo-registry'
 const CARGO_GIT_PATH = '/usr/local/cargo/git'
@@ -44,7 +44,7 @@ const HOOK_TESTS = '.claude/hooks/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['.claude/hooks/**', 'ci/src/index.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
+const CI_TEST_SOURCE = ['.claude/hooks/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -108,12 +108,11 @@ export class Ci {
     return platform
   }
 
-  private muslContainer(source: Directory, target: string, cacheVolume: string): Container {
+  private muslContainer(source: Directory, target: string, cacheVolume: string, cargoJobs = 0): Container {
     const targetEnvironment = target.toUpperCase().replaceAll('-', '_')
-    return dag.container({ platform: this.muslPlatform(target) })
+    let container = dag.container({ platform: this.muslPlatform(target) })
       .from(MUSL_IMAGE)
       .withExec(['apk', 'add', '--no-cache', ...MUSL_PACKAGES])
-      .withEnvVariable('CARGO_BUILD_JOBS', CARGO_BUILD_JOBS)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withEnvVariable('OPENSSL_STATIC', '1')
       .withEnvVariable('OPENSSL_NO_VENDOR', '1')
@@ -129,6 +128,8 @@ export class Ci {
       .withWorkdir('/src')
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}'`])
       .withExec(['cargo', 'fetch', '--locked', '--target', target])
+    if (cargoJobs > 0) container = container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+    return container
   }
 
   @func()
@@ -150,8 +151,8 @@ export class Ci {
   }
 
   @func()
-  async muslClippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`), runId)
+  async muslClippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs = 0): Promise<string> {
+    return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`, cargoJobs), runId)
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--', '-D', 'warnings'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_GATED, MUSL_GATED_TEST_SOURCE, '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--message-format=json', '--', '-D', 'warnings'])
       .stdout()
@@ -242,11 +243,10 @@ export class Ci {
       .withMountedDirectory('/src', source)
   }
 
-  private rustToolchainContainer(source: Directory): Container {
-    return dag
+  private rustToolchainContainer(source: Directory, cargoJobs = 0): Container {
+    let container = dag
       .container()
       .from(RUST_IMAGE)
-      .withEnvVariable('CARGO_BUILD_JOBS', CARGO_BUILD_JOBS)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
       .withExec(['apt-get', 'update'])
       .withExec([
@@ -268,15 +268,17 @@ export class Ci {
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_TARGET_VOLUME))
+    if (cargoJobs > 0) container = container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+    return container
   }
 
-  private rawGeneratedTypes(source: Directory): Container {
-    return this.rustToolchainContainer(source)
+  private rawGeneratedTypes(source: Directory, cargoJobs = 0): Container {
+    return this.rustToolchainContainer(source, cargoJobs)
       .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
   }
 
-  private checkedGeneratedTypes(source: Directory): Container {
-    return this.rawGeneratedTypes(source)
+  private checkedGeneratedTypes(source: Directory, cargoJobs = 0): Container {
+    return this.rawGeneratedTypes(source, cargoJobs)
       .withExec([
         'python3',
         IPC_BINDINGS_CONTRACT_TOOL,
@@ -288,19 +290,20 @@ export class Ci {
       ])
   }
 
-  private generatedTypes(source: Directory): Directory {
-    return this.checkedGeneratedTypes(source).directory(GENERATED_TYPES_PATH)
+  private generatedTypes(source: Directory, cargoJobs = 0): Directory {
+    return this.checkedGeneratedTypes(source, cargoJobs).directory(GENERATED_TYPES_PATH)
   }
 
-  private frontendContainer(source: Directory): Container {
+  private frontendContainer(source: Directory, cargoJobs = 0): Container {
     return this.withGeneratedTypes(
       this.nodeContainer(dag.directory().withDirectory('/', source, { include: FRONTEND_SOURCE })),
       source,
+      cargoJobs,
     )
   }
 
-  private withGeneratedTypes(container: Container, source: Directory): Container {
-    return container.withMountedDirectory(GENERATED_TYPES_PATH, this.generatedTypes(source))
+  private withGeneratedTypes(container: Container, source: Directory, cargoJobs = 0): Container {
+    return container.withMountedDirectory(GENERATED_TYPES_PATH, this.generatedTypes(source, cargoJobs))
   }
 
   @func()
@@ -437,9 +440,9 @@ export class Ci {
   }
 
   @func()
-  async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
+  async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs = 0): Promise<string> {
     const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'repository_leases', '--test', 'lease_gate', '--no-fail-fast']
-    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, cargoJobs), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
       .stdout()
   }
@@ -622,21 +625,32 @@ export class Ci {
         .withWorkdir('/src'),
       runId,
     )
-      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs'])
+      .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
       .stdout()
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = ''): Promise<string> {
-    let rust = this.withLaneRunId(this.rustToolchainContainer(source), runId)
-      .withExec(['python3', 'tools/ci/resource_observation.py', '--cargo-jobs', CARGO_BUILD_JOBS, '--lane-concurrency', String(MAX_CONCURRENT_LANES)])
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0): Promise<string> {
+    const capacityOutput = await dag.container().from(YOUTRACK_IMAGE)
+      .withFile('/probe/resource_observation.py', source.file('tools/ci/resource_observation.py'))
+      .withExec(['python3', '/probe/resource_observation.py', '--capacity'])
+      .stdout()
+    const capacity = JSON.parse(capacityOutput)
+    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency)
+    const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
+    let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)
+      .withExec(['python3', 'tools/ci/resource_observation.py', '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
 
     if (tests) {
-      await this.generatedTypes(source).sync()
+      try {
+        await this.generatedTypes(source, sizing.cargoJobs).sync()
+      } catch (error) {
+        throw new Error(`${sizingReport}\n${String(error)}`)
+      }
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
       rust = rust.withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
         .withEnvVariable('NGG_CARGO_REAL_RUN_ID', cargoRealRunId)
@@ -647,29 +661,33 @@ export class Ci {
 
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
       rust: () => rust.stdout(),
-      muslClippy: () => this.muslClippy(source, runId),
-      typecheck: () => this.typecheck(source, runId),
+      muslClippy: () => this.muslClippy(source, runId, sizing.cargoJobs),
+      typecheck: () => this.typecheck(source, runId, sizing.cargoJobs),
       eslint: () => this.eslint(source, runId),
-      vitest: () => this.vitest(source, runId),
+      vitest: () => this.vitest(source, runId, sizing.cargoJobs),
       agentqTests: () => this.agentqTests(source, runId),
       youtrackTests: () => this.youtrackTests(source, runId),
       hookTests: () => this.hookTests(source, runId),
       agentqWeb: () => this.agentqWeb(source, runId),
       tauriMcp: () => this.tauriMcpTests(source, runId),
       ciTests: () => this.ciTests(source, runId),
-      repositoryLeaseTests: () => this.repositoryLeaseTests(source, runId),
+      repositoryLeaseTests: () => this.repositoryLeaseTests(source, runId, sizing.cargoJobs),
     }
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
       ? VERIFY_LANE_NAMES
       : VERIFY_LANE_NAMES.slice(0, 1)
     const lanes = laneNames.map(name => ({ name, run: laneRunners[name] }))
 
-    return verifyLanes(lanes)
+    try {
+      return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: sizing.laneConcurrency })}`
+    } catch (error) {
+      throw new Error(`${sizingReport}\n${String(error)}`)
+    }
   }
 
   @func()
-  async vitest(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(this.frontendContainer(source), runId)
+  async vitest(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs = 0): Promise<string> {
+    return this.withLaneRunId(this.frontendContainer(source, cargoJobs), runId)
       .withDirectory('/src', dag.directory().withDirectory('/', source, { include: FRONTEND_TEST_SOURCE }))
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'test'])
@@ -677,8 +695,8 @@ export class Ci {
   }
 
   @func()
-  async typecheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(this.frontendContainer(source), runId)
+  async typecheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs = 0): Promise<string> {
+    return this.withLaneRunId(this.frontendContainer(source, cargoJobs), runId)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'typecheck'])
       .withExec(['pnpm', 'exec', 'vite', 'build'])
@@ -740,7 +758,6 @@ export class Ci {
   @func()
   cliBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): File {
     const builder = dag.container().from(RUST_IMAGE)
-      .withEnvVariable('CARGO_BUILD_JOBS', CARGO_BUILD_JOBS)
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])
@@ -832,7 +849,6 @@ export class Ci {
     args.push('--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml')
     const profile = qaMcp ? 'debug' : 'release'
     const builder = dag.container().from(RUST_IMAGE)
-      .withEnvVariable('CARGO_BUILD_JOBS', CARGO_BUILD_JOBS)
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])

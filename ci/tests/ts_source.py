@@ -3,7 +3,7 @@ import re
 
 VERIFY_SIGNATURE = (
     "async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, "
-    "tests: boolean = true, runId: string = ''): Promise<string> {"
+    "tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0): Promise<string> {"
 )
 
 LANE_NAMES_PATH = 'ci/src/verify-lane-names.ts'

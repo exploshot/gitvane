@@ -191,10 +191,44 @@ def observation(jobs, lanes):
             'cgroup': cgroups()}
 
 
+def capacity():
+    snapshot = observation(1, 1)
+    cpu_candidates = [snapshot['visible_logical_cpus']]
+    affinity = snapshot['affinity']
+    if affinity['status'] == 'observed':
+        cpu_candidates.append(affinity['count'])
+    group = snapshot['cgroup']
+    quota_cores = group.get('tightest_visible_cpu_quota_cores')
+    if quota_cores is not None:
+        cpu_candidates.append(max(1, int(quota_cores)))
+    for level in group.get('levels', []):
+        cpuset = level.get('cpuset', {})
+        if cpuset.get('status') == 'observed':
+            cpu_candidates.append(len(cpuset['value']))
+    memory = snapshot['visible_memory_total_bytes']
+    if memory['status'] != 'observed' or memory['value'] <= 0:
+        raise ValueError('engine memory total unavailable')
+    memory_bytes = memory['value']
+    memory_limit = group.get('tightest_visible_memory_limit_bytes')
+    if memory_limit is not None:
+        memory_bytes = min(memory_bytes, memory_limit)
+    if not cpu_candidates or any(value is None or value <= 0 for value in cpu_candidates):
+        raise ValueError('engine CPU count unavailable')
+    if memory_bytes <= 0:
+        raise ValueError('engine memory limit invalid')
+    return {'cpu_count': min(cpu_candidates), 'memory_bytes': memory_bytes}
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--cargo-jobs', required=True, type=int)
-    parser.add_argument('--lane-concurrency', required=True, type=int)
+    parser.add_argument('--capacity', action='store_true')
+    parser.add_argument('--cargo-jobs', type=int)
+    parser.add_argument('--lane-concurrency', type=int)
     arguments = parser.parse_args()
-    print('ci_resources ' + json.dumps(observation(arguments.cargo_jobs, arguments.lane_concurrency),
-                                     separators=(',', ':'), sort_keys=True))
+    if arguments.capacity:
+        print(json.dumps(capacity(), separators=(',', ':'), sort_keys=True))
+    else:
+        if arguments.cargo_jobs is None or arguments.lane_concurrency is None:
+            parser.error('--cargo-jobs and --lane-concurrency are required')
+        print('ci_resources ' + json.dumps(observation(arguments.cargo_jobs, arguments.lane_concurrency),
+                                         separators=(',', ':'), sort_keys=True))

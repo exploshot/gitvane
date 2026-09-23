@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MAX_CONCURRENT_LANES, verifyLanes } from '../src/verify-lanes.ts'
+import { verifyLanes } from '../src/verify-lanes.ts'
 import { VERIFY_LANE_NAMES } from '../src/verify-lane-names.ts'
 
 const DEADLINE_MS = 1000
@@ -14,8 +14,7 @@ test('the production lane list runs the two longest lanes first', () => {
   assert.equal(VERIFY_LANE_NAMES[1], 'muslClippy')
 })
 
-test('default scheduling caps at two concurrent lanes and fills released slots', async () => {
-  assert.equal(MAX_CONCURRENT_LANES, 2)
+test('explicit scheduling caps at two concurrent lanes and fills released slots', async () => {
   const started = []
   const releases = new Map()
   const names = ['first', 'second', 'third']
@@ -25,7 +24,7 @@ test('default scheduling caps at two concurrent lanes and fills released slots',
       started.push(name)
       return new Promise(resolve => releases.set(name, resolve))
     },
-  })))
+  })), OPTIONS)
   await new Promise(resolve => setImmediate(resolve))
   assert.deepEqual(started, ['first', 'second'])
   releases.get('first')('first')
@@ -60,13 +59,13 @@ test('bounded scheduling fills released slots and preserves report order', async
   assert.equal(await report, names.map(name => `[${name}]\n${name}`).join('\n\n'))
 })
 
-test('a synchronous failure among two default-concurrency lanes rejects within the bounded drain, leaving a queued third lane incomplete without starting it', { timeout: DEADLINE_MS }, async () => {
+test('a synchronous failure among two concurrent lanes rejects within the bounded drain, leaving a queued third lane incomplete without starting it', { timeout: DEADLINE_MS }, async () => {
   const started = []
   await assert.rejects(verifyLanes([
     { name: 'failed', run: () => { started.push('failed'); throw new Error('refusal') } },
     { name: 'running', run: stuck },
     { name: 'queued', run: async () => { started.push('queued'); return 'unexpected' } },
-  ], { failureDrainMs: 20, timeoutMs: DEADLINE_MS }), error => {
+  ], OPTIONS), error => {
     assert.match(error.message, /\[failed\] FAILED/)
     assert.match(error.message, /\[running\] INCOMPLETE/)
     assert.match(error.message, /\[queued\] INCOMPLETE/)
@@ -154,7 +153,7 @@ test('a wholly hung gate times out and names every unfinished lane despite the c
     { name: 'alsoBlocked', run: stuck },
     { name: 'queued', run: async () => { started.push('queued'); return 'unexpected' } },
   ], {
-    failureDrainMs: 10, timeoutMs: 30,
+    failureDrainMs: 10, timeoutMs: 30, maxConcurrent: 2,
   }), error => {
     assert.match(error.message, /\[blocked\] TIMED OUT/)
     assert.match(error.message, /\[alsoBlocked\] TIMED OUT/)
@@ -176,11 +175,11 @@ test('synchronous exceptions and late rejections are handled', async () => {
 })
 
 test('empty, duplicate and invalid-deadline inputs cannot pass', async () => {
-  await assert.rejects(verifyLanes([]), /nonempty/)
+  await assert.rejects(verifyLanes([], OPTIONS), /nonempty/)
   await assert.rejects(verifyLanes([
     { name: 'same', run: stuck }, { name: 'same', run: stuck },
-  ]), /uniquely named/)
-  await assert.rejects(verifyLanes([{ name: 'one', run: stuck }], { timeoutMs: Infinity }), /deadlines/)
+  ], OPTIONS), /uniquely named/)
+  await assert.rejects(verifyLanes([{ name: 'one', run: stuck }], { ...OPTIONS, timeoutMs: Infinity }), /deadlines/)
 })
 
 

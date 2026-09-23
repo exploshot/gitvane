@@ -1,6 +1,5 @@
 export const FAILURE_DRAIN_MS = 250
 export const VERIFY_TIMEOUT_MS = 45 * 60 * 1000
-export const MAX_CONCURRENT_LANES = 2
 
 const OUTPUT_SEPARATOR = '\n\n'
 
@@ -15,12 +14,12 @@ function failureDetail(cause: unknown): string {
 
 export function verifyLanes(
   lanes: Array<{ name: string; run: () => Promise<string> }>,
-  options: { failureDrainMs?: number; timeoutMs?: number; maxConcurrent?: number } = {},
+  options: { failureDrainMs?: number; timeoutMs?: number; maxConcurrent: number },
 ): Promise<string> {
   const {
     failureDrainMs = FAILURE_DRAIN_MS,
     timeoutMs = VERIFY_TIMEOUT_MS,
-    maxConcurrent = MAX_CONCURRENT_LANES,
+    maxConcurrent,
   } = options
   if (lanes.length === 0 || new Set(lanes.map(lane => lane.name)).size !== lanes.length) {
     return Promise.reject(new Error('Verification requires nonempty, uniquely named lanes'))

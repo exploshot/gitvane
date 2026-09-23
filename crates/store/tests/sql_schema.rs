@@ -12,10 +12,10 @@ use store::sql_schema::{
     pull_request_inbox_entry, pull_request_inbox_state, pull_request_review_comparison,
     pull_request_review_publication_state, pull_request_reviewer, pull_request_sync_state,
     repository, repository_provider_link, review_analysis, review_analysis_configured_teammate,
-    review_analysis_node_expansion, review_analysis_settings, review_draft, saved_pr_inbox_filter,
-    saved_pr_view, saved_pr_view_preset_seed, stack, stack_edge, stack_import,
-    stack_native_chain_override, stack_node, stack_operation, stack_operation_step,
-    stack_provider_binding, worktree,
+    review_analysis_node_expansion, review_analysis_settings, review_draft, review_mark,
+    review_mark_head, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack,
+    stack_edge, stack_import, stack_native_chain_override, stack_node, stack_operation,
+    stack_operation_step, stack_provider_binding, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -771,6 +771,36 @@ fn every_declared_column_survives_the_applied_migrations() {
         )
         .expect("dependency analysis provenance projection");
     assert!(dependency_analysis_provenances.is_empty());
+    covered += 1;
+
+    let review_marks = review_mark::table
+        .select((
+            review_mark::provider_account_id,
+            review_mark::provider_repository_id,
+            review_mark::pull_request_id,
+            review_mark::head_oid,
+            review_mark::node_kind,
+            review_mark::file_id,
+            review_mark::section_id,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, String, String, String)>(&mut connection)
+        .expect("review mark projection");
+    assert!(review_marks.is_empty());
+    covered += 1;
+
+    let review_mark_heads = review_mark_head::table
+        .select((
+            review_mark_head::provider_account_id,
+            review_mark_head::provider_repository_id,
+            review_mark_head::pull_request_id,
+            review_mark_head::current_head_oid,
+            review_mark_head::previous_head_oid,
+        ))
+        .limit(ZERO_ROWS)
+        .load::<(String, String, String, String, Option<String>)>(&mut connection)
+        .expect("review mark head projection");
+    assert!(review_mark_heads.is_empty());
     covered += 1;
 
     let catalogued = user_table_names(&mut connection);

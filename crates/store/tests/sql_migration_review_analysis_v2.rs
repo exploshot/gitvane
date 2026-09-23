@@ -15,6 +15,7 @@ struct Count {
 
 const REVIEW_ANALYSIS_V2_VERSION: &str = "00000000000028";
 const DEPENDENCY_INSIGHTS_VERSION: &str = "00000000000029";
+const REVIEW_MARKS_VERSION: &str = "00000000000030";
 
 fn row_count(connection: &mut SqliteConnection, query: &str) -> i64 {
     diesel::sql_query(query).get_result::<Count>(connection).expect("row count query").count
@@ -26,9 +27,12 @@ fn v1_review_analysis_rows_are_purged_and_v2_rows_survive_the_migration() {
     let mut connection = open_in(directory.path());
     let head = seeded_oid("b2");
     seed_chain(&mut connection, &head);
-    let reverted_successor =
-        connection.revert_last_migration(MIGRATIONS).expect("revert the successor migration");
-    assert_eq!(reverted_successor.to_string(), DEPENDENCY_INSIGHTS_VERSION);
+    let reverted_review_marks =
+        connection.revert_last_migration(MIGRATIONS).expect("revert review marks migration");
+    assert_eq!(reverted_review_marks.to_string(), REVIEW_MARKS_VERSION);
+    let reverted_dependency_insights =
+        connection.revert_last_migration(MIGRATIONS).expect("revert dependency insights migration");
+    assert_eq!(reverted_dependency_insights.to_string(), DEPENDENCY_INSIGHTS_VERSION);
     connection.revert_last_migration(MIGRATIONS).expect("revert review analysis v2 migration");
 
     let account = seeded_id("c3");

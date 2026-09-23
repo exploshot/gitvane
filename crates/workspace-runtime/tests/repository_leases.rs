@@ -113,6 +113,7 @@ fn phase_name(
         BeforeReleaseFrameWrite => "before-release-frame-write",
         BeforeReleaseUnlock => "before-release-unlock",
         BeforeBreakUnlock => "before-break-unlock",
+        RepositoryLockAcquired => "repository-lock-acquired",
     }
 }
 
@@ -140,6 +141,7 @@ fn phase_from_name(value: &str) -> workspace_runtime::repository_leases::Reposit
         "before-release-frame-write" => BeforeReleaseFrameWrite,
         "before-release-unlock" => BeforeReleaseUnlock,
         "before-break-unlock" => BeforeBreakUnlock,
+        "repository-lock-acquired" => RepositoryLockAcquired,
         _ => panic!("unknown phase"),
     }
 }
@@ -665,6 +667,41 @@ fn first_acquisition_contention_without_established_control_has_no_holder() {
         Err(LeaseError::Occupied)
     ));
     kill_reap(&mut incumbent);
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn successor_contention_during_establishment_does_not_name_released_predecessor() {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::RepositoryLockAcquired;
+
+    if let (Some(path), Some(phase), Some(action)) = (
+        std::env::var_os(CHILD_PATH),
+        std::env::var_os(CHILD_PHASE),
+        std::env::var_os(CHILD_ACTION),
+    ) {
+        crash_child(
+            std::path::Path::new(&path),
+            phase_from_name(phase.to_str().unwrap()),
+            action.to_str().unwrap(),
+        );
+        return;
+    }
+
+    let (_root, scope, path) = setup();
+    let predecessor = lease_backend(scope.clone(), &path);
+    predecessor.try_acquire(request(&path)).unwrap().release().unwrap();
+    let mut successor = crash_child_at(
+        "successor_contention_during_establishment_does_not_name_released_predecessor",
+        &path,
+        RepositoryLockAcquired,
+        CHILD_ACQUIRE,
+    );
+    wait_phase(&mut successor, RepositoryLockAcquired);
+    assert!(matches!(
+        lease_backend(scope, &path).try_acquire(request(&path)),
+        Err(LeaseError::Occupied)
+    ));
+    kill_reap(&mut successor);
 }
 
 #[cfg(feature = "lease-test-support")]

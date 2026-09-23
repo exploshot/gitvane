@@ -71,6 +71,74 @@ fn occupied_mutation_refusal_names_incumbent_repository_lease_owner() {
     ));
 }
 
+#[cfg(feature = "lease-test-support")]
+struct PauseAcquisition {
+    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+    reached: std::sync::mpsc::Sender<()>,
+    resume: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for PauseAcquisition {
+    fn reached(&self, phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {
+        if phase == self.phase {
+            self.reached.send(()).unwrap();
+            self.resume.lock().unwrap().recv().unwrap();
+        }
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn first_acquisition_contention_maps_to_typed_occupied_refusal() {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::ControlBoundWritten;
+
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let (reached, wait) = std::sync::mpsc::channel();
+    let (resume, continue_acquire) = std::sync::mpsc::channel();
+    let first_gate = Arc::new(
+        LeaseMutationAdmission::new(
+            scope.clone(),
+            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+        )
+        .with_test_hook(Arc::new(PauseAcquisition {
+            phase: ControlBoundWritten,
+            reached,
+            resume: std::sync::Mutex::new(continue_acquire),
+        })),
+    );
+    let contender_gate = LeaseMutationAdmission::new(
+        scope.clone(),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+    );
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let acquiring = std::thread::spawn(move || first_gate.acquire(admission));
+    wait.recv_timeout(std::time::Duration::from_secs(4)).unwrap();
+    let result = contender_gate.acquire(Arc::new(scope.admit(&path).unwrap()));
+    resume.send(()).unwrap();
+    let first = acquiring.join().unwrap();
+    let error = match result {
+        Ok(_) => panic!("first acquisition window admitted a second holder"),
+        Err(error) => error,
+    };
+    drop(first.unwrap());
+    assert!(matches!(
+        error,
+        Error::WorktreeOccupiedByAgent { owner, task_id, .. }
+            if owner == "unknown" && task_id == "establishing"
+    ));
+}
+
 #[tokio::test]
 async fn leased_worktree_delete_waits_for_broken_worker_and_effect_permit_to_drain() {
     let root = tempfile::tempdir().unwrap();

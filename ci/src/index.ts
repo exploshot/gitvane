@@ -260,6 +260,7 @@ export class Ci {
         'librsvg2-dev',
         'libsoup-3.0-dev',
         'libssl-dev',
+        'git',
         'pkg-config',
         'python3',
       ])

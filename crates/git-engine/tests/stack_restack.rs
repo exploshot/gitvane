@@ -4981,9 +4981,9 @@ fn refresh_reports_completed_paths_when_a_later_checkout_index_is_locked() {
             .collect::<Vec<_>>(),
         vec![second_path.as_str(), third_path.as_str()]
     );
-    let head_tree = second.head().unwrap().peel_to_tree().unwrap();
+    let head_tree_id = second.head().unwrap().peel_to_tree().unwrap().id();
     let index_tree = second.index().unwrap().write_tree_to(scenario.repo()).unwrap();
-    assert_eq!(index_tree, head_tree.id());
+    assert_eq!(index_tree, head_tree_id);
     restore(&scenario, &scenario.validated, &operation).unwrap();
     drop(first);
     drop(second);

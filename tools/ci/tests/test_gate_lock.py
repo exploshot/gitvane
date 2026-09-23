@@ -9,6 +9,7 @@ ROOT = Path(__file__).resolve().parents[3]
 MAKE = shutil.which('make')
 EXPECTED_RETRY_ATTEMPTS = 2
 EXPECTED_ABSENT_FAILURE_ATTEMPTS = 2
+MAKE_RECIPE_FAILURE_STATUS = 2
 
 
 class GateLockTests(unittest.TestCase):
@@ -63,7 +64,7 @@ class GateLockTests(unittest.TestCase):
             lock = Path(temporary) / 'lock'
             lock.mkdir()
             result = self.run_gate_lock(lock, 0)
-            self.assertEqual(result.returncode, 17)
+            self.assertEqual(result.returncode, MAKE_RECIPE_FAILURE_STATUS)
             self.assertIn(
                 f'another build/verification owns the lock at {lock}', result.stderr)
 

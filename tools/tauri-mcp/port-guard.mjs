@@ -96,9 +96,14 @@ function psProcessDetails(pid) {
 }
 
 function darwinCwd(pid) {
-  const output = execFileSync('lsof', ['-nP', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
-    encoding: 'utf8',
-  });
+  let output;
+  try {
+    output = execFileSync('lsof', ['-nP', '-a', '-p', String(pid), '-d', 'cwd', '-Fn'], {
+      encoding: 'utf8',
+    });
+  } catch (error) {
+    throw new Error(`lsof could not identify the cwd for process ${pid}`, { cause: error });
+  }
   const cwd = output.split('\n').find(line => line.startsWith('n'))?.slice(1);
   if (!cwd) throw new Error(`lsof did not return the cwd for process ${pid}`);
   return cwd;
@@ -137,38 +142,54 @@ function linuxPortHolder(port) {
   throw new Error(`No process owns the listening socket for port ${port}`);
 }
 
-function lsofProcessesForPort(port) {
-  let output;
-  try {
-    output = execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-FpcR'], {
-      encoding: 'utf8',
-    });
-  } catch (error) {
-    throw new Error(`lsof could not identify the listener on port ${port}`, { cause: error });
-  }
+export function parseLsofPortOutput(output) {
   const processes = [];
   let current;
+  let socket;
   for (const line of output.split('\n')) {
     if (line.startsWith('p')) {
-      current = { pid: Number(line.slice(1)) };
+      current = { pid: Number(line.slice(1)), sockets: [] };
       processes.push(current);
-    } else if (line.startsWith('R') && current) {
-      current.ppid = Number(line.slice(1));
+      socket = undefined;
     } else if (line.startsWith('c') && current) {
-      current.name = line.slice(1);
+      current.commandName = line.slice(1);
+    } else if (line.startsWith('f') && current) {
+      socket = { fd: line.slice(1) };
+      current.sockets.push(socket);
+    } else if (line.startsWith('n') && current) {
+      if (socket) socket.name = line.slice(1);
+    }
+  }
+  if (processes.length === 0) throw new Error('lsof returned no process records');
+  for (const entry of processes) {
+    if (!Number.isSafeInteger(entry.pid) || entry.pid < 1 || !entry.commandName
+      || entry.sockets.length === 0 || entry.sockets.some(item => !item.fd || !item.name)) {
+      throw new Error('lsof returned incomplete process data');
     }
   }
   return processes;
 }
 
+function lsofProcessesForPort(port) {
+  let output;
+  try {
+    output = execFileSync('lsof', ['-nP', `-iTCP:${port}`, '-sTCP:LISTEN', '-F', 'pcfn'], {
+      encoding: 'utf8',
+    });
+  } catch (error) {
+    throw new Error(`lsof could not identify the listener on port ${port}`, { cause: error });
+  }
+  return parseLsofPortOutput(output);
+}
+
 function darwinPortHolder(port) {
   const holders = lsofProcessesForPort(port);
-  if (holders.length === 0) throw new Error(`lsof returned no listener on port ${port}`);
   const holder = holders[0];
-  if (!Number.isInteger(holder.pid) || !Number.isInteger(holder.ppid) || !holder.name) {
-    throw new Error(`lsof returned incomplete process data for port ${port}`);
+  try {
+    return withAncestry({ ...psProcessDetails(holder.pid), cwd: darwinCwd(holder.pid) });
+  } catch (error) {
+    throw new Error(`Could not identify process ${holder.pid} on port ${port}`, { cause: error });
   }
-  return withAncestry({ ...psProcessDetails(holder.pid), cwd: darwinCwd(holder.pid) });
 }
 
 export function findPortHolder(port) {
@@ -190,7 +211,26 @@ export function isStaleOrphanOfThisTool(holder, repositoryDirectory) {
   const belongsToRepository = holder.cwd === repositoryDirectory
     || holder.cmdline.some(arg => arg.includes(repositoryDirectory));
   if (!belongsToRepository) return false;
-  return holder.ppid === initPid;
+  const ancestry = [{ pid: holder.pid, ppid: holder.ppid, cmdline: holder.cmdline }, ...holder.ancestors];
+  const visited = new Set();
+  if (ancestry.length > maximumAncestryDepth + 1 || ancestry.some((ancestor, index) => {
+    if (visited.has(ancestor.pid)) return true;
+    visited.add(ancestor.pid);
+    return index < ancestry.length - 1 && ancestor.ppid !== ancestry[index + 1].pid;
+  })) return false;
+  if (ancestry.at(-1)?.pid !== initPid) return false;
+  const hasLiveTauriAncestor = holder.ancestors.some(ancestor =>
+    ancestor.pid !== initPid && /(?:^|\s|\/)tauri(?:\.js)?\s+dev(?:\s|$)/.test(ancestor.command),
+  );
+  if (hasLiveTauriAncestor) return false;
+  return ancestry.some(ancestor => ancestor.ppid === initPid && isOwnDevLauncher(ancestor));
+}
+
+function isOwnDevLauncher(processDetails) {
+  const command = processDetails.cmdline.join(' ');
+  const scriptLaunch = /(?:^|\s)(?:node|\S*\/node)\s+(?:\.\/)?tools\/tauri-mcp\/(?:vite-dev|dev)\.mjs(?:\s|$)/;
+  const packageLaunch = /(?:^|\s)pnpm\s+(?:(?:run\s+)?dev(?::mcp)?|exec\s+vite)(?:\s|$)/;
+  return scriptLaunch.test(command) || packageLaunch.test(command);
 }
 
 function probeHost(port, host) {

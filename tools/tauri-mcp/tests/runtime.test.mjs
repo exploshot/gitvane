@@ -7,8 +7,10 @@ import { join, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { tokenAtPath, serverEnvironment, repositoryDirectory, toolDirectory } from '../runtime.mjs';
 import { findPortHolder, isStaleOrphanOfThisTool, portIsFree } from '../port-guard.mjs';
+import { findTauriAncestor } from '../vite-dev.mjs';
 
 const supervisorFixture = resolve(toolDirectory, 'tests/supervised-port-fixture.mjs');
+const portHolderFixture = resolve(toolDirectory, 'tests/port-holder-fixture.mjs');
 const loopbackHost = '127.0.0.1';
 const teardownTimeoutMs = 5000;
 const recheckMs = 25;
@@ -47,6 +49,68 @@ test('server environment removes inherited credentials and remote endpoint overr
     delete process.env.GITVANE_TEST_SECRET;
     delete process.env.MCP_BRIDGE_HOST;
   }
+});
+
+test('vite launcher frees its child port when its matching tauri ancestor exits', async () => {
+  const port = await reservePort();
+  const runScript = `
+    const { runViteDev } = await import(${JSON.stringify(new URL('../vite-dev.mjs', import.meta.url).href)});
+    await runViteDev({
+      command: process.execPath,
+      args: ${JSON.stringify([portHolderFixture, String(port), loopbackHost])},
+      matchesTauriCommand: command => command.includes('stand-in-tauri'),
+    });
+  `;
+  const parentScript = `
+    const { spawn } = await import('node:child_process');
+    const child = spawn(process.execPath, ['--input-type=module', '-e', ${JSON.stringify(runScript)}], { stdio: 'inherit' });
+    child.once('exit', (code, signal) => { process.exitCode = code ?? (signal ? 1 : 0); });
+  `;
+  const launcher = spawn(process.execPath, ['--input-type=module', '-e', parentScript, 'stand-in-tauri'], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let holder;
+  let completed = false;
+  const exited = waitForExit(launcher);
+  try {
+    await waitForLine(launcher.stdout, 'LISTENING');
+    assert.equal(await portIsFree(port, [loopbackHost]), false, 'child must hold the port');
+    holder = findPortHolder(port);
+    assert.equal(Number.isInteger(holder.pid), true, 'port lookup must populate the child pid');
+    assert.notEqual(holder.pid, launcher.pid, 'port holder must be below the tauri stand-in');
+    launcher.kill('SIGTERM');
+    await exited;
+    await waitForFreePort(port);
+    await waitForProcessGone(holder.pid);
+    assert.equal(await portIsFree(port, [loopbackHost]), true);
+    completed = true;
+  } finally {
+    if (!completed) {
+      launcher.kill('SIGKILL');
+      if (holder) {
+        try { process.kill(holder.pid, 'SIGKILL'); }
+        catch (error) { if (error.code !== 'ESRCH') throw error; }
+      }
+    }
+  }
+});
+
+test('tauri ancestor lookup distinguishes an absent match from a process table failure', () => {
+  const visited = [];
+  const ancestor = findTauriAncestor(30, {
+    readProcess: pid => {
+      visited.push(pid);
+      return { pid, ppid: pid === 30 ? 20 : 1, command: 'node fixture' };
+    },
+    matchesTauriCommand: () => false,
+  });
+  assert.equal(visited.length, 2, 'fixture process ancestry must be populated');
+  assert.equal(ancestor, null, 'no matching ancestor is a successful lookup');
+  const cause = new Error('ps unavailable');
+  assert.throws(
+    () => findTauriAncestor(30, { readProcess: () => { throw cause; } }),
+    error => error.cause === cause && error.message.includes('process table'),
+  );
 });
 
 test('installed locked dependency closure has no executable install hooks', () => {
@@ -162,6 +226,20 @@ async function waitForFreePort(port) {
   assert.fail(`Port ${port} remained occupied after teardown`);
 }
 
+async function waitForProcessGone(pid) {
+  const deadline = Date.now() + teardownTimeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error.code === 'ESRCH') return;
+      throw error;
+    }
+    await new Promise(resolveWait => setTimeout(resolveWait, recheckMs));
+  }
+  assert.fail(`Process ${pid} remained alive after teardown`);
+}
+
 async function launchFixture(port, watchedPid) {
   const args = [supervisorFixture, String(port), loopbackHost];
   if (watchedPid) args.push(String(watchedPid));
@@ -181,42 +259,68 @@ async function assertHeldThenFreed(port, teardown) {
 
 const fixtureRepository = '/fixture/repository';
 
-function viteHolder(ppid, ancestors) {
+function viteHolder(ppid, ancestors, repository = fixtureRepository) {
   return {
     pid: 300,
     ppid,
-    cmdline: [`${fixtureRepository}/node_modules/vite/bin/vite.js`],
+    cmdline: [`${repository}/node_modules/vite/bin/vite.js`],
     command: 'vite',
-    cwd: fixtureRepository,
+    cwd: repository,
     ancestors,
   };
 }
 
-test('a reparented Vite of this repository is a stale orphan', () => {
-  const holder = viteHolder(1, [{ pid: 1, ppid: 0, cmdline: ['init'], command: 'init' }]);
-  assert.equal(holder.ancestors.length, 1, 'fixture ancestry must reach init');
+test('a direct orphaned dev launcher is a stale orphan', () => {
+  const holder = viteHolder(400, [
+    { pid: 400, ppid: 1, cmdline: ['node', 'tools/tauri-mcp/vite-dev.mjs'], command: 'node' },
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ]);
+  assert.ok(holder.ancestors.length > 0, 'fixture ancestry must populate');
   assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), true);
 });
 
-test('a live Vite launched from a terminal is not a stale orphan', () => {
-  const holder = viteHolder(200, [
-    { pid: 200, ppid: 150, cmdline: ['pnpm'], command: 'pnpm' },
-    { pid: 150, ppid: 90, cmdline: ['zsh'], command: 'zsh' },
-    { pid: 90, ppid: 1, cmdline: ['terminal'], command: 'terminal' },
+test('an orphaned pnpm dev launcher is a stale orphan', () => {
+  const holder = viteHolder(400, [
+    { pid: 400, ppid: 1, cmdline: ['pnpm dev:mcp'], command: 'pnpm dev:mcp' },
     { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
   ]);
-  assert.equal(holder.ancestors.length, 4, 'fixture must model a full terminal ancestry');
-  assert.equal(
-    holder.ancestors.filter(ancestor => ancestor.ppid === 1).length,
-    1,
-    'a real ancestry always contains a child of init',
-  );
+  assert.ok(holder.ancestors.length > 0, 'fixture ancestry must populate');
+  assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), true);
+});
+
+test('an orphaned pnpm exec vite launcher is a stale orphan', () => {
+  const holder = viteHolder(400, [
+    { pid: 400, ppid: 1, cmdline: ['pnpm', 'exec', 'vite'], command: 'pnpm' },
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ]);
+  assert.ok(holder.ancestors.length > 0, 'fixture ancestry must populate');
+  assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), true);
+});
+
+test('a foreign process with only an init ancestor is not a stale orphan', () => {
+  const holder = viteHolder(1, [
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ], '/other/repository');
+  assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), false);
+});
+
+test('a live-parent Vite chain is not a stale orphan', () => {
+  const holder = viteHolder(200, [
+    { pid: 200, ppid: 150, cmdline: ['node', 'tools/tauri-mcp/dev.mjs'], command: 'node' },
+    { pid: 150, ppid: 1, cmdline: ['zsh'], command: 'zsh' },
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ]);
+  assert.equal(holder.ancestors.length, 3, 'fixture ancestry must populate');
   assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), false);
 });
 
 test('a reparented Vite of another repository is not a stale orphan', () => {
-  const holder = viteHolder(1, [{ pid: 1, ppid: 0, cmdline: ['init'], command: 'init' }]);
-  assert.equal(isStaleOrphanOfThisTool(holder, '/other/repository'), false);
+  const holder = viteHolder(400, [
+    { pid: 400, ppid: 1, cmdline: ['pnpm', 'exec', 'vite'], command: 'pnpm' },
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ], '/other/repository');
+  assert.ok(holder.ancestors.length > 0, 'fixture ancestry must populate');
+  assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), false);
 });
 
 for (const signal of ['SIGTERM', 'SIGINT']) {

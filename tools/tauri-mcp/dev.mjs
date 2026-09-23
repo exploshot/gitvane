@@ -39,6 +39,15 @@ function describeHolder(holder) {
 
 function reportUnidentifiedHolder(error) {
   console.error(`Port ${DEV_PORT} is in use but its owner could not be identified: ${error.message}`);
+  const causes = [];
+  const seenCauses = new Set();
+  let cause = error.cause;
+  while (cause !== undefined && cause !== null && !seenCauses.has(cause)) {
+    seenCauses.add(cause);
+    causes.push(cause instanceof Error ? cause.message : String(cause));
+    cause = cause instanceof Error ? cause.cause : undefined;
+  }
+  if (causes.length > 0) console.error(`Reason: ${causes.join(' <- ')}`);
   if (supportedInspectCommand !== null) console.error(`Inspect it with: ${supportedInspectCommand}`);
   process.exit(1);
 }

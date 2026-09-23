@@ -193,7 +193,7 @@ export class Ci {
         .withExec(['pnpm', 'install', '--frozen-lockfile', '--ignore-scripts']),
       runId,
     )
-      .withExec(['node', '--test', 'tests/runtime.test.mjs'])
+      .withExec(['node', '--test', 'tests/'])
       .stdout()
   }
 

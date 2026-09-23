@@ -161,7 +161,7 @@ function draftValues(wrapper: ManagerWrapper): WorktreeDraft {
   return { name: field(DRAFT_FIELDS.name), path: field(DRAFT_FIELDS.path), branch: field(DRAFT_FIELDS.branch) }
 }
 
-function button(wrapper: ManagerWrapper | DOMWrapper<Element>, label: string) {
+function button(wrapper: ManagerWrapper | Omit<DOMWrapper<Element>, 'exists'>, label: string) {
   const buttons = wrapper.findAll('button')
   expect(buttons.length).toBeGreaterThan(0)
   const matches = buttons.filter((candidate) => candidate.text() === label)

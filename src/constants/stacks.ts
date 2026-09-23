@@ -7,6 +7,7 @@ import type {
   StackNodePreviewVerdict,
   StackOperationState,
   StackResolutionTier,
+  StackStepState,
   StackSyntheticAnchorVerdict,
   StackUnimportableReason,
 } from '@/types/generated/bindings'
@@ -83,6 +84,16 @@ export const STACK_OPERATION_STATE_TONES = {
   aborted: 'neutral',
   failed: 'failed',
 } as const satisfies Record<StackOperationState['kind'], StackTone>
+
+export const STACK_STEP_STATE_LABELS = {
+  pending: 'Pending',
+  dispatching: 'Dispatching',
+  applied: 'Applied',
+  failed: 'Failed',
+  uncertain: 'Uncertain',
+  rolledBack: 'Rolled back',
+  skipped: 'Skipped',
+} as const satisfies Record<StackStepState, string>
 
 export const STACK_ABORTABLE_OPERATION_STATES: readonly StackOperationState['kind'][] = [
   'planned', 'running', 'paused',
@@ -227,6 +238,7 @@ export const STACK_REFRESH_FAILURE_COPY = {
 
 export const STACK_JOB_RESTACK_PREFIX = 'stack-restack-'
 export const STACK_JOB_RESTORE_PREFIX = 'stack-restore-'
+export const STACK_JOB_SUBMISSION_PREFIX = 'stack-submission-'
 export const STACK_FIRST_JOB_SEQUENCE = 0
 export const STACK_JOB_SEQUENCE_STEP = 1
 export const STACK_SHORT_OID_LENGTH = 7
@@ -274,6 +286,32 @@ export const STACK_COPY = {
   applyPreview: 'Restack now',
   applying: 'Restacking…',
   applyFailed: 'Restack failed.',
+  submissionPreview: 'Preview submission',
+  submissionPreviewHeading: 'Submission preview',
+  submissionPreviewLoading: 'Building submission preview…',
+  submissionPreviewFailed: 'Could not build the submission preview.',
+  submissionConfirm: 'Submit stack',
+  submissionConfirming: 'Submitting stack…',
+  submissionCancel: 'Cancel',
+  submissionLayerHeading: 'Layers, bottom to top',
+  submissionLeaseAbsent: 'Absent on remote',
+  submissionLeaseMissing: 'Remote tip unavailable',
+  submissionProviderActions: 'Provider actions',
+  submissionCompleted: 'Submission completed.',
+  submissionRejected: 'Submission rejected.',
+  submissionExpected: 'Expected remote tip:',
+  submissionActual: 'Actual remote tip:',
+  submissionNotApplicable: 'Not applicable',
+  submissionInconsistent: 'Inconsistent pull requests:',
+  submissionUnattempted: 'Actions not attempted:',
+  submissionUncertain: 'Delivery is uncertain.',
+  submissionCheckProvider: 'Check the provider state before retrying.',
+  submissionUnconfirmed: 'Unconfirmed action:',
+  submissionActionLeasePush: (branchName: string) => `Push ${branchName}`,
+  submissionActionRetarget: (branchName: string) => `Retarget ${branchName}`,
+  submissionActionUnstack: (branchName: string) => `Remove ${branchName} from its native stack`,
+  submissionActionAdd: (branchName: string) => `Add ${branchName} to its native stack`,
+  submissionActionCreate: 'Create native stack',
 
   continue: 'Continue restack',
   skip: 'Skip this node',

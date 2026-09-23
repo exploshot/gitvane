@@ -10,6 +10,7 @@ import GcStackImportOffer from '@/components/molecules/GcStackImportOffer.vue'
 import GcStackNodeRow from '@/components/molecules/GcStackNodeRow.vue'
 import GcStackRecoveryBanner from '@/components/molecules/GcStackRecoveryBanner.vue'
 import GcStackRestackPreview from '@/components/molecules/GcStackRestackPreview.vue'
+import GcStackSubmissionPreview from '@/components/molecules/GcStackSubmissionPreview.vue'
 import GcStackUpstreamMergeBanner from '@/components/molecules/GcStackUpstreamMergeBanner.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { computeStackNextSteps, declinedAnchorVerdict, mergeBaseCollapseForBranch, mergeBaseCollapseForOperation, orderStackNodes, resolutionTierForBranch, stackRestoreMovedRefCount, verdictForBranch } from '@/composables/useStackPlan'
@@ -73,7 +74,7 @@ const restoredOperationId = computed(() => state.value.restore?.operationId ?? n
 const canUndo = computed(() => operation.value !== null
   && STACK_UNDOABLE_OPERATION_STATES.includes(operation.value.state.kind)
   && restoredOperationId.value !== operation.value.id)
-const mutationBusy = computed(() => state.value.applyBusy || state.value.operationBusy || state.value.restoreBusy || state.value.checkoutRefreshBusy)
+const mutationBusy = computed(() => state.value.applyBusy || state.value.operationBusy || state.value.restoreBusy || state.value.checkoutRefreshBusy || state.value.submissionBusy)
 const restoredNotice = computed(() => {
   const restore = state.value.restore
   if (restore === null) return null
@@ -173,6 +174,23 @@ async function buildPreview(): Promise<void> {
 async function applyRestack(): Promise<void> {
   if (props.repoPath === null || stack.value === null || state.value.preview === null) return
   await stacks.applyRestack(props.repoPath, stack.value, state.value.preview)
+}
+
+async function previewSubmission(): Promise<void> {
+  if (props.repoPath === null || stack.value === null) return
+  await stacks.previewSubmission(props.repoPath, stack.value)
+}
+
+async function confirmSubmission(): Promise<void> {
+  const preview = state.value.submissionPreview
+  if (props.repoPath === null || preview === null) return
+  await stacks.confirmSubmission(props.repoPath, preview)
+}
+
+function cancelSubmissionPreview(): void {
+  state.value.submissionPreview = null
+  state.value.submissionPreviewState = 'idle'
+  state.value.submissionPreviewError = null
 }
 
 async function continueNode(branchName: string): Promise<void> {
@@ -301,6 +319,25 @@ async function refreshStaleCheckout(): Promise<void> {
               <p v-if="state.applyError" role="alert" data-stack-apply-error class="text-gc-12 text-red">
                 {{ STACK_COPY.applyFailed }} {{ errorMessage(state.applyError) }}
               </p>
+
+              <GcButton
+                data-stack-submission-preview-open
+                :disabled="state.submissionPreviewState === 'loading' || state.submissionBusy || mutationBusy"
+                @click="previewSubmission"
+              >
+                {{ state.submissionPreviewState === 'loading' ? STACK_COPY.submissionPreviewLoading : STACK_COPY.submissionPreview }}
+              </GcButton>
+              <p v-if="state.submissionPreviewError" role="alert" data-stack-submission-preview-error class="text-gc-12 text-red">
+                {{ STACK_COPY.submissionPreviewFailed }} {{ errorMessage(state.submissionPreviewError) }}
+              </p>
+              <p v-if="state.submissionError" role="alert" data-stack-submission-error class="text-gc-12 text-red">
+                {{ errorMessage(state.submissionError) }}
+              </p>
+              <GcStackSubmissionPreview
+                v-if="state.submissionPreview !== null || state.submissionReceipt !== null"
+                :preview="state.submissionPreview" :receipt="state.submissionReceipt" :busy="state.submissionBusy"
+                @confirm="confirmSubmission" @cancel="cancelSubmissionPreview"
+              />
             </template>
 
             <div v-if="operation !== null" data-ui="stacks.operation" class="flex flex-col gap-gc-8 border-t border-bd pt-gc-12">

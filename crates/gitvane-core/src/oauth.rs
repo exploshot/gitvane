@@ -35,7 +35,7 @@ pub fn get_provider_oauth_availability_impl() -> ProviderOAuthAvailability {
 }
 
 pub async fn begin_provider_sign_in_impl(
-    registry: &SignInRegistry,
+    registry: &Arc<SignInRegistry>,
     request: ProviderSignInRequest,
 ) -> shared_errors::Result<ProviderSignInStatus> {
     registry.begin(domain_kind(request.kind), request.scope_profile).await

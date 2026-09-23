@@ -35,6 +35,7 @@ class GateSupervisorTests(unittest.TestCase):
         self.assertEqual(len(targets), 2)
         for recipe in targets.values():
             self.assertIn('gate.py preflight', recipe)
+            self.assertIn('|| exit 1', recipe.split('gate.py preflight', 1)[1].split('gate.py run', 1)[0])
             self.assertIn('gate.py run', recipe)
             self.assertIn('$(GATE_DAGGER_RUN) verify', recipe)
 
@@ -172,10 +173,11 @@ class GateSupervisorTests(unittest.TestCase):
     def test_empty_engine_probes_local_docker_after_nix(self):
         with tempfile.TemporaryDirectory() as temporary:
             args = Arguments(engine='', docker_host='', log=Path(temporary) / 'gate.log')
-            with mock.patch.object(gate, 'nix_check', return_value=None) as nix:
-                with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
-                    with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
-                        self.assertEqual(gate.preflight(args), 0)
+            with mock.patch.object(gate, 'hook_index_check', return_value=None):
+                with mock.patch.object(gate, 'nix_check', return_value=None) as nix:
+                    with mock.patch.object(gate.shutil, 'which', return_value='/usr/bin/docker'):
+                        with mock.patch.object(gate.subprocess, 'run', return_value=mock.Mock(returncode=0)) as run:
+                            self.assertEqual(gate.preflight(args), 0)
             nix.assert_called_once_with()
             self.assertEqual(run.call_count, 1)
             self.assertEqual(run.call_args.args[0], ['docker', 'info'])

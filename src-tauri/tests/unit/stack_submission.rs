@@ -326,14 +326,17 @@ fn remote_advanced_by_another_clone_stops_with_both_oids_and_no_further_writes()
     )
     .unwrap();
     match second {
-        ActionResult::Rejected(StackSubmissionRejection::LeasePush {
-            layer,
-            lease_fence: StackSubmissionRemoteTip::Absent,
-            observed_remote_tip: StackSubmissionRemoteTip::AtOid { oid },
-        }) => {
-            assert_eq!(layer.tip_oid, fixture.layers[1].tip_oid);
-            assert_eq!(oid, other_oid);
-        }
+        ActionResult::Rejected(rejection) => match *rejection {
+            StackSubmissionRejection::LeasePush {
+                layer,
+                lease_fence: StackSubmissionRemoteTip::Absent,
+                observed_remote_tip: StackSubmissionRemoteTip::AtOid { oid },
+            } => {
+                assert_eq!(layer.tip_oid, fixture.layers[1].tip_oid);
+                assert_eq!(oid, other_oid);
+            }
+            _ => panic!("second layer was not rejected with the observed OID"),
+        },
         _ => panic!("second layer was not rejected with the observed OID"),
     }
     assert_eq!(fixture.remote_tip("stack/a"), Some(fixture.layers[0].tip_oid.clone()));
@@ -673,7 +676,8 @@ fn provider_refusals_and_unknown_delivery_have_distinct_receipts() {
     for error in rejected_errors {
         assert!(matches!(
             provider_outcome::<()>(Err(error), &action),
-            ActionResult::Rejected(StackSubmissionRejection::Provider { .. })
+            ActionResult::Rejected(rejection)
+                if matches!(*rejection, StackSubmissionRejection::Provider { .. })
         ));
     }
     let uncertain = Error::ProviderResponse {
@@ -998,6 +1002,7 @@ async fn journaled_provider_action(
         observed: Arc::clone(&observed),
     });
     let execute_store = Arc::clone(&store);
+    let stored_operation_id = operation_id.clone();
     let result = tokio::task::spawn_blocking(move || {
         let mut journal =
             SqlStackOperationJournal::new(execute_store, preview.repository_identity.clone());
@@ -1006,13 +1011,15 @@ async fn journaled_provider_action(
             &mut journal,
             &operation_id,
             0,
-            "unused",
-            "origin",
             &action,
             None,
-            &preview,
-            &repositories,
-            &NoNetworkCredentials,
+            &ActionExecutionContext {
+                repo_path: "unused",
+                remote_name: "origin",
+                preview: &preview,
+                repositories: &repositories,
+                credentials: &NoNetworkCredentials,
+            },
         )
         .unwrap();
         if matches!(&result, ActionResult::Uncertain) {
@@ -1030,7 +1037,7 @@ async fn journaled_provider_action(
     .unwrap();
     let stored = store
         .find_stack_operation(
-            store::RecordId::parse(operation_id.as_str()).unwrap(),
+            store::RecordId::parse(stored_operation_id.as_str()).unwrap(),
             "fixture-repository".to_string(),
         )
         .await

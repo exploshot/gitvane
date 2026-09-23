@@ -510,7 +510,7 @@ fn inconsistent_bindings(
 
 enum ActionResult {
     Applied,
-    Rejected(StackSubmissionRejection),
+    Rejected(Box<StackSubmissionRejection>),
     Uncertain,
 }
 
@@ -524,10 +524,14 @@ fn provider_outcome<T>(
         }
         Ok(WriteOutcome::Uncertain { .. }) => ActionResult::Uncertain,
         Err(Error::Provider { .. } | Error::Validation { .. } | Error::RateLimited { .. }) => {
-            ActionResult::Rejected(StackSubmissionRejection::Provider { action: action.clone() })
+            ActionResult::Rejected(Box::new(StackSubmissionRejection::Provider {
+                action: action.clone(),
+            }))
         }
         Err(Error::ProviderResponse { status_code: 400..=499, .. }) => {
-            ActionResult::Rejected(StackSubmissionRejection::Provider { action: action.clone() })
+            ActionResult::Rejected(Box::new(StackSubmissionRejection::Provider {
+                action: action.clone(),
+            }))
         }
         Err(error) => classify_action_error(error, action),
     }
@@ -544,7 +548,9 @@ fn classify_action_error(error: Error, action: &StackSubmissionAction) -> Action
         | Error::Provider { .. }
         | Error::RateLimited { .. }
         | Error::ProviderResponse { status_code: 400..=499, .. } => {
-            ActionResult::Rejected(StackSubmissionRejection::Provider { action: action.clone() })
+            ActionResult::Rejected(Box::new(StackSubmissionRejection::Provider {
+                action: action.clone(),
+            }))
         }
         _ => ActionResult::Uncertain,
     }
@@ -599,6 +605,14 @@ fn record_pushed_bindings(
     Ok(())
 }
 
+struct ActionExecutionContext<'a> {
+    repo_path: &'a str,
+    remote_name: &'a str,
+    preview: &'a StackSubmissionPreview,
+    repositories: &'a BoundRepositories,
+    credentials: &'a dyn CredentialSource,
+}
+
 fn run_action(
     repo_path: &str,
     remote_name: &str,
@@ -620,11 +634,11 @@ fn run_action(
                 git_engine::SubmissionLeasePushOutcome::Pushed
                 | git_engine::SubmissionLeasePushOutcome::AlreadyApplied => ActionResult::Applied,
                 git_engine::SubmissionLeasePushOutcome::Rejected { observed_remote_tip } => {
-                    ActionResult::Rejected(StackSubmissionRejection::LeasePush {
+                    ActionResult::Rejected(Box::new(StackSubmissionRejection::LeasePush {
                         layer: layer.clone(),
                         lease_fence: lease_fence.clone(),
                         observed_remote_tip,
-                    })
+                    }))
                 }
             },
         ),
@@ -707,23 +721,19 @@ fn execute_one(
     journal: &mut SqlStackOperationJournal,
     operation_id: &StackOperationId,
     ordinal: u32,
-    repo_path: &str,
-    remote_name: &str,
     action: &StackSubmissionAction,
     sync_step: Option<&StackProviderSyncStep>,
-    preview: &StackSubmissionPreview,
-    repositories: &BoundRepositories,
-    credentials: &dyn CredentialSource,
+    context: &ActionExecutionContext<'_>,
 ) -> shared_errors::Result<ActionResult> {
     journal.set_step_state(operation_id, ordinal, StackStepState::Dispatching, now_unix_ms()?)?;
     let result = match run_action(
-        repo_path,
-        remote_name,
+        context.repo_path,
+        context.remote_name,
         action,
         sync_step,
-        preview,
-        repositories,
-        credentials,
+        context.preview,
+        context.repositories,
+        context.credentials,
     ) {
         Ok(result) => result,
         Err(error) => classify_action_error(error, action),
@@ -809,13 +819,15 @@ pub async fn confirm_stack_submission_impl(
                     &mut journal,
                     &id,
                     ordinal,
-                    &repo_path,
-                    &expected_remote,
                     action,
                     sync_step,
-                    &preview,
-                    &repositories,
-                    credentials.as_ref(),
+                    &ActionExecutionContext {
+                        repo_path: &repo_path,
+                        remote_name: &expected_remote,
+                        preview: &preview,
+                        repositories: &repositories,
+                        credentials: credentials.as_ref(),
+                    },
                 )?;
                 match result {
                     ActionResult::Applied => {
@@ -836,7 +848,7 @@ pub async fn confirm_stack_submission_impl(
                         return Ok(StackSubmissionReceipt {
                             operation_id: id,
                             outcome: StackSubmissionOutcome::Rejected {
-                                first_rejection,
+                                first_rejection: *first_rejection,
                                 inconsistent_provider_bindings: inconsistent_bindings(
                                     &confirmed, action,
                                 ),

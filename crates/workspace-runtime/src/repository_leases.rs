@@ -289,6 +289,9 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
         match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {}
             Err(error) if error == Errno::WOULDBLOCK => {
+                if !matches!(&state.stage, Stage::Established(_)) {
+                    return Err(LeaseError::Occupied);
+                }
                 let control = existing_control(self)?;
                 established(&lock, &state, &control)?;
                 let incumbent = frame(&control, &state.instance, state.lock)?;

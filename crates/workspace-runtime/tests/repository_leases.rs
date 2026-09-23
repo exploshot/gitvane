@@ -636,6 +636,39 @@ fn kill_at_phase(
 
 #[cfg(feature = "lease-test-support")]
 #[test]
+fn first_acquisition_contention_without_established_control_has_no_holder() {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::ControlBoundWritten;
+
+    if let (Some(path), Some(phase), Some(action)) = (
+        std::env::var_os(CHILD_PATH),
+        std::env::var_os(CHILD_PHASE),
+        std::env::var_os(CHILD_ACTION),
+    ) {
+        crash_child(
+            std::path::Path::new(&path),
+            phase_from_name(phase.to_str().unwrap()),
+            action.to_str().unwrap(),
+        );
+        return;
+    }
+
+    let (_root, scope, path) = setup();
+    let mut incumbent = crash_child_at(
+        "first_acquisition_contention_without_established_control_has_no_holder",
+        &path,
+        ControlBoundWritten,
+        CHILD_ACQUIRE,
+    );
+    wait_phase(&mut incumbent, ControlBoundWritten);
+    assert!(matches!(
+        lease_backend(scope, &path).try_acquire(request(&path)),
+        Err(LeaseError::Occupied)
+    ));
+    kill_reap(&mut incumbent);
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
 fn self_exec_initialization_crash_matrix_recovers_or_refuses_without_reset() {
     use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::*;
     if let (Some(path), Some(phase), Some(action)) = (

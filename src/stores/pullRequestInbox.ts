@@ -155,12 +155,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       })
     },
     failedAccounts(): PrInboxAccountStatus[] {
-      const seen = new Set<string>()
-      return this.accountStatuses.filter((status) => {
-        if (status.bucket !== this.bucket || status.state.kind !== 'failed' || seen.has(status.connectionId)) return false
-        seen.add(status.connectionId)
-        return true
-      })
+      return this.accountStatuses.filter((status) => status.bucket === this.bucket && status.state.kind === 'failed')
     },
     accountTruncated(): boolean {
       return this.accountStatuses.some((status) => status.bucket === this.bucket && status.state.kind === 'truncated')

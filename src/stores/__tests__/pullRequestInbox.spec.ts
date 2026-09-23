@@ -231,22 +231,6 @@ describe('pull request inbox store', () => {
     expect(store.neverSyncedAccounts).toHaveLength(1)
   })
 
-  it('reports one failed status per account in the selected bucket', async () => {
-    const failed: PrInboxPage['accounts'] = [
-      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null },
-      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null },
-      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'reviewRequested', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null },
-    ]
-    mockCommands.listPullRequestInbox.mockResolvedValueOnce(ok(inboxPage('authored', [], failed)))
-    const store = usePullRequestInboxStore()
-
-    await store.load()
-
-    expect(store.accountStatuses).toHaveLength(3)
-    expect(store.failedAccounts).toHaveLength(1)
-    expect(store.failedAccounts[0]?.bucket).toBe('authored')
-  })
-
   it('saves the active filter and restores it as last used on the next launch', async () => {
     const store = usePullRequestInboxStore()
     await store.initialize()

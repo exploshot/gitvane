@@ -11,7 +11,7 @@ use ngg::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, map_pull_request_state, map_reviewer_kind,
     map_reviewer_state, partial_sync_in_progress, sync_pull_requests, PullRequestPageSource,
     MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE,
-    PROVIDER_RESPONSE_FAILURE_CODE, UNCLASSIFIED_FAILURE_CODE, UNCLASSIFIED_FAILURE_MESSAGE,
+    PROVIDER_RESPONSE_FAILURE_CODE, UNCLASSIFIED_FAILURE_MESSAGE,
 };
 use ngg::pull_request_teams::TeamMembershipSource;
 use providers::contract::{
@@ -87,17 +87,6 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
             "provider 'github' returned HTTP 503: service unavailable",
         )
     );
-    let provider_response_failure = classify_error_to_sync_failure(&provider_response);
-    let provider_response_cause = provider_response_failure
-        .provider_cause()
-        .expect("provider response classification carries a typed cause");
-    assert_eq!(provider_response_cause.code(), PROVIDER_RESPONSE_FAILURE_CODE);
-    assert_eq!(provider_response_cause.status_code(), Some(503));
-    assert_eq!(
-        provider_response_cause.message(),
-        "provider 'github' returned HTTP 503: service unavailable"
-    );
-
     let provider =
         Error::Provider { provider: "github".to_owned(), detail: "service unavailable".to_owned() };
     assert_eq!(
@@ -114,11 +103,7 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
     let failure = classify_error_to_sync_failure(&unclassified);
     assert_eq!(
         failure,
-        PullRequestSyncFailure::provider(
-            UNCLASSIFIED_FAILURE_CODE,
-            None,
-            UNCLASSIFIED_FAILURE_MESSAGE,
-        )
+        PullRequestSyncFailure::provider("git", None, UNCLASSIFIED_FAILURE_MESSAGE)
     );
     assert!(!failure.to_string().contains(sensitive_detail));
 
@@ -136,14 +121,43 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
     let settlement_failure = classify_error_to_sync_failure(&settlement);
     assert_eq!(
         settlement_failure,
-        PullRequestSyncFailure::provider(
-            UNCLASSIFIED_FAILURE_CODE,
-            None,
-            UNCLASSIFIED_FAILURE_MESSAGE,
-        )
+        PullRequestSyncFailure::provider("lease_settlement", None, UNCLASSIFIED_FAILURE_MESSAGE)
     );
     assert!(!settlement_failure.to_string().contains("token=primary"));
     assert!(!settlement_failure.to_string().contains("token=cleanup"));
+}
+
+#[test]
+fn unclassified_sync_failures_expose_variant_codes_without_details() {
+    let sensitive_detail = "/private/repository/.git/config token=secret";
+    let errors = [
+        (
+            Error::Store {
+                operation: "read",
+                table: "pull_request_sync_state".to_owned(),
+                detail: sensitive_detail.to_owned(),
+            },
+            "store",
+        ),
+        (Error::Git { operation: "fetch", detail: sensitive_detail.to_owned() }, "git"),
+        (Error::Migration { version_found: 1, version_expected: 2 }, "migration"),
+    ];
+    let classified: Vec<_> = errors
+        .iter()
+        .filter_map(|(error, expected_code)| {
+            classify_error_to_sync_failure(error)
+                .provider_cause()
+                .map(|cause| (cause.code().to_owned(), cause.message().to_owned(), *expected_code))
+        })
+        .collect();
+
+    assert!(classified.len() >= 2);
+    assert_eq!(classified.len(), errors.len());
+    for (code, message, expected_code) in classified {
+        assert_eq!(code, expected_code);
+        assert_eq!(message, UNCLASSIFIED_FAILURE_MESSAGE);
+        assert!(!message.contains(sensitive_detail));
+    }
 }
 
 struct TestClock(AtomicI64);

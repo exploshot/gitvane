@@ -28,6 +28,7 @@ const METADATA_EMAIL: &str = "local-pr@gitvane.invalid";
 const METADATA_MESSAGE: &str = "GitVane Local PR metadata";
 const REFLOG_MESSAGE: &str = "GitVane Local PR update";
 const STATE_OPEN: &str = "open";
+const STATE_MERGED: &str = "merged";
 const OBJECT_METADATA_COMMIT: &str = "metadata commit";
 const OBJECT_METADATA_TREE: &str = "metadata tree";
 const OBJECT_MANIFEST: &str = "manifest blob";
@@ -70,6 +71,7 @@ pub struct AdvanceLocalPullRequestHeadRequest {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LocalPullRequestState {
     Open,
+    Merged,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,6 +83,7 @@ pub struct LocalPullRequest {
     pub head_oid: String,
     pub revision: u64,
     pub revision_oid: String,
+    pub merge_oid: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -157,6 +160,22 @@ struct Manifest {
     base_oid: String,
     head_oid: String,
     revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merge_oid: Option<String>,
+}
+
+pub(crate) enum LocalPullRequestForMerge {
+    Found(LocalPullRequest),
+    Missing,
+    Corrupt(LocalPullRequestCorruption),
+}
+
+pub(crate) enum MarkLocalPullRequestMergedOutcome {
+    Marked,
+    Changed,
+    Busy,
+    Missing,
+    RevisionExhausted,
 }
 
 struct MetadataRevision {
@@ -186,6 +205,7 @@ pub fn create_local_pull_request(
         base_oid: base.id().to_string(),
         head_oid: head.id().to_string(),
         revision: INITIAL_REVISION,
+        merge_oid: None,
     };
     let parent_oids = unique_oids(&[base.id(), head.id()]);
     let metadata_oid = write_metadata_commit(&repository, &manifest, &parent_oids)?;
@@ -365,6 +385,11 @@ where
         }
         Err(ReadFailure::Unexpected(error)) => return Err(error),
     };
+    if current.manifest.state != STATE_OPEN {
+        return Ok(AdvanceLocalPullRequestHeadOutcome::Refused(
+            LocalPullRequestAdvanceRefusal::Corrupt(LocalPullRequestCorruption::UnsupportedState),
+        ));
+    }
     let revision = match current.manifest.revision.checked_add(1) {
         Some(revision) => revision,
         None => {
@@ -383,6 +408,7 @@ where
         base_oid: base_oid.to_string(),
         head_oid: head.id().to_string(),
         revision,
+        merge_oid: current.manifest.merge_oid,
     };
     let parents = unique_oids(&[expected, base_oid, head.id()]);
     let metadata_oid = write_metadata_commit(&repository, &manifest, &parents)?;
@@ -674,9 +700,14 @@ fn read_metadata_revision(
             version: manifest.schema_version,
         }));
     }
-    if manifest.state != STATE_OPEN {
+    if manifest.state != STATE_OPEN && manifest.state != STATE_MERGED {
         return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::UnsupportedState));
     }
+    let merge_oid = match (&manifest.state[..], &manifest.merge_oid) {
+        (STATE_OPEN, None) => None,
+        (STATE_MERGED, Some(value)) => Some(canonical_manifest_oid(value)?),
+        _ => return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest)),
+    };
     if !valid_id(&manifest.id) || manifest.id != expected_id.as_str() {
         return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::InconsistentId));
     }
@@ -686,6 +717,9 @@ fn read_metadata_revision(
     let head_oid = canonical_manifest_oid(&manifest.head_oid)?;
     require_comparison_commit(repository, base_oid, OBJECT_BASE)?;
     require_comparison_commit(repository, head_oid, OBJECT_HEAD)?;
+    if let Some(merge_oid) = merge_oid {
+        require_comparison_commit(repository, merge_oid, "merge commit")?;
+    }
     let mut parents = Vec::with_capacity(commit.parent_count());
     for position in 0..commit.parent_count() {
         parents.push(
@@ -695,7 +729,7 @@ fn read_metadata_revision(
         );
     }
     if manifest.revision == INITIAL_REVISION {
-        if parents != unique_oids(&[base_oid, head_oid]) {
+        if manifest.state != STATE_OPEN || parents != unique_oids(&[base_oid, head_oid]) {
             return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::BrokenParentLayout));
         }
     } else {
@@ -730,7 +764,7 @@ fn read_metadata_revision(
             if expected_revision != manifest.revision
                 || predecessor.manifest.base_oid != manifest.base_oid
                 || predecessor.manifest.title != manifest.title
-                || predecessor.manifest.state != manifest.state
+                || !valid_state_transition(&predecessor.manifest, &manifest)
             {
                 return Err(ReadFailure::Corrupt(
                     LocalPullRequestCorruption::InconsistentPredecessor,
@@ -849,6 +883,7 @@ fn record(manifest: &Manifest, oid: Oid) -> Result<LocalPullRequest, Error> {
     let id = LocalPullRequestId::parse(&manifest.id)?;
     let state = match manifest.state.as_str() {
         STATE_OPEN => LocalPullRequestState::Open,
+        STATE_MERGED => LocalPullRequestState::Merged,
         _ => {
             return Err(Error::Validation {
                 reason: "local pull request state is unsupported".to_string(),
@@ -863,7 +898,76 @@ fn record(manifest: &Manifest, oid: Oid) -> Result<LocalPullRequest, Error> {
         head_oid: manifest.head_oid.clone(),
         revision: manifest.revision,
         revision_oid: oid.to_string(),
+        merge_oid: manifest.merge_oid.clone(),
     })
+}
+
+fn valid_state_transition(previous: &Manifest, current: &Manifest) -> bool {
+    match (previous.state.as_str(), current.state.as_str()) {
+        (STATE_OPEN, STATE_OPEN) => previous.merge_oid.is_none() && current.merge_oid.is_none(),
+        (STATE_OPEN, STATE_MERGED) => previous.merge_oid.is_none() && current.merge_oid.is_some(),
+        _ => false,
+    }
+}
+
+pub(crate) fn local_pull_request_for_merge(
+    repository: &Repository,
+    id: &LocalPullRequestId,
+) -> Result<LocalPullRequestForMerge, Error> {
+    let name = ref_name(id);
+    let reference = match repository.find_reference(&name) {
+        Ok(reference) => reference,
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            return Ok(LocalPullRequestForMerge::Missing)
+        }
+        Err(error) => return Err(git_err("open_local_pull_request_ref", error)),
+    };
+    match read_reference(repository, &reference, id) {
+        Ok(value) => Ok(LocalPullRequestForMerge::Found(value)),
+        Err(ReadFailure::Corrupt(cause)) => Ok(LocalPullRequestForMerge::Corrupt(cause)),
+        Err(ReadFailure::Unexpected(error)) => Err(error),
+    }
+}
+
+pub(crate) fn mark_local_pull_request_merged(
+    repository: &Repository,
+    current: &LocalPullRequest,
+    merge_oid: Oid,
+) -> Result<MarkLocalPullRequestMergedOutcome, Error> {
+    let revision = match current.revision.checked_add(1) {
+        Some(revision) => revision,
+        None => return Ok(MarkLocalPullRequestMergedOutcome::RevisionExhausted),
+    };
+    let expected = canonical_expected_oid(&current.revision_oid)?;
+    let manifest = Manifest {
+        schema_version: SCHEMA_VERSION,
+        id: current.id.as_str().to_owned(),
+        title: current.title.clone(),
+        state: STATE_MERGED.to_owned(),
+        base_oid: current.base_oid.clone(),
+        head_oid: current.head_oid.clone(),
+        revision,
+        merge_oid: Some(merge_oid.to_string()),
+    };
+    let base_oid = canonical_expected_oid(&current.base_oid)?;
+    let head_oid = canonical_expected_oid(&current.head_oid)?;
+    let parents = unique_oids(&[expected, base_oid, head_oid]);
+    let metadata_oid = write_metadata_commit(repository, &manifest, &parents)?;
+    let name = ref_name(&current.id);
+    let result = repository.reference_matching(&name, metadata_oid, true, expected, REFLOG_MESSAGE);
+    match result {
+        Ok(_) => Ok(MarkLocalPullRequestMergedOutcome::Marked),
+        Err(error) if error.code() == ErrorCode::Modified => {
+            Ok(MarkLocalPullRequestMergedOutcome::Changed)
+        }
+        Err(error) if error.code() == ErrorCode::Locked => {
+            Ok(MarkLocalPullRequestMergedOutcome::Busy)
+        }
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            Ok(MarkLocalPullRequestMergedOutcome::Missing)
+        }
+        Err(error) => Err(git_err("merge_local_pull_request_metadata_ref", error)),
+    }
 }
 
 #[cfg(test)]

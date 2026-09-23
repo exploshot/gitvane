@@ -79,6 +79,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   resolveRemoteBranchReview: notFixtured('resolveRemoteBranchReview'),
   createLocalPullRequest: notFixtured('createLocalPullRequest'),
   advanceLocalPullRequest: notFixtured('advanceLocalPullRequest'),
+  mergeLocalPullRequest: notFixtured('mergeLocalPullRequest'),
   openLocalPullRequest: notFixtured('openLocalPullRequest'),
   listLocalPullRequests: notFixtured('listLocalPullRequests'),
   readLocalPullRequestDiff: notFixtured('readLocalPullRequestDiff'),

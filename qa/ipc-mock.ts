@@ -48,6 +48,7 @@ import type {
   LocalPullRequestListOutcome,
   LocalPullRequestOpenOutcome,
   LocalPullRequestRecord,
+  MergeLocalPullRequestOutcome,
   MergeConflict,
   OperationConsequence,
   PatchApplyOutcome,
@@ -536,6 +537,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   advance_local_pull_request: (): LocalPullRequestAdvanceOutcome => ({
     kind: 'Advanced',
     data: { record: LOCAL_PULL_REQUEST_RECORD, projection: { kind: 'Current' } },
+  }),
+  merge_local_pull_request: (): MergeLocalPullRequestOutcome => ({
+    kind: 'Refused',
+    data: { reason: { kind: 'ThreadStateUnavailable' } },
   }),
   open_local_pull_request: (): LocalPullRequestOpenOutcome => ({
     kind: 'Found',

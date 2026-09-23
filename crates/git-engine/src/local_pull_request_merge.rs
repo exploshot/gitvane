@@ -1,0 +1,370 @@
+use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Reference, Repository, StatusOptions};
+use shared_errors::Error;
+
+use crate::local_pull_request::{
+    local_pull_request_for_merge, mark_local_pull_request_merged, LocalPullRequestForMerge,
+    MarkLocalPullRequestMergedOutcome,
+};
+use crate::repository::{git_err, open_repository};
+use crate::validation::validated_oid;
+use crate::{list_worktrees, LocalPullRequestId, LocalPullRequestState};
+
+pub const MAX_LOCAL_MERGE_CONFLICT_PATHS: usize = 256;
+pub const MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES: usize = 4096;
+pub const MAX_LOCAL_MERGE_FAILED_CHECKS: usize = 256;
+pub const MAX_LOCAL_MERGE_INDEX_ENTRIES: usize = 200_000;
+pub const MAX_LOCAL_MERGE_CHECK_NAME_BYTES: usize = 1024;
+pub const MAX_LOCAL_MERGE_MESSAGE_BYTES: usize = 64 * 1024;
+pub const MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES: usize = 1024;
+pub const MAX_LOCAL_MERGE_WORKTREES: usize = 1024;
+pub const MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES: usize = 200_000;
+
+const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+const MERGE_REFLOG_MESSAGE: &str = "GitVane local pull request merge";
+const MERGE_COMMIT_PREFIX: &str = "Merge local pull request";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalMergeStrategy {
+    Merge,
+    Squash,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MergeLocalPullRequestRequest {
+    pub id: LocalPullRequestId,
+    pub strategy: LocalMergeStrategy,
+    pub expected_head_oid: String,
+    pub expected_base_oid: String,
+    pub target_branch: String,
+    pub squash_message: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalCheckVerdict {
+    Green,
+    Red { failed: Vec<String> },
+    NotRun,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LocalMergeGate {
+    pub checks: LocalCheckVerdict,
+    pub unresolved_threads: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LocalMergeRefusal {
+    ChecksRed { failed: Vec<String> },
+    ChecksNotRun,
+    UnresolvedThreads { count: usize },
+    Missing,
+    NotOpen,
+    HeadChanged { expected: String, observed: String },
+    BaseChanged { expected: String, observed: String },
+    TargetMoved { expected: String, observed: Option<String> },
+    Conflicts { paths: Vec<String>, truncated: bool },
+    DirtyTargetWorktree { path: String },
+    Busy,
+    Corrupt { cause: String },
+    RevisionExhausted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MergeLocalPullRequestOutcome {
+    Merged { merge_oid: String, target_branch: String },
+    Refused(LocalMergeRefusal),
+}
+
+pub fn merge_local_pull_request(
+    repo_path: &str,
+    request: &MergeLocalPullRequestRequest,
+    gate: &LocalMergeGate,
+) -> Result<MergeLocalPullRequestOutcome, Error> {
+    if let Some(refusal) = gate_refusal(gate)? {
+        return Ok(MergeLocalPullRequestOutcome::Refused(refusal));
+    }
+    validate_request(request)?;
+    let expected_head = canonical_oid(&request.expected_head_oid, "expected head oid")?;
+    let expected_base = canonical_oid(&request.expected_base_oid, "expected base oid")?;
+    let repository = open_repository(repo_path)?;
+    let pull_request = match local_pull_request_for_merge(&repository, &request.id)? {
+        LocalPullRequestForMerge::Found(value) => value,
+        LocalPullRequestForMerge::Missing => {
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing))
+        }
+        LocalPullRequestForMerge::Corrupt(cause) => {
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
+                cause: format!("{cause:?}"),
+            }))
+        }
+    };
+    if pull_request.state != LocalPullRequestState::Open {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::NotOpen));
+    }
+    if pull_request.head_oid != request.expected_head_oid {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::HeadChanged {
+            expected: request.expected_head_oid.clone(),
+            observed: pull_request.head_oid,
+        }));
+    }
+    if pull_request.base_oid != request.expected_base_oid {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::BaseChanged {
+            expected: request.expected_base_oid.clone(),
+            observed: pull_request.base_oid,
+        }));
+    }
+    let target_reference = match repository.find_reference(&request.target_branch) {
+        Ok(reference) => reference,
+        Err(error) if error.code() == ErrorCode::NotFound => {
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
+                expected: request.expected_base_oid.clone(),
+                observed: None,
+            }))
+        }
+        Err(error) => return Err(git_err("find_local_merge_target", error)),
+    };
+    let target_oid = target_reference.target();
+    if target_oid != Some(expected_base) {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
+            expected: request.expected_base_oid.clone(),
+            observed: target_oid.map(|oid| oid.to_string()),
+        }));
+    }
+    if let Some(path) = dirty_target_worktree(repo_path, &request.target_branch)? {
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::DirtyTargetWorktree {
+            path,
+        }));
+    }
+    let base = repository
+        .find_commit(expected_base)
+        .map_err(|error| git_err("find_local_merge_base", error))?;
+    let head = repository
+        .find_commit(expected_head)
+        .map_err(|error| git_err("find_local_merge_head", error))?;
+    let mut options = MergeOptions::new();
+    let mut index = repository
+        .merge_commits(&base, &head, Some(&mut options))
+        .map_err(|error| git_err("merge_local_pull_request_commits", error))?;
+    if index.len() > MAX_LOCAL_MERGE_INDEX_ENTRIES {
+        return Err(validation("local merge index exceeds its entry limit"));
+    }
+    if index.has_conflicts() {
+        let (paths, truncated) = conflict_paths(&index)?;
+        return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Conflicts {
+            paths,
+            truncated,
+        }));
+    }
+    let tree_oid = index
+        .write_tree_to(&repository)
+        .map_err(|error| git_err("write_local_merge_tree", error))?;
+    let tree =
+        repository.find_tree(tree_oid).map_err(|error| git_err("find_local_merge_tree", error))?;
+    let message = merge_message(request, &pull_request.title)?;
+    let author = head.author();
+    let committer = head.committer();
+    let merge_oid = match request.strategy {
+        LocalMergeStrategy::Merge => {
+            repository.commit(None, &author, &committer, &message, &tree, &[&base, &head])
+        }
+        LocalMergeStrategy::Squash => {
+            repository.commit(None, &author, &committer, &message, &tree, &[&base])
+        }
+    }
+    .map_err(|error| git_err("write_local_merge_commit", error))?;
+    let update = repository.reference_matching(
+        &request.target_branch,
+        merge_oid,
+        true,
+        expected_base,
+        MERGE_REFLOG_MESSAGE,
+    );
+    match update {
+        Ok(_) => {}
+        Err(error) if error.code() == ErrorCode::Modified => {
+            let observed = observed_target(&repository, &request.target_branch)?;
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::TargetMoved {
+                expected: request.expected_base_oid.clone(),
+                observed,
+            }));
+        }
+        Err(error) if error.code() == ErrorCode::Locked => {
+            return Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Busy))
+        }
+        Err(error) => return Err(git_err("update_local_merge_target", error)),
+    }
+    match mark_local_pull_request_merged(&repository, &pull_request, merge_oid)? {
+        MarkLocalPullRequestMergedOutcome::Marked => Ok(MergeLocalPullRequestOutcome::Merged {
+            merge_oid: merge_oid.to_string(),
+            target_branch: request.target_branch.clone(),
+        }),
+        MarkLocalPullRequestMergedOutcome::Changed => {
+            Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
+                cause: "local pull request changed during merge".into(),
+            }))
+        }
+        MarkLocalPullRequestMergedOutcome::Busy => {
+            Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Busy))
+        }
+        MarkLocalPullRequestMergedOutcome::Missing => {
+            Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Missing))
+        }
+        MarkLocalPullRequestMergedOutcome::RevisionExhausted => {
+            Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::RevisionExhausted))
+        }
+    }
+}
+
+fn gate_refusal(gate: &LocalMergeGate) -> Result<Option<LocalMergeRefusal>, Error> {
+    match &gate.checks {
+        LocalCheckVerdict::Green => {}
+        LocalCheckVerdict::NotRun => return Ok(Some(LocalMergeRefusal::ChecksNotRun)),
+        LocalCheckVerdict::Red { failed } => {
+            validate_failed_checks(failed)?;
+            return Ok(Some(LocalMergeRefusal::ChecksRed { failed: failed.clone() }));
+        }
+    }
+    if gate.unresolved_threads > 0 {
+        return Ok(Some(LocalMergeRefusal::UnresolvedThreads { count: gate.unresolved_threads }));
+    }
+    Ok(None)
+}
+
+fn validate_failed_checks(failed: &[String]) -> Result<(), Error> {
+    if failed.is_empty() || failed.len() > MAX_LOCAL_MERGE_FAILED_CHECKS {
+        return Err(validation("failed check collection is invalid"));
+    }
+    if failed.iter().any(|name| {
+        name.is_empty()
+            || name.len() > MAX_LOCAL_MERGE_CHECK_NAME_BYTES
+            || name.as_bytes().contains(&0)
+            || name.chars().any(char::is_control)
+    }) {
+        return Err(validation("failed check name is invalid"));
+    }
+    Ok(())
+}
+
+fn validate_request(request: &MergeLocalPullRequestRequest) -> Result<(), Error> {
+    if request.target_branch.len() > MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES
+        || !request.target_branch.starts_with(LOCAL_BRANCH_PREFIX)
+        || !Reference::is_valid_name(&request.target_branch)
+    {
+        return Err(validation("local merge target branch is invalid"));
+    }
+    if request.strategy == LocalMergeStrategy::Merge && request.squash_message.is_some() {
+        return Err(validation("merge strategy cannot carry a squash message"));
+    }
+    if let Some(message) = &request.squash_message {
+        validate_message(message)?;
+    }
+    Ok(())
+}
+
+fn canonical_oid(value: &str, field: &'static str) -> Result<Oid, Error> {
+    let oid = validated_oid(value)?;
+    if oid.is_zero() || oid.to_string() != value {
+        return Err(validation(field));
+    }
+    Ok(oid)
+}
+
+fn merge_message(request: &MergeLocalPullRequestRequest, title: &str) -> Result<String, Error> {
+    let message = match (&request.strategy, &request.squash_message) {
+        (LocalMergeStrategy::Squash, Some(message)) => message.clone(),
+        (LocalMergeStrategy::Squash, None) => title.to_owned(),
+        (LocalMergeStrategy::Merge, _) => {
+            format!("{MERGE_COMMIT_PREFIX} {}: {title}", request.id.as_str())
+        }
+    };
+    validate_message(&message)?;
+    Ok(message)
+}
+
+fn validate_message(message: &str) -> Result<(), Error> {
+    if message.is_empty()
+        || message.len() > MAX_LOCAL_MERGE_MESSAGE_BYTES
+        || message.as_bytes().contains(&0)
+    {
+        return Err(validation("local merge commit message is invalid"));
+    }
+    Ok(())
+}
+
+fn dirty_target_worktree(repo_path: &str, target_branch: &str) -> Result<Option<String>, Error> {
+    let branch = target_branch
+        .strip_prefix(LOCAL_BRANCH_PREFIX)
+        .ok_or_else(|| validation("local merge target branch is invalid"))?;
+    let worktrees = list_worktrees(repo_path)?;
+    if worktrees.len() > MAX_LOCAL_MERGE_WORKTREES {
+        return Err(validation("local merge worktree count exceeds its limit"));
+    }
+    for worktree in worktrees {
+        if worktree.prunable || worktree.branch_name.as_deref() != Some(branch) {
+            continue;
+        }
+        let repository = open_repository(&worktree.path)?;
+        let mut options = StatusOptions::new();
+        options.include_untracked(true).recurse_untracked_dirs(true);
+        let statuses = repository
+            .statuses(Some(&mut options))
+            .map_err(|error| git_err("inspect_local_merge_worktree", error))?;
+        if statuses.len() > MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES {
+            return Err(validation("local merge worktree status exceeds its entry limit"));
+        }
+        if !statuses.is_empty() {
+            return Ok(Some(worktree.path));
+        }
+    }
+    Ok(None)
+}
+
+fn conflict_paths(index: &git2::Index) -> Result<(Vec<String>, bool), Error> {
+    let conflicts =
+        index.conflicts().map_err(|error| git_err("read_local_merge_conflicts", error))?;
+    let mut paths = Vec::new();
+    let mut truncated = false;
+    let mut scanned = 0usize;
+    for conflict in conflicts {
+        scanned = scanned.saturating_add(1);
+        if scanned > MAX_LOCAL_MERGE_CONFLICT_PATHS {
+            truncated = true;
+            break;
+        }
+        let conflict = conflict.map_err(|error| git_err("read_local_merge_conflict", error))?;
+        let path = conflict_path(&conflict)?;
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    }
+    paths.sort();
+    Ok((paths, truncated))
+}
+
+fn conflict_path(conflict: &IndexConflict) -> Result<String, Error> {
+    let raw = conflict
+        .our
+        .as_ref()
+        .or(conflict.their.as_ref())
+        .or(conflict.ancestor.as_ref())
+        .ok_or_else(|| validation("merge conflict has no path-bearing entry"))?
+        .path
+        .as_slice();
+    if raw.is_empty() || raw.len() > MAX_LOCAL_MERGE_CONFLICT_PATH_BYTES {
+        return Err(validation("merge conflict path is invalid"));
+    }
+    String::from_utf8(raw.to_vec())
+        .map_err(|_| validation("merge conflict path is not valid UTF-8"))
+}
+
+fn observed_target(repository: &Repository, name: &str) -> Result<Option<String>, Error> {
+    match repository.find_reference(name) {
+        Ok(reference) => Ok(reference.target().map(|oid| oid.to_string())),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err("observe_local_merge_target", error)),
+    }
+}
+
+fn validation(reason: &'static str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}

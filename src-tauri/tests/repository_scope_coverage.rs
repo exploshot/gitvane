@@ -91,16 +91,17 @@ const ROUTE_STATE_ARGUMENTS: [&str; 3] = ["window", "remote", "windows"];
 const CONTROL_OPERATION_SUFFIX: &str = "ControlOperation";
 const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
-const REGISTERED_COMMAND_FLOOR: usize = 113;
-const SCOPED_COMMAND_FLOOR: usize = 66;
+const REGISTERED_COMMAND_FLOOR: usize = 114;
+const SCOPED_COMMAND_FLOOR: usize = 67;
 const READ_REGISTRY_COMMANDS: usize = 28;
 const TYPED_READ_COMMANDS: usize = 24;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const MUTATION_REGISTRY_COMMANDS: usize = 38;
+const MUTATION_REGISTRY_COMMANDS: usize = 39;
+const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
-const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 2] =
-    ["create_local_pull_request", "advance_local_pull_request"];
+const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 3] =
+    ["create_local_pull_request", "advance_local_pull_request", "merge_local_pull_request"];
 const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 3] =
     ["open_local_pull_request", "list_local_pull_requests", "read_local_pull_request_diff"];
 
@@ -114,7 +115,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 18] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 19] = [
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -137,6 +138,7 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 18] = [
     "open_local_pull_request",
     "list_local_pull_requests",
     "read_local_pull_request_diff",
+    "merge_local_pull_request",
 ];
 const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 12] = [
     "save_workspace_session",
@@ -1128,13 +1130,18 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
         .chain(LOCAL_PULL_REQUEST_READ_COMMANDS.iter())
         .copied()
         .collect::<BTreeSet<_>>();
-    assert_eq!(expected.len(), 5, "local pull request command population changed");
+    assert_eq!(expected.len(), 6, "local pull request command population changed");
     for name in LOCAL_PULL_REQUEST_MUTATION_COMMANDS {
         let (_, block) = universe.commands.get(name).unwrap_or_else(|| {
             panic!("{name} must remain registered for Local PR mutation admission")
         });
         let calls = EngineScan::of_block(block);
-        assert!(calls.calls.contains("run_custom_repository_mutation"));
+        let wrapper = if name == MERGE_LOCAL_PULL_REQUEST_COMMAND {
+            "run_repository_mutation"
+        } else {
+            "run_custom_repository_mutation"
+        };
+        assert!(calls.calls.contains(wrapper));
         assert!(calls.dispatches, "{name} must retain the grant chokepoint");
     }
     for name in LOCAL_PULL_REQUEST_READ_COMMANDS {

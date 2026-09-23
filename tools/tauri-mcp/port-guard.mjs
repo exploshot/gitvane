@@ -150,6 +150,7 @@ export function parseLsofPortOutput(output) {
     if (line.startsWith('p')) {
       current = { pid: Number(line.slice(1)), sockets: [] };
       processes.push(current);
+      socket = undefined;
     } else if (line.startsWith('c') && current) {
       current.commandName = line.slice(1);
     } else if (line.startsWith('f') && current) {
@@ -228,7 +229,7 @@ export function isStaleOrphanOfThisTool(holder, repositoryDirectory) {
 function isOwnDevLauncher(processDetails) {
   const command = processDetails.cmdline.join(' ');
   const scriptLaunch = /(?:^|\s)(?:node|\S*\/node)\s+(?:\.\/)?tools\/tauri-mcp\/(?:vite-dev|dev)\.mjs(?:\s|$)/;
-  const packageLaunch = /(?:^|\s)pnpm\s+(?:run\s+)?dev(?::mcp)?(?:\s|$)/;
+  const packageLaunch = /(?:^|\s)pnpm\s+(?:(?:run\s+)?dev(?::mcp)?|exec\s+vite)(?:\s|$)/;
   return scriptLaunch.test(command) || packageLaunch.test(command);
 }
 

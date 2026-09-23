@@ -41,6 +41,18 @@ test('rejects incomplete captured lsof process records', () => {
   assert.throws(() => parseLsofPortOutput(''), /no process records/);
 });
 
+test('an n record before the next process socket cannot alter the prior record', () => {
+  const output = [
+    'p701', 'crapportd', 'f10', 'n*:5173',
+    'p4124', 'cnode', 'nmalformed-cross-record-value', 'f12', 'n*:5173',
+  ].join('\n');
+  const processes = parseLsofPortOutput(output);
+  assert.ok(processes.length > 0, 'fixture must populate process records');
+  assert.equal(processes.length, 2);
+  assert.deepEqual(processes[0].sockets, [{ fd: '10', name: '*:5173' }]);
+  assert.deepEqual(processes[1].sockets, [{ fd: '12', name: '*:5173' }]);
+});
+
 test('identifies the process holding an ephemeral port with lsof', {
   skip: !canRunDarwinLookup,
 }, async () => {

@@ -262,6 +262,15 @@ test('an orphaned pnpm dev launcher is a stale orphan', () => {
   assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), true);
 });
 
+test('an orphaned pnpm exec vite launcher is a stale orphan', () => {
+  const holder = viteHolder(400, [
+    { pid: 400, ppid: 1, cmdline: ['pnpm', 'exec', 'vite'], command: 'pnpm' },
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ]);
+  assert.ok(holder.ancestors.length > 0, 'fixture ancestry must populate');
+  assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), true);
+});
+
 test('a foreign process with only an init ancestor is not a stale orphan', () => {
   const holder = viteHolder(1, [
     { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
@@ -280,8 +289,12 @@ test('a live-parent Vite chain is not a stale orphan', () => {
 });
 
 test('a reparented Vite of another repository is not a stale orphan', () => {
-  const holder = viteHolder(1, [{ pid: 1, ppid: 0, cmdline: ['init'], command: 'init' }]);
-  assert.equal(isStaleOrphanOfThisTool(holder, '/other/repository'), false);
+  const holder = viteHolder(400, [
+    { pid: 400, ppid: 1, cmdline: ['pnpm', 'exec', 'vite'], command: 'pnpm' },
+    { pid: 1, ppid: 0, cmdline: ['init'], command: 'init' },
+  ], '/other/repository');
+  assert.ok(holder.ancestors.length > 0, 'fixture ancestry must populate');
+  assert.equal(isStaleOrphanOfThisTool(holder, fixtureRepository), false);
 });
 
 for (const signal of ['SIGTERM', 'SIGINT']) {

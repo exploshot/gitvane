@@ -183,7 +183,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   checkedOutBranchDirty: 'A branch in this stack is checked out with uncommitted changes. Commit or stash first.',
   checkedOutBranchStale: 'A branch in this stack is checked out in a worktree that still holds the pre-undo files, so the undo stopped. Refresh that worktree below, then undo again.',
   stackCheckoutRefreshMainWorktree: 'That branch is checked out in the main worktree or the checkout you are using. Open another checkout before refreshing it.',
-  stackCheckoutRefreshFailed: 'A checkout refresh stopped. Inspect each checkout before retrying.',
+  stackCheckoutRefreshUntrackedCollision: 'Refreshing this worktree would overwrite an untracked file. Move that file before refreshing.',
   stackCheckoutRefreshNothingStale: 'No worktree in this stack is holding stale files, so there was nothing to refresh.',
   restackNodeNotPaused: 'This node is not paused, so it cannot be continued, skipped or resumed.',
   restackResolutionUnfinished: 'Conflicts on this node are not fully resolved yet.',

@@ -2,12 +2,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use git2::build::CheckoutBuilder;
-use git2::{DiffOptions, ErrorCode, Oid, Repository, Status, StatusOptions};
+use git2::{ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
+use crate::validation::canonical_input_path;
 use crate::worktrees::list_worktrees;
 
 pub const STACK_RESTACK_BACKUP_REF_PREFIX: &str = "refs/ngg/stack/";
@@ -26,6 +27,8 @@ const BACKUP_ALREADY_PRESENT: &str = "stack operation already holds a backup ref
 const REF_NAME_INVALID: &str = "derived stack restack ref name is invalid";
 const RESTORE_REF_MALFORMED: &str = "stack restore ref name is not a scoped branch path";
 const RESTORE_REF_SYMBOLIC: &str = "stack restore ref does not resolve to a commit";
+const CHECKOUT_WORKDIR_REQUIRED: &str = "checkout refresh requires a working repository";
+const CHECKOUT_PATH_NON_UTF8: &str = "checkout path is not UTF-8";
 
 pub(super) struct BranchMove {
     pub branch_name: String,
@@ -278,21 +281,33 @@ pub(super) fn require_no_stale_checkouts(
 
 // see NGG-426: validate every checkout before discarding any working tree.
 pub(super) fn refresh_stale_checkouts(
-    repo_path: &str,
+    caller: &Repository,
     stale: &[StackRefreshedCheckout],
 ) -> Result<(), Error> {
-    let caller_path = canonical_checkout_path(Path::new(repo_path))?;
+    let caller_workdir = caller
+        .workdir()
+        .ok_or(Error::Validation { reason: CHECKOUT_WORKDIR_REQUIRED.to_string() })?;
+    let caller_path = canonical_input_path(
+        caller_workdir
+            .to_str()
+            .ok_or(Error::Validation { reason: CHECKOUT_PATH_NON_UTF8.to_string() })?,
+    )?;
     let mut repositories = Vec::with_capacity(stale.len());
     for checkout in stale {
         let repository =
             Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
-        let target_path = canonical_checkout_path(Path::new(&checkout.worktree_path))?;
+        let target_path = canonical_input_path(&checkout.worktree_path)?;
         if !repository.is_worktree() || target_path == caller_path {
             return Err(rejected(StackRejection::StackCheckoutRefreshMainWorktree {
                 branch_name: checkout.branch_name.clone(),
                 worktree_path: checkout.worktree_path.clone(),
             }));
         }
+        refuse_untracked_target_collisions(
+            &repository,
+            &checkout.branch_name,
+            &checkout.worktree_path,
+        )?;
         repositories.push((checkout, repository));
     }
     let mut completed_paths = Vec::with_capacity(repositories.len());
@@ -315,14 +330,6 @@ pub(super) fn refresh_stale_checkouts(
     Ok(())
 }
 
-fn canonical_checkout_path(path: &Path) -> Result<PathBuf, Error> {
-    path.canonicalize().map_err(|err| Error::Repo {
-        operation: OPERATION,
-        path: Some(path.to_path_buf()),
-        detail: err.to_string(),
-    })
-}
-
 fn force_checkout_head(repository: &Repository) -> Result<(), Error> {
     let mut builder = CheckoutBuilder::new();
     builder.force();
@@ -330,31 +337,46 @@ fn force_checkout_head(repository: &Repository) -> Result<(), Error> {
 }
 
 fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
-    match repository.find_object(oid, None) {
-        Ok(_) => {}
-        Err(err) if err.code() == ErrorCode::NotFound => return Ok(false),
-        Err(err) => return Err(git_err(OPERATION, err)),
-    }
     let commit = match repository.find_commit(oid) {
         Ok(commit) => commit,
-        Err(err) => return Err(git_err(OPERATION, err)),
-    };
-    match repository.find_object(commit.tree_id(), None) {
-        Ok(_) => {}
         Err(err) if err.code() == ErrorCode::NotFound => return Ok(false),
         Err(err) => return Err(git_err(OPERATION, err)),
-    }
-    let tree = match commit.tree() {
+    };
+    let tree = match repository.find_tree(commit.tree_id()) {
         Ok(tree) => tree,
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(false),
         Err(err) => return Err(git_err(OPERATION, err)),
     };
-    let mut options = DiffOptions::new();
     let diff = repository
-        .diff_tree_to_workdir_with_index(Some(&tree), Some(&mut options))
+        .diff_tree_to_workdir_with_index(Some(&tree), None)
         .map_err(|err| git_err(OPERATION, err))?;
-    if diff.deltas().next().is_some() {
+    let workdir_holds_stale = diff.deltas().next().is_none();
+    let head_tree = repository
+        .head()
+        .and_then(|head| head.peel_to_tree())
+        .map_err(|err| git_err(OPERATION, err))?;
+    let index_holds_stale = repository
+        .index()
+        .and_then(|mut index| index.write_tree_to(repository))
+        .map_err(|err| git_err(OPERATION, err))?
+        == tree.id();
+    let workdir_holds_head = repository
+        .diff_tree_to_workdir(Some(&head_tree), None)
+        .map_err(|err| git_err(OPERATION, err))?
+        .deltas()
+        .next()
+        .is_none();
+    if !workdir_holds_stale && !(index_holds_stale && workdir_holds_head) {
         return Ok(false);
     }
+    Ok(true)
+}
+
+fn refuse_untracked_target_collisions(
+    repository: &Repository,
+    branch_name: &str,
+    worktree_path: &str,
+) -> Result<(), Error> {
     let head_tree = repository
         .head()
         .and_then(|head| head.peel_to_tree())
@@ -368,13 +390,23 @@ fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
             continue;
         }
         let path = entry.path().map_err(|err| git_err(OPERATION, err))?;
-        match head_tree.get_path(Path::new(path)) {
-            Ok(_) => return Ok(false),
-            Err(err) if err.code() == ErrorCode::NotFound => {}
-            Err(err) => return Err(git_err(OPERATION, err)),
+        let path = Path::new(path);
+        for candidate in path.ancestors().filter(|candidate| !candidate.as_os_str().is_empty()) {
+            match head_tree.get_path(candidate) {
+                Ok(entry) if candidate == path || entry.kind() != Some(ObjectType::Tree) => {
+                    return Err(rejected(StackRejection::StackCheckoutRefreshUntrackedCollision {
+                        branch_name: branch_name.to_string(),
+                        worktree_path: worktree_path.to_string(),
+                        untracked_path: path.display().to_string(),
+                    }));
+                }
+                Ok(_) => {}
+                Err(err) if err.code() == ErrorCode::NotFound => {}
+                Err(err) => return Err(git_err(OPERATION, err)),
+            }
         }
     }
-    Ok(true)
+    Ok(())
 }
 
 fn head_commit(repository: &Repository) -> Result<Oid, Error> {

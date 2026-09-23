@@ -499,7 +499,7 @@ pub enum IpcStackRefusal {
     ReparentParentBranchGoneUnmerged,
     CheckedOutBranchStale,
     StackCheckoutRefreshMainWorktree,
-    StackCheckoutRefreshFailed,
+    StackCheckoutRefreshUntrackedCollision,
     StackCheckoutRefreshNothingStale,
 }
 
@@ -700,8 +700,8 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::StackCheckoutRefreshMainWorktree { .. } => {
                 Self::StackCheckoutRefreshMainWorktree
             }
-            shared_errors::StackRejection::StackCheckoutRefreshFailed { .. } => {
-                Self::StackCheckoutRefreshFailed
+            shared_errors::StackRejection::StackCheckoutRefreshUntrackedCollision { .. } => {
+                Self::StackCheckoutRefreshUntrackedCollision
             }
             shared_errors::StackRejection::StackCheckoutRefreshNothingStale { .. } => {
                 Self::StackCheckoutRefreshNothingStale

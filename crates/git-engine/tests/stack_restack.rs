@@ -4914,9 +4914,9 @@ fn refresh_reports_completed_paths_when_a_later_checkout_index_is_locked() {
     revert_ref(&scenario, BRANCH_B);
     revert_ref(&scenario, BRANCH_C);
     revert_ref(&scenario, BRANCH_A);
-    let first_path = first.workdir().unwrap().to_str().unwrap().to_string();
-    let second_path = second.workdir().unwrap().to_str().unwrap().to_string();
-    let third_path = third.workdir().unwrap().to_str().unwrap().to_string();
+    let first_path = canonical_workdir_path(&first);
+    let second_path = canonical_workdir_path(&second);
+    let third_path = canonical_workdir_path(&third);
     let second_before = std::fs::read(second.workdir().unwrap().join(TRACKED_FILE)).unwrap();
     let second_target = file_at(scenario.repo(), scenario.original(BRANCH_C), TRACKED_FILE);
     assert_ne!(second_before, second_target.as_bytes());
@@ -4988,6 +4988,10 @@ fn refresh_reports_completed_paths_when_a_later_checkout_index_is_locked() {
     unlink_named_worktree(&scenario, FIRST_WORKTREE_NAME);
     unlink_named_worktree(&scenario, SECOND_WORKTREE_NAME);
     unlink_named_worktree(&scenario, THIRD_WORKTREE_NAME);
+}
+
+fn canonical_workdir_path(repository: &Repository) -> String {
+    repository.workdir().unwrap().canonicalize().unwrap().to_str().unwrap().to_string()
 }
 
 #[test]

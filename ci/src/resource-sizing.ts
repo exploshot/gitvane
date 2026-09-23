@@ -48,11 +48,12 @@ export function sizeGate(
     if (lanesOverride !== AUTO_SIZING && activeLanes < requestedLanes) continue
     if (jobs * activeLanes * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES
       + activeLanes * VERIFY_LANE_PROCESS_RESERVE_BYTES > availableMemory) continue
-    const bestRustLanes = best === undefined ? 0 : Math.min(best.laneConcurrency, rustLanes)
-    if (activeRustLanes > bestRustLanes
-      || (activeRustLanes === bestRustLanes && best !== undefined && jobs > best.cargoJobs)
-      || (activeRustLanes === bestRustLanes && best !== undefined && jobs === best.cargoJobs
-        && activeLanes > best.laneConcurrency)) best = { cargoJobs: jobs, laneConcurrency: activeLanes }
+    const throughput = jobs * activeRustLanes
+    const bestThroughput = best === undefined ? 0 : best.cargoJobs * Math.min(best.laneConcurrency, rustLanes)
+    if (throughput > bestThroughput
+      || (throughput === bestThroughput && best !== undefined && activeLanes > best.laneConcurrency)) {
+      best = { cargoJobs: jobs, laneConcurrency: activeLanes }
+    }
   }
   if (best === undefined) throw new Error('Engine CPU or memory budget cannot fit the requested verification lanes and jobs')
   return best

@@ -3,18 +3,20 @@ import { test } from 'node:test'
 import { sizeGate } from '../src/resource-sizing.ts'
 
 const GIB = 1024 ** 3
-test('engine sizing accounts for runnable Rust lanes and fixed shared headroom', () => {
+test('engine sizing maximises concurrent cargo jobs within fixed shared headroom', () => {
   const cases = [
     { capacity: { cpu_count: 16, memory_bytes: 32 * GIB },
-      lanes: 12, rustLanes: 3, expected: { cargoJobs: 4, laneConcurrency: 3 } },
+      lanes: 12, rustLanes: 3, expected: { cargoJobs: 7, laneConcurrency: 2 } },
     { capacity: { cpu_count: 16, memory_bytes: 32 * GIB },
       lanes: 1, rustLanes: 1, expected: { cargoJobs: 14, laneConcurrency: 1 } },
     { capacity: { cpu_count: 64, memory_bytes: 128 * GIB },
-      lanes: 12, rustLanes: 3, expected: { cargoJobs: 20, laneConcurrency: 3 } },
+      lanes: 12, rustLanes: 3, expected: { cargoJobs: 31, laneConcurrency: 2 } },
     { capacity: { cpu_count: 8, memory_bytes: 16 * GIB },
-      lanes: 12, rustLanes: 3, expected: { cargoJobs: 1, laneConcurrency: 4 } },
+      lanes: 12, rustLanes: 3, expected: { cargoJobs: 3, laneConcurrency: 2 } },
     { capacity: { cpu_count: 64, memory_bytes: 8 * GIB },
       lanes: 12, rustLanes: 3, expected: { cargoJobs: 1, laneConcurrency: 2 } },
+    { capacity: { cpu_count: 10, memory_bytes: 12528381952 },
+      lanes: 12, rustLanes: 3, expected: { cargoJobs: 4, laneConcurrency: 1 } },
   ]
   let checked = 0
   for (const { capacity, lanes, rustLanes, expected } of cases) {

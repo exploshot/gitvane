@@ -9,6 +9,8 @@ import { tokenAtPath, serverEnvironment, repositoryDirectory, toolDirectory } fr
 import { findPortHolder, isStaleOrphanOfThisTool, portIsFree } from '../port-guard.mjs';
 
 const supervisorFixture = resolve(toolDirectory, 'tests/supervised-port-fixture.mjs');
+const portHolderFixture = resolve(toolDirectory, 'tests/port-holder-fixture.mjs');
+const viteDevScript = resolve(toolDirectory, 'vite-dev.mjs');
 const loopbackHost = '127.0.0.1';
 const teardownTimeoutMs = 5000;
 const recheckMs = 25;
@@ -49,12 +51,40 @@ test('server environment removes inherited credentials and remote endpoint overr
   }
 });
 
-test('Tauri development starts Vite through its supervising launcher', () => {
-  const manifest = JSON.parse(readFileSync(join(repositoryDirectory, 'package.json'), 'utf8'));
-  const config = JSON.parse(readFileSync(join(repositoryDirectory, 'src-tauri/tauri.conf.json'), 'utf8'));
-  assert.equal(manifest.scripts.dev, 'node tools/tauri-mcp/vite-dev.mjs');
-  assert.equal(config.build.beforeDevCommand, 'pnpm dev');
-  assert.equal(statSync(join(repositoryDirectory, 'tools/tauri-mcp/vite-dev.mjs')).isFile(), true);
+test('vite launcher frees its child port and terminates the child with its parent', async () => {
+  const port = await reservePort();
+  const launcher = spawn(process.execPath, [viteDevScript], {
+    env: {
+      ...process.env,
+      GITVANE_VITE_DEV_COMMAND: process.execPath,
+      GITVANE_VITE_DEV_ARGUMENTS: JSON.stringify([portHolderFixture, String(port), loopbackHost]),
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let holder;
+  let completed = false;
+  const exited = waitForExit(launcher);
+  try {
+    await waitForLine(launcher.stdout, 'LISTENING');
+    assert.equal(await portIsFree(port, [loopbackHost]), false, 'child must hold the port');
+    holder = findPortHolder(port);
+    assert.equal(Number.isInteger(holder.pid), true, 'port lookup must populate the child pid');
+    assert.notEqual(holder.pid, launcher.pid, 'port holder must be the launched child');
+    launcher.kill('SIGTERM');
+    await exited;
+    await waitForFreePort(port);
+    await waitForProcessGone(holder.pid);
+    assert.equal(await portIsFree(port, [loopbackHost]), true);
+    completed = true;
+  } finally {
+    if (!completed) {
+      launcher.kill('SIGKILL');
+      if (holder) {
+        try { process.kill(holder.pid, 'SIGKILL'); }
+        catch (error) { if (error.code !== 'ESRCH') throw error; }
+      }
+    }
+  }
 });
 
 test('installed locked dependency closure has no executable install hooks', () => {
@@ -168,6 +198,20 @@ async function waitForFreePort(port) {
     await new Promise(resolveWait => setTimeout(resolveWait, recheckMs));
   }
   assert.fail(`Port ${port} remained occupied after teardown`);
+}
+
+async function waitForProcessGone(pid) {
+  const deadline = Date.now() + teardownTimeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      process.kill(pid, 0);
+    } catch (error) {
+      if (error.code === 'ESRCH') return;
+      throw error;
+    }
+    await new Promise(resolveWait => setTimeout(resolveWait, recheckMs));
+  }
+  assert.fail(`Process ${pid} remained alive after teardown`);
 }
 
 async function launchFixture(port, watchedPid) {

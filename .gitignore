@@ -25,3 +25,5 @@ src-tauri/tauri.macos.conf.json
 .DS_Store
 
 .claude/worktrees/
+
+.scratch/

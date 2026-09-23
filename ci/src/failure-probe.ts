@@ -5,6 +5,7 @@ const PROBE_IMAGE = 'node:22-bookworm'
 const PROBE_CACHE = 'ngg-ci-failure-session-probe'
 const PROBE_PATH = '/probe'
 const PROBE_DEADLINE_MS = 90_000
+const PROBE_CONCURRENT_LANES = 2
 const FAILED_LANE = 'probe-failed'
 const STALLED_LANE = 'probe-stalled'
 const RUN_ID = /^[a-f0-9]{32}$/
@@ -42,7 +43,7 @@ export function failureSessionProbe(runId: string): Promise<string> {
       printf 'expired\n' > "/probe/$PROBE_ID.expired"
       exit 75
     `]).stdout() },
-  ], { timeoutMs: PROBE_DEADLINE_MS })
+  ], { timeoutMs: PROBE_DEADLINE_MS, maxConcurrent: PROBE_CONCURRENT_LANES })
 }
 
 export function inspectFailureSessionProbe(runId: string): Promise<string> {

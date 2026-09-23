@@ -1,0 +1,79 @@
+from pathlib import Path
+import re
+import unittest
+
+ROOT = Path(__file__).resolve().parents[3]
+SOURCE = ROOT / 'ci/src/index.ts'
+MAKEFILE = ROOT / 'Makefile'
+
+
+class ResourceSizingWiringTests(unittest.TestCase):
+    def method(self, source, name):
+        match = re.search(rf'^  (?:private )?(?:async )?{name}\(', source, re.MULTILINE)
+        self.assertIsNotNone(match, name)
+        end = source.find('\n  @func()', match.end())
+        self.assertGreater(end, match.end(), name)
+        return source[match.start():end]
+
+    def test_all_cargo_container_paths_receive_probed_jobs(self):
+        source = SOURCE.read_text()
+        for constructor in ['rustToolchainContainer', 'muslContainer']:
+            body = self.method(source, constructor)
+            self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))", body)
+        for constructor in ['rustToolchainContainer', 'muslContainer',
+                            'frontendContainer', 'rawGeneratedTypes']:
+            self.assertNotIn(f'this.{constructor}(source)', source)
+        for name in ['cliBuild', 'tauriMacosExperimentalBuild']:
+            body = self.method(source, name)
+            self.assertIn('await this.probedCargoJobs(source)', body)
+            self.assertIn(".withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))", body)
+        for name in ['cliBuildLinux', 'tauriBuild', 'daemonBundle', 'clippy', 'test']:
+            self.assertIn('await this.probedCargoJobs(source)', self.method(source, name))
+        for name in ['vitest', 'typecheck']:
+            self.assertIn('await this.probedCargoJobs(source, cargoJobs)', self.method(source, name))
+
+    def test_each_capacity_probe_has_a_unique_cache_key(self):
+        source = SOURCE.read_text()
+        probe = self.method(source, 'engineCapacity')
+        self.assertIn('this.capacityProbeSequence += 1', probe)
+        self.assertIn('.withEnvVariable(CAPACITY_PROBE_RUN_ID_VARIABLE, probeRunId)', probe)
+        self.assertLess(probe.index('CAPACITY_PROBE_RUN_ID_VARIABLE'), probe.index("'--capacity'"))
+        self.assertEqual(source.count("'tools/ci/resource_observation.py'"), 1)
+        verify = self.method(source, 'verify')
+        self.assertIn('await this.engineCapacity(source, runId)', verify)
+        self.assertIn('VERIFY_LANE_NAMES.length', verify)
+        self.assertIn('RUST_LANE_NAMES.length', verify)
+        for name in ['muslClippy', 'repositoryLeaseTests', 'vitest', 'typecheck']:
+            self.assertIn('cargoJobs: number = -1', self.method(source, name))
+
+    def test_make_and_docs_expose_positive_shared_engine_overrides(self):
+        make = MAKEFILE.read_text()
+        self.assertIn('read_dagger_var.py', make)
+        self.assertIn('GATE_SIZING_ARGS', make)
+        self.assertIn('__INVALID_DAGGER_VAR__', make)
+        self.assertIn('GATE_CARGO_JOBS', make)
+        self.assertIn('GATE_LANES', make)
+
+    def test_lane_cache_bust_is_opt_in(self):
+        make = MAKEFILE.read_text()
+        self.assertIn('LANE_CACHE_BUST ?=', make)
+        self.assertIn("LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)", make)
+
+    def test_rust_lane_mounts_every_wiring_test_input(self):
+        source = SOURCE.read_text()
+        rust_source = re.search(r'^const RUST_SOURCE = \[(.*?)\]$', source, re.MULTILINE)
+        self.assertIsNotNone(rust_source)
+        mounted = set(re.findall(r"'([^']+)'", rust_source.group(1)))
+        inputs = ['ci/src/index.ts', 'ci/src/resource-sizing.ts', 'Makefile',
+                  'tools/ci/tests/test_resource_sizing_wiring.py']
+        checked = 0
+        for path in inputs:
+            self.assertTrue(path in mounted or (path.startswith('tools/ci/') and 'tools/ci/**' in mounted), path)
+            checked += 1
+        self.assertGreater(checked, 0)
+        self.assertEqual(checked, len(inputs))
+
+    def test_lane_memory_reserve_is_independent_of_cpu_reservation(self):
+        source = (ROOT / 'ci/src/resource-sizing.ts').read_text()
+        self.assertIn('const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB', source)
+        self.assertNotIn('CPU_CORES_RESERVED_PER_LANE', source)

@@ -297,7 +297,6 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
                     return Err(LeaseError::Occupied);
                 }
                 let control = existing_control(self)?;
-                flock(&control, FlockOperation::LockExclusive).map_err(io)?;
                 established(&lock, &state, &control)?;
                 let incumbent = frame(&control, &state.instance, state.lock)?;
                 if incumbent.record.status() != RepositoryLeaseStatus::Active {

@@ -66,6 +66,21 @@ impl Fixture {
         );
         let worktrees = repository.worktrees().expect("list worktrees");
         assert_eq!(worktrees.len(), 0, "temporary worktree population");
+        let references = repository
+            .references()
+            .expect("list references")
+            .map(|reference| {
+                reference.expect("reference").name().expect("reference name").to_owned()
+            })
+            .collect::<Vec<_>>();
+        assert!(!references.is_empty(), "source reference population");
+        let temporary_references = references
+            .iter()
+            .filter(|name| {
+                name.starts_with("refs/heads/gitvane/") || name.starts_with("refs/gitvane/")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(temporary_references.len(), 0, "temporary reference population");
     }
 }
 

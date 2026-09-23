@@ -9,8 +9,10 @@ use crate::sql_support::{created_table_names, open_in, scratch, user_table_names
 
 const DEPENDENCY_INSIGHTS_VERSION: &str = "00000000000029";
 const REVIEW_MARKS_VERSION: &str = "00000000000030";
+const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const UP_SQL: &str = include_str!("../migrations/00000000000029_dependency_insights/up.sql");
 const REVIEW_MARKS_TABLES: [&str; 2] = ["review_mark_head", "review_mark"];
+const LOCAL_CHECKS_TABLES: [&str; 2] = ["local_check_definitions", "local_check_runs"];
 const CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 const ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
 const MIGRATION_TABLES: [&str; 2] = [CORPUS_POINTER_TABLE, ANALYSIS_PROVENANCE_TABLE];
@@ -79,7 +81,24 @@ fn dependency_insights_migration_drops_only_its_own_tables() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    let before_review_marks_revert = user_table_names(&mut connection);
+    let before_local_checks_revert = user_table_names(&mut connection);
+    assert!(before_local_checks_revert.len() > LOCAL_CHECKS_TABLES.len());
+    for table in LOCAL_CHECKS_TABLES {
+        assert!(before_local_checks_revert.iter().any(|name| name == table));
+    }
+    let reverted_local_checks =
+        connection.revert_last_migration(MIGRATIONS).expect("revert local checks");
+    assert_eq!(reverted_local_checks.to_string(), LOCAL_CHECKS_VERSION);
+    let after_local_checks_revert = user_table_names(&mut connection);
+    assert_eq!(
+        after_local_checks_revert.len(),
+        before_local_checks_revert.len() - LOCAL_CHECKS_TABLES.len()
+    );
+    for table in LOCAL_CHECKS_TABLES {
+        assert!(!after_local_checks_revert.iter().any(|name| name == table));
+    }
+
+    let before_review_marks_revert = after_local_checks_revert;
     assert!(before_review_marks_revert.len() > REVIEW_MARKS_TABLES.len());
     for table in REVIEW_MARKS_TABLES {
         assert!(
@@ -101,6 +120,14 @@ fn dependency_insights_migration_drops_only_its_own_tables() {
         after_review_marks_revert.len(),
         before_review_marks_revert.len() - REVIEW_MARKS_TABLES.len()
     );
+    let surviving_review_marks: Vec<&String> = before_review_marks_revert
+        .iter()
+        .filter(|name| !REVIEW_MARKS_TABLES.contains(&name.as_str()))
+        .collect();
+    assert!(!surviving_review_marks.is_empty());
+    for table in surviving_review_marks {
+        assert!(after_review_marks_revert.contains(table));
+    }
 
     let before_revert = user_table_names(&mut connection);
     assert!(
@@ -139,12 +166,18 @@ fn dependency_insights_migration_drops_only_its_own_tables() {
     let reapplied_review_marks =
         connection.run_next_migration(MIGRATIONS).expect("re-apply review marks");
     assert_eq!(reapplied_review_marks.to_string(), REVIEW_MARKS_VERSION);
+    let reapplied_local_checks =
+        connection.run_next_migration(MIGRATIONS).expect("re-apply local checks");
+    assert_eq!(reapplied_local_checks.to_string(), LOCAL_CHECKS_VERSION);
     let reapplied = user_table_names(&mut connection);
-    assert_eq!(reapplied.len(), before_review_marks_revert.len());
+    assert_eq!(reapplied.len(), before_local_checks_revert.len());
     for table in REVIEW_MARKS_TABLES {
         assert_eq!(row_count(&mut connection, table), 0);
     }
     for table in MIGRATION_TABLES {
+        assert_eq!(row_count(&mut connection, table), 0);
+    }
+    for table in LOCAL_CHECKS_TABLES {
         assert_eq!(row_count(&mut connection, table), 0);
     }
 }

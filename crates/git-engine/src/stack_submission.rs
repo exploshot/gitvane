@@ -3,7 +3,8 @@ use std::collections::BTreeMap;
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     StackProjectedChain, StackProviderBinding, StackProviderProjection, StackSubmissionAction,
-    StackSubmissionLayer, StackSubmissionPreview, StackSubmissionRemoteTip,
+    StackSubmissionLayer, StackSubmissionObservedTip, StackSubmissionPreview,
+    StackSubmissionRemoteTip,
 };
 
 use crate::{
@@ -11,7 +12,6 @@ use crate::{
     repository::{open_repository, repository_identity},
     stack_export_projection::{ChangeRequestKey, StackProviderSyncPlan, StackProviderSyncStep},
     stack_graph::{rejected, ValidatedStack},
-    stack_push::ObservedRemoteBranchTip,
     validation::validated_oid,
 };
 
@@ -26,7 +26,7 @@ pub fn plan_stack_submission(
     projection: &StackProviderProjection,
     sync: &StackProviderSyncPlan,
     remote_name: &str,
-    remote_tips: &[ObservedRemoteBranchTip],
+    remote_tips: &[StackSubmissionObservedTip],
 ) -> Result<StackSubmissionPreview, Error> {
     if let Some(reason) = sync.rejections.first() {
         return Err(rejected(reason.clone()));
@@ -94,7 +94,11 @@ pub fn verify_submission_preview_is_current(
     projection: &StackProviderProjection,
     current_sync: &StackProviderSyncPlan,
     preview: &StackSubmissionPreview,
+    expected_remote_name: &str,
 ) -> Result<(), Error> {
+    if preview.remote_name != expected_remote_name {
+        return Err(stale(validated));
+    }
     let repo = open_repository(repo_path)?;
     let identity = repository_identity(repo_path)?;
     let stack = validated.stack();

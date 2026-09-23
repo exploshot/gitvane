@@ -4,20 +4,21 @@ use common::bare_remote::BareRemoteFixture;
 use git2::Oid;
 use git_engine::{
     plan_stack_submission, validate_stack, verify_submission_preview_is_current, ChangeRequestKey,
-    CommitAncestry, ObservedRemoteBranchTip, ProviderRepositoryKey, StackProviderSyncPlan,
-    StackProviderSyncStep, ValidatedStack,
+    CommitAncestry, ProviderRepositoryKey, StackProviderSyncPlan, StackProviderSyncStep,
+    ValidatedStack,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     Stack, StackEdge, StackId, StackNode, StackProjectedBase, StackProjectedChain, StackProvenance,
-    StackProviderBinding, StackProviderProjection, StackSubmissionAction, StackSubmissionRemoteTip,
-    STACK_SCHEMA_VERSION,
+    StackProviderBinding, StackProviderProjection, StackSubmissionAction,
+    StackSubmissionObservedTip, StackSubmissionRemoteTip, STACK_SCHEMA_VERSION,
 };
 
 const STACK_ID: &str = "submission-plan";
 const REPOSITORY_IDENTITY: &str = "repository";
 const REMOTE: &str = "origin";
+const OTHER_REMOTE: &str = "upstream";
 const MAIN: &str = "main";
 const A: &str = "stack/a";
 const B: &str = "stack/b";
@@ -139,10 +140,10 @@ fn sync(steps: Vec<StackProviderSyncStep>) -> StackProviderSyncPlan {
     StackProviderSyncPlan { steps, native_fallbacks: Vec::new(), rejections: Vec::new() }
 }
 
-fn tips(entries: &[(&str, StackSubmissionRemoteTip)]) -> Vec<ObservedRemoteBranchTip> {
+fn tips(entries: &[(&str, StackSubmissionRemoteTip)]) -> Vec<StackSubmissionObservedTip> {
     entries
         .iter()
-        .map(|(branch, tip)| ObservedRemoteBranchTip {
+        .map(|(branch, tip)| StackSubmissionObservedTip {
             branch_name: (*branch).to_string(),
             tip: tip.clone(),
         })
@@ -153,7 +154,7 @@ fn at(number: u8) -> StackSubmissionRemoteTip {
     StackSubmissionRemoteTip::AtOid { oid: oid(number) }
 }
 
-fn all_absent() -> Vec<ObservedRemoteBranchTip> {
+fn all_absent() -> Vec<StackSubmissionObservedTip> {
     tips(&[
         (A, StackSubmissionRemoteTip::Absent),
         (B, StackSubmissionRemoteTip::Absent),
@@ -161,13 +162,13 @@ fn all_absent() -> Vec<ObservedRemoteBranchTip> {
     ])
 }
 
-fn no_push() -> Vec<ObservedRemoteBranchTip> {
+fn no_push() -> Vec<StackSubmissionObservedTip> {
     tips(&[(A, at(PR_A as u8)), (B, at(PR_B as u8)), (C, at(PR_C as u8))])
 }
 
 fn plan(
     steps: Vec<StackProviderSyncStep>,
-    observations: Vec<ObservedRemoteBranchTip>,
+    observations: Vec<StackSubmissionObservedTip>,
 ) -> shared_types::StackSubmissionPreview {
     plan_stack_submission(
         &validated(REPOSITORY_IDENTITY),
@@ -384,9 +385,24 @@ fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
         &validated,
         &projection(),
         &sync(Vec::new()),
-        &preview
+        &preview,
+        REMOTE
     )
     .is_ok());
+    fixture.local.remote(OTHER_REMOTE, fixture.remote.path().to_str().unwrap()).unwrap();
+    let mut wrong_remote = preview.clone();
+    wrong_remote.remote_name = OTHER_REMOTE.to_string();
+    assert!(matches!(
+        verify_submission_preview_is_current(
+            repo_path,
+            &validated,
+            &projection(),
+            &sync(Vec::new()),
+            &wrong_remote,
+            REMOTE
+        ),
+        Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
+    ));
     let trunk = StackSubmissionAction::LeasePush {
         layer: shared_types::StackSubmissionLayer {
             branch_name: MAIN.to_string(),
@@ -403,7 +419,8 @@ fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
             &validated,
             &projection(),
             &sync(Vec::new()),
-            &tampered
+            &tampered,
+            REMOTE
         ),
         Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
     ));
@@ -415,7 +432,8 @@ fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
             &validated,
             &projection(),
             &sync(Vec::new()),
-            &tampered
+            &tampered,
+            REMOTE
         ),
         Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
     ));
@@ -427,7 +445,8 @@ fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
             &validated,
             &projection(),
             &sync(Vec::new()),
-            &tampered
+            &tampered,
+            REMOTE
         ),
         Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
     ));
@@ -449,7 +468,8 @@ fn preview_refuses_tampered_trunk_extra_and_reordered_actions() {
             &validated,
             &projection(),
             &sync(Vec::new()),
-            &tampered
+            &tampered,
+            REMOTE
         ),
         Err(Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } })
     ));
@@ -479,7 +499,8 @@ fn preview_is_stale_when_a_local_layer_tip_moved() {
         &validated,
         &projection(),
         &sync(Vec::new()),
-        &preview
+        &preview,
+        REMOTE
     )
     .is_ok());
     let tree = fixture.local.find_commit(root).unwrap().tree().unwrap();
@@ -503,6 +524,7 @@ fn preview_is_stale_when_a_local_layer_tip_moved() {
         &projection(),
         &sync(Vec::new()),
         &preview,
+        REMOTE,
     )
     .unwrap_err();
     assert!(matches!(

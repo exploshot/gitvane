@@ -1,15 +1,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use git_engine::{
-    reconcile_stack, stack_navigation_view, validate_stack, validate_stack_membership, BlockedJoin,
-    CommitAncestry, JoinGateQuery, JoinMergeGate, ValidatedStack, STACK_MAX_EDGES, STACK_MAX_NODES,
+    plan_stack_submission, reconcile_stack, stack_navigation_view, validate_stack,
+    validate_stack_membership, BlockedJoin, ChangeRequestKey, CommitAncestry, JoinGateQuery,
+    JoinMergeGate, ProviderRepositoryKey, StackProviderSyncPlan, StackProviderSyncStep,
+    ValidatedStack, STACK_MAX_EDGES, STACK_MAX_NODES,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     ObservedBranchTip, Stack, StackEdge, StackId, StackMergeKind, StackMergedParent,
     StackNativeChainOverride, StackNavigationLink, StackNode, StackNodeOutcome, StackProvenance,
-    StackProviderBinding, STACK_SCHEMA_VERSION,
+    StackProviderBinding, StackProviderProjection, StackSubmissionObservedTip,
+    StackSubmissionRemoteTip, STACK_SCHEMA_VERSION,
 };
 use specta::{DataType, Generics, Type, TypeMap};
 
@@ -33,6 +36,8 @@ const GHOST_BRANCH: &str = "stack/ghost";
 
 const STACK_ONE: &str = "stack-one";
 const STACK_TWO: &str = "stack-two";
+const SUBMISSION_REMOTE_FIXTURE: &str = "origin";
+const SUBMISSION_STACK_NUMBER_FIXTURE: u64 = 1;
 const REPOSITORY_ONE: &str = "directory:1:1";
 const REPOSITORY_TWO: &str = "directory:1:2";
 const FOREIGN_TOOL: &str = "graphite";
@@ -65,6 +70,8 @@ const NAV_BODY_SIZE_FIXTURE: usize = 65_536;
 const NAV_BODY_MAX_FIXTURE: usize = 60_000;
 const NAV_POSITION_INDEX_FIXTURE: u32 = 5;
 const NAV_POSITION_COUNT_FIXTURE: u32 = 3;
+const EXECUTOR_OWNED_VARIANTS: &[(&str, usize)] =
+    &[("StackSubmissionInterrupted", 84), ("StackSubmissionProviderAccountUnavailable", 85)];
 
 fn oid(seed: u8) -> String {
     format!("{:040x}", u128::from(seed) + 1)
@@ -218,6 +225,70 @@ fn rejection(error: Error) -> StackRejection {
         Error::Stack { reason } => reason,
         other => panic!("expected a stack rejection: {other:?}"),
     }
+}
+
+fn submission_rejections() -> Vec<StackRejection> {
+    let candidate =
+        stack(vec![node(BRANCH_A, A_SEED)], vec![edge(BRANCH_A, TRUNK, TRUNK_SEED, true)]);
+    let validated = validate_stack(&candidate, &ancestry()).unwrap();
+    let projection = StackProviderProjection {
+        stack_id: candidate.id.clone(),
+        native_chains: Vec::new(),
+        base_chains: Vec::new(),
+        change_request_bases: Vec::new(),
+        unprojected_edges: Vec::new(),
+        rejected_overrides: Vec::new(),
+    };
+    let current_sync = StackProviderSyncPlan {
+        steps: Vec::new(),
+        native_fallbacks: Vec::new(),
+        rejections: Vec::new(),
+    };
+    let observations = [StackSubmissionObservedTip {
+        branch_name: BRANCH_A.to_string(),
+        tip: StackSubmissionRemoteTip::AtOid { oid: oid(A_SEED) },
+    }];
+    let empty = plan_stack_submission(
+        &validated,
+        &projection,
+        &current_sync,
+        SUBMISSION_REMOTE_FIXTURE,
+        &observations,
+    )
+    .expect_err("an unchanged stack has no submission actions");
+    let unbound_sync = StackProviderSyncPlan {
+        steps: vec![StackProviderSyncStep::AddToNativeStack {
+            pull_request: ChangeRequestKey {
+                repository: ProviderRepositoryKey {
+                    provider: ProviderKind::GitHub,
+                    remote_repository_id: REMOTE_REPOSITORY_ONE.to_string(),
+                },
+                number: CHANGE_REQUEST_ONE,
+            },
+            stack_number: SUBMISSION_STACK_NUMBER_FIXTURE,
+        }],
+        native_fallbacks: Vec::new(),
+        rejections: Vec::new(),
+    };
+    let unbound = plan_stack_submission(
+        &validated,
+        &projection,
+        &unbound_sync,
+        SUBMISSION_REMOTE_FIXTURE,
+        &observations,
+    )
+    .expect_err("unbound change requests cannot be submitted");
+    let mut stale_projection = projection;
+    stale_projection.stack_id = StackId::new(STACK_TWO.to_string());
+    let stale = plan_stack_submission(
+        &validated,
+        &stale_projection,
+        &current_sync,
+        SUBMISSION_REMOTE_FIXTURE,
+        &observations,
+    )
+    .expect_err("a projection for another stack is stale");
+    [empty, stale, unbound].into_iter().map(rejection).collect()
 }
 
 fn rejection_of(candidate: &Stack) -> StackRejection {
@@ -1327,6 +1398,9 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
     for candidate in &engine_stacks {
         reasons.push(rejection_of(candidate));
     }
+    let submission = submission_rejections();
+    assert_eq!(submission.len(), 3);
+    reasons.extend(submission);
     let shared = [
         stack_of(STACK_ONE, REPOSITORY_ONE, vec![node(BRANCH_A, A_SEED)], Vec::new()),
         stack_of(STACK_TWO, REPOSITORY_ONE, vec![node(BRANCH_A, A_SEED)], Vec::new()),
@@ -1340,9 +1414,18 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
     ));
 
     let ordinals: BTreeSet<usize> = reasons.iter().map(rejection_ordinal).collect();
+    assert_eq!(EXECUTOR_OWNED_VARIANTS.len(), 2);
+    let executor_owned: BTreeSet<usize> =
+        EXECUTOR_OWNED_VARIANTS.iter().map(|(_, ordinal)| *ordinal).collect();
+    assert_eq!(executor_owned.len(), EXECUTOR_OWNED_VARIANTS.len());
+    assert!(ordinals.is_disjoint(&executor_owned));
     assert!(!reasons.is_empty(), "every fixture must produce a rejection");
     assert_eq!(ordinals.len(), reasons.len(), "each fixture must reach a distinct variant");
-    assert_eq!(ordinals.len(), stack_rejection_variant_count(), "reached: {ordinals:?}");
+    assert_eq!(
+        ordinals.len() + executor_owned.len(),
+        stack_rejection_variant_count(),
+        "reached: {ordinals:?}, executor-owned: {executor_owned:?}"
+    );
 }
 
 #[test]

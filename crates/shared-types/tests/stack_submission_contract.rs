@@ -2,9 +2,10 @@ use serde::{de::DeserializeOwned, Serialize};
 use serde_json::{json, Map, Value};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
-    ConfirmStackSubmissionRequest, StackId, StackOperationId, StackProjectedBase,
-    StackProjectedChain, StackProviderBinding, StackProviderProjection, StackStepAction,
-    StackStepState, StackSubmissionAction, StackSubmissionLayer, StackSubmissionObservedTip,
+    ChangeRequestKey, ConfirmStackSubmissionRequest, ProviderRepositoryKey, StackId,
+    StackOperationId, StackProjectedBase, StackProjectedChain, StackProviderBinding,
+    StackProviderProjection, StackProviderSyncStep, StackStepAction, StackStepState,
+    StackSubmissionAction, StackSubmissionLayer, StackSubmissionObservedTip,
     StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
     StackSubmissionReceipt, StackSubmissionRejection, StackSubmissionRemoteTip,
     StackSubmissionUncertainDelivery,
@@ -76,7 +77,16 @@ fn preview() -> StackSubmissionPreview {
             branch_name: "topic-11".into(),
             tip: StackSubmissionRemoteTip::Absent,
         }],
-        provider_sync_steps: vec![],
+        provider_sync_steps: vec![StackProviderSyncStep::UnstackPullRequest {
+            pull_request: ChangeRequestKey {
+                repository: ProviderRepositoryKey {
+                    provider: ProviderKind::GitHub,
+                    remote_repository_id: "repo-1".into(),
+                },
+                number: 11,
+            },
+            stack_number: 7,
+        }],
         planned_actions: actions(),
         provider_projection: StackProviderProjection {
             stack_id,
@@ -213,7 +223,14 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
                 }
             ],
             "observedRemoteTips": [{ "branchName": "topic-11", "tip": { "kind": "absent" } }],
-            "providerSyncSteps": [],
+            "providerSyncSteps": [{
+                "kind": "unstackPullRequest",
+                "pullRequest": {
+                    "repository": { "provider": "gitHub", "remoteRepositoryId": "repo-1" },
+                    "number": 11
+                },
+                "stackNumber": 7
+            }],
             "plannedActions": expected_actions,
             "providerProjection": {
                 "stackId": "stack-1",

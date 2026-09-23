@@ -2,8 +2,7 @@ use std::{collections::BTreeSet, io::Write, path::Path};
 
 use git2::{Buf, Direction, ErrorCode, Oid, Remote, RemoteRedirect, Repository};
 use shared_errors::{Error, StackRejection};
-pub use shared_types::StackSubmissionObservedTip as ObservedRemoteBranchTip;
-use shared_types::{StackSubmissionLayer, StackSubmissionRemoteTip};
+use shared_types::{StackSubmissionLayer, StackSubmissionObservedTip, StackSubmissionRemoteTip};
 
 use crate::{
     credentials::{CredentialSource, RemoteIntent},
@@ -37,19 +36,12 @@ pub enum SubmissionLeasePushOutcome {
     Rejected { observed_remote_tip: StackSubmissionRemoteTip },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SubmissionLeaseDecision {
-    Push,
-    AlreadyApplied,
-    Rejected { observed_remote_tip: StackSubmissionRemoteTip },
-}
-
 pub fn observe_remote_branch_tips(
     repo_path: &str,
     remote_name: &str,
     branch_names: &[String],
     source: &dyn CredentialSource,
-) -> Result<Vec<ObservedRemoteBranchTip>, Error> {
+) -> Result<Vec<StackSubmissionObservedTip>, Error> {
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(remote_name)?;
     if branch_names.len() > STACK_MAX_NODES {
@@ -83,7 +75,7 @@ pub fn observe_remote_branch_tips(
     Ok(branch_names
         .iter()
         .zip(&branch_refs)
-        .map(|(branch_name, branch_ref)| ObservedRemoteBranchTip {
+        .map(|(branch_name, branch_ref)| StackSubmissionObservedTip {
             branch_name: branch_name.clone(),
             tip: remote_tip(
                 heads.iter().find(|head| head.name() == branch_ref).map(|head| head.oid()),
@@ -151,14 +143,14 @@ pub fn decide_submission_lease(
     local_oid: Oid,
     expected_oid: Option<Oid>,
     observed_oid: Option<Oid>,
-) -> SubmissionLeaseDecision {
+) -> PushDecision {
     if observed_oid == Some(local_oid) {
-        return SubmissionLeaseDecision::AlreadyApplied;
+        return PushDecision::AlreadyApplied;
     }
     if observed_oid == expected_oid {
-        return SubmissionLeaseDecision::Push;
+        return PushDecision::Push;
     }
-    SubmissionLeaseDecision::Rejected { observed_remote_tip: remote_tip(observed_oid) }
+    PushDecision::LeaseMismatch
 }
 
 fn lease_push_over_network(
@@ -170,11 +162,7 @@ fn lease_push_over_network(
     source: &dyn CredentialSource,
 ) -> Result<SubmissionLeasePushOutcome, Error> {
     match force_push_ref_under_lease(remote, source, branch_ref, local_oid, |observed_oid| {
-        Ok(match decide_submission_lease(local_oid, expected_oid, observed_oid) {
-            SubmissionLeaseDecision::Push => PushDecision::Push,
-            SubmissionLeaseDecision::AlreadyApplied => PushDecision::AlreadyApplied,
-            SubmissionLeaseDecision::Rejected { .. } => PushDecision::LeaseMismatch,
-        })
+        Ok(decide_submission_lease(local_oid, expected_oid, observed_oid))
     })? {
         AdvertisedPush::Applied => Ok(SubmissionLeasePushOutcome::Pushed),
         AdvertisedPush::AlreadyApplied => Ok(SubmissionLeasePushOutcome::AlreadyApplied),
@@ -211,13 +199,15 @@ fn lease_push_to_filesystem(
     transaction.lock_ref(branch_ref).map_err(|err| git_err(OP_LOCK_REMOTE_REF, err))?;
     let observed_oid = filesystem_ref_oid(&remote_repo, branch_ref)?;
     match decide_submission_lease(local_oid, expected_oid, observed_oid) {
-        SubmissionLeaseDecision::AlreadyApplied => {
+        PushDecision::AlreadyApplied => {
             return Ok(SubmissionLeasePushOutcome::AlreadyApplied);
         }
-        SubmissionLeaseDecision::Rejected { observed_remote_tip } => {
-            return Ok(SubmissionLeasePushOutcome::Rejected { observed_remote_tip });
+        PushDecision::LeaseMismatch => {
+            return Ok(SubmissionLeasePushOutcome::Rejected {
+                observed_remote_tip: remote_tip(observed_oid),
+            });
         }
-        SubmissionLeaseDecision::Push => {}
+        PushDecision::Push => {}
     }
     transfer_objects(repo, &remote_repo, remote_path, local_oid)?;
     transaction

@@ -740,7 +740,8 @@ fn record_push_status(
     rejections.set(bounded_push_rejections(recorded));
 }
 
-pub(crate) enum PushDecision {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PushDecision {
     Push,
     AlreadyApplied,
     LeaseMismatch,

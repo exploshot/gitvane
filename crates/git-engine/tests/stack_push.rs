@@ -9,8 +9,8 @@ use common::{bare_remote::BareRemoteFixture, test_signature};
 use git2::{Oid, Repository};
 use git_engine::{
     decide_submission_lease, lease_push_submission_layer, observe_remote_branch_tips,
-    CredentialRequest, CredentialSource, GitCredential, SubmissionLeaseDecision,
-    SubmissionLeasePushOutcome, STACK_MAX_NODES,
+    CredentialRequest, CredentialSource, GitCredential, PushDecision, SubmissionLeasePushOutcome,
+    STACK_MAX_NODES,
 };
 use shared_errors::{Error, Result, StackRejection};
 use shared_types::{StackSubmissionLayer, StackSubmissionRemoteTip};
@@ -261,7 +261,7 @@ fn create_only_lease_rejects_when_the_remote_branch_already_exists() {
 }
 
 #[test]
-fn resuming_an_already_applied_lease_reports_pushed_without_rewriting_the_remote() {
+fn resuming_an_already_applied_lease_reports_already_applied_without_rewriting_the_remote() {
     let fixture = BareRemoteFixture::new(RESUME_FIXTURE);
     let previous = publish(&fixture, &[BRANCH_A])[0];
     let restacked = restack(&fixture, BRANCH_A);
@@ -389,22 +389,16 @@ fn lease_decision_refuses_changed_and_absent_advertisements() {
     let local = Oid::from_str(&"1".repeat(40)).unwrap();
     let expected = Oid::from_str(&"2".repeat(40)).unwrap();
     let changed = Oid::from_str(&"3".repeat(40)).unwrap();
-    assert_eq!(
-        decide_submission_lease(local, Some(expected), Some(expected)),
-        SubmissionLeaseDecision::Push
-    );
+    assert_eq!(decide_submission_lease(local, Some(expected), Some(expected)), PushDecision::Push);
     assert_eq!(
         decide_submission_lease(local, Some(expected), Some(local)),
-        SubmissionLeaseDecision::AlreadyApplied
+        PushDecision::AlreadyApplied
     );
     assert_eq!(
         decide_submission_lease(local, Some(expected), Some(changed)),
-        SubmissionLeaseDecision::Rejected { observed_remote_tip: at(changed) }
+        PushDecision::LeaseMismatch
     );
-    assert_eq!(
-        decide_submission_lease(local, Some(expected), None),
-        SubmissionLeaseDecision::Rejected { observed_remote_tip: StackSubmissionRemoteTip::Absent }
-    );
+    assert_eq!(decide_submission_lease(local, Some(expected), None), PushDecision::LeaseMismatch);
 }
 
 #[test]

@@ -118,9 +118,9 @@ pub use remotes::{
     capture_remote_tracking_snapshot, delete_remote_branch, delete_remote_branch_with_checkpoint,
     fetch_missing_review_commits, fetch_remote, fetch_remote_with_checkpoint, list_remotes,
     missing_review_commits, push_branch, push_branch_with_checkpoint, DeleteRemoteBranchOutcome,
-    DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome, PushRequest, RefUpdate,
-    RemoteEntry, RemoteTrackingSnapshot, RemoteTrackingSnapshotOutcome, ReviewCommitFetch,
-    TransportCheckpointPhase,
+    DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision, PushOutcome, PushRequest,
+    RefUpdate, RemoteEntry, RemoteTrackingSnapshot, RemoteTrackingSnapshotOutcome,
+    ReviewCommitFetch, TransportCheckpointPhase,
 };
 pub use repository::repository_identity;
 pub use reset::{reset_branch, reset_hard_consequence};
@@ -135,7 +135,7 @@ pub use review_diff::{
 };
 pub use stack_push::{
     decide_submission_lease, lease_push_submission_layer, observe_remote_branch_tips,
-    ObservedRemoteBranchTip, SubmissionLeaseDecision, SubmissionLeasePushOutcome,
+    SubmissionLeasePushOutcome,
 };
 pub use stack_submission::{plan_stack_submission, verify_submission_preview_is_current};
 pub use staging::{discard_hunk, ignore_file, stage_file, stage_hunk, unstage_file, unstage_hunk};

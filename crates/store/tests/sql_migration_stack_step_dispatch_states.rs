@@ -275,14 +275,14 @@ fn stack_step_dispatch_states_carry_legacy_rows_through_up_and_down() {
     connection.revert_last_migration(MIGRATIONS).expect("revert dispatch states");
     seed_stack(&mut connection);
     let steps = vec![
-        stack_step(0, "feature", StoredStackStepState::Pending),
+        stack_step(0, "feature-a", StoredStackStepState::Pending),
         stack_step_resolved(
             1,
             "feature",
             StoredStackStepState::Applied,
             StoredStackResolutionTier::SyntheticAnchor,
         ),
-        stack_step(2, "feature", StoredStackStepState::Failed),
+        stack_step(2, "feature-c", StoredStackStepState::Failed),
     ];
     let expected_population = steps.len();
     let mut operation = stack_operation(
@@ -292,6 +292,11 @@ fn stack_step_dispatch_states_carry_legacy_rows_through_up_and_down() {
         steps,
     );
     operation.kind = StoredStackOperationKind::Submit;
+    operation.steps[0].action = StoredStackStepAction::Push {
+        remote_name: "origin".to_string(),
+        expected_remote_oid: None,
+        new_oid: "a".repeat(40),
+    };
     operation.steps[1].action = StoredStackStepAction::LeasePush {
         remote_name: "origin".to_string(),
         layer: StackSubmissionLayer {
@@ -300,6 +305,11 @@ fn stack_step_dispatch_states_carry_legacy_rows_through_up_and_down() {
             provider_binding: None,
         },
         lease_fence: StackSubmissionRemoteTip::Absent,
+    };
+    operation.steps[2].action = StoredStackStepAction::Push {
+        remote_name: "origin".to_string(),
+        expected_remote_oid: None,
+        new_oid: "c".repeat(40),
     };
     store::begin_stack_operation(&mut connection, &operation).expect("legacy rows seeded");
     diesel::sql_query(

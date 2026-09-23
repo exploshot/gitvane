@@ -21,6 +21,9 @@ STOP_SECONDS = 3
 OUTPUT_CHUNK_BYTES = 65536
 RED = 'GATE RED'
 STALLED = 'GATE STALLED'
+ROOT = Path(__file__).resolve().parents[2]
+GIT_HOOKS_PATH = Path('.claude/hooks/git')
+EXECUTABLE_GIT_MODE = '100755'
 NIX_RECOVERY = ('sudo launchctl kickstart -k system/systems.determinate.nix-daemon'
                 if sys.platform == 'darwin' else 'sudo systemctl restart nix-daemon')
 
@@ -92,9 +95,41 @@ def engine_check(engine, docker_host):
     return f'Dagger engine address {engine!r} is unsupported; recover: set _EXPERIMENTAL_DAGGER_RUNNER_HOST to a reachable engine'
 
 
+def hook_index_check(root=ROOT):
+    hooks_dir = root / GIT_HOOKS_PATH
+    try:
+        hooks = {str(path.relative_to(root)) for path in hooks_dir.iterdir() if path.is_file()}
+        result = subprocess.run(['git', 'ls-files', '-s', '-z', '--', str(GIT_HOOKS_PATH)],
+                                cwd=root, capture_output=True, check=True)
+    except (OSError, subprocess.CalledProcessError) as error:
+        return f'Cannot inspect tracked git hooks at {hooks_dir} ({error})'
+    if not hooks:
+        return f'No git hooks found under {GIT_HOOKS_PATH}; expected at least one'
+    modes = {}
+    for entry in result.stdout.split(b'\0'):
+        if not entry:
+            continue
+        try:
+            metadata, path = entry.split(b'\t', 1)
+            mode, _, stage = metadata.decode('ascii').split(' ')
+            name = os.fsdecode(path)
+        except (ValueError, UnicodeDecodeError) as error:
+            return f'Cannot parse tracked git hook mode ({error})'
+        if Path(name).parent == GIT_HOOKS_PATH:
+            if stage != '0':
+                return f'Git hook {name} has unresolved index stage {stage}'
+            modes[name] = mode
+    if set(modes) != hooks:
+        return f'Git hook index mismatch under {GIT_HOOKS_PATH}: working files {sorted(hooks)}, tracked files {sorted(modes)}'
+    for name, mode in sorted(modes.items()):
+        if mode != EXECUTABLE_GIT_MODE:
+            return f'Git hook {name} has tracked mode {mode}; expected {EXECUTABLE_GIT_MODE}; fix: git update-index --chmod=+x {name}'
+    return None
+
+
 def preflight(args):
     try:
-        failure = nix_check() or engine_check(args.engine, args.docker_host)
+        failure = hook_index_check() or nix_check() or engine_check(args.engine, args.docker_host)
     except (OSError, subprocess.SubprocessError, ValueError) as error:
         failure = f'Gate preflight failed ({error}); recover: check the Nix daemon and Dagger engine'
     if failure:

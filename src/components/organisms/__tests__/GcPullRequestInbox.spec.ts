@@ -152,7 +152,10 @@ describe('GcPullRequestInbox', () => {
       connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored',
       state: { kind: 'failed', reason: { provider: cause } }, lastCompleteAt: 1,
     } as unknown as PrInboxAccountStatus
-    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, [providerFailure])))
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, [
+      providerFailure,
+      { ...providerFailure },
+    ])))
 
     const wrapper = await mountInbox()
     const failures = wrapper.findAll('[data-ui="pr-inbox.failed"]')

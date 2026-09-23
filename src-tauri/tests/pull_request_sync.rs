@@ -57,7 +57,7 @@ const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
 
 #[test]
-fn sync_failure_classification_preserves_meaningful_failures_and_redacts_unclassified_details() {
+fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_details() {
     let authentication = Error::Authentication { host: "github.com".to_owned(), username: None };
     assert_eq!(
         classify_error_to_sync_failure(&authentication),
@@ -86,6 +86,16 @@ fn sync_failure_classification_preserves_meaningful_failures_and_redacts_unclass
             Some(503),
             "provider 'github' returned HTTP 503: service unavailable",
         )
+    );
+    let provider_response_failure = classify_error_to_sync_failure(&provider_response);
+    let provider_response_cause = provider_response_failure
+        .provider_cause()
+        .expect("provider response classification carries a typed cause");
+    assert_eq!(provider_response_cause.code(), PROVIDER_RESPONSE_FAILURE_CODE);
+    assert_eq!(provider_response_cause.status_code(), Some(503));
+    assert_eq!(
+        provider_response_cause.message(),
+        "provider 'github' returned HTTP 503: service unavailable"
     );
 
     let provider =

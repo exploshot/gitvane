@@ -1,0 +1,1096 @@
+use crate::error::refusal::{IpcRefusal, IpcStackRefusal};
+use crate::error::IpcErrorCode;
+use crate::provider_commands::Adapter;
+use shared_types::provider::{ProviderKind, ProviderRequestState};
+use shared_types::{
+    StackId, StackNode, StackProvenance, StackSubmissionLayer, StackSubmissionRemoteTip,
+};
+
+use super::*;
+
+const STACK_ID: &str = "submission-test-stack";
+const ACCOUNT_ID: &str = "unconnected-account";
+const REMOTE_ID: &str = "42";
+const BRANCH: &str = "stack/one";
+const OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+fn stack() -> Stack {
+    Stack {
+        id: StackId::new(STACK_ID.to_string()),
+        repository_identity: "fixture-repository".to_string(),
+        trunk_branch: "main".to_string(),
+        schema_version: shared_types::STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![StackNode {
+            branch_name: BRANCH.to_string(),
+            tip_oid: OID.to_string(),
+            provider_binding: Some(StackProviderBinding {
+                provider: ProviderKind::GitHub,
+                account_id: ACCOUNT_ID.to_string(),
+                remote_repository_id: REMOTE_ID.to_string(),
+                change_request_number: 1,
+                last_seen_head_oid: OID.to_string(),
+                target_branch: "main".to_string(),
+                state: ProviderRequestState::Open,
+            }),
+        }],
+        edges: Vec::new(),
+        native_chain_overrides: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn preview_refuses_a_binding_whose_account_is_not_connected() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let provider = ProviderService::new(Arc::clone(&store), Arc::clone(&store)).unwrap();
+    let error = match bound_repositories(&store, &provider, &stack()).await {
+        Ok(_) => panic!("unconnected account was accepted"),
+        Err(error) => IpcError::from(error),
+    };
+    assert_eq!(error.code, IpcErrorCode::Stack);
+    assert_eq!(
+        error.refusal,
+        Some(IpcRefusal::Stack {
+            reason: IpcStackRefusal::StackSubmissionProviderAccountUnavailable,
+        })
+    );
+}
+
+#[tokio::test]
+async fn confirm_terminalizes_an_orphaned_dispatching_step_as_uncertain_and_refuses_once() {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let id = StackOperationId::new(store::RecordId::generate().unwrap().as_str().to_string());
+    let operation = StackOperation {
+        id: id.clone(),
+        stack_id: StackId::new(STACK_ID.to_string()),
+        kind: StackOperationKind::Submit,
+        state: StackOperationState::Running,
+        steps: vec![StackOperationStep {
+            ordinal: 0,
+            branch_name: BRANCH.to_string(),
+            action: StackStepAction::LeasePush {
+                remote_name: "origin".to_string(),
+                layer: StackSubmissionLayer {
+                    branch_name: BRANCH.to_string(),
+                    tip_oid: OID.to_string(),
+                    provider_binding: None,
+                },
+                lease_fence: StackSubmissionRemoteTip::Absent,
+            },
+            state: StackStepState::Pending,
+            resolution: None,
+        }],
+        merge_base_collapses: Vec::new(),
+        created_at_unix_ms: 1,
+        updated_at_unix_ms: 1,
+    };
+    let fixture_stack = stack();
+    let check_store = Arc::clone(&store);
+    let check_id = id.clone();
+    let first = tokio::task::spawn_blocking(move || {
+        let mut journal = SqlStackOperationJournal::new(
+            Arc::clone(&check_store),
+            fixture_stack.repository_identity.clone(),
+        );
+        journal.begin(&operation).unwrap();
+        journal.set_step_state(&check_id, 0, StackStepState::Dispatching, 2).unwrap();
+        let error =
+            terminalize_orphan(&check_store, &fixture_stack.repository_identity, &fixture_stack)
+                .unwrap_err();
+        IpcError::from(error)
+    })
+    .await
+    .unwrap();
+    assert_eq!(first.code, IpcErrorCode::Stack);
+    assert_eq!(
+        first.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::StackSubmissionInterrupted })
+    );
+    let stored = store
+        .find_stack_operation(
+            store::RecordId::parse(id.as_str()).unwrap(),
+            "fixture-repository".to_string(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let terminal = stored_stack_operation_to_dto(stored).unwrap();
+    assert!(matches!(terminal.state, StackOperationState::Failed { .. }));
+    assert_eq!(terminal.steps.len(), 1);
+    assert_eq!(terminal.steps[0].state, StackStepState::Uncertain);
+    let retry_store = Arc::clone(&store);
+    tokio::task::spawn_blocking(move || {
+        terminalize_orphan(&retry_store, "fixture-repository", &stack()).unwrap();
+    })
+    .await
+    .unwrap();
+}
+
+struct NoNetworkCredentials;
+
+impl CredentialSource for NoNetworkCredentials {
+    fn credential(
+        &self,
+        request: &git_engine::CredentialRequest,
+    ) -> shared_errors::Result<git_engine::GitCredential> {
+        Err(Error::MissingCredential {
+            host: request.remote().host().to_string(),
+            username: request.username_from_url().map(str::to_string),
+        })
+    }
+}
+
+fn git(path: &std::path::Path, args: &[&str]) -> String {
+    let output = std::process::Command::new("git").arg("-C").arg(path).args(args).output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    String::from_utf8(output.stdout).unwrap().trim().to_string()
+}
+
+struct BareRemoteFixture {
+    _directory: tempfile::TempDir,
+    local: std::path::PathBuf,
+    remote: std::path::PathBuf,
+    layers: Vec<StackSubmissionLayer>,
+}
+
+impl BareRemoteFixture {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().unwrap();
+        let local = directory.path().join("local");
+        let remote = directory.path().join("remote.git");
+        std::fs::create_dir(&local).unwrap();
+        std::fs::create_dir(&remote).unwrap();
+        git(&remote, &["init", "--bare"]);
+        git(&local, &["init", "-b", "main"]);
+        git(&local, &["config", "user.name", "Fixture"]);
+        git(&local, &["config", "user.email", "fixture@example.test"]);
+        std::fs::write(local.join("main.txt"), "main\n").unwrap();
+        git(&local, &["add", "."]);
+        git(&local, &["commit", "-m", "main"]);
+        git(&local, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        git(&local, &["push", "origin", "main"]);
+        let mut layers = Vec::new();
+        for name in ["stack/a", "stack/b", "stack/c"] {
+            git(&local, &["checkout", "-b", name]);
+            std::fs::write(local.join(format!("{}.txt", name.replace('/', "-"))), name).unwrap();
+            git(&local, &["add", "."]);
+            git(&local, &["commit", "-m", name]);
+            layers.push(StackSubmissionLayer {
+                branch_name: name.to_string(),
+                tip_oid: git(&local, &["rev-parse", "HEAD"]),
+                provider_binding: None,
+            });
+        }
+        git(&local, &["checkout", "main"]);
+        Self { _directory: directory, local, remote, layers }
+    }
+
+    fn remote_tip(&self, branch: &str) -> Option<String> {
+        let output = std::process::Command::new("git")
+            .arg("--git-dir")
+            .arg(&self.remote)
+            .args(["rev-parse", "--verify", &format!("refs/heads/{branch}")])
+            .output()
+            .unwrap();
+        if output.status.success() {
+            Some(String::from_utf8(output.stdout).unwrap().trim().to_string())
+        } else {
+            None
+        }
+    }
+
+    fn advance_second_from_other_clone(&self) -> String {
+        let other = self._directory.path().join("other");
+        git(
+            self._directory.path(),
+            &["clone", self.remote.to_str().unwrap(), other.to_str().unwrap()],
+        );
+        git(&other, &["config", "user.name", "Other"]);
+        git(&other, &["config", "user.email", "other@example.test"]);
+        git(&other, &["checkout", "-b", "stack/b", "origin/main"]);
+        std::fs::write(other.join("other.txt"), "other\n").unwrap();
+        git(&other, &["add", "."]);
+        git(&other, &["commit", "-m", "other advances second"]);
+        let oid = git(&other, &["rev-parse", "HEAD"]);
+        git(&other, &["push", "origin", "stack/b"]);
+        oid
+    }
+}
+
+fn empty_preview(
+    layers: Vec<StackSubmissionLayer>,
+    actions: Vec<StackSubmissionAction>,
+) -> StackSubmissionPreview {
+    StackSubmissionPreview {
+        repository_identity: "fixture-repository".to_string(),
+        stack_id: StackId::new(STACK_ID.to_string()),
+        stack_schema_version: shared_types::STACK_SCHEMA_VERSION,
+        trunk_branch: "main".to_string(),
+        remote_name: "origin".to_string(),
+        layers_bottom_to_top: layers,
+        observed_remote_tips: Vec::new(),
+        provider_sync_steps: Vec::new(),
+        planned_actions: actions,
+        provider_projection: shared_types::StackProviderProjection {
+            stack_id: StackId::new(STACK_ID.to_string()),
+            native_chains: Vec::new(),
+            base_chains: Vec::new(),
+            change_request_bases: Vec::new(),
+            unprojected_edges: Vec::new(),
+            rejected_overrides: Vec::new(),
+        },
+    }
+}
+
+fn lease_actions(layers: &[StackSubmissionLayer]) -> Vec<StackSubmissionAction> {
+    layers
+        .iter()
+        .map(|layer| StackSubmissionAction::LeasePush {
+            layer: layer.clone(),
+            lease_fence: StackSubmissionRemoteTip::Absent,
+        })
+        .collect()
+}
+
+#[test]
+fn remote_advanced_by_another_clone_stops_with_both_oids_and_no_further_writes() {
+    let fixture = BareRemoteFixture::new();
+    let other_oid = fixture.advance_second_from_other_clone();
+    let actions = lease_actions(&fixture.layers);
+    let preview = empty_preview(fixture.layers.clone(), actions.clone());
+    let repositories = BoundRepositories::new();
+    let first = run_action(
+        fixture.local.to_str().unwrap(),
+        "origin",
+        &actions[0],
+        None,
+        &preview,
+        &repositories,
+        &NoNetworkCredentials,
+    )
+    .unwrap();
+    assert!(matches!(first, ActionResult::Applied));
+    let second = run_action(
+        fixture.local.to_str().unwrap(),
+        "origin",
+        &actions[1],
+        None,
+        &preview,
+        &repositories,
+        &NoNetworkCredentials,
+    )
+    .unwrap();
+    match second {
+        ActionResult::Rejected(StackSubmissionRejection::LeasePush {
+            layer,
+            lease_fence: StackSubmissionRemoteTip::Absent,
+            observed_remote_tip: StackSubmissionRemoteTip::AtOid { oid },
+        }) => {
+            assert_eq!(layer.tip_oid, fixture.layers[1].tip_oid);
+            assert_eq!(oid, other_oid);
+        }
+        _ => panic!("second layer was not rejected with the observed OID"),
+    }
+    assert_eq!(fixture.remote_tip("stack/a"), Some(fixture.layers[0].tip_oid.clone()));
+    assert_eq!(fixture.remote_tip("stack/b"), Some(other_oid));
+    assert_eq!(fixture.remote_tip("stack/c"), None);
+}
+
+#[tokio::test]
+async fn second_of_three_lease_rejections_reports_the_first_pushed_and_the_third_unattempted() {
+    let (fixture, store, provider, credentials, stack) = prepared_fixture().await;
+    let preview = preview_stack_submission_impl(
+        &store,
+        &provider,
+        &credentials,
+        StackSubmissionPreviewRequest {
+            repo_path: fixture.local.to_str().unwrap().to_string(),
+            stack_id: stack.id,
+        },
+    )
+    .await
+    .unwrap();
+    let other_oid = fixture.advance_second_from_other_clone();
+    let receipt = confirm_stack_submission_impl(
+        None,
+        Arc::clone(&store),
+        provider,
+        credentials,
+        ConfirmStackSubmissionRequest {
+            repo_path: fixture.local.to_str().unwrap().to_string(),
+            preview,
+        },
+        job(4),
+    )
+    .await
+    .unwrap();
+    match receipt.outcome {
+        StackSubmissionOutcome::Rejected {
+            first_rejection:
+                StackSubmissionRejection::LeasePush {
+                    layer,
+                    lease_fence: StackSubmissionRemoteTip::Absent,
+                    observed_remote_tip: StackSubmissionRemoteTip::AtOid { oid },
+                },
+            inconsistent_provider_bindings,
+            unattempted_actions,
+        } => {
+            assert_eq!(layer.tip_oid, fixture.layers[1].tip_oid);
+            assert_eq!(oid, other_oid);
+            assert!(inconsistent_provider_bindings.is_empty());
+            assert_eq!(unattempted_actions.len(), 1);
+            assert!(
+                matches!(&unattempted_actions[0], StackSubmissionAction::LeasePush { layer, .. }
+                if layer.branch_name == fixture.layers[2].branch_name)
+            );
+        }
+        _ => panic!("second layer refusal did not return the expected receipt"),
+    }
+    assert_eq!(fixture.remote_tip("stack/a"), Some(fixture.layers[0].tip_oid.clone()));
+    assert_eq!(fixture.remote_tip("stack/b"), Some(other_oid));
+    assert_eq!(fixture.remote_tip("stack/c"), None);
+}
+
+struct ScriptedProviderTransport {
+    replies: std::sync::Mutex<std::collections::VecDeque<providers::transport::TransportResult>>,
+    requests: std::sync::Mutex<Vec<(reqwest::Method, String)>>,
+    probe: std::sync::Mutex<Option<JournalProbe>>,
+}
+
+struct JournalProbe {
+    store: Arc<store::SqlStore>,
+    operation_id: StackOperationId,
+    repository_identity: String,
+    observed: Arc<std::sync::Mutex<Vec<StackStepState>>>,
+}
+
+impl Clone for JournalProbe {
+    fn clone(&self) -> Self {
+        Self {
+            store: Arc::clone(&self.store),
+            operation_id: self.operation_id.clone(),
+            repository_identity: self.repository_identity.clone(),
+            observed: Arc::clone(&self.observed),
+        }
+    }
+}
+
+impl ScriptedProviderTransport {
+    fn new(replies: Vec<providers::transport::TransportResult>) -> Arc<Self> {
+        Arc::new(Self {
+            replies: std::sync::Mutex::new(replies.into()),
+            requests: std::sync::Mutex::new(Vec::new()),
+            probe: std::sync::Mutex::new(None),
+        })
+    }
+
+    fn requests(&self) -> Vec<(reqwest::Method, String)> {
+        self.requests.lock().unwrap().clone()
+    }
+
+    fn probe(&self, probe: JournalProbe) {
+        *self.probe.lock().unwrap() = Some(probe);
+    }
+}
+
+impl providers::transport::HttpTransport for ScriptedProviderTransport {
+    fn send(&self, request: reqwest::Request) -> providers::transport::ResponseFuture<'_> {
+        Box::pin(async move {
+            let probe = if request.method() == reqwest::Method::PATCH {
+                self.probe.lock().unwrap().clone()
+            } else {
+                None
+            };
+            if let Some(probe) = probe {
+                let stored = probe
+                    .store
+                    .find_stack_operation(
+                        store::RecordId::parse(probe.operation_id.as_str()).unwrap(),
+                        probe.repository_identity,
+                    )
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let operation = stored_stack_operation_to_dto(stored).unwrap();
+                assert!(!operation.steps.is_empty());
+                probe.observed.lock().unwrap().push(operation.steps[0].state);
+            }
+            self.requests
+                .lock()
+                .unwrap()
+                .push((request.method().clone(), request.url().to_string()));
+            self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+        })
+    }
+}
+
+fn provider_response(value: serde_json::Value) -> providers::transport::TransportResult {
+    Ok(providers::transport::HttpResponse {
+        status: reqwest::StatusCode::OK,
+        headers: reqwest::header::HeaderMap::new(),
+        body: serde_json::to_vec(&value).unwrap(),
+    })
+}
+
+fn repository_response() -> providers::transport::TransportResult {
+    provider_response(serde_json::json!({
+        "id": 42,
+        "full_name": "fixture/repository",
+        "fork": false,
+        "default_branch": "main",
+        "html_url": "https://github.com/fixture/repository"
+    }))
+}
+
+fn pull_response(base: &str) -> providers::transport::TransportResult {
+    pull_response_for(base, OID, BRANCH)
+}
+
+fn pull_response_for(
+    base: &str,
+    head_oid: &str,
+    branch: &str,
+) -> providers::transport::TransportResult {
+    provider_response(serde_json::json!({
+        "id": 1, "number": 1, "title": "fixture", "body": "fixture",
+        "state": "open", "draft": false, "user": { "login": "fixture" },
+        "head": { "repo": { "id": 42, "full_name": "fixture/repository" }, "ref": branch, "sha": head_oid },
+        "base": { "repo": { "id": 42, "full_name": "fixture/repository" }, "ref": base, "sha": OID },
+        "html_url": "https://github.com/fixture/repository/pull/1",
+        "created_at": "2026-09-20T12:00:00Z",
+        "updated_at": "2026-09-20T12:00:00Z"
+    }))
+}
+
+fn scripted_repositories(transport: Arc<ScriptedProviderTransport>) -> BoundRepositories {
+    use providers::contract::auth::{ApiToken, AuthScheme, BoundCredential};
+    use providers::contract::identity::{
+        AccountId, AccountScope, Deployment, ProviderInstance, ProviderKind as DomainProviderKind,
+    };
+    use providers::github::GithubAdapter;
+    use providers::transport::{origin::InstanceOrigin, ApiClient};
+    use shared_types::provider::{ProviderAccount, ProviderDeployment};
+
+    let api = InstanceOrigin::parse("https://api.github.com").unwrap();
+    let web = InstanceOrigin::parse("https://github.com").unwrap();
+    let scope = AccountScope::new(
+        ProviderInstance::new(DomainProviderKind::GitHub, Deployment::Cloud, api.clone(), web),
+        AccountId::new("fixture-account").unwrap(),
+    );
+    let credential = BoundCredential::new(
+        scope.clone(),
+        api,
+        AuthScheme::default_for(DomainProviderKind::GitHub),
+        ApiToken::new("fixture-token").unwrap(),
+    )
+    .unwrap();
+    let adapter = Adapter::GitHub(
+        GithubAdapter::new(ApiClient::new(credential, transport).unwrap()).unwrap(),
+    );
+    let connection = Arc::new(Connection::new(
+        ProviderAccount {
+            connection_id: scope.id(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "fixture-account".to_string(),
+            login: "fixture".to_string(),
+            api_origin: "https://api.github.com".to_string(),
+            web_origin: "https://github.com".to_string(),
+            server_version: None,
+        },
+        adapter,
+        true,
+    ));
+    let key = ProviderRepositoryKey {
+        provider: ProviderKind::GitHub,
+        remote_repository_id: REMOTE_ID.to_string(),
+    };
+    let identity = RepositoryIdentity::new(
+        scope,
+        RemoteRepositoryId::new(REMOTE_ID).unwrap(),
+        RepositoryLocator::parse("fixture/repository").unwrap(),
+    );
+    BTreeMap::from([(
+        key,
+        BoundRepository {
+            connection,
+            identity,
+            host: "github.com".to_string(),
+            full_path: "fixture/repository".to_string(),
+        },
+    )])
+}
+
+#[tokio::test]
+async fn provider_readback_mismatch_rejects_and_names_the_inconsistent_pull_requests() {
+    let transport = ScriptedProviderTransport::new(vec![
+        repository_response(),
+        pull_response("main"),
+        repository_response(),
+        provider_response(serde_json::json!({})),
+        repository_response(),
+        pull_response("main"),
+    ]);
+    let repositories = scripted_repositories(Arc::clone(&transport));
+    let binding = stack().nodes[0].provider_binding.clone().unwrap();
+    let action = StackSubmissionAction::RetargetBase {
+        branch_name: BRANCH.to_string(),
+        binding: binding.clone(),
+        projected_base: shared_types::StackProjectedBase {
+            branch_name: BRANCH.to_string(),
+            target_branch: "stack/parent".to_string(),
+        },
+    };
+    let preview = empty_preview(
+        vec![StackSubmissionLayer {
+            branch_name: BRANCH.to_string(),
+            tip_oid: OID.to_string(),
+            provider_binding: Some(binding.clone()),
+        }],
+        vec![action.clone()],
+    );
+    let result = tokio::task::spawn_blocking(move || {
+        run_action(
+            "unused",
+            "origin",
+            &action,
+            None,
+            &preview,
+            &repositories,
+            &NoNetworkCredentials,
+        )
+        .unwrap()
+    })
+    .await
+    .unwrap();
+    let rejection_action = match result {
+        ActionResult::Rejected(StackSubmissionRejection::Provider { action }) => action,
+        _ => panic!("read-back mismatch did not reject the provider action"),
+    };
+    let bindings = inconsistent_bindings(&[], &rejection_action);
+    assert_eq!(bindings.len(), 1);
+    assert_eq!(bindings[0].change_request_number, binding.change_request_number);
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 6);
+    assert_eq!(requests.iter().filter(|(method, _)| *method == reqwest::Method::PATCH).count(), 1);
+}
+
+fn fixture_stack(fixture: &BareRemoteFixture) -> Stack {
+    let main_oid = git(&fixture.local, &["rev-parse", "main"]);
+    let identity = git_engine::repository_identity(fixture.local.to_str().unwrap()).unwrap();
+    let parents = [main_oid, fixture.layers[0].tip_oid.clone(), fixture.layers[1].tip_oid.clone()];
+    let parent_names = ["main", "stack/a", "stack/b"];
+    let edges = fixture
+        .layers
+        .iter()
+        .enumerate()
+        .map(|(index, layer)| shared_types::StackEdge {
+            child_branch: layer.branch_name.clone(),
+            parent_branch: parent_names[index].to_string(),
+            fork_oid: parents[index].clone(),
+            primary: true,
+        })
+        .collect();
+    Stack {
+        id: StackId::new(STACK_ID.to_string()),
+        repository_identity: identity.to_str().unwrap().to_string(),
+        trunk_branch: "main".to_string(),
+        schema_version: shared_types::STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: fixture
+            .layers
+            .iter()
+            .map(|layer| StackNode {
+                branch_name: layer.branch_name.clone(),
+                tip_oid: layer.tip_oid.clone(),
+                provider_binding: None,
+            })
+            .collect(),
+        edges,
+        native_chain_overrides: Vec::new(),
+    }
+}
+
+async fn prepared_fixture(
+) -> (BareRemoteFixture, Arc<store::SqlStore>, Arc<ProviderService>, Arc<dyn CredentialSource>, Stack)
+{
+    let fixture = BareRemoteFixture::new();
+    if crate::desktop_workers::current().is_err() {
+        let _ = crate::desktop_workers::initialize();
+    }
+    crate::desktop_workers::current().unwrap();
+    let admission = dispatch::repository_identity_from_directory(&fixture.local).unwrap();
+    dispatch::grant_repository_identity(
+        admission,
+        &fixture.local,
+        dispatch::GrantSource::UserDialog,
+    )
+    .unwrap();
+    let stack = fixture_stack(&fixture);
+    let store = Arc::new(store::open_app_sql_store(fixture._directory.path()).unwrap());
+    store.write_stack(crate::stack_convert::stack_to_stored(&stack, 1, 1).unwrap()).await.unwrap();
+    let provider = Arc::new(ProviderService::new(Arc::clone(&store), Arc::clone(&store)).unwrap());
+    let credentials: Arc<dyn CredentialSource> = Arc::new(NoNetworkCredentials);
+    (fixture, store, provider, credentials, stack)
+}
+
+fn job(sequence: u32) -> JobId {
+    JobId { query_key: format!("ngg-235-stack-submission-{sequence}"), sequence }
+}
+
+#[tokio::test]
+async fn preview_performs_no_push_and_no_provider_write() {
+    let (fixture, store, provider, credentials, stack) = prepared_fixture().await;
+    let preview = preview_stack_submission_impl(
+        &store,
+        &provider,
+        &credentials,
+        StackSubmissionPreviewRequest {
+            repo_path: fixture.local.to_str().unwrap().to_string(),
+            stack_id: stack.id,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.planned_actions.len(), 3);
+    assert!(preview
+        .planned_actions
+        .iter()
+        .all(|action| matches!(action, StackSubmissionAction::LeasePush { .. })));
+    for layer in &fixture.layers {
+        assert_eq!(fixture.remote_tip(&layer.branch_name), None);
+    }
+}
+
+#[tokio::test]
+async fn confirm_refuses_a_stale_preview_without_any_write() {
+    let (fixture, store, provider, credentials, stack) = prepared_fixture().await;
+    let preview = preview_stack_submission_impl(
+        &store,
+        &provider,
+        &credentials,
+        StackSubmissionPreviewRequest {
+            repo_path: fixture.local.to_str().unwrap().to_string(),
+            stack_id: stack.id,
+        },
+    )
+    .await
+    .unwrap();
+    git(&fixture.local, &["checkout", "stack/a"]);
+    std::fs::write(fixture.local.join("stale.txt"), "stale\n").unwrap();
+    git(&fixture.local, &["add", "."]);
+    git(&fixture.local, &["commit", "-m", "stale preview"]);
+    git(&fixture.local, &["checkout", "main"]);
+    let error = confirm_stack_submission_impl(
+        None,
+        Arc::clone(&store),
+        provider,
+        credentials,
+        ConfirmStackSubmissionRequest {
+            repo_path: fixture.local.to_str().unwrap().to_string(),
+            preview,
+        },
+        job(1),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::Stack);
+    assert_eq!(
+        error.refusal,
+        Some(IpcRefusal::Stack { reason: IpcStackRefusal::StackSubmissionPreviewStale })
+    );
+    for layer in &fixture.layers {
+        assert_eq!(fixture.remote_tip(&layer.branch_name), None);
+    }
+}
+
+#[tokio::test]
+async fn three_layer_submission_pushes_bottom_up_then_retargets_with_verified_tips() {
+    let (fixture, store, provider, credentials, mut stack) = prepared_fixture().await;
+    let top = fixture.layers[2].clone();
+    let mut replies = Vec::new();
+    for _ in 0..2 {
+        replies.extend([
+            repository_response(),
+            pull_response_for("main", &top.tip_oid, &top.branch_name),
+            repository_response(),
+            provider_status(reqwest::StatusCode::NOT_FOUND),
+        ]);
+    }
+    replies.extend([
+        repository_response(),
+        pull_response_for("main", &top.tip_oid, &top.branch_name),
+        repository_response(),
+        provider_response(serde_json::json!({})),
+        repository_response(),
+        pull_response_for("stack/b", &top.tip_oid, &top.branch_name),
+    ]);
+    let transport = ScriptedProviderTransport::new(replies);
+    let repositories = scripted_repositories(Arc::clone(&transport));
+    let connection = Arc::clone(&repositories.values().next().unwrap().connection);
+    let account_id = store::RecordId::generate().unwrap();
+    store
+        .upsert_provider_account(store::ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").unwrap(),
+            remote_account_id: "fixture-account".to_string(),
+            credential_reference: store::CredentialReference::parse("keychain:fixture").unwrap(),
+            login: Some("fixture".to_string()),
+        })
+        .await
+        .unwrap();
+    store
+        .upsert_provider_repository(store::ProviderRepositoryRecord {
+            id: store::RecordId::generate().unwrap(),
+            provider_account_id: account_id.clone(),
+            remote_repository_id: REMOTE_ID.to_string(),
+            display_name: "repository".to_string(),
+            full_path: "fixture/repository".to_string(),
+        })
+        .await
+        .unwrap();
+    let binding = StackProviderBinding {
+        provider: ProviderKind::GitHub,
+        account_id: account_id.as_str().to_string(),
+        remote_repository_id: REMOTE_ID.to_string(),
+        change_request_number: 1,
+        last_seen_head_oid: top.tip_oid.clone(),
+        target_branch: "main".to_string(),
+        state: ProviderRequestState::Open,
+    };
+    stack.nodes[2].provider_binding = Some(binding);
+    store.write_stack(crate::stack_convert::stack_to_stored(&stack, 1, 2).unwrap()).await.unwrap();
+    provider.install_test_connection(connection, account_id).await;
+    let preview = preview_stack_submission_impl(
+        &store,
+        &provider,
+        &credentials,
+        StackSubmissionPreviewRequest {
+            repo_path: fixture.local.to_str().unwrap().to_string(),
+            stack_id: stack.id.clone(),
+        },
+    )
+    .await
+    .unwrap();
+    let receipt = confirm_stack_submission_impl(
+        None,
+        Arc::clone(&store),
+        provider,
+        credentials,
+        ConfirmStackSubmissionRequest {
+            repo_path: fixture.local.to_str().unwrap().to_string(),
+            preview,
+        },
+        job(2),
+    )
+    .await
+    .unwrap();
+    assert_eq!(receipt.outcome, StackSubmissionOutcome::Completed);
+    let stored = store
+        .find_stack_operation(
+            store::RecordId::parse(receipt.operation_id.as_str()).unwrap(),
+            fixture_stack(&fixture).repository_identity,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let operation = stored_stack_operation_to_dto(stored).unwrap();
+    assert_eq!(operation.steps.len(), 4);
+    assert_eq!(
+        operation.steps.iter().map(|step| step.branch_name.as_str()).collect::<Vec<_>>(),
+        vec!["stack/a", "stack/b", "stack/c", "stack/c"]
+    );
+    assert!(operation.steps.iter().all(|step| step.state == StackStepState::Applied));
+    for layer in &fixture.layers {
+        assert_eq!(fixture.remote_tip(&layer.branch_name), Some(layer.tip_oid.clone()));
+    }
+    assert!(matches!(&operation.steps[3].action, StackStepAction::SubmissionRetargetBase { .. }));
+    assert_eq!(
+        transport.requests().iter().filter(|(method, _)| *method == reqwest::Method::PATCH).count(),
+        1
+    );
+    assert_eq!(transport.requests().len(), 14);
+}
+
+fn provider_status(status: reqwest::StatusCode) -> providers::transport::TransportResult {
+    Ok(providers::transport::HttpResponse {
+        status,
+        headers: reqwest::header::HeaderMap::new(),
+        body: b"{}".to_vec(),
+    })
+}
+
+fn retarget_action() -> (StackSubmissionAction, StackSubmissionPreview) {
+    let binding = stack().nodes[0].provider_binding.clone().unwrap();
+    let action = StackSubmissionAction::RetargetBase {
+        branch_name: BRANCH.to_string(),
+        binding: binding.clone(),
+        projected_base: shared_types::StackProjectedBase {
+            branch_name: BRANCH.to_string(),
+            target_branch: "stack/parent".to_string(),
+        },
+    };
+    let preview = empty_preview(
+        vec![StackSubmissionLayer {
+            branch_name: BRANCH.to_string(),
+            tip_oid: OID.to_string(),
+            provider_binding: Some(binding),
+        }],
+        vec![action.clone()],
+    );
+    (action, preview)
+}
+
+async fn journaled_provider_action(
+    transport: Arc<ScriptedProviderTransport>,
+) -> (ActionResult, StackOperation, Vec<StackStepState>) {
+    let directory = tempfile::tempdir().unwrap();
+    let store = Arc::new(store::open_app_sql_store(directory.path()).unwrap());
+    let (action, preview) = retarget_action();
+    let repositories = scripted_repositories(Arc::clone(&transport));
+    let operation_id =
+        StackOperationId::new(store::RecordId::generate().unwrap().as_str().to_string());
+    let operation = operation_for(&preview, operation_id.clone()).unwrap();
+    let observed = Arc::new(std::sync::Mutex::new(Vec::new()));
+    transport.probe(JournalProbe {
+        store: Arc::clone(&store),
+        operation_id: operation_id.clone(),
+        repository_identity: preview.repository_identity.clone(),
+        observed: Arc::clone(&observed),
+    });
+    let execute_store = Arc::clone(&store);
+    let result = tokio::task::spawn_blocking(move || {
+        let mut journal =
+            SqlStackOperationJournal::new(execute_store, preview.repository_identity.clone());
+        journal.begin(&operation).unwrap();
+        let result = execute_one(
+            &mut journal,
+            &operation_id,
+            0,
+            "unused",
+            "origin",
+            &action,
+            None,
+            &preview,
+            &repositories,
+            &NoNetworkCredentials,
+        )
+        .unwrap();
+        if matches!(&result, ActionResult::Uncertain) {
+            journal
+                .transition(
+                    &operation_id,
+                    &StackOperationState::Failed { detail: SUBMISSION_UNCERTAIN.to_string() },
+                    now_unix_ms().unwrap(),
+                )
+                .unwrap();
+        }
+        result
+    })
+    .await
+    .unwrap();
+    let stored = store
+        .find_stack_operation(
+            store::RecordId::parse(operation_id.as_str()).unwrap(),
+            "fixture-repository".to_string(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let operation = stored_stack_operation_to_dto(stored).unwrap();
+    let states = observed.lock().unwrap().clone();
+    (result, operation, states)
+}
+
+#[tokio::test]
+async fn provider_uncertain_write_journals_uncertain_and_stops() {
+    let transport = ScriptedProviderTransport::new(vec![
+        repository_response(),
+        pull_response("main"),
+        repository_response(),
+        provider_status(reqwest::StatusCode::BAD_GATEWAY),
+    ]);
+    let (result, operation, states) = journaled_provider_action(Arc::clone(&transport)).await;
+    assert!(matches!(result, ActionResult::Uncertain));
+    assert_eq!(states, vec![StackStepState::Dispatching]);
+    assert_eq!(operation.steps.len(), 1);
+    assert_eq!(operation.steps[0].state, StackStepState::Uncertain);
+    assert!(matches!(operation.state, StackOperationState::Failed { .. }));
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(requests.iter().filter(|(method, _)| *method == reqwest::Method::PATCH).count(), 1);
+}
+
+#[tokio::test]
+async fn every_write_is_journaled_dispatching_before_it_is_sent() {
+    let transport = ScriptedProviderTransport::new(vec![
+        repository_response(),
+        pull_response("main"),
+        repository_response(),
+        provider_response(serde_json::json!({})),
+        repository_response(),
+        pull_response("stack/parent"),
+    ]);
+    let (result, operation, states) = journaled_provider_action(Arc::clone(&transport)).await;
+    assert!(matches!(result, ActionResult::Applied));
+    assert_eq!(states, vec![StackStepState::Dispatching]);
+    assert_eq!(operation.steps.len(), 1);
+    assert_eq!(operation.steps[0].state, StackStepState::Applied);
+    assert_eq!(
+        transport.requests().iter().filter(|(method, _)| *method == reqwest::Method::PATCH).count(),
+        1
+    );
+}
+
+#[cfg(unix)]
+const LEASE_CHILD_PATH: &str = "NGG235_SUBMISSION_LEASE_CHILD_PATH";
+#[cfg(unix)]
+const LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+
+#[cfg(unix)]
+struct LeaseChild(std::process::Child);
+
+#[cfg(unix)]
+impl Drop for LeaseChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(unix)]
+fn hold_child_lease(path: &std::path::Path) {
+    use agents::{
+        LeaseId, RepositoryLeaseAcquire, RepositoryLeaseBackend, RepositoryLeaseHolder,
+        RepositoryLeasePermit,
+    };
+    use std::io::{Read, Write};
+    use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
+    use workspace_runtime::repository_scope::RepositoryScope;
+
+    let scope = Arc::new(RepositoryScope::default());
+    let identity = dispatch::repository_identity_from_directory(path).unwrap();
+    scope.grant_repository_identity(identity, path, dispatch::GrantSource::UserDialog).unwrap();
+    let backend =
+        RepositoryLocalLeaseBackend::new(Arc::clone(&scope), Arc::new(scope.admit(path).unwrap()))
+            .unwrap();
+    let holder = RepositoryLeaseHolder::new(
+        LeaseId::from_hex(LEASE_ID).unwrap(),
+        "fixture".to_string(),
+        "submission".to_string(),
+    )
+    .unwrap();
+    let request = RepositoryLeaseAcquire::new(
+        git_engine::repository_identity(path.to_str().unwrap()).unwrap(),
+        path.to_path_buf(),
+        holder,
+    )
+    .unwrap();
+    let permit = backend.try_acquire(request).unwrap();
+    println!("ready");
+    std::io::stdout().flush().unwrap();
+    let mut release = [0];
+    std::io::stdin().read_exact(&mut release).unwrap();
+    permit.release().unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn confirm_refuses_while_another_process_holds_the_repository_lease() {
+    use std::io::{BufRead, Write};
+    use std::process::{Command, Stdio};
+
+    if let Some(path) = std::env::var_os(LEASE_CHILD_PATH) {
+        hold_child_lease(std::path::Path::new(&path));
+        return;
+    }
+    let (fixture, store, provider, credentials, stack) = prepared_fixture().await;
+    let preview = preview_stack_submission_impl(
+        &store,
+        &provider,
+        &credentials,
+        StackSubmissionPreviewRequest {
+            repo_path: fixture.local.to_str().unwrap().to_string(),
+            stack_id: stack.id,
+        },
+    )
+    .await
+    .unwrap();
+    let path = fixture.local.canonicalize().unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+        .arg("confirm_refuses_while_another_process_holds_the_repository_lease")
+        .arg("--nocapture")
+        .env(LEASE_CHILD_PATH, &path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut child = LeaseChild(child);
+    let stdout = child.0.stdout.take().unwrap();
+    let mut reader = std::io::BufReader::new(stdout);
+    let mut ready = String::new();
+    while reader.read_line(&mut ready).unwrap() > 0 {
+        if ready.contains("ready") {
+            break;
+        }
+        ready.clear();
+    }
+    assert!(ready.contains("ready"));
+    let error = confirm_stack_submission_impl(
+        None,
+        store,
+        provider,
+        credentials,
+        ConfirmStackSubmissionRequest {
+            repo_path: fixture.local.to_str().unwrap().to_string(),
+            preview,
+        },
+        job(3),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(error.code, IpcErrorCode::WorktreeOccupiedByAgent);
+    for layer in &fixture.layers {
+        assert_eq!(fixture.remote_tip(&layer.branch_name), None);
+    }
+    child.0.stdin.as_mut().unwrap().write_all(&[1]).unwrap();
+    assert!(child.0.wait().unwrap().success());
+}
+
+#[test]
+fn continue_restack_refuses_a_submit_operation() {
+    let fixture = BareRemoteFixture::new();
+    let stack = fixture_stack(&fixture);
+    let repository = git_engine::StackRepository::open(
+        fixture.local.to_str().unwrap(),
+        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+    )
+    .unwrap();
+    let validated = git_engine::validate_stack(&stack, &repository).unwrap();
+    let preview = empty_preview(fixture.layers.clone(), lease_actions(&fixture.layers));
+    let operation_id =
+        StackOperationId::new(store::RecordId::generate().unwrap().as_str().to_string());
+    let operation = operation_for(&preview, operation_id).unwrap();
+    let store = Arc::new(store::open_app_sql_store(fixture._directory.path()).unwrap());
+    let mut journal = SqlStackOperationJournal::new(store, stack.repository_identity);
+    let worktree_root = fixture._directory.path().join("restack-worktrees");
+    let context = git_engine::StackRestackContext {
+        repo_path: fixture.local.to_str().unwrap(),
+        worktree_root: &worktree_root,
+        now_unix_ms: now_unix_ms().unwrap(),
+        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+    };
+    let error = git_engine::continue_restack(
+        context,
+        &validated,
+        &operation,
+        &fixture.layers[0].branch_name,
+        &mut journal,
+    )
+    .unwrap_err();
+    assert!(matches!(error, Error::Validation { .. }));
+}

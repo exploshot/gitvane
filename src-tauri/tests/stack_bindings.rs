@@ -1,4 +1,4 @@
-const STACK_CONTRACT_TYPES: [&str; 29] = [
+const STACK_CONTRACT_TYPES: [&str; 39] = [
     "Stack",
     "IpcStackRefusal",
     "StackId",
@@ -28,6 +28,16 @@ const STACK_CONTRACT_TYPES: [&str; 29] = [
     "StackNavigationJoin",
     "StackNavigationLink",
     "StackNavigationPosition",
+    "StackSubmissionPreviewRequest",
+    "StackSubmissionPreview",
+    "ConfirmStackSubmissionRequest",
+    "StackSubmissionReceipt",
+    "StackSubmissionOutcome",
+    "StackSubmissionRejection",
+    "StackSubmissionAction",
+    "StackSubmissionLayer",
+    "StackSubmissionRemoteTip",
+    "StackSubmissionUncertainDelivery",
 ];
 
 #[test]

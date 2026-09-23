@@ -55,6 +55,89 @@ pub enum Adapter {
 }
 
 impl Adapter {
+    pub(crate) async fn retarget_change_request_base(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        target_branch: &str,
+    ) -> Result<domain::WriteOutcome<domain::ChangeRequest>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                adapter.retarget_base(repository, number, expected_head, target_branch).await
+            }
+            Self::GitLab(adapter) => {
+                adapter
+                    .retarget_target_branch(repository, number, expected_head, target_branch)
+                    .await
+            }
+        }
+    }
+
+    pub(crate) async fn observed_change_request(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<domain::ChangeRequest, Error> {
+        self.request(repository, number).await
+    }
+
+    pub(crate) async fn list_all_native_stacks(
+        &self,
+        repository: &identity::RepositoryIdentity,
+    ) -> Result<CapabilityOutcome<Vec<domain::ProviderStack>>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.list_all_stacks(repository).await,
+            Self::GitLab(_) => Ok(CapabilityOutcome::unavailable(
+                providers::contract::capability::Capability::NativeStacks,
+            )),
+        }
+    }
+
+    pub(crate) async fn create_native_stack(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        numbers: &[u64],
+    ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.create_stack(repository, numbers).await,
+            Self::GitLab(_) => Err(Error::Provider {
+                provider: "GitLab".to_string(),
+                detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
+            }),
+        }
+    }
+
+    pub(crate) async fn add_to_native_stack(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        stack_number: u64,
+        number: u64,
+    ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.add_to_stack(repository, stack_number, number).await,
+            Self::GitLab(_) => Err(Error::Provider {
+                provider: "GitLab".to_string(),
+                detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
+            }),
+        }
+    }
+
+    pub(crate) async fn unstack_pull_request(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        stack_number: u64,
+        number: u64,
+    ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.unstack(repository, stack_number, number).await,
+            Self::GitLab(_) => Err(Error::Provider {
+                provider: "GitLab".to_string(),
+                detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
+            }),
+        }
+    }
+
     pub(crate) fn scope(&self) -> &identity::AccountScope {
         match self {
             Self::GitHub(adapter) => adapter.scope(),

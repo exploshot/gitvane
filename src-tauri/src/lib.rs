@@ -31,6 +31,7 @@ pub mod saved_pr_view_commands;
 pub mod stack_commands;
 pub mod stack_convert;
 pub mod stack_journal;
+pub mod stack_submission;
 
 pub fn specta_typescript_config() -> specta_typescript::Typescript {
     specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number)
@@ -236,6 +237,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             stack_commands::get_stack,
             stack_commands::preview_stack_restack,
             stack_commands::apply_stack_restack,
+            stack_commands::preview_stack_submission,
+            stack_commands::confirm_stack_submission,
             stack_commands::continue_stack_restack,
             stack_commands::skip_stack_restack_node,
             stack_commands::abort_stack_restack,

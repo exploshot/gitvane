@@ -6,15 +6,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::Error;
 use shared_types::{
-    ForeignStackTool, JobId, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,
-    StackImportOutcome, StackImportPreview, StackMembershipChoice, StackMergeDetection,
-    StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId, StackPreview,
-    StackProviderProjection, StackReconciliation,
+    ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
+    StackCheckoutRefresh, StackEdge, StackId, StackImportOutcome, StackImportPreview,
+    StackMembershipChoice, StackMergeDetection, StackMergeProviderHint, StackNavigationView,
+    StackOperation, StackOperationId, StackPreview, StackProviderProjection, StackReconciliation,
+    StackSubmissionPreview, StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
 use tauri::{Manager, State};
 
 use crate::error::IpcError;
+use crate::ipc::dispatch::CredentialSource;
 use crate::ipc::dispatch::{self, GitOperationKind, JobContext};
+use crate::provider_commands::ProviderService;
 use crate::remote_connections::routing::RemoteRoute;
 use crate::remote_connections::service::RemoteConnectionService;
 use crate::remote_connections::RemoteWindowRegistry;
@@ -1206,6 +1209,46 @@ pub async fn apply_stack_restack(
         preview,
         job,
         NODE_BOUNDARY_CANCELLATION,
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn preview_stack_submission(
+    request: StackSubmissionPreviewRequest,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+    credentials: State<'_, Arc<dyn CredentialSource>>,
+) -> Result<StackSubmissionPreview, IpcError> {
+    crate::stack_submission::preview_stack_submission_impl(
+        store.inner(),
+        provider.inner(),
+        credentials.inner(),
+        request,
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn confirm_stack_submission(
+    request: ConfirmStackSubmissionRequest,
+    job: JobId,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+    provider: State<'_, Arc<ProviderService>>,
+    credentials: State<'_, Arc<dyn CredentialSource>>,
+) -> Result<StackSubmissionReceipt, IpcError> {
+    let store = stack_store(&window)?;
+    crate::stack_submission::confirm_stack_submission_impl(
+        crate::ipc::route(&window, &remote, &windows),
+        store,
+        Arc::clone(provider.inner()),
+        Arc::clone(credentials.inner()),
+        request,
+        job,
     )
     .await
 }

@@ -565,7 +565,8 @@ describe('Remote branch actions', () => {
     expect(commands.deleteRemoteBranch).not.toHaveBeenCalled()
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    expect(commands.deleteRemoteBranch).toHaveBeenCalledExactlyOnceWith(REPO_PATH, {
+    expect(commands.deleteRemoteBranch).toHaveBeenCalledTimes(1)
+    expect(commands.deleteRemoteBranch).toHaveBeenCalledWith(REPO_PATH, {
       remoteName: 'origin', branchName: 'feature/x', expectedRemoteOid: remoteBranch.targetSha,
     })
     expect(refresh).toHaveBeenCalledTimes(1)
@@ -599,7 +600,8 @@ describe('Remote branch actions', () => {
     const wrapper = await readyMenu()
     await itemFor(wrapper.findAll('[role="menuitem"]'), labels.openPullRequestInBrowser).trigger('click')
     await flushPromises()
-    expect(commands.openChangeRequestInBrowser).toHaveBeenCalledExactlyOnceWith(providerAccount.connectionId, '42', 7)
+    expect(commands.openChangeRequestInBrowser).toHaveBeenCalledTimes(1)
+    expect(commands.openChangeRequestInBrowser).toHaveBeenCalledWith(providerAccount.connectionId, '42', 7)
   })
 
   it('disables both provider actions with the resolved unavailable reason', async () => {

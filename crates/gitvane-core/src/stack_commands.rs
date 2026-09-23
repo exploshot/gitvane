@@ -27,6 +27,16 @@ pub trait StackJobContext {
     fn complete_safe_point_cancellation(&self) -> shared_errors::Result<()>;
 }
 
+impl StackJobContext for workspace_runtime::jobs::JobContext {
+    fn cancellation_requested(&self) -> shared_errors::Result<bool> {
+        workspace_runtime::jobs::JobContext::cancellation_requested(self)
+    }
+
+    fn complete_safe_point_cancellation(&self) -> shared_errors::Result<()> {
+        workspace_runtime::jobs::JobContext::complete_safe_point_cancellation(self)
+    }
+}
+
 const NO_TOKIO_RUNTIME: &str = "stack operation journal requires an active tokio runtime";
 
 fn block_on<T, F>(future: F) -> shared_errors::Result<T>

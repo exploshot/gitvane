@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gitvane_core::stack_commands::{StackJobContext, StackServices};
+use gitvane_core::stack_commands::StackServices;
 use shared_errors::Error;
 use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
@@ -14,7 +14,7 @@ use tauri::{Manager, State};
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::CredentialSource;
-use crate::ipc::dispatch::{self, GitOperationKind, JobContext};
+use crate::ipc::dispatch::{self, GitOperationKind};
 use crate::provider_commands::ProviderService;
 use crate::remote_connections::routing::RemoteRoute;
 use crate::remote_connections::service::RemoteConnectionService;
@@ -48,16 +48,6 @@ static STACK_SERVICES: StackServices = StackServices {
     stored_stack_operation_to_dto,
     new_journal,
 };
-
-impl StackJobContext for JobContext {
-    fn cancellation_requested(&self) -> shared_errors::Result<bool> {
-        JobContext::cancellation_requested(self)
-    }
-
-    fn complete_safe_point_cancellation(&self) -> shared_errors::Result<()> {
-        JobContext::complete_safe_point_cancellation(self)
-    }
-}
 
 pub use gitvane_core::stack_commands::{
     StackRestackCancellationSource, NODE_BOUNDARY_CANCELLATION,

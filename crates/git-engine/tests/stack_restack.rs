@@ -4687,15 +4687,17 @@ fn refresh_refuses_a_second_sorted_caller_before_touching_the_first_target() {
 #[test]
 fn refresh_refuses_recreated_untracked_content_at_a_removed_restore_path() {
     let mut scenario = linear_scenario("refresh-recreated-untracked");
-    let parent = scenario.repo().find_commit(scenario.trunk).unwrap();
-    let mut builder = scenario.repo().treebuilder(Some(&parent.tree().unwrap())).unwrap();
-    builder.remove(TRACKED_FILE).unwrap();
-    let tree = scenario.repo().find_tree(builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    let new_trunk = scenario
-        .repo()
-        .commit(None, &signature, &signature, TRUNK_REMOVAL_MESSAGE, &tree, &[&parent])
-        .unwrap();
+    let new_trunk = {
+        let parent = scenario.repo().find_commit(scenario.trunk).unwrap();
+        let mut builder = scenario.repo().treebuilder(Some(&parent.tree().unwrap())).unwrap();
+        builder.remove(TRACKED_FILE).unwrap();
+        let tree = scenario.repo().find_tree(builder.write().unwrap()).unwrap();
+        let signature = test_signature();
+        scenario
+            .repo()
+            .commit(None, &signature, &signature, TRUNK_REMOVAL_MESSAGE, &tree, &[&parent])
+            .unwrap()
+    };
     scenario.repo().reference(MAIN_REF, new_trunk, true, REF_LOG).unwrap();
     scenario.trunk = new_trunk;
     let preview = scenario.preview();

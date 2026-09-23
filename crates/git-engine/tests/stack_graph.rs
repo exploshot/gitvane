@@ -866,6 +866,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::CheckedOutBranchStale { .. } => 77,
         StackRejection::StackCheckoutRefreshMainWorktree { .. } => 78,
         StackRejection::StackCheckoutRefreshNothingStale { .. } => 79,
+        StackRejection::StackCheckoutRefreshFailed { .. } => 81,
     }
 }
 
@@ -993,6 +994,12 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 operation_id: OPERATION_ID_FIXTURE.to_string(),
             },
             OPERATION_ID_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::StackCheckoutRefreshFailed {
+                worktree_path: WORKTREE_PATH_FIXTURE.to_string(),
+            },
+            WORKTREE_PATH_FIXTURE.to_string(),
         ),
         (
             StackRejection::RestackNodeNotPaused { branch_name: BRANCH_B.to_string() },

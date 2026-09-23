@@ -10,6 +10,7 @@ pub mod issue_tracker_commands;
 pub mod linux_display;
 pub mod local_clone;
 pub mod local_pull_request_commands;
+pub mod local_review_thread_commands;
 pub mod oauth_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
@@ -92,6 +93,10 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             local_pull_request_commands::open_local_pull_request,
             local_pull_request_commands::list_local_pull_requests,
             local_pull_request_commands::read_local_pull_request_diff,
+            local_review_thread_commands::create_local_review_thread,
+            local_review_thread_commands::reply_local_review_thread,
+            local_review_thread_commands::resolve_local_review_thread,
+            local_review_thread_commands::list_local_review_threads,
             oauth_commands::get_provider_oauth_availability,
             oauth_commands::begin_provider_sign_in,
             oauth_commands::poll_provider_sign_in,

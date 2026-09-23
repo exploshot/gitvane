@@ -74,16 +74,23 @@ pub use diff_stats::get_diff_file_stats;
 pub use graph_pages::{GraphPageLimits, GraphPageSession, GraphPageStore};
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use local_pull_request::{
-    advance_local_pull_request_head, create_local_pull_request, list_local_pull_requests,
-    open_local_pull_request, AdvanceLocalPullRequestHeadOutcome,
+    advance_local_pull_request_head, create_local_pull_request, create_local_review_thread,
+    list_local_pull_requests, list_local_review_threads, open_local_pull_request,
+    reply_local_review_thread, set_local_review_thread_resolution,
+    unresolved_local_review_thread_count, AdvanceLocalPullRequestHeadOutcome,
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestOutcome,
-    CreateLocalPullRequestRequest, ListLocalPullRequestsOutcome, LocalPullRequest,
-    LocalPullRequestAdvanceRefusal, LocalPullRequestCorruption, LocalPullRequestCreateRefusal,
-    LocalPullRequestId, LocalPullRequestReadRefusal, LocalPullRequestState,
-    OpenLocalPullRequestOutcome, LOCAL_PULL_REQUEST_REF_PREFIX, MAX_LOCAL_PR_MANIFEST_BYTES,
-    MAX_LOCAL_PR_METADATA_COMMIT_BYTES, MAX_LOCAL_PR_METADATA_PARENTS,
+    CreateLocalPullRequestRequest, CreateLocalReviewThreadRequest, ListLocalPullRequestsOutcome,
+    ListLocalReviewThreadsOutcome, LocalPullRequest, LocalPullRequestAdvanceRefusal,
+    LocalPullRequestCorruption, LocalPullRequestCreateRefusal, LocalPullRequestId,
+    LocalPullRequestReadRefusal, LocalPullRequestState, LocalReviewAnchorOutcome,
+    LocalReviewAuthor, LocalReviewComment, LocalReviewThread, LocalReviewThreadMutationOutcome,
+    LocalReviewThreadRefusal, OpenLocalPullRequestOutcome, ReplyLocalReviewThreadRequest,
+    SetLocalReviewThreadResolutionRequest, LOCAL_PULL_REQUEST_REF_PREFIX,
+    MAX_LOCAL_PR_MANIFEST_BYTES, MAX_LOCAL_PR_METADATA_COMMIT_BYTES, MAX_LOCAL_PR_METADATA_PARENTS,
     MAX_LOCAL_PR_METADATA_TREE_BYTES, MAX_LOCAL_PULL_REQUESTS, MAX_LOCAL_PULL_REQUEST_ID_BYTES,
-    MAX_LOCAL_PULL_REQUEST_TITLE_BYTES,
+    MAX_LOCAL_PULL_REQUEST_TITLE_BYTES, MAX_LOCAL_REVIEW_AUTHOR_NAME_BYTES,
+    MAX_LOCAL_REVIEW_COMMENTS_PER_THREAD, MAX_LOCAL_REVIEW_COMMENT_BODY_BYTES,
+    MAX_LOCAL_REVIEW_ID_BYTES, MAX_LOCAL_REVIEW_THREADS,
 };
 pub use patch::{apply_patch, MAX_PATCH_BYTES};
 pub use pull::pull_branch;

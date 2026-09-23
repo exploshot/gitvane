@@ -29,6 +29,7 @@ pub mod remote_workers;
 
 pub mod endpoint;
 pub mod local_review;
+pub mod local_review_threads;
 
 pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
 pub use local_review::{
@@ -40,6 +41,12 @@ pub use local_review::{
     LocalPullRequestReadRefusal, LocalPullRequestRecord, LocalPullRequestRevisionOid,
     LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
     OpenLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
+};
+pub use local_review_threads::{
+    CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalReviewAnchorOutcome,
+    LocalReviewAuthor, LocalReviewComment, LocalReviewThread, LocalReviewThreadListOutcome,
+    LocalReviewThreadListing, LocalReviewThreadMutation, LocalReviewThreadMutationOutcome,
+    LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest,
 };
 
 pub mod identity;

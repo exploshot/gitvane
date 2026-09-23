@@ -1,4 +1,4 @@
-use ngg::provider_commands::validate_change_request_browser_url;
+use gitvane_core::provider_commands::validate_change_request_browser_url;
 use providers::transport::origin::{InstanceOrigin, MAX_REQUEST_URL_BYTES};
 use shared_errors::Error;
 

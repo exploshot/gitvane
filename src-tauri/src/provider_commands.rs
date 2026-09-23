@@ -1,6 +1,9 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use gitvane_core::provider_commands::{
+    self as core, ProviderCommandConnection, ProviderCommandSource, ProviderFuture,
+};
 use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
@@ -44,10 +47,6 @@ const CONNECT_PENDING_ACCOUNT: &str = "pending";
 const PROVIDER_PROFILE_TABLE: &str = "provider_profiles_v1";
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
 pub(crate) const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
-const BROWSER_REVIEW_TARGET_NOT_CACHED: &str = "Pull request repository is not cached";
-const MIN_BROWSER_REVIEW_NUMBER: u64 = 1;
-const BROWSER_REVIEW_NUMBER_INVALID: &str = "Pull request number must be positive";
-const BROWSER_REVIEW_URL_INVALID: &str = "Pull request browser URL is invalid";
 const BROWSER_REVIEW_OPEN_FAILED: &str = "Could not open the pull request in your browser";
 
 pub enum Adapter {
@@ -367,6 +366,103 @@ impl Connection {
                 session.scopes().iter().any(|scope| scope == required)
             }
         }
+    }
+}
+
+impl ProviderCommandConnection for Connection {
+    fn scope(&self) -> &identity::AccountScope {
+        self.adapter.scope()
+    }
+
+    fn can_review(&self) -> bool {
+        Connection::can_review(self)
+    }
+
+    fn repositories(
+        &self,
+        cursor: PageCursor,
+    ) -> ProviderFuture<'_, Page<domain::RepositorySummary>> {
+        Box::pin(self.adapter.repositories(cursor))
+    }
+
+    fn repository<'a>(
+        &'a self,
+        locator: &'a identity::RepositoryLocator,
+    ) -> ProviderFuture<'a, domain::RepositorySummary> {
+        Box::pin(self.adapter.repository(locator))
+    }
+
+    fn requests<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> ProviderFuture<'a, Page<domain::ChangeRequest>> {
+        Box::pin(self.adapter.requests(repository, cursor))
+    }
+
+    fn request<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, domain::ChangeRequest> {
+        Box::pin(self.adapter.request(repository, number))
+    }
+
+    fn files<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> ProviderFuture<'a, ProviderFilePage> {
+        Box::pin(self.adapter.files(repository, number, cursor))
+    }
+
+    fn comments<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> ProviderFuture<'a, ProviderCommentPage> {
+        Box::pin(self.adapter.comments(repository, number, cursor))
+    }
+
+    fn checks<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        request: &'a domain::ChangeRequest,
+        cursor: PageCursor,
+        statuses: bool,
+    ) -> ProviderFuture<'a, ProviderCheckPage> {
+        Box::pin(self.adapter.checks(repository, request, cursor, statuses))
+    }
+
+    fn approvals<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        number: u64,
+    ) -> ProviderFuture<'a, CapabilityOutcome<()>> {
+        Box::pin(async move {
+            match &self.adapter {
+                Adapter::GitLab(adapter) => match adapter.approvals(repository, number).await? {
+                    CapabilityOutcome::Available(_) => Ok(CapabilityOutcome::Available(())),
+                    CapabilityOutcome::Unavailable { capability, detail } => {
+                        Ok(CapabilityOutcome::Unavailable { capability, detail })
+                    }
+                },
+                Adapter::GitHub(_) => {
+                    Err(invalid("GitHub approvals are not a separate capability"))
+                }
+            }
+        })
+    }
+
+    fn job_log<'a>(
+        &'a self,
+        repository: &'a identity::RepositoryIdentity,
+        check_id: &'a str,
+        search_query: Option<&'a str>,
+    ) -> ProviderFuture<'a, domain::JobLog> {
+        Box::pin(self.adapter.job_log(repository, check_id, search_query))
     }
 }
 
@@ -1284,6 +1380,71 @@ impl ProviderService {
     }
 }
 
+impl ProviderCommandSource for ProviderService {
+    fn connection<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> ProviderFuture<'a, Arc<dyn ProviderCommandConnection>> {
+        Box::pin(async move {
+            let connection: Arc<dyn ProviderCommandConnection> =
+                ProviderService::connection(self, id).await?;
+            Ok(connection)
+        })
+    }
+
+    fn registered_account_id<'a>(
+        &'a self,
+        connection_id: &'a str,
+    ) -> ProviderFuture<'a, store::RecordId> {
+        Box::pin(async move {
+            let (_, account_id) = self.registered_connected_account_identity(connection_id).await?;
+            Ok(account_id)
+        })
+    }
+
+    fn cached_repository_path(
+        &self,
+        account_id: store::RecordId,
+        remote_id: String,
+    ) -> ProviderFuture<'_, String> {
+        Box::pin(async move {
+            let repository = self
+                .sql
+                .find_provider_repository_by_remote_id(account_id, remote_id)
+                .await?
+                .ok_or_else(|| invalid(core::BROWSER_REVIEW_TARGET_NOT_CACHED))?;
+            Ok(repository.full_path)
+        })
+    }
+
+    fn require_registered_account<'a>(
+        &'a self,
+        connection_id: &'a str,
+        account_id: &'a store::RecordId,
+    ) -> ProviderFuture<'a, ()> {
+        Box::pin(self.require_connection_registered_account(connection_id, account_id))
+    }
+
+    fn submit_review(
+        &self,
+        repository: ProviderRepository,
+        number: u64,
+        expected_head: String,
+        verdict: domain::ReviewVerdict,
+        body: String,
+    ) -> ProviderFuture<'_, ProviderReviewReceipt> {
+        Box::pin(submit_review_to_provider(
+            self,
+            repository,
+            number,
+            expected_head,
+            verdict,
+            body,
+            Vec::new(),
+        ))
+    }
+}
+
 fn persist_pat_profile_with_credential(
     database: &store::SqlStore,
     profile: &ProviderProfile,
@@ -1534,16 +1695,9 @@ pub async fn list_provider_repositories(
     connection_id: String,
     cursor: Option<String>,
 ) -> Result<ProviderRepositoryPage, IpcError> {
-    let connection = state.connection(&connection_id).await?;
-    let page = connection.adapter.repositories(page_cursor(cursor)?).await?;
-    Ok(ProviderRepositoryPage {
-        items: page
-            .items
-            .into_iter()
-            .map(|repository| repository_dto(&connection_id, repository))
-            .collect(),
-        next_cursor: page.next.map(|url| url.to_string()),
-    })
+    core::list_provider_repositories_impl(&**state, connection_id, cursor)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1553,9 +1707,9 @@ pub async fn map_provider_repository(
     connection_id: String,
     full_path: String,
 ) -> Result<ProviderRepository, IpcError> {
-    let connection = state.connection(&connection_id).await?;
-    let locator = identity::RepositoryLocator::parse(&full_path)?;
-    Ok(repository_dto(&connection_id, connection.adapter.repository(&locator).await?))
+    core::map_provider_repository_impl(&**state, connection_id, full_path)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1565,27 +1719,9 @@ pub async fn list_provider_change_requests(
     repository: ProviderRepository,
     cursor: Option<String>,
 ) -> Result<ProviderChangeRequestPage, IpcError> {
-    let connection = state.connection(&repository.connection_id).await?;
-    let repository = repository_identity(&connection.adapter, &repository)?;
-    let page = connection.adapter.requests(&repository, page_cursor(cursor)?).await?;
-    Ok(ProviderChangeRequestPage {
-        items: page.items.into_iter().map(request_dto).collect(),
-        next_cursor: page.next.map(|url| url.to_string()),
-    })
-}
-
-pub fn validate_change_request_browser_url(
-    origin: &InstanceOrigin,
-    raw: &str,
-) -> Result<String, Error> {
-    if raw.is_empty()
-        || raw.len() > providers::transport::origin::MAX_REQUEST_URL_BYTES
-        || raw.chars().any(char::is_control)
-    {
-        return Err(invalid(BROWSER_REVIEW_URL_INVALID));
-    }
-    let url = tauri::Url::parse(raw).map_err(|_| invalid(BROWSER_REVIEW_URL_INVALID))?;
-    Ok(origin.accept(&url)?.to_string())
+    core::list_provider_change_requests_impl(&**state, repository, cursor)
+        .await
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1605,28 +1741,9 @@ async fn open_change_request_in_browser_impl(
     remote_id: String,
     number: u64,
 ) -> Result<(), IpcError> {
-    if number < MIN_BROWSER_REVIEW_NUMBER {
-        return Err(invalid(BROWSER_REVIEW_NUMBER_INVALID).into());
-    }
-    let remote_id = identity::RemoteRepositoryId::new(&remote_id)?;
-    let connection = state.connection(&connection_id).await?;
-    let (_, account_id) = state.registered_connected_account_identity(&connection_id).await?;
-    let repository = state
-        .sql
-        .find_provider_repository_by_remote_id(account_id.clone(), remote_id.as_str().to_owned())
-        .await?
-        .ok_or_else(|| invalid(BROWSER_REVIEW_TARGET_NOT_CACHED))?;
-    let repository = identity::RepositoryIdentity::new(
-        connection.adapter.scope().clone(),
-        remote_id,
-        identity::RepositoryLocator::parse(&repository.full_path)?,
-    );
-    let request = connection.adapter.request(&repository, number).await?;
-    let url = validate_change_request_browser_url(
-        connection.adapter.scope().instance().web_origin(),
-        &request.web_url,
-    )?;
-    state.require_connection_registered_account(&connection_id, &account_id).await?;
+    let url = core::change_request_browser_url_impl(state, connection_id, remote_id, number)
+        .await
+        .map_err(IpcError::from)?;
     tauri_plugin_opener::open_url(url, None::<&str>)
         .map_err(|_| Error::Ipc { detail: BROWSER_REVIEW_OPEN_FAILED.to_owned() })?;
     Ok(())
@@ -1639,77 +1756,7 @@ pub async fn get_provider_review(
     repository: ProviderRepository,
     number: u64,
 ) -> Result<ProviderReviewDetail, IpcError> {
-    let connection = state.connection(&repository.connection_id).await?;
-    let repository = repository_identity(&connection.adapter, &repository)?;
-    let request = connection.adapter.request(&repository, number).await?;
-    let (files, comments, checks, statuses) = tokio::join!(
-        connection.adapter.files(&repository, number, PageCursor::First),
-        connection.adapter.comments(&repository, number, PageCursor::First),
-        connection.adapter.checks(&repository, &request, PageCursor::First, false),
-        connection.adapter.checks(&repository, &request, PageCursor::First, true),
-    );
-    let mut diagnostics = Vec::new();
-    let files = match files {
-        Ok(page) => page,
-        Err(error) => {
-            diagnostics.push(format!("Files: {error}"));
-            ProviderFilePage { items: Vec::new(), next_cursor: None }
-        }
-    };
-    let comments = match comments {
-        Ok(page) => page,
-        Err(error) => {
-            diagnostics.push(format!("Comments: {error}"));
-            ProviderCommentPage { items: Vec::new(), next_cursor: None }
-        }
-    };
-    let checks = match checks {
-        Ok(page) => page,
-        Err(error) => {
-            diagnostics.push(format!("Checks: {error}"));
-            ProviderCheckPage { items: Vec::new(), next_cursor: None }
-        }
-    };
-    let statuses = match statuses {
-        Ok(page) => page,
-        Err(error) => {
-            diagnostics.push(format!("Commit statuses: {error}"));
-            ProviderCheckPage { items: Vec::new(), next_cursor: None }
-        }
-    };
-    let actions = if !connection.can_review() {
-        Vec::new()
-    } else {
-        match &connection.adapter {
-            Adapter::GitHub(_) => vec![
-                ProviderReviewAction::Comment,
-                ProviderReviewAction::Approve,
-                ProviderReviewAction::RequestChanges,
-            ],
-            Adapter::GitLab(adapter) => match adapter.approvals(&repository, number).await {
-                Ok(CapabilityOutcome::Available(_)) => {
-                    vec![ProviderReviewAction::Comment, ProviderReviewAction::Approve]
-                }
-                Ok(CapabilityOutcome::Unavailable { detail, .. }) => {
-                    diagnostics.push(format!("Approvals: {detail}"));
-                    vec![ProviderReviewAction::Comment]
-                }
-                Err(error) => {
-                    diagnostics.push(format!("Approvals: {error}"));
-                    vec![ProviderReviewAction::Comment]
-                }
-            },
-        }
-    };
-    Ok(ProviderReviewDetail {
-        request: request_dto(request),
-        files,
-        comments,
-        checks,
-        statuses,
-        actions,
-        diagnostics,
-    })
+    core::get_provider_review_impl(&**state, repository, number).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1722,28 +1769,16 @@ pub async fn load_provider_review_page(
     section: ProviderReviewSection,
     cursor: String,
 ) -> Result<ProviderReviewPage, IpcError> {
-    let connection = state.connection(&repository.connection_id).await?;
-    let repository = repository_identity(&connection.adapter, &repository)?;
-    let request = connection.adapter.request(&repository, number).await?;
-    if request.head_oid != expected_head {
-        return Err(invalid("The review head changed. Refresh before loading more.").into());
-    }
-    let cursor = page_cursor(Some(cursor))?;
-    let page = match section {
-        ProviderReviewSection::Files => {
-            ProviderReviewPage::Files(connection.adapter.files(&repository, number, cursor).await?)
-        }
-        ProviderReviewSection::Comments => ProviderReviewPage::Comments(
-            connection.adapter.comments(&repository, number, cursor).await?,
-        ),
-        ProviderReviewSection::Checks => ProviderReviewPage::Checks(
-            connection.adapter.checks(&repository, &request, cursor, false).await?,
-        ),
-        ProviderReviewSection::Statuses => ProviderReviewPage::Statuses(
-            connection.adapter.checks(&repository, &request, cursor, true).await?,
-        ),
-    };
-    Ok(page)
+    core::load_provider_review_page_impl(
+        &**state,
+        repository,
+        number,
+        expected_head,
+        section,
+        cursor,
+    )
+    .await
+    .map_err(IpcError::from)
 }
 
 pub(crate) async fn submit_review_to_provider(
@@ -1816,22 +1851,7 @@ pub async fn submit_provider_review(
     state: State<'_, Arc<ProviderService>>,
     request: ProviderReviewSubmit,
 ) -> Result<ProviderReviewReceipt, IpcError> {
-    let verdict = match request.action {
-        ProviderReviewAction::Comment => domain::ReviewVerdict::Commented,
-        ProviderReviewAction::Approve => domain::ReviewVerdict::Approved,
-        ProviderReviewAction::RequestChanges => domain::ReviewVerdict::ChangesRequested,
-    };
-    submit_review_to_provider(
-        &state,
-        request.repository,
-        request.number,
-        request.expected_head,
-        verdict,
-        request.body,
-        Vec::new(),
-    )
-    .await
-    .map_err(IpcError::from)
+    core::submit_provider_review_impl(&**state, request).await.map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -1840,27 +1860,14 @@ pub async fn get_provider_job_log(
     state: State<'_, Arc<ProviderService>>,
     request: ProviderJobLogRequest,
 ) -> Result<ProviderJobLog, IpcError> {
-    let connection = state.connection(&request.repository.connection_id).await?;
-    let repository = repository_identity(&connection.adapter, &request.repository)?;
-    let log = connection
-        .adapter
-        .job_log(&repository, &request.check_id, request.search_query.as_deref())
-        .await?;
-    Ok(job_log_dto(log))
+    core::get_provider_job_log_impl(&**state, request).await.map_err(IpcError::from)
 }
 
 pub fn repository_identity(
     adapter: &Adapter,
     repository: &ProviderRepository,
 ) -> Result<identity::RepositoryIdentity, Error> {
-    if repository.connection_id != adapter.scope().id() {
-        return Err(invalid("Repository belongs to another provider account"));
-    }
-    Ok(identity::RepositoryIdentity::new(
-        adapter.scope().clone(),
-        identity::RemoteRepositoryId::new(&repository.remote_id)?,
-        identity::RepositoryLocator::parse(&repository.full_path)?,
-    ))
+    core::repository_identity(adapter.scope(), repository)
 }
 fn source_repository(
     scope: &identity::AccountScope,
@@ -1885,44 +1892,6 @@ fn source_repository(
         remote_id,
         identity::RepositoryLocator::parse(path)?,
     ))
-}
-fn page_cursor(cursor: Option<String>) -> Result<PageCursor, Error> {
-    match cursor {
-        None => Ok(PageCursor::First),
-        Some(cursor) => PageCursor::from_next(&cursor),
-    }
-}
-fn repository_dto(connection_id: &str, value: domain::RepositorySummary) -> ProviderRepository {
-    ProviderRepository {
-        connection_id: connection_id.into(),
-        remote_id: value.remote_id.as_str().into(),
-        full_path: value.full_path,
-        web_url: value.web_url,
-        can_write: value.permissions.write,
-    }
-}
-fn request_dto(value: domain::ChangeRequest) -> ProviderChangeRequest {
-    ProviderChangeRequest {
-        id: value.id,
-        number: value.number,
-        title: value.title,
-        body: value.body,
-        state: match value.state {
-            domain::ChangeRequestState::Open => ProviderRequestState::Open,
-            domain::ChangeRequestState::Closed => ProviderRequestState::Closed,
-            domain::ChangeRequestState::Merged => ProviderRequestState::Merged,
-            domain::ChangeRequestState::Locked => ProviderRequestState::Locked,
-        },
-        draft: value.draft,
-        author: value.author,
-        source_branch: value.source.ref_name,
-        target_branch: value.target.ref_name,
-        head_oid: value.head_oid,
-        base_oid: value.base_oid,
-        from_fork: value.from_fork,
-        web_url: value.web_url,
-        updated_at: value.updated_at.as_str().into(),
-    }
 }
 fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
     ProviderChangedFile {
@@ -1966,25 +1935,6 @@ fn check_dto(value: domain::CheckRun) -> ProviderCheck {
             .map(|conclusion| format!("{conclusion:?}").to_ascii_lowercase()),
         head_oid: value.head_oid,
         web_url: value.web_url,
-    }
-}
-fn job_log_dto(value: domain::JobLog) -> ProviderJobLog {
-    ProviderJobLog {
-        check_id: value.check_id,
-        lines: value
-            .lines
-            .into_iter()
-            .map(|line| ProviderJobLogLine { number: line.number, text: line.text })
-            .collect(),
-        truncated: value.truncated,
-        byte_length: value.byte_length,
-        ansi_stripped: value.ansi_stripped,
-        search_hits: value
-            .search_hits
-            .into_iter()
-            .map(|hit| ProviderJobLogSearchHit { line: hit.line, column: hit.column })
-            .collect(),
-        search_hits_truncated: value.search_hits_truncated,
     }
 }
 const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";

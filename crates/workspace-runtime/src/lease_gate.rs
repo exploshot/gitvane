@@ -14,6 +14,8 @@ use std::sync::Arc;
 const LEASE_IDENTITY_UNAVAILABLE: &str = "repository lease identity unavailable";
 const RUNTIME_LEASE_OWNER: &str = "runtime";
 const RUNTIME_LEASE_TASK: &str = "mutation";
+const UNKNOWN_LEASE_OWNER: &str = "unknown";
+const ESTABLISHING_LEASE_TASK: &str = "establishing";
 
 pub struct LeaseMutationAdmission {
     scope: Arc<RepositoryScope>,
@@ -200,9 +202,26 @@ fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError) -> Error 
             owner,
             task_id,
         },
+        LeaseError::Occupied => Error::WorktreeOccupiedByAgent {
+            worktree_path: admission.canonical().display().to_string(),
+            owner: UNKNOWN_LEASE_OWNER.to_owned(),
+            task_id: ESTABLISHING_LEASE_TASK.to_owned(),
+        },
         LeaseError::AuthorityRefused => {
             Error::RepositoryNotInSession { path: Some(admission.local().to_path_buf()) }
         }
-        other => Error::Validation { reason: other.to_string() },
+        error @ (LeaseError::StateUnavailable
+        | LeaseError::ForeignOwner
+        | LeaseError::Fenced
+        | LeaseError::RepositoryLeaseClosed { .. }
+        | LeaseError::RepositoryLeasePending { .. }
+        | LeaseError::RepositoryLeaseFenced { .. }
+        | LeaseError::RepositoryLeaseMalformedControlRecord { .. }
+        | LeaseError::Capacity
+        | LeaseError::InvalidInput
+        | LeaseError::InvalidClock
+        | LeaseError::GenerationExhausted
+        | LeaseError::RandomUnavailable
+        | LeaseError::NotFound) => Error::Validation { reason: error.to_string() },
     }
 }

@@ -89,6 +89,7 @@ pub enum RepositoryLeaseTestPhase {
     BeforeReleaseFrameWrite,
     BeforeReleaseUnlock,
     BeforeBreakUnlock,
+    RepositoryLockAcquired,
 }
 #[cfg(feature = "lease-test-support")]
 pub trait RepositoryLeaseTestHook: Send + Sync {
@@ -287,12 +288,24 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
         self.check_request(&request)?;
         let (mut lock, state) = lock_state(self, request.holder().lease_id().to_hex())?;
         match flock(&lock, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => {}
+            Ok(()) => {
+                #[cfg(feature = "lease-test-support")]
+                self.phase(RepositoryLeaseTestPhase::RepositoryLockAcquired);
+            }
             Err(error) if error == Errno::WOULDBLOCK => {
+                if !matches!(&state.stage, Stage::Established(_)) {
+                    return Err(LeaseError::Occupied);
+                }
+                let control = existing_control(self)?;
+                established(&lock, &state, &control)?;
+                let incumbent = frame(&control, &state.instance, state.lock)?;
+                if incumbent.record.status() != RepositoryLeaseStatus::Active {
+                    return Err(LeaseError::Occupied);
+                }
                 return Err(LeaseError::RepositoryLeaseOccupied {
-                    owner: request.holder().owner().to_owned(),
-                    task_id: request.holder().task_id().to_owned(),
-                })
+                    owner: incumbent.record.holder().owner().to_owned(),
+                    task_id: incumbent.record.holder().task_id().to_owned(),
+                });
             }
             Err(error) => return Err(io(error)),
         }

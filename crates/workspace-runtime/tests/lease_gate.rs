@@ -1,6 +1,7 @@
 #![cfg(unix)]
 use agents::{
-    LeaseError, LeaseService, RepositoryLeaseBackend, RepositoryLeaseStatus, SystemLeaseClock,
+    LeaseError, LeaseId, LeaseService, RepositoryLeaseAcquire, RepositoryLeaseBackend,
+    RepositoryLeaseHolder, RepositoryLeaseStatus, SystemLeaseClock,
 };
 use shared_errors::Error;
 use std::path::{Path, PathBuf};
@@ -16,10 +17,126 @@ use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope,
 };
 
+const INCUMBENT_LEASE_ID: &str = "0123456789abcdef0123456789abcdef";
+const INCUMBENT_OWNER: &str = "incumbent";
+const INCUMBENT_TASK: &str = "incumbent-task";
+const REQUESTER_OWNER: &str = "runtime";
+
 fn common_repository_path(scope: &RepositoryScope, path: &Path) -> PathBuf {
     let common = scope.admit(path).unwrap().common().to_path_buf();
     assert_ne!(common.as_path(), path);
     common
+}
+
+#[test]
+fn occupied_mutation_refusal_names_incumbent_repository_lease_owner() {
+    assert_ne!(INCUMBENT_OWNER, REQUESTER_OWNER);
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let incumbent_backend =
+        RepositoryLocalLeaseBackend::new(scope.clone(), admission.clone()).unwrap();
+    let incumbent = RepositoryLeaseHolder::new(
+        LeaseId::from_hex(INCUMBENT_LEASE_ID).unwrap(),
+        INCUMBENT_OWNER.to_owned(),
+        INCUMBENT_TASK.to_owned(),
+    )
+    .unwrap();
+    let request = RepositoryLeaseAcquire::new(
+        admission.common().to_path_buf(),
+        admission.canonical().to_path_buf(),
+        incumbent,
+    )
+    .unwrap();
+    let _incumbent_permit = incumbent_backend.try_acquire(request).unwrap();
+    let leases = Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap());
+    let gate = LeaseMutationAdmission::new(scope, leases);
+    let error = match gate.acquire(admission) {
+        Ok(_) => panic!("occupied repository lease was acquired"),
+        Err(error) => error,
+    };
+    assert!(matches!(
+        error,
+        Error::WorktreeOccupiedByAgent { owner, task_id, .. }
+            if owner == INCUMBENT_OWNER && task_id == INCUMBENT_TASK
+    ));
+}
+
+#[cfg(feature = "lease-test-support")]
+struct PauseAcquisition {
+    phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase,
+    reached: std::sync::mpsc::Sender<()>,
+    resume: std::sync::Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+#[cfg(feature = "lease-test-support")]
+impl workspace_runtime::repository_leases::RepositoryLeaseTestHook for PauseAcquisition {
+    fn reached(&self, phase: workspace_runtime::repository_leases::RepositoryLeaseTestPhase) {
+        if phase == self.phase {
+            self.reached.send(()).unwrap();
+            self.resume.lock().unwrap().recv().unwrap();
+        }
+    }
+}
+
+#[cfg(feature = "lease-test-support")]
+#[test]
+fn first_acquisition_contention_maps_to_typed_occupied_refusal() {
+    use workspace_runtime::repository_leases::RepositoryLeaseTestPhase::ControlBoundWritten;
+
+    let root = tempfile::tempdir().unwrap();
+    let _repo = git2::Repository::init(root.path()).unwrap();
+    let path = root.path().canonicalize().unwrap();
+    let scope = Arc::new(RepositoryScope::default());
+    scope
+        .grant_repository_identity(
+            repository_identity_from_directory(&path).unwrap(),
+            &path,
+            GrantSource::UserDialog,
+        )
+        .unwrap();
+    let (reached, wait) = std::sync::mpsc::channel();
+    let (resume, continue_acquire) = std::sync::mpsc::channel();
+    let first_gate = Arc::new(
+        LeaseMutationAdmission::new(
+            scope.clone(),
+            Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+        )
+        .with_test_hook(Arc::new(PauseAcquisition {
+            phase: ControlBoundWritten,
+            reached,
+            resume: std::sync::Mutex::new(continue_acquire),
+        })),
+    );
+    let contender_gate = LeaseMutationAdmission::new(
+        scope.clone(),
+        Arc::new(LeaseService::new(2, Arc::new(SystemLeaseClock::default())).unwrap()),
+    );
+    let admission = Arc::new(scope.admit(&path).unwrap());
+    let acquiring = std::thread::spawn(move || first_gate.acquire(admission));
+    wait.recv_timeout(std::time::Duration::from_secs(4)).unwrap();
+    let result = contender_gate.acquire(Arc::new(scope.admit(&path).unwrap()));
+    resume.send(()).unwrap();
+    let first = acquiring.join().unwrap();
+    let error = match result {
+        Ok(_) => panic!("first acquisition window admitted a second holder"),
+        Err(error) => error,
+    };
+    drop(first.unwrap());
+    assert!(matches!(
+        error,
+        Error::WorktreeOccupiedByAgent { owner, task_id, .. }
+            if owner == "unknown" && task_id == "establishing"
+    ));
 }
 
 #[tokio::test]

@@ -45,6 +45,7 @@ const LINKED_WORKTREE: &str = "linked-worktree";
 const LINKED_WORKTREE_NAME: &str = "linked";
 const FIRST_WORKTREE_NAME: &str = "refresh-first";
 const SECOND_WORKTREE_NAME: &str = "refresh-second";
+const THIRD_WORKTREE_NAME: &str = "refresh-third";
 const RECREATED_CONTENT: &str = "user recreated this file\n";
 const NESTED_BLOB_PATH: &str = "a/b";
 const NESTED_UNTRACKED_PATH: &str = "a/b/notes.txt";
@@ -4898,7 +4899,7 @@ fn refresh_propagates_a_restacked_oid_that_is_not_a_commit() {
 
     let error = refresh(&scenario, &scenario.validated, &operation).unwrap_err();
 
-    assert!(matches!(error, Error::Git { .. }));
+    assert!(matches!(error, Error::Git { operation: "stack_restack_refs", .. }));
     drop(linked);
     unlink_worktree(&scenario);
 }
@@ -4909,10 +4910,13 @@ fn refresh_reports_completed_paths_when_a_later_checkout_index_is_locked() {
     let first = link_named_worktree(&scenario, BRANCH_B, FIRST_WORKTREE_NAME, FIRST_WORKTREE_NAME);
     let second =
         link_named_worktree(&scenario, BRANCH_C, SECOND_WORKTREE_NAME, SECOND_WORKTREE_NAME);
+    let third = link_named_worktree(&scenario, BRANCH_A, THIRD_WORKTREE_NAME, THIRD_WORKTREE_NAME);
     revert_ref(&scenario, BRANCH_B);
     revert_ref(&scenario, BRANCH_C);
+    revert_ref(&scenario, BRANCH_A);
     let first_path = first.workdir().unwrap().to_str().unwrap().to_string();
     let second_path = second.workdir().unwrap().to_str().unwrap().to_string();
+    let third_path = third.workdir().unwrap().to_str().unwrap().to_string();
     let second_before = std::fs::read(second.workdir().unwrap().join(TRACKED_FILE)).unwrap();
     let second_target = file_at(scenario.repo(), scenario.original(BRANCH_C), TRACKED_FILE);
     assert_ne!(second_before, second_target.as_bytes());
@@ -4932,7 +4936,10 @@ fn refresh_reports_completed_paths_when_a_later_checkout_index_is_locked() {
             assert_eq!(branch, BRANCH_C);
             assert_eq!(path, second_path);
             assert_eq!(completed_paths, vec![first_path.clone()]);
-            assert!(untouched_paths.is_empty());
+            assert_eq!(untouched_paths, vec![third_path.clone()]);
+            assert!(completed_paths.iter().all(|path| !path.ends_with('/')));
+            assert!(!path.ends_with('/'));
+            assert!(untouched_paths.iter().all(|path| !path.ends_with('/')));
             assert!(source.to_string().contains("stack_restack_refs"));
             let message = Error::StackCheckoutRefreshFailed {
                 branch,
@@ -4965,13 +4972,22 @@ fn refresh_reports_completed_paths_when_a_later_checkout_index_is_locked() {
         StackRejection::CheckedOutBranchStale { .. }
     ));
     let retried = refresh(&scenario, &scenario.validated, &operation).unwrap();
-    assert_eq!(retried.refreshed_checkouts.len(), 1);
-    assert_eq!(retried.refreshed_checkouts[0].worktree_path, second_path);
+    assert_eq!(retried.refreshed_checkouts.len(), 2);
+    assert_eq!(
+        retried
+            .refreshed_checkouts
+            .iter()
+            .map(|checkout| checkout.worktree_path.as_str())
+            .collect::<Vec<_>>(),
+        vec![second_path.as_str(), third_path.as_str()]
+    );
     restore(&scenario, &scenario.validated, &operation).unwrap();
     drop(first);
     drop(second);
+    drop(third);
     unlink_named_worktree(&scenario, FIRST_WORKTREE_NAME);
     unlink_named_worktree(&scenario, SECOND_WORKTREE_NAME);
+    unlink_named_worktree(&scenario, THIRD_WORKTREE_NAME);
 }
 
 #[test]

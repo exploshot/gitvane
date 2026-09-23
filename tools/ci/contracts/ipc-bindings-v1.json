@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "fa7ccfa4208b5cc47d9930c63591ed74edb390f0",
-  "commandCount": 209,
+  "baselineCommit": "6f8f4359230d76bd544d1458a30bd2992dcefaab",
+  "commandCount": 211,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -92,6 +92,8 @@
     "list_remotes",
     "fetch_remote",
     "push_branch",
+    "delete_remote_branch",
+    "open_change_request_in_browser",
     "pull_branch",
     "get_repository_status",
     "get_repository_change_token",
@@ -213,6 +215,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 146069,
-  "sha256": "8aaab2590acc1fb7f03e06428014bc20c3927c07b0ebe356615377f3205dcbe7"
+  "byteLength": 147049,
+  "sha256": "33eeae3318aed51c0a7f26cb759d573196a6217b5e384ddab7076ebb7f91ebec"
 }

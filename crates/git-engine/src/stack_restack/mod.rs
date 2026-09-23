@@ -21,7 +21,7 @@ use crate::stack_graph::{rejected, ValidatedStack};
 
 use pause::{materialize, pause_path, resolve, Resolution};
 use refs::{
-    backup_ref, base_ref, branch_ref, branch_tip, checked_out_branches, delete_ref,
+    backup_ref, base_ref, branch_ref, branch_tip, checked_out_branches, delete_backups, delete_ref,
     delete_restore_scope, move_branches, pick_ref, ref_tip, refresh_checkouts,
     refresh_stale_checkouts, require_clean_checkouts, require_no_stale_checkouts, require_tip,
     restore_point, restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts,
@@ -298,6 +298,9 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     operation: &StackOperation,
     journal: &mut J,
 ) -> Result<StackOperation, Error> {
+    if let Some(completed) = recover_completion(context, validated, operation, journal)? {
+        return Ok(completed);
+    }
     let mut session = Session::resume(context, validated, operation, journal, true)?;
     let mut restores = Vec::new();
     let mut originals = Vec::new();
@@ -473,8 +476,12 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
     operation: &StackOperation,
     journal: &mut J,
 ) -> Result<Option<StackOperation>, Error> {
-    if !matches!(operation.state, StackOperationState::Running | StackOperationState::Paused { .. })
-    {
+    if !matches!(
+        operation.state,
+        StackOperationState::Running
+            | StackOperationState::Paused { .. }
+            | StackOperationState::Failed { .. }
+    ) {
         return Ok(None);
     }
     validate_operation_id(&operation.id)?;
@@ -498,7 +505,6 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
     }
     for node in validated.ordered_nodes() {
         if !recorded.contains_key(&node.branch_name)
-            || ref_tip(&repository, &backup_ref(&operation.id, &node.branch_name))?.is_some()
             || ref_tip(&repository, &pick_ref(&operation.id, &node.branch_name))?.is_some()
             || ref_tip(&repository, &base_ref(&operation.id, &node.branch_name))?.is_some()
             || ref_tip(&repository, &secondary_ref(&operation.id, &node.branch_name))?.is_some()
@@ -510,10 +516,21 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
         {
             return Ok(None);
         }
+        if let Some(backup) = ref_tip(&repository, &backup_ref(&operation.id, &node.branch_name))? {
+            if recorded.get(&node.branch_name) != Some(&backup) {
+                return Ok(None);
+            }
+        }
     }
     let plan = restore_plan(&repository, validated, operation)?;
     if plan.iter().any(|entry| entry.reverted != entry.restacked) {
         return Ok(None);
+    }
+    let branches: Vec<String> =
+        validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect();
+    delete_backups(&repository, &operation.id, &branches)?;
+    if matches!(operation.state, StackOperationState::Paused { .. }) {
+        journal.transition(&operation.id, &StackOperationState::Running, context.now_unix_ms)?;
     }
     journal.transition(&operation.id, &StackOperationState::Completed, context.now_unix_ms)?;
     let mut completed = operation.clone();
@@ -877,10 +894,8 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     }
 
     fn delete_backups(&self) -> Result<(), Error> {
-        for line in &self.lines {
-            delete_ref(&self.repository, &self.backup_of(line))?;
-        }
-        Ok(())
+        let names: Vec<String> = self.lines.iter().map(|line| line.branch_name.clone()).collect();
+        delete_backups(&self.repository, &self.operation.id, &names)
     }
 
     fn remove_sites(&self, pauses: &[StackPause]) -> Result<(), Error> {

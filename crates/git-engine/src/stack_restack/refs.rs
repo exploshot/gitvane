@@ -130,6 +130,30 @@ pub(super) fn write_backups(
     transaction.commit().map_err(|err| git_err(OPERATION, err))
 }
 
+pub(super) fn delete_backups(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    branch_names: &[String],
+) -> Result<(), Error> {
+    if branch_names.is_empty() {
+        return Ok(());
+    }
+    let names: Vec<String> = branch_names
+        .iter()
+        .map(|branch_name| checked_ref_name(backup_ref(operation_id, branch_name)))
+        .collect::<Result<_, _>>()?;
+    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    for name in &names {
+        transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
+    }
+    for name in &names {
+        if ref_tip(repository, name)?.is_some() {
+            transaction.remove(name).map_err(|err| git_err(OPERATION, err))?;
+        }
+    }
+    transaction.commit().map_err(|err| git_err(OPERATION, err))
+}
+
 pub(super) fn move_branches(repository: &Repository, moves: &[BranchMove]) -> Result<(), Error> {
     if moves.is_empty() {
         return Ok(());

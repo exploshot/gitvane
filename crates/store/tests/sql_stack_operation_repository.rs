@@ -304,6 +304,41 @@ fn a_failed_operation_can_roll_back_steps_and_transition_to_aborted() {
 }
 
 #[test]
+fn a_failed_operation_can_record_recovered_completion() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    seed_stack(&mut connection);
+    let operation = stack_operation(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        StackOperationStateRecord::Planned,
+        vec![stack_step(0, "feature", StoredStackStepState::Applied)],
+    );
+    store::begin_stack_operation(&mut connection, &operation).expect("operation begun");
+    for state in [
+        StackOperationStateRecord::Running,
+        StackOperationStateRecord::Failed { detail: "completion write failed".to_string() },
+        StackOperationStateRecord::Completed,
+    ] {
+        store::transition_stack_operation_state(
+            &mut connection,
+            &operation.id,
+            STACK_REPOSITORY_IDENTITY,
+            &state,
+            BASE_TIMESTAMP + 1,
+        )
+        .expect("recovered completion transition");
+    }
+    let loaded =
+        store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
+            .expect("operation read")
+            .expect("operation present");
+    assert_eq!(loaded.state, StackOperationStateRecord::Completed);
+    assert!(!loaded.steps.is_empty());
+    assert_eq!(loaded.steps.len(), operation.steps.len());
+}
+
+#[test]
 fn an_unknown_step_ordinal_on_a_non_terminal_operation_is_rejected() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

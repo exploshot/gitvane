@@ -210,14 +210,6 @@ pub(super) fn resolve(
         Replay::Halted(halt) => {
             isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
             isolated.set_head_detached(halt.base).map_err(|err| git_err(OPERATION, err))?;
-            write_pause_site(
-                repository,
-                operation_id,
-                &line.branch_name,
-                halt.picked,
-                halt.base,
-                halt.secondary_tip,
-            )?;
             let mut checkout = CheckoutBuilder::new();
             checkout.force().remove_untracked(true);
             isolated.checkout_head(Some(&mut checkout)).map_err(|err| git_err(OPERATION, err))?;
@@ -230,6 +222,14 @@ pub(super) fn resolve(
                     pick_into(&isolated, halt.picked)?
                 }
             };
+            write_pause_site(
+                repository,
+                operation_id,
+                &line.branch_name,
+                halt.picked,
+                halt.base,
+                halt.secondary_tip,
+            )?;
             Ok(Resolution::Paused { conflicted_paths: paths, cause: halt.cause })
         }
     }

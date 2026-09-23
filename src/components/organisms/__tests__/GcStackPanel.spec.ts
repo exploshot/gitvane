@@ -811,6 +811,27 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).operation?.state.kind).toBe('aborted')
   })
 
+  it('accepts completion from a failed restack recovery action', async () => {
+    const stack = diamondStackFixture()
+    const failed = stackOperationFixture({ state: { kind: 'failed', detail: 'completion write failed' } })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listRecoverableStackOperations.mockResolvedValue(ok([failed]))
+    mockCommands.abortStackRestack.mockResolvedValue(ok(stackOperationFixture({ state: { kind: 'completed' } })))
+
+    const { wrapper, store } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-review-recovery]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-recovery-operation]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-abort]').trigger('click')
+    await flushPromises()
+
+    expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
+    expect(store.stateFor(repoPath).operation?.state.kind).toBe('completed')
+    expect(wrapper.find('[data-stack-abort]').exists()).toBe(false)
+  })
+
   it('renders the refusal copy for a refused apply instead of the raw IPC message', async () => {
     const stack = diamondStackFixture()
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))

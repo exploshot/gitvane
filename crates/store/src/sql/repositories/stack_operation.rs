@@ -68,6 +68,7 @@ fn is_allowed_transition(
             | (StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Aborted)
             | (StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Failed)
             | (StoredStackOperationStateTag::Failed, StoredStackOperationStateTag::Aborted)
+            | (StoredStackOperationStateTag::Failed, StoredStackOperationStateTag::Completed)
     )
 }
 
@@ -234,7 +235,10 @@ impl StackOperationRepository {
         };
         if current.state.is_terminal()
             && !(current.state == StoredStackOperationStateTag::Failed
-                && next_state.tag() == StoredStackOperationStateTag::Aborted)
+                && matches!(
+                    next_state.tag(),
+                    StoredStackOperationStateTag::Aborted | StoredStackOperationStateTag::Completed
+                ))
         {
             return Err(Error::Validation { reason: OPERATION_ALREADY_TERMINAL.to_string() });
         }

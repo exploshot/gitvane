@@ -190,6 +190,7 @@ enum Fault {
     StepState,
     Completion,
     CompletionCrash,
+    LeavePauseCrash,
 }
 
 #[derive(Default)]
@@ -223,7 +224,7 @@ fn allowed_transition(from: &StackOperationState, to: &StackOperationState) -> b
                 State::Paused { .. } | State::Completed | State::Aborted | State::Failed { .. }
             )
             | (State::Paused { .. }, State::Running | State::Aborted | State::Failed { .. })
-            | (State::Failed { .. }, State::Aborted)
+            | (State::Failed { .. }, State::Aborted | State::Completed)
     )
 }
 
@@ -290,6 +291,13 @@ impl StackOperationJournal for RecordingJournal {
         state: &StackOperationState,
         updated_at_unix_ms: i64,
     ) -> Result<(), Error> {
+        if *state == StackOperationState::Running
+            && self.fault == Some(Fault::LeavePauseCrash)
+            && matches!(&self.recorded().state, StackOperationState::Paused { .. })
+        {
+            self.fault = None;
+            panic!("simulated crash before leaving pause");
+        }
         if *state == StackOperationState::Completed {
             if self.fault == Some(Fault::CompletionCrash) {
                 self.fault = None;
@@ -2354,7 +2362,7 @@ fn a_journal_failure_after_refs_moved_records_the_operation_as_failed() {
 }
 
 #[test]
-fn a_failed_completion_write_happens_after_cleanup_and_records_failed() {
+fn a_failed_completion_write_can_complete_through_the_recovery_action() {
     let scenario = conflicted_tree_scenario("restack-completion-fault");
     let mut journal = RecordingJournal::default();
     let operation = apply_conflicted(&scenario, &mut journal);
@@ -2380,6 +2388,33 @@ fn a_failed_completion_write_happens_after_cleanup_and_records_failed() {
         "a failed completion keeps the restore point: {recorded:?}"
     );
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+
+    let failed = journal.recorded().clone();
+    let completed = run_abort(&scenario, &failed, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(journal.recorded().state, StackOperationState::Completed);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn a_locked_later_backup_keeps_every_backup_for_recovery() {
+    let scenario = conflicted_tree_scenario("restack-backup-delete-lock");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    let lock_path = scenario.repo().path().join(format!("{}.lock", backup_name(BRANCH_D)));
+    std::fs::write(&lock_path, b"locked").unwrap();
+
+    assert!(run_continue(&scenario, &operation, BRANCH_B, &mut journal).is_err());
+    let failed = journal.recorded().clone();
+    assert!(matches!(failed.state, StackOperationState::Failed { .. }));
+    assert!(!scenario.validated.ordered_nodes().is_empty());
+    assert_eq!(restack_backups(scenario.repo()).len(), scenario.validated.ordered_nodes().len());
+    std::fs::remove_file(&lock_path).unwrap();
+
+    let completed = run_abort(&scenario, &failed, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]
@@ -2403,6 +2438,57 @@ fn a_crash_after_ref_cleanup_can_write_the_missing_completion() {
 
     let completed = run_continue(&scenario, &unjournaled, BRANCH_B, &mut journal).unwrap();
     assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(journal.recorded().state, StackOperationState::Completed);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn a_partial_backup_cleanup_can_finish_from_restore_points() {
+    let scenario = conflicted_tree_scenario("restack-partial-backup-cleanup");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    journal.fault = Some(Fault::CompletionCrash);
+
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_continue(&scenario, &operation, BRANCH_B, &mut journal)
+    }));
+    assert!(crash.is_err());
+    let unjournaled = journal.recorded().clone();
+    assert_eq!(unjournaled.state, StackOperationState::Running);
+    assert!(scenario.validated.ordered_nodes().len() > 1);
+    scenario
+        .repo()
+        .reference(&backup_name(BRANCH_B), scenario.original(BRANCH_B), false, REF_LOG)
+        .unwrap();
+    assert_eq!(restack_backups(scenario.repo()).len(), 1);
+
+    let completed = run_continue(&scenario, &unjournaled, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn a_crash_after_cleanup_while_paused_recovers_through_running() {
+    let scenario = conflicted_tree_scenario("restack-paused-completion-crash");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    journal.fault = Some(Fault::LeavePauseCrash);
+
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_continue(&scenario, &operation, BRANCH_B, &mut journal)
+    }));
+    assert!(crash.is_err());
+    let unjournaled = journal.recorded().clone();
+    assert!(matches!(unjournaled.state, StackOperationState::Paused { .. }));
+    assert!(!scenario.validated.ordered_nodes().is_empty());
+    assert_eq!(restore_points(scenario.repo()).len(), scenario.validated.ordered_nodes().len());
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+
+    let completed = run_continue(&scenario, &unjournaled, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(journal.transitions[journal.transitions.len() - 2], StackOperationState::Running);
     assert_eq!(journal.recorded().state, StackOperationState::Completed);
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
@@ -2616,7 +2702,7 @@ fn continue_re_pauses_on_a_later_commit_of_a_multi_commit_branch() {
 }
 
 #[test]
-fn a_failed_repause_keeps_the_pick_and_base_refs_aligned_for_retry() {
+fn a_failed_repause_refuses_retry_before_it_can_commit_the_parent_tree() {
     let scenario = scenario("restack-repause-fault", &TREE_BRANCHES, |repo, base| {
         let a = branch_commit(repo, BRANCH_A, base);
         let first = branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
@@ -2634,6 +2720,10 @@ fn a_failed_repause_keeps_the_pick_and_base_refs_aligned_for_retry() {
         .repo()
         .refname_to_id(&format!("{STACK_RESTACK_PICK_REF_PREFIX}{OPERATION_ID}/{BRANCH_B}"))
         .unwrap();
+    let old_base = scenario
+        .repo()
+        .refname_to_id(&format!("{STACK_RESTACK_BASE_REF_PREFIX}{OPERATION_ID}/{BRANCH_B}"))
+        .unwrap();
 
     assert!(run_continue(&scenario, &operation, BRANCH_B, &mut journal).is_err());
     std::fs::remove_file(&index_lock).unwrap();
@@ -2645,11 +2735,20 @@ fn a_failed_repause_keeps_the_pick_and_base_refs_aligned_for_retry() {
         .repo()
         .refname_to_id(&format!("{STACK_RESTACK_BASE_REF_PREFIX}{OPERATION_ID}/{BRANCH_B}"))
         .unwrap();
-    assert_ne!(pick, old_pick);
-    assert_eq!(isolated.head().unwrap().peel_to_commit().unwrap().id(), base);
+    assert_eq!(pick, old_pick);
+    assert_eq!(base, old_base);
+    let observed = isolated.head().unwrap().peel_to_commit().unwrap().id();
+    assert_ne!(observed, base);
 
-    let retry = run_continue(&scenario, &operation, BRANCH_B, &mut journal);
-    assert!(retry.is_ok(), "re-pause retry failed: {retry:?}");
+    assert_eq!(
+        stack_rejection(run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap_err()),
+        StackRejection::RestackPauseHeadMoved {
+            branch_name: BRANCH_B.to_string(),
+            expected_oid: base.to_string(),
+            observed_oid: observed.to_string(),
+        }
+    );
+    assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
 }
 
 #[test]

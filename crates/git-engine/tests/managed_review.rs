@@ -18,8 +18,9 @@ use git_engine::{
     checked_review_file_diff,
     managed_review::{
         ensure_managed_review_repository_with_driver as ensure, managed_review_account_copy_bytes,
-        managed_review_matching_fallback_refs, managed_review_usage_scan_count, FETCH_DEPTH,
-        MAX_FETCH_BYTES, MAX_FETCH_OBJECTS, MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
+        managed_review_copy_commit_with_budget, managed_review_full_scan_count,
+        managed_review_matching_fallback_refs, FETCH_DEPTH, MAX_FETCH_BYTES, MAX_FETCH_OBJECTS,
+        MAX_OBJECT_BYTES, MAX_REPOSITORY_BYTES,
     },
     open_managed_review_repository, ManagedReviewControl, ManagedReviewKey, ManagedReviewRemote,
     ManagedReviewRequest, ManagedReviewRoot,
@@ -205,32 +206,28 @@ fn second_request_reuses_clone_and_fetches_only_missing_commits() {
 
 #[test]
 fn copied_object_count_does_not_increase_usage_scans() {
-    const LARGE_BASE_FILES: usize = 48;
-    fn copy_scan_count(base_files: usize) -> usize {
-        let fixture = Fixture::with_base_files(base_files);
-        let source = Repository::open_bare(&fixture.source).unwrap();
-        let base = source.find_commit(fixture.request.base).unwrap();
-        assert_eq!(base.tree().unwrap().len(), base_files);
-        ensure(
-            &fixture.root,
-            &fixture.request,
-            &ManagedReviewControl::new(),
-            &|repo, wanted, control| fixture.fetch(repo, wanted, control),
-        )
-        .unwrap();
-        let mut next = fixture.request.clone();
-        next.head = fixture.next;
-        let before = managed_review_usage_scan_count();
-        ensure(&fixture.root, &next, &ManagedReviewControl::new(), &|repo, wanted, control| {
-            fixture.fetch(repo, wanted, control)
+    const BASE_FILES: usize = 128;
+    let fixture = Fixture::with_base_files(BASE_FILES);
+    let source = Repository::open_bare(&fixture.source).unwrap();
+    let destination = Repository::init_bare(fixture._temp.path().join("copy.git")).unwrap();
+    let base = source.find_commit(fixture.request.base).unwrap();
+    let file_count = base.tree().unwrap().len();
+    assert_eq!(file_count, BASE_FILES);
+    let before = managed_review_full_scan_count();
+    managed_review_copy_commit_with_budget(&source, &destination, fixture.request.base, 0).unwrap();
+    let scans = managed_review_full_scan_count() - before;
+    let mut copied = 0;
+    destination
+        .odb()
+        .unwrap()
+        .foreach(|_| {
+            copied += 1;
+            true
         })
         .unwrap();
-        managed_review_usage_scan_count() - before
-    }
-    let small = copy_scan_count(1);
-    let large = copy_scan_count(LARGE_BASE_FILES);
-    assert!(small > 0);
-    assert_eq!(large, small);
+    assert_eq!(copied, file_count + 2);
+    assert!(copied > 2);
+    assert_eq!(scans, 0);
 }
 
 #[test]
@@ -243,6 +240,30 @@ fn copied_object_accounting_refuses_first_byte_over_quota() {
         reason(managed_review_account_copy_bytes(MAX_REPOSITORY_BYTES - 1, 2)),
         Rejection::OverBudget { resource: Budget::DiskBytes }
     );
+}
+
+#[test]
+fn copy_path_refuses_object_over_quota() {
+    let fixture = Fixture::new();
+    let source = Repository::open_bare(&fixture.source).unwrap();
+    let destination = Repository::init_bare(fixture._temp.path().join("copy.git")).unwrap();
+    let result = managed_review_copy_commit_with_budget(
+        &source,
+        &destination,
+        fixture.request.base,
+        MAX_REPOSITORY_BYTES,
+    );
+    assert_eq!(reason(result), Rejection::OverBudget { resource: Budget::DiskBytes });
+    let mut copied = 0;
+    destination
+        .odb()
+        .unwrap()
+        .foreach(|_| {
+            copied += 1;
+            true
+        })
+        .unwrap();
+    assert!(copied > 0);
 }
 
 #[test]
@@ -1022,7 +1043,6 @@ fn symlinked_sandbox_entry_is_refused_not_followed() {
 
 #[test]
 fn over_budget_yields_typed_refusal_never_success() {
-    use git_engine::managed_review::MAX_REPOSITORY_BYTES;
     let fixture = Fixture::new();
     let result = ensure(
         &fixture.root,
@@ -1106,7 +1126,7 @@ fn eviction_skips_a_fetch_in_flight() {
 
 #[test]
 fn byte_budget_evicts_oldest_repository_before_fetching() {
-    use git_engine::managed_review::{MAX_REPOSITORY_BYTES, MAX_SANDBOX_BYTES};
+    use git_engine::managed_review::MAX_SANDBOX_BYTES;
     const BYTE_BUDGET_FIXTURE_REPOSITORIES: usize = 12;
     let fixture = Fixture::new();
     for index in 0..BYTE_BUDGET_FIXTURE_REPOSITORIES {

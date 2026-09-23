@@ -70,6 +70,7 @@ const PACK_EXTENSIONS: [&str; 2] = ["pack", "idx"];
 const FILESYSTEM_BLOCK_BYTES: u64 = 512;
 const COPY_BUFFER_BYTES: usize = 64 * 1024;
 const OID_HEX_BYTES: usize = 40;
+const LOOSE_PREFIX_BYTES: usize = 2;
 const STAGING_RESERVATION_BYTES: u64 =
     MAX_REPOSITORY_BYTES * (MAX_REQUESTED_COMMITS as u64) + MAX_REPOSITORY_BYTES * 2;
 const PROVIDER_GITHUB: &str = "github";
@@ -374,9 +375,13 @@ struct DiskUsage {
 }
 #[cfg(debug_assertions)]
 thread_local! {
-    static USAGE_SCAN_COUNT: Cell<usize> = const { Cell::new(0) };
+    static FULL_SCAN_COUNT: Cell<usize> = const { Cell::new(0) };
 }
 fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) -> Result<()> {
+    #[cfg(debug_assertions)]
+    if depth == 0 {
+        FULL_SCAN_COUNT.with(|count| count.set(count.get() + 1));
+    }
     if depth > MAX_DIRECTORY_DEPTH {
         return Err(budget(Budget::TreeDepth));
     }
@@ -404,21 +409,14 @@ fn scan(directory: &OwnedFd, depth: usize, usage: &mut DiskUsage, remove: bool) 
             if remove {
                 unlinkat(directory, name, AtFlags::REMOVEDIR).map_err(storage)?;
             }
-        } else if kind == FileType::RegularFile
-            && info.st_nlink == 1
-            && info.st_uid == rustix::process::geteuid().as_raw()
-        {
+        } else {
             usage.bytes = usage
                 .bytes
-                .checked_add(
-                    allocated_bytes(&info)?.max(u64::try_from(info.st_size).map_err(storage)?),
-                )
+                .checked_add(file_usage(&info)?)
                 .ok_or_else(|| budget(Budget::DiskBytes))?;
             if remove {
                 unlinkat(directory, name, AtFlags::empty()).map_err(storage)?;
             }
-        } else {
-            return Err(refused(Rejection::UnsafeDirectory));
         }
     }
     Ok(())
@@ -429,17 +427,24 @@ fn allocated_bytes(info: &rustix::fs::Stat) -> Result<u64> {
         .checked_mul(FILESYSTEM_BLOCK_BYTES)
         .ok_or_else(|| budget(Budget::DiskBytes))
 }
+fn file_usage(info: &rustix::fs::Stat) -> Result<u64> {
+    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
+        || info.st_nlink != 1
+        || info.st_uid != rustix::process::geteuid().as_raw()
+    {
+        return Err(refused(Rejection::UnsafeDirectory));
+    }
+    Ok(allocated_bytes(info)?.max(u64::try_from(info.st_size).map_err(storage)?))
+}
 
 fn usage(directory: &OwnedFd) -> Result<DiskUsage> {
-    #[cfg(debug_assertions)]
-    USAGE_SCAN_COUNT.with(|count| count.set(count.get() + 1));
     let mut usage = DiskUsage { bytes: 0, entries: 0 };
     scan(directory, 0, &mut usage, false)?;
     Ok(usage)
 }
 #[cfg(debug_assertions)]
-pub fn managed_review_usage_scan_count() -> usize {
-    USAGE_SCAN_COUNT.with(Cell::get)
+pub fn managed_review_full_scan_count() -> usize {
+    FULL_SCAN_COUNT.with(Cell::get)
 }
 fn cleanup_stage(
     root: &ManagedReviewRoot,
@@ -1041,7 +1046,10 @@ fn copy_commit(
     for oid in objects {
         control.check()?;
         let name = oid.to_string();
-        let (prefix, filename) = name.split_at(2);
+        let (prefix, filename) = name
+            .get(..LOOSE_PREFIX_BYTES)
+            .zip(name.get(LOOSE_PREFIX_BYTES..))
+            .ok_or_else(|| refused(Rejection::CorruptRepository))?;
         let before = loose_object_usage(&object_directory, prefix, filename)?;
         let object = from.read(oid).map_err(corrupt)?;
         let copied = to.write(object.kind(), object.data()).map_err(corrupt)?;
@@ -1056,29 +1064,27 @@ fn copy_commit(
 
 fn loose_object_usage(objects: &OwnedFd, prefix: &str, filename: &str) -> Result<DiskUsage> {
     let objects_bytes = allocated_bytes(&fstat(objects).map_err(storage)?)?;
-    if !exists(objects, prefix)? {
-        return Ok(DiskUsage { bytes: objects_bytes, entries: 0 });
-    }
-    let directory = child_directory_relaxed(objects, prefix)?;
+    let directory = match openat(objects, prefix, DIRECTORY_FLAGS, Mode::empty()) {
+        Ok(directory) => directory,
+        Err(Errno::NOENT) => return Ok(DiskUsage { bytes: objects_bytes, entries: 0 }),
+        Err(_) => return Err(refused(Rejection::UnsafeDirectory)),
+    };
     let mut result = DiskUsage {
         bytes: objects_bytes
             .checked_add(allocated_bytes(&fstat(&directory).map_err(storage)?)?)
             .ok_or_else(|| budget(Budget::DiskBytes))?,
         entries: 1,
     };
-    if exists(&directory, filename)? {
-        let info = statat(&directory, filename, AtFlags::SYMLINK_NOFOLLOW).map_err(storage)?;
-        if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
-            || info.st_nlink != 1
-            || info.st_uid != rustix::process::geteuid().as_raw()
-        {
-            return Err(refused(Rejection::UnsafeDirectory));
+    match statat(&directory, filename, AtFlags::SYMLINK_NOFOLLOW) {
+        Ok(info) => {
+            result.bytes = result
+                .bytes
+                .checked_add(file_usage(&info)?)
+                .ok_or_else(|| budget(Budget::DiskBytes))?;
+            result.entries += 1;
         }
-        result.bytes = result
-            .bytes
-            .checked_add(allocated_bytes(&info)?.max(u64::try_from(info.st_size).map_err(storage)?))
-            .ok_or_else(|| budget(Budget::DiskBytes))?;
-        result.entries += 1;
+        Err(Errno::NOENT) => {}
+        Err(error) => return Err(storage(error)),
     }
     Ok(result)
 }
@@ -1112,6 +1118,18 @@ pub fn managed_review_account_copy_bytes(current: u64, added: u64) -> Result<u64
         DiskUsage { bytes: 0, entries: 0 },
         DiskUsage { bytes: added, entries: 0 },
     )?;
+    Ok(usage.bytes)
+}
+
+#[cfg(debug_assertions)]
+pub fn managed_review_copy_commit_with_budget(
+    from: &Repository,
+    to: &Repository,
+    oid: Oid,
+    current_bytes: u64,
+) -> Result<u64> {
+    let mut usage = DiskUsage { bytes: current_bytes, entries: 0 };
+    copy_commit(from, to, oid, &ManagedReviewControl::new(), &mut usage)?;
     Ok(usage.bytes)
 }
 

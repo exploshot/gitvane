@@ -526,6 +526,12 @@ const CORE_STACK_MODULE: &str = "stack_commands";
 const CORE_ENGINE_HELPERS: [&str; 2] = ["validated_stack", "restack_workspace"];
 const CORE_ENGINE_FUNCTION_FLOOR: usize = 21;
 const CORE_ENGINE_IMPORT_SITE: &str = "use gitvane_core";
+const ISSUE_TRACKER_COMMANDS_MODULE: &str = "src/issue_tracker_commands.rs";
+const ADMISSION_HELPERS: [(&str, &str); 1] = [(ISSUE_TRACKER_COMMANDS_MODULE, "admitted_bindings")];
+const CORE_ISSUE_TRACKER_SOURCE: &str = "../crates/gitvane-core/src/issue_trackers.rs";
+const CORE_ISSUE_TRACKER_MODULE: &str = "issue_trackers";
+const CORE_ADMITTED_SUFFIX: &str = "_admitted";
+const CORE_ADMISSION_PARAMETER: &str = "admitted";
 
 thread_local! {
     static STACK_HELPER_BODIES: BTreeMap<String, Block> = {
@@ -550,6 +556,25 @@ thread_local! {
     };
 
     static CORE_ENGINE: CoreEngineSurface = core_engine_surface();
+
+    static ADMISSION_HELPER_BODIES: BTreeMap<String, Block> = {
+        let mut helpers = BTreeMap::new();
+        for (file, name) in ADMISSION_HELPERS {
+            let source = parse(file);
+            let Some(function) = free_functions(&source).remove(name) else {
+                panic!("{file} no longer defines the admission helper {name}")
+            };
+            assert!(
+                matches!(function.vis, syn::Visibility::Inherited),
+                "admission helper {name} must stay private to {file}"
+            );
+            assert!(
+                helpers.insert(name.to_owned(), function.block.as_ref().clone()).is_none(),
+                "admission helper {name} is listed twice"
+            );
+        }
+        helpers
+    };
 }
 
 // see NGG-475
@@ -849,6 +874,20 @@ impl EngineScan {
         scan.visit_expr(argument);
         scan
     }
+
+    fn expand_helper(&mut self, name: &str, body: &Block) {
+        assert!(self.expanding_helpers.insert(name.to_owned()), "recursive helper {name}");
+        let mut nested = EngineScan {
+            expanding_helpers: self.expanding_helpers.clone(),
+            ..EngineScan::default()
+        };
+        nested.visit_block(body);
+        self.engine_sites += nested.engine_sites;
+        self.chokepoint_sites += nested.chokepoint_sites;
+        self.dispatches |= nested.dispatches;
+        self.calls.extend(nested.calls);
+        self.expanding_helpers.remove(name);
+    }
 }
 
 // see NGG-291
@@ -888,20 +927,16 @@ impl<'ast> Visit<'ast> for EngineScan {
             let expanded = !rooted_in_core
                 && STACK_HELPER_BODIES.with(|helpers| {
                     let Some(body) = helpers.get(name) else { return false };
-                    assert!(self.expanding_helpers.insert(name.clone()), "recursive helper {name}");
-                    let mut nested = EngineScan {
-                        expanding_helpers: self.expanding_helpers.clone(),
-                        ..EngineScan::default()
-                    };
-                    nested.visit_block(body);
-                    self.engine_sites += nested.engine_sites;
-                    self.chokepoint_sites += nested.chokepoint_sites;
-                    self.dispatches |= nested.dispatches;
-                    self.calls.extend(nested.calls);
-                    self.expanding_helpers.remove(name);
+                    self.expand_helper(name, body);
                     true
                 });
-            if !expanded && CORE_ENGINE.with(|core| core.functions.contains(name)) {
+            let admitted = segments.len() == 1
+                && ADMISSION_HELPER_BODIES.with(|helpers| {
+                    let Some(body) = helpers.get(name) else { return false };
+                    self.expand_helper(name, body);
+                    true
+                });
+            if !expanded && !admitted && CORE_ENGINE.with(|core| core.functions.contains(name)) {
                 self.engine_sites += 1;
             }
         }
@@ -3743,6 +3778,168 @@ fn gitvane_core_engine_calls_are_traced_inside_and_outside_dispatch_closures() {
         use gitvane_core::review_drafts::resolve_review_draft_anchors;
     );
     assert!(!shadows_core_engine(&direct.tree));
+}
+
+struct NamedUses<'a> {
+    name: &'a str,
+    paths: usize,
+    calls: usize,
+}
+
+impl<'a> NamedUses<'a> {
+    fn of_file(name: &'a str, file: &File) -> Self {
+        let mut uses = Self { name, paths: 0, calls: 0 };
+        uses.visit_file(file);
+        uses
+    }
+
+    fn of_block(name: &'a str, block: &Block) -> Self {
+        let mut uses = Self { name, paths: 0, calls: 0 };
+        uses.visit_block(block);
+        uses
+    }
+}
+
+impl<'ast> Visit<'ast> for NamedUses<'_> {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        if path.is_ident(self.name) {
+            self.paths += 1;
+        }
+        syn::visit::visit_path(self, path);
+    }
+
+    fn visit_expr_call(&mut self, call: &'ast syn::ExprCall) {
+        if matches!(call.func.as_ref(), Expr::Path(callee) if callee.path.is_ident(self.name)) {
+            self.calls += 1;
+        }
+        syn::visit::visit_expr_call(self, call);
+    }
+}
+
+#[derive(Default)]
+struct CoreAdmittedReferences {
+    names: BTreeSet<String>,
+}
+
+impl<'ast> Visit<'ast> for CoreAdmittedReferences {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        let segments: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        if let [module, name] = segments.as_slice() {
+            if module == CORE_ISSUE_TRACKER_MODULE && name.ends_with(CORE_ADMITTED_SUFFIX) {
+                self.names.insert(name.clone());
+            }
+        }
+        syn::visit::visit_path(self, path);
+    }
+}
+
+#[test]
+fn admission_helpers_are_traced_only_by_their_local_name() {
+    let passed: Block = syn::parse_quote!({
+        issue_trackers::preview_admitted(&service, repo_path, connection, issue, admitted_bindings)
+            .await
+    });
+    let passed_scan = EngineScan::of_block(&passed);
+    assert!(passed_scan.dispatches);
+    assert_eq!(passed_scan.engine_sites, 0);
+    let called: Block = syn::parse_quote!({ admitted_bindings(service.store(), repo_path).await });
+    assert!(EngineScan::of_block(&called).dispatches);
+    let unadmitted: Block = syn::parse_quote!({
+        issue_trackers::preview_admitted(
+            &service,
+            repo_path,
+            connection,
+            issue,
+            |store, repo_path| async move { issue_trackers::get_bindings_impl(&store, &repo_path) },
+        )
+        .await
+    });
+    assert!(!EngineScan::of_block(&unadmitted).dispatches);
+    let qualified: Block =
+        syn::parse_quote!({ elsewhere::admitted_bindings(service.store(), repo_path).await });
+    assert!(!EngineScan::of_block(&qualified).dispatches);
+}
+
+#[test]
+fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindings() {
+    let library = scan_library();
+    let sources = library_sources();
+    for (file, helper) in ADMISSION_HELPERS {
+        assert_eq!(
+            library.definitions.get(helper).copied(),
+            Some(1),
+            "admission helper {helper} is recognised by name and must be defined exactly once"
+        );
+        let body = ADMISSION_HELPER_BODIES.with(|helpers| helpers.get(helper).cloned());
+        let Some(body) = body else { panic!("admission helper {helper} was not loaded") };
+        assert!(
+            EngineScan::of_block(&body).dispatches,
+            "admission helper {helper} in {file} no longer reaches the grant chokepoint"
+        );
+        let foreign: Vec<&String> = sources
+            .iter()
+            .filter(|source| source.as_str() != file)
+            .filter(|source| NamedUses::of_file(helper, &parse(source)).paths > 0)
+            .collect();
+        assert!(
+            foreign.is_empty(),
+            "{helper} is named outside {file} in {foreign:?}; the tracer would credit those \
+             sites with {file}'s grant check"
+        );
+    }
+
+    let mut commands = CommandItems::default();
+    commands.visit_file(&parse(ISSUE_TRACKER_COMMANDS_MODULE));
+    let mut referenced = BTreeSet::new();
+    let mut undispatched = Vec::new();
+    for (name, (_, block)) in &commands.items {
+        let mut references = CoreAdmittedReferences::default();
+        references.visit_block(block);
+        if references.names.is_empty() {
+            continue;
+        }
+        if !EngineScan::of_block(block).dispatches {
+            undispatched.push(name.clone());
+        }
+        referenced.extend(references.names);
+    }
+    assert!(
+        !referenced.is_empty(),
+        "no command in {ISSUE_TRACKER_COMMANDS_MODULE} delegates to a core \
+         {CORE_ISSUE_TRACKER_MODULE}::*{CORE_ADMITTED_SUFFIX} function; the scan lost the commands"
+    );
+    assert!(
+        undispatched.is_empty(),
+        "these commands hand {CORE_ISSUE_TRACKER_MODULE} an admission callback that never reaches \
+         the grant chokepoint: {undispatched:?}"
+    );
+
+    let core = parse(CORE_ISSUE_TRACKER_SOURCE);
+    let admitted: BTreeMap<String, &syn::ItemFn> = free_functions(&core)
+        .into_iter()
+        .filter(|(name, _)| name.ends_with(CORE_ADMITTED_SUFFIX))
+        .collect();
+    assert_eq!(
+        admitted.keys().cloned().collect::<BTreeSet<String>>(),
+        referenced,
+        "every core {CORE_ISSUE_TRACKER_MODULE}::*{CORE_ADMITTED_SUFFIX} function must be reached \
+         from a registered command, and every reference must resolve to one"
+    );
+    let skipping: Vec<&String> = admitted
+        .iter()
+        .filter(|(_, function)| {
+            !typed_parameter_names(&function.sig)
+                .iter()
+                .any(|name| name == CORE_ADMISSION_PARAMETER)
+                || NamedUses::of_block(CORE_ADMISSION_PARAMETER, &function.block).calls == 0
+        })
+        .map(|(name, _)| name)
+        .collect();
+    assert!(
+        skipping.is_empty(),
+        "these core functions accept repository work without invoking their \
+         `{CORE_ADMISSION_PARAMETER}` grant callback: {skipping:?}"
+    );
 }
 
 #[test]

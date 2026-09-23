@@ -1,6 +1,7 @@
 import { Container, Directory, File, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
+import { randomUUID } from 'node:crypto'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
-import { sizeGate } from './resource-sizing.js'
+import { AUTO_SIZING, sizeGate, type EngineCapacity } from './resource-sizing.js'
 import { VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 
@@ -80,6 +81,9 @@ const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_POPULATION_HEADERS = 'headers'
 const LANE_POPULATION_GATED = 'gated'
 const LANE_RUN_ID_VARIABLE = 'NGG_LANE_RUN_ID'
+const CAPACITY_PROBE_PATH = '/probe/resource_observation.py'
+const RESOURCE_OBSERVATION_PATH = 'tools/ci/resource_observation.py'
+const RUST_LANE_COUNT = 3
 
 function remoteLiveTestExecutablePath(buildLog: string, testName: string): string {
   for (const line of buildLog.split('\n')) {
@@ -102,15 +106,28 @@ function remoteLiveTestExecutablePath(buildLog: string, testName: string): strin
 
 @object()
 export class Ci {
+  private async engineCapacity(source: Directory, runId: string = ''): Promise<EngineCapacity> {
+    const output = await dag.container().from(YOUTRACK_IMAGE)
+      .withFile(CAPACITY_PROBE_PATH, source.file(RESOURCE_OBSERVATION_PATH))
+      .withEnvVariable('NGG_CAPACITY_PROBE_RUN_ID', `${runId}-${randomUUID()}`)
+      .withExec(['python3', CAPACITY_PROBE_PATH, '--capacity'])
+      .stdout()
+    return JSON.parse(output) as EngineCapacity
+  }
+
+  private async probedCargoJobs(source: Directory, override: number = AUTO_SIZING): Promise<number> {
+    return sizeGate(await this.engineCapacity(source), override).cargoJobs
+  }
+
   private muslPlatform(target: string): Platform {
     const platform = MUSL_PLATFORMS[target]
     if (platform === undefined) throw new Error(MUSL_TARGET_UNSUPPORTED)
     return platform
   }
 
-  private muslContainer(source: Directory, target: string, cacheVolume: string, cargoJobs = 0): Container {
+  private muslContainer(source: Directory, target: string, cacheVolume: string, cargoJobs: number): Container {
     const targetEnvironment = target.toUpperCase().replaceAll('-', '_')
-    let container = dag.container({ platform: this.muslPlatform(target) })
+    const container = dag.container({ platform: this.muslPlatform(target) })
       .from(MUSL_IMAGE)
       .withExec(['apk', 'add', '--no-cache', ...MUSL_PACKAGES])
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
@@ -126,16 +143,16 @@ export class Ci {
       .withDirectory('/src', source, { include: RUST_SOURCE })
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(cacheVolume))
       .withWorkdir('/src')
+      .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}'`])
       .withExec(['cargo', 'fetch', '--locked', '--target', target])
-    if (cargoJobs > 0) container = container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
     return container
   }
 
   @func()
   async daemonBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<Directory> {
     const release = `/src/target/${target}/release`
-    const builder = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_RELEASE_CACHE}`)
+    const builder = this.muslContainer(source, target, `${DAEMON_CACHE_PREFIX}-${target}-${DAEMON_RELEASE_CACHE}`, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--release', '-p', DAEMON_PACKAGE, '--bins', '--target', target])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', DAEMON_PACKAGE, '--target', target, '--bin', 'gitvane-daemon', '--test', 'probe', '--test', 'process', '--test', 'dependency_boundary', '--test', 'prepare_bootstrap', '--test', 'owned_process', '--test', MUSL_GATED_TEST, '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--release', '-p', 'shared-types', '-p', 'providers-remote', '--target', target, '--test', 'daemon_artifact', '--no-fail-fast'])
@@ -151,8 +168,9 @@ export class Ci {
   }
 
   @func()
-  async muslClippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs = 0): Promise<string> {
-    return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`, cargoJobs), runId)
+  async muslClippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+    const jobs = await this.probedCargoJobs(source, cargoJobs)
+    return this.withLaneRunId(this.muslContainer(source, MUSL_LINT_TARGET, `${DAEMON_CACHE_PREFIX}-${MUSL_LINT_TARGET}-${DAEMON_LINT_CACHE}`, jobs), runId)
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--', '-D', 'warnings'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_GATED, MUSL_GATED_TEST_SOURCE, '--locked', '-p', DAEMON_PACKAGE, '--all-targets', '--target', MUSL_LINT_TARGET, '--message-format=json', '--', '-D', 'warnings'])
       .stdout()
@@ -160,7 +178,7 @@ export class Ci {
 
   @func()
   async remoteLiveTestBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory, testName: string): Promise<File> {
-    const builder = this.rustToolchainContainer(source)
+    const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', REMOTE_LIVE_PACKAGE, '--test', testName, '--no-run', '--message-format=json'])
     const executablePath = remoteLiveTestExecutablePath(await builder.stdout(), testName)
     const bundlePath = `/bundle/${testName}`
@@ -179,8 +197,8 @@ export class Ci {
   }
 
   @func()
-  tauriMcpCargoLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
-    return this.rustToolchainContainer(source)
+  async tauriMcpCargoLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<File> {
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec(['cargo', 'update', '--workspace'])
       .withExec(['sh', '-ec', 'cargo metadata --locked --format-version 1 > /dev/null'])
       .file(CARGO_LOCKFILE)
@@ -201,7 +219,7 @@ export class Ci {
   @func()
   async tauriMcpRust(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
     const overlay = await source.file('src-tauri/tauri.mcp.conf.json').contents()
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'check', '--locked', '-p', 'ngg', '--bin', 'ngg'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--features', 'mcp-bridge', '--test', 'mcp_authentication'])
       .withEnvVariable('TAURI_CONFIG', overlay)
@@ -243,8 +261,8 @@ export class Ci {
       .withMountedDirectory('/src', source)
   }
 
-  private rustToolchainContainer(source: Directory, cargoJobs = 0): Container {
-    let container = dag
+  private rustToolchainContainer(source: Directory, cargoJobs: number): Container {
+    const container = dag
       .container()
       .from(RUST_IMAGE)
       .withEnvVariable('NGG_CARGO_CACHE_TARGET', CARGO_TARGET_PATH)
@@ -268,16 +286,15 @@ export class Ci {
       .withWorkdir('/src')
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_TARGET_VOLUME))
-    if (cargoJobs > 0) container = container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
-    return container
+    return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
   }
 
-  private rawGeneratedTypes(source: Directory, cargoJobs = 0): Container {
+  private rawGeneratedTypes(source: Directory, cargoJobs: number): Container {
     return this.rustToolchainContainer(source, cargoJobs)
       .withExec([...CARGO_SNAPSHOT, 'run', '--locked', '--manifest-path', 'src-tauri/Cargo.toml', '--bin', 'generate_types'])
   }
 
-  private checkedGeneratedTypes(source: Directory, cargoJobs = 0): Container {
+  private checkedGeneratedTypes(source: Directory, cargoJobs: number): Container {
     return this.rawGeneratedTypes(source, cargoJobs)
       .withExec([
         'python3',
@@ -290,11 +307,11 @@ export class Ci {
       ])
   }
 
-  private generatedTypes(source: Directory, cargoJobs = 0): Directory {
+  private generatedTypes(source: Directory, cargoJobs: number): Directory {
     return this.checkedGeneratedTypes(source, cargoJobs).directory(GENERATED_TYPES_PATH)
   }
 
-  private frontendContainer(source: Directory, cargoJobs = 0): Container {
+  private frontendContainer(source: Directory, cargoJobs: number): Container {
     return this.withGeneratedTypes(
       this.nodeContainer(dag.directory().withDirectory('/', source, { include: FRONTEND_SOURCE })),
       source,
@@ -302,7 +319,7 @@ export class Ci {
     )
   }
 
-  private withGeneratedTypes(container: Container, source: Directory, cargoJobs = 0): Container {
+  private withGeneratedTypes(container: Container, source: Directory, cargoJobs: number): Container {
     return container.withMountedDirectory(GENERATED_TYPES_PATH, this.generatedTypes(source, cargoJobs))
   }
 
@@ -349,8 +366,8 @@ export class Ci {
   }
 
   @func()
-  cargoLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): File {
-    return this.rustToolchainContainer(source)
+  async cargoLock(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<File> {
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec(['cargo', 'generate-lockfile'])
       .withExec([
         'sh',
@@ -367,30 +384,30 @@ export class Ci {
 
   @func()
   async fmtCheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source).withExec(['cargo', 'fmt', '--all', '--', '--check']).stdout()
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source)).withExec(['cargo', 'fmt', '--all', '--', '--check']).stdout()
   }
 
   @func()
-  fmt(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Directory {
-    return this.rustToolchainContainer(source).withExec(['cargo', 'fmt', '--all']).directory('/src')
+  async fmt(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<Directory> {
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source)).withExec(['cargo', 'fmt', '--all']).directory('/src')
   }
 
   @func()
   async clippy(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
       .stdout()
   }
 
   @func()
   async test(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source).withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast']).stdout()
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source)).withExec([...CARGO_SNAPSHOT, 'test', '--locked', '--workspace', '--no-fail-fast']).stdout()
   }
 
   @func()
   async cargoSnapshotTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string): Promise<string> {
     if (runId.length === 0) throw new Error('Cargo snapshot acceptance run ID is required')
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
       .withEnvVariable('NGG_CARGO_REAL_RUN_ID', runId)
       .withExec(['python3', 'tools/ci/acceptance/cargo_snapshot_real.py'])
@@ -399,7 +416,7 @@ export class Ci {
 
   @func()
   async desktopLeases(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--lib', 'desktop_'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'ngg', '--test', 'desktop_workers_uninitialized', '--test', 'desktop_transport', '--test', 'core_commands', '--test', 'context_menu_commands', '--test', 'checkout', '--test', 'ipc_dispatch', '--test', 'jobs', '--test', 'repository_scope', '--test', 'repository_scope_coverage', '--no-fail-fast'])
@@ -408,7 +425,7 @@ export class Ci {
 
   @func()
   async reviewIntegrationTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'local_pull_request', '--test', 'review_diff_evidence', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', 'providers_stack_retarget', '--test', 'review_capture', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'review-analysis', '--test', 'reconciliation', '--no-fail-fast'])
@@ -419,7 +436,7 @@ export class Ci {
 
   @func()
   async storeSqlTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'store',
         '--test', 'sql_schema', '--test', 'sql_pull_request_sync', '--test', 'sql_migrations',
         '--test', 'sql_roundtrip', '--test', 'sql_types', '--test', 'sql_permissions',
@@ -431,7 +448,7 @@ export class Ci {
 
   @func()
   async leaseContracts(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--test', 'lease_control', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'agent_lease_advisory'])
@@ -440,15 +457,15 @@ export class Ci {
   }
 
   @func()
-  async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs = 0): Promise<string> {
+  async repositoryLeaseTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
     const leaseTestArguments = ['--locked', '-p', 'workspace-runtime', '--features', 'lease-test-support', '--test', 'repository_leases', '--test', 'lease_gate', '--no-fail-fast']
-    return this.withLaneRunId(this.rustToolchainContainer(source, cargoJobs), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, ...leaseTestArguments])
       .stdout()
   }
 
   async reviewContracts(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-types', '--test', 'local_review', '--test', 'repository_provider_link', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'lease_settlement', '--no-fail-fast'])
@@ -459,7 +476,7 @@ export class Ci {
   // NGG-302
   @func()
   async watchRecoveryTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'git-engine', '--test', 'watch_paths_recovery_roots', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'workspace-runtime', '--test', 'repository_watch', '--no-fail-fast'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'daemon-binding', '--test', 'pull_watch_recovery', '--no-fail-fast'])
@@ -472,14 +489,14 @@ export class Ci {
 
   @func()
   async daemonLifecycleTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', DAEMON_PACKAGE, '--bin', 'gitvane-daemon', '--test', 'owned_process', '--test', 'process', '--test', 'prepare_bootstrap', '--test', 'probe', '--test', 'dependency_boundary', '--no-fail-fast'])
       .stdout()
   }
 
   @func()
   async daemonBootstrapContract(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'test', '--locked', '-p', 'shared-types', '--test', 'daemon_bootstrap', '--test', 'remote_connect', '--no-fail-fast'])
       .stdout()
@@ -487,7 +504,7 @@ export class Ci {
 
   @func()
   async ownedWorkerTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '-p', 'agents', '--all-targets', '--', '-D', 'warnings'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'agents', '--lib', '--test', 'worker', '--test', 'leases', '--test', 'process', '--no-fail-fast'])
@@ -498,7 +515,7 @@ export class Ci {
 
   @func()
   async runtimeOwnershipTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = ''): Promise<string> {
-    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '--workspace'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'shared-errors', '--test', 'worker'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers-remote', '--lib', '--test', 'ssh_launcher', '--test', 'ssh_staging', '--test', 'ssh_bootstrap', '--test', 'ssh_connect', '--test', 'transport', '--no-fail-fast'])
@@ -509,7 +526,7 @@ export class Ci {
   @func()
   async restackRenameMeasurement(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string): Promise<string> {
     if (runId.length === 0) throw new Error('Restack rename measurement run ID is required')
-    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'stack_restack_renames', '--', '--test-threads=1'])
       .withExec([...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '--release', '-p', 'git-engine', '--test', 'stack_restack_renames', 'measure_rename_detection_cost', '--', '--exact', '--ignored', '--nocapture', '--test-threads=1'])
       .stdout()
@@ -518,7 +535,7 @@ export class Ci {
   @func()
   async restackRepresentativeMeasurement(@argument({ ignore: SOURCE_IGNORE }) source: Directory, snapshot: File, runId: string): Promise<string> {
     if (runId.length === 0) throw new Error('Representative restack measurement run ID is required')
-    return this.withLaneRunId(this.rustToolchainContainer(source), runId)
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source)), runId)
       .withFile('/tmp/restack-snapshot.tar', snapshot)
       .withExec(['sh', '-ec', 'echo "7ff330bb7b35e8fea3fd79616dd7266d2b8824ea768a676e4ca4a239a51064bd  /tmp/restack-snapshot.tar" | sha256sum --check'])
       .withExec(['mkdir', '/tmp/restack-snapshot'])
@@ -532,7 +549,7 @@ export class Ci {
   @func()
   async historyIndexRangeBenchmark(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string, revisionLabel: string): Promise<string> {
     if (runId.length === 0 || revisionLabel.length === 0) throw new Error('Benchmark run ID and revision label are required')
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withEnvVariable('HISTORY_BENCH_RUN_ID', runId)
       .withEnvVariable('HISTORY_BENCH_REVISION', revisionLabel)
       .withExec([...CARGO_SNAPSHOT, 'bench', '--locked', '-p', 'store', '--bench', 'commit_index_range'])
@@ -541,7 +558,7 @@ export class Ci {
 
   @func()
   async historyIndexTests(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.rustToolchainContainer(source)
+    return this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'workspace-runtime', '--test', 'jobs', '--test', 'graph_cache'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--test', 'history_stream', '--test', 'first_parent_history', '--test', 'seed_header_snapshot', '--test', 'initial_commit_graph', '--no-fail-fast'])
       .withExec([...CARGO_SNAPSHOT, 'test', '-p', 'git-engine', '--lib', 'history_topology::tests'])
@@ -631,16 +648,13 @@ export class Ci {
   }
 
   @func()
-  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = 0, laneConcurrency: number = 0): Promise<string> {
-    const capacityOutput = await dag.container().from(YOUTRACK_IMAGE)
-      .withFile('/probe/resource_observation.py', source.file('tools/ci/resource_observation.py'))
-      .withExec(['python3', '/probe/resource_observation.py', '--capacity'])
-      .stdout()
-    const capacity = JSON.parse(capacityOutput)
-    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency)
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1): Promise<string> {
+    const capacity = await this.engineCapacity(source, runId)
+    const laneCount = tests ? VERIFY_LANE_NAMES.length : 1
+    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneCount, Math.min(laneCount, RUST_LANE_COUNT))
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
     let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)
-      .withExec(['python3', 'tools/ci/resource_observation.py', '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
+      .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
       .withExec(['cargo', 'fmt', '--all', '--', '--check'])
       .withExec(['python3', '-m', 'unittest', 'discover', '-s', 'tools/ci/tests'])
       .withExec([...CARGO_SNAPSHOT, 'clippy', '--locked', '--workspace', '--all-targets', '--keep-going', '--', '-D', 'warnings'])
@@ -649,7 +663,11 @@ export class Ci {
       try {
         await this.generatedTypes(source, sizing.cargoJobs).sync()
       } catch (error) {
-        throw new Error(`${sizingReport}\n${String(error)}`)
+        if (error instanceof Error) {
+          error.message = `${sizingReport}\n${error.message}`
+          throw error
+        }
+        throw new Error(sizingReport, { cause: error })
       }
       const cargoRealRunId = runId.length === 0 ? 'full-verify' : `full-verify-${runId}`
       rust = rust.withEnvVariable('NGG_CARGO_REAL_ACCEPTANCE', '1')
@@ -681,13 +699,17 @@ export class Ci {
     try {
       return `${sizingReport}\n${await verifyLanes(lanes, { maxConcurrent: sizing.laneConcurrency })}`
     } catch (error) {
-      throw new Error(`${sizingReport}\n${String(error)}`)
+      if (error instanceof Error) {
+        error.message = `${sizingReport}\n${error.message}`
+        throw error
+      }
+      throw new Error(sizingReport, { cause: error })
     }
   }
 
   @func()
-  async vitest(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs = 0): Promise<string> {
-    return this.withLaneRunId(this.frontendContainer(source, cargoJobs), runId)
+  async vitest(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+    return this.withLaneRunId(this.frontendContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
       .withDirectory('/src', dag.directory().withDirectory('/', source, { include: FRONTEND_TEST_SOURCE }))
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'test'])
@@ -695,8 +717,8 @@ export class Ci {
   }
 
   @func()
-  async typecheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs = 0): Promise<string> {
-    return this.withLaneRunId(this.frontendContainer(source, cargoJobs), runId)
+  async typecheck(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+    return this.withLaneRunId(this.frontendContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'typecheck'])
       .withExec(['pnpm', 'exec', 'vite', 'build'])
@@ -713,29 +735,29 @@ export class Ci {
   }
 
   @func()
-  generateTypes(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Directory {
-    return this.rawGeneratedTypes(source).directory(GENERATED_TYPES_PATH)
+  async generateTypes(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<Directory> {
+    return this.rawGeneratedTypes(source, await this.probedCargoJobs(source)).directory(GENERATED_TYPES_PATH)
   }
 
   @func()
   async checkIpcBindings(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
-    return this.checkedGeneratedTypes(source).stdout()
+    return this.checkedGeneratedTypes(source, await this.probedCargoJobs(source)).stdout()
   }
 
   @func()
-  ipcBindingsContract(
+  async ipcBindingsContract(
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     baselineBindings: File,
     baselineCommit: string,
     rebaselineTicket: string = '',
-  ): File {
+  ): Promise<File> {
     if (!/^[0-9a-f]{40}$/.test(baselineCommit)) {
       throw new Error('baseline commit metadata must be a 40-character lowercase Git commit ID')
     }
     if (rebaselineTicket.length > 0 && !IPC_REBASELINE_TICKET.test(rebaselineTicket)) {
       throw new Error('rebaseline ticket must name a YouTrack issue such as NGG-323')
     }
-    return this.rawGeneratedTypes(source)
+    return this.rawGeneratedTypes(source, await this.probedCargoJobs(source))
       .withFile(IPC_BASELINE_BINDINGS_PATH, baselineBindings)
       .withExec([
         'python3',
@@ -756,8 +778,10 @@ export class Ci {
   }
 
   @func()
-  cliBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): File {
+  async cliBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, macosSdk: Directory): Promise<File> {
+    const cargoJobs = await this.probedCargoJobs(source)
     const builder = dag.container().from(RUST_IMAGE)
+      .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])
@@ -784,10 +808,10 @@ export class Ci {
   }
 
   @func()
-  cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): File {
+  async cliBuildLinux(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string): Promise<File> {
     const architecture = CLI_LINUX_ARCHITECTURES[target]
     if (architecture === undefined) throw new Error(CLI_LINUX_TARGET_UNSUPPORTED)
-    const builder = this.rustToolchainContainer(source)
+    const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source))
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file'])
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested gv target must match the engine native Rust host' >&2; exit 1; }`])
       .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', CLI_PACKAGE, '--bin', CLI_BINARY, '--target', target])
@@ -797,11 +821,12 @@ export class Ci {
   }
 
   @func()
-  tauriBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, qaMcp: boolean = false): Directory {
+  async tauriBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, qaMcp: boolean = false): Promise<Directory> {
     if (!['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu'].includes(target)) {
       throw new Error('Native Linux Tauri builds support only aarch64/x86_64 GNU targets; cross-compilation is unavailable')
     }
-    const frontend = this.frontendContainer(source)
+    const cargoJobs = await this.probedCargoJobs(source)
+    const frontend = this.frontendContainer(source, cargoJobs)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])
     const overlay = JSON.stringify({ build: {
@@ -812,7 +837,7 @@ export class Ci {
     if (qaMcp) args.push('--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json')
     args.push('--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml')
     const profile = qaMcp ? 'debug' : 'release'
-    const builder = this.rustToolchainContainer(source)
+    const builder = this.rustToolchainContainer(source, cargoJobs)
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested Tauri target must match the engine native Rust host' >&2; exit 1; }`])
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
@@ -825,16 +850,17 @@ export class Ci {
   }
 
   @func()
-  tauriMacosExperimentalBuild(
+  async tauriMacosExperimentalBuild(
     @argument({ ignore: SOURCE_IGNORE }) source: Directory,
     macosSdk: Directory,
     sourceRevision: string,
     qaMcp: boolean = false,
-  ): Directory {
+  ): Promise<Directory> {
     if (!/^[0-9a-f]{40}$/.test(sourceRevision)) {
       throw new Error('source revision must be a 40-character lowercase Git commit ID')
     }
-    const frontend = this.frontendContainer(source)
+    const cargoJobs = await this.probedCargoJobs(source)
+    const frontend = this.frontendContainer(source, cargoJobs)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])
     const overlay = JSON.stringify({ build: {
@@ -849,6 +875,7 @@ export class Ci {
     args.push('--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml')
     const profile = qaMcp ? 'debug' : 'release'
     const builder = dag.container().from(RUST_IMAGE)
+      .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
       .withExec(['apt-get', 'update'])
       .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'python3-venv', 'perl', 'make', 'pkg-config', 'cmake', 'file'])
       .withExec(['python3', '-m', 'venv', '/opt/zig'])

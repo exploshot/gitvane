@@ -47,3 +47,15 @@ compared by type name; their internal fields remain the generator's responsibili
 Fixture cases detect omitted commands and signature changes. `verify-fast` only
 checks Rust formatting and Clippy; the orchestrator runs the full gate on a clean
 tree to execute this coverage check.
+
+## Dagger engine sizing
+
+`make verify` and `make verify-fast` probe CPU and memory inside Dagger for
+each run. Cargo jobs and concurrent lanes are bounded by both resources. The
+automatic budget keeps half the measured capacity free for other engine users.
+Container probes cannot see limits on a parent engine container; when those
+limits are unverified, automatic sizing uses one Cargo job and one lane.
+
+Set positive integers `GATE_CARGO_JOBS` and `GATE_LANES` in
+`.env.dagger.local` or pass them as Make variables to size a known shared
+engine. A value of zero is invalid. The gate reports its selected values.

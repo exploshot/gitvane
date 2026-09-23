@@ -2,7 +2,7 @@ SHELL := bash
 .SHELLFLAGS := -eu -o pipefail -c
 
 DAGGER_ENV_FILES := .env.dagger .env.dagger.local
-read-dagger-var = $(strip $(shell for f in $(DAGGER_ENV_FILES); do if [ -f "$$f" ]; then sed -n 's/^export $(1)="\(.*\)"$$/\1/p' "$$f"; fi; done | tail -n1))
+read-dagger-var = $(strip $(shell if [ -f .env.dagger ] || [ -f .env.dagger.local ]; then python3 tools/ci/read_dagger_var.py "$(1)" $(DAGGER_ENV_FILES); fi))
 
 DAGGER_ENGINE := $(if $(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(_EXPERIMENTAL_DAGGER_RUNNER_HOST),$(call read-dagger-var,_EXPERIMENTAL_DAGGER_RUNNER_HOST))
 DAGGER_DOCKER_HOST := $(if $(DOCKER_HOST),$(DOCKER_HOST),$(call read-dagger-var,DOCKER_HOST))
@@ -41,13 +41,16 @@ DAGGER_PREFLIGHT := $(if $(DAGGER_LOCAL_DEFAULT),docker info >/dev/null 2>&1 || 
 DAGGER_CALL := $(DAGGER_PREFLIGHT)nix develop --command dagger call --progress plain
 DAGGER_RUN := $(DAGGER_CALL) -m ci
 LANE_CACHE_BUST ?=
-LANE_RUN_ID := $(if $(LANE_CACHE_BUST),$(shell python3 -c 'import uuid; print(uuid.uuid4())'),)
+LANE_RUN_ID := $(shell python3 -c 'import uuid; print(uuid.uuid4())')
 GATE_LOCK := $(shell git rev-parse --git-path gate.lock)
 GATE_RAW_LOG := $(shell git rev-parse --git-path gate.raw.log)
 TE_GATE_LOCK_WAIT ?= 0
 GATE_CARGO_JOBS ?= $(call read-dagger-var,GATE_CARGO_JOBS)
 GATE_LANES ?= $(call read-dagger-var,GATE_LANES)
 GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $(if $(GATE_LANES),--lane-concurrency="$(GATE_LANES)",)
+ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES)),)
+$(error Invalid .env.dagger assignment)
+endif
 
 .PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases
 

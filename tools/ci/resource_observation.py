@@ -192,7 +192,7 @@ def observation(jobs, lanes):
 
 
 def capacity():
-    snapshot = observation(1, 1)
+    snapshot = observation(None, None)
     cpu_candidates = [snapshot['visible_logical_cpus']]
     affinity = snapshot['affinity']
     if affinity['status'] == 'observed':
@@ -216,7 +216,8 @@ def capacity():
         raise ValueError('engine CPU count unavailable')
     if memory_bytes <= 0:
         raise ValueError('engine memory limit invalid')
-    return {'cpu_count': min(cpu_candidates), 'memory_bytes': memory_bytes}
+    return {'cpu_count': min(cpu_candidates), 'memory_bytes': memory_bytes,
+            'engine_capacity_verified': snapshot['engine_capacity_verified']}
 
 
 if __name__ == '__main__':

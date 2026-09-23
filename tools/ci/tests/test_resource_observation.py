@@ -97,6 +97,7 @@ class ResourceObservationTests(unittest.TestCase):
 
     def test_capacity_uses_tightest_visible_cpu_and_memory_limits(self):
         snapshot = {
+            'engine_capacity_verified': False,
             'visible_logical_cpus': 16,
             'affinity': {'status': 'observed', 'count': 12},
             'visible_memory_total_bytes': {'status': 'observed', 'value': 32 * 1024 ** 3},
@@ -106,11 +107,16 @@ class ResourceObservationTests(unittest.TestCase):
                 'levels': [{'cpuset': {'status': 'observed', 'value': [0, 1, 2, 3]}}],
             },
         }
-        with patch.object(resource, 'observation', return_value=snapshot):
-            self.assertEqual(resource.capacity(), {'cpu_count': 4, 'memory_bytes': 16 * 1024 ** 3})
+        with patch.object(resource, 'observation', return_value=snapshot) as observed:
+            self.assertEqual(resource.capacity(), {
+                'cpu_count': 4, 'memory_bytes': 16 * 1024 ** 3,
+                'engine_capacity_verified': False,
+            })
+            observed.assert_called_once_with(None, None)
 
     def test_capacity_rejects_missing_host_measurements(self):
         snapshot = {
+            'engine_capacity_verified': False,
             'visible_logical_cpus': None,
             'affinity': {'status': 'unavailable'},
             'visible_memory_total_bytes': {'status': 'observed', 'value': 1024},

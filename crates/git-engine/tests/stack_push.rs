@@ -2,9 +2,12 @@ pub mod common;
 
 use std::{
     collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+use std::{
     io::{Read, Write},
     net::{TcpListener, TcpStream},
-    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
@@ -21,6 +24,7 @@ use git_engine::{
     CredentialRequest, CredentialSource, GitCredential, PushDecision, SubmissionLeasePushOutcome,
     STACK_MAX_NODES,
 };
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 use openssl::{
     asn1::Asn1Time,
     bn::BigNum,
@@ -64,89 +68,160 @@ const OBSERVE_EXISTING_FIXTURE: &str = "stack-observe-existing";
 const OBSERVE_ABSENT_FIXTURE: &str = "stack-observe-absent";
 const LOCAL_DRIFT_FIXTURE: &str = "stack-push-local-drift";
 const OBSERVE_INVALID_FIXTURE: &str = "stack-observe-invalid";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const NETWORK_PUSH_FIXTURE: &str = "stack-network-push";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const NETWORK_APPLIED_FIXTURE: &str = "stack-network-applied";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const NETWORK_MISMATCH_FIXTURE: &str = "stack-network-mismatch";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const NETWORK_REFUSED_FIXTURE: &str = "stack-network-refused";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const NETWORK_APPLIED_RACE_FIXTURE: &str = "stack-network-applied-race";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const NETWORK_MISMATCH_RACE_FIXTURE: &str = "stack-network-mismatch-race";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const LOOPBACK_BIND: &str = "127.0.0.1:0";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const LOOPBACK_HOST: &str = "localhost";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const LOOPBACK_ADDRESS: &str = "127.0.0.1";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTPS_SCHEME: &str = "https";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_PATH_PREFIX: &str = "/";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_PATH_SUFFIX: &str = "/";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_REQUEST_LINE_METHODS: [&str; 2] = ["GET", "POST"];
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_HEADER_CONTENT_LENGTH: &str = "Content-Length";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_HEADER_TRANSFER_ENCODING: &str = "Transfer-Encoding";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_HEADER_EXPECT: &str = "Expect";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_HEADER_CONTENT_TYPE: &str = "Content-Type";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_HEADER_GIT_PROTOCOL: &str = "Git-Protocol";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_HEADER_CONNECTION: &str = "Connection";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_HEADER_STATUS: &str = "Status";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_HEADER_CHUNKED: &str = "chunked";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_EXPECT_CONTINUE: &str = "100-continue";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_STATUS_OK: &str = "200 OK";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_VERSION: &str = "HTTP/1.1";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_LINE_ENDING: &[u8] = b"\r\n";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_HEADER_ENDING: &[u8] = b"\r\n\r\n";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_CARRIAGE_RETURN: &[u8] = b"\r";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_LINE_FEED: u8 = b'\n';
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_CONTINUE_RESPONSE: &[u8] = b"HTTP/1.1 100 Continue\r\n\r\n";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_QUERY_SEPARATOR: char = '?';
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_HEADER_SEPARATOR: char = ':';
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_CHUNK_EXTENSION_SEPARATOR: char = ';';
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_CHUNK_SIZE_RADIX: u32 = 16;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const PATH_TRAVERSAL_SEGMENT: &str = "..";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const GIT_COMMAND: &str = "git";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const GIT_HTTP_BACKEND: &str = "http-backend";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const GIT_RECEIVE_PACK_PATH: &str = "git-receive-pack";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const GIT_PROJECT_ROOT: &str = "GIT_PROJECT_ROOT";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const GIT_HTTP_EXPORT_ALL: &str = "GIT_HTTP_EXPORT_ALL";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const GIT_HTTP_EXPORT_ENABLED: &str = "1";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const REQUEST_METHOD: &str = "REQUEST_METHOD";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const PATH_INFO: &str = "PATH_INFO";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const QUERY_STRING: &str = "QUERY_STRING";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CONTENT_LENGTH: &str = "CONTENT_LENGTH";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const REMOTE_ADDR: &str = "REMOTE_ADDR";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CONTENT_TYPE: &str = "CONTENT_TYPE";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_GIT_PROTOCOL: &str = "HTTP_GIT_PROTOCOL";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_CONNECTION_CLOSE: &str = "close";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const SERVER_IO_FAILURE: &str = "smart HTTP listener failed";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CGI_FAILURE: &str = "git http-backend failed";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CGI_MISSING: &str = "git http-backend must be available in the Rust test image";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const REMOTE_RACE_REFLOG: &str = "network lease race fixture";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const REMOTE_RACE_OBJECTS_REF: &str = "refs/heads/network-race-objects";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const SERVER_IO_TIMEOUT: Duration = Duration::from_secs(5);
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const SERVER_POLL_INTERVAL: Duration = Duration::from_millis(10);
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const MAX_HTTP_HEADER_BYTES: usize = 32_768;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const MAX_HTTP_BODY_BYTES: usize = 4_194_304;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CERT_RSA_BITS: u32 = 2048;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CERT_VERSION: i32 = 2;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CERT_SERIAL: u32 = 1;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CERT_START_DAYS: u32 = 0;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CERT_END_DAYS: u32 = 1;
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CERT_COMMON_NAME: &str = "CN";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const CERT_FILE_NAME: &str = "stack-push-ca.pem";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const HTTP_RECEIVE_PACK: &str = "http.receivepack";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const RECEIVE_DENY_NON_FAST_FORWARDS: &str = "receive.denyNonFastForwards";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 static SERVER_TLS: OnceLock<ServerTls> = OnceLock::new();
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 struct ServerTls {
     cert: X509,
     key: PKey<Private>,
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 struct SmartHttpServer {
     stop: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 struct RemoteRace {
     branch_ref: String,
     observed_oid: Oid,
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 impl SmartHttpServer {
     fn start(fixture: &BareRemoteFixture) -> Self {
         Self::start_with_race(fixture, None)
@@ -198,6 +273,7 @@ impl SmartHttpServer {
     }
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 impl Drop for SmartHttpServer {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
@@ -208,6 +284,7 @@ impl Drop for SmartHttpServer {
     }
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn server_identity() -> &'static ServerTls {
     SERVER_TLS.get_or_init(|| {
         let tls = create_server_identity();
@@ -222,6 +299,7 @@ fn server_identity() -> &'static ServerTls {
     })
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn create_server_identity() -> ServerTls {
     let key = PKey::from_rsa(Rsa::generate(CERT_RSA_BITS).unwrap()).unwrap();
     let mut name = X509NameBuilder::new().unwrap();
@@ -249,6 +327,7 @@ fn create_server_identity() -> ServerTls {
     ServerTls { cert, key }
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn read_http_line(stream: &mut SslStream<TcpStream>) -> Vec<u8> {
     let mut line = Vec::new();
     let mut byte = [0];
@@ -262,6 +341,7 @@ fn read_http_line(stream: &mut SslStream<TcpStream>) -> Vec<u8> {
     }
 }
 
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path, race: &mut Option<RemoteRace>) {
     let request_line = String::from_utf8(read_http_line(stream)).unwrap();
     let mut parts = request_line.split_whitespace();
@@ -373,7 +453,7 @@ fn serve_smart_http(stream: &mut SslStream<TcpStream>, root: &Path, race: &mut O
     let response_body = &output.stdout[body_start..];
     let mut status = HTTP_STATUS_OK;
     let mut response_headers = Vec::new();
-    for line in cgi_headers.split(|byte| byte == HTTP_LINE_FEED) {
+    for line in cgi_headers.split(|byte| *byte == HTTP_LINE_FEED) {
         let line = line.strip_suffix(HTTP_CARRIAGE_RETURN).unwrap_or(line);
         if line.is_empty() {
             continue;
@@ -572,6 +652,7 @@ fn rejected_tip(outcome: SubmissionLeasePushOutcome) -> StackSubmissionRemoteTip
 }
 
 #[test]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn network_lease_push_updates_the_remote_branch() {
     let fixture = BareRemoteFixture::new(NETWORK_PUSH_FIXTURE);
     let _server = SmartHttpServer::start(&fixture);
@@ -585,6 +666,7 @@ fn network_lease_push_updates_the_remote_branch() {
 }
 
 #[test]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn network_lease_push_reports_already_applied_without_rewriting() {
     let fixture = BareRemoteFixture::new(NETWORK_APPLIED_FIXTURE);
     let _server = SmartHttpServer::start(&fixture);
@@ -604,6 +686,7 @@ fn network_lease_push_reports_already_applied_without_rewriting() {
 }
 
 #[test]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn network_lease_push_reports_the_observed_oid_after_a_remote_advance() {
     let fixture = BareRemoteFixture::new(NETWORK_MISMATCH_FIXTURE);
     let _server = SmartHttpServer::start(&fixture);
@@ -618,6 +701,7 @@ fn network_lease_push_reports_the_observed_oid_after_a_remote_advance() {
 }
 
 #[test]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn network_lease_push_reports_a_remote_refusal() {
     let fixture = BareRemoteFixture::new(NETWORK_REFUSED_FIXTURE);
     let _server = SmartHttpServer::start(&fixture);
@@ -633,6 +717,7 @@ fn network_lease_push_reports_a_remote_refusal() {
 }
 
 #[test]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn network_refusal_after_remote_applied_the_local_oid_reports_already_applied() {
     let fixture = BareRemoteFixture::new(NETWORK_APPLIED_RACE_FIXTURE);
     let previous = publish(&fixture, &[BRANCH_A])[0];
@@ -652,6 +737,7 @@ fn network_refusal_after_remote_applied_the_local_oid_reports_already_applied() 
 }
 
 #[test]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 fn network_refusal_after_a_different_remote_advance_reports_the_observed_oid() {
     let fixture = BareRemoteFixture::new(NETWORK_MISMATCH_RACE_FIXTURE);
     let previous = publish(&fixture, &[BRANCH_A])[0];

@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest'
 import {
   REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_PORT, REMOTE_CONNECT_SCHEMA_VERSION, remoteConnectFailureMessage,
 } from '@/constants/remoteConnect'
+import { rustEnumVariants } from '@/tests/support/rustSource'
 
 // see NGG-244: no IPC exposes these Rust consts as DATA (specta emits
 // field TYPES only), so this reads the two source files as the only
@@ -21,15 +22,6 @@ function rustIntegerConst(source: string, name: string): number {
   const value = matches[0]?.[1]
   if (value === undefined) throw new Error(`unreachable: ${name} matched without a captured digit group`)
   return Number(value)
-}
-
-function rustEnumVariants(source: string, enumName: string): string[] {
-  const pattern = new RegExp(`pub enum ${enumName} \\{([\\s\\S]*?)\\n\\}`)
-  const match = source.match(pattern)
-  expect(match, `expected exactly one enum named ${enumName}`).not.toBeNull()
-  const body = match?.[1]
-  if (body === undefined) throw new Error(`unreachable: ${enumName} matched without a captured body`)
-  return [...body.matchAll(/^\s*([A-Z][A-Za-z0-9]*),?\s*$/gm)].map(entry => entry[1] as string)
 }
 
 function pascalToCamel(name: string): string {

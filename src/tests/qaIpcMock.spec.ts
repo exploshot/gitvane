@@ -6,7 +6,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 
 import type { JobId, StashEntry, StashListing } from '@/types/generated/bindings'
 
-import { registeredCommandNames } from '@/tests/support/rustCommandNames'
+import { registeredCommandNames } from '@/tests/support/rustSource'
 
 import { control, fixtures, internals, noFixtureMessage } from '../../qa/ipc-mock'
 import viteConfig from '../../vite.config'
@@ -37,6 +37,13 @@ function isIpcErrorLike(value: unknown): value is { code: string; message: strin
 function missingCoverage(registered: string[], covered: string[]): string[] {
   const coveredSet = new Set(covered)
   return registered.filter((name) => !coveredSet.has(name))
+}
+
+function registeredCommands(): string[] {
+  const source = readFileSync(resolve(ROOT, REGISTRY_PATH), 'utf8')
+  const registered = registeredCommandNames(source)
+  expect(registered.length).toBeGreaterThanOrEqual(QA_MOCK_COMMAND_COUNT_FLOOR)
+  return registered
 }
 
 async function hasLiteralFixture(name: string): Promise<boolean> {
@@ -97,22 +104,18 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
   })
 
   it('parses collect_commands! over a population floor independent of the parsed count', () => {
-    const source = readFileSync(resolve(ROOT, REGISTRY_PATH), 'utf8')
-    const registered = registeredCommandNames(source)
-    expect(registered.length).toBeGreaterThanOrEqual(QA_MOCK_COMMAND_COUNT_FLOOR)
+    const registered = registeredCommands()
     expect(new Set(registered).size).toBe(registered.length)
   })
 
   it('every literal fixture key names a command actually registered in collect_commands!', () => {
-    const source = readFileSync(resolve(ROOT, REGISTRY_PATH), 'utf8')
-    const registered = registeredCommandNames(source)
+    const registered = registeredCommands()
     const specificFixtureKeys = Object.keys(fixtures).filter((key) => !NON_SPECTA_FIXTURE_KEYS.has(key))
     for (const key of specificFixtureKeys) expect(registered).toContain(key)
   })
 
   it('resolves every registered command to a literal, defined fixture entry', async () => {
-    const source = readFileSync(resolve(ROOT, REGISTRY_PATH), 'utf8')
-    const registered = registeredCommandNames(source)
+    const registered = registeredCommands()
     const covered: string[] = []
     for (const name of registered) if (await hasLiteralFixture(name)) covered.push(name)
     expect(missingCoverage(registered, covered)).toEqual([])
@@ -120,8 +123,7 @@ describe('qa/ipc-mock.ts fixture-table coverage', () => {
   })
 
   it('has no fixture keys beyond the registered commands and the dialog plugin', () => {
-    const source = readFileSync(resolve(ROOT, REGISTRY_PATH), 'utf8')
-    const registered = new Set(registeredCommandNames(source))
+    const registered = new Set(registeredCommands())
     const specificFixtureKeys = Object.keys(fixtures).filter((key) => !NON_SPECTA_FIXTURE_KEYS.has(key))
     expect(specificFixtureKeys.filter((key) => !registered.has(key))).toEqual([])
     expect(specificFixtureKeys.length).toBe(registered.size)

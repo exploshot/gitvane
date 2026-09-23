@@ -29,7 +29,7 @@ import {
   stackPause,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
-import { camelCasedRustEnumVariants } from '@/tests/support/rustEnumVariants'
+import { camelCasedRustEnumVariants } from '@/tests/support/rustSource'
 import type {
   ForeignStackTool,
   IpcError,

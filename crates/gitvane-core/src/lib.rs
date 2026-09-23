@@ -1,4 +1,6 @@
 pub mod inbox_filters;
+pub mod issue_trackers;
+pub mod oauth;
 pub mod provider_commands;
 pub mod pull_requests;
 pub mod remote_connections;

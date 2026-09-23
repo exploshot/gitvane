@@ -308,24 +308,26 @@ pub(super) fn refresh_stale_checkouts(
             &checkout.branch_name,
             &checkout.worktree_path,
         )?;
-        repositories.push((checkout, repository));
+        let canonical_path = target_path
+            .to_str()
+            .ok_or(Error::Validation { reason: CHECKOUT_PATH_NON_UTF8.to_string() })?
+            .to_string();
+        repositories.push((checkout, repository, canonical_path));
     }
     let mut completed_paths = Vec::with_capacity(repositories.len());
-    for (index, (checkout, repository)) in repositories.iter().enumerate() {
+    for (index, (checkout, repository, canonical_path)) in repositories.iter().enumerate() {
         if let Err(source) = force_checkout_head(repository) {
-            let untouched_paths = repositories[index + 1..]
-                .iter()
-                .map(|(pending, _)| pending.worktree_path.clone())
-                .collect();
+            let untouched_paths =
+                repositories[index + 1..].iter().map(|(_, _, path)| path.clone()).collect();
             return Err(Error::StackCheckoutRefreshFailed {
                 branch: checkout.branch_name.clone(),
-                path: checkout.worktree_path.clone(),
+                path: canonical_path.clone(),
                 completed_paths,
                 untouched_paths,
                 source: Box::new(source),
             });
         }
-        completed_paths.push(checkout.worktree_path.clone());
+        completed_paths.push(canonical_path.clone());
     }
     Ok(())
 }
@@ -339,7 +341,13 @@ fn force_checkout_head(repository: &Repository) -> Result<(), Error> {
 fn holds_tree_of(repository: &Repository, oid: Oid) -> Result<bool, Error> {
     let commit = match repository.find_commit(oid) {
         Ok(commit) => commit,
-        Err(err) if err.code() == ErrorCode::NotFound => return Ok(false),
+        Err(err) if err.code() == ErrorCode::NotFound => {
+            return match repository.find_object(oid, None) {
+                Ok(_) => Err(git_err(OPERATION, err)),
+                Err(object_err) if object_err.code() == ErrorCode::NotFound => Ok(false),
+                Err(object_err) => Err(git_err(OPERATION, object_err)),
+            }
+        }
         Err(err) => return Err(git_err(OPERATION, err)),
     };
     let tree = match repository.find_tree(commit.tree_id()) {

@@ -39,7 +39,7 @@ const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
 const YOUTRACK_SOURCE = ['tools/youtrack/**', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh']
-const HOOK_SOURCE = ['.claude/hooks/**', 'tools/shims/**']
+const HOOK_SOURCE = ['.claude/hooks/**', 'tools/shims/**', 'Makefile']
 const HOOK_TESTS = '.claude/hooks/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +

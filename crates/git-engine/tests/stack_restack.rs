@@ -422,43 +422,46 @@ fn linear_scenario(name: &str) -> Scenario {
 fn nested_blob_removal_scenario(name: &str) -> Scenario {
     let fixture = BareRemoteFixture::new(name);
     let repo = &fixture.local;
-    let base = repo.find_commit(repo.refname_to_id(MAIN_REF).unwrap()).unwrap();
-    let blob = repo.blob(BRANCH_CONTENT.as_bytes()).unwrap();
-    let mut nested_builder = repo.treebuilder(None).unwrap();
-    nested_builder.insert(NESTED_BLOB_NAME, blob, FILE_MODE).unwrap();
-    let nested_tree = nested_builder.write().unwrap();
-    let mut original_builder = repo.treebuilder(Some(&base.tree().unwrap())).unwrap();
-    original_builder.insert(NESTED_TREE_NAME, nested_tree, TREE_MODE).unwrap();
-    let original_tree = repo.find_tree(original_builder.write().unwrap()).unwrap();
-    let signature = test_signature();
-    let original_trunk = repo
-        .commit(None, &signature, &signature, BRANCH_CONTENT, &original_tree, &[&base])
-        .unwrap();
-    repo.reference(MAIN_REF, original_trunk, true, REF_LOG).unwrap();
-    let a = branch_commit(repo, BRANCH_A, original_trunk);
-    let b = branch_commit(repo, BRANCH_B, a);
-    branch_commit(repo, BRANCH_C, b);
-    let validated = discover(&fixture);
-    assert_eq!(validated.ordered_nodes().len(), LINEAR_BRANCHES.len());
-    let originals = LINEAR_BRANCHES
-        .iter()
-        .map(|branch_name| (branch_name.to_string(), tip(repo, branch_name)))
-        .collect();
-    let mut restored_builder = repo.treebuilder(Some(&original_tree)).unwrap();
-    restored_builder.remove(NESTED_TREE_NAME).unwrap();
-    let restored_tree = repo.find_tree(restored_builder.write().unwrap()).unwrap();
-    let original_commit = repo.find_commit(original_trunk).unwrap();
-    let trunk = repo
-        .commit(
-            None,
-            &signature,
-            &signature,
-            TRUNK_REMOVAL_MESSAGE,
-            &restored_tree,
-            &[&original_commit],
-        )
-        .unwrap();
-    repo.reference(MAIN_REF, trunk, true, REF_LOG).unwrap();
+    let (validated, originals, trunk) = {
+        let base = repo.find_commit(repo.refname_to_id(MAIN_REF).unwrap()).unwrap();
+        let blob = repo.blob(BRANCH_CONTENT.as_bytes()).unwrap();
+        let mut nested_builder = repo.treebuilder(None).unwrap();
+        nested_builder.insert(NESTED_BLOB_NAME, blob, FILE_MODE).unwrap();
+        let nested_tree = nested_builder.write().unwrap();
+        let mut original_builder = repo.treebuilder(Some(&base.tree().unwrap())).unwrap();
+        original_builder.insert(NESTED_TREE_NAME, nested_tree, TREE_MODE).unwrap();
+        let original_tree = repo.find_tree(original_builder.write().unwrap()).unwrap();
+        let signature = test_signature();
+        let original_trunk = repo
+            .commit(None, &signature, &signature, BRANCH_CONTENT, &original_tree, &[&base])
+            .unwrap();
+        repo.reference(MAIN_REF, original_trunk, true, REF_LOG).unwrap();
+        let a = branch_commit(repo, BRANCH_A, original_trunk);
+        let b = branch_commit(repo, BRANCH_B, a);
+        branch_commit(repo, BRANCH_C, b);
+        let validated = discover(&fixture);
+        assert_eq!(validated.ordered_nodes().len(), LINEAR_BRANCHES.len());
+        let originals = LINEAR_BRANCHES
+            .iter()
+            .map(|branch_name| (branch_name.to_string(), tip(repo, branch_name)))
+            .collect();
+        let mut restored_builder = repo.treebuilder(Some(&original_tree)).unwrap();
+        restored_builder.remove(NESTED_TREE_NAME).unwrap();
+        let restored_tree = repo.find_tree(restored_builder.write().unwrap()).unwrap();
+        let original_commit = repo.find_commit(original_trunk).unwrap();
+        let trunk = repo
+            .commit(
+                None,
+                &signature,
+                &signature,
+                TRUNK_REMOVAL_MESSAGE,
+                &restored_tree,
+                &[&original_commit],
+            )
+            .unwrap();
+        repo.reference(MAIN_REF, trunk, true, REF_LOG).unwrap();
+        (validated, originals, trunk)
+    };
     Scenario { fixture, validated, originals, trunk }
 }
 

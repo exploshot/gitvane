@@ -161,10 +161,12 @@ function draftValues(wrapper: ManagerWrapper): WorktreeDraft {
   return { name: field(DRAFT_FIELDS.name), path: field(DRAFT_FIELDS.path), branch: field(DRAFT_FIELDS.branch) }
 }
 
-function button(wrapper: ManagerWrapper, label: string) {
+function button(wrapper: ManagerWrapper | DOMWrapper<Element>, label: string) {
   const buttons = wrapper.findAll('button')
   expect(buttons.length).toBeGreaterThan(0)
-  const target = buttons.find((candidate) => candidate.text() === label)
+  const matches = buttons.filter((candidate) => candidate.text() === label)
+  expect(matches).toHaveLength(1)
+  const [target] = matches
   if (target === undefined) throw new Error(`Missing button: ${label}`)
   return target
 }
@@ -321,15 +323,17 @@ describe('GcWorktreeManager', () => {
   })
 
   it.each(['remove', 'prune'] as const)('names the exact path in %s confirmation and cancels without mutation IPC', async (kind) => {
-    const { wrapper } = await mountManager()
+    const { wrapper, store } = await mountManager()
     if (kind === 'remove') await wrapper.get(`[data-worktree-path="${linked.path}"] [data-worktree-remove]`).trigger('click')
     else await button(wrapper, WORKTREE_COPY.prune).trigger('click')
+    expect(wrapper.findAll('[role="alertdialog"]')).toHaveLength(1)
     const confirmation = wrapper.get('[role="alertdialog"]')
+    expect(store.worktreeConfirmation?.kind).toBe(kind)
     expect(confirmation.text()).toContain(kind === 'remove' ? linked.path : prunable.path)
     expect(commands.removeWorktree).not.toHaveBeenCalled()
     expect(commands.pruneWorktrees).not.toHaveBeenCalled()
-    await button(wrapper, WORKTREE_COPY.cancel).trigger('click')
-    await flushPromises()
+    await button(confirmation, WORKTREE_COPY.cancel).trigger('click')
+    expect(store.worktreeConfirmation).toBeNull()
     expect(wrapper.find('[role="alertdialog"]').exists()).toBe(false)
     expect(commands.removeWorktree).not.toHaveBeenCalled()
     expect(commands.pruneWorktrees).not.toHaveBeenCalled()

@@ -12,6 +12,7 @@ import {
   useSessionPersistence,
 } from '@/composables/useSessionPersistence'
 import { SETTINGS_COPY } from '@/constants/settings'
+import { localPullRequestSessionSurface } from '@/constants/localPullRequests'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { useShellStore } from '@/stores/shell'
@@ -25,6 +26,7 @@ vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const PRESENT_REPO = '/Volumes/repos/next-git-gui'
 const ABSENT_REPO = '/Volumes/repos/detached-drive'
+const SESSION_TAB_POPULATION_FLOOR = 1
 const session = {
   tabs: [
     { id: 'tab-1', title: 'next-git-gui', repositoryPath: PRESENT_REPO, surface: 'rebase' },
@@ -230,6 +232,33 @@ describe('session persistence', () => {
 })
 
 describe('mixed repository and review restoration', () => {
+  it('round-trips a local review identity through the durable session fields', async () => {
+    enableRestore()
+    const localReviewId = 'local-review-1'
+    const localReviewSurface = localPullRequestSessionSurface(localReviewId)
+    commands.getWorkspaceSession.mockResolvedValue({ status: 'ok', data: {
+      tabs: [{ id: 'local', title: 'Local review', repositoryPath: PRESENT_REPO,
+        surface: localReviewSurface, review: null }], activeTabId: 'local',
+    } })
+
+    expect(await restoreSession()).toBe(true)
+    const workspace = useWorkspaceStore()
+    expect(workspace.tabs.length).toBeGreaterThanOrEqual(SESSION_TAB_POPULATION_FLOOR)
+    expect(workspace.activeTab).toMatchObject({
+      kind: 'review',
+      reviewSource: 'local',
+      repoPath: PRESENT_REPO,
+      localReview: { repoPath: PRESENT_REPO, localPullRequestId: localReviewId },
+    })
+    expect(sessionSnapshot().tabs).toEqual([{
+      id: workspace.activeTabId,
+      title: 'Local review',
+      repositoryPath: PRESENT_REPO,
+      surface: localReviewSurface,
+      review: null,
+    }])
+  })
+
   it('restores old repository records and missing-account review tabs without persisting runtime drafts', async () => {
     enableRestore()
     const context = { connectionId: 'missing-account', remoteId: '42', fullPath: 'owner/repo', number: 13 }

@@ -25,6 +25,8 @@ import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
 import { useReviewDraftsStore } from '@/stores/reviewDrafts'
 import { useReviewTabsStore } from '@/stores/reviewTabs'
+import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import type { LocalPullRequestIdentity } from '@/stores/localPullRequests'
 import { useShellStore } from '@/stores/shell'
 import type { DiffFile, DiffFileSummary, IpcError, WorkspaceReview } from '@/types/generated/bindings'
 
@@ -88,14 +90,29 @@ export interface RepositoryWorkspaceTab {
   available: boolean
 }
 
-export interface ReviewWorkspaceTab {
+export interface ProviderReviewWorkspaceTab {
   id: TabId
   kind: typeof REVIEW_TAB_KIND
+  reviewSource: 'provider'
   repoPath: null
   review: WorkspaceReview
+  localReview: null
   label: string
   available: boolean
 }
+
+export interface LocalReviewWorkspaceTab {
+  id: TabId
+  kind: typeof REVIEW_TAB_KIND
+  reviewSource: 'local'
+  repoPath: string
+  review: null
+  localReview: LocalPullRequestIdentity
+  label: string
+  available: boolean
+}
+
+export type ReviewWorkspaceTab = ProviderReviewWorkspaceTab | LocalReviewWorkspaceTab
 export type WorkspaceTab = RepositoryWorkspaceTab | ReviewWorkspaceTab
 
 export interface CommitRevealRequest {
@@ -197,6 +214,7 @@ export const useWorkspaceStore = defineStore('workspace', {
     },
     openReviewTab(review: WorkspaceReview, label: string): TabId {
       const existing = this.tabs.find(tab => tab.kind === REVIEW_TAB_KIND
+        && tab.reviewSource === 'provider'
         && tab.review.connectionId === review.connectionId && tab.review.remoteId === review.remoteId
         && tab.review.number === review.number)
       if (existing) { this.activateTab(existing.id); return existing.id }
@@ -205,7 +223,23 @@ export const useWorkspaceStore = defineStore('workspace', {
       useReviewTabsStore().register(id, review)
       useReviewDraftsStore().register(id, review)
       useShellStore().registerTab(id)
-      this.tabs.push({ id, kind: REVIEW_TAB_KIND, repoPath: null, review: { ...review }, label, available: true })
+      this.tabs.push({ id, kind: REVIEW_TAB_KIND, reviewSource: 'provider', repoPath: null,
+        review: { ...review }, localReview: null, label, available: true })
+      this.activateTab(id)
+      return id
+    },
+    openLocalReviewTab(identity: LocalPullRequestIdentity, label: string): TabId {
+      const localIdentity = { ...identity, repoPath: canonicalRepositoryPath(identity.repoPath) }
+      const existing = this.tabs.find(tab => tab.kind === REVIEW_TAB_KIND
+        && tab.reviewSource === 'local' && tab.localReview.repoPath === localIdentity.repoPath
+        && tab.localReview.localPullRequestId === localIdentity.localPullRequestId)
+      if (existing) { this.activateTab(existing.id); return existing.id }
+      const id = `${WORKSPACE_TAB_ID_PREFIX}${this.sequence}`
+      this.sequence += TAB_SEQUENCE_STEP
+      useLocalPullRequestsStore().registerReview(id, localIdentity)
+      useShellStore().registerTab(id)
+      this.tabs.push({ id, kind: REVIEW_TAB_KIND, reviewSource: 'local', repoPath: localIdentity.repoPath,
+        review: null, localReview: localIdentity, label, available: true })
       this.activateTab(id)
       return id
     },
@@ -316,6 +350,7 @@ export const useWorkspaceStore = defineStore('workspace', {
       delete this.explorerScrolls[id]
       delete this.commitDrafts[id]
       useReviewTabsStore().close(id)
+      useLocalPullRequestsStore().closeReview(id)
       void useReviewDraftsStore().close(id)
       for (const [child, parent] of Object.entries(this.parentTabs)) {
         if (parent === id) delete this.parentTabs[child]

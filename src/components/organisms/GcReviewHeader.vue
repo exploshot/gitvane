@@ -9,10 +9,12 @@ import { ISSUE_TRACKER_COPY as issueCopy } from '@/constants/issueTracker'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { REVIEW_ANALYSIS_COPY, REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
 import type { ReviewMode } from '@/constants/reviewAnalysis'
-import type { ProviderReviewDetail } from '@/types/generated/bindings'
+import { LOCAL_PULL_REQUEST_COPY, shortLocalOid } from '@/constants/localPullRequests'
+import type { LocalPullRequestRecord, ProviderReviewDetail } from '@/types/generated/bindings'
 
-withDefaults(defineProps<{
-  detail: ProviderReviewDetail
+const props = withDefaults(defineProps<{
+  detail?: ProviderReviewDetail | null
+  localRecord?: LocalPullRequestRecord | null
   mode: ReviewMode
   planReady?: boolean
   working?: boolean
@@ -24,6 +26,8 @@ withDefaults(defineProps<{
   recovering?: boolean
   canRecover?: boolean
 }>(), {
+  detail: null,
+  localRecord: null,
   planReady: false,
   working: false,
   busy: false,
@@ -37,6 +41,10 @@ withDefaults(defineProps<{
 const emit = defineEmits<{ back: []; refresh: []; analyze: []; recover: []; 'update:mode': [mode: ReviewMode] }>()
 
 const issueRepository = inject(REVIEW_ISSUE_REPOSITORY_CONTEXT, null)
+const title = computed(() => props.localRecord?.title ?? props.detail?.request.title ?? '')
+const identity = computed(() => props.localRecord?.id ?? `#${props.detail?.request.number ?? ''}`)
+const localComparison = computed(() => props.localRecord === null ? null
+  : `${shortLocalOid(props.localRecord.base_oid)} → ${shortLocalOid(props.localRecord.head_oid)}`)
 const selectedIssueRepository = computed({
   get: () => issueRepository?.reviewRepository.value ?? '',
   set: (repoPath: string) => { if (issueRepository !== null) issueRepository.reviewRepository.value = repoPath === '' ? null : repoPath },
@@ -47,27 +55,32 @@ const selectedIssueRepository = computed({
   <header class="review-header">
     <div class="review-identity">
       <h2 class="review-title">
-        <span class="review-number">#{{ detail.request.number }}</span>
-        <span class="review-title-text">{{ detail.request.title }}</span>
+        <span class="review-number">{{ identity }}</span>
+        <span class="review-title-text">{{ title }}</span>
       </h2>
       <div class="review-header-actions">
-        <GcReviewModeTabs :mode="mode" :plan-ready="planReady" :working="working" @update:mode="emit('update:mode', $event)" />
+        <GcReviewModeTabs v-if="detail" :mode="mode" :plan-ready="planReady" :working="working" @update:mode="emit('update:mode', $event)" />
         <GcButton :disabled="submitting" @click="emit('back')">{{ copy.back }}</GcButton>
         <GcButton :disabled="busy || submitting" @click="emit('refresh')">{{ copy.refresh }}</GcButton>
-        <GcButton v-if="canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</GcButton>
+        <GcButton v-if="detail && canAnalyze" :disabled="busy || analyzing" @click="emit('analyze')">{{ REVIEW_ANALYSIS_COPY.analyze }}</GcButton>
         <GcButton v-if="canRecover" :disabled="recovering" data-review-recover @click="emit('recover')">
           {{ recovering ? REVIEW_RECOVERY_COPY.syncing : REVIEW_RECOVERY_COPY.syncAndRetry }}
         </GcButton>
         <slot name="actions" />
-        <a :href="detail.request.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
+        <a v-if="detail" :href="detail.request.webUrl" target="_blank" rel="noopener noreferrer">{{ copy.openProvider }}</a>
       </div>
     </div>
-    <p class="review-meta">
+    <p v-if="detail" class="review-meta">
       {{ detail.request.author }} · {{ detail.request.sourceBranch }} → {{ detail.request.targetBranch }}
       <span v-if="detail.request.draft"> · {{ copy.draft }}</span><span v-if="detail.request.fromFork"> · {{ copy.fork }}</span>
     </p>
+    <p v-else-if="localRecord" class="review-meta">
+      {{ localComparison }} · <span class="review-state-badge">{{ LOCAL_PULL_REQUEST_COPY.state[localRecord.state] }}</span>
+    </p>
     <div class="review-supporting-meta">
-      <span>{{ copy.head }} <code>{{ detail.request.headOid }}</code></span>
+      <span v-if="detail">{{ copy.head }} <code>{{ detail.request.headOid }}</code></span>
+      <span v-else-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.baseLabel }} <code>{{ shortLocalOid(localRecord.base_oid) }}</code></span>
+      <span v-if="localRecord">{{ LOCAL_PULL_REQUEST_COPY.headLabel }} <code>{{ shortLocalOid(localRecord.head_oid) }}</code></span>
       <span v-if="draftNotice" role="note">{{ draftNotice }}</span>
       <label v-if="issueRepository?.reviewing.value && issueRepository.repositoryTabs.value.length" class="review-issue-repository">
         {{ issueCopy.reviewRepository }}
@@ -77,7 +90,7 @@ const selectedIssueRepository = computed({
         </select>
       </label>
     </div>
-    <details v-if="detail.request.body" class="review-description">
+    <details v-if="detail?.request.body" class="review-description">
       <summary>{{ copy.description }}</summary>
       <div class="review-description-body"><GcIssueText :text="detail.request.body" /></div>
     </details>
@@ -114,6 +127,7 @@ const selectedIssueRepository = computed({
 .review-header-actions :deep(.stack-review) { padding: 0; }
 a { color: var(--gc-ac); font-size: var(--gc-size-12); }
 .review-number, .review-meta, .review-supporting-meta { color: var(--gc-tx3); }
+.review-state-badge { color: var(--gc-tx2); font-weight: 600; }
 .review-number { font-family: var(--gc-font-mono); font-variant-numeric: tabular-nums; }
 .review-meta { margin-top: var(--gc-size-4); font-size: var(--gc-size-11_5); overflow-wrap: anywhere; }
 .review-supporting-meta {

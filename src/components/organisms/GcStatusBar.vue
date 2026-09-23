@@ -28,6 +28,13 @@ function openShortcutsModal(): void {
 }
 const workspace = useWorkspaceStore()
 const reviewTab = computed(() => shell.activeView === 'review' && workspace.activeTab?.kind === 'review' ? workspace.activeTab : null)
+const reviewLabel = computed(() => {
+  const tab = reviewTab.value
+  if (tab === null) return null
+  return tab.reviewSource === 'provider'
+    ? `${tab.review.fullPath} · #${tab.review.number}`
+    : tab.label
+})
 
 const historyProgress = useHistoryProgressStore()
 const indexing = computed(() => {
@@ -55,7 +62,7 @@ function openSessionSettings(): void {
 
 <template>
   <footer class="flex h-full items-center gap-[var(--gc-shell-statusbar-gap)] overflow-hidden whitespace-nowrap border-t border-bd bg-panel px-[var(--gc-shell-statusbar-padding-x)] text-gc-11_5 text-tx3">
-    <span v-if="reviewTab" class="truncate">{{ reviewTab.review.fullPath }} · #{{ reviewTab.review.number }}</span>
+    <span v-if="reviewLabel" class="truncate">{{ reviewLabel }}</span>
     <template v-else-if="loadState === 'ready' && status !== null">
       <GcBranchChip v-if="status.head !== null" :name="status.head" />
       <span v-else-if="status.detached">{{ SHELL_COPY.detached }}</span>

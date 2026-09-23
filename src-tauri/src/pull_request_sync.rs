@@ -1,6 +1,9 @@
 use std::future::Future;
 use std::pin::Pin;
 
+pub use crate::error::{
+    error_variant_code, ERROR_VARIANT_CODES, PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE,
+};
 use providers::contract::{
     sync::{
         PullRequestReviewDecision as ProviderReviewDecision,
@@ -24,9 +27,6 @@ const PULL_REQUEST_SYNC_FAIL_OPERATION: &str = "fail_pull_request_refresh";
 const PR_NUMBER_OUT_OF_RANGE: &str = "pull request number must be positive and within i32 bounds";
 const PAGE_LIMIT_EXCEEDED: &str = "pull request sync exceeded maximum page limit";
 const INVALID_NEXT_CURSOR: &str = "pull request sync next cursor is missing a checkpoint";
-pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
-pub const PROVIDER_FAILURE_CODE: &str = "provider";
-pub const UNCLASSIFIED_FAILURE_CODE: &str = "unclassified";
 pub const UNCLASSIFIED_FAILURE_MESSAGE: &str =
     "pull request sync failed with an unclassified error";
 
@@ -117,93 +117,12 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
             provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(*status_code))
         }
         Error::Provider { .. } => provider_failure(err, PROVIDER_FAILURE_CODE, None),
-        Error::WorktreeOccupiedByAgent { .. }
-        | Error::AgentLeaseNotFound { .. }
-        | Error::RemoteTransport { .. }
-        | Error::RemoteProtocol { .. }
-        | Error::RemoteClone { .. }
-        | Error::AccountRegistry { .. }
-        | Error::RemoteDaemonArtifactUnavailable
-        | Error::Repo { .. }
-        | Error::Git { .. }
-        | Error::Diff { .. }
-        | Error::Staging { .. }
-        | Error::Rebase { .. }
-        | Error::RebasePlanEmpty
-        | Error::RebasePlanCommitOutsideRange { .. }
-        | Error::RebasePlanDuplicateCommit { .. }
-        | Error::RebasePlanMissingCommit { .. }
-        | Error::RebasePlanIllegalReorder { .. }
-        | Error::RebaseConflict { .. }
-        | Error::Conflict { .. }
-        | Error::Worktree { .. }
-        | Error::WorktreeLockedByAgent { .. }
-        | Error::Store { .. }
-        | Error::RecordNotFound { .. }
-        | Error::Migration { .. }
-        | Error::Agent { .. }
-        | Error::Ipc { .. }
-        | Error::CheckoutRefused { .. }
-        | Error::Commit { .. }
-        | Error::PushNonFastForward { .. }
-        | Error::PushRejected { .. }
-        | Error::RemoteBranchDeleteRefused { .. }
-        | Error::MissingCredential { .. }
-        | Error::RepositoryUriInvalid { .. }
-        | Error::RepositoryEndpointUnsupported { .. }
-        | Error::RepositoryNotInSession { .. }
-        | Error::GitDirectoryAccessRefused { .. }
-        | Error::NonRegularFileAccessRefused { .. }
-        | Error::ExecutableFileAccessRefused { .. }
-        | Error::WorkdirFileReplaced { .. }
-        | Error::GraphCursorRejected { .. }
-        | Error::JobCancelled { .. }
-        | Error::JobNotFound { .. }
-        | Error::SchedulerSaturated { .. }
-        | Error::ViewStateRecovery { .. }
-        | Error::WorkingFileStale { .. }
-        | Error::WorkingFileUnsupported { .. }
-        | Error::WorkingFilePublished { .. }
-        | Error::WorkingFile { .. }
-        | Error::ResetRefused { .. }
-        | Error::BranchUpstreamRefused { .. }
-        | Error::BranchRenameRefused { .. }
-        | Error::TagExists { .. }
-        | Error::TagTargetInvalid { .. }
-        | Error::PatchRejected { .. }
-        | Error::PatchPathRefused { .. }
-        | Error::PatchConflict { .. }
-        | Error::WorktreeLockRefused { .. }
-        | Error::RevertRefused { .. }
-        | Error::RevertConflict { .. }
-        | Error::RevertMainlineInvalid { .. }
-        | Error::HistoryEditRefused { .. }
-        | Error::WorktreeRemovalPartiallySucceeded { .. }
-        | Error::ReviewAnchor { .. }
-        | Error::ReviewCapture { .. }
-        | Error::ReviewRepository { .. }
-        | Error::ReviewOrderRules { .. }
-        | Error::DependencyInsights { .. }
-        | Error::Stack { .. }
-        | Error::StackCheckoutRefreshFailed { .. }
-        | Error::BranchHygiene { .. }
-        | Error::BranchRemoval { .. }
-        | Error::SavedPrView { .. }
-        | Error::LeaseSettlement { .. }
-        | Error::RepositoryConfiguration { .. }
-        | Error::SubmoduleUrlUnusable { .. }
-        | Error::SubtreeTrailerMalformed { .. }
-        | Error::SubtreeMutationRefused { .. }
-        | Error::SubtreeMergeConflict { .. }
-        | Error::GitRefNotFound { .. }
-        | Error::SubmoduleRemovalRefused { .. }
-        | Error::StashMutationRefused { .. }
-        | Error::SubtreeRollbackFailed { .. } => PullRequestSyncFailure::provider(
-            UNCLASSIFIED_FAILURE_CODE,
-            None,
-            UNCLASSIFIED_FAILURE_MESSAGE,
-        ),
+        _ => unclassified_failure(error_variant_code(err)),
     }
+}
+
+fn unclassified_failure(code: &str) -> PullRequestSyncFailure {
+    PullRequestSyncFailure::provider(code, None, UNCLASSIFIED_FAILURE_MESSAGE)
 }
 
 fn provider_failure(err: &Error, code: &str, status_code: Option<u16>) -> PullRequestSyncFailure {

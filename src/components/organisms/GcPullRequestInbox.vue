@@ -163,7 +163,7 @@ async function saveFilter(): Promise<void> {
     <ul v-if="neverSyncedAccounts.length > 0" class="pr-inbox-note" data-ui="pr-inbox.never-synced">
       <li v-for="status in neverSyncedAccounts" :key="status.connectionId" data-ui="pr-inbox.never-synced-row"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ copy.neverSynced }}</li>
     </ul>
-    <p v-for="status in failedAccounts" :key="`${status.connectionId}:${status.bucket}`" role="alert" class="pr-inbox-note" data-ui="pr-inbox.failed"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ failureLine(status) }}</p>
+    <p v-for="status in failedAccounts" :key="status.connectionId" role="alert" class="pr-inbox-note" data-ui="pr-inbox.failed"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ failureLine(status) }}</p>
     <p v-if="accountTruncated" role="status" class="pr-inbox-note">{{ copy.accountTruncated }}</p>
     <p v-if="page?.truncated" role="status" class="pr-inbox-note" data-ui="pr-inbox.truncated">{{ copy.truncated }}</p>
 

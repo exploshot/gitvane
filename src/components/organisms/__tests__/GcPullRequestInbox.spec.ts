@@ -144,8 +144,8 @@ describe('GcPullRequestInbox', () => {
   })
 
   it.each([
-    [503, 'provider error (HTTP 503): Provider temporarily unavailable'],
-    [null, 'provider error: Provider temporarily unavailable'],
+    [503, 'sync failed (provider_response, HTTP 503): Provider temporarily unavailable'],
+    [null, 'sync failed (provider_response): Provider temporarily unavailable'],
   ])('names the provider cause in the failure line when the status is %s', async (statusCode, expected) => {
     const cause = { code: 'provider_response', statusCode, message: 'Provider temporarily unavailable' }
     const providerFailure = {
@@ -159,6 +159,21 @@ describe('GcPullRequestInbox', () => {
     expect(failures).toHaveLength(1)
     expect(providerFailureCopy(cause)).toBe(expected)
     expect(failures.at(0)?.text()).toBe(`reviewer: ${PR_INBOX_COPY.failed(expected)}`)
+  })
+
+  it('shows the stable error variant in the failure line', async () => {
+    const cause = { code: 'store', statusCode: null, message: 'pull request sync failed with an unclassified error' }
+    const storeFailure = {
+      connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored',
+      state: { kind: 'failed', reason: { provider: cause } }, lastCompleteAt: 1,
+    } as unknown as PrInboxAccountStatus
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, [storeFailure])))
+
+    const wrapper = await mountInbox()
+
+    expect(wrapper.get('[data-ui="pr-inbox.failed"]').text()).toBe(
+      `reviewer: ${PR_INBOX_COPY.failed('sync failed (store): pull request sync failed with an unclassified error')}`,
+    )
   })
 
   it('reports an account with no stored sweep status as never synced', async () => {

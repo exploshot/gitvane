@@ -469,6 +469,58 @@ pub enum StackSubmissionRemoteTip {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackSubmissionObservedTip {
+    pub branch_name: String,
+    pub tip: StackSubmissionRemoteTip,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProviderRepositoryKey {
+    pub provider: ProviderKind,
+    pub remote_repository_id: String,
+}
+
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ChangeRequestKey {
+    pub repository: ProviderRepositoryKey,
+    pub number: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    tag = "kind",
+    deny_unknown_fields
+)]
+pub enum StackProviderSyncStep {
+    UnstackPullRequest {
+        pull_request: ChangeRequestKey,
+        stack_number: u64,
+    },
+    RetargetChangeRequestBase {
+        change_request: ChangeRequestKey,
+        branch_name: String,
+        target_branch: String,
+    },
+    AddToNativeStack {
+        pull_request: ChangeRequestKey,
+        stack_number: u64,
+    },
+    CreateNativeStack {
+        repository: ProviderRepositoryKey,
+        pull_requests_bottom_to_top: Vec<u64>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(
     rename_all = "camelCase",
     rename_all_fields = "camelCase",
@@ -518,6 +570,8 @@ pub struct StackSubmissionPreview {
     pub trunk_branch: String,
     pub remote_name: String,
     pub layers_bottom_to_top: Vec<StackSubmissionLayer>,
+    pub observed_remote_tips: Vec<StackSubmissionObservedTip>,
+    pub provider_sync_steps: Vec<StackProviderSyncStep>,
     pub planned_actions: Vec<StackSubmissionAction>,
     pub provider_projection: StackProviderProjection,
 }

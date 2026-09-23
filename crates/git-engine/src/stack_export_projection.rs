@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use shared_errors::{Error, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
+pub use shared_types::{ChangeRequestKey, ProviderRepositoryKey, StackProviderSyncStep};
 use shared_types::{
     StackNode, StackOverrideRejectionReason, StackProjectedBase, StackProjectedChain,
     StackProviderBinding, StackProviderProjection, StackRejectedOverride, StackUnprojectedEdge,
@@ -13,18 +14,6 @@ use crate::stack_graph::{rejected, ValidatedStack};
 pub const STACK_EXPORT_MAX_OBSERVED_ITEMS: usize = 1024;
 
 const NATIVE_STACK_PROVIDER: ProviderKind = ProviderKind::GitHub;
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ProviderRepositoryKey {
-    pub provider: ProviderKind,
-    pub remote_repository_id: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ChangeRequestKey {
-    pub repository: ProviderRepositoryKey,
-    pub number: u64,
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ObservedChangeRequest {
@@ -61,27 +50,6 @@ pub struct ObservedNativeStackRepository {
 pub struct ObservedProviderState {
     pub change_requests: Vec<ObservedChangeRequest>,
     pub native_stack_repositories: Vec<ObservedNativeStackRepository>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum StackProviderSyncStep {
-    UnstackPullRequest {
-        pull_request: ChangeRequestKey,
-        stack_number: u64,
-    },
-    RetargetChangeRequestBase {
-        change_request: ChangeRequestKey,
-        branch_name: String,
-        target_branch: String,
-    },
-    AddToNativeStack {
-        pull_request: ChangeRequestKey,
-        stack_number: u64,
-    },
-    CreateNativeStack {
-        repository: ProviderRepositoryKey,
-        pull_requests_bottom_to_top: Vec<u64>,
-    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

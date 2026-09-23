@@ -8,11 +8,12 @@ use std::{
 use common::{bare_remote::BareRemoteFixture, test_signature};
 use git2::{Oid, Repository};
 use git_engine::{
-    lease_push_branches, CredentialRequest, CredentialSource, GitCredential, LeasePushBranch,
-    LeasePushReport, LeasePushRequest, LeasePushStatus, STACK_MAX_NODES,
+    decide_submission_lease, lease_push_submission_layer, observe_remote_branch_tips,
+    CredentialRequest, CredentialSource, GitCredential, SubmissionLeaseDecision,
+    SubmissionLeasePushOutcome, STACK_MAX_NODES,
 };
 use shared_errors::{Error, Result, StackRejection};
-use shared_types::{StackStepAction, StackStepState};
+use shared_types::{StackSubmissionLayer, StackSubmissionRemoteTip};
 
 const ORIGIN: &str = "origin";
 const MAIN_REF: &str = "refs/heads/main";
@@ -21,8 +22,6 @@ const OBJECTS_DIRECTORY: &str = "objects";
 const LOCK_SUFFIX: &str = ".lock";
 const FOREIGN_LOCK_CONTENT: &str = "held by another writer\n";
 const BRANCH_A: &str = "stack-a";
-const BRANCH_B: &str = "stack-b";
-const BRANCH_C: &str = "stack-c";
 const OTHER_CLONE_DIRECTORY: &str = "other-clone";
 const HEADS_PREFIX: &str = "refs/heads/";
 const PUBLISHED_MESSAGE: &str = "published layer";
@@ -31,15 +30,18 @@ const FOREIGN_MESSAGE: &str = "work from another clone";
 const REF_LOG_MESSAGE: &str = "stack push fixture";
 const UNCHANGED_FIXTURE: &str = "stack-push-unchanged";
 const ADVANCED_FIXTURE: &str = "stack-push-advanced";
-const ORDERED_FIXTURE: &str = "stack-push-ordered";
 const VALIDATION_FIXTURE: &str = "stack-push-validation";
 const ABSENT_FIXTURE: &str = "stack-push-absent";
 const CREATE_ONLY_FIXTURE: &str = "stack-push-create-only";
 const RESUME_FIXTURE: &str = "stack-push-resume";
 const LOCKED_FIXTURE: &str = "stack-push-locked";
-const SHORT_OID_LENGTH: usize = 12;
-const OVERSIZED_EXTRA: usize = 1;
 const INVALID_BRANCH_NAME: &str = "bad..name";
+const LOCAL_PRS_FIXTURE: &str = "stack-push-local-prs";
+const LOCAL_PRS_REF: &str = "refs/local-prs/private";
+const OBSERVE_EXISTING_FIXTURE: &str = "stack-observe-existing";
+const OBSERVE_ABSENT_FIXTURE: &str = "stack-observe-absent";
+const LOCAL_DRIFT_FIXTURE: &str = "stack-push-local-drift";
+const OBSERVE_INVALID_FIXTURE: &str = "stack-observe-invalid";
 
 struct RefusingCredentialSource;
 
@@ -106,6 +108,20 @@ fn branch_ref(branch: &str) -> String {
     format!("{HEADS_PREFIX}{branch}")
 }
 
+fn reference_targets(repo: &Repository) -> BTreeMap<String, String> {
+    repo.references()
+        .unwrap()
+        .map(|reference| {
+            let reference = reference.unwrap();
+            let target = match reference.target() {
+                Some(oid) => oid.to_string(),
+                None => reference.symbolic_target().unwrap().unwrap().to_string(),
+            };
+            (reference.name().unwrap().to_string(), target)
+        })
+        .collect()
+}
+
 fn repo_path(fixture: &BareRemoteFixture) -> &str {
     fixture.local.workdir().unwrap().to_str().unwrap()
 }
@@ -123,42 +139,51 @@ fn main_tip(repo: &Repository) -> Oid {
     repo.refname_to_id(MAIN_REF).unwrap()
 }
 
-fn lease(branch: &str, expected: Option<Oid>) -> LeasePushBranch {
-    LeasePushBranch {
+fn layer(branch: &str, oid: Oid) -> StackSubmissionLayer {
+    StackSubmissionLayer {
         branch_name: branch.to_string(),
-        expected_remote_oid: expected.map(|oid| oid.to_string()),
+        tip_oid: oid.to_string(),
+        provider_binding: None,
     }
 }
 
-fn request(branches: Vec<LeasePushBranch>) -> LeasePushRequest {
-    LeasePushRequest { remote_name: ORIGIN.to_string(), branches }
+fn at(oid: Oid) -> StackSubmissionRemoteTip {
+    StackSubmissionRemoteTip::AtOid { oid: oid.to_string() }
 }
 
-fn lease_push(fixture: &BareRemoteFixture, branches: Vec<LeasePushBranch>) -> LeasePushReport {
-    lease_push_branches(repo_path(fixture), &request(branches), &RefusingCredentialSource).unwrap()
+fn push(
+    fixture: &BareRemoteFixture,
+    branch: &str,
+    oid: Oid,
+    fence: StackSubmissionRemoteTip,
+) -> Result<SubmissionLeasePushOutcome> {
+    lease_push_submission_layer(
+        repo_path(fixture),
+        ORIGIN,
+        &layer(branch, oid),
+        &fence,
+        &RefusingCredentialSource,
+    )
 }
 
 fn publish(fixture: &BareRemoteFixture, branches: &[&str]) -> Vec<Oid> {
+    assert!(!branches.is_empty());
     let base = main_tip(&fixture.local);
-    let published: Vec<Oid> = branches
+    branches
         .iter()
         .map(|branch| {
-            commit_branch(&fixture.local, branch, base, &format!("{PUBLISHED_MESSAGE} {branch}"))
+            let oid = commit_branch(&fixture.local, branch, base, PUBLISHED_MESSAGE);
+            assert_eq!(
+                push(fixture, branch, oid, StackSubmissionRemoteTip::Absent).unwrap(),
+                SubmissionLeasePushOutcome::Pushed
+            );
+            oid
         })
-        .collect();
-    let leases = branches.iter().map(|branch| lease(branch, None)).collect();
-    let report = lease_push(fixture, leases);
-    assert_eq!(report.branches.len(), branches.len());
-    for (outcome, oid) in report.branches.iter().zip(&published) {
-        assert!(matches!(outcome.status, LeasePushStatus::Pushed), "{:?}", outcome.status);
-        assert_eq!(fixture.remote.refname_to_id(&branch_ref(&outcome.branch_name)).unwrap(), *oid);
-    }
-    published
+        .collect()
 }
 
 fn restack(fixture: &BareRemoteFixture, branch: &str) -> Oid {
-    let base = main_tip(&fixture.local);
-    commit_branch(&fixture.local, branch, base, &format!("{RESTACKED_MESSAGE} {branch}"))
+    commit_branch(&fixture.local, branch, main_tip(&fixture.local), RESTACKED_MESSAGE)
 }
 
 fn advance_from_other_clone(fixture: &BareRemoteFixture, branch: &str) -> Oid {
@@ -171,44 +196,14 @@ fn advance_from_other_clone(fixture: &BareRemoteFixture, branch: &str) -> Oid {
     let advanced = commit_branch(&other, branch, tracked, FOREIGN_MESSAGE);
     let refspec = format!("{}:{}", branch_ref(branch), branch_ref(branch));
     other.find_remote(ORIGIN).unwrap().push(&[refspec.as_str()], None).unwrap();
-    assert_eq!(fixture.remote.refname_to_id(&branch_ref(branch)).unwrap(), advanced);
     advanced
 }
 
-fn rejection(report: &LeasePushReport, index: usize) -> &Error {
-    match &report.branches[index].status {
-        LeasePushStatus::Rejected { error } => error,
-        other => panic!("expected branch {index} to be rejected, got {other:?}"),
+fn rejected_tip(outcome: SubmissionLeasePushOutcome) -> StackSubmissionRemoteTip {
+    match outcome {
+        SubmissionLeasePushOutcome::Rejected { observed_remote_tip } => observed_remote_tip,
+        other => panic!("expected rejected lease, got {other:?}"),
     }
-}
-
-fn assert_tip_mismatch(error: &Error, branch: &str, expected: Option<Oid>, observed: Option<Oid>) {
-    let rendered =
-        |oid: Option<Oid>| oid.map_or_else(|| Oid::ZERO_SHA1.to_string(), |oid| oid.to_string());
-    match error {
-        Error::Stack {
-            reason: StackRejection::ExpectedTipMismatch { branch_name, expected_oid, observed_oid },
-        } => {
-            assert_eq!(branch_name, branch);
-            assert_eq!(expected_oid, &rendered(expected));
-            assert_eq!(observed_oid, &rendered(observed));
-        }
-        other => panic!("expected a lease mismatch, got {other}"),
-    }
-}
-
-fn assert_refused_before_transport(
-    fixture: &BareRemoteFixture,
-    candidate: &LeasePushRequest,
-    refusal: fn(&Error) -> bool,
-) {
-    let remote_before = remote_snapshot(&fixture.remote);
-    let local_before = fixture.local.refname_to_id(&branch_ref(BRANCH_A)).unwrap();
-    let error = lease_push_branches(repo_path(fixture), candidate, &RefusingCredentialSource)
-        .expect_err("malformed lease request must be refused");
-    assert!(refusal(&error), "unexpected refusal: {error}");
-    assert_eq!(remote_snapshot(&fixture.remote), remote_before);
-    assert_eq!(fixture.local.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), local_before);
 }
 
 #[test]
@@ -218,20 +213,9 @@ fn unchanged_remote_accepts_a_restacked_non_fast_forward_lease_push() {
     let restacked = restack(&fixture, BRANCH_A);
     assert_ne!(restacked, previous);
     assert!(!fixture.local.graph_descendant_of(restacked, previous).unwrap());
-    let report = lease_push(&fixture, vec![lease(BRANCH_A, Some(previous))]);
-    assert_eq!(report.remote_name, ORIGIN);
-    assert_eq!(report.branches.len(), 1);
-    let outcome = &report.branches[0];
-    assert!(matches!(outcome.status, LeasePushStatus::Pushed), "{:?}", outcome.status);
-    assert_eq!(outcome.local_oid, restacked.to_string());
-    assert_eq!(outcome.journal_state(), StackStepState::Applied);
     assert_eq!(
-        outcome.journal_action(ORIGIN),
-        StackStepAction::Push {
-            remote_name: ORIGIN.to_string(),
-            expected_remote_oid: Some(previous.to_string()),
-            new_oid: restacked.to_string(),
-        }
+        push(&fixture, BRANCH_A, restacked, at(previous)).unwrap(),
+        SubmissionLeasePushOutcome::Pushed
     );
     assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), restacked);
     assert!(fixture.remote.find_commit(restacked).is_ok());
@@ -243,24 +227,22 @@ fn remote_advanced_by_another_clone_rejects_with_expected_and_observed_oids() {
     let previous = publish(&fixture, &[BRANCH_A])[0];
     let foreign = advance_from_other_clone(&fixture, BRANCH_A);
     let restacked = restack(&fixture, BRANCH_A);
-    assert_ne!(foreign, previous);
-    assert_ne!(restacked, foreign);
-    let report = lease_push(&fixture, vec![lease(BRANCH_A, Some(previous))]);
-    assert_eq!(report.branches.len(), 1);
-    assert_tip_mismatch(rejection(&report, 0), BRANCH_A, Some(previous), Some(foreign));
-    assert_eq!(report.branches[0].journal_state(), StackStepState::Failed);
+    assert_eq!(
+        rejected_tip(push(&fixture, BRANCH_A, restacked, at(previous)).unwrap()),
+        at(foreign)
+    );
     assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), foreign);
 }
 
 #[test]
-fn expecting_a_tip_the_remote_does_not_have_rejects_with_the_zero_oid_observed() {
+fn expecting_a_tip_the_remote_does_not_have_rejects_with_the_remote_observed_absent() {
     let fixture = BareRemoteFixture::new(ABSENT_FIXTURE);
     let base = main_tip(&fixture.local);
     let local = commit_branch(&fixture.local, BRANCH_A, base, PUBLISHED_MESSAGE);
-    let report = lease_push(&fixture, vec![lease(BRANCH_A, Some(base))]);
-    assert_eq!(report.branches.len(), 1);
-    assert_tip_mismatch(rejection(&report, 0), BRANCH_A, Some(base), None);
-    assert_eq!(report.branches[0].local_oid, local.to_string());
+    assert_eq!(
+        rejected_tip(push(&fixture, BRANCH_A, local, at(base)).unwrap()),
+        StackSubmissionRemoteTip::Absent
+    );
     assert!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).is_err());
 }
 
@@ -269,11 +251,12 @@ fn create_only_lease_rejects_when_the_remote_branch_already_exists() {
     let fixture = BareRemoteFixture::new(CREATE_ONLY_FIXTURE);
     let existing = publish(&fixture, &[BRANCH_A])[0];
     let restacked = restack(&fixture, BRANCH_A);
-    assert_ne!(restacked, existing);
-    let report = lease_push(&fixture, vec![lease(BRANCH_A, None)]);
-    assert_eq!(report.branches.len(), 1);
-    assert_tip_mismatch(rejection(&report, 0), BRANCH_A, None, Some(existing));
-    assert_eq!(report.branches[0].journal_state(), StackStepState::Failed);
+    assert_eq!(
+        rejected_tip(
+            push(&fixture, BRANCH_A, restacked, StackSubmissionRemoteTip::Absent).unwrap()
+        ),
+        at(existing)
+    );
     assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), existing);
 }
 
@@ -282,17 +265,16 @@ fn resuming_an_already_applied_lease_reports_pushed_without_rewriting_the_remote
     let fixture = BareRemoteFixture::new(RESUME_FIXTURE);
     let previous = publish(&fixture, &[BRANCH_A])[0];
     let restacked = restack(&fixture, BRANCH_A);
-    let applied = lease_push(&fixture, vec![lease(BRANCH_A, Some(previous))]);
-    assert!(matches!(applied.branches[0].status, LeasePushStatus::Pushed));
-    assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), restacked);
-    let before_resume = remote_snapshot(&fixture.remote);
-    let resumed = lease_push(&fixture, vec![lease(BRANCH_A, Some(previous))]);
-    assert_eq!(resumed.branches.len(), 1);
-    let outcome = &resumed.branches[0];
-    assert!(matches!(outcome.status, LeasePushStatus::Pushed), "{:?}", outcome.status);
-    assert_eq!(outcome.journal_state(), StackStepState::Applied);
-    assert_eq!(outcome.local_oid, restacked.to_string());
-    assert_eq!(remote_snapshot(&fixture.remote), before_resume);
+    assert_eq!(
+        push(&fixture, BRANCH_A, restacked, at(previous)).unwrap(),
+        SubmissionLeasePushOutcome::Pushed
+    );
+    let before = remote_snapshot(&fixture.remote);
+    assert_eq!(
+        push(&fixture, BRANCH_A, restacked, at(previous)).unwrap(),
+        SubmissionLeasePushOutcome::AlreadyApplied
+    );
+    assert_eq!(remote_snapshot(&fixture.remote), before);
 }
 
 #[test]
@@ -303,83 +285,149 @@ fn held_remote_ref_lock_refuses_the_lease_and_leaves_the_remote_untouched() {
     let lock_path = fixture.remote.path().join(format!("{}{LOCK_SUFFIX}", branch_ref(BRANCH_A)));
     std::fs::write(&lock_path, FOREIGN_LOCK_CONTENT).unwrap();
     let before = remote_snapshot(&fixture.remote);
-    let report = lease_push(&fixture, vec![lease(BRANCH_A, Some(previous))]);
-    assert_eq!(report.branches.len(), 1);
-    assert!(matches!(rejection(&report, 0), Error::Git { .. }), "{:?}", report.branches[0].status);
-    assert_eq!(report.branches[0].journal_state(), StackStepState::Failed);
+    assert!(matches!(push(&fixture, BRANCH_A, restacked, at(previous)), Err(Error::Git { .. })));
     assert_eq!(remote_snapshot(&fixture.remote), before);
-    assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), previous);
     assert_eq!(std::fs::read_to_string(&lock_path).unwrap(), FOREIGN_LOCK_CONTENT);
-    assert!(fixture.remote.find_commit(restacked).is_err());
-}
-
-#[test]
-fn second_of_three_rejected_reports_first_pushed_and_third_not_attempted() {
-    let fixture = BareRemoteFixture::new(ORDERED_FIXTURE);
-    let branches = [BRANCH_A, BRANCH_B, BRANCH_C];
-    let published = publish(&fixture, &branches);
-    let foreign = advance_from_other_clone(&fixture, BRANCH_B);
-    let restacked: Vec<Oid> = branches.iter().map(|branch| restack(&fixture, branch)).collect();
-    let leases: Vec<LeasePushBranch> = branches
-        .iter()
-        .zip(&published)
-        .map(|(branch, previous)| lease(branch, Some(*previous)))
-        .collect();
-    let report = lease_push(&fixture, leases);
-    let names: Vec<&str> = report.branches.iter().map(|o| o.branch_name.as_str()).collect();
-    assert_eq!(names, branches);
-
-    assert!(matches!(report.branches[0].status, LeasePushStatus::Pushed));
-    assert_eq!(report.branches[0].journal_state(), StackStepState::Applied);
-    assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), restacked[0]);
-
-    assert_tip_mismatch(rejection(&report, 1), BRANCH_B, Some(published[1]), Some(foreign));
-    assert_eq!(report.branches[1].journal_state(), StackStepState::Failed);
-    assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_B)).unwrap(), foreign);
-
-    assert!(matches!(report.branches[2].status, LeasePushStatus::NotAttempted));
-    assert_eq!(report.branches[2].journal_state(), StackStepState::Pending);
-    assert_eq!(report.branches[2].local_oid, restacked[2].to_string());
-    assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_C)).unwrap(), published[2]);
 }
 
 #[test]
 fn malformed_lease_requests_are_refused_before_any_transport() {
     let fixture = BareRemoteFixture::new(VALIDATION_FIXTURE);
     let base = main_tip(&fixture.local);
-    commit_branch(&fixture.local, BRANCH_A, base, PUBLISHED_MESSAGE);
-    let full = base.to_string();
-    let is_validation: fn(&Error) -> bool = |error| matches!(error, Error::Validation { .. });
-    assert_refused_before_transport(&fixture, &request(Vec::new()), is_validation);
-    assert_refused_before_transport(
-        &fixture,
-        &request(vec![lease(BRANCH_A, None), lease(BRANCH_A, None)]),
-        |error| {
-            matches!(error, Error::Stack { reason: StackRejection::DuplicateBranchName { .. } })
-        },
+    let local = commit_branch(&fixture.local, BRANCH_A, base, PUBLISHED_MESSAGE);
+    let before = remote_snapshot(&fixture.remote);
+    for (branch, oid, fence) in [
+        (INVALID_BRANCH_NAME, local.to_string(), StackSubmissionRemoteTip::Absent),
+        (BRANCH_A, "short".to_string(), StackSubmissionRemoteTip::Absent),
+        (BRANCH_A, local.to_string(), at(Oid::ZERO_SHA1)),
+    ] {
+        let candidate = StackSubmissionLayer {
+            branch_name: branch.to_string(),
+            tip_oid: oid,
+            provider_binding: None,
+        };
+        assert!(lease_push_submission_layer(
+            repo_path(&fixture),
+            ORIGIN,
+            &candidate,
+            &fence,
+            &RefusingCredentialSource
+        )
+        .is_err());
+        assert_eq!(remote_snapshot(&fixture.remote), before);
+    }
+}
+
+#[test]
+fn submission_push_never_sends_refs_local_prs() {
+    let fixture = BareRemoteFixture::new(LOCAL_PRS_FIXTURE);
+    let base = main_tip(&fixture.local);
+    fixture.local.reference(LOCAL_PRS_REF, base, true, REF_LOG_MESSAGE).unwrap();
+    let oid = commit_branch(&fixture.local, BRANCH_A, base, PUBLISHED_MESSAGE);
+    assert_eq!(
+        push(&fixture, BRANCH_A, oid, StackSubmissionRemoteTip::Absent).unwrap(),
+        SubmissionLeasePushOutcome::Pushed
     );
-    assert_refused_before_transport(
-        &fixture,
-        &request(vec![LeasePushBranch {
-            branch_name: BRANCH_A.to_string(),
-            expected_remote_oid: Some(full[..SHORT_OID_LENGTH].to_string()),
-        }]),
-        is_validation,
+    assert!(fixture.remote.find_reference(LOCAL_PRS_REF).is_err());
+    assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), oid);
+}
+
+#[test]
+fn observe_remote_branch_tips_reads_the_advertisement_without_fetching() {
+    let fixture = BareRemoteFixture::new(OBSERVE_EXISTING_FIXTURE);
+    let published = publish(&fixture, &[BRANCH_A])[0];
+    let foreign = advance_from_other_clone(&fixture, BRANCH_A);
+    assert_ne!(foreign, published);
+    assert!(fixture.local.find_commit(foreign).is_err());
+    let local_refs_before = reference_targets(&fixture.local);
+    assert!(!local_refs_before.is_empty());
+    let tips = observe_remote_branch_tips(
+        repo_path(&fixture),
+        ORIGIN,
+        &[BRANCH_A.to_string()],
+        &RefusingCredentialSource,
+    )
+    .unwrap();
+    assert_eq!(tips.len(), 1);
+    assert_eq!(tips[0].tip, at(foreign));
+    let local_refs_after = reference_targets(&fixture.local);
+    assert_eq!(local_refs_after, local_refs_before);
+    assert!(fixture.local.find_commit(foreign).is_err());
+}
+
+#[test]
+fn observe_remote_branch_tips_reports_a_missing_branch_as_absent() {
+    let fixture = BareRemoteFixture::new(OBSERVE_ABSENT_FIXTURE);
+    let tips = observe_remote_branch_tips(
+        repo_path(&fixture),
+        ORIGIN,
+        &[BRANCH_A.to_string()],
+        &RefusingCredentialSource,
+    )
+    .unwrap();
+    assert_eq!(tips.len(), 1);
+    assert_eq!(tips[0].tip, StackSubmissionRemoteTip::Absent);
+}
+
+#[test]
+fn local_tip_drift_reports_the_expected_and_observed_tips() {
+    let fixture = BareRemoteFixture::new(LOCAL_DRIFT_FIXTURE);
+    let root = main_tip(&fixture.local);
+    let original = commit_branch(&fixture.local, BRANCH_A, root, PUBLISHED_MESSAGE);
+    let moved = commit_branch(&fixture.local, BRANCH_A, root, RESTACKED_MESSAGE);
+    let result = push(&fixture, BRANCH_A, original, StackSubmissionRemoteTip::Absent);
+    assert!(matches!(
+        result,
+        Err(Error::Stack { reason: StackRejection::ExpectedTipMismatch { branch_name, expected_oid, observed_oid } })
+            if branch_name == BRANCH_A && expected_oid == original.to_string() && observed_oid == moved.to_string()
+    ));
+    assert!(fixture.remote.find_reference(&branch_ref(BRANCH_A)).is_err());
+}
+
+#[test]
+fn lease_decision_refuses_changed_and_absent_advertisements() {
+    let local = Oid::from_str(&"1".repeat(40)).unwrap();
+    let expected = Oid::from_str(&"2".repeat(40)).unwrap();
+    let changed = Oid::from_str(&"3".repeat(40)).unwrap();
+    assert_eq!(
+        decide_submission_lease(local, Some(expected), Some(expected)),
+        SubmissionLeaseDecision::Push
     );
-    assert_refused_before_transport(
-        &fixture,
-        &request(vec![lease(BRANCH_A, Some(Oid::ZERO_SHA1))]),
-        is_validation,
+    assert_eq!(
+        decide_submission_lease(local, Some(expected), Some(local)),
+        SubmissionLeaseDecision::AlreadyApplied
     );
-    assert_refused_before_transport(
-        &fixture,
-        &request(vec![lease(INVALID_BRANCH_NAME, None)]),
-        is_validation,
+    assert_eq!(
+        decide_submission_lease(local, Some(expected), Some(changed)),
+        SubmissionLeaseDecision::Rejected { observed_remote_tip: at(changed) }
     );
-    assert_refused_before_transport(
-        &fixture,
-        &request((0..STACK_MAX_NODES + OVERSIZED_EXTRA).map(|_| lease(BRANCH_A, None)).collect()),
-        |error| matches!(error, Error::Stack { reason: StackRejection::TooManyNodes { .. } }),
+    assert_eq!(
+        decide_submission_lease(local, Some(expected), None),
+        SubmissionLeaseDecision::Rejected { observed_remote_tip: StackSubmissionRemoteTip::Absent }
     );
-    assert!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).is_err());
+}
+
+#[test]
+fn observation_refuses_duplicate_names_and_returns_empty_without_a_connection() {
+    let fixture = BareRemoteFixture::new(OBSERVE_INVALID_FIXTURE);
+    let names = [BRANCH_A.to_string(), BRANCH_A.to_string()];
+    assert!(observe_remote_branch_tips(
+        repo_path(&fixture),
+        ORIGIN,
+        &names,
+        &RefusingCredentialSource
+    )
+    .is_err());
+    assert_eq!(
+        observe_remote_branch_tips(repo_path(&fixture), ORIGIN, &[], &RefusingCredentialSource)
+            .unwrap(),
+        Vec::new()
+    );
+    let too_many: Vec<String> =
+        (0..=STACK_MAX_NODES).map(|index| format!("layer-{index}")).collect();
+    assert!(matches!(
+        observe_remote_branch_tips(repo_path(&fixture), ORIGIN, &too_many, &RefusingCredentialSource),
+        Err(Error::Stack { reason: StackRejection::TooManyNodes { count, max } })
+            if count == too_many.len() && max == STACK_MAX_NODES
+    ));
 }

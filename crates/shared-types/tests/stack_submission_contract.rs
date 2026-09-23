@@ -4,9 +4,10 @@ use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     ConfirmStackSubmissionRequest, StackId, StackOperationId, StackProjectedBase,
     StackProjectedChain, StackProviderBinding, StackProviderProjection, StackStepAction,
-    StackStepState, StackSubmissionAction, StackSubmissionLayer, StackSubmissionOutcome,
-    StackSubmissionPreview, StackSubmissionPreviewRequest, StackSubmissionReceipt,
-    StackSubmissionRejection, StackSubmissionRemoteTip, StackSubmissionUncertainDelivery,
+    StackStepState, StackSubmissionAction, StackSubmissionLayer, StackSubmissionObservedTip,
+    StackSubmissionOutcome, StackSubmissionPreview, StackSubmissionPreviewRequest,
+    StackSubmissionReceipt, StackSubmissionRejection, StackSubmissionRemoteTip,
+    StackSubmissionUncertainDelivery,
 };
 
 #[test]
@@ -71,6 +72,11 @@ fn preview() -> StackSubmissionPreview {
         trunk_branch: "main".into(),
         remote_name: "origin".into(),
         layers_bottom_to_top: vec![layer(11), layer(12)],
+        observed_remote_tips: vec![StackSubmissionObservedTip {
+            branch_name: "topic-11".into(),
+            tip: StackSubmissionRemoteTip::Absent,
+        }],
+        provider_sync_steps: vec![],
         planned_actions: actions(),
         provider_projection: StackProviderProjection {
             stack_id,
@@ -206,6 +212,8 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
                     }
                 }
             ],
+            "observedRemoteTips": [{ "branchName": "topic-11", "tip": { "kind": "absent" } }],
+            "providerSyncSteps": [],
             "plannedActions": expected_actions,
             "providerProjection": {
                 "stackId": "stack-1",

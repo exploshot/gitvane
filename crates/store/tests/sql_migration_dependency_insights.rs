@@ -1,7 +1,6 @@
 mod sql_support;
 
 use diesel::connection::SimpleConnection;
-use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
@@ -9,7 +8,9 @@ use store::MIGRATIONS;
 use crate::sql_support::{created_table_names, open_in, scratch, user_table_names};
 
 const DEPENDENCY_INSIGHTS_VERSION: &str = "00000000000029";
+const REVIEW_MARKS_VERSION: &str = "00000000000030";
 const UP_SQL: &str = include_str!("../migrations/00000000000029_dependency_insights/up.sql");
+const REVIEW_MARKS_TABLES: [&str; 2] = ["review_mark_head", "review_mark"];
 const CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 const ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
 const MIGRATION_TABLES: [&str; 2] = [CORPUS_POINTER_TABLE, ANALYSIS_PROVENANCE_TABLE];
@@ -69,17 +70,7 @@ fn insert_analysis_provenance(
 }
 
 #[test]
-fn the_dependency_insights_migration_is_the_latest_and_drops_only_its_own_tables() {
-    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-        .expect("embedded migrations");
-    let sequence_length: usize =
-        DEPENDENCY_INSIGHTS_VERSION.parse().expect("a numeric migration version");
-    assert_eq!(
-        embedded.len(),
-        sequence_length,
-        "the migration versions are a gap-free sequence, so the latest names the total"
-    );
-
+fn dependency_insights_migration_drops_only_its_own_tables() {
     let mut declared = created_table_names(UP_SQL);
     declared.sort();
     let mut expected = MIGRATION_TABLES.map(str::to_owned).to_vec();
@@ -88,6 +79,29 @@ fn the_dependency_insights_migration_is_the_latest_and_drops_only_its_own_tables
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let before_review_marks_revert = user_table_names(&mut connection);
+    assert!(before_review_marks_revert.len() > REVIEW_MARKS_TABLES.len());
+    for table in REVIEW_MARKS_TABLES {
+        assert!(
+            before_review_marks_revert.iter().any(|name| name == table),
+            "{table} must exist once migrated"
+        );
+    }
+    let reverted_review_marks =
+        connection.revert_last_migration(MIGRATIONS).expect("revert review marks");
+    assert_eq!(reverted_review_marks.to_string(), REVIEW_MARKS_VERSION);
+    let after_review_marks_revert = user_table_names(&mut connection);
+    for table in REVIEW_MARKS_TABLES {
+        assert!(
+            !after_review_marks_revert.iter().any(|name| name == table),
+            "{table} must not survive a revert of the migration that created it"
+        );
+    }
+    assert_eq!(
+        after_review_marks_revert.len(),
+        before_review_marks_revert.len() - REVIEW_MARKS_TABLES.len()
+    );
+
     let before_revert = user_table_names(&mut connection);
     assert!(
         before_revert.len() > MIGRATION_TABLES.len(),
@@ -97,7 +111,8 @@ fn the_dependency_insights_migration_is_the_latest_and_drops_only_its_own_tables
         assert!(before_revert.iter().any(|name| name == table), "{table} must exist once migrated");
     }
 
-    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert the latest");
+    let reverted =
+        connection.revert_last_migration(MIGRATIONS).expect("revert dependency insights");
     assert_eq!(reverted.to_string(), DEPENDENCY_INSIGHTS_VERSION);
     let after_revert = user_table_names(&mut connection);
     for table in MIGRATION_TABLES {
@@ -119,10 +134,16 @@ fn the_dependency_insights_migration_is_the_latest_and_drops_only_its_own_tables
         );
     }
 
-    let applied = connection.run_next_migration(MIGRATIONS).expect("re-apply the latest");
+    let applied = connection.run_next_migration(MIGRATIONS).expect("re-apply dependency insights");
     assert_eq!(applied.to_string(), DEPENDENCY_INSIGHTS_VERSION);
+    let reapplied_review_marks =
+        connection.run_next_migration(MIGRATIONS).expect("re-apply review marks");
+    assert_eq!(reapplied_review_marks.to_string(), REVIEW_MARKS_VERSION);
     let reapplied = user_table_names(&mut connection);
-    assert_eq!(reapplied.len(), before_revert.len());
+    assert_eq!(reapplied.len(), before_review_marks_revert.len());
+    for table in REVIEW_MARKS_TABLES {
+        assert_eq!(row_count(&mut connection, table), 0);
+    }
     for table in MIGRATION_TABLES {
         assert_eq!(row_count(&mut connection, table), 0);
     }

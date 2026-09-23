@@ -598,9 +598,11 @@ export class Ci {
         .from(YOUTRACK_IMAGE)
         .withExec(['apt-get', 'update'])
         .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'git'])
-        .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: HOOK_SOURCE }))
+        .withDirectory('/src', dag.directory().withDirectory('/', source, { include: HOOK_SOURCE }))
         .withWorkdir('/src')
-        .withEnvVariable('LC_ALL', 'C'),
+        .withEnvVariable('LC_ALL', 'C')
+        .withExec(['git', 'init', '--quiet'])
+        .withExec(['git', 'add', '--', '.claude/hooks/git']),
       runId,
     )
       .withExec(['python3', '-c', discoveryProbe(HOOK_TESTS, 'hook')])

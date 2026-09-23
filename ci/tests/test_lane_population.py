@@ -1,3 +1,5 @@
+import ast
+import fnmatch
 import importlib.util
 import io
 import json
@@ -16,6 +18,61 @@ SPEC.loader.exec_module(population)
 CI_SOURCE = ROOT / 'ci/src/index.ts'
 GATED_SOURCE = ROOT / 'crates/daemon/tests/ssh_owned_process.rs'
 MUSL_LINT_TARGET = 'x86_64-unknown-linux-musl'
+LANE_TEST_DIRECTORIES = (('CI_TEST_SOURCE', 'ci/tests'),
+                         ('HOOK_SOURCE', '.claude/hooks/tests'))
+
+
+def repository_anchors(tree, depth):
+    anchors = set()
+    for node in tree.body:
+        if not (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and isinstance(node.targets[0], ast.Name)):
+            continue
+        value = node.value
+        if (isinstance(value, ast.Subscript)
+                and isinstance(value.value, ast.Attribute)
+                and value.value.attr == 'parents'
+                and isinstance(value.slice, ast.Constant)
+                and value.slice.value == depth
+                and '__file__' in ast.unparse(value.value)):
+            anchors.add(node.targets[0].id)
+    return anchors
+
+
+def anchored_path(node, anchors):
+    if isinstance(node, ast.Name):
+        return [] if node.id in anchors else None
+    if not (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div)):
+        return None
+    left = anchored_path(node.left, anchors)
+    if left is None or not (isinstance(node.right, ast.Constant)
+                            and isinstance(node.right.value, str)):
+        return None
+    return left + [node.right.value]
+
+
+def repository_reads(directory):
+    reads = {}
+    for source in sorted((ROOT / directory).glob('*.py')):
+        tree = ast.parse(source.read_text())
+        depth = len(Path(directory).parts)
+        anchors = repository_anchors(tree, depth)
+        pending = [tree]
+        while pending:
+            node = pending.pop()
+            parts = anchored_path(node, anchors)
+            if parts:
+                reads.setdefault('/'.join(parts), source.name)
+                continue
+            pending.extend(ast.iter_child_nodes(node))
+    return reads
+
+
+def mounted_by(path, patterns):
+    return any(pattern == path or fnmatch.fnmatchcase(path, pattern)
+               or (pattern.endswith('/**')
+                   and (path + '/').startswith(pattern[:-2]))
+               for pattern in patterns)
 
 
 class Process:
@@ -322,10 +379,26 @@ class LaneWiring(unittest.TestCase):
         mounted = includes.group(1)
         required = ['tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs',
                     'ci/tests/**', 'ci/src/index.ts', 'ci/src/verify-lane-names.ts', 'Makefile',
-                    '.claude/hooks/**']
+                    '.claude/hooks/**', 'tools/ci/gate.py']
         for path in required:
             with self.subTest(path=path):
                 self.assertIn(f"'{path}'", mounted)
+
+    def test_each_python_lane_mounts_every_repository_file_its_tests_read(self):
+        self.assertEqual(len(LANE_TEST_DIRECTORIES), 2)
+        for constant, directory in LANE_TEST_DIRECTORIES:
+            with self.subTest(lane=constant):
+                declaration = re.search(
+                    r'const %s = (\[[^\]]*\])' % constant, self.text)
+                self.assertIsNotNone(declaration)
+                patterns = json.loads(declaration.group(1).replace("'", '"'))
+                self.assertGreater(len(patterns), 0)
+                reads = repository_reads(directory)
+                self.assertGreater(len(reads), 0)
+                self.assertIn('Makefile', reads)
+                for path, reader in sorted(reads.items()):
+                    with self.subTest(path=path, reader=reader):
+                        self.assertTrue(mounted_by(path, patterns))
 
 
 if __name__ == '__main__':

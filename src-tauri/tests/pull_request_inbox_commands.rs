@@ -5,14 +5,16 @@ use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use gitvane_core::inbox_filters::{
+    delete_saved_pr_inbox_filter_impl, get_pr_inbox_last_used_filter_impl,
+    list_saved_pr_inbox_filters_impl, reorder_saved_pr_inbox_filters_impl,
+    set_pr_inbox_last_used_filter_impl, upsert_saved_pr_inbox_filter_impl,
+};
 use ngg::provider_commands::ProviderService;
 use ngg::pull_request_inbox_commands::{
-    delete_saved_pr_inbox_filter_impl, get_pr_inbox_last_used_filter_impl,
-    list_pull_request_inbox_with, list_saved_pr_inbox_filters_impl, poll_pull_request_inbox_with,
-    reorder_saved_pr_inbox_filters_impl, set_pr_inbox_last_used_filter_impl,
-    sweep_pull_request_inbox_with, upsert_saved_pr_inbox_filter_impl, InboxAccount, InboxAccountId,
-    PrInboxChangeSink, PullRequestInboxGate, PullRequestInboxSource, ReconnectAccount,
-    MIN_PR_INBOX_POLL_SECONDS,
+    list_pull_request_inbox_with, poll_pull_request_inbox_with, sweep_pull_request_inbox_with,
+    InboxAccount, InboxAccountId, PrInboxChangeSink, PullRequestInboxGate, PullRequestInboxSource,
+    ReconnectAccount, MIN_PR_INBOX_POLL_SECONDS,
 };
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken},

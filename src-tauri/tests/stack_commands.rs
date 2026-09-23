@@ -97,7 +97,7 @@ struct CancelAtBoundary {
 impl ngg::stack_commands::StackRestackCancellationSource for CancelAtBoundary {
     fn requested(
         &self,
-        job_context: &ngg::ipc::dispatch::JobContext,
+        job_context: &dyn gitvane_core::stack_commands::StackJobContext,
     ) -> shared_errors::Result<bool> {
         let reached = self.boundaries.fetch_add(ONE_BOUNDARY, Ordering::SeqCst) + ONE_BOUNDARY;
         if reached == CANCEL_AT_BOUNDARY {

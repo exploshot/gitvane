@@ -1,0 +1,1040 @@
+// see NGG-374: typed IPC commands and background jobs for stack operations.
+use std::collections::BTreeSet;
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use shared_errors::Error;
+use shared_types::{
+    ForeignStackTool, JobId, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,
+    StackImportOutcome, StackImportPreview, StackMembershipChoice, StackMergeDetection,
+    StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId, StackPreview,
+    StackProviderProjection, StackReconciliation,
+};
+
+pub struct StackServices {
+    pub stack_import_record_for: fn(&Stack) -> Option<store::StackImportRecord>,
+    pub stack_to_stored: fn(&Stack, i64, i64) -> shared_errors::Result<store::StackRecord>,
+    pub stack_with_import_to_dto: fn(store::StackWithImport) -> shared_errors::Result<Stack>,
+    pub stored_stack_operation_to_dto:
+        fn(store::StackOperationRecord) -> shared_errors::Result<StackOperation>,
+    pub new_journal: fn(Arc<store::SqlStore>, String) -> Box<dyn git_engine::StackOperationJournal>,
+}
+
+pub trait StackJobContext {
+    fn cancellation_requested(&self) -> shared_errors::Result<bool>;
+    fn complete_safe_point_cancellation(&self) -> shared_errors::Result<()>;
+}
+
+const NO_TOKIO_RUNTIME: &str = "stack operation journal requires an active tokio runtime";
+
+fn block_on<T, F>(future: F) -> shared_errors::Result<T>
+where
+    F: Future<Output = shared_errors::Result<T>>,
+{
+    let handle = tokio::runtime::Handle::try_current()
+        .map_err(|_| Error::Ipc { detail: NO_TOKIO_RUNTIME.to_string() })?;
+    handle.block_on(future)
+}
+
+fn stack_import_record_for(
+    services: &StackServices,
+    stack: &Stack,
+) -> Option<store::StackImportRecord> {
+    (services.stack_import_record_for)(stack)
+}
+
+fn stack_to_stored(
+    services: &StackServices,
+    stack: &Stack,
+    created: i64,
+    updated: i64,
+) -> shared_errors::Result<store::StackRecord> {
+    (services.stack_to_stored)(stack, created, updated)
+}
+
+fn stack_with_import_to_dto(
+    services: &StackServices,
+    record: store::StackWithImport,
+) -> shared_errors::Result<Stack> {
+    (services.stack_with_import_to_dto)(record)
+}
+
+fn stored_stack_operation_to_dto(
+    services: &StackServices,
+    record: store::StackOperationRecord,
+) -> shared_errors::Result<StackOperation> {
+    (services.stored_stack_operation_to_dto)(record)
+}
+
+const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
+const CLOCK_OPERATION: &str = "stack_restack_clock";
+const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
+const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
+const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
+const GET_STACK_COMMAND: &str = "get_stack";
+const PREVIEW_STACK_RESTACK_COMMAND: &str = "preview_stack_restack";
+const APPLY_STACK_RESTACK_COMMAND: &str = "apply_stack_restack";
+const GET_STACK_OPERATION_COMMAND: &str = "get_stack_operation";
+const CONTINUE_STACK_RESTACK_COMMAND: &str = "continue_stack_restack";
+const SKIP_STACK_RESTACK_COMMAND: &str = "skip_stack_restack_node";
+const ABORT_STACK_RESTACK_COMMAND: &str = "abort_stack_restack";
+const RESTORE_STACK_BACKUP_COMMAND: &str = "restore_stack_backup";
+const REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND: &str = "refresh_stack_restore_checkouts";
+const STACK_NOT_FOUND: &str = "stack is not present in the local store";
+const STACK_RECORD_VANISHED: &str = "stack record vanished between list and import lookup";
+const STACK_OPERATION_NOT_FOUND: &str = "stack operation is not present in the local store";
+const STACK_MUTATION_CANCELLED: &str = "cancelled before the stack mutation began writing";
+const CREATE_STACK_COMMAND: &str = "create_stack";
+const UPDATE_STACK_COMMAND: &str = "update_stack";
+const REPARENT_STACK_COMMAND: &str = "reparent_stack_onto_merged_upstream";
+const DELETE_STACK_COMMAND: &str = "delete_stack";
+const RECONCILE_STACK_COMMAND: &str = "reconcile_stack";
+const GET_STACK_PROVIDER_PROJECTION_COMMAND: &str = "get_stack_provider_projection";
+const GET_STACK_NAVIGATION_VIEW_COMMAND: &str = "get_stack_navigation_view";
+const CONFIRM_STACK_IMPORT_COMMAND: &str = "confirm_stack_import";
+const IMPORTED_PROVENANCE_EXPECTED: &str = "import plan holds a stack without imported provenance";
+// see NGG-417: keep the N most recently updated operations' restore refs per
+// stack; older ones are pruned after each restack step that can create one.
+const STACK_RESTORE_POINT_RETENTION_PER_STACK: usize = 5;
+
+pub fn path_to_utf8_owned(path: &Path) -> shared_errors::Result<String> {
+    path.to_str()
+        .map(str::to_string)
+        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
+}
+
+fn now_unix_ms() -> shared_errors::Result<i64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| Error::Validation { reason: format!("{CLOCK_OPERATION}: {error}") })?;
+    i64::try_from(elapsed.as_millis())
+        .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() })
+}
+
+fn generate_stack_operation_id() -> shared_errors::Result<StackOperationId> {
+    let record_id = store::RecordId::generate()?;
+    Ok(StackOperationId::new(record_id.as_str().to_string()))
+}
+
+fn validated_stack(
+    repo_path: &str,
+    stack: &Stack,
+) -> shared_errors::Result<git_engine::ValidatedStack> {
+    let repository =
+        git_engine::StackRepository::open(repo_path, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    git_engine::validate_stack(stack, &repository)
+}
+
+struct RestackWorkspace {
+    repo_path: String,
+    repository_identity: String,
+    worktree_root: PathBuf,
+}
+
+fn restack_workspace(canonical: &Path) -> shared_errors::Result<RestackWorkspace> {
+    let repo_path = path_to_utf8_owned(canonical)?;
+    let identity_path = git_engine::repository_identity(&repo_path)?;
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    let worktree_root = identity_path.join(STACK_RESTACK_WORKTREE_DIR_NAME);
+    Ok(RestackWorkspace { repo_path, repository_identity, worktree_root })
+}
+
+// see NGG-417: ids beyond the retention window are stale; each caller
+// deletes them via git_engine inside its own chokepoint closure.
+fn stale_stack_restore_point_ids(
+    store: &store::SqlStore,
+    stack_id: &str,
+    repository_identity: &str,
+) -> shared_errors::Result<BTreeSet<String>> {
+    let ids = block_on(store.list_stack_operation_ids_for_stack(
+        stack_id.to_string(),
+        repository_identity.to_string(),
+    ))?;
+    Ok(ids
+        .into_iter()
+        .skip(STACK_RESTORE_POINT_RETENTION_PER_STACK)
+        .map(|id| id.as_str().to_string())
+        .collect())
+}
+
+fn load_stack_operation(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repository_identity: &str,
+    operation_id: &str,
+    command: &'static str,
+) -> shared_errors::Result<StackOperation> {
+    let record_id = store::RecordId::parse(operation_id)?;
+    let record = block_on(store.find_stack_operation(record_id, repository_identity.to_string()))?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::STACK_OPERATION_TABLE,
+            detail: format!("{command}: {STACK_OPERATION_NOT_FOUND}: {operation_id}"),
+        })?;
+    stored_stack_operation_to_dto(services, record)
+}
+
+fn load_operation_stack(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repository_identity: &str,
+    operation: &StackOperation,
+    command: &'static str,
+) -> shared_errors::Result<Stack> {
+    let stack_id = operation.stack_id.as_str().to_string();
+    let with_import =
+        block_on(store.load_stack_with_import(stack_id.clone(), repository_identity.to_string()))?
+            .ok_or_else(|| Error::RecordNotFound {
+                table: store::STACK_TABLE,
+                detail: format!("{command}: {STACK_NOT_FOUND}: {stack_id}"),
+            })?;
+    stack_with_import_to_dto(services, with_import)
+}
+
+struct StoredOperationsInFlight<'s> {
+    store: &'s store::SqlStore,
+    repository_identity: &'s str,
+}
+
+impl git_engine::StackOperationsInFlight for StoredOperationsInFlight<'_> {
+    fn in_flight_operation(
+        &self,
+        stack_id: &StackId,
+    ) -> shared_errors::Result<Option<StackOperationId>> {
+        let found = block_on(self.store.stack_operation_in_flight(
+            self.repository_identity.to_string(),
+            stack_id.as_str().to_string(),
+        ))?;
+        Ok(found.map(StackOperationId::new))
+    }
+}
+
+pub trait StackRestackCancellationSource: Send + Sync {
+    fn requested(&self, job_context: &dyn StackJobContext) -> shared_errors::Result<bool>;
+}
+
+struct JobCancellationFlag;
+
+impl StackRestackCancellationSource for JobCancellationFlag {
+    fn requested(&self, job_context: &dyn StackJobContext) -> shared_errors::Result<bool> {
+        job_context.cancellation_requested()
+    }
+}
+
+pub const NODE_BOUNDARY_CANCELLATION: &dyn StackRestackCancellationSource = &JobCancellationFlag;
+
+struct NodeBoundaryCancellation<'a> {
+    job_context: &'a dyn StackJobContext,
+    source: &'static dyn StackRestackCancellationSource,
+}
+
+impl git_engine::StackRestackCancellation for NodeBoundaryCancellation<'_> {
+    fn cancellation_requested(&self) -> shared_errors::Result<bool> {
+        self.source.requested(self.job_context)
+    }
+}
+
+fn restack_cancelled(error: &Error) -> bool {
+    matches!(error, Error::Stack { reason: shared_errors::StackRejection::RestackCancelled { .. } })
+}
+
+fn check_not_cancelled(
+    job_context: &dyn StackJobContext,
+    job: &JobId,
+) -> shared_errors::Result<()> {
+    if job_context.cancellation_requested()? {
+        return Err(Error::JobCancelled {
+            query_key: job.query_key.clone(),
+            sequence: job.sequence,
+            reason: STACK_MUTATION_CANCELLED.to_string(),
+        });
+    }
+    Ok(())
+}
+
+fn verify_stack_repository_identity(
+    stack: &Stack,
+    repository_identity: &str,
+    command: &'static str,
+) -> shared_errors::Result<()> {
+    if stack.repository_identity != repository_identity {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::RepositoryIdentityMismatch {
+                command: command.to_string(),
+                expected: repository_identity.to_string(),
+                actual: stack.repository_identity.clone(),
+            },
+        });
+    }
+    Ok(())
+}
+
+fn stacks_for_membership_check(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repository_identity: &str,
+    excluding_id: &str,
+) -> shared_errors::Result<Vec<Stack>> {
+    Ok(stacks_for_repository(services, store, repository_identity)?
+        .into_iter()
+        .filter(|stack| stack.id.as_str() != excluding_id)
+        .collect())
+}
+
+fn stacks_for_repository(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repository_identity: &str,
+) -> shared_errors::Result<Vec<Stack>> {
+    let records = block_on(store.list_stacks_for_repository(repository_identity.to_string()))?;
+    let mut stacks = Vec::with_capacity(records.len());
+    for record in records {
+        let with_import = if matches!(record.provenance, store::StackProvenanceRecord::Imported) {
+            let stack_id = record.id.clone();
+            block_on(
+                store.load_stack_with_import(stack_id.clone(), repository_identity.to_string()),
+            )?
+            .ok_or_else(|| Error::RecordNotFound {
+                table: store::STACK_TABLE,
+                detail: format!("{STACK_RECORD_VANISHED}: {stack_id}"),
+            })?
+        } else {
+            store::StackWithImport { stack: record, import: None }
+        };
+        stacks.push(stack_with_import_to_dto(services, with_import)?);
+    }
+    Ok(stacks)
+}
+
+pub fn preview_stack_restack_impl(
+    _services: &StackServices,
+    repo_path: String,
+    stack: Stack,
+    identity_path: PathBuf,
+) -> shared_errors::Result<StackPreview> {
+    let target = repo_path.clone();
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    verify_stack_repository_identity(&stack, &repository_identity, PREVIEW_STACK_RESTACK_COMMAND)?;
+    let validated = validated_stack(&target, &stack)?;
+    git_engine::preview_restack(&target, &validated, git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS)
+}
+
+pub fn apply_stack_restack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    _repo_path: String,
+    stack: Stack,
+    preview: StackPreview,
+    job: JobId,
+    cancellation: &'static dyn StackRestackCancellationSource,
+    canonical: PathBuf,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<StackOperation> {
+    check_not_cancelled(job_context, &job)?;
+    let workspace = restack_workspace(&canonical)?;
+    verify_stack_repository_identity(
+        &stack,
+        &workspace.repository_identity,
+        APPLY_STACK_RESTACK_COMMAND,
+    )?;
+    let validated = validated_stack(&workspace.repo_path, &stack)?;
+    let mut siblings = stacks_for_membership_check(
+        services,
+        &store,
+        &workspace.repository_identity,
+        stack.id.as_str(),
+    )?;
+    siblings.push(stack.clone());
+    git_engine::validate_stack_membership(&siblings)?;
+    let operation_id = generate_stack_operation_id()?;
+    let timestamp = now_unix_ms()?;
+    let created_at = match block_on(
+        store.load_stack(stack.id.as_str().to_string(), workspace.repository_identity.clone()),
+    )? {
+        Some(existing) => existing.created_at_unix_ms,
+        None => timestamp,
+    };
+    let record = stack_to_stored(services, &stack, created_at, timestamp)?;
+    match stack_import_record_for(services, &stack) {
+        Some(import) => block_on(store.import_stack(record, import))?,
+        None => block_on(store.write_stack(record))?,
+    }
+    check_not_cancelled(job_context, &job)?;
+    let context = git_engine::StackRestackContext {
+        repo_path: &workspace.repo_path,
+        worktree_root: &workspace.worktree_root,
+        now_unix_ms: timestamp,
+        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+    };
+    let mut journal =
+        (services.new_journal)(Arc::clone(&store), workspace.repository_identity.clone());
+    let boundary = NodeBoundaryCancellation { job_context, source: cancellation };
+    match git_engine::apply_restack(
+        context,
+        &operation_id,
+        &validated,
+        &preview,
+        &boundary,
+        journal.as_mut(),
+    ) {
+        Err(error) if restack_cancelled(&error) => {
+            job_context.complete_safe_point_cancellation()?;
+            Err(error)
+        }
+        Ok(operation) => {
+            let stale_restore_points = stale_stack_restore_point_ids(
+                &store,
+                stack.id.as_str(),
+                &workspace.repository_identity,
+            )?;
+            if !stale_restore_points.is_empty() {
+                git_engine::delete_restore_points(&workspace.repo_path, &stale_restore_points)?;
+            }
+            Ok(operation)
+        }
+        outcome => outcome,
+    }
+}
+
+pub fn continue_stack_restack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    _repo_path: String,
+    operation_id: String,
+    branch_name: String,
+    job: JobId,
+    canonical: PathBuf,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<StackOperation> {
+    check_not_cancelled(job_context, &job)?;
+    let workspace = restack_workspace(&canonical)?;
+    let operation = load_stack_operation(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &operation_id,
+        CONTINUE_STACK_RESTACK_COMMAND,
+    )?;
+    let stack = load_operation_stack(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &operation,
+        CONTINUE_STACK_RESTACK_COMMAND,
+    )?;
+    let validated = validated_stack(&workspace.repo_path, &stack)?;
+    check_not_cancelled(job_context, &job)?;
+    let context = git_engine::StackRestackContext {
+        repo_path: &workspace.repo_path,
+        worktree_root: &workspace.worktree_root,
+        now_unix_ms: now_unix_ms()?,
+        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+    };
+    let mut journal =
+        (services.new_journal)(Arc::clone(&store), workspace.repository_identity.clone());
+    let outcome = git_engine::continue_restack(
+        context,
+        &validated,
+        &operation,
+        &branch_name,
+        journal.as_mut(),
+    )?;
+    let stale_restore_points =
+        stale_stack_restore_point_ids(&store, stack.id.as_str(), &workspace.repository_identity)?;
+    if !stale_restore_points.is_empty() {
+        git_engine::delete_restore_points(&workspace.repo_path, &stale_restore_points)?;
+    }
+    Ok(outcome)
+}
+
+pub fn skip_stack_restack_node_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    _repo_path: String,
+    operation_id: String,
+    branch_name: String,
+    job: JobId,
+    canonical: PathBuf,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<StackOperation> {
+    check_not_cancelled(job_context, &job)?;
+    let workspace = restack_workspace(&canonical)?;
+    let operation = load_stack_operation(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &operation_id,
+        SKIP_STACK_RESTACK_COMMAND,
+    )?;
+    let stack = load_operation_stack(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &operation,
+        SKIP_STACK_RESTACK_COMMAND,
+    )?;
+    let validated = validated_stack(&workspace.repo_path, &stack)?;
+    check_not_cancelled(job_context, &job)?;
+    let context = git_engine::StackRestackContext {
+        repo_path: &workspace.repo_path,
+        worktree_root: &workspace.worktree_root,
+        now_unix_ms: now_unix_ms()?,
+        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+    };
+    let mut journal =
+        (services.new_journal)(Arc::clone(&store), workspace.repository_identity.clone());
+    let outcome = git_engine::skip_restack_node(
+        context,
+        &validated,
+        &operation,
+        &branch_name,
+        journal.as_mut(),
+    )?;
+    let stale_restore_points =
+        stale_stack_restore_point_ids(&store, stack.id.as_str(), &workspace.repository_identity)?;
+    if !stale_restore_points.is_empty() {
+        git_engine::delete_restore_points(&workspace.repo_path, &stale_restore_points)?;
+    }
+    Ok(outcome)
+}
+
+pub fn abort_stack_restack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    _repo_path: String,
+    operation_id: String,
+    job: JobId,
+    canonical: PathBuf,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<StackOperation> {
+    check_not_cancelled(job_context, &job)?;
+    let workspace = restack_workspace(&canonical)?;
+    let operation = load_stack_operation(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &operation_id,
+        ABORT_STACK_RESTACK_COMMAND,
+    )?;
+    let stack = load_operation_stack(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &operation,
+        ABORT_STACK_RESTACK_COMMAND,
+    )?;
+    let validated = validated_stack(&workspace.repo_path, &stack)?;
+    let context = git_engine::StackRestackContext {
+        repo_path: &workspace.repo_path,
+        worktree_root: &workspace.worktree_root,
+        now_unix_ms: now_unix_ms()?,
+        synthetic_anchor_max_commits: git_engine::STACK_RESTACK_MAX_REPLAY_COMMITS,
+    };
+    let mut journal = (services.new_journal)(store, workspace.repository_identity);
+    git_engine::abort_restack(context, &validated, &operation, journal.as_mut())
+}
+
+pub fn restore_stack_backup_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    _repo_path: String,
+    operation_id: String,
+    job: JobId,
+    canonical: PathBuf,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<StackBackupRestore> {
+    check_not_cancelled(job_context, &job)?;
+    let workspace = restack_workspace(&canonical)?;
+    let operation = load_stack_operation(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &operation_id,
+        RESTORE_STACK_BACKUP_COMMAND,
+    )?;
+    let stack = load_operation_stack(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &operation,
+        RESTORE_STACK_BACKUP_COMMAND,
+    )?;
+    let validated = validated_stack(&workspace.repo_path, &stack)?;
+    let in_flight = StoredOperationsInFlight {
+        store: store.as_ref(),
+        repository_identity: &workspace.repository_identity,
+    };
+    git_engine::restore_stack_backup(&workspace.repo_path, &validated, &operation, &in_flight)
+}
+
+// see NGG-426: the confirmed way out of a partly applied restore; it moves no
+// ref and only discards a linked worktree's stale tree.
+pub fn refresh_stack_restore_checkouts_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    _repo_path: String,
+    operation_id: String,
+    job: JobId,
+    canonical: PathBuf,
+    job_context: &dyn StackJobContext,
+) -> shared_errors::Result<StackCheckoutRefresh> {
+    check_not_cancelled(job_context, &job)?;
+    let workspace = restack_workspace(&canonical)?;
+    let operation = load_stack_operation(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &operation_id,
+        REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND,
+    )?;
+    let stack = load_operation_stack(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &operation,
+        REFRESH_STACK_RESTORE_CHECKOUTS_COMMAND,
+    )?;
+    let validated = validated_stack(&workspace.repo_path, &stack)?;
+    let in_flight = StoredOperationsInFlight {
+        store: store.as_ref(),
+        repository_identity: &workspace.repository_identity,
+    };
+    git_engine::refresh_stack_restore_checkouts(
+        &workspace.repo_path,
+        &validated,
+        &operation,
+        &in_flight,
+    )
+}
+
+pub fn create_stack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    stack: Stack,
+    canonical: PathBuf,
+    _job_context: &dyn StackJobContext,
+) -> shared_errors::Result<Stack> {
+    let target = repo_path.clone();
+    let repository_identity = restack_workspace(&canonical)?.repository_identity;
+    verify_stack_repository_identity(&stack, &repository_identity, CREATE_STACK_COMMAND)?;
+    validated_stack(&target, &stack)?;
+    let stack_id = stack.id.as_str().to_string();
+    let existing = block_on(store.load_stack(stack_id.clone(), repository_identity.clone()))?;
+    if existing.is_some() {
+        return Err(Error::Stack {
+            reason: shared_errors::StackRejection::StackAlreadyExists {
+                command: CREATE_STACK_COMMAND.to_string(),
+                stack_id,
+            },
+        });
+    }
+    let mut siblings =
+        stacks_for_membership_check(services, &store, &repository_identity, &stack_id)?;
+    siblings.push(stack.clone());
+    git_engine::validate_stack_membership(&siblings)?;
+    let timestamp = now_unix_ms()?;
+    let record = stack_to_stored(services, &stack, timestamp, timestamp)?;
+    match stack_import_record_for(services, &stack) {
+        Some(import) => block_on(store.import_stack(record, import))?,
+        None => block_on(store.write_stack(record))?,
+    }
+    Ok(stack)
+}
+
+pub fn preview_stack_import_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    tool: ForeignStackTool,
+    identity_path: PathBuf,
+) -> shared_errors::Result<Option<StackImportPreview>> {
+    let target = repo_path.clone();
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    if git_engine::detect_foreign_stack(&target, tool)?.is_none() {
+        return Ok(None);
+    }
+    let existing_stacks = stacks_for_repository(services, &store, &repository_identity)?;
+    let request = git_engine::ForeignStackImportRequest {
+        repo_path: &target,
+        tool,
+        repository_identity: &repository_identity,
+    };
+    git_engine::preview_foreign_stack_import(&request, &existing_stacks, now_unix_ms()?).map(Some)
+}
+
+pub fn confirm_stack_import_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    _repo_path: String,
+    tool: ForeignStackTool,
+    preview: StackImportPreview,
+    choices: Vec<StackMembershipChoice>,
+    canonical: PathBuf,
+    _job_context: &dyn StackJobContext,
+) -> shared_errors::Result<StackImportOutcome> {
+    let workspace = restack_workspace(&canonical)?;
+    let existing_stacks = stacks_for_repository(services, &store, &workspace.repository_identity)?;
+    let request = git_engine::ForeignStackImportRequest {
+        repo_path: &workspace.repo_path,
+        tool,
+        repository_identity: &workspace.repository_identity,
+    };
+    let imported_at = now_unix_ms()?;
+    let plan = git_engine::confirm_foreign_stack_import(
+        &request,
+        &existing_stacks,
+        &preview,
+        &choices,
+        imported_at,
+    )?;
+    let application = stack_import_application(
+        services,
+        &store,
+        &workspace.repository_identity,
+        &plan.imported_stacks,
+        &plan.rewritten_existing_stacks,
+        &plan.emptied_existing_stack_ids,
+        imported_at,
+    )?;
+    block_on(store.apply_stack_import(application))?;
+    Ok(StackImportOutcome {
+        record: plan.record,
+        imported_stacks: plan.imported_stacks,
+        rewritten_stacks: plan.rewritten_existing_stacks,
+        removed_stack_ids: plan.emptied_existing_stack_ids,
+    })
+}
+
+pub fn update_stack_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    stack: Stack,
+    canonical: PathBuf,
+    _job_context: &dyn StackJobContext,
+) -> shared_errors::Result<Stack> {
+    let target = repo_path.clone();
+    let repository_identity = restack_workspace(&canonical)?.repository_identity;
+    verify_stack_repository_identity(&stack, &repository_identity, UPDATE_STACK_COMMAND)?;
+    validated_stack(&target, &stack)?;
+    let stack_id = stack.id.as_str().to_string();
+    let existing = block_on(store.load_stack(stack_id.clone(), repository_identity.clone()))?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::STACK_TABLE,
+            detail: format!("{UPDATE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+        })?;
+    let mut siblings =
+        stacks_for_membership_check(services, &store, &repository_identity, &stack_id)?;
+    siblings.push(stack.clone());
+    git_engine::validate_stack_membership(&siblings)?;
+    let updated_at = now_unix_ms()?;
+    let record = stack_to_stored(services, &stack, existing.created_at_unix_ms, updated_at)?;
+    match stack_import_record_for(services, &stack) {
+        Some(import) => block_on(store.import_stack(record, import))?,
+        None => block_on(store.write_stack(record))?,
+    }
+    Ok(stack)
+}
+
+pub fn delete_stack_impl(
+    _services: &StackServices,
+    store: Arc<store::SqlStore>,
+    _repo_path: String,
+    stack_id: String,
+    canonical: PathBuf,
+    _job_context: &dyn StackJobContext,
+) -> shared_errors::Result<()> {
+    let workspace = restack_workspace(&canonical)?;
+    // see NGG-417: stack_operation rows are never FK'd to stack (they
+    // survive deletion for audit/history), so git refs under this
+    // stack's restore scopes need explicit, separate cleanup here.
+    let operation_ids: BTreeSet<String> = block_on(store.list_stack_operation_ids_for_stack(
+        stack_id.clone(),
+        workspace.repository_identity.clone(),
+    ))?
+    .into_iter()
+    .map(|id| id.as_str().to_string())
+    .collect();
+    if !operation_ids.is_empty() {
+        git_engine::delete_restore_points(&workspace.repo_path, &operation_ids)?;
+    }
+    let deleted = block_on(store.delete_stack(stack_id.clone(), workspace.repository_identity))?;
+    if !deleted {
+        return Err(Error::RecordNotFound {
+            table: store::STACK_TABLE,
+            detail: format!("{DELETE_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+        });
+    }
+    Ok(())
+}
+
+pub fn reconcile_stack_impl(
+    _services: &StackServices,
+    repo_path: String,
+    stack: Stack,
+    identity_path: PathBuf,
+) -> shared_errors::Result<Vec<StackReconciliation>> {
+    let target = repo_path.clone();
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    verify_stack_repository_identity(&stack, &repository_identity, RECONCILE_STACK_COMMAND)?;
+    let repository =
+        git_engine::StackRepository::open(&target, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    let validated = git_engine::validate_stack(&stack, &repository)?;
+    repository.reconcile(&validated)
+}
+
+pub fn get_stack_provider_projection_impl(
+    _services: &StackServices,
+    repo_path: String,
+    stack: Stack,
+    identity_path: PathBuf,
+) -> shared_errors::Result<StackProviderProjection> {
+    let target = repo_path.clone();
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    verify_stack_repository_identity(
+        &stack,
+        &repository_identity,
+        GET_STACK_PROVIDER_PROJECTION_COMMAND,
+    )?;
+    let validated = validated_stack(&target, &stack)?;
+    Ok(git_engine::project_for_providers(&validated))
+}
+
+pub fn get_stack_navigation_view_impl(
+    _services: &StackServices,
+    repo_path: String,
+    stack: Stack,
+    branch_name: String,
+    identity_path: PathBuf,
+) -> shared_errors::Result<StackNavigationView> {
+    let target = repo_path.clone();
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    verify_stack_repository_identity(
+        &stack,
+        &repository_identity,
+        GET_STACK_NAVIGATION_VIEW_COMMAND,
+    )?;
+    let repository =
+        git_engine::StackRepository::open(&target, git_engine::STACK_ANCESTRY_MAX_COMMITS)?;
+    let validated = git_engine::validate_stack(&stack, &repository)?;
+    repository.navigation_view(&validated, &branch_name)
+}
+
+pub fn detect_stack_merge_impl(
+    _services: &StackServices,
+    repo_path: String,
+    parent_tip_oid: String,
+    fork_oid: String,
+    upstream_tip_oid: String,
+    provider_hint: StackMergeProviderHint,
+    _identity_path: PathBuf,
+) -> shared_errors::Result<StackMergeDetection> {
+    let target = repo_path.clone();
+    let detector = git_engine::StackMergeDetector::open(
+        &target,
+        git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
+    )?;
+    detector.detect(&parent_tip_oid, &fork_oid, &upstream_tip_oid, provider_hint)
+}
+
+pub fn reparent_stack_onto_merged_upstream_impl(
+    services: &StackServices,
+    store: Arc<store::SqlStore>,
+    repo_path: String,
+    stack_id: String,
+    edge: StackEdge,
+    upstream_branch: String,
+    recorded_parent_tip_oid: String,
+    detection: StackMergeDetection,
+    canonical: PathBuf,
+    _job_context: &dyn StackJobContext,
+) -> shared_errors::Result<Stack> {
+    let target = repo_path.clone();
+    let repository_identity = restack_workspace(&canonical)?.repository_identity;
+    let existing =
+        block_on(store.load_stack_with_import(stack_id.clone(), repository_identity.clone()))?
+            .ok_or_else(|| Error::RecordNotFound {
+                table: store::STACK_TABLE,
+                detail: format!("{REPARENT_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+            })?;
+    let created_at = existing.stack.created_at_unix_ms;
+    let mut stack = stack_with_import_to_dto(services, existing)?;
+    let mut matches = stack.edges.iter_mut().filter(|candidate| **candidate == edge);
+    let stored_edge = match (matches.next(), matches.next()) {
+        (Some(stored_edge), None) => stored_edge,
+        _ => {
+            return Err(Error::Stack {
+                reason: shared_errors::StackRejection::ReparentEdgeMismatch {
+                    stack_id,
+                    child_branch: edge.child_branch.clone(),
+                },
+            })
+        }
+    };
+    let detector = git_engine::StackMergeDetector::open(
+        &target,
+        git_engine::STACK_MERGE_DETECTION_MAX_COMMITS,
+    )?;
+    detector.validate_reparent_target(&edge.child_branch, &upstream_branch)?;
+    let observed = detector.verified_reparent_detection(
+        &edge,
+        &upstream_branch,
+        &recorded_parent_tip_oid,
+        &detection,
+    )?;
+    *stored_edge = git_engine::reparent_onto_merged_upstream(&edge, &upstream_branch, &observed)?;
+    validated_stack(&target, &stack)?;
+    let mut siblings =
+        stacks_for_membership_check(services, &store, &repository_identity, &stack_id)?;
+    siblings.push(stack.clone());
+    git_engine::validate_stack_membership(&siblings)?;
+    let record = stack_to_stored(services, &stack, created_at, now_unix_ms()?)?;
+    match stack_import_record_for(services, &stack) {
+        Some(import) => block_on(store.import_stack(record, import))?,
+        None => block_on(store.write_stack(record))?,
+    }
+    Ok(stack)
+}
+fn stack_import_application(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repository_identity: &str,
+    imported_stacks: &[Stack],
+    rewritten_stacks: &[Stack],
+    removed_stack_ids: &[StackId],
+    timestamp: i64,
+) -> shared_errors::Result<store::StackImportApplication> {
+    let mut imported = Vec::with_capacity(imported_stacks.len());
+    for stack in imported_stacks {
+        let created_at =
+            stack_created_at(services, store, stack.id.as_str(), repository_identity, timestamp)?;
+        let record = stack_to_stored(services, stack, created_at, timestamp)?;
+        let import = stack_import_record_for(services, stack).ok_or_else(|| Error::Validation {
+            reason: format!(
+                "{CONFIRM_STACK_IMPORT_COMMAND}: {IMPORTED_PROVENANCE_EXPECTED}: {}",
+                stack.id.as_str()
+            ),
+        })?;
+        imported.push(store::StackImportWrite { stack: record, import });
+    }
+    let mut rewritten = Vec::with_capacity(rewritten_stacks.len());
+    for stack in rewritten_stacks {
+        let created_at =
+            stack_created_at(services, store, stack.id.as_str(), repository_identity, timestamp)?;
+        rewritten.push(stack_to_stored(services, stack, created_at, timestamp)?);
+    }
+    Ok(store::StackImportApplication {
+        repository_identity: repository_identity.to_string(),
+        imported,
+        rewritten,
+        removed_stack_ids: removed_stack_ids.iter().map(|id| id.as_str().to_string()).collect(),
+    })
+}
+
+fn stack_created_at(
+    _services: &StackServices,
+    store: &store::SqlStore,
+    stack_id: &str,
+    repository_identity: &str,
+    fallback_unix_ms: i64,
+) -> shared_errors::Result<i64> {
+    let existing =
+        block_on(store.load_stack(stack_id.to_string(), repository_identity.to_string()))?;
+    match existing {
+        Some(record) => Ok(record.created_at_unix_ms),
+        None => Ok(fallback_unix_ms),
+    }
+}
+
+pub async fn list_stacks_for_repository_impl(
+    services: &StackServices,
+    store: &store::SqlStore,
+    identity_path: PathBuf,
+) -> shared_errors::Result<Vec<Stack>> {
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    let records = store.list_stacks_for_repository(repository_identity.clone()).await?;
+    let mut stacks = Vec::with_capacity(records.len());
+    for record in records {
+        let with_import = if matches!(record.provenance, store::StackProvenanceRecord::Imported) {
+            let stack_id = record.id.clone();
+            store
+                .load_stack_with_import(stack_id.clone(), repository_identity.clone())
+                .await?
+                .ok_or_else(|| Error::RecordNotFound {
+                    table: store::STACK_TABLE,
+                    detail: format!("{LIST_STACKS_COMMAND}: {STACK_RECORD_VANISHED}: {stack_id}"),
+                })?
+        } else {
+            store::StackWithImport { stack: record, import: None }
+        };
+        stacks.push(stack_with_import_to_dto(services, with_import)?);
+    }
+    Ok(stacks)
+}
+
+pub async fn get_stack_impl(
+    services: &StackServices,
+    store: &store::SqlStore,
+    identity_path: PathBuf,
+    stack_id: String,
+) -> shared_errors::Result<Stack> {
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    let with_import = store
+        .load_stack_with_import(stack_id.clone(), repository_identity)
+        .await?
+        .ok_or_else(|| Error::RecordNotFound {
+            table: store::STACK_TABLE,
+            detail: format!("{GET_STACK_COMMAND}: {STACK_NOT_FOUND}: {stack_id}"),
+        })?;
+    stack_with_import_to_dto(services, with_import)
+}
+
+pub async fn get_stack_operation_impl(
+    services: &StackServices,
+    store: &store::SqlStore,
+    identity_path: PathBuf,
+    operation_id: String,
+) -> shared_errors::Result<StackOperation> {
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    let record_id = store::RecordId::parse(&operation_id)?;
+    let record =
+        store.find_stack_operation(record_id, repository_identity).await?.ok_or_else(|| {
+            Error::RecordNotFound {
+                table: store::STACK_OPERATION_TABLE,
+                detail: format!(
+                    "{GET_STACK_OPERATION_COMMAND}: {STACK_OPERATION_NOT_FOUND}: {operation_id}"
+                ),
+            }
+        })?;
+    stored_stack_operation_to_dto(services, record)
+}
+
+pub async fn list_incomplete_stack_operations_impl(
+    services: &StackServices,
+    store: &store::SqlStore,
+    identity_path: PathBuf,
+) -> shared_errors::Result<Vec<StackOperation>> {
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    let records = store.list_incomplete_stack_operations(repository_identity).await?;
+    let mut operations = Vec::with_capacity(records.len());
+    for record in records {
+        operations.push(stored_stack_operation_to_dto(services, record)?);
+    }
+    Ok(operations)
+}
+
+pub async fn list_recoverable_stack_operations_impl(
+    services: &StackServices,
+    store: &store::SqlStore,
+    identity_path: PathBuf,
+) -> shared_errors::Result<Vec<StackOperation>> {
+    let repository_identity = path_to_utf8_owned(&identity_path)?;
+    let records = store.list_recoverable_stack_operations(repository_identity).await?;
+    let mut operations = Vec::with_capacity(records.len());
+    for record in records {
+        operations.push(stored_stack_operation_to_dto(services, record)?);
+    }
+    Ok(operations)
+}

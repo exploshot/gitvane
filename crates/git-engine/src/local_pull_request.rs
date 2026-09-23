@@ -290,6 +290,8 @@ pub(crate) enum MarkLocalPullRequestMergedOutcome {
     Busy,
     Missing,
     RevisionExhausted,
+    Corrupt(LocalPullRequestCorruption),
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -301,6 +303,8 @@ struct ManifestV1 {
     base_oid: String,
     head_oid: String,
     revision: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merge_oid: Option<String>,
 }
 
 struct MetadataRevision {
@@ -1426,6 +1430,7 @@ fn read_manifest(bytes: &[u8]) -> Result<(Manifest, Vec<u8>), ReadFailure> {
                 head_oid: previous.head_oid,
                 revision: previous.revision,
                 threads: Vec::new(),
+                merge_oid: previous.merge_oid,
             };
             Ok((manifest, canonical))
         }
@@ -1607,14 +1612,22 @@ pub(crate) fn mark_local_pull_request_merged(
         None => return Ok(MarkLocalPullRequestMergedOutcome::RevisionExhausted),
     };
     let expected = canonical_expected_oid(&current.revision_oid)?;
+    let current_metadata = match read_metadata_revision(repository, expected, &current.id, true) {
+        Ok(metadata) => metadata,
+        Err(ReadFailure::Unexpected(error)) => return Err(error),
+        Err(ReadFailure::Corrupt(cause)) => {
+            return Ok(MarkLocalPullRequestMergedOutcome::Corrupt(cause))
+        }
+    };
     let manifest = Manifest {
         schema_version: SCHEMA_VERSION,
-        id: current.id.as_str().to_owned(),
-        title: current.title.clone(),
+        id: current_metadata.manifest.id,
+        title: current_metadata.manifest.title,
         state: STATE_MERGED.to_owned(),
-        base_oid: current.base_oid.clone(),
-        head_oid: current.head_oid.clone(),
+        base_oid: current_metadata.manifest.base_oid,
+        head_oid: current_metadata.manifest.head_oid,
         revision,
+        threads: current_metadata.manifest.threads,
         merge_oid: Some(merge_oid.to_string()),
     };
     let base_oid = canonical_expected_oid(&current.base_oid)?;

@@ -1,8 +1,12 @@
 import type {
+  LocalCheckStatus,
+  LocalCheckVerdict,
+  LocalMergeRefusal,
   LocalPullRequestCreateRefusal,
   LocalPullRequestDiffRefusal,
   LocalPullRequestReadRefusal,
   LocalPullRequestState,
+  LocalReviewThreadRefusal,
 } from '@/types/generated/bindings'
 
 export const LOCAL_PULL_REQUEST_SESSION_PREFIX = 'localReview:'
@@ -11,6 +15,8 @@ export const LOCAL_PULL_REQUEST_ID_MAX_LENGTH = 64
 export const LOCAL_PULL_REQUEST_ID_PATTERN = /^[a-z0-9][a-z0-9_-]*$/
 export const LOCAL_PULL_REQUEST_SHORT_OID_LENGTH = 8
 export const LOCAL_PULL_REQUEST_TITLE_MAX_LENGTH = 1024
+export const LOCAL_PULL_REQUEST_BRANCH_PREFIX = 'refs/heads/'
+export const LOCAL_REVIEW_REPLY_ID_PREFIX = 'reply-'
 
 export const LOCAL_PULL_REQUEST_COPY = {
   title: 'Local pull requests',
@@ -32,10 +38,25 @@ export const LOCAL_PULL_REQUEST_COPY = {
   files: 'Files',
   comments: 'Comments',
   checks: 'Checks',
-  commentsUnavailable: 'Local review threads are not available yet.',
-  checksUnavailable: 'Local checks are not available yet.',
-  commentsIntegration: 'Local review threads will connect here.',
-  checksIntegration: 'Local check results will connect here.',
+  noComments: 'No review threads yet.',
+  reply: 'Reply',
+  replyPlaceholder: 'Write a reply',
+  resolve: 'Resolve',
+  reopen: 'Reopen',
+  runChecks: 'Run checks',
+  checksUnknown: 'Check status unknown.',
+  checksNotRun: 'Checks have not run for this revision.',
+  checksGreen: 'Checks passed.',
+  checksRed: 'Checks failed.',
+  checkPassed: 'Passed',
+  checkFailed: 'Failed',
+  checkTimedOut: 'Timed out',
+  checkLaunchFailed: 'Could not start',
+  merge: 'Merge',
+  squash: 'Squash',
+  targetBranch: 'Target branch',
+  targetBranchPlaceholder: 'main',
+  mergeSucceeded: 'Local pull request merged.',
   refresh: 'Refresh',
   back: 'Back to pull requests',
   state: {
@@ -80,4 +101,32 @@ export function localPullRequestIdFromSurface(surface: string): string | null {
 
 export function shortLocalOid(oid: string): string {
   return oid.slice(0, LOCAL_PULL_REQUEST_SHORT_OID_LENGTH)
+}
+
+export function localReviewThreadRefusal(reason: LocalReviewThreadRefusal): string {
+  return JSON.stringify(reason)
+}
+
+export function localMergeRefusal(reason: LocalMergeRefusal): string {
+  return JSON.stringify(reason)
+}
+
+export function localCheckVerdictCopy(verdict: LocalCheckVerdict | null): string {
+  if (verdict === null) return LOCAL_PULL_REQUEST_COPY.checksUnknown
+  if (verdict.kind === 'NotRun') return LOCAL_PULL_REQUEST_COPY.checksNotRun
+  if (verdict.kind === 'Green') return LOCAL_PULL_REQUEST_COPY.checksGreen
+  return LOCAL_PULL_REQUEST_COPY.checksRed
+}
+
+export function localCheckStatusCopy(status: LocalCheckStatus): string {
+  if (status.kind === 'Passed') return LOCAL_PULL_REQUEST_COPY.checkPassed
+  if (status.kind === 'Failed') return LOCAL_PULL_REQUEST_COPY.checkFailed
+  if (status.kind === 'TimedOut') return LOCAL_PULL_REQUEST_COPY.checkTimedOut
+  return LOCAL_PULL_REQUEST_COPY.checkLaunchFailed
+}
+
+export function localMergeTargetBranch(value: string): string {
+  return value.startsWith(LOCAL_PULL_REQUEST_BRANCH_PREFIX)
+    ? value
+    : `${LOCAL_PULL_REQUEST_BRANCH_PREFIX}${value}`
 }

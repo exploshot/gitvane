@@ -24,19 +24,12 @@ pub struct MergeLocalPullRequestRequest {
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 #[serde(tag = "kind", content = "data", deny_unknown_fields)]
-pub enum LocalCheckVerdict {
-    Green,
-    Red { failed: Vec<String> },
-    NotRun,
-}
-
-#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
-#[serde(tag = "kind", content = "data", deny_unknown_fields)]
 pub enum LocalMergeRefusal {
     ChecksRed { failed: Vec<String> },
     ChecksNotRun,
     UnresolvedThreads { count: u64 },
     ThreadStateUnavailable,
+    CheckStateUnavailable,
     Missing,
     NotOpen,
     HeadChanged { expected: LocalCommitOid, observed: LocalCommitOid },

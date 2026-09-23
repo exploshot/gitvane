@@ -100,23 +100,23 @@ const MUTATION_REGISTRY_COMMANDS: usize = 39;
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
 const SET_BRANCH_UPSTREAM_OPERATION: &str = "SetBranchUpstream";
-const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 6] = [
+const LOCAL_PULL_REQUEST_MUTATION_COMMANDS: [&str; 9] = [
     "create_local_pull_request",
     "advance_local_pull_request",
     "merge_local_pull_request",
     "create_local_review_thread",
     "reply_local_review_thread",
     "resolve_local_review_thread",
+    "put_local_check_definition",
+    "remove_local_check_definition",
+    "run_local_checks",
 ];
-const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 9] = [
+const LOCAL_PULL_REQUEST_READ_COMMANDS: [&str; 6] = [
     "open_local_pull_request",
     "list_local_pull_requests",
     "read_local_pull_request_diff",
     "list_local_review_threads",
     "list_local_check_definitions",
-    "put_local_check_definition",
-    "remove_local_check_definition",
-    "run_local_checks",
     "get_latest_local_check_run",
 ];
 
@@ -130,7 +130,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 23] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 28] = [
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -219,7 +219,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 48] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 51] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -292,6 +292,9 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 48] = [
     ("src/local_review_thread_commands.rs", "reply_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "resolve_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "list_local_review_threads_impl"),
+    ("src/local_check_commands.rs", "run_local_checks_impl"),
+    ("src/local_merge_commands.rs", "unresolved_thread_count_for_merge"),
+    ("src/local_merge_commands.rs", "publish_merged_projection"),
 ];
 
 fn crate_file(relative: &str) -> PathBuf {

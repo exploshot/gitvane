@@ -290,7 +290,7 @@ watch(mode, (next) => {
             @refresh="load"
           />
           <div class="review-workspace-main">
-            <GcLocalReview :review="localReview" />
+            <GcLocalReview :review="localReview" :tab-id="localTab.id" />
           </div>
         </template>
       </template>

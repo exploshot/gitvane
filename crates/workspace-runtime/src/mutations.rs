@@ -30,6 +30,9 @@ use std::sync::Arc;
 
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
+const LOCAL_REVIEW_THREAD_COUNT_OVERFLOW: &str =
+    "unresolved local review thread count exceeds this platform";
+const LOCAL_PULL_REQUEST_REVISION_EXHAUSTED: &str = "local pull request revision exhausted";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -40,50 +43,126 @@ const RESULT_MISMATCH: &str = "repository mutation response does not match its o
     deny_unknown_fields
 )]
 pub enum MutationOperation {
-    SaveWorkingFile { request: WorkingFileSaveRequest },
-    IgnoreFile { file: String },
-    DiscardHunk { selection: HunkSelection },
-    ApplyPatch { request: PatchApplyRequest },
-    ExecuteRebase { plan: RebasePlan },
-    ContinueRebase { pause: RebasePause },
-    ResolveConflicts { resolutions: Vec<ConflictResolution> },
-    AbortRebase { pause: RebasePause },
+    SaveWorkingFile {
+        request: WorkingFileSaveRequest,
+    },
+    IgnoreFile {
+        file: String,
+    },
+    DiscardHunk {
+        selection: HunkSelection,
+    },
+    ApplyPatch {
+        request: PatchApplyRequest,
+    },
+    ExecuteRebase {
+        plan: RebasePlan,
+    },
+    ContinueRebase {
+        pause: RebasePause,
+    },
+    ResolveConflicts {
+        resolutions: Vec<ConflictResolution>,
+    },
+    AbortRebase {
+        pause: RebasePause,
+    },
 
-    AddWorktree { name: String, worktree_path: String, branch_name: String },
-    RemoveWorktree { worktree_path: String },
-    WorktreeLock { request: WorktreeLockRequest },
-    RemoveWorktreeWithBranch { request: WorktreeRemoveWithBranchRequest },
+    AddWorktree {
+        name: String,
+        worktree_path: String,
+        branch_name: String,
+    },
+    RemoveWorktree {
+        worktree_path: String,
+    },
+    WorktreeLock {
+        request: WorktreeLockRequest,
+    },
+    RemoveWorktreeWithBranch {
+        request: WorktreeRemoveWithBranchRequest,
+    },
     PruneWorktrees {},
 
-    CreateTag { request: TagCreateRequest },
-    ResetBranch { request: ResetRequest },
-    RevertCommit { request: RevertRequest },
-    HistoryEdit { edit: HistoryEdit },
+    CreateTag {
+        request: TagCreateRequest,
+    },
+    ResetBranch {
+        request: ResetRequest,
+    },
+    RevertCommit {
+        request: RevertRequest,
+    },
+    HistoryEdit {
+        edit: HistoryEdit,
+    },
 
-    StageFile { path: String },
-    UnstageFile { path: String },
-    StageHunk { selection: HunkSelection },
-    UnstageHunk { selection: HunkSelection },
-    CreateCommit { request: CommitRequest },
-    AmendCommit { request: CommitRequest },
-    Checkout { request: CheckoutRequest },
-    CreateBranch { request: BranchCreateRequest },
-    DeleteBranch { request: BranchDeleteRequest },
-    RenameBranch { request: BranchRenameRequest },
-    SetBranchUpstream { request: BranchUpstreamRequest },
+    StageFile {
+        path: String,
+    },
+    UnstageFile {
+        path: String,
+    },
+    StageHunk {
+        selection: HunkSelection,
+    },
+    UnstageHunk {
+        selection: HunkSelection,
+    },
+    CreateCommit {
+        request: CommitRequest,
+    },
+    AmendCommit {
+        request: CommitRequest,
+    },
+    Checkout {
+        request: CheckoutRequest,
+    },
+    CreateBranch {
+        request: BranchCreateRequest,
+    },
+    DeleteBranch {
+        request: BranchDeleteRequest,
+    },
+    RenameBranch {
+        request: BranchRenameRequest,
+    },
+    SetBranchUpstream {
+        request: BranchUpstreamRequest,
+    },
 
-    InitSubmodule { submodule_path: String },
-    SyncSubmoduleUrl { submodule_path: String },
-    UpdateSubmoduleToRecordedCommit { submodule_path: String },
-    RemoveSubmodule { submodule_path: String },
+    InitSubmodule {
+        submodule_path: String,
+    },
+    SyncSubmoduleUrl {
+        submodule_path: String,
+    },
+    UpdateSubmoduleToRecordedCommit {
+        submodule_path: String,
+    },
+    RemoveSubmodule {
+        submodule_path: String,
+    },
 
-    AddSubtree { request: SubtreeAddRequest },
-    PullSubtree { request: SubtreePullRequest },
+    AddSubtree {
+        request: SubtreeAddRequest,
+    },
+    PullSubtree {
+        request: SubtreePullRequest,
+    },
 
-    SaveStash { request: StashSaveRequest },
-    ApplyStash { request: StashApplyRequest },
-    PopStash { request: StashPopRequest },
-    DropStash { request: StashDropRequest },
+    SaveStash {
+        request: StashSaveRequest,
+    },
+    ApplyStash {
+        request: StashApplyRequest,
+    },
+    PopStash {
+        request: StashPopRequest,
+    },
+    DropStash {
+        request: StashDropRequest,
+    },
     MergeLocalPullRequest {
         request: MergeLocalPullRequestRequest,
         checks: LocalCheckVerdict,
@@ -742,10 +821,8 @@ fn merge_local_pull_request(
         LocalCheckVerdict::Red { failed } => git_engine::LocalCheckVerdict::Red { failed },
         LocalCheckVerdict::NotRun => git_engine::LocalCheckVerdict::NotRun,
     };
-    let unresolved_threads =
-        usize::try_from(unresolved_threads).map_err(|_| Error::Validation {
-            reason: "unresolved local review thread count exceeds this platform".to_owned(),
-        })?;
+    let unresolved_threads = usize::try_from(unresolved_threads)
+        .map_err(|_| Error::Validation { reason: LOCAL_REVIEW_THREAD_COUNT_OVERFLOW.to_owned() })?;
     let gate = git_engine::LocalMergeGate { checks, unresolved_threads };
     let outcome = git_engine::merge_local_pull_request(path, &engine_request, &gate)?;
     Ok(MutationResult::MergeLocalPullRequest(merge_outcome(outcome)))
@@ -803,7 +880,7 @@ fn merge_refusal(value: git_engine::LocalMergeRefusal) -> LocalMergeRefusal {
         git_engine::LocalMergeRefusal::Busy => LocalMergeRefusal::Busy,
         git_engine::LocalMergeRefusal::Corrupt { cause } => LocalMergeRefusal::Corrupt { cause },
         git_engine::LocalMergeRefusal::RevisionExhausted => {
-            LocalMergeRefusal::Corrupt { cause: "local pull request revision exhausted".to_owned() }
+            LocalMergeRefusal::Corrupt { cause: LOCAL_PULL_REQUEST_REVISION_EXHAUSTED.to_owned() }
         }
     }
 }

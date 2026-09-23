@@ -1,5 +1,6 @@
 use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Reference, Repository, StatusOptions};
 use shared_errors::Error;
+pub use shared_types::LocalCheckVerdict;
 
 use crate::local_pull_request::{
     local_pull_request_for_merge, mark_local_pull_request_merged, LocalPullRequestForMerge,
@@ -37,13 +38,6 @@ pub struct MergeLocalPullRequestRequest {
     pub expected_base_oid: String,
     pub target_branch: String,
     pub squash_message: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum LocalCheckVerdict {
-    Green,
-    Red { failed: Vec<String> },
-    NotRun,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -211,6 +205,11 @@ pub fn merge_local_pull_request(
         }
         MarkLocalPullRequestMergedOutcome::RevisionExhausted => {
             Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::RevisionExhausted))
+        }
+        MarkLocalPullRequestMergedOutcome::Corrupt(cause) => {
+            Ok(MergeLocalPullRequestOutcome::Refused(LocalMergeRefusal::Corrupt {
+                cause: format!("{cause:?}"),
+            }))
         }
     }
 }

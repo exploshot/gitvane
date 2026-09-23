@@ -1,58 +1,179 @@
-import { shallowMount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reactive } from 'vue'
 
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import GcLocalReview from '@/components/organisms/GcLocalReview.vue'
 import { LOCAL_PULL_REQUEST_COPY } from '@/constants/localPullRequests'
+import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
 import type { LocalReviewState } from '@/stores/localPullRequests'
-import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
+import type { LocalReviewThread } from '@/types/generated/bindings'
 
+const commands = vi.hoisted(() => ({
+  listLocalReviewThreads: vi.fn(),
+  replyLocalReviewThread: vi.fn(),
+  resolveLocalReviewThread: vi.fn(),
+  getLatestLocalCheckRun: vi.fn(),
+  runLocalChecks: vi.fn(),
+  mergeLocalPullRequest: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(commands) }
+})
+
+const TAB_ID = 'tab-local-review'
 const LOCAL_REVIEW_SECTION_POPULATION_FLOOR = 2
 const LOCAL_REVIEW_FILE_POPULATION_FLOOR = 1
-const review: LocalReviewState = {
-  identity: { repoPath: '/work/repository', localPullRequestId: 'local-review-1' },
-  record: {
-    repository_identity: 'repository-1',
-    id: 'local-review-1',
-    title: 'Review local work',
-    state: 'open',
-    base_oid: 'a'.repeat(40),
-    head_oid: 'b'.repeat(40),
-    revision: 0,
-    revision_oid: 'c'.repeat(40),
+const thread: LocalReviewThread = {
+  id: 'thread-1',
+  anchor: {
+    filePath: 'src/file.ts',
+    side: 'new',
+    lineStart: 7,
+    lineEnd: 7,
+    baseOid: 'a'.repeat(40),
+    headOid: 'b'.repeat(40),
+    contextHash: 'context',
+    targetHash: 'target',
   },
-  files: [diffFile],
-  loading: false,
-  error: null,
-  section: 'files',
-  selectedPath: diffFile.newPath,
-  generation: 1,
+  anchorOutcome: { kind: 'kept' },
+  comments: [{ id: 'comment-1', author: { kind: 'human' }, body: 'Please adjust this.', createdAt: 1 }],
+  resolved: false,
 }
+
+function review(section: LocalReviewState['section'] = 'files'): LocalReviewState {
+  return {
+    identity: { repoPath: '/work/repository', localPullRequestId: 'local-review-1' },
+    record: {
+      repository_identity: 'repository-1',
+      id: 'local-review-1',
+      title: 'Review local work',
+      state: 'open',
+      base_oid: 'a'.repeat(40),
+      head_oid: 'b'.repeat(40),
+      revision: 0,
+      revision_oid: 'c'.repeat(40),
+    },
+    files: [diffFile],
+    loading: false,
+    error: null,
+    section,
+    selectedPath: diffFile.newPath,
+    generation: 1,
+    threads: [],
+    threadsLoading: false,
+    threadsError: null,
+    checkRun: null,
+    checkVerdict: null,
+    checksLoading: false,
+    checksError: null,
+    mergePending: false,
+    mergeError: null,
+    mergeRefusal: null,
+    mergeNotice: null,
+  }
+}
+
+function mountReview(activeReview: LocalReviewState) {
+  useLocalPullRequestsStore().reviews[TAB_ID] = activeReview
+  return mount(GcLocalReview, {
+    props: { review: activeReview, tabId: TAB_ID },
+    global: { stubs: { GcVirtualDiff: true, GcDestructiveConfirmation: true } },
+  })
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  vi.stubGlobal('crypto', { randomUUID: () => 'reply-id' })
+})
 
 describe('GcLocalReview', () => {
   it('renders the IPC diff through the shared virtual diff component', () => {
-    const wrapper = shallowMount(GcLocalReview, { props: { review: { ...review } } })
-    expect(review.files.length).toBeGreaterThanOrEqual(LOCAL_REVIEW_FILE_POPULATION_FLOOR)
+    const activeReview = review()
+    const wrapper = mountReview(activeReview)
+    expect(activeReview.files.length).toBeGreaterThanOrEqual(LOCAL_REVIEW_FILE_POPULATION_FLOOR)
     expect(wrapper.getComponent(GcVirtualDiff).props('hunks')).toEqual(diffFile.hunks)
   })
 
-  it('keeps every section tabbable and names the unavailable integrations', async () => {
-    const activeReview = reactive({ ...review })
-    const wrapper = shallowMount(GcLocalReview, { props: { review: activeReview } })
+  it('lists threads, resolves one, and renders a reply refusal verbatim', async () => {
+    commands.listLocalReviewThreads.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'listed', result: { revisionOid: 'c'.repeat(40), threads: [thread] } },
+    })
+    commands.resolveLocalReviewThread.mockResolvedValue({
+      status: 'ok',
+      data: {
+        kind: 'updated',
+        result: {
+          revisionOid: 'd'.repeat(40),
+          thread: { ...thread, resolved: true },
+          projection: { kind: 'Current' },
+        },
+      },
+    })
+    const refusal = { kind: 'threadMissing' } as const
+    commands.replyLocalReviewThread.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'refused', reason: refusal },
+    })
+    const activeReview = reactive(review('comments'))
+    const wrapper = mountReview(activeReview)
+    await flushPromises()
+
     const sections = wrapper.findAll('nav button')
     expect(sections.length).toBeGreaterThanOrEqual(LOCAL_REVIEW_SECTION_POPULATION_FLOOR)
-    expect(sections).toHaveLength(3)
-    const comments = sections[1]
-    const checks = sections[2]
-    if (comments === undefined || checks === undefined) throw new Error('local review sections are missing')
+    expect(wrapper.get('[data-ui="local-review.thread"]').text()).toContain('Please adjust this.')
+    await wrapper.get('[data-ui="local-review.resolve"]').trigger('click')
+    await flushPromises()
+    expect(commands.resolveLocalReviewThread).toHaveBeenCalled()
 
-    await comments.trigger('click')
-    expect(wrapper.get('[data-ui="local-review.comments-unavailable"]').text()).toContain(LOCAL_PULL_REQUEST_COPY.commentsUnavailable)
-    expect(wrapper.get('[data-ui="local-review.comments-unavailable"]').text()).toContain(LOCAL_PULL_REQUEST_COPY.commentsIntegration)
+    await wrapper.get('[data-ui="local-review.reply-input"]').setValue('A reply')
+    await wrapper.get('[data-ui="local-review.reply"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.comments-refusal"]').text()).toBe(JSON.stringify(refusal))
+  })
 
-    await checks.trigger('click')
-    expect(wrapper.get('[data-ui="local-review.checks-unavailable"]').text()).toContain(LOCAL_PULL_REQUEST_COPY.checksUnavailable)
-    expect(wrapper.get('[data-ui="local-review.checks-unavailable"]').text()).toContain(LOCAL_PULL_REQUEST_COPY.checksIntegration)
+  it('shows not-run checks and never paints a run refusal green', async () => {
+    commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
+    const refusal = { kind: 'HeadMoved', data: { observed_head_oid: 'e'.repeat(40) } } as const
+    commands.runLocalChecks.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Refused', data: { reason: refusal } },
+    })
+    const wrapper = mountReview(reactive(review('checks')))
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.check-status"]').text()).toBe(LOCAL_PULL_REQUEST_COPY.checksNotRun)
+    await wrapper.get('[data-ui="local-review.run-checks"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="local-review.checks-refusal"]').text()).toBe(JSON.stringify(refusal))
+    expect(wrapper.get('[data-ui="local-review.check-status"]').text()).not.toBe(LOCAL_PULL_REQUEST_COPY.checksGreen)
+  })
+
+  it('confirms merge and renders a typed refusal without success', async () => {
+    commands.getLatestLocalCheckRun.mockResolvedValue({ status: 'ok', data: null })
+    const refusal = { kind: 'UnresolvedThreads', data: { count: 1 } } as const
+    commands.mergeLocalPullRequest.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Refused', data: { reason: refusal } },
+    })
+    const wrapper = mountReview(reactive(review('checks')))
+    await flushPromises()
+    await wrapper.get('[data-ui="local-review.target-branch"]').setValue('main')
+    await wrapper.get('[data-ui="local-review.merge"]').trigger('click')
+    wrapper.getComponent(GcDestructiveConfirmation).vm.$emit('confirm')
+    await flushPromises()
+
+    expect(commands.mergeLocalPullRequest).toHaveBeenCalledWith(expect.objectContaining({
+      strategy: 'merge',
+      target_branch: 'refs/heads/main',
+    }))
+    expect(wrapper.get('[data-ui="local-review.merge-refusal"]').text()).toBe(JSON.stringify(refusal))
+    expect(wrapper.find('[data-ui="local-review.merge-success"]').exists()).toBe(false)
   })
 })

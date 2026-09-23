@@ -8,11 +8,10 @@ use ngg::pull_request_commands::{
     list_cached_pull_requests_for_scope, sync_pull_requests_with_source,
 };
 use ngg::pull_request_sync::{
-    classify_error_to_sync_failure, error_variant_code, map_observation, map_pull_request_state,
-    map_reviewer_kind, map_reviewer_state, partial_sync_in_progress, sync_pull_requests,
-    PullRequestPageSource, ERROR_VARIANT_CODES, MAX_SYNC_PAGE_COUNT,
-    PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE,
-    UNCLASSIFIED_FAILURE_MESSAGE,
+    classify_error_to_sync_failure, map_observation, map_pull_request_state, map_reviewer_kind,
+    map_reviewer_state, partial_sync_in_progress, sync_pull_requests, PullRequestPageSource,
+    ERROR_VARIANT_CODES, MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS,
+    PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE, UNCLASSIFIED_FAILURE_MESSAGE,
 };
 use ngg::pull_request_teams::TeamMembershipSource;
 use providers::contract::{
@@ -56,6 +55,11 @@ const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
+const EXPECTED_ERROR_VARIANT_COUNT: usize = 88;
+const EXPECTED_GIT_FAILURE_CODE: &str = "git";
+const EXPECTED_LEASE_SETTLEMENT_FAILURE_CODE: &str = "lease_settlement";
+const EXPECTED_STORE_FAILURE_CODE: &str = "store";
+const EXPECTED_MIGRATION_FAILURE_CODE: &str = "migration";
 
 #[test]
 fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_details() {
@@ -105,7 +109,7 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
     assert_eq!(
         failure,
         PullRequestSyncFailure::provider(
-            error_variant_code(&unclassified),
+            EXPECTED_GIT_FAILURE_CODE,
             None,
             UNCLASSIFIED_FAILURE_MESSAGE,
         )
@@ -131,7 +135,7 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
     assert_eq!(
         settlement_failure,
         PullRequestSyncFailure::provider(
-            error_variant_code(&settlement),
+            EXPECTED_LEASE_SETTLEMENT_FAILURE_CODE,
             None,
             UNCLASSIFIED_FAILURE_MESSAGE,
         )
@@ -144,7 +148,7 @@ fn sync_failure_classification_preserves_typed_causes_and_redacts_unclassified_d
 #[test]
 fn unclassified_sync_failures_expose_variant_codes_without_details() {
     let sensitive_detail = "/private/repository/.git/config token=secret";
-    let errors = [
+    let cases = [
         Error::Store {
             operation: "read",
             table: "pull_request_sync_state".to_owned(),
@@ -153,11 +157,14 @@ fn unclassified_sync_failures_expose_variant_codes_without_details() {
         Error::Git { operation: "fetch", detail: sensitive_detail.to_owned() },
         Error::Migration { version_found: 1, version_expected: 2 },
     ];
-    assert!(!errors.is_empty());
-    for error in &errors {
+    let expected_codes =
+        [EXPECTED_STORE_FAILURE_CODE, EXPECTED_GIT_FAILURE_CODE, EXPECTED_MIGRATION_FAILURE_CODE];
+    assert_eq!(cases.len(), expected_codes.len());
+    assert!(!cases.is_empty());
+    for (error, expected_code) in cases.iter().zip(expected_codes) {
         let failure = classify_error_to_sync_failure(error);
         let cause = failure.provider_cause().expect("unclassified cause");
-        assert_eq!(cause.code(), error_variant_code(error));
+        assert_eq!(cause.code(), expected_code);
         assert_eq!(cause.message(), UNCLASSIFIED_FAILURE_MESSAGE);
         assert!(!cause.message().contains(sensitive_detail));
     }
@@ -165,6 +172,10 @@ fn unclassified_sync_failures_expose_variant_codes_without_details() {
 
 #[test]
 fn error_variant_codes_are_unique_snake_case_and_within_the_store_label_bound() {
+    let error_variant_count =
+        shared_error_variant_count(include_str!("../../crates/shared-errors/src/lib.rs"));
+    assert_eq!(error_variant_count, EXPECTED_ERROR_VARIANT_COUNT);
+    assert_eq!(ERROR_VARIANT_CODES.len(), error_variant_count);
     assert!(!ERROR_VARIANT_CODES.is_empty());
     let mut seen = HashSet::new();
     for code in ERROR_VARIANT_CODES {
@@ -178,6 +189,21 @@ fn error_variant_codes_are_unique_snake_case_and_within_the_store_label_bound() 
         );
         assert!(seen.insert(code), "duplicate code: {code}");
     }
+}
+
+fn shared_error_variant_count(source: &str) -> usize {
+    let parsed = syn::parse_file(source).expect("valid shared-errors source");
+    let error = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "Error" => Some(item),
+            _ => None,
+        })
+        .expect("shared-errors Error enum exists");
+    let count = error.variants.len();
+    assert!(count > 0, "empty shared-errors Error enum");
+    count
 }
 
 struct TestClock(AtomicI64);

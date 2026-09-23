@@ -13,7 +13,23 @@ use shared_types::{
 fn step_state_serializes_dispatching_and_uncertain_in_camel_case() {
     let cases =
         [(StackStepState::Dispatching, "dispatching"), (StackStepState::Uncertain, "uncertain")];
-    assert!(!cases.is_empty());
+    let state_count = syn::parse_file(include_str!("../src/stack.rs"))
+        .expect("shared stack types parse")
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "StackStepState" => Some(
+                item.variants
+                    .iter()
+                    .filter(|variant| {
+                        matches!(variant.ident.to_string().as_str(), "Dispatching" | "Uncertain")
+                    })
+                    .count(),
+            ),
+            _ => None,
+        })
+        .expect("stack step state enum exists");
+    assert_eq!(cases.iter().count(), state_count);
     for (state, wire) in cases {
         assert_eq!(serde_json::to_value(state).unwrap(), json!(wire));
         assert_eq!(serde_json::from_value::<StackStepState>(json!(wire)).unwrap(), state);

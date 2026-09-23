@@ -86,7 +86,23 @@ fn dispatching_and_uncertain_step_states_round_trip_through_the_store_mapping() 
         (StackStepState::Dispatching, store::StoredStackStepState::Dispatching),
         (StackStepState::Uncertain, store::StoredStackStepState::Uncertain),
     ];
-    assert!(!cases.is_empty());
+    let state_count = syn::parse_file(include_str!("../../crates/shared-types/src/stack.rs"))
+        .expect("shared stack types parse")
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "StackStepState" => Some(
+                item.variants
+                    .iter()
+                    .filter(|variant| {
+                        matches!(variant.ident.to_string().as_str(), "Dispatching" | "Uncertain")
+                    })
+                    .count(),
+            ),
+            _ => None,
+        })
+        .expect("stack step state enum exists");
+    assert_eq!(cases.iter().count(), state_count);
     for (dto, stored) in cases {
         assert_eq!(ngg::stack_convert::stack_step_state_to_stored(dto), stored);
         assert_eq!(ngg::stack_convert::stored_stack_step_state_to_dto(stored), dto);

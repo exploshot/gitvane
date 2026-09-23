@@ -22,6 +22,11 @@ fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) 
 }
 
 fn source_variant_count(source: &str, name: &str) -> usize {
+    if name == "StackRejection" {
+        let count = stack_rejection_variants(source).len();
+        assert!(count > 0, "empty refusal enum: {name}");
+        return count;
+    }
     let parsed = syn::parse_file(source).expect("valid shared-errors source");
     let refusal = parsed
         .items
@@ -34,6 +39,20 @@ fn source_variant_count(source: &str, name: &str) -> usize {
     let count = refusal.variants.len();
     assert!(count > 0, "empty refusal enum: {name}");
     count
+}
+
+fn stack_rejection_variants(source: &str) -> Vec<syn::Variant> {
+    let parsed = syn::parse_file(source).expect("valid shared-errors source");
+    parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "StackRejection" => {
+                Some(item.variants.iter().cloned().collect())
+            }
+            _ => None,
+        })
+        .expect("StackRejection enum exists")
 }
 
 #[test]
@@ -349,15 +368,7 @@ fn stack_navigation_refusals_preserve_codes_and_serialize_only_discriminants() {
         ),
     ];
     let source = include_str!("../../crates/shared-errors/src/stack.rs");
-    let parsed = syn::parse_file(source).unwrap();
-    let variants = parsed
-        .items
-        .iter()
-        .find_map(|item| match item {
-            syn::Item::Enum(item) if item.ident == "StackRejection" => Some(&item.variants),
-            _ => None,
-        })
-        .unwrap();
+    let variants = stack_rejection_variants(source);
     let navigation_count = variants
         .iter()
         .filter(|variant| variant.ident.to_string().starts_with("StackNavigation"))
@@ -402,15 +413,7 @@ fn stack_submission_refusals_preserve_codes_and_serialize_only_discriminants() {
         ),
     ];
     let source = include_str!("../../crates/shared-errors/src/stack.rs");
-    let parsed = syn::parse_file(source).unwrap();
-    let variants = parsed
-        .items
-        .iter()
-        .find_map(|item| match item {
-            syn::Item::Enum(item) if item.ident == "StackRejection" => Some(&item.variants),
-            _ => None,
-        })
-        .unwrap();
+    let variants = stack_rejection_variants(source);
     let submission_count = variants
         .iter()
         .filter(|variant| variant.ident.to_string().starts_with("StackSubmission"))
@@ -491,15 +494,7 @@ fn stack_import_membership_refusals_preserve_codes_and_serialize_only_discrimina
         ),
     ];
     let source = include_str!("../../crates/shared-errors/src/stack.rs");
-    let parsed = syn::parse_file(source).unwrap();
-    let variants = parsed
-        .items
-        .iter()
-        .find_map(|item| match item {
-            syn::Item::Enum(item) if item.ident == "StackRejection" => Some(&item.variants),
-            _ => None,
-        })
-        .unwrap();
+    let variants = stack_rejection_variants(source);
     let membership_count = variants
         .iter()
         .filter(|variant| variant.ident.to_string().starts_with("ForeignMembershipChoice"))

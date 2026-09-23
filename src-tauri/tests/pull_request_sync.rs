@@ -4,10 +4,9 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::pull_requests::list_cached_pull_requests_for_scope;
 use ngg::error::error_variant_code;
-use ngg::pull_request_commands::{
-    list_cached_pull_requests_for_scope, sync_pull_requests_with_source,
-};
+use ngg::pull_request_commands::sync_pull_requests_with_source;
 use ngg::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, map_pull_request_state, map_reviewer_kind,
     map_reviewer_state, partial_sync_in_progress, sync_pull_requests, PullRequestPageSource,

@@ -882,6 +882,7 @@ defineExpose({
               <GcReviewCanvasCard
                 v-else
                 :section="placed.card.section"
+                :file-id="placed.card.fileId"
                 :path="pathByFileId.get(placed.card.fileId) ?? placed.card.fileId"
                 :active="placed.node.id === currentStepId"
                 :current="placed.node.id === currentStepId"

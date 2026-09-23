@@ -9,10 +9,13 @@ import {
   REVIEW_DISCLOSURE_ICONS,
   REVIEW_NODE_PREVIEW_LINES,
 } from '@/constants/reviewAnalysis'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
+import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewAnchor, ReviewSection } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   path: string
+  fileId: string
   section: ReviewSection
   expanded: boolean
   selectedAnchor?: ReviewAnchor | null
@@ -23,6 +26,10 @@ const emit = defineEmits<{
   selectAnchor: [anchor: ReviewAnchor]
 }>()
 
+const marks = useReviewMarksStore()
+const nodeId = computed(() => ({ kind: 'section' as const, fileId: props.fileId, sectionId: props.section.id }))
+const markStatus = computed(() => marks.status(nodeId.value))
+const markLabel = computed(() => markStatus.value === 'reviewed' ? REVIEW_DETAIL_PANE_COPY.unmarkReviewed : REVIEW_DETAIL_PANE_COPY.markReviewed)
 const showAllAnchors = ref(false)
 watch(() => props.section.id, () => { showAllAnchors.value = false })
 
@@ -47,7 +54,7 @@ function isSelected(anchor: ReviewAnchor): boolean {
 </script>
 
 <template>
-  <article class="review-node-card" :data-review-node="section.id" :data-review-node-expanded="expanded" :aria-label="label">
+  <article class="review-node-card" :data-review-mark="markStatus" :data-review-node="section.id" :data-review-node-expanded="expanded" :aria-label="label">
     <header class="review-node-banner">
       <span class="review-node-dot" :data-review-priority="section.reviewPriority" aria-hidden="true" />
       <button
@@ -60,6 +67,7 @@ function isSelected(anchor: ReviewAnchor): boolean {
         <GcIcon :name="expanded ? REVIEW_DISCLOSURE_ICONS.expanded : REVIEW_DISCLOSURE_ICONS.collapsed" size="branch" />
       </button>
       <span class="review-node-title" :title="section.title">{{ section.title }}</span>
+      <button type="button" :disabled="marks.pending || marks.scope === null" :aria-label="markLabel" :title="markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel" @click="marks.toggle(nodeId)">{{ markStatus === 'olderHead' ? REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead : markLabel }}</button>
     </header>
     <div class="review-node-meta">
       <GcReviewKindBadge :kind="section.changeKind" />
@@ -101,6 +109,8 @@ function isSelected(anchor: ReviewAnchor): boolean {
   box-shadow: var(--gc-review-node-shadow);
   padding: var(--gc-size-8) var(--gc-size-10);
 }
+.review-node-card[data-review-mark='reviewed'] { border-color: var(--gc-ac); }
+.review-node-card[data-review-mark='olderHead'] { opacity: var(--gc-review-visited-opacity); }
 .review-node-card[data-review-node-expanded='true'] { background: var(--gc-review-node-bg-active); border-color: var(--gc-ac); }
 .review-node-banner { display: flex; align-items: center; gap: var(--gc-size-6); min-width: 0; }
 .review-node-dot { width: var(--gc-size-7); height: var(--gc-size-7); flex: none; border-radius: var(--gc-round); }

@@ -32,6 +32,7 @@ pub mod local_checks;
 pub mod local_merge;
 pub mod local_review;
 pub mod local_review_threads;
+pub mod review_marks;
 
 pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
 pub use local_checks::*;

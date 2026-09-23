@@ -10,9 +10,11 @@ import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import { REVIEW_RECOVERY_COPY } from '@/constants/reviewAnalysis'
 import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import type { ReviewAnalysisRecovery } from '@/stores/reviewAnalysis'
-import type { DiffFile } from '@/types/generated/bindings'
+import { useReviewMarksStore } from '@/stores/reviewMarks'
+import type { DiffFile, ReviewNodeId } from '@/types/generated/bindings'
 
 interface PaneOverrides {
+  reviewNodeId: ReviewNodeId | null
   diff: DiffFile | null
   loading: boolean
   error: string | null
@@ -29,6 +31,7 @@ function mountPane(overrides: Partial<PaneOverrides> = {}) {
     props: {
       diff: 'diff' in overrides ? overrides.diff ?? null : diffFile,
       anchor: null,
+      reviewNodeId: overrides.reviewNodeId ?? null,
       loading: overrides.loading ?? false,
       error: overrides.error ?? null,
       viewerKey: 'tab-1',
@@ -46,6 +49,16 @@ beforeEach(() => {
 })
 
 describe('GcReviewDetailPane', () => {
+  it('shows an older-head mark without counting it as current', () => {
+    const nodeId: ReviewNodeId = { kind: 'file', fileId: 'file-a' }
+    const marks = useReviewMarksStore()
+    marks.marks = { current: [], olderHead: [{ headOid: '1'.repeat(40), nodeId }] }
+    const wrapper = mountPane({ reviewNodeId: nodeId })
+    const button = wrapper.get('[data-review-mark="olderHead"]')
+    expect(button.text()).toBe(REVIEW_DETAIL_PANE_COPY.reviewedAtOlderHead)
+    expect(marks.status(nodeId)).toBe('olderHead')
+    wrapper.unmount()
+  })
   it('renders the diff without the bounded clamp', () => {
     const wrapper = mountPane()
     const virtualDiff = wrapper.findComponent(GcVirtualDiff)

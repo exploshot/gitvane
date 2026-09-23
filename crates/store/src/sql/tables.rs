@@ -16,6 +16,8 @@ pub const LOCAL_PULL_REQUEST_PROJECTION_TABLE: &str = "local_pull_request_projec
 pub const LOCAL_CHECK_DEFINITIONS_TABLE: &str = "local_check_definitions";
 pub const LOCAL_CHECK_RUNS_TABLE: &str = "local_check_runs";
 pub const REVIEW_ANALYSIS_TABLE: &str = "review_analysis";
+pub const REVIEW_MARK_TABLE: &str = "review_mark";
+pub const REVIEW_MARK_HEAD_TABLE: &str = "review_mark_head";
 pub const REVIEW_ANALYSIS_NODE_EXPANSION_TABLE: &str = "review_analysis_node_expansion";
 pub const REVIEW_ANALYSIS_SETTINGS_TABLE: &str = "review_analysis_settings";
 pub const REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE: &str = "review_analysis_configured_teammate";
@@ -77,6 +79,8 @@ pub const SQL_TABLE_NAMES: [&str; 49] = [
     LOCAL_CHECK_DEFINITIONS_TABLE,
     LOCAL_CHECK_RUNS_TABLE,
     REVIEW_ANALYSIS_TABLE,
+    REVIEW_MARK_TABLE,
+    REVIEW_MARK_HEAD_TABLE,
     REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
     REVIEW_ANALYSIS_SETTINGS_TABLE,
     REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,

@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import GcReviewAnalysisPanel from '@/components/organisms/GcReviewAnalysisPanel.vue'
 import {
@@ -67,6 +68,8 @@ function densityButton(wrapper: ReturnType<typeof panel>, density: ReviewDensity
   if (match === undefined) throw new Error(`no density control for ${density}`)
   return match
 }
+
+beforeEach(() => setActivePinia(createPinia()))
 
 describe('GcReviewAnalysisPanel', () => {
   it.each(densityCases)('uses the frozen density request for %s to %s', async (current, selected) => {

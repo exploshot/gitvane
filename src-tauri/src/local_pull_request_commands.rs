@@ -96,7 +96,10 @@ fn record(
         repository_identity: identity,
         id: LocalPullRequestId::new(value.id.as_str()),
         title: value.title,
-        state: LocalPullRequestState::Open,
+        state: match value.state {
+            git_engine::LocalPullRequestState::Open => LocalPullRequestState::Open,
+            git_engine::LocalPullRequestState::Merged => LocalPullRequestState::Closed,
+        },
         base_oid: LocalCommitOid::new(value.base_oid),
         head_oid: LocalCommitOid::new(value.head_oid),
         revision: value.revision,

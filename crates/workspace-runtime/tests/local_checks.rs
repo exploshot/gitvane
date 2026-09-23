@@ -1,0 +1,134 @@
+#![cfg(unix)]
+
+use std::fs;
+use std::path::Path;
+
+use git2::{IndexAddOption, Repository, Signature};
+use shared_types::{LocalCheckDefinition, LocalCheckStatus, LocalCheckVerdict};
+use workspace_runtime::local_checks::run_local_checks;
+
+const PR_ID: &str = "fixture-pr";
+const AUTHOR: &str = "GitVane";
+const EMAIL: &str = "checks@gitvane.invalid";
+const MESSAGE: &str = "fixture";
+const FILE_NAME: &str = "tracked.txt";
+const FILE_CONTENT: &str = "unchanged\n";
+const WORKING_CONTENT: &str = "active checkout change\n";
+
+struct Fixture {
+    directory: tempfile::TempDir,
+    head_oid: String,
+    index_before: Vec<u8>,
+}
+
+impl Fixture {
+    fn new() -> Self {
+        let directory = tempfile::tempdir().expect("fixture directory");
+        let repository = Repository::init(directory.path()).expect("fixture repository");
+        fs::write(directory.path().join(FILE_NAME), FILE_CONTENT).expect("fixture file");
+        let mut index = repository.index().expect("fixture index");
+        index.add_all(["*"].iter(), IndexAddOption::DEFAULT, None).expect("stage fixture");
+        index.write().expect("write index");
+        let tree_oid = index.write_tree().expect("write tree");
+        let tree = repository.find_tree(tree_oid).expect("find tree");
+        let signature = Signature::now(AUTHOR, EMAIL).expect("signature");
+        let head_oid = repository
+            .commit(Some("HEAD"), &signature, &signature, MESSAGE, &tree, &[])
+            .expect("commit fixture")
+            .to_string();
+        let index_before = fs::read(repository.path().join("index")).expect("read index");
+        fs::write(directory.path().join(FILE_NAME), WORKING_CONTENT).expect("working change");
+        Self { directory, head_oid, index_before }
+    }
+
+    fn path(&self) -> &Path {
+        self.directory.path()
+    }
+
+    fn definition(&self, name: &str, script: &str, timeout_secs: u64) -> LocalCheckDefinition {
+        LocalCheckDefinition {
+            name: name.to_owned(),
+            program: "sh".to_owned(),
+            args: vec!["-c".to_owned(), script.to_owned()],
+            timeout_secs,
+        }
+    }
+
+    fn assert_untouched_and_cleaned(&self) {
+        assert_eq!(
+            fs::read_to_string(self.path().join(FILE_NAME)).expect("read tracked file"),
+            WORKING_CONTENT
+        );
+        let repository = Repository::open(self.path()).expect("reopen fixture");
+        assert_eq!(
+            fs::read(repository.path().join("index")).expect("read index"),
+            self.index_before
+        );
+        let worktrees = repository.worktrees().expect("list worktrees");
+        assert_eq!(worktrees.len(), 0, "temporary worktree population");
+    }
+}
+
+#[tokio::test]
+async fn passing_and_failing_checks_produce_green_and_red_verdicts() {
+    let fixture = Fixture::new();
+    let path = fixture.path().to_str().expect("fixture path");
+    let green = run_local_checks(
+        path,
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.definition("test", "cat tracked.txt", 10)],
+    )
+    .await
+    .expect("green run");
+    assert_eq!(green.checks.len(), 1, "green check population");
+    assert_eq!(green.verdict, LocalCheckVerdict::Green);
+    assert_eq!(green.checks[0].status, LocalCheckStatus::Passed);
+    assert_eq!(green.checks[0].output_excerpt, FILE_CONTENT);
+
+    let red = run_local_checks(
+        path,
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.definition("lint", "printf fail >&2; exit 7", 10)],
+    )
+    .await
+    .expect("red run");
+    assert_eq!(red.checks.len(), 1, "red check population");
+    assert_eq!(red.checks[0].status, LocalCheckStatus::Failed { exit_code: 7 });
+    assert_eq!(red.verdict, LocalCheckVerdict::Red { failed: vec!["lint".to_owned()] });
+    fixture.assert_untouched_and_cleaned();
+}
+
+#[tokio::test]
+async fn sleeping_check_times_out_and_cleans_its_worktree() {
+    let fixture = Fixture::new();
+    let run = run_local_checks(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        vec![fixture.definition("slow", "sleep 3", 1)],
+    )
+    .await
+    .expect("timeout run");
+    assert_eq!(run.checks.len(), 1, "timeout check population");
+    assert_eq!(run.checks[0].status, LocalCheckStatus::TimedOut);
+    assert_eq!(run.verdict, LocalCheckVerdict::Red { failed: vec!["slow".to_owned()] });
+    fixture.assert_untouched_and_cleaned();
+}
+
+#[tokio::test]
+async fn empty_definitions_are_not_run_and_do_not_create_a_worktree() {
+    let fixture = Fixture::new();
+    let run = run_local_checks(
+        fixture.path().to_str().expect("fixture path"),
+        PR_ID,
+        &fixture.head_oid,
+        Vec::new(),
+    )
+    .await
+    .expect("empty run");
+    assert_eq!(run.checks.len(), 0, "empty check population");
+    assert_eq!(run.verdict, LocalCheckVerdict::NotRun);
+    fixture.assert_untouched_and_cleaned();
+}

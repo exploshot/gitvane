@@ -1,0 +1,167 @@
+<script setup lang="ts">
+import { computed, reactive, ref, watch } from 'vue'
+
+import GcButton from '@/components/atoms/GcButton.vue'
+import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
+import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
+import { diffFilePath } from '@/composables/useDiffStats'
+import { DIFF_COPY } from '@/constants/diff'
+import type { LocalMergeConfirmationOperation } from '@/constants/destructiveConfirmation'
+import {
+  LOCAL_PULL_REQUEST_COPY as copy,
+  localCheckStatusCopy,
+  localCheckVerdictCopy,
+} from '@/constants/localPullRequests'
+import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import type { LocalReviewState } from '@/stores/localPullRequests'
+import type { LocalMergeStrategy } from '@/types/generated/bindings'
+
+const props = defineProps<{ review: LocalReviewState; tabId: string }>()
+const localPullRequests = useLocalPullRequestsStore()
+const replies = reactive<Record<string, string>>({})
+const targetBranch = ref('')
+const mergeConfirmation = ref<LocalMergeConfirmationOperation | null>(null)
+const selectedFile = computed(() => props.review.files.find((file) => diffFilePath(file) === props.review.selectedPath)
+  ?? props.review.files[0] ?? null)
+const selectedPath = computed(() => selectedFile.value === null ? null : diffFilePath(selectedFile.value))
+const checkStatus = computed(() => localCheckVerdictCopy(props.review.checkVerdict))
+
+function selectFile(event: Event): void {
+  if (event.target instanceof HTMLSelectElement) props.review.selectedPath = event.target.value
+}
+
+async function reply(threadId: string): Promise<void> {
+  const body = replies[threadId]?.trim() ?? ''
+  if (body.length === 0) return
+  if (await localPullRequests.replyThread(props.tabId, threadId, body)) replies[threadId] = ''
+}
+
+function resolve(threadId: string, resolved: boolean): void {
+  void localPullRequests.resolveThread(props.tabId, threadId, resolved)
+}
+
+function openMerge(strategy: LocalMergeStrategy): void {
+  const target = targetBranch.value.trim()
+  if (target.length === 0) return
+  mergeConfirmation.value = { kind: 'mergeLocalPullRequest', strategy, targetBranch: target }
+}
+
+async function confirmMerge(): Promise<void> {
+  const operation = mergeConfirmation.value
+  if (operation === null) return
+  await localPullRequests.merge(props.tabId, operation.strategy, operation.targetBranch)
+  mergeConfirmation.value = null
+}
+
+watch(() => props.review.section, (section) => {
+  if (section === 'comments') void localPullRequests.loadThreads(props.tabId)
+  if (section === 'checks') void localPullRequests.loadChecks(props.tabId)
+}, { immediate: true })
+</script>
+
+<template>
+  <section class="local-review">
+    <nav class="local-review-tabs" :aria-label="copy.title">
+      <button type="button" :class="{ active: review.section === 'files' }" @click="review.section = 'files'">
+        {{ copy.files }} ({{ review.files.length }})
+      </button>
+      <button type="button" :class="{ active: review.section === 'comments' }" @click="review.section = 'comments'">
+        {{ copy.comments }}
+      </button>
+      <button type="button" :class="{ active: review.section === 'checks' }" @click="review.section = 'checks'">
+        {{ copy.checks }}
+      </button>
+    </nav>
+    <div v-if="review.section === 'files'" class="local-review-files" data-ui="local-review.files">
+      <p v-if="review.files.length === 0" class="local-review-empty">{{ DIFF_COPY.empty }}</p>
+      <template v-else>
+        <label class="local-review-selector">
+          {{ copy.files }}
+          <select :value="selectedPath" @change="selectFile">
+            <option v-for="file in review.files" :key="diffFilePath(file) ?? ''" :value="diffFilePath(file) ?? ''">
+              {{ diffFilePath(file) }}
+            </option>
+          </select>
+        </label>
+        <article v-if="selectedFile" class="local-review-diff">
+          <GcDiffFileHeader :file="selectedFile" />
+          <p v-if="selectedFile.binary" class="local-review-empty">{{ DIFF_COPY.binary }}</p>
+          <p v-else-if="selectedFile.hunks.length === 0" class="local-review-empty">{{ DIFF_COPY.noHunks }}</p>
+          <GcVirtualDiff v-else :key="selectedPath ?? ''" :hunks="selectedFile.hunks" :context-key="selectedPath ?? ''" bounded />
+        </article>
+      </template>
+    </div>
+    <div v-else-if="review.section === 'comments'" class="local-review-section" data-ui="local-review.comments">
+      <p v-if="review.threadsLoading" role="status">{{ copy.loading }}</p>
+      <pre v-if="review.threadsError" role="alert" data-ui="local-review.comments-refusal">{{ review.threadsError }}</pre>
+      <p v-if="!review.threadsLoading && review.threads.length === 0">{{ copy.noComments }}</p>
+      <article v-for="thread in review.threads" :key="thread.id" class="local-review-thread" data-ui="local-review.thread">
+        <p class="font-mono">{{ thread.anchor.filePath }}:{{ thread.anchor.lineStart }}</p>
+        <p v-for="comment in thread.comments" :key="comment.id">{{ comment.body }}</p>
+        <div class="local-review-actions">
+          <input v-model="replies[thread.id]" :placeholder="copy.replyPlaceholder" data-ui="local-review.reply-input">
+          <GcButton data-ui="local-review.reply" @click="reply(thread.id)">{{ copy.reply }}</GcButton>
+          <GcButton data-ui="local-review.resolve" @click="resolve(thread.id, !thread.resolved)">
+            {{ thread.resolved ? copy.reopen : copy.resolve }}
+          </GcButton>
+        </div>
+      </article>
+    </div>
+    <div v-else class="local-review-section" data-ui="local-review.checks">
+      <strong data-ui="local-review.check-status">{{ checkStatus }}</strong>
+      <pre v-if="review.checksError" role="alert" data-ui="local-review.checks-refusal">{{ review.checksError }}</pre>
+      <ul v-if="review.checkRun">
+        <li v-for="check in review.checkRun.checks" :key="check.name">
+          <span>{{ check.name }}</span>
+          <span>{{ localCheckStatusCopy(check.status) }}</span>
+        </li>
+      </ul>
+      <GcButton :disabled="review.checksLoading" data-ui="local-review.run-checks" @click="localPullRequests.runChecks(tabId)">
+        {{ copy.runChecks }}
+      </GcButton>
+      <div v-if="review.record?.state === 'open'" class="local-review-merge">
+        <label>
+          {{ copy.targetBranch }}
+          <input v-model="targetBranch" :placeholder="copy.targetBranchPlaceholder" data-ui="local-review.target-branch">
+        </label>
+        <GcButton :disabled="review.mergePending || targetBranch.trim().length === 0" data-ui="local-review.merge" @click="openMerge('merge')">
+          {{ copy.merge }}
+        </GcButton>
+        <GcButton :disabled="review.mergePending || targetBranch.trim().length === 0" data-ui="local-review.squash" @click="openMerge('squash')">
+          {{ copy.squash }}
+        </GcButton>
+      </div>
+      <pre v-if="review.mergeError" role="alert" data-ui="local-review.merge-refusal">{{ review.mergeError }}</pre>
+      <p v-if="review.mergeNotice" role="status" data-ui="local-review.merge-success">{{ review.mergeNotice }}</p>
+      <GcDestructiveConfirmation
+        v-if="mergeConfirmation"
+        :operation="mergeConfirmation"
+        :consequence="null"
+        :mainline-candidates="[]"
+        :selected-mainline-index="null"
+        :error="null"
+        :pending="review.mergePending"
+        @cancel="mergeConfirmation = null"
+        @confirm="confirmMerge"
+      />
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.local-review { display: flex; min-width: 0; min-height: 0; flex: 1; flex-direction: column; overflow: hidden; }
+.local-review-tabs { display: flex; flex: none; gap: var(--gc-size-14); padding-inline: var(--gc-size-12); border-block: var(--gc-size-1) solid var(--gc-bd); }
+.local-review-tabs button { padding: var(--gc-size-8) 0; color: var(--gc-tx3); font-size: var(--gc-size-12); border-bottom: var(--gc-size-2) solid transparent; }
+.local-review-tabs button.active { color: var(--gc-tx); border-bottom-color: var(--gc-ac); }
+.local-review-files { display: flex; min-height: 0; flex: 1; flex-direction: column; gap: var(--gc-size-8); padding: var(--gc-size-8); }
+.local-review-selector { display: flex; align-items: center; gap: var(--gc-size-8); font-size: var(--gc-size-12); }
+.local-review-selector select { min-width: 0; flex: 1; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); background: var(--gc-elev); padding: var(--gc-size-6); color: var(--gc-tx); font-family: var(--gc-font-mono); }
+.local-review-diff { min-height: 0; flex: 1; overflow: hidden; border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); }
+.local-review-empty, .local-review-section { padding: var(--gc-size-24); color: var(--gc-tx3); font-size: var(--gc-size-13); }
+.local-review-section, .local-review-thread { display: grid; gap: var(--gc-size-8); overflow: auto; }
+.local-review-section strong { color: var(--gc-tx2); }
+.local-review-thread { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-6); padding: var(--gc-size-8); }
+.local-review-actions, .local-review-merge { display: flex; align-items: end; gap: var(--gc-size-8); }
+.local-review-actions input, .local-review-merge input { border: var(--gc-size-1) solid var(--gc-bd); border-radius: var(--gc-size-4); background: var(--gc-elev); padding: var(--gc-size-6); color: var(--gc-tx); }
+</style>

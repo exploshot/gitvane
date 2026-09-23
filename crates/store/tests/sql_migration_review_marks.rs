@@ -1,6 +1,5 @@
 mod sql_support;
 
-use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
@@ -10,7 +9,8 @@ use crate::sql_support::{created_table_names, open_in, scratch, user_table_names
 const REVIEW_MARKS_VERSION: &str = "00000000000030";
 const REVIEW_MARKS_TABLES: [&str; 2] = ["review_mark_head", "review_mark"];
 const REVIEW_MARKS_TRIGGER: &str = "review_mark_head_advanced";
-const MIGRATION_COUNT: usize = 30;
+const LOCAL_CHECKS_VERSION: &str = "00000000000031";
+const LOCAL_CHECKS_TABLES: [&str; 2] = ["local_check_definitions", "local_check_runs"];
 const UP_SQL: &str = include_str!("../migrations/00000000000030_review_marks/up.sql");
 
 #[derive(diesel::QueryableByName)]
@@ -37,17 +37,7 @@ fn trigger_names(connection: &mut SqliteConnection) -> Vec<String> {
 }
 
 #[test]
-fn review_marks_is_the_latest_gap_free_migration_and_reverts_cleanly() {
-    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
-        .expect("embedded migrations");
-    assert_eq!(embedded.len(), MIGRATION_COUNT, "the embedded migration set is populated");
-    let versions: Vec<String> =
-        embedded.iter().map(|migration| migration.name().version().to_string()).collect();
-    let expected_versions: Vec<String> =
-        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
-    assert_eq!(versions, expected_versions, "embedded migrations must be gap-free");
-    assert_eq!(versions[MIGRATION_COUNT - 1], REVIEW_MARKS_VERSION);
-
+fn review_marks_migration_drops_only_its_own_tables() {
     let mut declared = created_table_names(UP_SQL);
     declared.sort();
     let mut expected = REVIEW_MARKS_TABLES.map(str::to_owned).to_vec();
@@ -56,7 +46,32 @@ fn review_marks_is_the_latest_gap_free_migration_and_reverts_cleanly() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
-    let before_revert = user_table_names(&mut connection);
+    let before_local_checks_revert = user_table_names(&mut connection);
+    assert!(before_local_checks_revert.len() > LOCAL_CHECKS_TABLES.len());
+    for table in LOCAL_CHECKS_TABLES {
+        assert!(before_local_checks_revert.iter().any(|name| name == table));
+    }
+    let reverted_local_checks =
+        connection.revert_last_migration(MIGRATIONS).expect("revert local checks");
+    assert_eq!(reverted_local_checks.to_string(), LOCAL_CHECKS_VERSION);
+    let after_local_checks_revert = user_table_names(&mut connection);
+    assert_eq!(
+        after_local_checks_revert.len(),
+        before_local_checks_revert.len() - LOCAL_CHECKS_TABLES.len()
+    );
+    for table in LOCAL_CHECKS_TABLES {
+        assert!(!after_local_checks_revert.iter().any(|name| name == table));
+    }
+    let surviving_local_checks: Vec<&String> = before_local_checks_revert
+        .iter()
+        .filter(|name| !LOCAL_CHECKS_TABLES.contains(&name.as_str()))
+        .collect();
+    assert!(!surviving_local_checks.is_empty());
+    for table in surviving_local_checks {
+        assert!(after_local_checks_revert.contains(table));
+    }
+
+    let before_revert = after_local_checks_revert;
     assert!(before_revert.len() > REVIEW_MARKS_TABLES.len());
     for table in REVIEW_MARKS_TABLES {
         assert!(before_revert.iter().any(|name| name == table), "{table} must exist once migrated");
@@ -84,8 +99,14 @@ fn review_marks_is_the_latest_gap_free_migration_and_reverts_cleanly() {
 
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("re-apply review marks");
     assert_eq!(reapplied.to_string(), REVIEW_MARKS_VERSION);
-    assert_eq!(user_table_names(&mut connection).len(), before_revert.len());
+    let reapplied_local_checks =
+        connection.run_next_migration(MIGRATIONS).expect("re-apply local checks");
+    assert_eq!(reapplied_local_checks.to_string(), LOCAL_CHECKS_VERSION);
+    assert_eq!(user_table_names(&mut connection).len(), before_local_checks_revert.len());
     for table in REVIEW_MARKS_TABLES {
+        assert_eq!(row_count(&mut connection, table), 0);
+    }
+    for table in LOCAL_CHECKS_TABLES {
         assert_eq!(row_count(&mut connection, table), 0);
     }
     let reapplied_triggers = trigger_names(&mut connection);

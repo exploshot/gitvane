@@ -6,6 +6,7 @@ pub(crate) mod durable_records;
 pub(crate) mod error;
 mod filter;
 mod limits;
+mod local_checks;
 mod migrate;
 mod open;
 mod presets;
@@ -56,6 +57,11 @@ pub use limits::{
     SAVED_PR_VIEW_LIST_LIMIT, STACK_INCOMPLETE_OPERATION_LIST_LIMIT, STACK_LIST_LIMIT,
     STACK_MAX_BINDINGS, STACK_MAX_EDGES, STACK_MAX_NATIVE_CHAIN_OVERRIDES, STACK_MAX_NODES,
     STACK_MAX_STEPS_PER_OPERATION, STACK_OPERATION_RETENTION_LIMIT, WORKTREE_LIST_LIMIT,
+};
+pub use local_checks::{
+    latest_local_check_run, latest_local_check_verdict, list_local_check_definitions,
+    put_local_check_definition, record_local_check_run, remove_local_check_definition,
+    validate_local_check_definition,
 };
 pub use migrate::{DIESEL_MIGRATION_TABLE, MIGRATIONS, SQLITE_INTERNAL_TABLE_PATTERN};
 pub use open::{

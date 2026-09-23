@@ -1,0 +1,145 @@
+use serde::{Deserialize, Serialize};
+use specta::Type;
+
+use crate::{
+    DiffSide, LocalPullRequestId, LocalPullRequestProjection, LocalPullRequestRevisionOid,
+    ReviewAnchor,
+};
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalReviewThread {
+    pub id: String,
+    pub anchor: ReviewAnchor,
+    pub anchor_outcome: LocalReviewAnchorOutcome,
+    pub comments: Vec<LocalReviewComment>,
+    pub resolved: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum LocalReviewAnchorOutcome {
+    Kept,
+    Moved { previous: ReviewAnchor },
+    Orphaned { reason: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalReviewComment {
+    pub id: String,
+    pub author: LocalReviewAuthor,
+    pub body: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum LocalReviewAuthor {
+    Human,
+    Agent { name: String },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct CreateLocalReviewThreadRequest {
+    pub repository_path: String,
+    pub local_pull_request_id: LocalPullRequestId,
+    pub expected_revision_oid: LocalPullRequestRevisionOid,
+    pub thread_id: String,
+    pub comment_id: String,
+    pub author: LocalReviewAuthor,
+    pub body: String,
+    pub created_at: i64,
+    pub file_path: String,
+    pub side: DiffSide,
+    pub line: u32,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplyLocalReviewThreadRequest {
+    pub repository_path: String,
+    pub local_pull_request_id: LocalPullRequestId,
+    pub expected_revision_oid: LocalPullRequestRevisionOid,
+    pub thread_id: String,
+    pub comment_id: String,
+    pub author: LocalReviewAuthor,
+    pub body: String,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ResolveLocalReviewThreadRequest {
+    pub repository_path: String,
+    pub local_pull_request_id: LocalPullRequestId,
+    pub expected_revision_oid: LocalPullRequestRevisionOid,
+    pub thread_id: String,
+    pub resolved: bool,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ListLocalReviewThreadsRequest {
+    pub repository_path: String,
+    pub local_pull_request_id: LocalPullRequestId,
+    pub expected_revision_oid: LocalPullRequestRevisionOid,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalReviewThreadMutation {
+    pub revision_oid: LocalPullRequestRevisionOid,
+    pub thread: LocalReviewThread,
+    pub projection: LocalPullRequestProjection,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalReviewThreadListing {
+    pub revision_oid: LocalPullRequestRevisionOid,
+    pub threads: Vec<LocalReviewThread>,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum LocalReviewThreadMutationOutcome {
+    Updated { result: Box<LocalReviewThreadMutation> },
+    Refused { reason: LocalReviewThreadRefusal },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum LocalReviewThreadListOutcome {
+    Listed { result: LocalReviewThreadListing },
+    Refused { reason: LocalReviewThreadRefusal },
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase", tag = "kind")]
+pub enum LocalReviewThreadRefusal {
+    Changed {
+        expected_revision_oid: LocalPullRequestRevisionOid,
+        observed_revision_oid: Option<LocalPullRequestRevisionOid>,
+    },
+    PullRequestMissing,
+    PullRequestNotOpen,
+    ThreadMissing,
+    DuplicateThread,
+    DuplicateComment,
+    ThreadLimit {
+        max: u64,
+    },
+    CommentLimit {
+        max: u64,
+    },
+    BodyTooLarge {
+        max_bytes: u64,
+    },
+    AnchorOutsideDiff,
+    Busy,
+    Corrupt {
+        cause: String,
+    },
+}

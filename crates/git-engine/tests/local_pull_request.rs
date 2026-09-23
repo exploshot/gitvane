@@ -164,10 +164,17 @@ fn manifest_bytes(
     revision: u64,
     schema: u32,
 ) -> Vec<u8> {
-    format!(
-        "{{\"schema_version\":{schema},\"id\":\"{id}\",\"title\":\"{title}\",\"state\":\"{state}\",\"base_oid\":\"{base}\",\"head_oid\":\"{head}\",\"revision\":{revision}}}"
-    )
-    .into_bytes()
+    if schema == 2 {
+        format!(
+            "{{\"schema_version\":{schema},\"id\":\"{id}\",\"title\":\"{title}\",\"state\":\"{state}\",\"base_oid\":\"{base}\",\"head_oid\":\"{head}\",\"revision\":{revision},\"threads\":[]}}"
+        )
+        .into_bytes()
+    } else {
+        format!(
+            "{{\"schema_version\":{schema},\"id\":\"{id}\",\"title\":\"{title}\",\"state\":\"{state}\",\"base_oid\":\"{base}\",\"head_oid\":\"{head}\",\"revision\":{revision}}}"
+        )
+        .into_bytes()
+    }
 }
 
 fn manifest_bytes_with_values(
@@ -349,7 +356,7 @@ fn create_and_open_local_pull_request_round_trip_through_refs_namespace() {
     assert_eq!(tree.get_name(MANIFEST_NAME).unwrap().filemode(), FILE_MODE);
     assert_eq!(
         metadata_tree_and_manifest(&left.repository, oid).2,
-        manifest_bytes(ID, TITLE, "open", left.base, left.head, 0, 1),
+        manifest_bytes(ID, TITLE, "open", left.base, left.head, 0, 2),
     );
 }
 
@@ -680,7 +687,7 @@ fn list_counts_before_decode_sorts_by_id_and_fails_on_any_namespace_damage() {
     ));
 
     let unknown = Fixture::working(false);
-    let manifest = manifest_bytes(ID, TITLE, "open", unknown.base, unknown.head, 0, 2);
+    let manifest = manifest_bytes(ID, TITLE, "open", unknown.base, unknown.head, 0, 3);
     let oid = raw_metadata(
         &unknown.repository,
         &manifest,
@@ -693,7 +700,7 @@ fn list_counts_before_decode_sorts_by_id_and_fails_on_any_namespace_damage() {
     assert!(matches!(
         list_local_pull_requests(unknown.path()).unwrap(),
         ListLocalPullRequestsOutcome::Refused(LocalPullRequestReadRefusal::Corrupt(
-            LocalPullRequestCorruption::UnsupportedSchema { version: 2 }
+            LocalPullRequestCorruption::UnsupportedSchema { version: 3 }
         ))
     ));
 

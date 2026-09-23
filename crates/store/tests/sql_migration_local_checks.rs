@@ -1,0 +1,94 @@
+mod sql_support;
+
+use diesel::migration::MigrationSource;
+use diesel::prelude::*;
+use diesel_migrations::MigrationHarness;
+use store::MIGRATIONS;
+
+use crate::sql_support::{created_table_names, open_in, scratch, user_table_names};
+
+const LOCAL_CHECKS_VERSION: &str = "00000000000031";
+const LOCAL_CHECKS_TABLES: [&str; 2] = ["local_check_definitions", "local_check_runs"];
+const LOCAL_CHECKS_INDEX: &str = "local_check_runs_latest";
+const MIGRATION_COUNT: usize = 31;
+const UP_SQL: &str = include_str!("../migrations/00000000000031_local_checks/up.sql");
+
+#[derive(diesel::QueryableByName)]
+struct Count {
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    count: i64,
+}
+
+fn row_count(connection: &mut SqliteConnection, table: &str) -> i64 {
+    diesel::sql_query(format!("SELECT COUNT(*) AS count FROM {table}"))
+        .get_result::<Count>(connection)
+        .expect("row count query")
+        .count
+}
+
+fn index_names(connection: &mut SqliteConnection) -> Vec<String> {
+    use crate::sql_support::catalog::sqlite_master::dsl;
+
+    dsl::sqlite_master
+        .filter(dsl::object_type.eq("index"))
+        .select(dsl::name)
+        .load(connection)
+        .expect("index names")
+}
+
+#[test]
+fn local_checks_is_the_latest_gap_free_migration_and_reverts_cleanly() {
+    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
+        .expect("embedded migrations");
+    assert_eq!(embedded.len(), MIGRATION_COUNT, "the embedded migration set is populated");
+    let versions: Vec<String> =
+        embedded.iter().map(|migration| migration.name().version().to_string()).collect();
+    let expected_versions: Vec<String> =
+        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    assert_eq!(versions, expected_versions, "embedded migrations must be gap-free");
+    assert_eq!(versions[MIGRATION_COUNT - 1], LOCAL_CHECKS_VERSION);
+
+    let mut declared = created_table_names(UP_SQL);
+    declared.sort();
+    let mut expected = LOCAL_CHECKS_TABLES.map(str::to_owned).to_vec();
+    expected.sort();
+    assert_eq!(declared, expected);
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let before_revert = user_table_names(&mut connection);
+    assert!(before_revert.len() > LOCAL_CHECKS_TABLES.len());
+    for table in LOCAL_CHECKS_TABLES {
+        assert!(before_revert.iter().any(|name| name == table), "{table} must exist once migrated");
+    }
+    let applied_indexes = index_names(&mut connection);
+    assert!(!applied_indexes.is_empty(), "the migrated schema must contain indexes");
+    assert!(applied_indexes.iter().any(|name| name == LOCAL_CHECKS_INDEX));
+
+    let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert local checks");
+    assert_eq!(reverted.to_string(), LOCAL_CHECKS_VERSION);
+    let after_revert = user_table_names(&mut connection);
+    for table in LOCAL_CHECKS_TABLES {
+        assert!(!after_revert.iter().any(|name| name == table), "{table} must be dropped");
+    }
+    assert_eq!(after_revert.len(), before_revert.len() - LOCAL_CHECKS_TABLES.len());
+    let surviving: Vec<&String> =
+        before_revert.iter().filter(|name| !LOCAL_CHECKS_TABLES.contains(&name.as_str())).collect();
+    assert!(!surviving.is_empty(), "the pre-existing schema must be non-empty");
+    for table in surviving {
+        assert!(after_revert.contains(table), "the down script must preserve {table}");
+    }
+    let reverted_indexes = index_names(&mut connection);
+    assert!(!reverted_indexes.is_empty(), "the reverted schema must contain indexes");
+    assert!(!reverted_indexes.iter().any(|name| name == LOCAL_CHECKS_INDEX));
+
+    let reapplied = connection.run_next_migration(MIGRATIONS).expect("re-apply local checks");
+    assert_eq!(reapplied.to_string(), LOCAL_CHECKS_VERSION);
+    assert_eq!(user_table_names(&mut connection).len(), before_revert.len());
+    for table in LOCAL_CHECKS_TABLES {
+        assert_eq!(row_count(&mut connection, table), 0);
+    }
+    let reapplied_indexes = index_names(&mut connection);
+    assert!(!reapplied_indexes.is_empty(), "the re-applied schema must contain indexes");
+    assert!(reapplied_indexes.iter().any(|name| name == LOCAL_CHECKS_INDEX));
+}

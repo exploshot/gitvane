@@ -24,7 +24,8 @@ const HOST = 'box-96core'
 const LOCAL_TAB: RepositoryWorkspaceTab = { id: 'tab-1', kind: REPOSITORY_TAB_KIND, repoPath: '/home/ada/project', label: 'project', available: true }
 const REMOTE_TAB: RepositoryWorkspaceTab = { id: 'tab-2', kind: REPOSITORY_TAB_KIND, repoPath: ENDPOINT, label: 'grant_12345678901', available: true }
 const REVIEW_TAB: ReviewWorkspaceTab = {
-  id: 'tab-3', kind: REVIEW_TAB_KIND, repoPath: null, label: 'PR #1', available: true,
+  id: 'tab-3', kind: REVIEW_TAB_KIND, reviewSource: 'provider', repoPath: null, localReview: null,
+  label: 'PR #1', available: true,
   review: { connectionId: 'conn-1', remoteId: 'remote-1', fullPath: 'org/repo', number: 1 },
 }
 

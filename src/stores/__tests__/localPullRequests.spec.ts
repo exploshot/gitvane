@@ -1,0 +1,119 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { useLocalPullRequestsStore } from '@/stores/localPullRequests'
+import type { DiffFile, LocalPullRequestRecord } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({
+  createLocalPullRequest: vi.fn(),
+  openLocalPullRequest: vi.fn(),
+  listLocalPullRequests: vi.fn(),
+  advanceLocalPullRequest: vi.fn(),
+  readLocalPullRequestDiff: vi.fn(),
+}))
+
+vi.mock('@/types/generated/bindings', async () => {
+  const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
+  return { commands: buildIpcCommands(commands) }
+})
+
+const REPO_PATH = '/work/repository'
+const LOCAL_PULL_REQUEST_POPULATION_FLOOR = 1
+const record: LocalPullRequestRecord = {
+  repository_identity: 'repository-1',
+  id: 'local-review-1',
+  title: 'Review local work',
+  state: 'open',
+  base_oid: 'a'.repeat(40),
+  head_oid: 'b'.repeat(40),
+  revision: 0,
+  revision_oid: 'c'.repeat(40),
+}
+const secondRecord: LocalPullRequestRecord = { ...record, id: 'local-review-2', title: 'Second review' }
+const file: DiffFile = {
+  context: null,
+  contextUnavailableReason: null,
+  oldPath: 'src/old.ts',
+  newPath: 'src/new.ts',
+  status: 'modified',
+  binary: false,
+  hunks: [],
+}
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.clearAllMocks()
+  vi.stubGlobal('crypto', { randomUUID: () => '11111111-1111-4111-8111-111111111111' })
+})
+
+describe('local pull requests', () => {
+  it('loads the local pull request list without treating a refusal as empty', async () => {
+    commands.listLocalPullRequests.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Listed', data: { records: [record, secondRecord] } },
+    })
+    const store = useLocalPullRequestsStore()
+
+    expect(await store.load(REPO_PATH)).toBe(true)
+    expect(store.records.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(store.records).toEqual([record, secondRecord])
+    expect(store.loaded).toBe(true)
+
+    commands.listLocalPullRequests.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Refused', data: { reason: { kind: 'Corrupt', data: { cause: 'invalid manifest' } } } },
+    })
+    expect(await store.load(REPO_PATH)).toBe(false)
+    expect(store.loaded).toBe(false)
+    expect(store.error).toContain('invalid manifest')
+  })
+
+  it('creates a branch-backed local pull request and exposes a refusal', async () => {
+    commands.createLocalPullRequest.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Created', data: { record, projection: { kind: 'Current' } } },
+    })
+    const store = useLocalPullRequestsStore()
+    store.repoPath = REPO_PATH
+
+    expect(await store.create(REPO_PATH, { title: record.title, baseRef: 'main', headRef: 'feature' })).toEqual(record)
+    expect(commands.createLocalPullRequest).toHaveBeenCalledWith(expect.objectContaining({
+      repository_path: REPO_PATH,
+      title: record.title,
+      base: { kind: 'Branch', data: { name: 'main' } },
+      head: { kind: 'Branch', data: { name: 'feature' } },
+    }))
+    expect(store.records.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+
+    commands.createLocalPullRequest.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Refused', data: { reason: { kind: 'Busy' } } },
+    })
+    expect(await store.create(REPO_PATH, { title: 'Refused', baseRef: 'main', headRef: 'feature' })).toBeNull()
+    expect(store.createError).toContain('changed')
+  })
+
+  it('opens the authoritative record before rendering its revision-bound diff', async () => {
+    commands.openLocalPullRequest.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Found', data: { record } },
+    })
+    commands.readLocalPullRequestDiff.mockResolvedValue({
+      status: 'ok',
+      data: { kind: 'Found', data: { diff: { record, files: [file] } } },
+    })
+    const store = useLocalPullRequestsStore()
+    store.registerReview('tab-1', { repoPath: REPO_PATH, localPullRequestId: record.id })
+
+    expect(await store.loadReview('tab-1')).toBe(true)
+    const loadedReview = store.reviews['tab-1']
+    if (loadedReview === undefined) throw new Error('local review state is missing')
+    expect(loadedReview.files.length).toBeGreaterThanOrEqual(LOCAL_PULL_REQUEST_POPULATION_FLOOR)
+    expect(loadedReview.files).toEqual([file])
+    expect(commands.readLocalPullRequestDiff).toHaveBeenCalledWith({
+      repository_path: REPO_PATH,
+      id: record.id,
+      expected_revision_oid: record.revision_oid,
+    })
+  })
+})

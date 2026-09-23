@@ -8,8 +8,11 @@ pub mod ipc;
 pub mod issue_tracker_commands;
 #[cfg(target_os = "linux")]
 pub mod linux_display;
+pub mod local_check_commands;
 pub mod local_clone;
+pub mod local_merge_commands;
 pub mod local_pull_request_commands;
+pub mod local_review_thread_commands;
 pub mod oauth_commands;
 pub mod provider_commands;
 pub mod pull_request_commands;
@@ -93,9 +96,19 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             review_mark_commands::list_review_marks,
             local_pull_request_commands::create_local_pull_request,
             local_pull_request_commands::advance_local_pull_request,
+            local_merge_commands::merge_local_pull_request,
             local_pull_request_commands::open_local_pull_request,
             local_pull_request_commands::list_local_pull_requests,
             local_pull_request_commands::read_local_pull_request_diff,
+            local_review_thread_commands::create_local_review_thread,
+            local_review_thread_commands::reply_local_review_thread,
+            local_review_thread_commands::resolve_local_review_thread,
+            local_review_thread_commands::list_local_review_threads,
+            local_check_commands::list_local_check_definitions,
+            local_check_commands::put_local_check_definition,
+            local_check_commands::remove_local_check_definition,
+            local_check_commands::run_local_checks,
+            local_check_commands::get_latest_local_check_run,
             oauth_commands::get_provider_oauth_availability,
             oauth_commands::begin_provider_sign_in,
             oauth_commands::poll_provider_sign_in,

@@ -14,6 +14,10 @@ use shared_types::{
     HistoryEdit, RebaseExecution, ResetRequest, RevertRequest, TagCreateOutcome, TagCreateRequest,
 };
 use shared_types::{
+    LocalCheckVerdict, LocalCommitOid, LocalMergeRefusal, LocalMergeStrategy,
+    MergeLocalPullRequestOutcome, MergeLocalPullRequestRequest,
+};
+use shared_types::{
     StashApplyRequest, StashDropRequest, StashEntry, StashListing, StashPopRequest,
     StashSaveRequest,
 };
@@ -26,6 +30,9 @@ use std::sync::Arc;
 
 const PATH_NOT_UTF8: &str = "repository path is not valid UTF-8";
 const RESULT_MISMATCH: &str = "repository mutation response does not match its operation";
+const LOCAL_REVIEW_THREAD_COUNT_OVERFLOW: &str =
+    "unresolved local review thread count exceeds this platform";
+const LOCAL_PULL_REQUEST_REVISION_EXHAUSTED: &str = "local pull request revision exhausted";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(
@@ -36,50 +43,131 @@ const RESULT_MISMATCH: &str = "repository mutation response does not match its o
     deny_unknown_fields
 )]
 pub enum MutationOperation {
-    SaveWorkingFile { request: WorkingFileSaveRequest },
-    IgnoreFile { file: String },
-    DiscardHunk { selection: HunkSelection },
-    ApplyPatch { request: PatchApplyRequest },
-    ExecuteRebase { plan: RebasePlan },
-    ContinueRebase { pause: RebasePause },
-    ResolveConflicts { resolutions: Vec<ConflictResolution> },
-    AbortRebase { pause: RebasePause },
+    SaveWorkingFile {
+        request: WorkingFileSaveRequest,
+    },
+    IgnoreFile {
+        file: String,
+    },
+    DiscardHunk {
+        selection: HunkSelection,
+    },
+    ApplyPatch {
+        request: PatchApplyRequest,
+    },
+    ExecuteRebase {
+        plan: RebasePlan,
+    },
+    ContinueRebase {
+        pause: RebasePause,
+    },
+    ResolveConflicts {
+        resolutions: Vec<ConflictResolution>,
+    },
+    AbortRebase {
+        pause: RebasePause,
+    },
 
-    AddWorktree { name: String, worktree_path: String, branch_name: String },
-    RemoveWorktree { worktree_path: String },
-    WorktreeLock { request: WorktreeLockRequest },
-    RemoveWorktreeWithBranch { request: WorktreeRemoveWithBranchRequest },
+    AddWorktree {
+        name: String,
+        worktree_path: String,
+        branch_name: String,
+    },
+    RemoveWorktree {
+        worktree_path: String,
+    },
+    WorktreeLock {
+        request: WorktreeLockRequest,
+    },
+    RemoveWorktreeWithBranch {
+        request: WorktreeRemoveWithBranchRequest,
+    },
     PruneWorktrees {},
 
-    CreateTag { request: TagCreateRequest },
-    ResetBranch { request: ResetRequest },
-    RevertCommit { request: RevertRequest },
-    HistoryEdit { edit: HistoryEdit },
+    CreateTag {
+        request: TagCreateRequest,
+    },
+    ResetBranch {
+        request: ResetRequest,
+    },
+    RevertCommit {
+        request: RevertRequest,
+    },
+    HistoryEdit {
+        edit: HistoryEdit,
+    },
 
-    StageFile { path: String },
-    UnstageFile { path: String },
-    StageHunk { selection: HunkSelection },
-    UnstageHunk { selection: HunkSelection },
-    CreateCommit { request: CommitRequest },
-    AmendCommit { request: CommitRequest },
-    Checkout { request: CheckoutRequest },
-    CreateBranch { request: BranchCreateRequest },
-    DeleteBranch { request: BranchDeleteRequest },
-    RenameBranch { request: BranchRenameRequest },
-    SetBranchUpstream { request: BranchUpstreamRequest },
+    StageFile {
+        path: String,
+    },
+    UnstageFile {
+        path: String,
+    },
+    StageHunk {
+        selection: HunkSelection,
+    },
+    UnstageHunk {
+        selection: HunkSelection,
+    },
+    CreateCommit {
+        request: CommitRequest,
+    },
+    AmendCommit {
+        request: CommitRequest,
+    },
+    Checkout {
+        request: CheckoutRequest,
+    },
+    CreateBranch {
+        request: BranchCreateRequest,
+    },
+    DeleteBranch {
+        request: BranchDeleteRequest,
+    },
+    RenameBranch {
+        request: BranchRenameRequest,
+    },
+    SetBranchUpstream {
+        request: BranchUpstreamRequest,
+    },
 
-    InitSubmodule { submodule_path: String },
-    SyncSubmoduleUrl { submodule_path: String },
-    UpdateSubmoduleToRecordedCommit { submodule_path: String },
-    RemoveSubmodule { submodule_path: String },
+    InitSubmodule {
+        submodule_path: String,
+    },
+    SyncSubmoduleUrl {
+        submodule_path: String,
+    },
+    UpdateSubmoduleToRecordedCommit {
+        submodule_path: String,
+    },
+    RemoveSubmodule {
+        submodule_path: String,
+    },
 
-    AddSubtree { request: SubtreeAddRequest },
-    PullSubtree { request: SubtreePullRequest },
+    AddSubtree {
+        request: SubtreeAddRequest,
+    },
+    PullSubtree {
+        request: SubtreePullRequest,
+    },
 
-    SaveStash { request: StashSaveRequest },
-    ApplyStash { request: StashApplyRequest },
-    PopStash { request: StashPopRequest },
-    DropStash { request: StashDropRequest },
+    SaveStash {
+        request: StashSaveRequest,
+    },
+    ApplyStash {
+        request: StashApplyRequest,
+    },
+    PopStash {
+        request: StashPopRequest,
+    },
+    DropStash {
+        request: StashDropRequest,
+    },
+    MergeLocalPullRequest {
+        request: MergeLocalPullRequestRequest,
+        checks: LocalCheckVerdict,
+        unresolved_threads: u64,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -129,6 +217,7 @@ pub enum MutationResult {
     ApplyStash(StashListing),
     PopStash(StashListing),
     DropStash(StashListing),
+    MergeLocalPullRequest(MergeLocalPullRequestOutcome),
 }
 
 impl shared_types::remote_protocol::RpcOperation for MutationOperation {
@@ -178,6 +267,7 @@ impl MutationOperation {
             Self::ApplyStash { .. } => "apply_stash",
             Self::PopStash { .. } => "pop_stash",
             Self::DropStash { .. } => "drop_stash",
+            Self::MergeLocalPullRequest { .. } => "merge_local_pull_request",
         }
     }
 }
@@ -288,6 +378,13 @@ impl MutationResult {
         }
     }
 
+    pub fn into_merge_local_pull_request(self) -> Result<MergeLocalPullRequestOutcome, Error> {
+        match self {
+            Self::MergeLocalPullRequest(value) => Ok(value),
+            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
+        }
+    }
+
     pub fn matches(&self, operation: &MutationOperation) -> bool {
         matches!(
             (self, operation),
@@ -335,6 +432,7 @@ impl MutationResult {
                 | (Self::ApplyStash(_), MutationOperation::ApplyStash { .. })
                 | (Self::PopStash(_), MutationOperation::PopStash { .. })
                 | (Self::DropStash(_), MutationOperation::DropStash { .. })
+                | (Self::MergeLocalPullRequest(_), MutationOperation::MergeLocalPullRequest { .. },)
         )
     }
     pub fn into_stage_file(self) -> Result<(), Error> {
@@ -692,6 +790,97 @@ fn dispatch_mutation(
         }
         MutationOperation::DropStash { request } => {
             git_engine::drop_stash(path, &request).map(MutationResult::DropStash)
+        }
+        MutationOperation::MergeLocalPullRequest { request, checks, unresolved_threads } => {
+            merge_local_pull_request(path, request, checks, unresolved_threads)
+        }
+    }
+}
+
+fn merge_local_pull_request(
+    path: &str,
+    request: MergeLocalPullRequestRequest,
+    checks: LocalCheckVerdict,
+    unresolved_threads: u64,
+) -> Result<MutationResult, Error> {
+    let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
+    let strategy = match request.strategy {
+        LocalMergeStrategy::Merge => git_engine::LocalMergeStrategy::Merge,
+        LocalMergeStrategy::Squash => git_engine::LocalMergeStrategy::Squash,
+    };
+    let engine_request = git_engine::MergeLocalPullRequestRequest {
+        id,
+        strategy,
+        expected_head_oid: request.expected_head_oid.as_str().to_owned(),
+        expected_base_oid: request.expected_base_oid.as_str().to_owned(),
+        target_branch: request.target_branch,
+        squash_message: request.squash_message,
+    };
+    let checks = match checks {
+        LocalCheckVerdict::Green => git_engine::LocalCheckVerdict::Green,
+        LocalCheckVerdict::Red { failed } => git_engine::LocalCheckVerdict::Red { failed },
+        LocalCheckVerdict::NotRun => git_engine::LocalCheckVerdict::NotRun,
+    };
+    let unresolved_threads = usize::try_from(unresolved_threads)
+        .map_err(|_| Error::Validation { reason: LOCAL_REVIEW_THREAD_COUNT_OVERFLOW.to_owned() })?;
+    let gate = git_engine::LocalMergeGate { checks, unresolved_threads };
+    let outcome = git_engine::merge_local_pull_request(path, &engine_request, &gate)?;
+    Ok(MutationResult::MergeLocalPullRequest(merge_outcome(outcome)))
+}
+
+fn merge_outcome(value: git_engine::MergeLocalPullRequestOutcome) -> MergeLocalPullRequestOutcome {
+    match value {
+        git_engine::MergeLocalPullRequestOutcome::Merged { merge_oid, target_branch } => {
+            MergeLocalPullRequestOutcome::Merged {
+                merge_oid: LocalCommitOid::new(merge_oid),
+                target_branch,
+            }
+        }
+        git_engine::MergeLocalPullRequestOutcome::Refused(reason) => {
+            MergeLocalPullRequestOutcome::Refused { reason: merge_refusal(reason) }
+        }
+    }
+}
+
+fn merge_refusal(value: git_engine::LocalMergeRefusal) -> LocalMergeRefusal {
+    match value {
+        git_engine::LocalMergeRefusal::ChecksRed { failed } => {
+            LocalMergeRefusal::ChecksRed { failed }
+        }
+        git_engine::LocalMergeRefusal::ChecksNotRun => LocalMergeRefusal::ChecksNotRun,
+        git_engine::LocalMergeRefusal::UnresolvedThreads { count } => {
+            LocalMergeRefusal::UnresolvedThreads { count: count as u64 }
+        }
+        git_engine::LocalMergeRefusal::Missing => LocalMergeRefusal::Missing,
+        git_engine::LocalMergeRefusal::NotOpen => LocalMergeRefusal::NotOpen,
+        git_engine::LocalMergeRefusal::HeadChanged { expected, observed } => {
+            LocalMergeRefusal::HeadChanged {
+                expected: LocalCommitOid::new(expected),
+                observed: LocalCommitOid::new(observed),
+            }
+        }
+        git_engine::LocalMergeRefusal::BaseChanged { expected, observed } => {
+            LocalMergeRefusal::BaseChanged {
+                expected: LocalCommitOid::new(expected),
+                observed: LocalCommitOid::new(observed),
+            }
+        }
+        git_engine::LocalMergeRefusal::TargetMoved { expected, observed } => {
+            LocalMergeRefusal::TargetMoved {
+                expected: LocalCommitOid::new(expected),
+                observed: observed.map(LocalCommitOid::new),
+            }
+        }
+        git_engine::LocalMergeRefusal::Conflicts { paths, truncated } => {
+            LocalMergeRefusal::Conflicts { paths, truncated }
+        }
+        git_engine::LocalMergeRefusal::DirtyTargetWorktree { path } => {
+            LocalMergeRefusal::DirtyTargetWorktree { path }
+        }
+        git_engine::LocalMergeRefusal::Busy => LocalMergeRefusal::Busy,
+        git_engine::LocalMergeRefusal::Corrupt { cause } => LocalMergeRefusal::Corrupt { cause },
+        git_engine::LocalMergeRefusal::RevisionExhausted => {
+            LocalMergeRefusal::Corrupt { cause: LOCAL_PULL_REQUEST_REVISION_EXHAUSTED.to_owned() }
         }
     }
 }

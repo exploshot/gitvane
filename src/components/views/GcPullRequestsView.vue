@@ -4,6 +4,7 @@ import { onMounted } from 'vue'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcCard from '@/components/atoms/GcCard.vue'
 import GcPullRequestInbox from '@/components/organisms/GcPullRequestInbox.vue'
+import GcLocalPullRequests from '@/components/organisms/GcLocalPullRequests.vue'
 import { PROVIDER_COPY as copy } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 
@@ -16,6 +17,7 @@ onMounted(() => { void providers.loadAccounts() })
   <div class="provider-workspace">
     <h1 class="page-heading">{{ copy.title }}</h1>
     <div class="provider-content">
+      <GcLocalPullRequests />
       <div v-if="providers.error" class="provider-error" role="alert">{{ providers.error }}</div>
       <p v-if="providers.accountsLoading" class="provider-loading" role="status" data-ui="provider.accounts-loading">{{ copy.restoringAccounts }}</p>
       <section v-if="providers.unavailable.length" class="provider-error" role="alert">

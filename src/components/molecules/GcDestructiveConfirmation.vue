@@ -9,6 +9,7 @@ import {
   DESTRUCTIVE_CONFIRMATION_COPY,
   destructiveOperationDescription,
   destructiveOperationTitle,
+  LOCAL_MERGE_CONFIRMATION_COPY,
   MAINLINE_PICKER_MINIMUM,
   REMOTE_DELETE_COPY,
 } from '@/constants/destructiveConfirmation'
@@ -26,13 +27,21 @@ const props = defineProps<{
 const emit = defineEmits<{ cancel: []; 'update:selectedMainlineIndex': [index: number]; confirm: [] }>()
 
 const mainlineName = `gc-destructive-mainline-${useId()}`
-const title = computed(() => props.operation.kind === 'deleteRemoteBranch' ? REMOTE_DELETE_COPY.title : destructiveOperationTitle(props.operation))
-const description = computed(() => props.operation.kind === 'deleteRemoteBranch' ? REMOTE_DELETE_COPY.description(props.operation.remoteName, props.operation.branchName, props.operation.expectedRemoteOid) : destructiveOperationDescription(props.operation))
+const title = computed(() => {
+  if (props.operation.kind === 'deleteRemoteBranch') return REMOTE_DELETE_COPY.title
+  if (props.operation.kind === 'mergeLocalPullRequest') return LOCAL_MERGE_CONFIRMATION_COPY.title
+  return destructiveOperationTitle(props.operation)
+})
+const description = computed(() => {
+  if (props.operation.kind === 'deleteRemoteBranch') return REMOTE_DELETE_COPY.description(props.operation.remoteName, props.operation.branchName, props.operation.expectedRemoteOid)
+  if (props.operation.kind === 'mergeLocalPullRequest') return LOCAL_MERGE_CONFIRMATION_COPY.description(props.operation.strategy, props.operation.targetBranch)
+  return destructiveOperationDescription(props.operation)
+})
 const sections = computed(() => props.consequence === null ? [] : consequenceSections(props.consequence))
 const blockers = computed(() => props.consequence === null ? [] : props.consequence.blockers.map(consequenceBlockerSentence))
 const truncated = computed(() => props.consequence !== null && props.consequence.truncated)
 const showMainlinePicker = computed(() => props.mainlineCandidates.length >= MAINLINE_PICKER_MINIMUM)
-const confirmDisabled = computed(() => props.pending || (props.operation.kind !== 'deleteRemoteBranch' && (props.consequence === null || props.consequence.blockers.length > 0)))
+const confirmDisabled = computed(() => props.pending || (!['deleteRemoteBranch', 'mergeLocalPullRequest'].includes(props.operation.kind) && (props.consequence === null || props.consequence.blockers.length > 0)))
 </script>
 
 <template>

@@ -2,6 +2,11 @@ import { watch } from 'vue'
 
 import { DEFAULT_REPOSITORY_SURFACE, REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
+import {
+  LOCAL_PULL_REQUEST_SESSION_PREFIX,
+  localPullRequestIdFromSurface,
+  localPullRequestSessionSurface,
+} from '@/constants/localPullRequests'
 import { SETTINGS_COPY } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
@@ -38,8 +43,12 @@ export function sessionSnapshot(): WorkspaceSession {
     id: tab.id,
     title: tab.label,
     repositoryPath: tab.repoPath,
-    surface: tab.kind === 'review' ? 'review' : surfaceFor(shell, tab.id),
-    review: tab.kind === 'review' ? tab.review : null,
+    surface: tab.kind === 'review'
+      ? tab.reviewSource === 'local'
+        ? localPullRequestSessionSurface(tab.localReview.localPullRequestId)
+        : 'review'
+      : surfaceFor(shell, tab.id),
+    review: tab.kind === 'review' && tab.reviewSource === 'provider' ? tab.review : null,
   }))
   return { tabs, activeTabId: workspace.activeTabId }
 }
@@ -130,7 +139,14 @@ export async function restoreSession(): Promise<boolean> {
     restoreSettled = true
     return false
   }
-  if (session.tabs.some(tab => (tab.repositoryPath !== null && tab.repositoryPath !== undefined) === (tab.review != null))) {
+  if (session.tabs.some((tab) => {
+    const localReviewId = localPullRequestIdFromSurface(tab.surface)
+    const hasRepository = tab.repositoryPath !== null && tab.repositoryPath !== undefined
+    if (tab.surface.startsWith(LOCAL_PULL_REQUEST_SESSION_PREFIX)) {
+      return localReviewId === null || !hasRepository || tab.review != null
+    }
+    return hasRepository === (tab.review != null)
+  })) {
     settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} Invalid workspace tab context.`)
     return false
   }
@@ -139,7 +155,10 @@ export async function restoreSession(): Promise<boolean> {
   const restored = new Map<string, TabId>()
   for (const tab of session.tabs) {
     let id: TabId
-    if (tab.review != null) id = workspace.openReviewTab(tab.review, tab.title)
+    const localReviewId = localPullRequestIdFromSurface(tab.surface)
+    if (localReviewId !== null && tab.repositoryPath != null) {
+      id = workspace.openLocalReviewTab({ repoPath: tab.repositoryPath, localPullRequestId: localReviewId }, tab.title)
+    } else if (tab.review != null) id = workspace.openReviewTab(tab.review, tab.title)
     else if (tab.repositoryPath != null) id = workspace.openRepositoryTab(tab.repositoryPath)
     else return false
     restored.set(tab.id, id)
@@ -178,7 +197,8 @@ export function useSessionPersistence(): void {
   const shell = useShellStore()
   watch(
     () => [
-      JSON.stringify(workspace.tabs.map(tab => [tab.id, tab.repoPath, tab.kind === 'review' ? tab.review : null])),
+      JSON.stringify(workspace.tabs.map(tab => [tab.id, tab.repoPath,
+        tab.kind === 'review' ? [tab.review, tab.localReview] : null])),
       workspace.activeTabId,
       shell.repositorySurface,
     ],

@@ -1,13 +1,24 @@
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
-import type { ConsequenceBlocker, DeleteRemoteBranchRequest, DestructiveOperation, IpcError, OperationConsequence } from '@/types/generated/bindings'
+import type { ConsequenceBlocker, DeleteRemoteBranchRequest, DestructiveOperation, IpcError, LocalMergeStrategy, OperationConsequence } from '@/types/generated/bindings'
 
 export type RemoteDeleteOperation = DeleteRemoteBranchRequest & { kind: 'deleteRemoteBranch' }
-export type ConfirmationOperation = DestructiveOperation | RemoteDeleteOperation
+export type LocalMergeConfirmationOperation = {
+  kind: 'mergeLocalPullRequest'
+  strategy: LocalMergeStrategy
+  targetBranch: string
+}
+export type ConfirmationOperation = DestructiveOperation | RemoteDeleteOperation | LocalMergeConfirmationOperation
 
 export const REMOTE_DELETE_COPY = {
   title: 'Delete remote branch',
   description: (remoteName: string, branchName: string, oid: string) => `Delete branch ${branchName} from remote ${remoteName} at ${oid}.`,
   deleted: (remoteName: string, branchName: string) => `Deleted ${branchName} from remote ${remoteName}.`,
+} as const
+
+export const LOCAL_MERGE_CONFIRMATION_COPY = {
+  title: 'Merge local pull request',
+  description: (strategy: LocalMergeStrategy, targetBranch: string) =>
+    `${strategy === 'squash' ? 'Squash-merge' : 'Merge'} into ${targetBranch}.`,
 } as const
 
 export interface MainlineCandidate {

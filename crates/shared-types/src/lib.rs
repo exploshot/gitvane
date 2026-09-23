@@ -28,10 +28,18 @@ pub mod remote_protocol;
 pub mod remote_workers;
 
 pub mod endpoint;
+pub mod local_checks;
+pub mod local_merge;
 pub mod local_review;
+pub mod local_review_threads;
 pub mod review_marks;
 
 pub use endpoint::{parse_repository_endpoint, repository_endpoint_uri, RepositoryEndpoint};
+pub use local_checks::*;
+pub use local_merge::{
+    LocalMergeRefusal, LocalMergeStrategy, MergeLocalPullRequestOutcome,
+    MergeLocalPullRequestRequest,
+};
 pub use local_review::{
     AdvanceLocalPullRequestHeadRequest, CreateLocalPullRequestRequest,
     ListLocalPullRequestsRequest, LocalCommitOid, LocalPullRequestAdvanceOutcome,
@@ -41,6 +49,12 @@ pub use local_review::{
     LocalPullRequestReadRefusal, LocalPullRequestRecord, LocalPullRequestRevisionOid,
     LocalPullRequestSource, LocalPullRequestState, LocalRepositoryIdentity,
     OpenLocalPullRequestRequest, ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
+};
+pub use local_review_threads::{
+    CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalReviewAnchorOutcome,
+    LocalReviewAuthor, LocalReviewComment, LocalReviewThread, LocalReviewThreadListOutcome,
+    LocalReviewThreadListing, LocalReviewThreadMutation, LocalReviewThreadMutationOutcome,
+    LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest, ResolveLocalReviewThreadRequest,
 };
 
 pub mod identity;

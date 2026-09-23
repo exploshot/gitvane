@@ -277,8 +277,9 @@ describe('useStacksStore', () => {
     mockCommands.previewStackSubmission.mockResolvedValue(ok(preview))
     mockCommands.confirmStackSubmission.mockResolvedValue(ok(receipt))
     await store.previewSubmission(repoPath, stack)
+    const renderedPreview = store.stateFor(repoPath).submissionPreview as StackSubmissionPreview
 
-    expect(await store.confirmSubmission(repoPath, preview)).toBe(true)
+    expect(await store.confirmSubmission(repoPath, renderedPreview)).toBe(true)
     expect(store.stateFor(repoPath).submissionReceipt).toEqual(receipt)
   })
 

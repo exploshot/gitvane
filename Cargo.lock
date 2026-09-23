@@ -1937,6 +1937,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "gitvane-core"
+version = "0.1.0"
+dependencies = [
+ "git-engine",
+ "providers",
+ "serde_json",
+ "shared-errors",
+ "shared-types",
+ "store",
+ "tokio",
+]
+
+[[package]]
 name = "gitvane-daemon"
 version = "0.1.0"
 dependencies = [
@@ -3122,6 +3135,7 @@ dependencies = [
  "getrandom 0.3.4",
  "git-engine",
  "git2",
+ "gitvane-core",
  "gtk",
  "notify",
  "proc-macro2",

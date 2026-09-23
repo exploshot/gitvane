@@ -13,4 +13,4 @@ store = { workspace = true }
 tokio = { workspace = true, features = ["time"] }
 
 [dev-dependencies]
-toml = { workspace = true }
+serde_json = { workspace = true }

@@ -1,38 +1,70 @@
-use std::fs;
-use std::path::Path;
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
+use std::process::Command;
 
 #[test]
-fn manifest_has_dependencies_and_none_are_tauri() {
-    let manifest_path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-    let manifest = fs::read_to_string(&manifest_path).expect("read core manifest");
-    let parsed: toml::Value = toml::from_str(&manifest).expect("parse core manifest");
-    let root = parsed.as_table().expect("manifest table");
-    let production_dependencies = root
-        .get("dependencies")
-        .expect("production dependencies")
-        .as_table()
-        .expect("production dependency table");
-    assert!(!production_dependencies.is_empty(), "production dependencies must be populated");
-    let dependency_sections = ["dependencies", "dev-dependencies", "build-dependencies"];
-    let mut dependencies = Vec::new();
-    for section in dependency_sections {
-        if let Some(value) = root.get(section) {
-            dependencies.extend(value.as_table().expect("dependency table").keys());
+fn resolved_core_dependency_closure_excludes_tauri() {
+    let target = if cfg!(target_os = "macos") {
+        if cfg!(target_arch = "aarch64") {
+            "aarch64-apple-darwin"
+        } else {
+            "x86_64-apple-darwin"
+        }
+    } else if cfg!(target_env = "musl") {
+        if cfg!(target_arch = "aarch64") {
+            "aarch64-unknown-linux-musl"
+        } else {
+            "x86_64-unknown-linux-musl"
+        }
+    } else if cfg!(target_arch = "aarch64") {
+        "aarch64-unknown-linux-gnu"
+    } else {
+        "x86_64-unknown-linux-gnu"
+    };
+    let output = Command::new(env!("CARGO"))
+        .args([
+            "metadata",
+            "--format-version=1",
+            "--locked",
+            "--offline",
+            "--filter-platform",
+            target,
+        ])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let metadata: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let packages: BTreeMap<&str, &Value> = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|package| (package["id"].as_str().unwrap(), package))
+        .collect();
+    let nodes: BTreeMap<&str, &Value> = metadata["resolve"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|node| (node["id"].as_str().unwrap(), node))
+        .collect();
+    let root = packages.iter().find(|(_, package)| package["name"] == "gitvane-core").unwrap().0;
+    let mut pending = vec![*root];
+    let mut visited = BTreeSet::new();
+    let mut offenders = Vec::new();
+    while let Some(id) = pending.pop() {
+        if !visited.insert(id) {
+            continue;
+        }
+        let package = packages.get(id).unwrap();
+        let node = nodes.get(id).unwrap();
+        let name = package["name"].as_str().unwrap();
+        if name.starts_with("tauri") {
+            offenders.push(format!("{name}: {}", node["features"]));
+        }
+        for dependency in node["deps"].as_array().unwrap() {
+            pending.push(dependency["pkg"].as_str().unwrap());
         }
     }
-    if let Some(targets) = root.get("target") {
-        for target in targets.as_table().expect("target table").values() {
-            let target = target.as_table().expect("target configuration table");
-            for section in dependency_sections {
-                if let Some(value) = target.get(section) {
-                    dependencies.extend(value.as_table().expect("target dependency table").keys());
-                }
-            }
-        }
-    }
-    assert!(!dependencies.is_empty(), "manifest dependency tables must be populated");
-    assert!(
-        dependencies.iter().all(|name| !name.to_ascii_lowercase().contains("tauri")),
-        "gitvane-core must have no Tauri dependency"
-    );
+    assert!(visited.len() > 1, "resolved core dependency closure is empty");
+    assert!(offenders.is_empty(), "resolved core closure contains Tauri: {offenders:?}");
 }

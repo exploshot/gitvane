@@ -1,6 +1,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
+use gitvane_core::review_drafts::ConnectedAccountIdentity;
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential, OsApiCredentialStore},
     capability::{CapabilityOutcome, CapabilitySet},
@@ -404,13 +405,6 @@ pub(crate) fn connected_login(account: &ProviderAccount) -> Option<String> {
 }
 
 // NGG-345: the identity a connected account's own credential is bound to.
-pub(crate) struct ConnectedAccountIdentity {
-    pub(crate) provider_kind: store::StoredProviderKind,
-    pub(crate) deployment: store::StoredDeployment,
-    pub(crate) host: store::ProviderHost,
-    pub(crate) remote_account_id: String,
-}
-
 fn scope_identity(scope: &identity::AccountScope) -> Result<ConnectedAccountIdentity, Error> {
     let provider_kind = match scope.instance().kind() {
         identity::ProviderKind::GitHub => store::StoredProviderKind::GitHub,
@@ -708,7 +702,7 @@ impl ProviderService {
     }
 
     // NGG-345: no verify_connection call; safe on a mismatch-check path.
-    pub(crate) async fn connected_account_identity(
+    pub(crate) async fn connected_account_identity_from_connection(
         &self,
         id: &str,
     ) -> Result<ConnectedAccountIdentity, Error> {

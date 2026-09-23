@@ -14,6 +14,9 @@ use shared_types::review_draft_ipc::{
     ReviewDraftVerdictDto, SaveReviewDraftRequest, SubmitReviewDraftReceipt,
     SubmitReviewDraftRequest,
 };
+use store::{
+    PROVIDER_ACCOUNT_TABLE, PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_TABLE, REVIEW_DRAFT_TABLE,
+};
 
 pub struct ConnectedAccountIdentity {
     pub provider_kind: store::StoredProviderKind,
@@ -68,10 +71,6 @@ const SUBMISSION_ROLLBACK_FAILED: &str =
 const SUBMISSION_TIMED_OUT: &str =
     "the provider did not answer the submission in time; check the change request before reopening";
 const SUBMIT_REVIEW_PROVIDER_TIMEOUT: Duration = Duration::from_secs(120);
-const REVIEW_DRAFT_TABLE: &str = "review_draft";
-const PULL_REQUEST_TABLE: &str = "pull_request";
-const PROVIDER_REPOSITORY_TABLE: &str = "provider_repository";
-const PROVIDER_ACCOUNT_TABLE: &str = "provider_account";
 
 fn anchor_revision_oid(request: &AnchorContextHashRequest) -> String {
     match request.side {
@@ -630,13 +629,6 @@ pub fn resolve_review_draft_anchors(
         })?);
     }
     Ok(resolved)
-}
-
-// see NGG-342
-pub async fn compute_anchor_context_hash_impl(
-    request: AnchorContextHashRequest,
-) -> Result<String, Error> {
-    compute_anchor_context_hash_in_repository(&request)
 }
 
 pub fn compute_anchor_context_hash_in_repository(

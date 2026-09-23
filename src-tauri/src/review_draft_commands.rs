@@ -9,6 +9,7 @@ use gitvane_core::review_drafts::{
 };
 use providers::contract::dto::{DraftComment, ReviewVerdict};
 use providers::contract::time::SystemClock;
+use shared_errors::Error;
 use shared_types::provider::{ProviderRepository, ProviderReviewReceipt};
 use shared_types::review_draft_ipc::{
     AnchorContextHashRequest, ReconcileReviewDraftAnchorsResponse, ReviewDraftDto,
@@ -25,15 +26,7 @@ impl ReviewDraftProvider for ProviderService {
         &'a self,
         connection_id: &'a str,
     ) -> ReviewProviderFuture<'a, ConnectedAccountIdentity> {
-        Box::pin(async move {
-            let identity = ProviderService::connected_account_identity(self, connection_id).await?;
-            Ok(ConnectedAccountIdentity {
-                provider_kind: identity.provider_kind,
-                deployment: identity.deployment,
-                host: identity.host,
-                remote_account_id: identity.remote_account_id,
-            })
-        })
+        Box::pin(ProviderService::connected_account_identity_from_connection(self, connection_id))
     }
 
     fn submit_review(
@@ -57,13 +50,20 @@ impl ReviewDraftProvider for ProviderService {
     }
 }
 
+fn review_draft_error(error: Error) -> IpcError {
+    match error {
+        Error::RecordNotFound { detail, .. } => IpcError::not_found(detail),
+        other => IpcError::from(other),
+    }
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn save_review_draft(
     store: State<'_, Arc<store::SqlStore>>,
     draft: SaveReviewDraftRequest,
 ) -> Result<ReviewDraftDto, IpcError> {
-    save_review_draft_impl(&store, draft).await.map_err(IpcError::from)
+    save_review_draft_impl(&store, draft).await.map_err(review_draft_error)
 }
 
 #[tauri::command]
@@ -115,7 +115,7 @@ pub async fn submit_review_draft(
 ) -> Result<SubmitReviewDraftReceipt, IpcError> {
     submit_review_draft_impl(&store, provider.inner().as_ref(), &SystemClock, request)
         .await
-        .map_err(IpcError::from)
+        .map_err(review_draft_error)
 }
 
 #[tauri::command]
@@ -125,7 +125,8 @@ pub async fn reconcile_review_draft_anchors(
     review_draft_id: String,
     repo_path: String,
 ) -> Result<ReconcileReviewDraftAnchorsResponse, IpcError> {
-    let plan = plan_review_draft_anchors(&store, review_draft_id).await.map_err(IpcError::from)?;
+    let plan =
+        plan_review_draft_anchors(&store, review_draft_id).await.map_err(review_draft_error)?;
     let requests = plan.stale_requests();
     let base_oid = plan.base_oid.clone();
     let head_oid = plan.head_oid.clone();
@@ -140,8 +141,6 @@ pub async fn reconcile_review_draft_anchors(
 }
 
 // see NGG-342
-pub use gitvane_core::review_drafts::compute_anchor_context_hash_impl;
-
 #[tauri::command]
 #[specta::specta]
 pub async fn compute_anchor_context_hash(

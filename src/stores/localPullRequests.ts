@@ -421,7 +421,8 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
           review.mergeError = localMergeRefusal(result.data.data.reason)
           return false
         }
-        review.record = markRaw({ ...review.record, state: 'closed' })
+        const closed: LocalPullRequestRecord = { ...review.record, state: 'closed' }
+        review.record = markRaw(closed)
         review.mergeNotice = LOCAL_PULL_REQUEST_COPY.mergeSucceeded
         return true
       } catch (reason: unknown) {

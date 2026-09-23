@@ -9,7 +9,7 @@ import { camelCasedRustEnumVariants } from '@/tests/support/rustSource'
 const ROOT = process.cwd()
 const REFUSAL_PATH = 'src-tauri/src/error/refusal.rs'
 const REPLAY_PATH = 'crates/git-engine/src/stack_restack/replay.rs'
-const COMMANDS_PATH = 'src-tauri/src/stack_commands.rs'
+const COMMANDS_PATH = 'crates/gitvane-core/src/stack_commands.rs'
 const REFUSAL_ENUM = 'IpcStackRefusal'
 const REPLAY_BOUND_CONST = 'STACK_RESTACK_MAX_REPLAY_COMMITS'
 const ANCHOR_BOUND_REFUSAL = 'restackSyntheticAnchorBoundExceeded'

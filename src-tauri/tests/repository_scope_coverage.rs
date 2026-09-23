@@ -510,15 +510,22 @@ fn admitted_history_status_preserves_the_capability_inside_read_dispatch() {
 }
 
 const STACK_COMMAND_SOURCES: [&str; 2] = [STACK_COMMANDS_MODULE, STACK_SUBMISSION_MODULE];
-const STACK_ENGINE_HELPERS: [&str; 6] = [
-    "validated_stack",
-    "restack_workspace",
+const STACK_ENGINE_HELPERS: [&str; 4] = [
     // see NGG-235
     "submission_push_remote",
     "submission_observed_provider_state",
     "submission_run_action",
     "execute_submission_action",
 ];
+const PURE_ENGINE_TRANSFORMATION: &str = "reparent_onto_merged_upstream";
+const CORE_SOURCE_ROOT: &str = "../crates/gitvane-core/src";
+const CORE_CRATE: &str = "gitvane_core";
+const CORE_SELF: &str = "self";
+const CORE_INTERNAL_ROOTS: [&str; 3] = ["crate", "super", CORE_CRATE];
+const CORE_STACK_MODULE: &str = "stack_commands";
+const CORE_ENGINE_HELPERS: [&str; 2] = ["validated_stack", "restack_workspace"];
+const CORE_ENGINE_FUNCTION_FLOOR: usize = 21;
+const CORE_ENGINE_IMPORT_SITE: &str = "use gitvane_core";
 
 thread_local! {
     static STACK_HELPER_BODIES: BTreeMap<String, Block> = {
@@ -541,6 +548,269 @@ thread_local! {
         }
         helpers
     };
+
+    static CORE_ENGINE: CoreEngineSurface = core_engine_surface();
+}
+
+// see NGG-475
+struct CoreEngineSurface {
+    functions: BTreeSet<String>,
+    modules: BTreeSet<String>,
+}
+
+struct CoreReach<'a> {
+    module: &'a str,
+    modules: &'a BTreeSet<String>,
+    engine_bindings: BTreeSet<String>,
+    direct: bool,
+    references: BTreeSet<(String, String)>,
+}
+
+impl<'a> CoreReach<'a> {
+    fn of_body(
+        module: &'a str,
+        modules: &'a BTreeSet<String>,
+        signature: &Signature,
+        block: &Block,
+    ) -> Self {
+        let mut reach = Self {
+            module,
+            modules,
+            engine_bindings: engine_typed_parameters(signature),
+            direct: false,
+            references: BTreeSet::new(),
+        };
+        reach.visit_block(block);
+        reach
+    }
+
+    fn reaches(&self, engine: &BTreeSet<(String, String)>) -> bool {
+        self.direct || !self.references.is_disjoint(engine)
+    }
+}
+
+impl<'ast> Visit<'ast> for CoreReach<'_> {
+    fn visit_path(&mut self, path: &'ast syn::Path) {
+        let segments: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
+        let reference = match segments.as_slice() {
+            [root, name] if root == GIT_ENGINE && name == PURE_ENGINE_TRANSFORMATION => None,
+            [root, ..] if root == GIT_ENGINE => {
+                self.direct = true;
+                None
+            }
+            [name] => Some((self.module.to_owned(), name.clone())),
+            [root, name] if root == CORE_SELF => Some((self.module.to_owned(), name.clone())),
+            [module, name] if self.modules.contains(module) => Some((module.clone(), name.clone())),
+            [root, module, name] if CORE_INTERNAL_ROOTS.contains(&root.as_str()) => {
+                Some((module.clone(), name.clone()))
+            }
+            _ => None,
+        };
+        if let Some(reference) = reference {
+            self.references.insert(reference);
+        }
+        syn::visit::visit_path(self, path);
+    }
+
+    fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
+        if receiver_binding(&call.receiver).is_some_and(|name| self.engine_bindings.contains(&name))
+        {
+            self.direct = true;
+        }
+        syn::visit::visit_expr_method_call(self, call);
+    }
+}
+
+fn use_leaves(tree: &syn::UseTree, prefix: &mut Vec<String>, leaves: &mut Vec<UseLeaf>) {
+    match tree {
+        syn::UseTree::Path(path) => {
+            prefix.push(path.ident.to_string());
+            use_leaves(&path.tree, prefix, leaves);
+            prefix.pop();
+        }
+        syn::UseTree::Group(group) => {
+            for item in &group.items {
+                use_leaves(item, prefix, leaves);
+            }
+        }
+        syn::UseTree::Name(name) => leaves.push(UseLeaf {
+            path: prefix.clone(),
+            name: Some(name.ident.to_string()),
+            renamed: false,
+        }),
+        syn::UseTree::Rename(rename) => leaves.push(UseLeaf {
+            path: prefix.clone(),
+            name: Some(rename.ident.to_string()),
+            renamed: true,
+        }),
+        syn::UseTree::Glob(_) => {
+            leaves.push(UseLeaf { path: prefix.clone(), name: None, renamed: false })
+        }
+    }
+}
+
+struct UseLeaf {
+    path: Vec<String>,
+    name: Option<String>,
+    renamed: bool,
+}
+
+impl UseLeaf {
+    fn root(&self) -> Option<&str> {
+        self.path.first().or(self.name.as_ref()).map(String::as_str)
+    }
+
+    fn imported_module(&self) -> Option<&str> {
+        match (self.path.as_slice(), self.name.as_deref()) {
+            ([_, module], Some(CORE_SELF)) => Some(module.as_str()),
+            ([_], Some(module)) => Some(module),
+            ([_, module], None) => Some(module.as_str()),
+            _ => None,
+        }
+    }
+}
+
+fn core_engine_surface() -> CoreEngineSurface {
+    let mut sources = Vec::new();
+    collect_sources(CORE_SOURCE_ROOT, &mut sources);
+    sources.sort();
+    let mut modules = BTreeSet::new();
+    let mut parsed = Vec::new();
+    for file in sources {
+        let module = file
+            .strip_prefix(&format!("{CORE_SOURCE_ROOT}/"))
+            .and_then(|relative| relative.strip_suffix(MODULE_FILE_SUFFIX))
+            .filter(|module| !module.contains('/'))
+            .map(str::to_owned);
+        let Some(module) = module else {
+            panic!("{file} is not a flat {CORE_CRATE} module; teach the resolver its path")
+        };
+        modules.insert(module.clone());
+        parsed.push((module, parse(&file)));
+    }
+    let mut bodies = BTreeMap::new();
+    let mut private = BTreeSet::new();
+    for (module, source) in &parsed {
+        for item in &source.items {
+            match item {
+                syn::Item::Fn(function) if !is_test_only(&function.attrs) => {
+                    let key = (module.clone(), function.sig.ident.to_string());
+                    if matches!(function.vis, syn::Visibility::Inherited) {
+                        private.insert(key.clone());
+                    }
+                    let reach =
+                        CoreReach::of_body(module, &modules, &function.sig, &function.block);
+                    assert!(bodies.insert(key, reach).is_none(), "{module} redefines a function");
+                }
+                syn::Item::Mod(inline) if !is_test_only(&inline.attrs) => {
+                    assert!(inline.content.is_none(), "{module} has an inline module");
+                }
+                syn::Item::Use(import) => {
+                    let mut leaves = Vec::new();
+                    use_leaves(&import.tree, &mut Vec::new(), &mut leaves);
+                    for leaf in &leaves {
+                        assert_ne!(leaf.root(), Some(GIT_ENGINE), "{module} imports {GIT_ENGINE}");
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut engine: BTreeSet<(String, String)> =
+        bodies.iter().filter(|(_, reach)| reach.direct).map(|(key, _)| key.clone()).collect();
+    loop {
+        let reached: Vec<_> = bodies
+            .iter()
+            .filter(|(key, reach)| !engine.contains(*key) && reach.reaches(&engine))
+            .map(|(key, _)| key.clone())
+            .collect();
+        if reached.is_empty() {
+            break;
+        }
+        engine.extend(reached);
+    }
+    for (module, source) in &parsed {
+        let mut methods = CoreMethods { module, modules: &modules, engine: &engine };
+        methods.visit_file(source);
+        for item in &source.items {
+            let syn::Item::Use(import) = item else { continue };
+            let mut leaves = Vec::new();
+            use_leaves(&import.tree, &mut Vec::new(), &mut leaves);
+            for leaf in leaves {
+                let internal = leaf.root().is_some_and(|root| {
+                    CORE_INTERNAL_ROOTS.contains(&root)
+                        || root == CORE_SELF
+                        || modules.contains(root)
+                });
+                if !internal {
+                    continue;
+                }
+                let Some(name) = leaf.name.as_deref() else {
+                    panic!("{module} glob-imports {:?}", leaf.path)
+                };
+                assert!(
+                    !engine.iter().any(|(_, engine_name)| engine_name == name),
+                    "{module} imports the engine-reaching {name}; call it by its module path"
+                );
+            }
+        }
+    }
+    assert!(
+        engine.len() >= CORE_ENGINE_FUNCTION_FLOOR,
+        "{} engine-reaching {CORE_CRATE} functions; the floor is {CORE_ENGINE_FUNCTION_FLOOR}",
+        engine.len()
+    );
+    for name in CORE_ENGINE_HELPERS {
+        let key = (CORE_STACK_MODULE.to_owned(), name.to_owned());
+        assert!(engine.contains(&key), "{name} must remain an engine-reaching core helper");
+        assert!(private.contains(&key), "{name} must stay private to {CORE_STACK_MODULE}");
+    }
+    CoreEngineSurface {
+        modules: engine.iter().map(|(module, _)| module.clone()).collect(),
+        functions: engine.into_iter().map(|(_, name)| name).collect(),
+    }
+}
+
+struct CoreMethods<'a> {
+    module: &'a str,
+    modules: &'a BTreeSet<String>,
+    engine: &'a BTreeSet<(String, String)>,
+}
+
+impl CoreMethods<'_> {
+    fn check(&self, signature: &Signature, block: &Block) {
+        let reach = CoreReach::of_body(self.module, self.modules, signature, block);
+        assert!(
+            !reach.reaches(self.engine),
+            "{}::{} is a method that reaches {GIT_ENGINE}; the adapter scan cannot trace it",
+            self.module,
+            signature.ident
+        );
+    }
+}
+
+impl<'ast> Visit<'ast> for CoreMethods<'_> {
+    fn visit_item_fn(&mut self, _: &'ast syn::ItemFn) {}
+
+    fn visit_item_mod(&mut self, _: &'ast syn::ItemMod) {}
+
+    fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        if !is_test_only(&item.attrs) {
+            syn::visit::visit_item_impl(self, item);
+        }
+    }
+
+    fn visit_impl_item_fn(&mut self, function: &'ast syn::ImplItemFn) {
+        if !is_test_only(&function.attrs) {
+            self.check(&function.sig, &function.block);
+        }
+    }
+
+    fn visit_trait_item_fn(&mut self, function: &'ast syn::TraitItemFn) {
+        if let Some(block) = &function.default {
+            self.check(&function.sig, block);
+        }
+    }
 }
 
 #[derive(Default)]
@@ -610,12 +880,14 @@ fn is_direct_engine_type(ty: &Type) -> bool {
 impl<'ast> Visit<'ast> for EngineScan {
     fn visit_path(&mut self, path: &'ast syn::Path) {
         let segments: Vec<_> = path.segments.iter().map(|part| part.ident.to_string()).collect();
-        if segments == [GIT_ENGINE, "reparent_onto_merged_upstream"] {
+        if segments == [GIT_ENGINE, PURE_ENGINE_TRANSFORMATION] {
             return;
         }
+        let rooted_in_core = segments.first().is_some_and(|root| root == CORE_CRATE);
         if let Some(name) = segments.last() {
-            STACK_HELPER_BODIES.with(|helpers| {
-                if let Some(body) = helpers.get(name) {
+            let expanded = !rooted_in_core
+                && STACK_HELPER_BODIES.with(|helpers| {
+                    let Some(body) = helpers.get(name) else { return false };
                     assert!(self.expanding_helpers.insert(name.clone()), "recursive helper {name}");
                     let mut nested = EngineScan {
                         expanding_helpers: self.expanding_helpers.clone(),
@@ -627,8 +899,11 @@ impl<'ast> Visit<'ast> for EngineScan {
                     self.dispatches |= nested.dispatches;
                     self.calls.extend(nested.calls);
                     self.expanding_helpers.remove(name);
-                }
-            });
+                    true
+                });
+            if !expanded && CORE_ENGINE.with(|core| core.functions.contains(name)) {
+                self.engine_sites += 1;
+            }
         }
         if path.segments.first().is_some_and(|segment| segment.ident == GIT_ENGINE) {
             self.engine_sites += 1;
@@ -649,12 +924,23 @@ impl<'ast> Visit<'ast> for EngineScan {
         self.visit_expr(&call.func);
         for argument in &call.args {
             if chokepoint && matches!(argument, Expr::Closure(_)) {
-                let nested = EngineScan::of_closure(argument);
+                let mut nested = EngineScan {
+                    expanding_helpers: self.expanding_helpers.clone(),
+                    ..EngineScan::default()
+                };
+                nested.visit_expr(argument);
                 self.chokepoint_sites += nested.engine_sites + nested.chokepoint_sites;
             } else {
                 self.visit_expr(argument);
             }
         }
+    }
+
+    fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
+        if shadows_core_engine(&item.tree) {
+            self.engine_sites += 1;
+        }
+        syn::visit::visit_item_use(self, item);
     }
 
     fn visit_expr_method_call(&mut self, call: &'ast syn::ExprMethodCall) {
@@ -768,7 +1054,28 @@ impl<'ast> Visit<'ast> for ModuleScan<'_> {
                 self.library.sites.insert((self.file.clone(), ENGINE_IMPORT_SITE.to_owned()));
             }
         }
+        if shadows_core_engine(&item.tree) {
+            self.library.sites.insert((self.file.clone(), CORE_ENGINE_IMPORT_SITE.to_owned()));
+        }
     }
+}
+
+// see NGG-475
+fn shadows_core_engine(tree: &syn::UseTree) -> bool {
+    let mut leaves = Vec::new();
+    use_leaves(tree, &mut Vec::new(), &mut leaves);
+    leaves.iter().filter(|leaf| leaf.root() == Some(CORE_CRATE)).any(|leaf| {
+        let crate_glob = leaf.name.is_none() && leaf.path.len() == 1;
+        let engine_module = crate_glob
+            || leaf
+                .imported_module()
+                .is_some_and(|module| CORE_ENGINE.with(|core| core.modules.contains(module)));
+        let engine_function = leaf.name.as_ref().is_some_and(|name| {
+            CORE_ENGINE.with(|core| core.functions.contains(name))
+                && (leaf.renamed || STACK_HELPER_BODIES.with(|helpers| helpers.contains_key(name)))
+        });
+        engine_module || engine_function
+    })
 }
 
 #[derive(Default)]
@@ -3381,6 +3688,61 @@ fn stack_helpers_are_traced_inside_and_outside_dispatch_closures() {
     assert!(wrapper_scan.chokepoint_sites > 0);
     assert_eq!(wrapper_scan.engine_sites, 0);
     assert!(wrapper_scan.dispatches);
+}
+
+#[test]
+fn gitvane_core_engine_calls_are_traced_inside_and_outside_dispatch_closures() {
+    let (functions, modules) =
+        CORE_ENGINE.with(|core| (core.functions.clone(), core.modules.clone()));
+    assert!(functions.len() >= CORE_ENGINE_FUNCTION_FLOOR);
+    assert!(modules.contains(CORE_STACK_MODULE));
+    let guarded: Block = syn::parse_quote!({
+        run_repository_operation(None, repo, move |workdir| {
+            resolve_review_draft_anchors(workdir, base_oid, head_oid, requests)
+        })
+    });
+    let guarded_scan = EngineScan::of_block(&guarded);
+    assert!(guarded_scan.chokepoint_sites > 0);
+    assert_eq!(guarded_scan.engine_sites, 0);
+    assert!(guarded_scan.dispatches);
+    let bypass: Block = syn::parse_quote!({
+        gitvane_core::stack_commands::create_stack_impl(scope, repo_path, stack)
+    });
+    let bypass_scan = EngineScan::of_block(&bypass);
+    assert!(bypass_scan.engine_sites > 0);
+    assert_eq!(bypass_scan.chokepoint_sites, 0);
+    let aliased: Block = syn::parse_quote!({
+        use gitvane_core::stack_commands::create_stack_impl as create;
+        create(scope, repo_path, stack)
+    });
+    assert!(EngineScan::of_block(&aliased).engine_sites > 0);
+    let non_engine: Block =
+        syn::parse_quote!({ gitvane_core::stack_commands::path_to_utf8_owned(path) });
+    assert_eq!(EngineScan::of_block(&non_engine).engine_sites, 0);
+    let shadowing: [syn::ItemUse; 5] = [
+        syn::parse_quote!(
+            use gitvane_core::stack_commands::apply_stack_restack_impl;
+        ),
+        syn::parse_quote!(
+            use gitvane_core::review_drafts::resolve_review_draft_anchors as resolve;
+        ),
+        syn::parse_quote!(
+            use gitvane_core::stack_commands::{self as core};
+        ),
+        syn::parse_quote!(
+            use gitvane_core::stack_commands::*;
+        ),
+        syn::parse_quote!(
+            use gitvane_core::*;
+        ),
+    ];
+    for import in &shadowing {
+        assert!(shadows_core_engine(&import.tree));
+    }
+    let direct: syn::ItemUse = syn::parse_quote!(
+        use gitvane_core::review_drafts::resolve_review_draft_anchors;
+    );
+    assert!(!shadows_core_engine(&direct.tree));
 }
 
 #[test]

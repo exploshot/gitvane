@@ -66,7 +66,7 @@ fn run_local_checks_impl(
         }
     }
     let definitions = block_on(store.list_local_check_definitions(repository_identity.clone()))?;
-    let run = block_on(workspace_runtime::local_checks::run_local_checks(
+    let run = block_on(workspace_runtime::local_checks::run_local_check_suite(
         path,
         request.id.as_str(),
         request.expected_head_oid.as_str(),

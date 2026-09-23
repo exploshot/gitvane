@@ -15,13 +15,11 @@ const RANDOM_BYTES: usize = 16;
 const CREATE_OPERATION: &str = "create_local_check_worktree";
 const REMOVE_OPERATION: &str = "remove_local_check_worktree";
 const NON_BARE_REQUIRED: &str = "local checks require a non-bare repository";
-const PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 const MANAGED_ROOT_MODE: u32 = 0o700;
 const UNSAFE_MANAGED_ROOT: &str = "local check managed root is unsafe";
 
 #[must_use]
 pub struct LocalCheckWorktree {
-    repository_path: PathBuf,
     common_repository_path: PathBuf,
     path: PathBuf,
     name: String,
@@ -38,7 +36,8 @@ impl LocalCheckWorktree {
     }
 
     pub fn remove(self) -> Result<(), Error> {
-        let repository = open_repository(path_text(&self.repository_path, REMOVE_OPERATION)?)?;
+        let repository = Repository::open(&self.common_repository_path)
+            .map_err(|error| git_err(REMOVE_OPERATION, error))?;
         let worktree = repository
             .find_worktree(&self.name)
             .map_err(|error| git_err(REMOVE_OPERATION, error))?;
@@ -64,7 +63,6 @@ pub fn create_local_check_worktree(
     let common_repository_path = crate::repository::repository_identity(repo_path)?;
     let repository = Repository::open(&common_repository_path)
         .map_err(|error| git_err(CREATE_OPERATION, error))?;
-    let repository_path = common_repository_path.clone();
     let oid = Oid::from_str(head_oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
     repository.find_commit(oid).map_err(|error| git_err(CREATE_OPERATION, error))?;
     let mut random = [0_u8; RANDOM_BYTES];
@@ -134,13 +132,5 @@ pub fn create_local_check_worktree(
         .find_reference(&reference_name)
         .and_then(|mut reference| reference.delete())
         .map_err(|error| git_err(CREATE_OPERATION, error))?;
-    Ok(LocalCheckWorktree { repository_path, common_repository_path, path, name, directory })
-}
-
-fn path_text<'a>(path: &'a Path, operation: &'static str) -> Result<&'a str, Error> {
-    path.to_str().ok_or_else(|| Error::Repo {
-        operation,
-        path: Some(path.to_path_buf()),
-        detail: PATH_NOT_UTF8.to_owned(),
-    })
+    Ok(LocalCheckWorktree { common_repository_path, path, name, directory })
 }

@@ -233,7 +233,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 54] = [
     (MANAGED_REVIEW_DISPATCH_SOURCE, "initialize_git_network"),
     ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load"),
     ("../crates/workspace-runtime/src/local_checks.rs", "run_one"),
-    ("../crates/workspace-runtime/src/local_checks.rs", "run_local_checks"),
+    ("../crates/workspace-runtime/src/local_checks.rs", "run_local_check_suite"),
     // see NGG-304
     ("../crates/workspace-runtime/src/local_checks.rs", "execute_in_worktree"),
     // see NGG-285
@@ -259,7 +259,7 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 54] = [
     ("../crates/workspace-runtime/src/reads.rs", "graph_page"),
     ("../crates/workspace-runtime/src/mutations.rs", "dispatch_mutation"),
     // see NGG-304
-    ("../crates/workspace-runtime/src/mutations.rs", "merge_local_pull_request"),
+    ("../crates/workspace-runtime/src/mutations.rs", "merge_local_pull_request_mutation"),
     // see NGG-304
     ("../crates/workspace-runtime/src/mutations.rs", "merge_outcome"),
     // see NGG-304
@@ -292,12 +292,12 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 54] = [
     // see NGG-323
     ("src/local_pull_request_commands.rs", "advance_refusal"),
     // see NGG-304
-    ("src/local_pull_request_commands.rs", "record"),
+    ("src/local_pull_request_commands.rs", "local_pull_request_record"),
     // see NGG-304
     ("src/local_review_thread_commands.rs", "author"),
     ("src/local_review_thread_commands.rs", "dto_author"),
     ("src/local_review_thread_commands.rs", "dto_thread"),
-    ("src/local_review_thread_commands.rs", "refusal"),
+    ("src/local_review_thread_commands.rs", "review_thread_refusal"),
     ("src/local_review_thread_commands.rs", "mutation_outcome"),
     ("src/local_review_thread_commands.rs", "create_local_review_thread_impl"),
     ("src/local_review_thread_commands.rs", "reply_local_review_thread_impl"),

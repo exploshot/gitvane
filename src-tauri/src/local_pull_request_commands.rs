@@ -88,7 +88,7 @@ fn source(source: LocalPullRequestSource) -> String {
     }
 }
 
-fn record(
+fn local_pull_request_record(
     identity: LocalRepositoryIdentity,
     value: git_engine::LocalPullRequest,
 ) -> LocalPullRequestRecord {
@@ -190,7 +190,7 @@ fn create_local_pull_request_impl(
     };
     match git_engine::create_local_pull_request(path, &engine)? {
         git_engine::CreateLocalPullRequestOutcome::Created(value) => {
-            let record = record(identity, value);
+            let record = local_pull_request_record(identity, value);
             let projection = publish(writer, record.clone())?;
             Ok(LocalPullRequestCreateOutcome::Created { record, projection })
         }
@@ -223,7 +223,7 @@ fn open_local_pull_request_impl(
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
     match git_engine::open_local_pull_request(path, &id)? {
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
-            let record = record(identity, value);
+            let record = local_pull_request_record(identity, value);
             reconcile(writer, record.clone())?;
             Ok(LocalPullRequestOpenOutcome::Found { record })
         }
@@ -253,7 +253,7 @@ fn advance_local_pull_request_impl(
     };
     match git_engine::advance_local_pull_request_head(path, &engine)? {
         git_engine::AdvanceLocalPullRequestHeadOutcome::Advanced(value) => {
-            let record = record(identity, value);
+            let record = local_pull_request_record(identity, value);
             let projection = publish(writer, record.clone())?;
             Ok(LocalPullRequestAdvanceOutcome::Advanced { record, projection })
         }
@@ -273,8 +273,10 @@ fn list_local_pull_requests_impl(
     })?;
     match git_engine::list_local_pull_requests(path)? {
         git_engine::ListLocalPullRequestsOutcome::Listed(values) => {
-            let records =
-                values.into_iter().map(|value| record(identity.clone(), value)).collect::<Vec<_>>();
+            let records = values
+                .into_iter()
+                .map(|value| local_pull_request_record(identity.clone(), value))
+                .collect::<Vec<_>>();
             for record in &records {
                 reconcile(writer, record.clone())?;
             }
@@ -314,7 +316,7 @@ fn read_local_pull_request_diff_impl(
             })
         }
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
-            let record = record(identity, value);
+            let record = local_pull_request_record(identity, value);
             if record.revision_oid != expected {
                 return Ok(ReadLocalPullRequestDiffOutcome::Refused {
                     reason: LocalPullRequestDiffRefusal::Changed {

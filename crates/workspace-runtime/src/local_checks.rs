@@ -57,7 +57,7 @@ impl WorktreeAuthority for CheckAuthority {
     }
 }
 
-pub async fn run_local_checks(
+pub async fn run_local_check_suite(
     repo_path: &str,
     pr_id: &str,
     head_oid: &str,

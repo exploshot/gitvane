@@ -52,9 +52,8 @@ tree to execute this coverage check.
 
 `make verify` and `make verify-fast` probe CPU and memory inside Dagger for
 each run. Cargo jobs and concurrent lanes are bounded by both resources. The
-automatic budget keeps half the measured capacity free for other engine users.
-Container probes cannot see limits on a parent engine container; when those
-limits are unverified, automatic sizing uses one Cargo job and one lane.
+automatic budget reserves two CPUs and 2 GiB of memory for other engine users.
+The probe fails if CPU, memory, or cgroup measurements are unavailable.
 
 Set positive integers `GATE_CARGO_JOBS` and `GATE_LANES` in
 `.env.dagger.local` or pass them as Make variables to size a known shared

@@ -183,7 +183,7 @@ def observation(jobs, lanes):
         return int(match[1]) * 1024
 
     return {'observed_at_utc': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-            'engine_capacity_verified': False, 'ancestor_visibility': 'namespace_limited',
+            'ancestor_visibility': 'namespace_limited',
             'configured_cargo_jobs': jobs, 'configured_lane_concurrency': lanes,
             'visible_logical_cpus': os.cpu_count(), 'proc_processor_records': processors,
             'affinity': allowed,
@@ -193,11 +193,17 @@ def observation(jobs, lanes):
 
 def capacity():
     snapshot = observation(None, None)
+    group = snapshot['cgroup']
+    if group['status'] != 'observed':
+        raise ValueError('engine cgroup probe unavailable')
+    if any(control_value.get('status') in ('invalid', 'truncated', 'unavailable', 'permission_denied')
+           for level in group['levels'] for control_value in level.values()
+           if isinstance(control_value, dict)):
+        raise ValueError('engine cgroup control unavailable')
     cpu_candidates = [snapshot['visible_logical_cpus']]
     affinity = snapshot['affinity']
     if affinity['status'] == 'observed':
         cpu_candidates.append(affinity['count'])
-    group = snapshot['cgroup']
     quota_cores = group.get('tightest_visible_cpu_quota_cores')
     if quota_cores is not None:
         cpu_candidates.append(max(1, int(quota_cores)))
@@ -216,8 +222,7 @@ def capacity():
         raise ValueError('engine CPU count unavailable')
     if memory_bytes <= 0:
         raise ValueError('engine memory limit invalid')
-    return {'cpu_count': min(cpu_candidates), 'memory_bytes': memory_bytes,
-            'engine_capacity_verified': snapshot['engine_capacity_verified']}
+    return {'cpu_count': min(cpu_candidates), 'memory_bytes': memory_bytes}
 
 
 if __name__ == '__main__':

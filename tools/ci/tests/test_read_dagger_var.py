@@ -46,3 +46,11 @@ class ReadDaggerVarTests(unittest.TestCase):
             first.write_text('export GATE_CARGO_JOBS="2"\n')
             second.write_text('GATE_CARGO_JOBS=3\n')
             self.assertEqual(reader.read_variable('GATE_CARGO_JOBS', [first, second]), '3')
+
+    def test_unbalanced_quote_and_unreadable_file_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'env'
+            path.write_text('DOCKER_HOST="ssh://engine\n')
+            self.assertEqual(reader.read_variable('DOCKER_HOST', [path]), reader.INVALID)
+            path.write_bytes(b'DOCKER_HOST=\xff')
+            self.assertEqual(reader.read_variable('DOCKER_HOST', [path]), reader.INVALID)

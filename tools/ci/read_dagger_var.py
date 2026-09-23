@@ -16,13 +16,19 @@ def read_variable(name, files):
         path = Path(filename)
         if not path.is_file():
             continue
-        for line in path.read_text().splitlines():
+        try:
+            lines = path.read_text().splitlines()
+        except (OSError, UnicodeError):
+            return INVALID
+        for line in lines:
             match = assignment.fullmatch(line)
             if match is None:
                 if mention.match(line):
                     return INVALID
                 continue
             candidate = match.group(1)
+            if candidate.count("'") % 2 or candidate.count('"') % 2:
+                return INVALID
             if len(candidate) >= 2 and candidate[0] == candidate[-1] and candidate[0] in "'\"":
                 candidate = candidate[1:-1]
             if not candidate or any(character.isspace() for character in candidate):

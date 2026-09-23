@@ -29,7 +29,6 @@ const CONFIRM_COMMAND: &str = "confirm_stack_submission";
 const STACK_NOT_FOUND: &str = "stack is not present in the local store";
 const REPOSITORY_NOT_CACHED: &str = "bound provider repository is not cached";
 const PREFERRED_REMOTE: &str = "origin";
-const REMOTE_PUSH_URL: &str = "submission_remote_push_url";
 const CLOCK_OPERATION: &str = "stack_submission_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const SUBMISSION_REJECTED: &str = "stack submission stopped on a rejected write";
@@ -160,8 +159,8 @@ fn remote_name(
     stack: &Stack,
     repositories: &BoundRepositories,
 ) -> shared_errors::Result<String> {
-    let remotes = git_engine::list_remotes(repo_path)?;
     if repositories.is_empty() {
+        let remotes = git_engine::list_remotes(repo_path)?;
         return remotes
             .iter()
             .find(|remote| remote.name == PREFERRED_REMOTE)
@@ -169,23 +168,10 @@ fn remote_name(
             .map(|remote| remote.name.clone())
             .ok_or_else(|| stale(stack));
     }
-    let repository = git2::Repository::open(repo_path)
-        .map_err(|error| Error::Git { operation: REMOTE_PUSH_URL, detail: error.to_string() })?;
+    let remotes = git_engine::list_remote_push_urls(repo_path)?;
     let mut matches = Vec::new();
     for remote in &remotes {
-        let configured = repository.find_remote(&remote.name).map_err(|error| Error::Git {
-            operation: REMOTE_PUSH_URL,
-            detail: error.to_string(),
-        })?;
-        let push_url = configured.pushurl().map_err(|error| Error::Git {
-            operation: REMOTE_PUSH_URL,
-            detail: error.to_string(),
-        })?;
-        let url = match push_url {
-            Some(url) => url,
-            None => &remote.sanitized_url,
-        };
-        match providers::parse_remote_repository_identity(url) {
+        match providers::parse_remote_repository_identity(&remote.sanitized_url) {
             Ok(identity)
                 if repositories.values().all(|bound| {
                     bound.host == identity.host() && bound.full_path == identity.full_path()

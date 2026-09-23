@@ -15,7 +15,7 @@ use common::{
 use git2::Oid;
 use git_engine::{
     capture_remote_tracking_snapshot, delete_remote_branch, delete_remote_branch_with_checkpoint,
-    fetch_remote, fetch_remote_with_checkpoint, list_remotes, push_branch,
+    fetch_remote, fetch_remote_with_checkpoint, list_remote_push_urls, list_remotes, push_branch,
     push_branch_with_checkpoint, CredentialRequest, CredentialSource, DeleteRemoteBranchRequest,
     FetchRequest, GitCredential, PushRequest, RemoteTrackingSnapshotOutcome,
     TransportCheckpointPhase,
@@ -64,6 +64,11 @@ const FETCH_CONFIG_KEY: &str = "remote.upstream.fetch";
 const FIND_LOCAL_BRANCH_OPERATION: &str = "find_local_branch";
 const CHECKPOINT_REFUSAL: &str = "lease fence rejected transport publication";
 const NON_TRACKING_REFERENCE: &str = "refs/heads/main";
+const PUSH_URL_FIXTURE: &str = "remotes-push-url-list";
+const PUSH_URL_REMOTE_COUNT: usize = 2;
+const PUSH_URL_CONFIG_KEY: &str = "remote.origin.pushurl";
+const PUSH_URL_WITH_USERINFO: &str = "https://push-user:push-token@example.test/org/push.git";
+const SANITIZED_PUSH_URL: &str = "https://example.test/org/push.git";
 
 #[derive(Default)]
 struct CountingCredentialSource {
@@ -128,6 +133,26 @@ fn list_remotes_reports_the_configured_origin() {
     assert_eq!(origin.name, ORIGIN);
     assert_eq!(
         std::fs::canonicalize(&origin.sanitized_url).unwrap(),
+        fixture.remote.path().canonicalize().unwrap()
+    );
+}
+
+#[test]
+fn list_remote_push_urls_uses_push_url_or_fetch_url_and_sanitizes_userinfo() {
+    let fixture = BareRemoteFixture::new(PUSH_URL_FIXTURE);
+    let remote_path = fixture.remote.path().to_str().unwrap();
+    fixture.local.remote(UPSTREAM, remote_path).unwrap();
+    let mut config = fixture.local.config().unwrap();
+    config.set_str(PUSH_URL_CONFIG_KEY, PUSH_URL_WITH_USERINFO).unwrap();
+
+    let remotes = list_remote_push_urls(repo_path(&fixture)).unwrap();
+
+    assert_eq!(remotes.len(), PUSH_URL_REMOTE_COUNT);
+    let origin = remotes.iter().find(|remote| remote.name == ORIGIN).unwrap();
+    assert_eq!(origin.sanitized_url, SANITIZED_PUSH_URL);
+    let upstream = remotes.iter().find(|remote| remote.name == UPSTREAM).unwrap();
+    assert_eq!(
+        std::fs::canonicalize(&upstream.sanitized_url).unwrap(),
         fixture.remote.path().canonicalize().unwrap()
     );
 }

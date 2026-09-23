@@ -77,6 +77,12 @@ pub use shared_types::{
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemotePushUrl {
+    pub name: String,
+    pub sanitized_url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemoteTrackingSnapshot {
     pub remote_ref_name: String,
     pub sanitized_remote_url: String,
@@ -210,6 +216,23 @@ pub fn list_remotes(repo_path: &str) -> Result<Vec<RemoteEntry>, Error> {
         entries.push(RemoteEntry {
             name: name.to_string(),
             sanitized_url: url_without_userinfo(fetch_url(&remote)?),
+        });
+    }
+    Ok(entries)
+}
+
+pub fn list_remote_push_urls(repo_path: &str) -> Result<Vec<RemotePushUrl>, Error> {
+    let repo = open_repository(repo_path)?;
+    let names = repo.remotes().map_err(|err| git_err(OP_REMOTES, err))?;
+    let mut entries = Vec::with_capacity(names.len());
+    for name in names.iter() {
+        let name = name
+            .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_NAME.to_string() })?
+            .ok_or_else(|| Error::Validation { reason: INVALID_REMOTE_NAME.to_string() })?;
+        let remote = repo.find_remote(name).map_err(|err| git_err(OP_FIND_REMOTE, err))?;
+        entries.push(RemotePushUrl {
+            name: name.to_string(),
+            sanitized_url: url_without_userinfo(push_url(&remote)?),
         });
     }
     Ok(entries)

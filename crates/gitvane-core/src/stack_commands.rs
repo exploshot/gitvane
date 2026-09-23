@@ -22,6 +22,12 @@ pub struct StackServices {
     pub new_journal: fn(Arc<store::SqlStore>, String) -> Box<dyn git_engine::StackOperationJournal>,
 }
 
+pub struct StackExecutionScope<'a> {
+    pub services: &'a StackServices,
+    pub store: Arc<store::SqlStore>,
+    pub canonical: PathBuf,
+}
+
 pub trait StackJobContext {
     fn cancellation_requested(&self) -> shared_errors::Result<bool>;
     fn complete_safe_point_cancellation(&self) -> shared_errors::Result<()>;
@@ -331,16 +337,14 @@ pub fn preview_stack_restack_impl(
 }
 
 pub fn apply_stack_restack_impl(
-    services: &StackServices,
-    store: Arc<store::SqlStore>,
-    _repo_path: String,
+    scope: StackExecutionScope<'_>,
     stack: Stack,
     preview: StackPreview,
     job: JobId,
     cancellation: &'static dyn StackRestackCancellationSource,
-    canonical: PathBuf,
     job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<StackOperation> {
+    let StackExecutionScope { services, store, canonical } = scope;
     check_not_cancelled(job_context, &job)?;
     let workspace = restack_workspace(&canonical)?;
     verify_stack_repository_identity(
@@ -408,15 +412,13 @@ pub fn apply_stack_restack_impl(
 }
 
 pub fn continue_stack_restack_impl(
-    services: &StackServices,
-    store: Arc<store::SqlStore>,
-    _repo_path: String,
+    scope: StackExecutionScope<'_>,
     operation_id: String,
     branch_name: String,
     job: JobId,
-    canonical: PathBuf,
     job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<StackOperation> {
+    let StackExecutionScope { services, store, canonical } = scope;
     check_not_cancelled(job_context, &job)?;
     let workspace = restack_workspace(&canonical)?;
     let operation = load_stack_operation(
@@ -459,15 +461,13 @@ pub fn continue_stack_restack_impl(
 }
 
 pub fn skip_stack_restack_node_impl(
-    services: &StackServices,
-    store: Arc<store::SqlStore>,
-    _repo_path: String,
+    scope: StackExecutionScope<'_>,
     operation_id: String,
     branch_name: String,
     job: JobId,
-    canonical: PathBuf,
     job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<StackOperation> {
+    let StackExecutionScope { services, store, canonical } = scope;
     check_not_cancelled(job_context, &job)?;
     let workspace = restack_workspace(&canonical)?;
     let operation = load_stack_operation(
@@ -675,15 +675,12 @@ pub fn preview_stack_import_impl(
 }
 
 pub fn confirm_stack_import_impl(
-    services: &StackServices,
-    store: Arc<store::SqlStore>,
-    _repo_path: String,
+    scope: StackExecutionScope<'_>,
     tool: ForeignStackTool,
     preview: StackImportPreview,
     choices: Vec<StackMembershipChoice>,
-    canonical: PathBuf,
-    _job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<StackImportOutcome> {
+    let StackExecutionScope { services, store, canonical } = scope;
     let workspace = restack_workspace(&canonical)?;
     let existing_stacks = stacks_for_repository(services, &store, &workspace.repository_identity)?;
     let request = git_engine::ForeignStackImportRequest {
@@ -850,17 +847,15 @@ pub fn detect_stack_merge_impl(
 }
 
 pub fn reparent_stack_onto_merged_upstream_impl(
-    services: &StackServices,
-    store: Arc<store::SqlStore>,
+    scope: StackExecutionScope<'_>,
     repo_path: String,
     stack_id: String,
     edge: StackEdge,
     upstream_branch: String,
     recorded_parent_tip_oid: String,
     detection: StackMergeDetection,
-    canonical: PathBuf,
-    _job_context: &dyn StackJobContext,
 ) -> shared_errors::Result<Stack> {
+    let StackExecutionScope { services, store, canonical } = scope;
     let target = repo_path.clone();
     let repository_identity = restack_workspace(&canonical)?.repository_identity;
     let existing =

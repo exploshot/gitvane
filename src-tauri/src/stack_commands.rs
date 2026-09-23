@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gitvane_core::stack_commands::StackServices;
+use gitvane_core::stack_commands::{StackExecutionScope, StackServices};
 use shared_errors::Error;
 use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
@@ -128,7 +128,6 @@ pub async fn apply_stack_restack_impl(
     job: JobId,
     cancellation: &'static dyn StackRestackCancellationSource,
 ) -> Result<StackOperation, IpcError> {
-    let target = repo_path.clone();
     let job_marker = job.clone();
     dispatch::run_resumable_repository_stack_mutation(
         route,
@@ -136,14 +135,11 @@ pub async fn apply_stack_restack_impl(
         Some(job),
         move |canonical, job_context| {
             gitvane_core::stack_commands::apply_stack_restack_impl(
-                &STACK_SERVICES,
-                store,
-                target,
+                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 stack,
                 preview,
                 job_marker,
                 cancellation,
-                canonical,
                 &job_context,
             )
         },
@@ -159,7 +155,6 @@ pub async fn continue_stack_restack_impl(
     branch_name: String,
     job: JobId,
 ) -> Result<StackOperation, IpcError> {
-    let target = repo_path.clone();
     let job_marker = job.clone();
     dispatch::run_repository_stack_mutation(
         route,
@@ -167,13 +162,10 @@ pub async fn continue_stack_restack_impl(
         Some(job),
         move |canonical, job_context| {
             gitvane_core::stack_commands::continue_stack_restack_impl(
-                &STACK_SERVICES,
-                store,
-                target,
+                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 operation_id,
                 branch_name,
                 job_marker,
-                canonical,
                 &job_context,
             )
         },
@@ -189,7 +181,6 @@ pub async fn skip_stack_restack_node_impl(
     branch_name: String,
     job: JobId,
 ) -> Result<StackOperation, IpcError> {
-    let target = repo_path.clone();
     let job_marker = job.clone();
     dispatch::run_repository_stack_mutation(
         route,
@@ -197,13 +188,10 @@ pub async fn skip_stack_restack_node_impl(
         Some(job),
         move |canonical, job_context| {
             gitvane_core::stack_commands::skip_stack_restack_node_impl(
-                &STACK_SERVICES,
-                store,
-                target,
+                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 operation_id,
                 branch_name,
                 job_marker,
-                canonical,
                 &job_context,
             )
         },
@@ -407,21 +395,16 @@ pub async fn confirm_stack_import_impl(
     preview: StackImportPreview,
     choices: Vec<StackMembershipChoice>,
 ) -> Result<StackImportOutcome, IpcError> {
-    let target = repo_path.clone();
     dispatch::run_repository_stack_mutation(
         None,
         repo_path,
         None,
         move |canonical, _context| -> shared_errors::Result<StackImportOutcome> {
             gitvane_core::stack_commands::confirm_stack_import_impl(
-                &STACK_SERVICES,
-                store,
-                target,
+                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 tool,
                 preview,
                 choices,
-                canonical,
-                &_context,
             )
         },
     )
@@ -580,16 +563,13 @@ pub async fn reparent_stack_onto_merged_upstream_impl(
         None,
         move |canonical, _context| -> shared_errors::Result<Stack> {
             gitvane_core::stack_commands::reparent_stack_onto_merged_upstream_impl(
-                &STACK_SERVICES,
-                store,
+                StackExecutionScope { services: &STACK_SERVICES, store, canonical },
                 target,
                 stack_id,
                 edge,
                 upstream_branch,
                 recorded_parent_tip_oid,
                 detection,
-                canonical,
-                &_context,
             )
         },
     )

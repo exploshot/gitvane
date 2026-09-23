@@ -94,11 +94,7 @@ impl<'p> Anchors<'p> {
         branch_name: &str,
         fork: Oid,
     ) -> Result<Option<Oid>, Error> {
-        if fork == self.trunk_tip
-            || repository
-                .graph_descendant_of(self.trunk_tip, fork)
-                .map_err(|err| git_err(OPERATION, err))?
-        {
+        if fork == self.trunk_tip {
             return Ok(None);
         }
         let split = match repository.merge_base(fork, self.trunk_tip) {
@@ -106,10 +102,19 @@ impl<'p> Anchors<'p> {
             Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
             Err(err) => return Err(git_err(OPERATION, err)),
         };
+        let detection_fork = if split == fork {
+            let commit = repository.find_commit(fork).map_err(|err| git_err(OPERATION, err))?;
+            if commit.parent_count() == 0 {
+                return Ok(None);
+            }
+            commit.parent_id(0).map_err(|err| git_err(OPERATION, err))?
+        } else {
+            split
+        };
         let fork_oid = fork.to_string();
         let detection = match self.detector.detect(
             &fork_oid,
-            &split.to_string(),
+            &detection_fork.to_string(),
             &self.trunk_tip.to_string(),
             StackMergeProviderHint::Unknown,
         ) {

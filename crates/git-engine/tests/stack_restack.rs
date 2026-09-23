@@ -176,6 +176,7 @@ const MERGED_AND_UNMERGED_LAYERS: usize = 2;
 const REBASE_LANDING_MARKER_FILE: &str = "landing-marker.txt";
 const REBASE_LANDING_MARKER_CONTENT: &str = "external landing marker\n";
 const REBASE_LANDING_MARKER_MESSAGE: &str = "external merge commit marker";
+const ANCHOR_MERGE_COMMIT_MESSAGE: &str = "merge upstream branch";
 const FULL_REBASE_PR3_REVERT_CONTENT: &str = "a-pr2\nb\nc\nd\ne\n";
 const FULL_REBASE_TRUNK_TAIL_CONTENT: &str = "a-pr2\nb\nc\nd\ne-trunk\n";
 const FULL_REBASE_TRUNK_TAIL_MESSAGE: &str = "trunk further edits e";
@@ -1305,7 +1306,13 @@ fn partially_merged_anchor_fixture(
 
 // NGG-404: rebase both layers onto an independent landing commit.
 // NGG-460: the untouched landing base exercises NotMerged.
-fn rebased_or_untouched_anchor_fixture(name: &str, rebase_merged: bool) -> Scenario {
+enum AnchorLanding {
+    RebaseMerged,
+    MergeCommitMerged,
+    Untouched,
+}
+
+fn anchor_landing_fixture(name: &str, landing: AnchorLanding) -> Scenario {
     let fixture = BareRemoteFixture::new(name);
     let start = fixture.local.refname_to_id(MAIN_REF).unwrap();
     let root = commit_file(&fixture.local, start, TRACKED_FILE, ROOT_CONTENT, ROOT_MESSAGE);
@@ -1331,11 +1338,15 @@ fn rebased_or_untouched_anchor_fixture(name: &str, rebase_merged: bool) -> Scena
         REBASE_LANDING_MARKER_CONTENT,
         REBASE_LANDING_MARKER_MESSAGE,
     );
-    let landing_branch_head = if rebase_merged {
-        let landing_first_layer = expected_rewrite(&fixture.local, landing_base, first_layer);
-        expected_rewrite(&fixture.local, landing_first_layer, branch_head)
-    } else {
-        landing_base
+    let landing_branch_head = match landing {
+        AnchorLanding::RebaseMerged => {
+            let landing_first_layer = expected_rewrite(&fixture.local, landing_base, first_layer);
+            expected_rewrite(&fixture.local, landing_first_layer, branch_head)
+        }
+        AnchorLanding::MergeCommitMerged => {
+            join_commit(&fixture.local, landing_base, branch_head, ANCHOR_MERGE_COMMIT_MESSAGE)
+        }
+        AnchorLanding::Untouched => landing_base,
     };
     let trunk_tip = commit_file(
         &fixture.local,
@@ -3311,7 +3322,8 @@ fn a_partially_rebased_upstream_declines_the_anchor_that_would_discard_the_repla
 
 #[test]
 fn a_fully_rebased_upstream_is_not_accepted_as_a_synthetic_anchor() {
-    let scenario = rebased_or_untouched_anchor_fixture("restack-anchor-full-rebase", true);
+    let scenario =
+        anchor_landing_fixture("restack-anchor-full-rebase", AnchorLanding::RebaseMerged);
     let repo = scenario.repo();
     let (fork, split, detection) = detection_synthetic_anchor_would_see(&scenario);
     let population = branch_range_len(repo, fork, split, scenario.trunk);
@@ -3361,8 +3373,65 @@ fn a_fully_rebased_upstream_is_not_accepted_as_a_synthetic_anchor() {
 }
 
 #[test]
+fn a_merge_commit_merged_upstream_declines_the_synthetic_anchor() {
+    let scenario =
+        anchor_landing_fixture("restack-anchor-merge-commit", AnchorLanding::MergeCommitMerged);
+    let repo = scenario.repo();
+    let fork = fork_of(&scenario, PR3_BRANCH);
+    let merge_commit = repo.find_commit(scenario.trunk).unwrap().parent(0).unwrap();
+    assert_eq!(merge_commit.parent_count(), 2);
+    assert_eq!(merge_commit.parent_id(1).unwrap(), fork);
+    assert_eq!(repo.merge_base(fork, scenario.trunk).unwrap(), fork);
+    let detection_fork = repo.find_commit(fork).unwrap().parent_id(0).unwrap();
+    let detection =
+        StackMergeDetector::open(scenario.repo_path(), STACK_RESTACK_MAX_REPLAY_COMMITS)
+            .unwrap()
+            .detect(
+                &fork.to_string(),
+                &detection_fork.to_string(),
+                &scenario.trunk.to_string(),
+                StackMergeProviderHint::Unknown,
+            )
+            .unwrap();
+    assert_eq!(
+        detection,
+        StackMergeDetection::Merged {
+            merge_kind: StackMergeKind::MergeCommit,
+            matched: Vec::new()
+        }
+    );
+
+    let preview = scenario.preview();
+    assert!(!scenario.validated.ordered_nodes().is_empty());
+    assert_eq!(scenario.validated.ordered_nodes().len(), ANCHOR_BRANCHES.len());
+    assert_eq!(preview.nodes.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::NeedsResolution);
+    let collapse = node(&preview, PR3_BRANCH)
+        .merge_base_collapse
+        .as_ref()
+        .expect("the merge commit decline must reach the preview");
+    assert_eq!(
+        collapse.anchor_verdict,
+        StackSyntheticAnchorVerdict::DeclinedUpstreamMergeCommitMerged
+    );
+    assert_eq!(collapse.fork_oid, fork.to_string());
+    assert_eq!(collapse.graph_merge_base_oid, fork.to_string());
+    assert_eq!(collapse.recovered_anchor_oid, None);
+
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert_eq!(paused(&operation).len(), ONE_PAUSE);
+    assert_eq!(operation.merge_base_collapses.len(), ONE_PAUSE);
+    assert_eq!(
+        collapse_of(&operation, PR3_BRANCH).map(|collapse| collapse.anchor_verdict),
+        Some(StackSyntheticAnchorVerdict::DeclinedUpstreamMergeCommitMerged)
+    );
+    scenario.assert_refs_at_originals();
+}
+
+#[test]
 fn an_untouched_upstream_has_no_synthetic_anchor_decline() {
-    let scenario = rebased_or_untouched_anchor_fixture("restack-anchor-not-merged", false);
+    let scenario = anchor_landing_fixture("restack-anchor-not-merged", AnchorLanding::Untouched);
     let (fork, split, detection) = detection_synthetic_anchor_would_see(&scenario);
     let population = branch_range_len(scenario.repo(), fork, split, scenario.trunk);
     assert!(population >= ONE_PAUSE);

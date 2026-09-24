@@ -1546,6 +1546,74 @@ fn every_registered_command_resolves_to_the_module_that_defines_it() {
 }
 
 #[test]
+fn provider_link_sql_write_is_declared_after_git_read_dispatch() {
+    let universe = universe();
+    assert!(universe.registered.len() >= REGISTERED_COMMAND_FLOOR);
+    let (_, command) = universe
+        .commands
+        .get("resolve_repository_provider_link")
+        .expect("provider link command must be registered");
+    let mut command_calls = OrderedReadCalls::default();
+    command_calls.visit_block(command);
+    assert_eq!(
+        command_calls
+            .calls
+            .iter()
+            .filter(|call| *call == "run_repository_identity_operation")
+            .count(),
+        1
+    );
+    assert_eq!(
+        command_calls.calls.iter().filter(|call| *call == "run_persistence_write").count(),
+        1
+    );
+    assert_eq!(
+        command_calls.calls.iter().filter(|call| *call == "resolve_forward_link").count(),
+        1
+    );
+    let git_read = command_calls
+        .calls
+        .iter()
+        .position(|call| call == "run_repository_identity_operation")
+        .expect("git read dispatch must exist");
+    let sql_write = command_calls
+        .calls
+        .iter()
+        .position(|call| call == "run_persistence_write")
+        .expect("SQL write declaration must exist");
+    assert!(git_read < sql_write);
+
+    let core = parse("../crates/gitvane-core/src/repository_provider_links.rs");
+    let functions: BTreeMap<_, _> = core
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) => Some((function.sig.ident.to_string(), function)),
+            _ => None,
+        })
+        .collect();
+    assert!(functions.len() > 2);
+    let forward = functions.get("resolve_forward_link").expect("forward resolver must exist");
+    let writer = functions.get("persist_forward_link").expect("forward writer must exist");
+    let mut forward_calls = OrderedReadCalls::default();
+    forward_calls.visit_block(&forward.block);
+    assert_eq!(
+        forward_calls.calls.iter().filter(|call| *call == "persist_forward_link").count(),
+        1
+    );
+    let mut writer_calls = OrderedReadCalls::default();
+    writer_calls.visit_block(&writer.block);
+    assert_eq!(
+        writer_calls
+            .calls
+            .iter()
+            .filter(|call| *call == "persist_repository_provider_link")
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let universe = universe();
     let helpers = engine_helper_names();

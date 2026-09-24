@@ -8,6 +8,7 @@ pub use jobs::{GitScheduler, JobContext, MutationInterruption, SchedulerLimits};
 use serde::Serialize;
 use shared_types::endpoint::{parse_repository_endpoint, REMOTE_SCHEME};
 use shared_types::{JobCancelRequest, JobId, JobProgress, RepositoryEndpoint, RepositoryIdentity};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use workspace_runtime::repository_scope::RepositoryAdmission;
@@ -114,6 +115,12 @@ where
 {
     require_read_kind(kind)?;
     scheduler().run(kind, None, None, move |_| operation()).await
+}
+
+pub async fn run_persistence_write<T>(
+    operation: impl Future<Output = shared_errors::Result<T>>,
+) -> Result<T, IpcError> {
+    operation.await.map_err(IpcError::from)
 }
 
 #[derive(Serialize)]

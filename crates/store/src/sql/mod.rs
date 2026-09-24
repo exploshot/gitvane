@@ -166,10 +166,11 @@ pub use store::{
     replace_current_review_comparison, review_density, save_review_analysis, save_review_draft,
     seed_default_presets, seed_default_presets_once, set_review_density, set_review_node_expanded,
     snapshot_review_publication, transition_review_draft_state,
-    upsert_local_pull_request_projection, upsert_provider_account, upsert_provider_repository,
-    upsert_pull_request, upsert_repository, upsert_saved_pr_view, upsert_saved_pr_view_for_account,
-    upsert_worktree,
+    upsert_local_pull_request_projection, upsert_provider_account, upsert_pull_request,
+    upsert_saved_pr_view, upsert_saved_pr_view_for_account, upsert_worktree,
 };
+#[cfg(feature = "test-fixtures")]
+pub use store::{upsert_provider_repository, upsert_repository};
 pub use tables::{
     CONDITIONAL_REQUEST_VALIDATOR_TABLE, DRAFT_COMMENT_TABLE, LOCAL_PULL_REQUEST_PROJECTION_TABLE,
     PROVIDER_ACCOUNT_TABLE, PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE, PROVIDER_ACCOUNT_TEAM_TABLE,

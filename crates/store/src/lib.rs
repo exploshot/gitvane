@@ -150,12 +150,11 @@ pub use sql::{
     set_pr_inbox_last_used_filter, set_review_density, set_review_node_expanded, sidecar_path,
     snapshot_review_publication, sql_database_path, transition_review_draft_state,
     unsupported_predicate, unsupported_predicate_error, upsert_conditional_validator,
-    upsert_local_pull_request_projection, upsert_provider_account, upsert_provider_repository,
-    upsert_pull_request, upsert_repository, upsert_saved_pr_inbox_filter, upsert_saved_pr_view,
-    upsert_saved_pr_view_for_account, upsert_worktree, validate_body_field,
-    validate_local_check_definition, validate_supported, validate_text_field, AnchorState,
-    CommitOid, CredentialReference, DefaultPresetSeed, DiffSide, DraftCommentRecord,
-    HeadReconciliation, LocalDirectoryPath, LocalPullRequestProjectionRecord,
+    upsert_local_pull_request_projection, upsert_provider_account, upsert_pull_request,
+    upsert_saved_pr_inbox_filter, upsert_saved_pr_view, upsert_saved_pr_view_for_account,
+    upsert_worktree, validate_body_field, validate_local_check_definition, validate_supported,
+    validate_text_field, AnchorState, CommitOid, CredentialReference, DefaultPresetSeed, DiffSide,
+    DraftCommentRecord, HeadReconciliation, LocalDirectoryPath, LocalPullRequestProjectionRecord,
     PrInboxLastUsedFilterRecord, PresetSeedOutcome, ProviderAccountRecord,
     ProviderAccountRegistration, ProviderAccountTeamRefresh, ProviderHost,
     ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestCacheCursor,
@@ -236,6 +235,8 @@ pub use sql::{
     STACK_PROVIDER_BINDING_TABLE, STACK_TABLE, SUBMISSION_STACK_STEP_ACTION_VERSION,
     TRANSITION_STACK_OPERATION, WRITE_STACK_OPERATION,
 };
+#[cfg(feature = "test-fixtures")]
+pub use sql::{upsert_provider_repository, upsert_repository};
 
 mod issue_tracker;
 pub use issue_tracker::{

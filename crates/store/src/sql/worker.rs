@@ -458,6 +458,7 @@ impl SqlStore {
         self.call(move |connection| store::set_review_node_expanded(connection, &request)).await
     }
 
+    #[cfg(feature = "test-fixtures")]
     pub async fn upsert_repository(&self, record: RepositoryRecord) -> Result<()> {
         self.call(move |connection| store::upsert_repository(connection, &record)).await
     }
@@ -524,6 +525,7 @@ impl SqlStore {
         .await
     }
 
+    #[cfg(feature = "test-fixtures")]
     pub async fn upsert_provider_repository(&self, record: ProviderRepositoryRecord) -> Result<()> {
         self.call(move |connection| store::upsert_provider_repository(connection, &record)).await
     }

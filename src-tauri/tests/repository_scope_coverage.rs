@@ -229,7 +229,7 @@ const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 54] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 56] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -247,6 +247,10 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 54] = [
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
     // see NGG-291
     ("../crates/workspace-runtime/src/clone_operation.rs", "run_clone_job"),
+    // see NGG-367
+    ("../crates/workspace-runtime/src/clone_operation.rs", "CloneJobRegistry::start_with_run"),
+    // see NGG-367
+    ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load_with"),
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "break_agent_lease"),
     // see NGG-243
@@ -860,8 +864,19 @@ impl EngineScan {
     fn of_body(signature: &Signature, block: &Block) -> Self {
         let mut scan =
             Self { engine_bindings: engine_typed_parameters(signature), ..Self::default() };
+        scan.scan_generic_bounds(signature);
         scan.visit_block(block);
         scan
+    }
+
+    // see NGG-367
+    fn scan_generic_bounds(&mut self, signature: &Signature) {
+        self.visit_generics(&signature.generics);
+        for input in &signature.inputs {
+            if let FnArg::Typed(pat_type) = input {
+                ArgumentPositionImplTrait { scan: &mut *self }.visit_type(&pat_type.ty);
+            }
+        }
     }
 
     fn of_signature(signature: &Signature) -> Self {
@@ -888,6 +903,16 @@ impl EngineScan {
         self.dispatches |= nested.dispatches;
         self.calls.extend(nested.calls);
         self.expanding_helpers.remove(name);
+    }
+}
+
+struct ArgumentPositionImplTrait<'a> {
+    scan: &'a mut EngineScan,
+}
+
+impl<'ast> Visit<'ast> for ArgumentPositionImplTrait<'_> {
+    fn visit_type_impl_trait(&mut self, bound: &'ast syn::TypeImplTrait) {
+        self.scan.visit_type_impl_trait(bound);
     }
 }
 
@@ -2068,6 +2093,51 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
         "these engine-reaching helpers are ambiguous or absent: {ambiguous:?}; this audit \
          recognises calls by name and requires exactly one definition for every helper"
     );
+}
+
+// see NGG-367
+#[test]
+fn engine_scan_attributes_generic_bounds_and_where_clauses_to_the_enclosing_fn() {
+    let source: File = match syn::parse_str(
+        r#"
+        fn where_clause_site<F>(run: F)
+        where
+            F: FnOnce(git_engine::CloneProcess),
+        {
+        }
+        fn inline_bound_site<F: FnOnce(git_engine::CloneProcess)>(run: F) {}
+        fn impl_trait_site(run: impl FnOnce(git_engine::CloneProcess)) {}
+        impl Registry {
+            fn method_site<F>(&self, run: F)
+            where
+                F: FnOnce(git_engine::CloneProcess) + Send + 'static,
+            {
+            }
+        }
+        fn forwarded_capability(credentials: std::sync::Arc<dyn git_engine::CredentialSource>) {}
+        fn engine_free<F>(run: F)
+        where
+            F: FnOnce(String),
+        {
+        }
+        "#,
+    ) {
+        Ok(source) => source,
+        Err(error) => panic!("the inline scanner fixture must parse: {error}"),
+    };
+    let file = "inline_fixture.rs";
+    let mut library = LibraryScan::default();
+    ModuleScan { file: file.to_owned(), enclosing: Vec::new(), library: &mut library }
+        .visit_file(&source);
+
+    assert_eq!(library.definitions.len(), 6, "the scanner must visit every fixture function");
+    let expected: BTreeSet<(String, String)> =
+        ["where_clause_site", "inline_bound_site", "impl_trait_site", "Registry::method_site"]
+            .into_iter()
+            .map(|function| (file.to_owned(), function.to_owned()))
+            .collect();
+    assert_eq!(library.sites.len(), 4, "expected four generic engine sites");
+    assert_eq!(library.sites, expected);
 }
 
 fn match_scrutinee_call_name(expr: &Expr) -> Option<String> {

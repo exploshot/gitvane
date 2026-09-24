@@ -20,9 +20,11 @@ import { useConflictStore } from '@/stores/conflict'
 
 const props = withDefaults(defineProps<{
   repoPath: string | null
+  scopeRepoPath?: string | null
+  sourceWorktreePath?: string | null
   ourLabel?: string | null
   theirLabel?: string | null
-}>(), { ourLabel: null, theirLabel: null })
+}>(), { scopeRepoPath: null, sourceWorktreePath: null, ourLabel: null, theirLabel: null })
 
 const store = useConflictStore()
 const {
@@ -56,12 +58,13 @@ function mergedFor(path: string): string {
   return text === undefined ? '' : text
 }
 
-watch(() => props.repoPath, (repoPath) => {
+watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath] as const, ([repoPath, scopeRepoPath, sourceWorktreePath]) => {
   if (repoPath === null) {
     store.reset()
     return
   }
-  void store.loadConflicts(repoPath)
+  void store.loadConflicts(repoPath, null, scopeRepoPath === null || sourceWorktreePath === null
+    ? null : { repoPath: scopeRepoPath, sourceWorktreePath })
 }, { immediate: true })
 </script>
 

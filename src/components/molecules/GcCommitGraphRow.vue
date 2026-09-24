@@ -256,7 +256,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
         :aria-label="GRAPH_REF_MENU_COPY.trigger(entries.length)"
         class="flex min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
         @click="onTriggerClick" @keydown="onTriggerKeydown" @focus="onTriggerFocus" @blur="hoverBlocked = false" @mouseenter="onTriggerEnter" @mouseleave="onTriggerLeave">
-        <span v-for="branch in refs.slice(0, GRAPH_REF_PREVIEW_LIMIT)" :key="branch.fullName" class="min-w-0 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" /></span>
+        <span v-for="branch in refs.slice(0, GRAPH_REF_PREVIEW_LIMIT)" :key="branch.fullName" class="min-w-0 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" /></span>
         <span v-if="refs.length > GRAPH_REF_PREVIEW_LIMIT" class="shrink-0 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - GRAPH_REF_PREVIEW_LIMIT) }}</span>
       </button>
     </span>

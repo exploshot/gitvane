@@ -32,9 +32,11 @@ import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBM
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
+import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
+import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import type { StashLoadState } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
+import type { BranchRef, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   collapsed?: boolean
@@ -93,6 +95,7 @@ const emit = defineEmits<{
 }>()
 
 const store = useRepositoryStore()
+const integration = useBranchIntegrationStore()
 const workspace = useWorkspaceStore()
 const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
@@ -109,6 +112,38 @@ const worktreeOpenFailure = ref<string | null>(null)
 const worktreeBusy = computed(() => preparingRemoval.value || worktreeLoadState.value === 'loading' || worktreeMutationPending.value
   || actionPending.value || confirmationState.value !== null)
 const { query: explorerQuery, pinned, branches, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
+function worktreeBranch(name: string | null): BranchRef | null {
+  return name === null ? null : localBranches.value.find(branch => branch.name === name) ?? null
+}
+function worktreeValid(name: string | null): boolean {
+  const branch = worktreeBranch(name)
+  return branch !== null && integration.validTarget(branch.fullName)
+}
+function worktreeCandidate(name: string | null) {
+  const branch = worktreeBranch(name)
+  return branch === null ? null : integration.candidate(branch.fullName)
+}
+function startWorktreeDrag(event: DragEvent, name: string | null): void {
+  const branch = worktreeBranch(name)
+  if (branch === null) { event.preventDefault(); return }
+  event.stopPropagation()
+  event.dataTransfer?.setData(BRANCH_DRAG_MIME, BRANCH_DRAG_MARKER)
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+  void integration.start(branch)
+}
+function overWorktree(event: DragEvent, name: string | null): void {
+  const branch = worktreeBranch(name)
+  if (branch === null || integration.candidate(branch.fullName) === null) return
+  event.preventDefault()
+  event.stopPropagation()
+}
+function dropWorktree(event: DragEvent, name: string | null): void {
+  const branch = worktreeBranch(name)
+  if (branch === null || integration.candidate(branch.fullName) === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  void integration.drop(branch.fullName)
+}
 watch(() => props.query, value => { if (value !== explorerQuery.value) explorerQuery.value = value }, { immediate: true })
 watch(explorerQuery, value => emit('update:query', value))
 const treesOpen = ref(true)
@@ -375,7 +410,13 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
             <p v-else-if="worktreeError" role="alert" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">{{ worktreeError.message }}</p>
             <p v-else-if="trees.length === 0" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ REPOSITORY_COPY.noWorktrees }}</p>
             <GcContextMenu v-for="tree in trees" :key="tree.row.worktree.path" :actions="worktreeContextActions(tree)" @select="chooseWorktreeAction($event, tree.row)">
-              <div data-ui="explorer-worktree" class="border-b border-bd px-gc-4 py-gc-5">
+              <div data-ui="explorer-worktree" class="border-b border-bd px-gc-4 py-gc-5"
+                :title="worktreeCandidate(tree.row.worktree.branchName)?.blockedReason ?? undefined"
+                :draggable="worktreeBranch(tree.row.worktree.branchName) !== null"
+                :data-valid-drop="worktreeValid(tree.row.worktree.branchName)"
+                :class="worktreeValid(tree.row.worktree.branchName) ? 'ring-2 ring-teal' : ''"
+                @dragstart="startWorktreeDrag($event, tree.row.worktree.branchName)" @dragend="integration.end()"
+                @dragover="overWorktree($event, tree.row.worktree.branchName)" @drop="dropWorktree($event, tree.row.worktree.branchName)">
                 <GcExplorerAction
                   :label="tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
                   :title="tree.row.worktree.path"

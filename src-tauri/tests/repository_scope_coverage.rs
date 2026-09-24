@@ -1570,6 +1570,25 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
 }
 
 #[test]
+fn branch_integration_commands_reach_their_admitted_wrappers() {
+    let universe = universe();
+    let expected = [
+        ("preview_branch_integration", "run_repository_identity_operation"),
+        ("integrate_branches", "run_repository_stack_mutation"),
+        ("get_branch_integration_conflicts", "run_repository_identity_operation"),
+        ("resolve_branch_integration_conflicts", "run_repository_stack_mutation"),
+    ];
+    assert!(universe.commands.len() >= REGISTERED_COMMAND_FLOOR);
+    for (name, wrapper) in expected {
+        let (_, block) =
+            universe.commands.get(name).expect("branch integration command registered");
+        let calls = EngineScan::of_block(block);
+        assert!(calls.calls.contains(wrapper), "{name} must use {wrapper}");
+        assert!(calls.dispatches, "{name} must retain the repository grant chokepoint");
+    }
+}
+
+#[test]
 fn payload_carried_repository_paths_are_explicitly_classified() {
     let path_bearing = path_bearing_types();
     assert!(

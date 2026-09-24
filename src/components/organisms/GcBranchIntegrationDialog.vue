@@ -1,0 +1,68 @@
+<script setup lang="ts">
+import { ref, watch } from 'vue'
+
+import GcModal from '@/components/atoms/GcModal.vue'
+import { BRANCH_INTEGRATION_COPY as copy, BRANCH_INTEGRATION_OPERATIONS } from '@/constants/branchIntegration'
+import { useBranchIntegrationStore } from '@/stores/branchIntegration'
+import type { BranchIntegrationOperation } from '@/types/generated/bindings'
+
+const emit = defineEmits<{ inspectConflicts: [path: string, sourceWorktreePath: string | null] }>()
+const integration = useBranchIntegrationStore()
+const selected = ref<BranchIntegrationOperation>('merge')
+watch(() => integration.choice, () => {
+  selected.value = integration.selectedOperation ?? 'merge'
+})
+
+function label(operation: BranchIntegrationOperation): string {
+  if (operation === 'fastForward') return copy.fastForward
+  if (operation === 'rebase') return copy.rebase
+  return copy.merge
+}
+
+function reason(operation: BranchIntegrationOperation): string | null {
+  const candidate = integration.choice?.candidate
+  if (candidate === undefined) return null
+  if (candidate.blockedReason !== null) return candidate.blockedReason
+  if (operation === 'fastForward' && !candidate.fastForward) return copy.fastForwardUnavailable
+  if (operation === 'rebase') return candidate.rebaseReason
+  return null
+}
+
+function close(): void {
+  if (integration.pending) return
+  integration.cancel()
+  integration.dismiss()
+}
+</script>
+
+<template>
+  <GcModal :open="(integration.choice !== null && integration.showMenu) || integration.outcome !== null" :title="integration.choice === null
+    ? copy.resultTitle
+    : copy.title(integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)" @close="close">
+    <template v-if="integration.choice !== null">
+      <p data-integration-commits>{{ copy.moved(integration.choice.candidate.sourceCommitCount) }}</p>
+      <div class="mt-gc-8 flex flex-col gap-gc-6" role="radiogroup" :aria-label="copy.title(integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)">
+        <label v-for="operation in BRANCH_INTEGRATION_OPERATIONS" :key="operation" class="gc-settings-row" :data-integration-option="operation">
+          <input v-model="selected" type="radio" :value="operation" :disabled="reason(operation) !== null || integration.pending">
+          <span>{{ label(operation) }}</span>
+          <span v-if="reason(operation) !== null" class="text-red" data-integration-disabled-reason>{{ reason(operation) }}</span>
+        </label>
+      </div>
+      <p v-if="integration.error" role="alert" class="text-red">{{ integration.error }}</p>
+      <div class="mt-gc-12 flex gap-gc-8">
+        <button type="button" class="gc-settings-button" :disabled="integration.pending" @click="close">{{ copy.cancel }}</button>
+        <button type="button" class="gc-settings-button" data-integration-confirm :disabled="integration.pending || reason(selected) !== null" @click="integration.run(selected)">{{ copy.confirm }}</button>
+      </div>
+    </template>
+    <template v-else-if="integration.outcome?.kind === 'applied'">
+      <p role="status" data-integration-result>{{ copy.applied(label(integration.outcome.operation), integration.outcome.movedCommits, integration.outcome.branchRef) }}</p>
+      <p class="mt-gc-8 font-mono text-gc-11" data-integration-undo>{{ copy.undo(integration.outcome.undoRef, integration.outcome.previousOid) }}</p>
+      <button type="button" class="gc-settings-button mt-gc-12" @click="close">{{ copy.dismiss }}</button>
+    </template>
+    <template v-else-if="integration.outcome?.kind === 'conflicted'">
+      <p role="alert" data-integration-conflict>{{ copy.conflicted(integration.outcome.worktreePath) }}</p>
+      <p v-for="path in integration.outcome.paths" :key="path" class="font-mono text-gc-11">{{ path }}</p>
+      <button type="button" class="gc-settings-button mt-gc-12" @click="emit('inspectConflicts', integration.outcome.worktreePath, integration.outcome.sourceWorktreePath); close()">{{ copy.inspectConflicts }}</button>
+    </template>
+  </GcModal>
+</template>

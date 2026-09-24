@@ -5,6 +5,8 @@ import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
 import { useRepositoryStore } from '@/stores/repository'
+import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
+import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
@@ -29,6 +31,26 @@ const emit = defineEmits<{ select: [sha: string]; inspectWorktree: [path: string
 const props = withDefaults(defineProps<{ branch: BranchRef; worktrees?: ExplorerWorktree[]; compact?: boolean }>(), { worktrees: () => [], compact: false })
 
 const repository = useRepositoryStore()
+const integration = useBranchIntegrationStore()
+
+function startIntegration(event: DragEvent): void {
+  if (props.branch.kind !== 'localBranch') { event.preventDefault(); return }
+  event.stopPropagation()
+  event.dataTransfer?.setData(BRANCH_DRAG_MIME, BRANCH_DRAG_MARKER)
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+  void integration.start(props.branch)
+}
+function allowIntegration(event: DragEvent): void {
+  if (integration.candidate(props.branch.fullName) === null) return
+  event.preventDefault()
+  event.stopPropagation()
+}
+function dropIntegration(event: DragEvent): void {
+  if (integration.candidate(props.branch.fullName) === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  void integration.drop(props.branch.fullName)
+}
 const seedFilter = computed(() => graphSeedFilterFor(repository.repoPath))
 const { labels, unavailable } = CONTEXT_MENU_COPY
 const branchCopy = BRANCH_ACTION_COPY
@@ -165,7 +187,11 @@ async function chooseContextAction(action: string): Promise<void> {
 
 <template>
   <GcContextMenu :actions="contextActions()" @open="remoteReview.open()" @close="remoteReview.close()" @select="chooseContextAction">
-    <div data-ui="explorer-ref" :data-ref="branch.fullName" class="min-w-0 px-gc-4" :class="compact ? 'flex h-full items-center' : ''">
+    <div data-ui="explorer-ref" :data-ref="branch.fullName" :data-valid-drop="integration.validTarget(branch.fullName)"
+      :title="integration.candidate(branch.fullName)?.blockedReason ?? undefined"
+      :draggable="branch.kind === 'localBranch'" class="min-w-0 px-gc-4"
+      :class="[compact ? 'flex h-full items-center' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
+      @dragstart="startIntegration" @dragend="integration.end()" @dragover="allowIntegration" @drop="dropIntegration">
       <GcExplorerAction
         :label="branch.name"
         :class="compact ? 'min-w-0 flex-1' : ''"

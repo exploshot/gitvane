@@ -231,11 +231,18 @@ pub use stash::{
     StashSaveRequest,
 };
 
+pub mod branch_integration;
 pub mod durable;
 
+pub use branch_integration::{
+    BranchIntegrationCandidate, BranchIntegrationOperation, BranchIntegrationOutcome,
+    BranchIntegrationPreview, BranchIntegrationRequest,
+};
+
 pub use durable::{
-    AppSettings, AppearanceSettings, ApplicationIdentity, GeneralSettings, StoreIdentity,
-    SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
+    AppSettings, AppearanceSettings, ApplicationIdentity, BranchIntegrationDefault,
+    BranchIntegrationSettings, GeneralSettings, StoreIdentity, SurfaceDensity, WorkspaceReview,
+    WorkspaceSession, WorkspaceTab,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

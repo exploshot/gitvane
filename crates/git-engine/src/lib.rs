@@ -1,4 +1,5 @@
 mod anchor_source;
+mod branch_integration;
 mod branch_rename;
 mod branch_upstream;
 mod branches;
@@ -45,6 +46,10 @@ mod workdir_paths;
 mod working_file;
 mod worktrees;
 
+pub use branch_integration::{
+    get_branch_integration_conflicts, integrate_branches, preview_branch_integration,
+    resolve_branch_integration_conflicts,
+};
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
 pub use branches::list_branches;

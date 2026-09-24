@@ -1,3 +1,4 @@
+pub mod branch_integration;
 pub mod inbox_filters;
 pub mod issue_trackers;
 pub mod oauth;

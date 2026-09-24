@@ -145,6 +145,19 @@ export const SETTINGS_DETAIL_COPY = {
 
 export const ENGINE_FETCH_DEFAULTS = { prune: false, downloadTags: true } as const
 
+export const BRANCH_INTEGRATION_OPTIONS = [
+  { value: 'fastForwardOrMerge', label: 'Fast-forward when possible, otherwise merge' },
+  { value: 'merge', label: 'Merge' },
+  { value: 'rebase', label: 'Rebase' },
+] as const
+
+export const BRANCH_INTEGRATION_COPY = {
+  group: 'Branch integration',
+  defaultOperation: 'Default drop operation',
+  choiceMenu: 'Show operation menu when dropping a branch',
+  choiceHint: 'When off, the default operation runs immediately. The result includes a reflog undo path.',
+} as const
+
 export const SETTINGS_ENGINE_COPY = {
   repositoryGroup: 'Active repository',
   remotesGroup: 'Configured remotes',

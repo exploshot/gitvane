@@ -1,0 +1,98 @@
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import GcRefChip from '@/components/atoms/GcRefChip.vue'
+import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
+import { useBranchIntegrationStore } from '@/stores/branchIntegration'
+import { useRepositoryStore } from '@/stores/repository'
+import { useSettingsStore } from '@/stores/settings'
+import type { BranchRef } from '@/types/generated/bindings'
+
+const commands = vi.hoisted(() => ({ previewBranchIntegration: vi.fn(), integrateBranches: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
+enableAutoUnmount(afterEach)
+
+const base = 'a'.repeat(40)
+const feature = 'b'.repeat(40)
+const main: BranchRef = { name: 'main', fullName: 'refs/heads/main', kind: 'localBranch', targetSha: base, isHead: true, upstream: null, ahead: 0, behind: 0 }
+const source: BranchRef = { ...main, name: 'feature', fullName: 'refs/heads/feature', targetSha: feature, isHead: false }
+let pinia: ReturnType<typeof createPinia>
+
+function candidate(fastForward: boolean) {
+  return {
+    targetRef: main.fullName, targetOid: base, fastForward,
+    blockedReason: null, rebaseReason: null, sourceCommitCount: 2, targetCommitCount: fastForward ? 0 : 1,
+  }
+}
+
+function dragTransfer() {
+  return { setData: vi.fn(), effectAllowed: 'none' }
+}
+
+beforeEach(() => {
+  vi.resetAllMocks()
+  pinia = createPinia()
+  setActivePinia(pinia)
+  useRepositoryStore().$patch({ repoPath: '/repo', loadState: 'ready' })
+  vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
+  commands.previewBranchIntegration.mockResolvedValue({ status: 'ok', data: {
+    sourceRef: source.fullName, sourceOid: feature, candidates: [candidate(false)],
+  } })
+  commands.integrateBranches.mockResolvedValue({ status: 'ok', data: {
+    kind: 'applied', operation: 'merge', branchRef: main.fullName,
+    previousOid: base, resultOid: feature, movedCommits: 2, undoRef: `${main.fullName}@{1}`,
+  } })
+})
+
+describe('branch integration drag and drop', () => {
+  it('does not highlight a checked-out target and explains a refused drop', async () => {
+    commands.previewBranchIntegration.mockResolvedValue({ status: 'ok', data: {
+      sourceRef: source.fullName, sourceOid: feature,
+      candidates: [{ ...candidate(false), blockedReason: 'Target is checked out in another worktree.' }],
+    } })
+    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
+    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
+    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await flushPromises()
+    expect(targetChip.attributes('data-valid-drop')).toBe('false')
+    expect(targetChip.attributes('title')).toContain('another worktree')
+    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    expect(useBranchIntegrationStore().error).toContain('another worktree')
+    expect(commands.integrateBranches).not.toHaveBeenCalled()
+  })
+  it('precomputes targets once, highlights a legal target, and shows inline fast-forward refusal', async () => {
+    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
+    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
+    const dialog = mount(GcBranchIntegrationDialog, { attachTo: document.body, global: { plugins: [pinia] } })
+    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await flushPromises()
+    expect(commands.previewBranchIntegration).toHaveBeenCalledTimes(1)
+    expect(targetChip.attributes('data-valid-drop')).toBe('true')
+    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    await flushPromises()
+    expect(useBranchIntegrationStore().choice?.candidate.targetRef).toBe(main.fullName)
+    expect(dialog.get('[data-integration-option="fastForward"] input').attributes('disabled')).toBeDefined()
+    expect(dialog.get('[data-integration-option="fastForward"] [data-integration-disabled-reason]').text()).toContain('strict ancestor')
+    expect(dialog.get('[data-integration-option="merge"] input').element).toHaveProperty('checked', true)
+    expect(commands.integrateBranches).not.toHaveBeenCalled()
+  })
+
+  it('runs the configured default immediately when the menu is off and reports the reflog undo path', async () => {
+    useSettingsStore().settings.branchIntegration = { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: false }
+    commands.previewBranchIntegration.mockResolvedValue({ status: 'ok', data: {
+      sourceRef: source.fullName, sourceOid: feature, candidates: [candidate(true)],
+    } })
+    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
+    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
+    const dialog = mount(GcBranchIntegrationDialog, { attachTo: document.body, global: { plugins: [pinia] } })
+    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await flushPromises()
+    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    await flushPromises()
+    expect(commands.integrateBranches).toHaveBeenCalledWith('/repo', expect.objectContaining({ operation: 'fastForward' }))
+    expect(dialog.get('[data-integration-result]').text()).toContain('2 commits moved')
+    expect(dialog.get('[data-integration-undo]').text()).toContain(`${main.fullName}@{1}`)
+    expect(useBranchIntegrationStore().choice).toBeNull()
+  })
+})

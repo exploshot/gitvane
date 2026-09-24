@@ -219,6 +219,10 @@ async reparentStackOntoMergedUpstream(repoPath: string, stackId: string, edge: S
 async classifyBranchHygiene(repoPath: string, baseRef: string) : Promise<Result<BranchHygieneReport, IpcError>> {
 async removeBranchAndWorktree(repoPath: string, baseRef: string, request: BranchRemovalRequest) : Promise<Result<BranchRemovalOutcome, IpcError>> {
 async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<BranchRemovalUndo, IpcError>> {
+async previewBranchIntegration(repoPath: string, sourceRef: string) : Promise<Result<BranchIntegrationPreview, IpcError>> {
+async integrateBranches(repoPath: string, request: BranchIntegrationRequest) : Promise<Result<BranchIntegrationOutcome, IpcError>> {
+async getBranchIntegrationConflicts(repoPath: string, sourceWorktreePath: string, sequencerPath: string) : Promise<Result<MergeConflict[], IpcError>> {
+async resolveBranchIntegrationConflicts(repoPath: string, sourceWorktreePath: string, sequencerPath: string, resolutions: ConflictResolution[]) : Promise<Result<null, IpcError>> {
 async analyzeDependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope) : Promise<Result<DependencyInsightReport, IpcError>> {
 async getDependencyInsight(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, selector: DependencyInsightSelector) : Promise<Result<DependencyInsight, IpcError>> {
 async compareDependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope) : Promise<Result<DependencyComparison, IpcError>> {

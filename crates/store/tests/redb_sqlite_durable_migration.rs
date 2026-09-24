@@ -237,6 +237,7 @@ fn legacy_database(root: &Path, malformed: bool) -> (redb::Database, PathBuf) {
             appearance: shared_types::AppearanceSettings { density: SurfaceDensity::Compact },
             review_order: shared_types::ReviewOrderRules::default(),
             dependency_insights: shared_types::DependencyInsightSettings::default(),
+            branch_integration: shared_types::BranchIntegrationSettings::default(),
         }),
     );
     write_row(

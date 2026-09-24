@@ -92,7 +92,11 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             .to_string()
     };
     let expectations: [(&str, &[&str], &[&str]); 15] = [
-        ("IpcStackRefusal", &["\"reparentEdgeMismatch\""], &[]),
+        (
+            "IpcStackRefusal",
+            &["\"reparentEdgeMismatch\"", "\"restackCarriedBranchAdvanced\""],
+            &["\"RestackCarriedBranchAdvanced\""],
+        ),
         (
             "StackStepAction",
             &[

@@ -22,6 +22,10 @@ export const STACK_NODE_VERDICT_LABELS = {
   blockedByUpstreamConflict: 'Blocked upstream',
 } as const satisfies Record<StackNodePreviewVerdict, string>
 
+export const STACK_PROVISIONAL_VERDICTS: ReadonlySet<StackNodePreviewVerdict> = new Set<StackNodePreviewVerdict>([
+  'blockedByUpstreamConflict',
+])
+
 export const STACK_NODE_VERDICT_TONES = {
   unchanged: 'neutral',
   clean: 'passed',
@@ -214,6 +218,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   restackPauseHeadMoved: 'The paused worktree HEAD moved since the pause. Restore it before continuing.',
   restackBackupMissing: 'No backup ref was found for this operation, so it cannot be restored.',
   restackBackupDiverged: 'A ref moved since the backup was taken. The restore was refused to avoid discarding work.',
+  restackCarriedBranchAdvanced: 'A branch carried through this restack has new commits. Aborting or skipping would discard them, so nothing was reset. Continue the restack, or move those commits to another branch first.',
   ancestryWalkBoundExceeded: 'This restack needs to walk further than GitVane allows in one pass.',
   tooManyLocalBranches: 'This repository has more local branches than a single stack scan supports.',
   joinRestackUnsupported: 'Restacking through this join shape is not supported yet.',
@@ -272,6 +277,7 @@ export const STACK_COPY = {
   previewVerdictCount: (label: string, count: number) => `${label}: ${count}`,
   previewConflicts: 'Some nodes need you before this restack can finish.',
   previewUnchangedOid: 'unchanged',
+  previewProvisionalOid: (shortOid: string) => `${shortOid} (provisional, holds conflict markers)`,
   previewEmpty: 'Nothing to restack — the stack already matches its bases.',
   previewGraphHeading: 'Restack shape',
   previewGraphBefore: 'Before this restack',

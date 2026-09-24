@@ -393,6 +393,45 @@ describe('computeStackNextSteps', () => {
   })
 })
 
+describe('carried provisional tips', () => {
+  const CARRIED_BRANCH = 'feature/d'
+  const CARRIED_TIP_SHA = 'c'.repeat(40)
+
+  function carriedPreview() {
+    const preview = diamondPreviewAllVerdicts()
+    return {
+      ...preview,
+      affectedRefs: preview.affectedRefs.map((ref) =>
+        stackRefToBranchName(ref.refName) === CARRIED_BRANCH ? { ...ref, proposedOid: CARRIED_TIP_SHA } : ref),
+    }
+  }
+
+  it('never offers a push or retarget for a carried node with a provisional proposed oid', () => {
+    const stack = diamondStackFixture({
+      nodes: diamondStackFixture().nodes.map((node) =>
+        node.branchName === CARRIED_BRANCH ? { ...node, providerBinding: providerBinding(104, 'feature/b') } : node),
+    })
+    const preview = carriedPreview()
+    const carried = preview.affectedRefs.filter((ref) => ref.proposedOid === CARRIED_TIP_SHA)
+    expect(carried).toHaveLength(1)
+    expect(verdictForBranch(preview, CARRIED_BRANCH)).toBe('blockedByUpstreamConflict')
+
+    const steps = computeStackNextSteps(stack, preview)
+
+    expect(steps.pushBranches.length).toBeGreaterThan(0)
+    expect(steps.pushBranches).not.toContain(CARRIED_BRANCH)
+    expect(steps.retargetBranches.some((entry) => entry.branchName === CARRIED_BRANCH)).toBe(false)
+  })
+
+  it('counts a carried provisional move because apply moves that ref', () => {
+    const preview = carriedPreview()
+    const carried = preview.affectedRefs.filter((ref) => ref.proposedOid === CARRIED_TIP_SHA)
+    expect(carried).toHaveLength(1)
+    expect(stackPreviewMovingRefCount(preview))
+      .toBe(stackPreviewMovingRefCount(diamondPreviewAllVerdicts()) + carried.length)
+  })
+})
+
 describe('stackUpstreamMergeProbes', () => {
   const DIAMOND_PROBE_CHILDREN = ['feature/b', 'feature/c', 'feature/join', 'feature/d']
 

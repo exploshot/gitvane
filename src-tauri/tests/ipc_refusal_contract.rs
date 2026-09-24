@@ -4,7 +4,7 @@ use shared_errors::{Error, StashMutationRefusal};
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
-const STACK_REFUSAL_VARIANTS: usize = 88;
+const STACK_REFUSAL_VARIANTS: usize = 89;
 const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 5;
 
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {
@@ -837,4 +837,24 @@ fn ipc_refusal_mirrors_every_domain_rejection_variant() {
             wire_reason,
         );
     }
+}
+
+#[test]
+fn carried_branch_refusal_names_the_branch_and_serializes_only_its_discriminant() {
+    let branch_name = "private/carried";
+    let new_commit = "c".repeat(40);
+    let reason = shared_errors::StackRejection::RestackCarriedBranchAdvanced {
+        branch_name: branch_name.into(),
+        expected_oid: "e".repeat(40),
+        new_commits: vec![new_commit.clone()],
+    };
+    let message = reason.to_string();
+    assert!(message.contains(branch_name));
+    assert!(message.contains(&new_commit));
+    assert_mapping(
+        Error::Stack { reason },
+        IpcErrorCode::Stack,
+        "stack",
+        "restackCarriedBranchAdvanced",
+    );
 }

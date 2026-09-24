@@ -9,6 +9,7 @@ import type { StackNextSteps } from '@/composables/useStackPlan'
 import {
   affectedRefForBranch,
   groupStackPreviewByVerdict,
+  isProvisionalBranch,
   mergeBaseCollapseForBranch,
   orderStackNodes,
   stackPreviewHasConflicts,
@@ -34,6 +35,12 @@ function shortOid(oid: string): string {
   return oid.slice(0, STACK_SHORT_OID_LENGTH)
 }
 
+function afterOidLabel(branchName: string, beforeOid: string, proposedOid: string | null): string {
+  if (proposedOid === null || proposedOid === beforeOid) return STACK_COPY.previewUnchangedOid
+  if (isProvisionalBranch(props.preview, branchName)) return STACK_COPY.previewProvisionalOid(shortOid(proposedOid))
+  return shortOid(proposedOid)
+}
+
 interface PreviewRow {
   branchName: string
   verdict: StackNodePreviewVerdict
@@ -50,7 +57,7 @@ const rows = computed<PreviewRow[]>(() => orderStackNodes(props.stack).map((node
     branchName: node.branchName,
     verdict: verdictForBranch(props.preview, node.branchName),
     beforeOid: shortOid(beforeOid),
-    afterOid: proposedOid === null || proposedOid === beforeOid ? STACK_COPY.previewUnchangedOid : shortOid(proposedOid),
+    afterOid: afterOidLabel(node.branchName, beforeOid, proposedOid),
     mergeBaseCollapse: mergeBaseCollapseForBranch(props.preview, node.branchName),
   }
 }))

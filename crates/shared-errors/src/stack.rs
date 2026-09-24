@@ -115,6 +115,15 @@ pub enum StackRejection {
     RestackBackupMissing { branch_name: String, backup_ref: String },
     #[error("backup '{backup_ref}' holds '{observed_oid}', the journal recorded '{expected_oid}'")]
     RestackBackupDiverged { backup_ref: String, expected_oid: String, observed_oid: String },
+    #[error(
+        "branch '{branch_name}' holds commits {new_commits:?} beyond '{expected_oid}', which \
+         abort and skip refuse to discard"
+    )]
+    RestackCarriedBranchAdvanced {
+        branch_name: String,
+        expected_oid: String,
+        new_commits: Vec<String>,
+    },
     #[error("fork commit '{fork_oid}' is not an ancestor of parent tip '{parent_tip_oid}'")]
     ForkNotAncestorOfParentTip { fork_oid: String, parent_tip_oid: String },
     #[error("reparenting '{child_branch}' onto itself as the new parent is not allowed")]

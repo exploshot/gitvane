@@ -466,6 +466,7 @@ pub enum IpcStackRefusal {
     RestackPauseHeadMoved,
     RestackBackupMissing,
     RestackBackupDiverged,
+    RestackCarriedBranchAdvanced,
     ForkNotAncestorOfParentTip,
     ReparentSelfLoop,
     ReparentTargetBranchEmpty,
@@ -604,6 +605,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::RestackBackupDiverged { .. } => {
                 Self::RestackBackupDiverged
+            }
+            shared_errors::StackRejection::RestackCarriedBranchAdvanced { .. } => {
+                Self::RestackCarriedBranchAdvanced
             }
             shared_errors::StackRejection::ForkNotAncestorOfParentTip { .. } => {
                 Self::ForkNotAncestorOfParentTip

@@ -944,6 +944,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackSubmissionProviderAccountUnavailable { .. } => 85,
         StackRejection::StackSubmissionUnboundChangeRequest { .. } => 86,
         StackRejection::CheckedOutBranchMissing { .. } => 87,
+        StackRejection::RestackCarriedBranchAdvanced { .. } => 88,
     }
 }
 
@@ -1065,6 +1066,14 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 worktree_path: WORKTREE_PATH_FIXTURE.to_string(),
             },
             WORKTREE_PATH_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackCarriedBranchAdvanced {
+                branch_name: BRANCH_A.to_string(),
+                expected_oid: oid(A_SEED),
+                new_commits: vec![oid(NEW_A_SEED)],
+            },
+            oid(NEW_A_SEED),
         ),
         (
             StackRejection::StackCheckoutRefreshMainWorktree {

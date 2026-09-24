@@ -11,13 +11,13 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackResolutionTier};
 
 use super::refs::{
-    base_ref, branch_ref, delete_ref, delete_repause_intent, mark_repause_picked, pick_ref,
-    ref_tip, repause_intent, repause_picked, secondary_ref, write_pause_site, write_repause_intent,
-    RepauseIntent,
+    base_ref, branch_ref, carry_ref, delete_ref, delete_repause_intent, mark_repause_picked,
+    pick_ref, ref_tip, repause_intent, repause_picked, secondary_ref, write_pause_site,
+    write_repause_intent, PauseRefs,
 };
 use super::replay::{
-    commit_like, conflicted_paths, halt_cause, is_join_merge, line_commits, merge_commit_like,
-    replay_commits, Halt, HaltCause, Replay, ReplayContext, RestackLine,
+    commit_like, conflicted_paths, is_join_merge, line_commits, merge_commit_like, recovered_halt,
+    replay_commits, Halt, HaltCause, RecoveredHalt, Replay, ReplayContext, RestackLine,
 };
 use super::synthetic_anchor::Anchors;
 use crate::repository::git_err;
@@ -68,11 +68,6 @@ impl PauseSite {
 pub(super) struct Materialized {
     pub worktree_path: String,
     pub conflicted_paths: Vec<String>,
-}
-
-pub(super) struct RecoveredSite {
-    pub conflicted_paths: Vec<String>,
-    pub cause: HaltCause,
 }
 
 pub(super) enum Resolution {
@@ -135,14 +130,7 @@ fn create_site(
             pick_into(&isolated, halt.picked)?
         }
     };
-    write_pause_site(
-        repository,
-        operation_id,
-        &line.branch_name,
-        halt.picked,
-        halt.base,
-        halt.secondary_tip,
-    )?;
+    write_pause_site(repository, operation_id, &line.branch_name, &pause_refs(halt))?;
     Ok(Materialized { worktree_path: site.path_string()?, conflicted_paths })
 }
 
@@ -222,11 +210,7 @@ pub(super) fn resolve(
     )? {
         Replay::Replayed { tip, tier } => Ok(Resolution::Resolved { tip, tier }),
         Replay::Halted(halt) => {
-            let intent = RepauseIntent {
-                picked: halt.picked,
-                base: halt.base,
-                secondary_tip: halt.secondary_tip,
-            };
+            let intent = pause_refs(&halt);
             write_repause_intent(repository, operation_id, &line.branch_name, &intent)?;
             isolated.set_head_detached(halt.base).map_err(|err| git_err(OPERATION, err))?;
             let conflicted_paths = repick(repository, &isolated, operation_id, line, &intent)?;
@@ -237,13 +221,13 @@ pub(super) fn resolve(
 }
 
 // see NGG-500: a pause site outlives a lost Paused journal write; its refs
-// and worktree index rebuild the pause that write would have recorded.
+// rebuild the pause that write would have recorded (NGG-407: not the index).
 pub(super) fn recover_site(
     repository: &Repository,
     worktree_root: &Path,
     operation_id: &StackOperationId,
     line: &RestackLine,
-) -> Result<Option<RecoveredSite>, Error> {
+) -> Result<Option<RecoveredHalt>, Error> {
     let Some(picked) = ref_tip(repository, &pick_ref(operation_id, &line.branch_name))? else {
         return Ok(None);
     };
@@ -251,14 +235,8 @@ pub(super) fn recover_site(
         .ok_or_else(|| Error::Validation { reason: PAUSE_SITE_INCOMPLETE.to_string() })?;
     let secondary_tip = ref_tip(repository, &secondary_ref(operation_id, &line.branch_name))?;
     let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
-    let worktree = repository.find_worktree(&site.name).map_err(|err| git_err(OPERATION, err))?;
-    let isolated =
-        Repository::open_from_worktree(&worktree).map_err(|err| git_err(OPERATION, err))?;
-    let index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
-    Ok(Some(RecoveredSite {
-        conflicted_paths: conflicted_paths(&index)?,
-        cause: halt_cause(repository, line, picked, base, secondary_tip)?,
-    }))
+    repository.find_worktree(&site.name).map_err(|err| git_err(OPERATION, err))?;
+    recovered_halt(repository, line, picked, base, secondary_tip).map(Some)
 }
 
 // see NGG-500: an armed intent whose base HEAD already reached means a halt
@@ -269,17 +247,15 @@ fn recover_repause(
     isolated: &Repository,
     operation_id: &StackOperationId,
     line: &RestackLine,
-    intent: &RepauseIntent,
+    intent: &PauseRefs,
 ) -> Result<Resolution, Error> {
     if !repause_picked(repository, operation_id, &line.branch_name)? {
         repick(repository, isolated, operation_id, line, intent)?;
     }
     settle_repause(repository, operation_id, line, intent)?;
-    let index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
-    Ok(Resolution::Paused {
-        conflicted_paths: conflicted_paths(&index)?,
-        cause: halt_cause(repository, line, intent.picked, intent.base, intent.secondary_tip)?,
-    })
+    let RecoveredHalt { cause, conflicted_paths } =
+        recovered_halt(repository, line, intent.picked, intent.base, intent.secondary_tip)?;
+    Ok(Resolution::Paused { conflicted_paths, cause })
 }
 
 fn repick(
@@ -287,7 +263,7 @@ fn repick(
     isolated: &Repository,
     operation_id: &StackOperationId,
     line: &RestackLine,
-    intent: &RepauseIntent,
+    intent: &PauseRefs,
 ) -> Result<Vec<String>, Error> {
     isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
     let mut checkout = CheckoutBuilder::new();
@@ -304,16 +280,18 @@ fn settle_repause(
     repository: &Repository,
     operation_id: &StackOperationId,
     line: &RestackLine,
-    intent: &RepauseIntent,
+    intent: &PauseRefs,
 ) -> Result<(), Error> {
-    write_pause_site(
-        repository,
-        operation_id,
-        &line.branch_name,
-        intent.picked,
-        intent.base,
-        intent.secondary_tip,
-    )
+    write_pause_site(repository, operation_id, &line.branch_name, intent)
+}
+
+fn pause_refs(halt: &Halt) -> PauseRefs {
+    PauseRefs {
+        picked: halt.picked,
+        base: halt.base,
+        secondary_tip: halt.secondary_tip,
+        carry: halt.carry.as_ref().map(|carry| carry.tip),
+    }
 }
 
 pub(super) fn remove(
@@ -336,6 +314,7 @@ pub(super) fn remove(
         fs::remove_dir_all(&site.path).map_err(fs_err)?;
     }
     delete_ref(repository, &branch_ref(&site.name))?;
+    delete_ref(repository, &carry_ref(operation_id, branch_name))?;
     delete_ref(repository, &pick_ref(operation_id, branch_name))?;
     delete_ref(repository, &base_ref(operation_id, branch_name))?;
     delete_ref(repository, &secondary_ref(operation_id, branch_name))?;

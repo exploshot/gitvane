@@ -1,11 +1,15 @@
 use std::collections::BTreeSet;
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
+use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
-use tree_sitter::{Language, Node, Parser};
+use tree_sitter::{Language, Node, ParseOptions, Parser, Point};
 
 pub const MAX_STRUCTURAL_BLOB_BYTES: usize = 1024 * 1024;
 pub const MAX_STRUCTURAL_NODES: usize = 64_000;
+pub const MAX_STRUCTURAL_DEPTH: usize = 128;
+
+const MAX_STRUCTURAL_PARSE_DURATION: Duration = Duration::from_secs(2);
 
 const SCRIPT_OPEN: &str = "<script";
 const SCRIPT_CLOSE: &str = "</script>";
@@ -38,6 +42,8 @@ pub enum StructuralDeclineReason {
     InvalidUtf8,
     MalformedSyntax,
     NodeBudget,
+    ParseTimeout,
+    Cancelled,
     DuplicateJsonKey,
     VueBoundary,
     OpaqueVueChange,
@@ -89,19 +95,29 @@ pub fn parse_structural_triplet(
     ours: &[u8],
     theirs: &[u8],
 ) -> Result<StructuralParseOutcome> {
+    parse_structural_triplet_with_cancel(path, base, ours, theirs, &|| false)
+}
+
+pub fn parse_structural_triplet_with_cancel<F: Fn() -> bool>(
+    path: &str,
+    base: &[u8],
+    ours: &[u8],
+    theirs: &[u8],
+    is_cancelled: &F,
+) -> Result<StructuralParseOutcome> {
     let language = match language_for_path(path) {
         Some(language) => language,
         None => return Ok(decline(None, StructuralDeclineReason::UnsupportedPath)),
     };
-    let base = match parse_source(language, BlobSide::Base, base)? {
+    let base = match parse_source(language, BlobSide::Base, base, is_cancelled)? {
         Ok(parsed) => parsed,
         Err(reason) => return Ok(decline(Some(BlobSide::Base), reason)),
     };
-    let ours = match parse_source(language, BlobSide::Ours, ours)? {
+    let ours = match parse_source(language, BlobSide::Ours, ours, is_cancelled)? {
         Ok(parsed) => parsed,
         Err(reason) => return Ok(decline(Some(BlobSide::Ours), reason)),
     };
-    let theirs = match parse_source(language, BlobSide::Theirs, theirs)? {
+    let theirs = match parse_source(language, BlobSide::Theirs, theirs, is_cancelled)? {
         Ok(parsed) => parsed,
         Err(reason) => return Ok(decline(Some(BlobSide::Theirs), reason)),
     };
@@ -145,11 +161,15 @@ fn language_for_path(path: &str) -> Option<StructuralLanguage> {
     }
 }
 
-fn parse_source(
+fn parse_source<F: Fn() -> bool>(
     language: StructuralLanguage,
     side: BlobSide,
     source: &[u8],
+    is_cancelled: &F,
 ) -> Result<std::result::Result<ParsedSource, StructuralDeclineReason>> {
+    if is_cancelled() {
+        return Ok(Err(StructuralDeclineReason::Cancelled));
+    }
     if source.len() > MAX_STRUCTURAL_BLOB_BYTES {
         return Ok(Err(StructuralDeclineReason::Oversize));
     }
@@ -175,7 +195,35 @@ fn parse_source(
         detail: error.to_string(),
     })?;
     let parsed_bytes = &source[parse_span.clone()];
-    let tree = parser.parse(parsed_bytes, None).ok_or_else(|| Error::Git {
+    let started = Instant::now();
+    let mut interrupted = None;
+    let mut on_progress = |_: &tree_sitter::ParseState| {
+        if is_cancelled() {
+            interrupted = Some(StructuralDeclineReason::Cancelled);
+            ControlFlow::Break(())
+        } else if started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
+            interrupted = Some(StructuralDeclineReason::ParseTimeout);
+            ControlFlow::Break(())
+        } else {
+            ControlFlow::Continue(())
+        }
+    };
+    let mut read = |offset: usize, _: Point| &parsed_bytes[offset..];
+    let tree = parser.parse_with_options(
+        &mut read,
+        None,
+        Some(ParseOptions::new().progress_callback(&mut on_progress)),
+    );
+    if let Some(reason) = interrupted {
+        return Ok(Err(reason));
+    }
+    if is_cancelled() {
+        return Ok(Err(StructuralDeclineReason::Cancelled));
+    }
+    if started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
+        return Ok(Err(StructuralDeclineReason::ParseTimeout));
+    }
+    let tree = tree.ok_or_else(|| Error::Git {
         operation: "parse_structural_blob",
         detail: format!("parser returned no tree for {side:?}"),
     })?;
@@ -214,9 +262,9 @@ fn grammar_for(language: StructuralLanguage) -> Language {
 
 fn collect_nodes(root: Node<'_>, offset: usize) -> Result<Option<Vec<ParsedNode>>> {
     let mut nodes = Vec::new();
-    let mut pending = vec![(root, None)];
-    while let Some((node, parent)) = pending.pop() {
-        if nodes.len() >= MAX_STRUCTURAL_NODES {
+    let mut pending = vec![(root, None, 0)];
+    while let Some((node, parent, depth)) = pending.pop() {
+        if nodes.len() >= MAX_STRUCTURAL_NODES || depth > MAX_STRUCTURAL_DEPTH {
             return Ok(None);
         }
         let index = nodes.len();
@@ -231,7 +279,7 @@ fn collect_nodes(root: Node<'_>, offset: usize) -> Result<Option<Vec<ParsedNode>
                 operation: "walk_structural_tree",
                 detail: format!("missing child {child_index} in {}", node.kind()),
             })?;
-            pending.push((child, Some(index)));
+            pending.push((child, Some(index), depth + 1));
         }
     }
     Ok(Some(nodes))
@@ -311,7 +359,7 @@ fn vue_script_span(source: &str) -> Option<(Range<usize>, StructuralLanguage)> {
         } else {
             return None;
         };
-        let close_start = open_end + source[open_end..].find(close_tag)?;
+        let close_start = open_end + find_vue_close_tag(&source[open_end..], close_tag)?;
         if let Some(language) = script_language {
             if script.is_some() {
                 return None;
@@ -321,4 +369,20 @@ fn vue_script_span(source: &str) -> Option<(Range<usize>, StructuralLanguage)> {
         position = close_start + close_tag.len();
     }
     script
+}
+
+fn find_vue_close_tag(source: &str, close_tag: &str) -> Option<usize> {
+    let mut position = 0;
+    while let Some(relative) = source[position..].find('<') {
+        position += relative;
+        if source[position..].starts_with("<!--") {
+            let comment_end = position + "<!--".len();
+            position = comment_end + source[comment_end..].find("-->")? + "-->".len();
+        } else if source[position..].starts_with(close_tag) {
+            return Some(position);
+        } else {
+            position += 1;
+        }
+    }
+    None
 }

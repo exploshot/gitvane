@@ -1,9 +1,11 @@
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use git_engine::structural_parse::{
-    parse_structural_triplet, BlobSide, StructuralDeclineReason, StructuralLanguage,
-    StructuralParseOutcome, MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_NODES,
+    parse_structural_triplet, parse_structural_triplet_with_cancel, BlobSide,
+    StructuralDeclineReason, StructuralLanguage, StructuralParseOutcome, MAX_STRUCTURAL_BLOB_BYTES,
+    MAX_STRUCTURAL_DEPTH, MAX_STRUCTURAL_NODES,
 };
 use serde::Deserialize;
 
@@ -158,4 +160,48 @@ fn deterministic_input_and_node_budgets_decline() {
         panic!("over-budget tree accepted");
     };
     assert_eq!(decline.reason, StructuralDeclineReason::NodeBudget);
+
+    let nested = format!(
+        "{}0{}",
+        "[".repeat(MAX_STRUCTURAL_DEPTH + 1),
+        "]".repeat(MAX_STRUCTURAL_DEPTH + 1)
+    );
+    let StructuralParseOutcome::Declined(decline) = parsed("module.json", nested.as_bytes()) else {
+        panic!("over-depth tree accepted");
+    };
+    assert_eq!(decline.reason, StructuralDeclineReason::NodeBudget);
+}
+
+#[test]
+fn parse_cancellation_declines_the_active_side() {
+    let source = format!("[{}]", vec!["0"; 1_000].join(","));
+    let checks = AtomicUsize::new(0);
+    let StructuralParseOutcome::Declined(decline) = parse_structural_triplet_with_cancel(
+        "module.json",
+        source.as_bytes(),
+        source.as_bytes(),
+        source.as_bytes(),
+        &|| checks.fetch_add(1, Ordering::Relaxed) > 0,
+    )
+    .expect("parser operation") else {
+        panic!("cancelled parse accepted");
+    };
+    assert_eq!(decline.side, Some(BlobSide::Base));
+    assert_eq!(decline.reason, StructuralDeclineReason::Cancelled);
+    assert!(checks.load(Ordering::Relaxed) >= 2);
+}
+
+#[test]
+fn vue_template_comment_does_not_end_the_template() {
+    let malformed = b"<template><!-- </template><script>const x = 1;</script>";
+    let StructuralParseOutcome::Declined(decline) = parsed("module.vue", malformed) else {
+        panic!("unterminated Vue template comment accepted");
+    };
+    assert_eq!(decline.reason, StructuralDeclineReason::VueBoundary);
+
+    let valid = b"<template><!-- </template> --><p>Hi</p></template><script>const x = 1;</script>";
+    let StructuralParseOutcome::Parsed(triplet) = parsed("module.vue", valid) else {
+        panic!("Vue template comment obscured the actual close tag");
+    };
+    assert_eq!(&triplet.base.source[triplet.base.parse_span], b"const x = 1;");
 }

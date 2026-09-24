@@ -111,7 +111,7 @@ pub struct StackResolutionKey {
 const RECORDED_TREE_OID_LENGTH: usize = 40;
 const INVALID_RECORDED_TREE: &str = "recorded stack resolution has invalid tree oid";
 
-pub fn validate_stack_resolution_oid(value: &str) -> Result<(), Error> {
+fn validate_stack_resolution_oid(value: &str) -> Result<(), Error> {
     if value.len() != RECORDED_TREE_OID_LENGTH
         || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
     {

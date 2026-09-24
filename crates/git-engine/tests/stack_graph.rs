@@ -943,6 +943,7 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackSubmissionInterrupted { .. } => 84,
         StackRejection::StackSubmissionProviderAccountUnavailable { .. } => 85,
         StackRejection::StackSubmissionUnboundChangeRequest { .. } => 86,
+        StackRejection::CheckedOutBranchMissing { .. } => 87,
     }
 }
 
@@ -1057,6 +1058,13 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 stale_oid: oid(NEW_A_SEED),
             },
             oid(NEW_A_SEED),
+        ),
+        (
+            StackRejection::CheckedOutBranchMissing {
+                branch_name: BRANCH_A.to_string(),
+                worktree_path: WORKTREE_PATH_FIXTURE.to_string(),
+            },
+            WORKTREE_PATH_FIXTURE.to_string(),
         ),
         (
             StackRejection::StackCheckoutRefreshMainWorktree {

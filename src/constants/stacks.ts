@@ -141,6 +141,7 @@ export const STACK_RESTORE_POINT_REFUSAL_COPY = {
   tipDiverged: 'A branch moved after this restack; restoring it would discard work.',
   checkoutStale: 'A worktree still holds the restacked files of a branch this restore already moved back.',
   checkoutStaleUnrefreshable: 'The main or current worktree still holds the restacked files of a branch this restore moved back. Check that branch out again there to refresh it.',
+  checkoutMissing: 'A branch in this restore point is checked out in a locked worktree whose directory is missing. Restore or unlock that worktree first.',
   alreadyApplied: 'This restore point has already been applied.',
 } as const satisfies Record<import('@/types/generated/bindings').StackRestorePointRefusal, string>
 
@@ -197,6 +198,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
   joinMergeGateClosed: 'A join in this stack has unmerged secondary parents. Resolve them before restacking through the join.',
   restackPreviewStale: 'The stack changed since this preview was built. Preview again before applying.',
   checkedOutBranchDirty: 'A branch in this stack is checked out with uncommitted changes. Commit or stash first.',
+  checkedOutBranchMissing: 'A branch in this stack is checked out in a locked worktree whose directory is missing. Restore or unlock that worktree first.',
   checkedOutBranchStale: 'A branch in this stack is checked out in a worktree that still holds the pre-undo files, so the undo stopped. Refresh that worktree below, then undo again.',
   stackCheckoutRefreshMainWorktree: 'That branch is checked out in the main worktree or the checkout you are using. Open another checkout before refreshing it.',
   stackCheckoutRefreshUntrackedCollision: 'Refreshing this worktree would overwrite an untracked file. Move that file before refreshing.',

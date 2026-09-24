@@ -1009,8 +1009,10 @@ fn interrupted_repick_recovers_the_conflict(name: &str, crash: PickCrash) {
     interrupt_repause(&scenario, (sites.old_base, sites.old_pick), &sites, PickMarker::Absent);
     let worktree_path = PathBuf::from(&paused(&repaused)[0].worktree_path);
     let isolated = Repository::open(&worktree_path).unwrap();
-    let base = isolated.find_object(sites.new_base, None).unwrap();
-    isolated.reset(&base, ResetType::Hard, None).unwrap();
+    {
+        let base = isolated.find_object(sites.new_base, None).unwrap();
+        isolated.reset(&base, ResetType::Hard, None).unwrap();
+    }
     let expected_state = match crash {
         PickCrash::BeforeCherryPickHead => RepositoryState::Clean,
         PickCrash::AfterCherryPickHead => {
@@ -2500,9 +2502,9 @@ fn abort_journals_before_cleanup_and_a_retry_clears_refs_it_could_not_lock() {
     let scenario = conflicted_tree_scenario("restack-abort-locked-backup");
     let mut journal = RecordingJournal::default();
     let operation = apply_conflicted(&scenario, &mut journal);
-    let originals: Vec<_> = scenario.originals.iter().cloned().collect();
+    let originals = &scenario.originals;
     assert!(originals.len() >= 2);
-    for (branch_name, original) in &originals {
+    for (branch_name, original) in originals {
         scenario.repo().reference(&restore_name(branch_name), *original, true, REF_LOG).unwrap();
     }
     let backups = restack_backups(scenario.repo());

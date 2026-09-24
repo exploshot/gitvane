@@ -13,7 +13,6 @@ use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndex
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
-const MAX_PIN_WORKERS: usize = 1;
 const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
 const BATCH_SIZE: usize = 256;
@@ -368,15 +367,22 @@ fn finish_pin_job(job: &PinLayoutJob, admission: &HistoryAdmission) -> Result<()
             if status.is_complete {
                 let covered =
                     store::get_pinned_layout_coverage(&job.db, &job.key, &job.token, &job.pin)?;
-                if covered != status.indexed_count {
-                    return Err(invalid("preferred pin layout is incomplete"));
+                if covered == status.indexed_count {
+                    break;
                 }
-                break;
             }
             std::thread::sleep(PIN_COVERAGE_POLL);
         }
     } else {
-        reindex_pin(job, admission)?;
+        let status = store::get_commit_index_status(&job.db, &job.key)?
+            .ok_or_else(|| invalid("history metadata disappeared during pinned layout"))?;
+        if status.snapshot != job.token {
+            return Err(invalid("history changed during pinned layout"));
+        }
+        let covered = store::get_pinned_layout_coverage(&job.db, &job.key, &job.token, &job.pin)?;
+        if !status.is_complete || covered != status.indexed_count {
+            reindex_pin(job, admission)?;
+        }
     }
     evict_unrequested_pins(job, admission)
 }
@@ -562,23 +568,19 @@ impl HistoryIndexService {
                 return Err(invalid("previous history index is stopping; retry shortly"));
             }
         }
-        if let Some(mut old) = entries.remove(&live) {
-            if let Some(worker) = old.worker.take() {
-                worker.join().map_err(|_| invalid("previous history worker panicked"))?;
-            }
-            if let Err(error) = join_pin_workers(&mut old) {
-                self.retirement_failures
-                    .lock()
-                    .map_err(|_| invalid("retired pin failure lock poisoned"))?
-                    .push(error.to_string());
-            }
-        }
         let active = entries
-            .values()
-            .filter(|entry| entry.worker.as_ref().is_some_and(|worker| !worker.is_finished()))
+            .iter()
+            .filter(|(key, entry)| {
+                *key != &live && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished())
+            })
             .count();
         if active >= MAX_INDEXERS {
             return Err(invalid("history index workers are busy; retry shortly"));
+        }
+        let mut retired = Vec::new();
+        if let Some(old) = entries.remove(&live) {
+            old.cancel.store(true, Ordering::Release);
+            retired.push(old);
         }
         if entries.len() >= MAX_ENTRIES {
             let victim = entries
@@ -586,17 +588,9 @@ impl HistoryIndexService {
                 .find(|(_, entry)| entry.worker.as_ref().is_none_or(JoinHandle::is_finished))
                 .map(|(key, _)| key.clone());
             if let Some(victim) = victim {
-                if let Some(mut old) = entries.remove(&victim) {
+                if let Some(old) = entries.remove(&victim) {
                     old.cancel.store(true, Ordering::Release);
-                    if let Some(worker) = old.worker.take() {
-                        worker.join().map_err(|_| invalid("history worker panicked"))?;
-                    }
-                    if let Err(error) = join_pin_workers(&mut old) {
-                        self.retirement_failures
-                            .lock()
-                            .map_err(|_| invalid("retired pin failure lock poisoned"))?
-                            .push(error.to_string());
-                    }
+                    retired.push(old);
                 }
             } else {
                 return Err(invalid("history index capacity is full; retry shortly"));
@@ -907,6 +901,24 @@ impl HistoryIndexService {
             entry.worker = Some(worker);
         }
         entries.insert(live, entry);
+        drop(entries);
+        let mut history_failure = None;
+        for mut old in retired {
+            if let Some(worker) = old.worker.take() {
+                if worker.join().is_err() {
+                    history_failure = Some("retired history worker panicked");
+                }
+            }
+            if let Err(error) = join_pin_workers(&mut old) {
+                self.retirement_failures
+                    .lock()
+                    .map_err(|_| invalid("retired pin failure lock poisoned"))?
+                    .push(error.to_string());
+            }
+        }
+        if let Some(message) = history_failure {
+            return Err(invalid(message));
+        }
         self.validate(&retained_admission)?;
         Ok(initial_status)
     }
@@ -1065,14 +1077,6 @@ impl HistoryIndexService {
                     let head_running = entry.preferred_pin.as_deref() == Some(pin)
                         && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
                     if !shared_pin_worker && !entry.pin_workers.contains_key(pin) {
-                        let active = entry
-                            .pin_workers
-                            .values()
-                            .filter(|worker| !worker.handle.is_finished())
-                            .count();
-                        if active >= MAX_PIN_WORKERS {
-                            return Err(invalid("pinned layout worker capacity exceeded"));
-                        }
                         let pin_cancel = Arc::new(AtomicBool::new(false));
                         let job = PinLayoutJob {
                             db: Arc::clone(&self.db),

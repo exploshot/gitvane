@@ -90,8 +90,9 @@ fn pending_pinned_ranges_and_pin_eviction_preserve_the_current_layout() {
         let used = budgets.get(&digest[..]).expect("used").expect("entry").value();
         used
     };
-    store::evict_pinned_layouts_except(&db, "repo", "snapshot", pins[2], Some(pins[0]))
-        .expect("evict old pin");
+    let protected =
+        [("snapshot".to_owned(), pins[2].to_owned()), ("snapshot".to_owned(), pins[0].to_owned())];
+    store::evict_pinned_layouts_except_many(&db, "repo", &protected).expect("evict old pin");
     assert_eq!(
         store::get_pinned_layout_coverage(&db, "repo", "snapshot", pins[1]).expect("old coverage"),
         0
@@ -122,6 +123,7 @@ fn covered_pinned_rows_remain_pending_until_later_parent_edges_are_resolved() {
     let db = store::open_in_memory().expect("store");
     let mut nodes: Vec<_> = (0..3).map(node).collect();
     assert_eq!(nodes.len(), 3);
+    assert!(!nodes.is_empty());
     let parent_sha = nodes[2].sha.clone();
     nodes[0].parents.push(parent_sha);
     begin_commit_index(&db, "repo", "snapshot").expect("begin");
@@ -170,10 +172,11 @@ fn covered_pinned_rows_remain_pending_until_later_parent_edges_are_resolved() {
 }
 
 #[test]
-fn completed_membership_reads_sha_keys_without_decoding_commit_bodies() {
+fn completed_membership_and_compact_layout_inputs_match_commits() {
     let db = store::open_in_memory().expect("store");
     let mut nodes: Vec<_> = (0..3).map(node).collect();
     assert_eq!(nodes.len(), 3);
+    assert!(!nodes.is_empty());
     let parent_sha = nodes[2].sha.clone();
     nodes[0].parents.push(parent_sha);
     for node in &mut nodes {
@@ -186,12 +189,16 @@ fn completed_membership_reads_sha_keys_without_decoding_commit_bodies() {
     let membership =
         store::get_commit_index_membership(&db, "repo", "snapshot").expect("membership");
     assert_eq!(membership.len(), nodes.len());
+    assert!(!membership.is_empty());
     assert!(nodes.iter().all(|node| membership.contains(&node.sha)));
     let inputs = store::get_commit_layout_inputs(&db, "repo", "snapshot", 0, nodes.len() as u32)
         .expect("compact layout inputs");
     assert_eq!(inputs.len(), nodes.len());
-    assert_eq!(inputs[0].0, nodes[0].sha);
-    assert_eq!(inputs[0].1, nodes[0].parents);
+    assert!(!inputs.is_empty());
+    assert!(inputs
+        .iter()
+        .zip(nodes.iter())
+        .all(|((sha, parents), node)| sha == &node.sha && parents == &node.parents));
 }
 
 #[test]

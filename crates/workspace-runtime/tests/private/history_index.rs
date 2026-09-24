@@ -188,6 +188,112 @@ async fn replacing_an_entry_records_stale_pin_failure_without_failing_the_new_st
         .contains("stale pin failed"));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn live_history_read_proceeds_while_evicted_pin_worker_stops() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    git(&path, &["commit", "--allow-empty", "-m", "one"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
+        &path,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let repo = path.to_str().expect("repo path").to_owned();
+    let db = Arc::new(store::open_in_memory().expect("store"));
+    let service = FixtureService::with_progress(Arc::clone(&db), Arc::new(|_| {}));
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    let (live_snapshot, victim_key) = {
+        let mut entries = service.entries.lock().expect("entries");
+        for index in 0..MAX_ENTRIES {
+            let key = format!("seed-key-{index}");
+            let snapshot = format!("seed-snapshot-{index}");
+            entries.insert(
+                (admission.owner.key().to_owned(), key.clone()),
+                Entry {
+                    canonical_repo: path.clone(),
+                    authority: admission.clone(),
+                    repo: repo.clone(),
+                    snapshot,
+                    store_key: key,
+                    cancel: Arc::new(AtomicBool::new(false)),
+                    worker: None,
+                    total: Arc::new(AtomicU64::new(UNKNOWN_TOTAL)),
+                    failure: Arc::new(Mutex::new(None)),
+                    membership: Arc::new(Mutex::new(None)),
+                    preferred_pin: None,
+                    requested_pin: None,
+                    pin_failure: None,
+                    pin_workers: HashMap::new(),
+                    retired_pin_workers: Vec::new(),
+                    pin_guard: Arc::new(Mutex::new(())),
+                },
+            );
+        }
+        assert_eq!(entries.len(), MAX_ENTRIES);
+        assert!(entries.len() > 1);
+        let victim = entries.keys().next().expect("victim").clone();
+        let live = entries
+            .iter()
+            .find(|(key, _)| *key != &victim)
+            .map(|(_, entry)| (entry.store_key.clone(), entry.snapshot.clone()))
+            .expect("live entry");
+        (live, victim)
+    };
+    store::begin_commit_index(&db, &live_snapshot.0, &live_snapshot.1).expect("live metadata");
+    let (worker_stopping, stopping) = std::sync::mpsc::channel();
+    let (release_worker, released) = std::sync::mpsc::channel();
+    {
+        let mut entries = service.entries.lock().expect("entries");
+        let victim = entries.get_mut(&victim_key).expect("victim entry");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let handle = std::thread::spawn(move || -> Result<()> {
+            while !worker_cancel.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            worker_stopping.send(()).expect("worker stopping signal");
+            released.recv_timeout(Duration::from_secs(10)).expect("release worker");
+            Ok(())
+        });
+        victim.pin_workers.insert("pin".to_owned(), PinWorker { cancel, handle });
+        assert_eq!(victim.pin_workers.len(), 1);
+    }
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+    let (started, start_result) = std::sync::mpsc::channel();
+    std::thread::scope(|threads| {
+        let start_repo = repo.clone();
+        let start_admission = admission.clone();
+        let start_service = &service;
+        threads.spawn(move || {
+            let result = start_service.start(start_repo, None, snapshot, start_admission, false);
+            started.send(result).expect("start result");
+        });
+        stopping.recv_timeout(Duration::from_secs(10)).expect("evicted worker stopping");
+        let (read_finished, read_result) = std::sync::mpsc::channel();
+        let read_admission = admission.clone();
+        let read_service = &service;
+        let read_snapshot = &live_snapshot.1;
+        threads.spawn(move || {
+            let result = read_service.range(&read_admission, read_snapshot, 0, 1, None);
+            read_finished.send(result).expect("read result");
+        });
+        let result = read_result.recv_timeout(Duration::from_secs(2));
+        release_worker.send(()).expect("release evicted worker");
+        let range = result.expect("live read waited for evicted pin worker").expect("live range");
+        assert_eq!(range.snapshot, live_snapshot.1);
+        start_result
+            .recv_timeout(Duration::from_secs(10))
+            .expect("replacement start")
+            .expect("start");
+    });
+    service.shutdown();
+}
+
 async fn settled(service: &FixtureService) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {

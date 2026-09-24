@@ -641,20 +641,6 @@ pub fn get_commit_layout_inputs(
     Ok(inputs)
 }
 
-pub fn evict_pinned_layouts_except(
-    db: &Database,
-    repo_id: &str,
-    snapshot: &str,
-    current_pin: &str,
-    preferred_pin: Option<&str>,
-) -> Result<(), Error> {
-    let mut protected = vec![(snapshot.to_owned(), current_pin.to_owned())];
-    if let Some(pin) = preferred_pin {
-        protected.push((snapshot.to_owned(), pin.to_owned()));
-    }
-    evict_pinned_layouts_except_many(db, repo_id, &protected)
-}
-
 pub fn evict_pinned_layouts_except_many(
     db: &Database,
     repo_id: &str,

@@ -14,6 +14,7 @@ import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import type { CommitActionRequest } from '@/constants/commitActions'
 import type { HistoryReorderDrop } from '@/composables/historyReorder'
+import { useHistoryReorderModifier } from '@/composables/useHistoryReorderModifier'
 import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HALF } from '@/constants/historyReorder'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, renderedGraphLaneCount } from '@/constants/graph'
@@ -78,6 +79,7 @@ const visibleRows = computed(() => displayRows.value.slice(visibleRange.value.fi
 const dragSource = ref<string | null>(null)
 const dragTarget = ref<{ sha: string; index: number; before: boolean } | null>(null)
 const dragControlHeld = ref(false)
+const reorderModifierHeld = useHistoryReorderModifier()
 const dragReason = computed(() => {
   const source = dragSource.value
   if (source === null) return null
@@ -242,7 +244,7 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
       <GcCommitGraphCanvas :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" :rows="visibleGraphRows" :edge-rows="edgeRows" :row-height="COMMIT_ROW_HEIGHT_PX" :row-offset="visibleRange.first" :lane-count="laneCount"
         class="absolute z-[1]" :style="{ top: `${visibleRange.first * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs}px` }" />
       <template v-for="row in visibleRows" :key="row.key">
-        <GcCommitGraphRow v-if="row.kind === 'commit'" :commit="row.commit" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.commit.sha)" :highlighted="hover.ancestry.value?.has(row.commit.sha)" :refs="refsBySha.get(row.commit.sha) ?? []"
+        <GcCommitGraphRow v-if="row.kind === 'commit'" :commit="row.commit" :reorder-modifier-held="reorderModifierHeld" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.commit.sha)" :highlighted="hover.ancestry.value?.has(row.commit.sha)" :refs="refsBySha.get(row.commit.sha) ?? []"
           :repository-key="repositoryKey" :context-key="contextKey" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef"
           @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="emit('commitAction', $event)"
           :worktree-paths="worktreePathsByHead.get(row.commit.sha) ?? []" :selected="selectedWorktree === null ? row.commit.sha === selectedSha : !selectedWorktreeHasRow && row.commit.sha === selectedWorktreeHead" :now="now" :widths="widths" class="absolute inset-x-0"

@@ -116,8 +116,9 @@ async function reorderCommit(drop: HistoryReorderDrop): Promise<void> {
     session.executionFailed = false
     await rebase.executePlan(path, store.activeTabId)
     if (epoch !== reorderEpoch || store.repoPath !== path) return
-    if (session.error !== null) commits.error.value = session.error.message
-    if (session.execution?.pause || session.error !== null) shell.navigate({ view: 'repository', surface: 'rebase' })
+    const result = rebase.sessionFor(path)
+    if (result.error !== null) commits.error.value = result.error.message
+    if (result.execution?.pause || result.error !== null) shell.navigate({ view: 'repository', surface: 'rebase' })
   } catch (reason: unknown) {
     if (epoch === reorderEpoch && store.repoPath === path) commits.error.value = reason instanceof Error ? reason.message : HISTORY_REORDER_COPY.failed
   } finally {

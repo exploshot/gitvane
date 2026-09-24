@@ -61,8 +61,8 @@ class GateSupervisorTests(unittest.TestCase):
     def test_cleanup_targets_use_releasable_token(self):
         make = (SOURCE.parents[2] / 'Makefile').read_text()
         targets = ('daemon-bundle', 'remote-live-testbin',
-                   'tauri-macos-experimental-build')
-        self.assertEqual(len(targets), 3)
+                   'tauri-macos-experimental-build', 'tauri-bundle')
+        self.assertEqual(len(targets), 4)
         self.assertIn('export GATE_LOCK_TOKEN', make)
         self.assertIn('gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"', make)
         for target in targets:

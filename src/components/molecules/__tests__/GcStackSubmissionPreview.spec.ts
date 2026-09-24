@@ -11,7 +11,7 @@ import type {
 
 function bindingFixture(): StackProviderBinding {
   return {
-    provider: 'gitHub', accountId: 'acct', remoteRepositoryId: 'owner/repo',
+    provider: 'gitHub', accountId: 'acct', remoteRepositoryId: 'owner/repo', sourceRepositoryId: null,
     changeRequestNumber: 17, lastSeenHeadOid: 'f'.repeat(40), targetBranch: 'main', state: 'open',
   }
 }

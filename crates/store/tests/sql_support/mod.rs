@@ -6,6 +6,7 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::Text;
 use diesel::SqliteConnection;
+use diesel_migrations::MigrationHarness;
 use shared_types::stack::STACK_SCHEMA_VERSION;
 use shared_types::{PrQuery, PrQueryState};
 use store::{
@@ -31,6 +32,7 @@ pub const DRAFT_COMMENT_ID_SEED: &str = "07";
 pub const SAVED_VIEW_ID_SEED: &str = "18";
 pub const PROVIDER_ACCOUNT_LOGIN: &str = "octocat";
 pub const BASE_TIMESTAMP: i64 = 1_700_000_000;
+pub const STACK_BINDING_SOURCE_REPOSITORY_VERSION: &str = "00000000000033";
 
 pub fn scratch() -> TempDir {
     TempDir::new().expect("temporary directory")
@@ -38,6 +40,15 @@ pub fn scratch() -> TempDir {
 
 pub fn open_in(directory: &Path) -> SqliteConnection {
     open_migrated(&sql_database_path(directory)).expect("migrated database")
+}
+
+pub fn open_before_stack_binding_source_repository(directory: &Path) -> SqliteConnection {
+    let mut connection = open_in(directory);
+    let reverted = connection
+        .revert_last_migration(store::MIGRATIONS)
+        .expect("revert stack binding source repository");
+    assert_eq!(reverted.to_string(), STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    connection
 }
 
 const HISTORICAL_MIGRATIONS: [(&str, &str); 22] = [

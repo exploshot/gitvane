@@ -656,13 +656,14 @@ fn every_declared_column_survives_the_applied_migrations() {
             stack_provider_binding::provider,
             stack_provider_binding::account_id,
             stack_provider_binding::remote_repository_id,
+            stack_provider_binding::source_repository_id,
             stack_provider_binding::change_request_number,
             stack_provider_binding::last_seen_head_oid,
             stack_provider_binding::target_branch,
             stack_provider_binding::state,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, i64, String, String, String)>(
+        .load::<(String, String, String, String, String, Option<String>, i64, String, String, String)>(
             &mut connection,
         )
         .expect("stack provider binding projection");

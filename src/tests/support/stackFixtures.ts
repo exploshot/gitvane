@@ -65,6 +65,7 @@ export function providerBinding(changeRequestNumber: number, targetBranch: strin
     provider: 'gitHub',
     accountId: 'account-1',
     remoteRepositoryId: 'gitvane/ngg',
+    sourceRepositoryId: null,
     changeRequestNumber,
     lastSeenHeadOid: NODE_A_SHA,
     targetBranch,

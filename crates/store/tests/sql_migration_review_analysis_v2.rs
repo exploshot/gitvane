@@ -5,7 +5,9 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
-use crate::sql_support::{open_in, scratch, seed_chain, seeded_id, seeded_oid};
+use crate::sql_support::{
+    open_before_stack_binding_source_repository, scratch, seed_chain, seeded_id, seeded_oid,
+};
 
 #[derive(diesel::QueryableByName)]
 struct Count {
@@ -26,7 +28,7 @@ fn row_count(connection: &mut SqliteConnection, query: &str) -> i64 {
 #[test]
 fn v1_review_analysis_rows_are_purged_and_v2_rows_survive_the_migration() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
     let head = seeded_oid("b2");
     seed_chain(&mut connection, &head);
     let reverted_dispatch =

@@ -637,43 +637,43 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       @cancel="store.cancelWorktreeConfirmation()"
       @confirm="store.confirmWorktreeMutation()"
     />
+    <Teleport to="body">
+      <div v-if="comparisonPath !== null" data-ui="worktree-wip-comparison" class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-gc-16">
+        <section :aria-label="WORKTREE_COPY.compareHeading" class="flex h-full max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-gc-8 border border-bd bg-panel text-tx">
+          <header class="flex items-center gap-gc-8 border-b border-bd p-gc-12">
+            <h2 class="text-gc-14 font-semibold">{{ WORKTREE_COPY.compareHeading }}</h2>
+            <span class="min-w-0 flex-1 truncate font-mono text-gc-11 text-tx3" :title="comparisonPath">{{ comparisonPath }}</span>
+            <button type="button" :aria-label="WORKTREE_COPY.compareClose" class="text-gc-12" @click="closeComparison">{{ WORKTREE_COPY.compareClose }}</button>
+          </header>
+          <form class="flex items-end gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="loadComparison">
+            <label class="flex min-w-0 flex-1 flex-col gap-gc-4 text-gc-12">
+              {{ WORKTREE_COPY.compareTarget }}
+              <input v-model="comparisonTarget" required list="worktree-wip-refs" class="rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx">
+            </label>
+            <datalist id="worktree-wip-refs">
+              <option v-for="branch in comparisonRefs" :key="`${branch.kind}:${branch.name}`" :value="branch.name" />
+            </datalist>
+            <button type="submit" :disabled="comparisonLoading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-gc-12">{{ WORKTREE_COPY.compareLoad }}</button>
+          </form>
+          <p v-if="comparisonLoading" role="status" class="p-gc-12 text-gc-12">{{ WORKTREE_COPY.compareLoading }}</p>
+          <p v-if="comparisonError" role="alert" class="p-gc-12 text-gc-12 text-red">{{ comparisonError }}</p>
+          <p v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" class="p-gc-12 text-gc-12 text-tx3">{{ WORKTREE_COPY.compareEmpty }}</p>
+          <template v-if="comparisonFiles.length > 0">
+            <label class="flex items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12">
+              {{ WORKTREE_COPY.compareFile }}
+              <select v-model="comparisonSelectedPath" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx">
+                <option v-for="file in comparisonFiles" :key="diffFilePath(file) ?? ''" :value="diffFilePath(file)">{{ diffFilePath(file) }}</option>
+              </select>
+            </label>
+            <article v-if="comparisonSelectedFile" class="min-h-0 flex-1 overflow-y-auto">
+              <GcDiffFileHeader :file="comparisonSelectedFile" />
+              <p v-if="comparisonSelectedFile.binary" class="p-gc-12 text-gc-12">{{ DIFF_COPY.binary }}</p>
+              <p v-else-if="comparisonSelectedFile.hunks.length === 0" class="p-gc-12 text-gc-12">{{ DIFF_COPY.noHunks }}</p>
+              <GcVirtualDiff v-else :hunks="comparisonSelectedFile.hunks" :context-key="`${comparisonPath}:${comparisonTarget}:${comparisonSelectedPath}`" bounded />
+            </article>
+          </template>
+        </section>
+      </div>
+    </Teleport>
   </aside>
-  <Teleport to="body">
-    <div v-if="comparisonPath !== null" data-ui="worktree-wip-comparison" class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-gc-16">
-      <section :aria-label="WORKTREE_COPY.compareHeading" class="flex h-full max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-gc-8 border border-bd bg-panel text-tx">
-        <header class="flex items-center gap-gc-8 border-b border-bd p-gc-12">
-          <h2 class="text-gc-14 font-semibold">{{ WORKTREE_COPY.compareHeading }}</h2>
-          <span class="min-w-0 flex-1 truncate font-mono text-gc-11 text-tx3" :title="comparisonPath">{{ comparisonPath }}</span>
-          <button type="button" :aria-label="WORKTREE_COPY.compareClose" class="text-gc-12" @click="closeComparison">{{ WORKTREE_COPY.compareClose }}</button>
-        </header>
-        <form class="flex items-end gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="loadComparison">
-          <label class="flex min-w-0 flex-1 flex-col gap-gc-4 text-gc-12">
-            {{ WORKTREE_COPY.compareTarget }}
-            <input v-model="comparisonTarget" required list="worktree-wip-refs" class="rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx">
-          </label>
-          <datalist id="worktree-wip-refs">
-            <option v-for="branch in comparisonRefs" :key="`${branch.kind}:${branch.name}`" :value="branch.name" />
-          </datalist>
-          <button type="submit" :disabled="comparisonLoading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-gc-12">{{ WORKTREE_COPY.compareLoad }}</button>
-        </form>
-        <p v-if="comparisonLoading" role="status" class="p-gc-12 text-gc-12">{{ WORKTREE_COPY.compareLoading }}</p>
-        <p v-if="comparisonError" role="alert" class="p-gc-12 text-gc-12 text-red">{{ comparisonError }}</p>
-        <p v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" class="p-gc-12 text-gc-12 text-tx3">{{ WORKTREE_COPY.compareEmpty }}</p>
-        <template v-if="comparisonFiles.length > 0">
-          <label class="flex items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12">
-            {{ WORKTREE_COPY.compareFile }}
-            <select v-model="comparisonSelectedPath" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx">
-              <option v-for="file in comparisonFiles" :key="diffFilePath(file) ?? ''" :value="diffFilePath(file)">{{ diffFilePath(file) }}</option>
-            </select>
-          </label>
-          <article v-if="comparisonSelectedFile" class="min-h-0 flex-1 overflow-y-auto">
-            <GcDiffFileHeader :file="comparisonSelectedFile" />
-            <p v-if="comparisonSelectedFile.binary" class="p-gc-12 text-gc-12">{{ DIFF_COPY.binary }}</p>
-            <p v-else-if="comparisonSelectedFile.hunks.length === 0" class="p-gc-12 text-gc-12">{{ DIFF_COPY.noHunks }}</p>
-            <GcVirtualDiff v-else :hunks="comparisonSelectedFile.hunks" :context-key="`${comparisonPath}:${comparisonTarget}:${comparisonSelectedPath}`" bounded />
-          </article>
-        </template>
-      </section>
-    </div>
-  </Teleport>
 </template>

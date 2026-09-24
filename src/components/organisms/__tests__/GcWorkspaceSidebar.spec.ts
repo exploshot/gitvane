@@ -597,13 +597,13 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     commands.getWorktreeWipDiff.mockResolvedValue({ status: 'ok', data: files })
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     await menuEntry(entries, WORKTREE_COPY.compareWip).trigger('click')
-    const comparison = wrapper.get(ui('worktree-wip-comparison'))
-    await comparison.get('input[list="worktree-wip-refs"]').setValue(ROOT_BRANCH)
-    await comparison.get('form').trigger('submit')
+    const comparison = () => wrapper.get(ui('worktree-wip-comparison'))
+    await comparison().get('input[list="worktree-wip-refs"]').setValue(ROOT_BRANCH)
+    await comparison().get('form').trigger('submit')
     await flushPromises()
     expect(commands.getWorktreeWipDiff).toHaveBeenCalledWith(LINKED_PATH, ROOT_BRANCH)
-    expect(comparison.text()).toContain('overlap.txt')
-    expect(comparison.find('article').exists()).toBe(true)
+    expect(comparison().text()).toContain('overlap.txt')
+    expect(comparison().find('article').exists()).toBe(true)
   })
 
   async function mountLoaded(records: readonly Worktree[] = worktrees) {

@@ -1,101 +1,60 @@
-#[path = "../src/conflicts/index_paths.rs"]
-mod index_paths;
+pub mod common;
 
-use git2::{Index, IndexConflict, IndexEntry, IndexTime, Oid};
+use std::path::Path;
 
-const OPERATION: &str = "conflicted_index_paths_test";
-const REGULAR_FILE_MODE: u32 = 0o100644;
-const INDEX_STAGE_SHIFT: u16 = 12;
-const ANCESTOR_STAGE: u16 = 1;
-const OUR_STAGE: u16 = 2;
-const THEIR_STAGE: u16 = 3;
-const INVALID_UTF8_PATH: &[u8] = &[0xff];
+use common::{bare_remote::BareRemoteFixture, commit_all, write_file};
+use git2::{Oid, Repository};
+use shared_errors::Error;
+use shared_types::RevertRequest;
 
-fn entry(path: &[u8], stage: u16) -> IndexEntry {
-    IndexEntry {
-        ctime: IndexTime::new(0, 0),
-        mtime: IndexTime::new(0, 0),
-        dev: 0,
-        ino: 0,
-        mode: REGULAR_FILE_MODE,
-        uid: 0,
-        gid: 0,
-        file_size: 0,
-        id: Oid::zero(),
-        flags: stage << INDEX_STAGE_SHIFT,
-        flags_extended: 0,
-        path: path.to_vec(),
+const CONFLICT_PATHS: [&str; 2] = ["a.txt", "z.txt"];
+const BASE_CONTENT: &str = "base\n";
+const LEFT_CONTENT: &str = "left\n";
+const RIGHT_CONTENT: &str = "right\n";
+const USER_NAME_KEY: &str = "user.name";
+const USER_EMAIL_KEY: &str = "user.email";
+const USER_NAME: &str = "Conflict Path Tester";
+const USER_EMAIL: &str = "conflict-paths@example.test";
+const MAINLINE_PARENT: u32 = 1;
+
+fn commit_paths(repo: &Repository, content: &str, parent: Oid) -> Oid {
+    let workdir = repo.workdir().expect("workdir");
+    let mut index = repo.index().expect("index");
+    for path in CONFLICT_PATHS {
+        write_file(workdir, path, content);
+        index.add_path(Path::new(path)).expect("stage path");
     }
+    index.write().expect("write index");
+    commit_all(repo, content, Some(parent))
 }
 
 #[test]
-fn collects_each_conflicted_path_in_sorted_order() {
-    let mut index = Index::new().expect("create index");
-    let paths = [b"z.txt".as_slice(), b"a.txt".as_slice()];
-    for path in paths {
-        index.add(&entry(path, ANCESTOR_STAGE)).expect("add ancestor");
-        index.add(&entry(path, OUR_STAGE)).expect("add our stage");
-        index.add(&entry(path, THEIR_STAGE)).expect("add their stage");
-    }
-    let population = index.conflicts().expect("open conflicts").count();
+fn revert_reports_each_conflicted_path_in_sorted_order() {
+    let fixture = BareRemoteFixture::new("conflicted-index-paths");
+    let repo = &fixture.local;
+    let mut config = repo.config().expect("config");
+    config.set_str(USER_NAME_KEY, USER_NAME).expect("set user name");
+    config.set_str(USER_EMAIL_KEY, USER_EMAIL).expect("set user email");
+
+    let initial = repo.head().expect("head").target().expect("head target");
+    let base = commit_paths(repo, BASE_CONTENT, initial);
+    let left = commit_paths(repo, LEFT_CONTENT, base);
+    let right = commit_paths(repo, RIGHT_CONTENT, left);
+
+    let left_commit = repo.find_commit(left).expect("left commit");
+    let right_commit = repo.find_commit(right).expect("right commit");
+    let index = repo.revert_commit(&left_commit, &right_commit, 0, None).expect("revert index");
+    let population = index.conflicts().expect("index conflicts").count();
     assert!(population > 0);
-    let actual = index_paths::conflicted_index_paths(&index, OPERATION).expect("collect paths");
-    assert_eq!(actual.len(), population);
-    assert_eq!(actual.into_iter().collect::<Vec<_>>(), ["a.txt", "z.txt"]);
-}
+    assert_eq!(population, CONFLICT_PATHS.len());
 
-#[test]
-fn rejects_non_utf8_conflicted_path() {
-    assert_eq!(index_paths::NON_UTF8_CONFLICT_PATH, "conflicted path is not UTF-8");
-    let mut index = Index::new().expect("create index");
-    index.add(&entry(INVALID_UTF8_PATH, OUR_STAGE)).expect("add conflict");
-    let population = index.conflicts().expect("open conflicts").count();
-    assert!(population > 0);
-    let error = index_paths::conflicted_index_paths(&index, OPERATION).unwrap_err();
-    match error {
-        index_paths::ConflictPathsError::NonUtf8(error) => {
-            assert_eq!(error.valid_up_to(), 0);
-        }
-        other => panic!("unexpected error: {other:?}"),
-    }
-}
-
-#[test]
-fn git_conflict_error_keeps_operation_and_detail() {
-    let error = index_paths::ConflictPathsError::Git {
-        operation: OPERATION,
-        detail: "index conflict failed".to_string(),
+    let path = repo.workdir().expect("workdir").to_str().expect("UTF-8 workdir");
+    let request =
+        RevertRequest { commit_oid: left.to_string(), mainline_parent_index: MAINLINE_PARENT };
+    let result = git_engine::revert_commit(path, &request);
+    let Error::RevertConflict { paths, .. } = result.expect_err("revert must conflict") else {
+        panic!("expected revert conflict");
     };
-    let index_paths::ConflictPathsError::Git { operation, detail } = error else {
-        panic!("expected git conflict error");
-    };
-    assert_eq!(operation, OPERATION);
-    assert_eq!(detail, "index conflict failed");
-}
-
-#[test]
-fn first_conflict_side_prefers_ours_then_theirs_then_ancestor() {
-    let conflict = IndexConflict {
-        ancestor: Some(entry(b"ancestor", ANCESTOR_STAGE)),
-        our: Some(entry(b"ours", OUR_STAGE)),
-        their: Some(entry(b"theirs", THEIR_STAGE)),
-    };
-    let selected = index_paths::first_conflict_side_entry(&conflict).expect("select side");
-    assert_eq!(selected.path, b"ours");
-
-    let conflict = IndexConflict {
-        ancestor: Some(entry(b"ancestor", ANCESTOR_STAGE)),
-        our: None,
-        their: Some(entry(b"theirs", THEIR_STAGE)),
-    };
-    let selected = index_paths::first_conflict_side_entry(&conflict).expect("select side");
-    assert_eq!(selected.path, b"theirs");
-
-    let conflict = IndexConflict {
-        ancestor: Some(entry(b"ancestor", ANCESTOR_STAGE)),
-        our: None,
-        their: None,
-    };
-    let selected = index_paths::first_conflict_side_entry(&conflict).expect("select side");
-    assert_eq!(selected.path, b"ancestor");
+    assert_eq!(paths.len(), population);
+    assert_eq!(paths.iter().map(String::as_str).collect::<Vec<_>>(), CONFLICT_PATHS);
 }

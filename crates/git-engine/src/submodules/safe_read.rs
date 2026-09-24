@@ -114,6 +114,9 @@ impl Resolver {
 
     #[cfg(not(unix))]
     pub(super) fn locate(&mut self, relative: &str, mode: OpenMode) -> Located {
+        if matches!(mode, OpenMode::ReadWrite) {
+            return Located::Refused;
+        }
         if safe_components(relative).is_none() {
             return Located::Refused;
         }
@@ -128,9 +131,6 @@ impl Resolver {
         }
         let mut options = std::fs::OpenOptions::new();
         options.read(true);
-        if matches!(mode, OpenMode::ReadWrite) {
-            options.write(true);
-        }
         match options.open(&absolute) {
             Ok(file) => Located::Opened(file),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Located::Absent,

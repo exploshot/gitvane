@@ -630,7 +630,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         prepare_gitmodules_rewrite(&workdir, &exact, &name, checkpoint)?;
 
     let child_workdir = workdir.join(&exact);
-    if child_workdir.exists() {
+    let canonical_child = if child_workdir.exists() {
         let canonical_child = child_workdir.canonicalize().map_err(|error| Error::Validation {
             reason: format!("{SUBMODULE_WORKTREE_REMOVE_REASON}: {error}"),
         })?;
@@ -639,10 +639,10 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
                 reason: SUBMODULE_WORKTREE_ESCAPES_REASON.to_string(),
             });
         }
-        std::fs::remove_dir_all(&canonical_child).map_err(|error| Error::Validation {
-            reason: format!("{SUBMODULE_WORKTREE_REMOVE_REASON}: {error}"),
-        })?;
-    }
+        Some(canonical_child)
+    } else {
+        None
+    };
 
     write_gitmodules_rewrite(gitmodules_file, &rewritten_gitmodules)?;
     remove_submodule_config_entries(&repository, &name)?;
@@ -668,6 +668,12 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         }
         std::fs::remove_dir_all(&canonical_dir).map_err(|error| Error::Validation {
             reason: format!("{SUBMODULE_MODULES_REMOVE_REASON}: {error}"),
+        })?;
+    }
+
+    if let Some(canonical_child) = canonical_child {
+        std::fs::remove_dir_all(&canonical_child).map_err(|error| Error::Validation {
+            reason: format!("{SUBMODULE_WORKTREE_REMOVE_REASON}: {error}"),
         })?;
     }
 

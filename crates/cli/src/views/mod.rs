@@ -1,6 +1,12 @@
+mod diff;
+mod log;
+mod remote;
 mod status;
 mod worktrees;
 
+pub use diff::{names as diff_names, patch as diff_patch, stats as diff_stats};
+pub use log::render as log;
+pub use remote::render as remotes;
 pub use status::render as status;
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::render as worktrees;

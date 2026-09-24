@@ -50,7 +50,7 @@ type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
 pub enum Target {
     Local(Local),
-    Remote(Remote),
+    Remote(Box<Remote>),
 }
 
 pub struct Local {
@@ -69,7 +69,9 @@ pub struct Remote {
 impl Target {
     pub async fn open(global: &GlobalArgs) -> Result<Self, Failure> {
         match (&global.remote, &global.grant) {
-            (Some(runtime), Some(label)) => Ok(Self::Remote(Remote::open(runtime, label).await?)),
+            (Some(runtime), Some(label)) => {
+                Ok(Self::Remote(Box::new(Remote::open(runtime, label).await?)))
+            }
             _ => Ok(Self::Local(Local::open(repository_directory(global)?)?)),
         }
     }

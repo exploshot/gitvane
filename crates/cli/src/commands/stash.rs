@@ -114,11 +114,11 @@ async fn resolve_oid(
     let ReadResult::Stashes(listing) = &result else {
         return Err(result_mismatch(LIST_COMMAND));
     };
-    let entry = listing.entries.iter().find(|entry| entry.index == index).ok_or_else(|| {
+    let entry = listing.entries.iter().find(|entry| entry.index == index).ok_or(
         Error::StashMutationRefused {
             operation,
             reason: StashMutationRefusal::IndexOutOfRange { index, count: listing.entries.len() },
-        }
-    })?;
+        },
+    )?;
     Ok(entry.oid.clone())
 }

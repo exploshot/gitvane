@@ -133,6 +133,15 @@ struct Session<'a, J: StackOperationJournal + ?Sized> {
     pauses: Vec<StackPause>,
 }
 
+struct CommitMoves {
+    moves: Vec<BranchMove>,
+    checkouts: Vec<refs::CheckedOutBranch>,
+    halts: Vec<(RestackLine, Halt)>,
+    tiers: BTreeMap<String, StackResolutionTier>,
+    pauses: Vec<StackPause>,
+    settled_site: Option<String>,
+}
+
 pub fn preview_restack(
     repo_path: &str,
     validated: &ValidatedStack,
@@ -886,13 +895,8 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         let (pauses, settled_site) =
             self.rebuilt_pauses(previous_pauses, target_line, target, &stops, skip_restore)?;
         self.commit_moves(
-            moves,
-            checkouts,
-            halts,
-            tiers,
-            pauses,
+            CommitMoves { moves, checkouts, halts, tiers, pauses, settled_site },
             &stops,
-            settled_site,
             is_repaused.then_some(target_line.branch_name.as_str()),
             cancelled_branch,
         )
@@ -1032,16 +1036,12 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
 
     fn commit_moves(
         mut self,
-        moves: Vec<BranchMove>,
-        checkouts: Vec<refs::CheckedOutBranch>,
-        halts: Vec<(RestackLine, Halt)>,
-        tiers: BTreeMap<String, StackResolutionTier>,
-        mut pauses: Vec<StackPause>,
+        plan: CommitMoves,
         stops: &[Stop],
-        settled_site: Option<String>,
         repaused_branch: Option<&str>,
         cancelled_branch: Option<&str>,
     ) -> Result<StackOperation, Error> {
+        let CommitMoves { moves, checkouts, halts, tiers, mut pauses, settled_site } = plan;
         let steps = ref_update_steps(
             &self.operation.id,
             &moves,

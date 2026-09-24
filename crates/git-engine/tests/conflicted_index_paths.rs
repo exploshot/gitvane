@@ -2,7 +2,6 @@
 mod index_paths;
 
 use git2::{Index, IndexConflict, IndexEntry, IndexTime, Oid};
-use shared_errors::Error;
 
 const OPERATION: &str = "conflicted_index_paths_test";
 const REGULAR_FILE_MODE: u32 = 0o100644;
@@ -49,11 +48,12 @@ fn collects_each_conflicted_path_in_sorted_order() {
 fn rejects_non_utf8_conflicted_path() {
     let mut index = Index::new().expect("create index");
     index.add(&entry(INVALID_UTF8_PATH, OUR_STAGE)).expect("add conflict");
+    let population = index.conflicts().expect("open conflicts").count();
+    assert!(population > 0);
     let error = index_paths::conflicted_index_paths(&index, OPERATION).unwrap_err();
     match error {
-        Error::Git { operation, detail } => {
-            assert_eq!(operation, OPERATION);
-            assert!(index_paths::conflict_path_utf8_detail(&detail).is_some());
+        index_paths::ConflictPathsError::NonUtf8(error) => {
+            assert_eq!(error.valid_up_to(), 0);
         }
         other => panic!("unexpected error: {other:?}"),
     }

@@ -15,7 +15,7 @@ use shared_types::{
 use tempfile::TempDir;
 
 use crate::{
-    conflicts::{conflict_path_utf8_detail, conflicted_index_paths},
+    conflicts::{conflicted_index_paths, ConflictPathsError},
     repository::open_repository,
     validation::validated_oid,
 };
@@ -1318,14 +1318,10 @@ fn rebase_step_index(value: usize) -> Result<u32, Error> {
 fn conflict_paths(index: &git2::Index) -> Result<Vec<String>, Error> {
     let paths: Vec<_> = conflicted_index_paths(index, REBASE_CHERRY_PICK_STEP)
         .map_err(|error| match error {
-            Error::Git { detail, .. } => {
-                let detail = match conflict_path_utf8_detail(&detail) {
-                    Some(invalid_utf8) => invalid_utf8.to_string(),
-                    None => detail,
-                };
-                rebase_error(REBASE_CHERRY_PICK_STEP, detail)
+            ConflictPathsError::Git { detail, .. } => rebase_error(REBASE_CHERRY_PICK_STEP, detail),
+            ConflictPathsError::NonUtf8(error) => {
+                rebase_error(REBASE_CHERRY_PICK_STEP, error.to_string())
             }
-            other => other,
         })?
         .into_iter()
         .collect();

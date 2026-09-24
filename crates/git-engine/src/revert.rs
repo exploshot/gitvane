@@ -6,7 +6,7 @@ use shared_types::{
 
 use crate::{
     commit_graph::commit_node,
-    conflicts::{conflict_path_utf8_detail, conflicted_index_paths, NON_UTF8_CONFLICT_PATH},
+    conflicts::{conflicted_index_paths, ConflictPathsError, NON_UTF8_CONFLICT_PATH},
     diff::tree_diff,
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
@@ -144,10 +144,10 @@ fn head_commit<'repo>(repo: &'repo Repository, commit_oid: &str) -> Result<Commi
 
 fn conflict_paths(index: &Index) -> Result<Vec<String>, Error> {
     let paths = conflicted_index_paths(index, REVERT).map_err(|error| match error {
-        Error::Git { detail, .. } if conflict_path_utf8_detail(&detail).is_some() => {
+        ConflictPathsError::NonUtf8(_) => {
             Error::Git { operation: REVERT, detail: NON_UTF8_CONFLICT_PATH.to_string() }
         }
-        other => other,
+        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
     })?;
     Ok(paths.into_iter().collect())
 }

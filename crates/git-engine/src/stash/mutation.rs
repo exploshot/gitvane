@@ -14,7 +14,7 @@ use shared_types::{
 };
 
 use crate::{
-    conflicts::{conflict_path_utf8_detail, conflicted_index_paths},
+    conflicts::{conflicted_index_paths, ConflictPathsError},
     repository::{git_err, open_repository},
 };
 
@@ -104,13 +104,10 @@ fn conflicts_from_index(
         return Ok(BTreeSet::new());
     }
     conflicted_index_paths(&index, operation).map_err(|error| match error {
-        Error::Git { operation, detail } => match conflict_path_utf8_detail(&detail) {
-            Some(invalid_utf8) => {
-                Error::Validation { reason: format!("{INVALID_CONFLICT_PATH}: {invalid_utf8}") }
-            }
-            None => Error::Git { operation, detail },
-        },
-        other => other,
+        ConflictPathsError::NonUtf8(error) => {
+            Error::Validation { reason: format!("{INVALID_CONFLICT_PATH}: {error}") }
+        }
+        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
     })
 }
 

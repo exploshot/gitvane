@@ -190,11 +190,11 @@ mod unix {
         Ok(directory)
     }
 
-    fn leaf(directory: &OwnedFd, name: &str) -> Located {
+    fn leaf(directory: &OwnedFd, name: &str, access: OFlags) -> Located {
         match openat(
             directory,
             OsStr::new(name),
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            access | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
             Mode::empty(),
         ) {
             Ok(descriptor) => Located::Opened(std::fs::File::from(descriptor)),
@@ -214,16 +214,7 @@ mod unix {
             Ok(directory) => directory,
             Err(located) => return located,
         };
-        match openat(
-            &directory,
-            OsStr::new(*name),
-            OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
-            Mode::empty(),
-        ) {
-            Ok(descriptor) => Located::Opened(std::fs::File::from(descriptor)),
-            Err(error) if error == Errno::LOOP => Located::Symlink,
-            Err(error) => classify(error),
-        }
+        leaf(&directory, *name, OFlags::RDWR)
     }
 
     pub(super) fn locate(
@@ -255,6 +246,6 @@ mod unix {
         let Some((_, directory)) = cached.as_ref() else {
             return Located::Unreadable;
         };
-        leaf(directory, name)
+        leaf(directory, name, OFlags::RDONLY)
     }
 }

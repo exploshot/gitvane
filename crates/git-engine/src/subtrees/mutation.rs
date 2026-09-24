@@ -12,7 +12,7 @@ use git2::{
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry};
 
-use crate::conflicts::{conflict_path_utf8_detail, conflicted_index_paths, NON_UTF8_CONFLICT_PATH};
+use crate::conflicts::{conflicted_index_paths, ConflictPathsError, NON_UTF8_CONFLICT_PATH};
 use crate::repository::{git_err, open_repository};
 use crate::submodules::gitmodules::sanitized_url;
 
@@ -753,10 +753,10 @@ fn resolve_previous_split_tree<'repo>(
 
 fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>, Error> {
     let paths = conflicted_index_paths(index, operation).map_err(|error| match error {
-        Error::Git { detail, .. } if conflict_path_utf8_detail(&detail).is_some() => {
+        ConflictPathsError::NonUtf8(_) => {
             Error::Git { operation, detail: NON_UTF8_CONFLICT_PATH.to_string() }
         }
-        other => other,
+        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
     })?;
     Ok(paths.into_iter().collect())
 }

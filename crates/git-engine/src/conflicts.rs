@@ -1,8 +1,7 @@
 mod index_paths;
 
 pub(crate) use index_paths::{
-    conflict_path_utf8_detail, conflicted_index_paths, first_conflict_side_entry,
-    NON_UTF8_CONFLICT_PATH,
+    conflicted_index_paths, first_conflict_side_entry, ConflictPathsError, NON_UTF8_CONFLICT_PATH,
 };
 
 use std::collections::{HashMap, HashSet};

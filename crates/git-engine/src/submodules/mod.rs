@@ -319,17 +319,6 @@ pub fn update_submodule_to_recorded_commit(repo_path: &str, path: &str) -> Resul
     submodule.update(false, None).map_err(|error| git_err(SUBMODULE_UPDATE_OPERATION, error))
 }
 
-// see NGG-193: pure byte-level removal; libgit2's Config writer normalises
-// line endings and trailing newlines, so .gitmodules is never opened via it.
-fn remove_gitmodules_section(
-    workdir: &Path,
-    path: &str,
-    name: &str,
-    checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<(), Error> {
-    remove_gitmodules_header_and_body(workdir, path, name, checkpoint)
-}
-
 fn missing_gitmodules_section(path: &str) -> Error {
     Error::SubmoduleRemovalRefused {
         path: path.to_string(),
@@ -536,9 +525,8 @@ fn split_gitmodules_line(input: &[u8]) -> (&[u8], &[u8], &[u8]) {
     }
 }
 
-// see NGG-193: removes only the header line and its key=value body lines,
-// up to the next section header or end of file; blank lines and comments
-// under the target section are preserved in place.
+// see NGG-193: pure byte-level removal; libgit2's Config writer normalises
+// line endings and trailing newlines, so .gitmodules is never opened via it.
 fn remove_gitmodules_header_and_body(
     workdir: &Path,
     path: &str,
@@ -651,7 +639,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         })?;
     }
 
-    remove_gitmodules_section(&workdir, &exact, &name, checkpoint)?;
+    remove_gitmodules_header_and_body(&workdir, &exact, &name, checkpoint)?;
     remove_submodule_config_entries(&repository, &name)?;
 
     let mut index =

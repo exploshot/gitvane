@@ -1,7 +1,5 @@
-import { posix } from 'node:path'
-import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { parse } from 'vue/compiler-sfc'
+import { sourceComponents } from '../../../tests/support/componentImports'
 
 const MINIMUM_ORGANISM_POPULATION = 19
 const MINIMUM_VIEW_POPULATION = 4
@@ -18,25 +16,15 @@ interface TemplateAstNode {
 }
 
 function mountedImports(path: string, source: string): string[] {
-  const { descriptor, errors } = parse(source, { filename: path })
-  expect(errors).toEqual([])
+  const { imports: componentImports, templateAst } = sourceComponents(path, source)
   const imports = new Map<string, string>()
-  for (const block of [descriptor.script, descriptor.scriptSetup]) {
-    if (block === null) continue
-    const script = ts.createSourceFile(path, block.content, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS)
-    for (const statement of script.statements) {
-      if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue
-      const name = statement.importClause?.name?.text
-      const specifier = statement.moduleSpecifier.text
-      if (name === undefined || !specifier.endsWith('.vue')) continue
-      const target = specifier.startsWith('@/')
-        ? specifier.replace('@/', '/src/') : posix.resolve(posix.dirname(path), specifier)
-      expect(sources[target], target).toBeDefined()
-      imports.set(name.toLowerCase(), target)
-      imports.set(name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).slice(1), target)
-    }
+  for (const { target, defaultName } of componentImports) {
+    if (defaultName === null) continue
+    expect(sources[target], target).toBeDefined()
+    imports.set(defaultName.toLowerCase(), target)
+    imports.set(defaultName.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`).slice(1), target)
   }
-  if (descriptor.template === null || descriptor.template.ast === undefined) return []
+  if (templateAst === null) return []
   const mounted = new Set<string>()
   function visit(node: TemplateAstNode): void {
     if (node.type === TEMPLATE_ELEMENT_NODE_TYPE && node.tag !== undefined) {
@@ -45,7 +33,7 @@ function mountedImports(path: string, source: string): string[] {
     }
     for (const child of node.children ?? []) visit(child)
   }
-  visit(descriptor.template.ast as unknown as TemplateAstNode)
+  visit(templateAst as TemplateAstNode)
   return [...mounted]
 }
 

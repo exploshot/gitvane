@@ -7,6 +7,8 @@ export const LOCAL_CLONE_COPY = {
   destinationInvalid: 'Enter an absolute destination path on this machine.',
   notificationsUnavailable: 'Local clone progress notifications unavailable.',
   jobInsertMissing: 'Local clone job was not readable immediately after insertion.',
+  open: 'Open cloned repository',
+  openFailed: 'The cloned repository could not be opened.',
 } as const
 
 export const LOCAL_CLONE_FAILURE_COPY: Record<CloneFailure, string> = {

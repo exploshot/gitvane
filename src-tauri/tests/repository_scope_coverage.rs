@@ -215,16 +215,14 @@ const REMOTE_TRUST_ANCHOR_FUNCTION: &str = "user_known_hosts";
 const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
 const REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD: &str = "known_hosts";
 const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
-// see NGG-346 (G6): the local clone destination is a filesystem path this
-// process itself creates; gated by an OS-native consent dialog plus a
-// canonical overlap check against the repository-grant registry, verified
-// below against the real LocalCloneRegistry::start body, not merely named.
+// see NGG-346 (G6): verify the dialog and registry gate bodies.
 const START_LOCAL_CLONE_COMMAND: &str = "start_local_clone";
 const LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS: [&str; 1] = [START_LOCAL_CLONE_COMMAND];
 const LOCAL_CLONE_DESTINATION_PAYLOAD_COMMAND_FLOOR: usize = 1;
 const LOCAL_CLONE_SOURCE: &str = "src/local_clone.rs";
 const LOCAL_CLONE_REGISTRY_TYPE: &str = "LocalCloneRegistry";
-const LOCAL_CLONE_START_METHOD: &str = "start";
+const LOCAL_CLONE_START_METHOD: &str = "start_with_store";
+const LOCAL_CLONE_GATE_METHOD: &str = "start_inner";
 const LOCAL_CLONE_CONSENT_TYPE: &str = "LocalCloneConsent";
 const LOCAL_CLONE_CONSENT_PARAMETER: &str = "consent";
 const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
@@ -1860,11 +1858,7 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
     }
 }
 
-// see NGG-346 (G6): history_call_names only walks the given block, so the
-// command's own body cannot prove the gate inside LocalCloneRegistry::start
-// runs; this locates that method's real body in src/local_clone.rs and
-// inspects it directly, the same pattern admitted_history_status_preserves_
-// the_capability_inside_read_dispatch uses for HistoryAdmission::checkpoint.
+// see NGG-346 (G6): inspect the registry gate reached by the command.
 fn find_impl_fn<'a>(source: &'a File, self_type: &str, method: &str) -> &'a syn::ImplItemFn {
     let methods: Vec<&syn::ImplItemFn> = source
         .items
@@ -1907,7 +1901,9 @@ fn start_local_clone_routes_through_the_consent_and_overlap_gate() {
          {LOCAL_CLONE_START_METHOD}"
     );
 
-    let gate = find_impl_fn(&source, LOCAL_CLONE_REGISTRY_TYPE, LOCAL_CLONE_START_METHOD);
+    let entry = find_impl_fn(&source, LOCAL_CLONE_REGISTRY_TYPE, LOCAL_CLONE_START_METHOD);
+    assert!(history_call_names(&entry.block).contains(LOCAL_CLONE_GATE_METHOD));
+    let gate = find_impl_fn(&source, LOCAL_CLONE_REGISTRY_TYPE, LOCAL_CLONE_GATE_METHOD);
     let takes_consent = gate.sig.inputs.iter().any(|input| match input {
         FnArg::Typed(typed) => {
             let named = matches!(typed.pat.as_ref(), Pat::Ident(pattern) if pattern.ident == LOCAL_CLONE_CONSENT_PARAMETER);
@@ -1918,19 +1914,19 @@ fn start_local_clone_routes_through_the_consent_and_overlap_gate() {
     });
     assert!(
         takes_consent,
-        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_START_METHOD} must take an explicit typed \
+        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_GATE_METHOD} must take an explicit typed \
          {LOCAL_CLONE_CONSENT_TYPE} parameter named {LOCAL_CLONE_CONSENT_PARAMETER}"
     );
 
     let gate_calls = history_call_names(&gate.block);
     assert!(
         gate_calls.contains(LOCAL_CLONE_CONSENT_DECLINED_CALL),
-        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_START_METHOD} must refuse with \
+        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_GATE_METHOD} must refuse with \
          {LOCAL_CLONE_CONSENT_DECLINED_CALL} when consent was not granted"
     );
     assert!(
         gate_calls.contains(LOCAL_CLONE_OVERLAP_CHECK_CALL),
-        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_START_METHOD} must call \
+        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_GATE_METHOD} must call \
          {LOCAL_CLONE_OVERLAP_CHECK_CALL} before starting the clone job"
     );
 }

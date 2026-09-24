@@ -85,6 +85,24 @@ impl CloneJobRegistry {
         request: RemoteCloneRequest,
         publisher: Arc<dyn CloneProgressPublisher>,
     ) -> Result<CloneStartOutcome> {
+        self.start_with_run(job_id, request, publisher, |process, progress| process.run(progress))
+    }
+
+    pub fn start_with_run<F>(
+        self: &Arc<Self>,
+        job_id: RemoteCloneJobId,
+        request: RemoteCloneRequest,
+        publisher: Arc<dyn CloneProgressPublisher>,
+        run: F,
+    ) -> Result<CloneStartOutcome>
+    where
+        F: FnOnce(
+                git_engine::CloneProcess,
+                &mut dyn FnMut(shared_types::remote_clone::CloneProgressUpdate),
+            ) -> Result<CloneCompletion>
+            + Send
+            + 'static,
+    {
         let destination = request.destination().clone();
         let process = new_clone_process(&request, destination.clone());
         let handle = process.cancel_handle();
@@ -110,7 +128,7 @@ impl CloneJobRegistry {
             let mut threads = lock(&self.threads)?;
             let spawned = std::thread::Builder::new()
                 .name(CLONE_JOB_THREAD_NAME.to_owned())
-                .spawn(move || run_clone_job(process, thread_job_id, publisher, registry));
+                .spawn(move || run_clone_job(process, thread_job_id, publisher, registry, run));
             match spawned {
                 Ok(handle) => {
                     threads.insert(job_id.clone(), handle);
@@ -203,14 +221,20 @@ fn clone_start_failure(error: &Error) -> CloneFailure {
     }
 }
 
-fn run_clone_job(
+fn run_clone_job<F>(
     process: git_engine::CloneProcess,
     job_id: RemoteCloneJobId,
     publisher: Arc<dyn CloneProgressPublisher>,
     registry: Arc<CloneJobRegistry>,
-) {
+    run: F,
+) where
+    F: FnOnce(
+        git_engine::CloneProcess,
+        &mut dyn FnMut(shared_types::remote_clone::CloneProgressUpdate),
+    ) -> Result<CloneCompletion>,
+{
     let progress_job_id = job_id.clone();
-    let completion = match process.run(|update| {
+    let completion = match run(process, &mut |update| {
         if let Err(error) =
             publisher.publish(progress_job_id.clone(), CloneJobUpdate::Progress(update))
         {

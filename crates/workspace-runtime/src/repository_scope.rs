@@ -2,8 +2,15 @@
 use shared_types::endpoint::parse_repository_endpoint;
 use shared_types::{RepositoryEndpoint, RepositoryIdentity, RepositoryIdentityError};
 use std::collections::HashMap;
+#[cfg(unix)]
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
+#[cfg(unix)]
+use std::sync::RwLockReadGuard;
+
+#[cfg(unix)]
+use std::os::fd::{AsFd, OwnedFd};
 
 const REPOSITORY_SCOPE_LOCK_POISONED: &str = "repository scope lock is poisoned";
 const REPOSITORY_GRANT_GENERATION_EXHAUSTED: &str = "repository grant generation is exhausted";
@@ -92,6 +99,51 @@ impl Eq for AuthorizedGrant {}
 pub struct RepositoryScope {
     entries: RwLock<RepositoryScopeState>,
     authority: std::sync::Arc<()>,
+}
+
+#[cfg(unix)]
+pub struct CloneGrantGuard<'a> {
+    _entries: RwLockReadGuard<'a, RepositoryScopeState>,
+}
+
+#[cfg(unix)]
+impl RepositoryScope {
+    pub fn guard_clone_destination(
+        &self,
+        destination: &Path,
+        parent: &OwnedFd,
+    ) -> shared_errors::Result<CloneGrantGuard<'_>> {
+        let entries = self.entries.read().map_err(|_| scope_lock_poisoned())?;
+        let parent_path = destination.parent().ok_or_else(invalid_clone_destination)?;
+        let canonical_parent =
+            parent_path.canonicalize().map_err(|_| invalid_clone_destination())?;
+        let path_metadata = canonical_parent.metadata().map_err(|_| invalid_clone_destination())?;
+        let descriptor = std::fs::File::from(
+            parent.as_fd().try_clone_to_owned().map_err(|_| invalid_clone_destination())?,
+        );
+        let descriptor_metadata = descriptor.metadata().map_err(|_| invalid_clone_destination())?;
+        if path_metadata.dev() != descriptor_metadata.dev()
+            || path_metadata.ino() != descriptor_metadata.ino()
+        {
+            return Err(invalid_clone_destination());
+        }
+        let segment = destination.file_name().ok_or_else(invalid_clone_destination)?;
+        let canonical_destination = canonical_parent.join(segment);
+        if entries.entries.values().any(|grant| {
+            canonical_destination.starts_with(&grant.entry.canonical)
+                || grant.entry.canonical.starts_with(&canonical_destination)
+        }) {
+            return Err(invalid_clone_destination());
+        }
+        Ok(CloneGrantGuard { _entries: entries })
+    }
+}
+
+#[cfg(unix)]
+fn invalid_clone_destination() -> shared_errors::Error {
+    shared_errors::Error::RemoteClone {
+        reason: shared_errors::RemoteCloneRefusal::InvalidDestination,
+    }
 }
 
 impl RepositoryScope {

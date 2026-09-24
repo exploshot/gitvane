@@ -7,11 +7,14 @@ import { CLONE_MODAL_COPY } from '@/constants/clone'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY } from '@/constants/localClone'
 import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_REFUSAL_COPY } from '@/constants/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
+import { useRepositoryStore } from '@/stores/repository'
 
 const commands = vi.hoisted(() => ({
   startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(), startLocalClone: vi.fn(), cancelLocalClone: vi.fn(),
 }))
+const openPath = vi.hoisted(() => vi.fn())
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => ({ openPath }) }))
 
 const SESSION = 'session_a_1234567'
 const INCARNATION = 'incarnation_12345'
@@ -94,9 +97,10 @@ describe('GcCloneModal', () => {
     expect(wrapper.find('[data-ui="clone-modal.local-open"]').exists()).toBe(false)
   })
 
-  it('shows the completed message with no Open action after a local clone succeeds', async () => {
+  it('opens a successful local clone from its granted destination', async () => {
     commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DESTINATION } })
     const { wrapper, pinia } = mountModal()
+    openPath.mockImplementationOnce(async () => { useRepositoryStore(pinia).loadState = 'ready' })
     const instance = wrapper.vm as unknown as { show: () => void }
     instance.show()
     await wrapper.vm.$nextTick()
@@ -111,7 +115,12 @@ describe('GcCloneModal', () => {
     })
     await flushPromises()
     expect(wrapper.get('[data-ui="clone-progress.terminal"]').text()).toContain(REMOTE_CLONE_COPY.succeeded)
-    expect(wrapper.find('[data-ui="clone-modal.local-open"]').exists()).toBe(false)
+    expect(wrapper.find('[data-ui="clone-modal.local-open"]').exists()).toBe(true)
+    await wrapper.get('[data-ui="clone-modal.local-open"]').trigger('click')
+    await flushPromises()
+    expect(openPath).toHaveBeenCalledTimes(1)
+    expect(openPath).toHaveBeenCalledWith(DESTINATION)
+    expect(wrapper.find('[data-ui="clone-modal.body"]').exists()).toBe(false)
   })
 
   it('keeps a local listener failure visible across form resets and clone attempts', async () => {

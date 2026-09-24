@@ -1,6 +1,7 @@
 use std::ffi::{CStr, CString, OsString};
 use std::io::Read;
-use std::os::fd::OwnedFd;
+use std::os::fd::{AsFd, OwnedFd};
+use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{Child, ChildStderr, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -184,10 +185,28 @@ impl CloneProcess {
     }
 
     pub fn run(self, mut on_progress: impl FnMut(CloneProgressUpdate)) -> Result<CloneCompletion> {
+        self.run_inner(&mut on_progress, false, |_, _| Ok(()))
+    }
+
+    pub fn run_with_parent_guard<G>(
+        self,
+        mut on_progress: impl FnMut(CloneProgressUpdate),
+        guard: impl FnOnce(&CloneDestination, &OwnedFd) -> Result<G>,
+    ) -> Result<CloneCompletion> {
+        self.run_inner(&mut on_progress, true, guard)
+    }
+
+    fn run_inner<G>(
+        self,
+        on_progress: &mut impl FnMut(CloneProgressUpdate),
+        pin_parent: bool,
+        guard: impl FnOnce(&CloneDestination, &OwnedFd) -> Result<G>,
+    ) -> Result<CloneCompletion> {
         supported_credential_mode(self.credential_mode)?;
         let depth_arguments = depth_arguments(self.depth_mode)?;
         let parent = open_destination_parent(&self.destination)?;
         let segment = destination_segment(&self.destination)?;
+        let spawn_guard = guard(&self.destination, &parent)?;
         ensure_destination_absent(&parent, &segment)?;
         let environment = scrubbed_environment()?;
 
@@ -196,7 +215,21 @@ impl CloneProcess {
         for argument in depth_arguments {
             command.arg(argument);
         }
-        command.arg(ARGUMENT_TERMINATOR).arg(self.url.as_str()).arg(self.destination.as_str());
+        command.arg(ARGUMENT_TERMINATOR).arg(self.url.as_str());
+        if pin_parent {
+            command.arg(self.destination.final_segment());
+            let spawn_parent = parent
+                .as_fd()
+                .try_clone_to_owned()
+                .map_err(|error| spawn_refusal(error.to_string()))?;
+            unsafe {
+                command.pre_exec(move || {
+                    rustix::process::fchdir(&spawn_parent).map_err(std::io::Error::from)
+                });
+            }
+        } else {
+            command.arg(self.destination.as_str());
+        }
         command.env_clear();
         for (name, value) in environment {
             command.env(name, value);
@@ -204,6 +237,7 @@ impl CloneProcess {
         command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
 
         let mut child = command.spawn().map_err(|error| spawn_refusal(error.to_string()))?;
+        drop(spawn_guard);
         on_progress(CloneProgressUpdate {
             stage: CloneStage::Starting,
             completed_units: STARTING_UNITS,
@@ -231,23 +265,22 @@ impl CloneProcess {
         };
 
         let mut excerpt = String::new();
-        let driven =
-            match drive(&mut child, &receiver, &self.cancel, &mut on_progress, &mut excerpt) {
-                Ok(driven) => driven,
-                Err(error) => {
-                    let mut detail = error.to_string();
-                    if let Err(fault) = terminate(&mut child) {
-                        push_detail(&mut detail, &fault.to_string());
-                    }
-                    if let Err(fault) = remove_destination(&parent, &segment) {
-                        push_detail(&mut detail, &fault.to_string());
-                    }
-                    return Ok(CloneCompletion::Failed {
-                        failure: CloneFailure::GitFailed,
-                        detail: failure_detail(&detail),
-                    });
+        let driven = match drive(&mut child, &receiver, &self.cancel, on_progress, &mut excerpt) {
+            Ok(driven) => driven,
+            Err(error) => {
+                let mut detail = error.to_string();
+                if let Err(fault) = terminate(&mut child) {
+                    push_detail(&mut detail, &fault.to_string());
                 }
-            };
+                if let Err(fault) = remove_destination(&parent, &segment) {
+                    push_detail(&mut detail, &fault.to_string());
+                }
+                return Ok(CloneCompletion::Failed {
+                    failure: CloneFailure::GitFailed,
+                    detail: failure_detail(&detail),
+                });
+            }
+        };
 
         match driven {
             Driven::Cancelled => {

@@ -1,7 +1,8 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { REMOTE_CLONE_PROTOCOL_VERSION, REMOTE_CLONE_REFUSAL_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
+import { REMOTE_CLONE_REFUSAL_COPY, remoteCloneErrorMessage } from '@/constants/remoteClone'
+import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import type { CloneProgressFrame } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
@@ -30,7 +31,7 @@ const KNOWN_REFUSAL_CODES = [
 
 function frame(overrides: Partial<CloneProgressFrame> = {}): CloneProgressFrame {
   return {
-    jsonrpc: '2.0', protocolVersion: REMOTE_CLONE_PROTOCOL_VERSION, method: 'clone.progress',
+    jsonrpc: '2.0', protocolVersion: REMOTE_PROTOCOL_VERSION, method: 'clone.progress',
     sessionId: SESSION, incarnation: INCARNATION, jobId: JOB, sequence: '1',
     update: { kind: 'progress', value: { stage: 'counting', completedUnits: 1, totalUnits: 10 } },
     ...overrides,

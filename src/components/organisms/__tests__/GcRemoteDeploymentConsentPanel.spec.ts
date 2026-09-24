@@ -2,7 +2,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteDeploymentConsentPanel from '@/components/organisms/GcRemoteDeploymentConsentPanel.vue'
-import { REMOTE_CLONE_PROTOCOL_VERSION } from '@/constants/remoteClone'
+import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
 import type { IpcError, RemoteDeploymentConsentGrant } from '@/types/generated/bindings'
 
@@ -17,7 +17,7 @@ afterEach(() => { document.body.innerHTML = '' })
 
 const GRANT_A: RemoteDeploymentConsentGrant = {
   schemaVersion: 1, host: 'box-96core', user: 'ada', port: 22,
-  artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0', protocolVersion: REMOTE_CLONE_PROTOCOL_VERSION, sha256: 'a'.repeat(64), byteLength: 14_088_336 }],
+  artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0', protocolVersion: REMOTE_PROTOCOL_VERSION, sha256: 'a'.repeat(64), byteLength: 14_088_336 }],
   grantedAtUnixSeconds: 1_700_000_000,
 }
 const IPC_ERROR: IpcError = { code: 'ipc', message: 'refused' }

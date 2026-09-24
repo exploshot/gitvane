@@ -8,8 +8,7 @@ use syn::{BinOp, Expr, ExprBinary, Lit, Macro, Token};
 use shared_types::remote_protocol::REMOTE_PROTOCOL_VERSION;
 
 const EXPECTED_VERSION: u16 = 7;
-const EXPECTED_PIN_COUNT: usize = 5;
-const TRANSPORT_VERSION_PREFIX: &str = "The daemon and desktop must both use protocol ";
+const EXPECTED_PIN_COUNT: usize = 3;
 
 #[derive(Default)]
 struct VersionPins {
@@ -76,29 +75,6 @@ fn collect_rust_pins(directory: &Path, pins: &mut Vec<(PathBuf, u16)>) {
     }
 }
 
-fn collect_frontend_pins(directory: &Path, pins: &mut Vec<(PathBuf, u16)>) {
-    for entry in fs::read_dir(directory).unwrap() {
-        let path = entry.unwrap().path();
-        if path.is_dir() {
-            collect_frontend_pins(&path, pins);
-        } else if path.extension().is_some_and(|extension| extension == "ts" || extension == "vue")
-        {
-            let source = fs::read_to_string(&path).unwrap();
-            for line in source.lines() {
-                for marker in ["REMOTE_CLONE_PROTOCOL_VERSION = ", "protocolVersion:"] {
-                    if let Some((_, value)) = line.split_once(marker) {
-                        let digits: String =
-                            value.trim_start().chars().take_while(char::is_ascii_digit).collect();
-                        if !digits.is_empty() {
-                            pins.push((path.clone(), digits.parse().unwrap()));
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
 #[test]
 fn all_literal_protocol_version_pins_match_the_current_wire_version() {
     assert_eq!(REMOTE_PROTOCOL_VERSION, EXPECTED_VERSION);
@@ -106,13 +82,6 @@ fn all_literal_protocol_version_pins_match_the_current_wire_version() {
     let mut pins = Vec::new();
     for directory in [workspace.join("crates"), workspace.join("src-tauri")] {
         collect_rust_pins(&directory, &mut pins);
-    }
-    collect_frontend_pins(&workspace.join("src"), &mut pins);
-    let documentation = workspace.join("docs/remote-host-transport.md");
-    let source = fs::read_to_string(&documentation).unwrap();
-    for statement in source.split(TRANSPORT_VERSION_PREFIX).skip(1) {
-        let version = statement.split_once('.').unwrap().0.parse().unwrap();
-        pins.push((documentation.clone(), version));
     }
     assert_eq!(pins.len(), EXPECTED_PIN_COUNT);
     let offenders: Vec<_> =

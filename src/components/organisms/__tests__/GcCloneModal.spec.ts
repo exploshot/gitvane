@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcCloneModal from '@/components/organisms/GcCloneModal.vue'
 import { CLONE_MODAL_COPY } from '@/constants/clone'
 import { LOCAL_CLONE_COPY, LOCAL_CLONE_FAILURE_COPY } from '@/constants/localClone'
-import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_PROTOCOL_VERSION, REMOTE_CLONE_REFUSAL_COPY } from '@/constants/remoteClone'
+import { REMOTE_CLONE_COPY, REMOTE_CLONE_FAILURE_COPY, REMOTE_CLONE_REFUSAL_COPY } from '@/constants/remoteClone'
+import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
 
@@ -218,7 +219,7 @@ describe('GcCloneModal', () => {
     const { useRemoteCloneStore } = await import('@/stores/remoteClone')
     const clones = useRemoteCloneStore(pinia)
     clones.applyProgressFrame({
-      jsonrpc: '2.0', protocolVersion: REMOTE_CLONE_PROTOCOL_VERSION, method: 'clone.progress',
+      jsonrpc: '2.0', protocolVersion: REMOTE_PROTOCOL_VERSION, method: 'clone.progress',
       sessionId: SESSION, incarnation: INCARNATION, jobId: JOB, sequence: '1',
       update: { kind: 'progress', value: { stage: 'receiving', completedUnits: 3, totalUnits: 9 } },
     })
@@ -278,7 +279,7 @@ describe('GcCloneModal', () => {
     const { useRemoteCloneStore } = await import('@/stores/remoteClone')
     const clones = useRemoteCloneStore(pinia)
     clones.applyProgressFrame({
-      jsonrpc: '2.0', protocolVersion: REMOTE_CLONE_PROTOCOL_VERSION, method: 'clone.progress',
+      jsonrpc: '2.0', protocolVersion: REMOTE_PROTOCOL_VERSION, method: 'clone.progress',
       sessionId: SESSION, incarnation: INCARNATION, jobId: JOB, sequence: '1',
       update: { kind: 'finished', value: { type: 'failed', failure: 'authenticationRejected', detail: 'bad key' } },
     })

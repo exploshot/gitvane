@@ -34,7 +34,7 @@ use crate::submodules::metadata::{
     read_head, read_index, tree_size, Head, IndexRead, MAX_TOTAL_TREE_BYTES,
 };
 use crate::submodules::safe_read::{
-    read_bounded, safe_components, BoundedRead, Located, Resolver, PATH_SEPARATOR,
+    read_bounded, safe_components, BoundedRead, Located, OpenMode, Resolver, PATH_SEPARATOR,
 };
 
 const GIT_DIRECTORY: &str = ".git";
@@ -349,11 +349,8 @@ fn open_gitmodules_bounded(
     writable: bool,
 ) -> Result<(std::fs::File, Vec<u8>), Error> {
     let mut resolver = Resolver::new(workdir);
-    let located = if writable {
-        resolver.locate_writable(SUBMODULE_GITMODULES_FILE)
-    } else {
-        resolver.locate(SUBMODULE_GITMODULES_FILE)
-    };
+    let mode = if writable { OpenMode::ReadWrite } else { OpenMode::Read };
+    let located = resolver.locate(SUBMODULE_GITMODULES_FILE, mode);
     let file = match located {
         Located::Opened(file) => file,
         Located::Absent => return Err(missing_gitmodules_section(path)),
@@ -525,15 +522,16 @@ fn split_gitmodules_line(input: &[u8]) -> (&[u8], &[u8], &[u8]) {
     }
 }
 
-// see NGG-193: pure byte-level removal; libgit2's Config writer normalises
-// line endings and trailing newlines, so .gitmodules is never opened via it.
-fn remove_gitmodules_header_and_body(
+// see NGG-193: remove only header and key=value body lines; preserve
+// blank lines, comments, line endings and missing final newline.
+// libgit2's Config writer normalises these bytes.
+fn prepare_gitmodules_rewrite(
     workdir: &Path,
     path: &str,
     name: &str,
     checkpoint: &dyn Fn() -> Result<(), Error>,
-) -> Result<(), Error> {
-    let (mut file, contents) = open_gitmodules_bounded(workdir, path, checkpoint, true)?;
+) -> Result<(std::fs::File, Vec<u8>), Error> {
+    let (file, contents) = open_gitmodules_bounded(workdir, path, checkpoint, true)?;
     let mut changed = false;
     let mut in_target_section = false;
     let mut rewritten = Vec::with_capacity(contents.len());
@@ -567,13 +565,17 @@ fn remove_gitmodules_header_and_body(
     if !changed {
         return Err(missing_gitmodules_section(path));
     }
+    Ok((file, rewritten))
+}
+
+fn write_gitmodules_rewrite(mut file: std::fs::File, rewritten: &[u8]) -> Result<(), Error> {
     file.set_len(0).map_err(|error| Error::Validation {
         reason: format!("{SUBMODULE_GITMODULES_WRITE_REASON}: {error}"),
     })?;
     file.seek(SeekFrom::Start(0)).map_err(|error| Error::Validation {
         reason: format!("{SUBMODULE_GITMODULES_WRITE_REASON}: {error}"),
     })?;
-    file.write_all(&rewritten).map_err(|error| Error::Validation {
+    file.write_all(rewritten).map_err(|error| Error::Validation {
         reason: format!("{SUBMODULE_GITMODULES_WRITE_REASON}: {error}"),
     })
 }
@@ -624,6 +626,9 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         SubmodulePresence::Missing | SubmodulePresence::Empty => {}
     }
 
+    let (gitmodules_file, rewritten_gitmodules) =
+        prepare_gitmodules_rewrite(&workdir, &exact, &name, checkpoint)?;
+
     let child_workdir = workdir.join(&exact);
     if child_workdir.exists() {
         let canonical_child = child_workdir.canonicalize().map_err(|error| Error::Validation {
@@ -639,7 +644,7 @@ pub fn remove_submodule(repo_path: &str, path: &str) -> Result<(), Error> {
         })?;
     }
 
-    remove_gitmodules_header_and_body(&workdir, &exact, &name, checkpoint)?;
+    write_gitmodules_rewrite(gitmodules_file, &rewritten_gitmodules)?;
     remove_submodule_config_entries(&repository, &name)?;
 
     let mut index =
@@ -981,7 +986,7 @@ fn index_pin(index: Option<&Index>, path: &str) -> SubmoduleIndexPin {
 }
 
 fn probe_presence(resolver: &mut Resolver, _workdir: &Path, path: &str) -> SubmodulePresence {
-    let directory = match resolver.locate(path) {
+    let directory = match resolver.locate(path, OpenMode::Read) {
         Located::Opened(file) => file,
         Located::Absent => return SubmodulePresence::Missing,
         Located::Symlink => {
@@ -1003,7 +1008,7 @@ fn probe_presence(resolver: &mut Resolver, _workdir: &Path, path: &str) -> Submo
     }
 
     let marker = format!("{path}{PATH_SEPARATOR}{GIT_DIRECTORY}");
-    match resolver.locate(&marker) {
+    match resolver.locate(&marker, OpenMode::Read) {
         Located::Opened(_) => SubmodulePresence::Present,
         Located::Symlink => {
             SubmodulePresence::Refused { reason: SubmoduleRefusal::GitdirIsSymlink }
@@ -1116,7 +1121,7 @@ fn validated_gitdir(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<Result<PathBuf, SubmoduleRefusal>, Error> {
     let marker = format!("{path}{PATH_SEPARATOR}{GIT_DIRECTORY}");
-    let file = match resolver.locate(&marker) {
+    let file = match resolver.locate(&marker, OpenMode::Read) {
         Located::Opened(file) => file,
         Located::Symlink => return Ok(Err(SubmoduleRefusal::GitdirIsSymlink)),
         Located::Absent | Located::Refused | Located::Unreadable => {
@@ -1160,7 +1165,7 @@ fn validated_gitdir(
     };
     let mut config_root = target.clone();
     let mut child_resolver = Resolver::new(&target);
-    match child_resolver.locate(COMMONDIR_FILE) {
+    match child_resolver.locate(COMMONDIR_FILE, OpenMode::Read) {
         Located::Opened(file) => {
             let bytes = match read_bounded(&file, MAX_GITFILE_BYTES, checkpoint)? {
                 BoundedRead::Complete(bytes) => bytes,
@@ -1187,7 +1192,7 @@ fn validated_gitdir(
     }
     let mut config_resolver = Resolver::new(&config_root);
     for name in ["config", "config.worktree"] {
-        match config_resolver.locate(name) {
+        match config_resolver.locate(name, OpenMode::Read) {
             Located::Opened(file) => {
                 let bytes = match read_bounded(&file, limits::MAX_GITMODULES_BYTES, checkpoint)? {
                     BoundedRead::Complete(bytes) => bytes,
@@ -1238,7 +1243,7 @@ fn owned_git_directory(path: &Path, child: &Path, common: &Path) -> Option<PathB
     };
     let relative = normalized.strip_prefix(root).ok()?.to_str()?;
     let mut resolver = Resolver::new(root);
-    let Located::Opened(file) = resolver.locate(relative) else {
+    let Located::Opened(file) = resolver.locate(relative, OpenMode::Read) else {
         return None;
     };
     if !file.metadata().ok()?.is_dir() {

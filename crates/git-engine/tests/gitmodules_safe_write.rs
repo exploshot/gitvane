@@ -12,7 +12,7 @@ mod submodules {
 
     use std::os::unix::fs::symlink;
 
-    use safe_read::{read_bounded, BoundedRead, Located, Resolver};
+    use safe_read::{read_bounded, BoundedRead, Located, OpenMode, Resolver};
 
     const GITMODULES: &str = ".gitmodules";
 
@@ -28,7 +28,7 @@ mod submodules {
 
         let mut resolver = Resolver::new(directory.path());
         assert!(matches!(
-            resolver.locate_writable(GITMODULES),
+            resolver.locate(GITMODULES, OpenMode::ReadWrite),
             Located::Symlink | Located::Refused
         ));
         assert_eq!(std::fs::read(&target).expect("read target"), b"outside");
@@ -45,7 +45,7 @@ mod submodules {
         .expect("write metadata");
 
         let mut resolver = Resolver::new(directory.path());
-        let Located::Opened(file) = resolver.locate_writable(GITMODULES) else {
+        let Located::Opened(file) = resolver.locate(GITMODULES, OpenMode::ReadWrite) else {
             panic!("writable handle was unavailable");
         };
         let bounded =

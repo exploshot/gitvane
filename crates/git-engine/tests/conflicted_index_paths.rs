@@ -46,6 +46,7 @@ fn collects_each_conflicted_path_in_sorted_order() {
 
 #[test]
 fn rejects_non_utf8_conflicted_path() {
+    assert_eq!(index_paths::NON_UTF8_CONFLICT_PATH, "conflicted path is not UTF-8");
     let mut index = Index::new().expect("create index");
     index.add(&entry(INVALID_UTF8_PATH, OUR_STAGE)).expect("add conflict");
     let population = index.conflicts().expect("open conflicts").count();
@@ -57,6 +58,19 @@ fn rejects_non_utf8_conflicted_path() {
         }
         other => panic!("unexpected error: {other:?}"),
     }
+}
+
+#[test]
+fn git_conflict_error_keeps_operation_and_detail() {
+    let error = index_paths::ConflictPathsError::Git {
+        operation: OPERATION,
+        detail: "index conflict failed".to_string(),
+    };
+    let index_paths::ConflictPathsError::Git { operation, detail } = error else {
+        panic!("expected git conflict error");
+    };
+    assert_eq!(operation, OPERATION);
+    assert_eq!(detail, "index conflict failed");
 }
 
 #[test]

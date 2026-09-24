@@ -4,7 +4,7 @@ use git2::{Index, ObjectType, Oid, Repository, Tree};
 use shared_errors::Error;
 
 use super::limits::MAX_CHILD_INDEX_BYTES;
-use super::safe_read::{read_bounded, BoundedRead, Located, Resolver};
+use super::safe_read::{read_bounded, BoundedRead, Located, OpenMode, Resolver};
 
 const INDEX_FILE: &str = "index";
 const MAX_COMMIT_BYTES: usize = 1_048_576;
@@ -28,7 +28,7 @@ pub(super) fn read_index(
     checkpoint: &dyn Fn() -> Result<(), Error>,
 ) -> Result<IndexRead, Error> {
     let mut resolver = Resolver::new(repository.path());
-    let file = match resolver.locate(INDEX_FILE) {
+    let file = match resolver.locate(INDEX_FILE, OpenMode::Read) {
         Located::Opened(file) => file,
         Located::Absent => {
             return Ok(match Index::new() {

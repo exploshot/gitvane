@@ -274,6 +274,16 @@ test-cargo-snapshot: gate-lock-acquire
 test-ci:
 	$(DAGGER_RUN) ci-tests --source=.
 
+.PHONY: test-e2e-driver-fast test-e2e-driver-incus
+test-e2e-driver-fast: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	$(DAGGER_RUN) e2e-docker-driver --source=.
+
+test-e2e-driver-incus: gate-lock-acquire
+	@trap '$(MAKE) --no-print-directory gate-lock-release' EXIT; \
+	test -n "$(INCUS_ENDPOINT)" && test -f "$(E2E_PUBLIC_KEY)" && test -f "$(INCUS_CA)" && test -f "$(INCUS_CERT)" && test -f "$(INCUS_KEY)" || { echo 'Set INCUS_ENDPOINT, E2E_PUBLIC_KEY, INCUS_CA, INCUS_CERT and INCUS_KEY' >&2; exit 1; }; \
+	$(DAGGER_RUN) e2e-incus-driver --source=. --endpoint="$(INCUS_ENDPOINT)" --public-key="$(E2E_PUBLIC_KEY)" --ca="file:$(INCUS_CA)" --certificate="file:$(INCUS_CERT)" --key="file:$(INCUS_KEY)"
+
 typecheck:
 	$(DAGGER_RUN) typecheck --source=.
 

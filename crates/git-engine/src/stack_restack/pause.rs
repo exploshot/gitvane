@@ -11,9 +11,9 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackResolutionTier};
 
 use super::refs::{
-    base_ref, branch_ref, delete_ref, delete_repause_intent, mark_repause_picked, pick_ref,
-    ref_tip, repause_intent, repause_picked, secondary_ref, write_pause_site, write_repause_intent,
-    RepauseIntent,
+    base_ref, branch_ref, carry_ref, delete_ref, delete_repause_intent, mark_repause_picked,
+    pick_ref, ref_tip, repause_intent, repause_picked, secondary_ref, write_pause_site,
+    write_repause_intent, PauseRefs,
 };
 use super::replay::{
     commit_like, conflicted_paths, halt_cause, is_join_merge, line_commits, merge_commit_like,
@@ -129,14 +129,7 @@ fn create_site(
             pick_into(&isolated, halt.picked)?
         }
     };
-    write_pause_site(
-        repository,
-        operation_id,
-        &line.branch_name,
-        halt.picked,
-        halt.base,
-        halt.secondary_tip,
-    )?;
+    write_pause_site(repository, operation_id, &line.branch_name, &pause_refs(halt))?;
     Ok(Materialized { worktree_path: site.path_string()?, conflicted_paths })
 }
 
@@ -216,11 +209,7 @@ pub(super) fn resolve(
     )? {
         Replay::Replayed { tip, tier } => Ok(Resolution::Resolved { tip, tier }),
         Replay::Halted(halt) => {
-            let intent = RepauseIntent {
-                picked: halt.picked,
-                base: halt.base,
-                secondary_tip: halt.secondary_tip,
-            };
+            let intent = pause_refs(&halt);
             write_repause_intent(repository, operation_id, &line.branch_name, &intent)?;
             isolated.set_head_detached(halt.base).map_err(|err| git_err(OPERATION, err))?;
             let conflicted_paths = repick(repository, &isolated, operation_id, line, &intent)?;
@@ -238,7 +227,7 @@ fn recover_repause(
     isolated: &Repository,
     operation_id: &StackOperationId,
     line: &RestackLine,
-    intent: &RepauseIntent,
+    intent: &PauseRefs,
 ) -> Result<Resolution, Error> {
     if !repause_picked(repository, operation_id, &line.branch_name)? {
         repick(repository, isolated, operation_id, line, intent)?;
@@ -256,7 +245,7 @@ fn repick(
     isolated: &Repository,
     operation_id: &StackOperationId,
     line: &RestackLine,
-    intent: &RepauseIntent,
+    intent: &PauseRefs,
 ) -> Result<Vec<String>, Error> {
     isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
     let mut checkout = CheckoutBuilder::new();
@@ -273,16 +262,18 @@ fn settle_repause(
     repository: &Repository,
     operation_id: &StackOperationId,
     line: &RestackLine,
-    intent: &RepauseIntent,
+    intent: &PauseRefs,
 ) -> Result<(), Error> {
-    write_pause_site(
-        repository,
-        operation_id,
-        &line.branch_name,
-        intent.picked,
-        intent.base,
-        intent.secondary_tip,
-    )
+    write_pause_site(repository, operation_id, &line.branch_name, intent)
+}
+
+fn pause_refs(halt: &Halt) -> PauseRefs {
+    PauseRefs {
+        picked: halt.picked,
+        base: halt.base,
+        secondary_tip: halt.secondary_tip,
+        carry: halt.carry.as_ref().map(|carry| carry.tip),
+    }
 }
 
 pub(super) fn remove(
@@ -308,6 +299,7 @@ pub(super) fn remove(
     delete_ref(repository, &pick_ref(operation_id, branch_name))?;
     delete_ref(repository, &base_ref(operation_id, branch_name))?;
     delete_ref(repository, &secondary_ref(operation_id, branch_name))?;
+    delete_ref(repository, &carry_ref(operation_id, branch_name))?;
     delete_repause_intent(repository, operation_id, branch_name)
 }
 

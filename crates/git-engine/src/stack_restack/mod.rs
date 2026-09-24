@@ -21,23 +21,24 @@ use crate::stack_graph::{rejected, ValidatedStack};
 
 use pause::{materialize, pause_path, resolve, Resolution};
 use refs::{
-    backup_ref, base_ref, branch_ref, branch_tip, checked_out_branches, delete_abort_refs,
-    delete_backups, delete_repause_intent, delete_restore_scope, move_branches, pick_ref, ref_tip,
-    refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
+    backup_ref, base_ref, branch_ref, branch_tip, carry_ref, checked_out_branches,
+    delete_abort_refs, delete_backups, delete_repause_intent, delete_restore_scope, move_branches,
+    pick_ref, ref_tip, refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
     require_no_stale_checkouts, require_present_checkouts, require_tip, restore_point,
     restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts, tip_mismatch,
     write_backups, write_restore_point, BranchMove,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 use replay::{
-    drive, drive_seeded, restack_lines, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine,
-    Seed, Stop,
+    drive, drive_seeded, restack_lines, Carry, Driven, Halt, HaltCause, LineOutcome, Outcome,
+    RestackLine, Seed, Stop,
 };
 use synthetic_anchor::Anchors;
 
 pub use refs::{
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
-    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
+    STACK_RESTACK_CARRY_REF_PREFIX, STACK_RESTACK_PICK_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
     STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
     STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
     STACK_RESTACK_SECONDARY_REF_PREFIX,
@@ -54,6 +55,8 @@ const PREVIEW_SCRATCH_ODB_PRIORITY: i32 = 1_000;
 const PAUSE_WITHOUT_STOP: &str = "restack pause has no matching stop in the replayed outcomes";
 const STOP_WITHOUT_PAUSE: &str = "restack outcomes stop at a node that no pause owns";
 const COMPLETION_EMPTY_PLAN: &str = "restack completion has no stack nodes";
+const STEP_ORIGIN_MISSING: &str = "restack step has no original branch update";
+const MOVE_LINE_MISSING: &str = "restack move names a branch outside the replayed lines";
 
 pub trait StackRestackCancellation {
     fn cancellation_requested(&self) -> Result<bool, Error>;
@@ -691,16 +694,20 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                     Target::Resolved { tip, tier } => {
                         Seed::Fixed(Outcome::Rewritten { tip: *tip, tier: *tier })
                     }
-                    Target::Repaused { .. } => Seed::Fixed(Outcome::Held),
+                    Target::Repaused { conflicted_paths, .. } => {
+                        Seed::Fixed(self.held_with_paths(&line.branch_name, conflicted_paths)?)
+                    }
                     Target::Skipped => Seed::Fixed(Outcome::Skipped(line.original_tip)),
                     Target::Replay => Seed::Replay,
                 }
-            } else if previous_pauses.iter().any(|pause| pause.branch_name == line.branch_name) {
-                Seed::Fixed(Outcome::Held)
-            } else if let Some(tip) = self.settled_tip(line)? {
-                Seed::Fixed(Outcome::Settled(tip))
+            } else if let Some(pause) =
+                previous_pauses.iter().find(|pause| pause.branch_name == line.branch_name)
+            {
+                Seed::Fixed(self.held_outcome(pause)?)
             } else if blocked.contains(&line.branch_name) {
                 Seed::Replay
+            } else if let Some(tip) = self.settled_tip(line)? {
+                Seed::Fixed(Outcome::Settled(tip))
             } else {
                 Seed::Fixed(Outcome::Unchanged(line.original_tip))
             };
@@ -714,7 +721,35 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             &self.lines,
             seeds,
         )?;
-        let moves = rewritten_moves(&outcomes);
+        let mut moves = rewritten_moves(&outcomes);
+        for branch_move in &mut moves {
+            let line =
+                self.lines
+                    .iter()
+                    .find(|line| line.branch_name == branch_move.branch_name)
+                    .ok_or_else(|| Error::Validation { reason: STEP_ORIGIN_MISSING.to_string() })?;
+            branch_move.expected = match self.settled_tip(line)? {
+                Some(tip) => tip,
+                None => line.original_tip,
+            };
+        }
+        for entry in &outcomes {
+            if blocked.contains(&entry.line.branch_name)
+                && matches!(entry.outcome, Outcome::Unchanged(_))
+            {
+                let expected = match self.settled_tip(entry.line)? {
+                    Some(tip) => tip,
+                    None => entry.line.original_tip,
+                };
+                if expected != entry.line.original_tip {
+                    moves.push(BranchMove {
+                        branch_name: entry.line.branch_name.clone(),
+                        expected,
+                        target: entry.line.original_tip,
+                    });
+                }
+            }
+        }
         for branch_move in &moves {
             require_tip(&self.repository, &branch_move.branch_name, branch_move.expected)?;
         }
@@ -795,6 +830,26 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 None => Ok(()),
             }
         })
+    }
+
+    fn held_outcome(&self, pause: &StackPause) -> Result<Outcome, Error> {
+        self.held_with_paths(&pause.branch_name, &pause.conflicted_paths)
+    }
+
+    fn held_with_paths(
+        &self,
+        branch_name: &str,
+        conflicted_paths: &[String],
+    ) -> Result<Outcome, Error> {
+        let carry = ref_tip(&self.repository, &carry_ref(&self.operation.id, branch_name))?;
+        match carry {
+            Some(tip) => Ok(Outcome::HeldCarry(Carry {
+                tip,
+                paths: conflicted_paths.iter().cloned().collect(),
+                owner: branch_name.to_string(),
+            })),
+            None => Ok(Outcome::Held),
+        }
     }
 
     fn move_refs(
@@ -1132,6 +1187,18 @@ fn ref_update(step: &StackOperationStep) -> Result<RefUpdate<'_>, Error> {
     }
 }
 
+fn first_expected_oid<'o>(
+    operation: &'o StackOperation,
+    branch_name: &str,
+) -> Result<&'o str, Error> {
+    let first = operation
+        .steps
+        .iter()
+        .find(|step| step.branch_name == branch_name)
+        .ok_or_else(|| Error::Validation { reason: STEP_ORIGIN_MISSING.to_string() })?;
+    Ok(ref_update(first)?.expected_oid)
+}
+
 fn require_backups(
     repository: &Repository,
     operation: &StackOperation,
@@ -1153,12 +1220,13 @@ fn require_backups(
         if !moved {
             continue;
         }
+        let original_expected = first_expected_oid(operation, &step.branch_name)?;
         let backup = backup_ref(&operation.id, &step.branch_name);
         let Some(observed) = ref_tip(repository, &backup)? else {
             // see NGG-500: an abort that deleted backups before journaling
             // Aborted left the branch restored; nothing remains to roll back.
             if resumption == Resumption::Abort
-                && branch_tip(repository, &step.branch_name)?.to_string() == update.expected_oid
+                && branch_tip(repository, &step.branch_name)?.to_string() == original_expected
             {
                 continue;
             }
@@ -1167,10 +1235,10 @@ fn require_backups(
                 backup_ref: backup,
             }));
         };
-        if observed.to_string() != update.expected_oid {
+        if observed.to_string() != original_expected {
             return Err(rejected(StackRejection::RestackBackupDiverged {
                 backup_ref: backup,
-                expected_oid: update.expected_oid.to_string(),
+                expected_oid: original_expected.to_string(),
                 observed_oid: observed.to_string(),
             }));
         }
@@ -1290,8 +1358,12 @@ fn build_preview(
                 HaltCause::Conflict => StackNodePreviewVerdict::NeedsResolution,
                 HaltCause::JoinTreeDiverged { .. } => StackNodePreviewVerdict::JoinTreeDiverged,
             },
-            Outcome::Held | Outcome::Suspended => StackNodePreviewVerdict::NeedsResolution,
-            Outcome::Blocked => StackNodePreviewVerdict::BlockedByUpstreamConflict,
+            Outcome::Held | Outcome::HeldCarry(_) | Outcome::Suspended => {
+                StackNodePreviewVerdict::NeedsResolution
+            }
+            Outcome::Blocked | Outcome::Carried(_) => {
+                StackNodePreviewVerdict::BlockedByUpstreamConflict
+            }
         };
         let affected = !matches!(
             entry.outcome,
@@ -1300,6 +1372,7 @@ fn build_preview(
         if affected {
             let proposed_oid = match &entry.outcome {
                 Outcome::Rewritten { tip, .. } => Some(tip.to_string()),
+                Outcome::Carried(carry) => Some(carry.tip.to_string()),
                 _ => None,
             };
             affected_refs.push(StackAffectedRef {
@@ -1360,6 +1433,11 @@ fn rewritten_moves(outcomes: &[LineOutcome<'_>]) -> Vec<BranchMove> {
                 branch_name: entry.line.branch_name.clone(),
                 expected: entry.line.original_tip,
                 target: tip,
+            }),
+            Outcome::Carried(ref carry) => Some(BranchMove {
+                branch_name: entry.line.branch_name.clone(),
+                expected: entry.line.original_tip,
+                target: carry.tip,
             }),
             _ => None,
         })

@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git2::{Commit, Index, Oid, Repository, Sort};
+use git2::{Commit, Index, IndexEntry, Oid, Repository, Sort};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackEdge, StackPauseReason, StackResolutionTier};
 
@@ -24,6 +24,13 @@ const CONFLICT_WITHOUT_PATH: &str = "conflict entry carries no path";
 const LINE_MISSING: &str = "restack line is missing for a stack node";
 const BLOCKED_WITHOUT_CAUSE: &str = "restack line is blocked without a recorded cause";
 const HALT_WITHOUT_CAUSE: &str = "recovered re-pause joins cleanly, so no halt remains to record";
+const CONFLICT_MARKER_TOO_LARGE: &str = "conflict marker exceeds index entry size";
+const CONFLICT_START: &str = "<<<<<<< ours\n";
+const CONFLICT_MIDDLE: &str = "=======\n";
+const CONFLICT_END: &str = ">>>>>>> theirs\n";
+const REGULAR_FILE_MODE: u32 = 0o100644;
+const EXECUTABLE_FILE_MODE: u32 = 0o100755;
+const INDEX_STAGE_MASK: u16 = 0x3000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SecondaryParent {
@@ -77,6 +84,14 @@ pub(super) struct Halt {
     pub picked: Oid,
     pub secondary_tip: Option<Oid>,
     pub cause: HaltCause,
+    pub carry: Option<Carry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct Carry {
+    pub tip: Oid,
+    pub paths: BTreeSet<String>,
+    pub owner: String,
 }
 
 pub(super) enum Replay {
@@ -92,6 +107,8 @@ pub(super) enum Outcome {
     Settled(Oid),
     Halted(Halt),
     Held,
+    HeldCarry(Carry),
+    Carried(Carry),
     Suspended,
     Blocked,
 }
@@ -101,9 +118,31 @@ impl Outcome {
         match self {
             Self::Unchanged(tip) | Self::Skipped(tip) | Self::Settled(tip) => Some(*tip),
             Self::Rewritten { tip, .. } => Some(*tip),
-            Self::Halted(_) | Self::Held | Self::Suspended | Self::Blocked => None,
+            Self::Carried(carry) => Some(carry.tip),
+            Self::Halted(_) | Self::Held | Self::HeldCarry(_) | Self::Suspended | Self::Blocked => {
+                None
+            }
         }
     }
+
+    fn replay_tip(&self) -> Option<ReplayTip> {
+        match self {
+            Self::Halted(halt) => halt.carry.clone().map(ReplayTip::Carried),
+            Self::HeldCarry(carry) | Self::Carried(carry) => {
+                Some(ReplayTip::Carried(carry.clone()))
+            }
+            Self::Unchanged(tip) | Self::Skipped(tip) | Self::Settled(tip) => {
+                Some(ReplayTip::Ready(*tip))
+            }
+            Self::Rewritten { tip, .. } => Some(ReplayTip::Ready(*tip)),
+            Self::Held | Self::Suspended | Self::Blocked => None,
+        }
+    }
+}
+
+enum ReplayTip {
+    Ready(Oid),
+    Carried(Carry),
 }
 
 pub(super) enum Seed {
@@ -141,12 +180,13 @@ impl Stops {
         cause: Option<&str>,
     ) -> Result<(), Error> {
         match outcome {
-            Outcome::Halted(_) | Outcome::Held | Outcome::Suspended => {
+            Outcome::Halted(_) | Outcome::Held | Outcome::HeldCarry(_) | Outcome::Suspended => {
                 self.owner.insert(branch_name.to_string(), self.roots.len());
                 self.roots.push(Stop { branch_name: branch_name.to_string(), blocked: Vec::new() });
                 Ok(())
             }
             Outcome::Blocked => self.owe(cause.ok_or_else(blocked_without_cause)?, branch_name),
+            Outcome::Carried(carry) => self.owe(&carry.owner, branch_name),
             Outcome::Unchanged(_)
             | Outcome::Rewritten { .. }
             | Outcome::Skipped(_)
@@ -394,12 +434,31 @@ pub(super) fn replay_commits(
                 repository.find_commit(joined).map_err(|err| git_err(OPERATION, err))?;
             let tree = match join(repository, &picked_commit, &base_commit, &secondary_commit)? {
                 Join::Merged(tree) => tree,
-                Join::Halted(cause) => {
+                Join::Conflicted(mut index) => {
+                    let carry = carry_conflict(
+                        repository,
+                        &mut index,
+                        &picked_commit,
+                        &base_commit,
+                        Some(&secondary_commit),
+                        line,
+                        &commits[position + 1..],
+                    )?;
                     return Ok(Replay::Halted(Halt {
                         base,
                         picked: *picked,
                         secondary_tip,
-                        cause,
+                        cause: HaltCause::Conflict,
+                        carry,
+                    }));
+                }
+                Join::Diverged(diverged_paths) => {
+                    return Ok(Replay::Halted(Halt {
+                        base,
+                        picked: *picked,
+                        secondary_tip,
+                        cause: HaltCause::JoinTreeDiverged { diverged_paths },
+                        carry: None,
                     }));
                 }
             };
@@ -426,11 +485,21 @@ pub(super) fn replay_commits(
                 Some(None) | None => None,
             };
             let Some(tree) = replayed else {
+                let carry = carry_conflict(
+                    repository,
+                    &mut index,
+                    &picked_commit,
+                    &base_commit,
+                    None,
+                    line,
+                    &commits[position + 1..],
+                )?;
                 return Ok(Replay::Halted(Halt {
                     base,
                     picked: *picked,
                     secondary_tip,
                     cause: HaltCause::Conflict,
+                    carry,
                 }));
             };
             tier = StackResolutionTier::SyntheticAnchor;
@@ -441,6 +510,104 @@ pub(super) fn replay_commits(
         base = commit_like(repository, &picked_commit, tree, &base_commit)?;
     }
     Ok(Replay::Replayed { tip: base, tier })
+}
+
+fn carry_conflict(
+    repository: &Repository,
+    index: &mut Index,
+    picked: &Commit<'_>,
+    base: &Commit<'_>,
+    secondary: Option<&Commit<'_>>,
+    line: &RestackLine,
+    remaining: &[Oid],
+) -> Result<Option<Carry>, Error> {
+    let paths: BTreeSet<String> = conflicted_paths(index)?.into_iter().collect();
+    if paths.is_empty() {
+        return Ok(None);
+    }
+    let mut markers: Vec<(String, IndexEntry, Vec<u8>)> = Vec::with_capacity(paths.len());
+    for conflict in index.conflicts().map_err(|err| git_err(OPERATION, err))? {
+        let conflict = conflict.map_err(|err| git_err(OPERATION, err))?;
+        let (Some(ours), Some(theirs)) = (conflict.our, conflict.their) else {
+            return Ok(None);
+        };
+        if ours.path != theirs.path
+            || !matches!(ours.mode, REGULAR_FILE_MODE | EXECUTABLE_FILE_MODE)
+            || ours.mode != theirs.mode
+        {
+            return Ok(None);
+        }
+        let ours_blob = repository.find_blob(ours.id).map_err(|err| git_err(OPERATION, err))?;
+        let theirs_blob = repository.find_blob(theirs.id).map_err(|err| git_err(OPERATION, err))?;
+        let (Ok(ours_text), Ok(theirs_text)) =
+            (std::str::from_utf8(ours_blob.content()), std::str::from_utf8(theirs_blob.content()))
+        else {
+            return Ok(None);
+        };
+        if ours_text.contains('\0') || theirs_text.contains('\0') {
+            return Ok(None);
+        }
+        let ours_separator = if ours_text.ends_with('\n') { "" } else { "\n" };
+        let theirs_separator = if theirs_text.ends_with('\n') { "" } else { "\n" };
+        let marker = format!(
+            "{CONFLICT_START}{ours_text}{ours_separator}{CONFLICT_MIDDLE}{theirs_text}{theirs_separator}{CONFLICT_END}"
+        );
+        let path = String::from_utf8(ours.path.clone())
+            .map_err(|_| Error::Validation { reason: NON_UTF8_PATH.to_string() })?;
+        markers.push((path, ours, marker.into_bytes()));
+    }
+    for (path, mut entry, marker) in markers {
+        index
+            .conflict_remove(std::path::Path::new(&path))
+            .map_err(|err| git_err(OPERATION, err))?;
+        entry.id = repository.blob(&marker).map_err(|err| git_err(OPERATION, err))?;
+        entry.file_size = u32::try_from(marker.len())
+            .map_err(|_| Error::Validation { reason: CONFLICT_MARKER_TOO_LARGE.to_string() })?;
+        entry.flags &= !INDEX_STAGE_MASK;
+        index.add(&entry).map_err(|err| git_err(OPERATION, err))?;
+    }
+    let tree = index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?;
+    if secondary.is_some() && !join_divergence(repository, picked, base.tree_id(), tree)?.is_empty()
+    {
+        return Ok(None);
+    }
+    let tip = match secondary {
+        Some(secondary) => merge_commit_like(repository, picked, tree, base, secondary)?,
+        None => commit_like(repository, picked, tree, base)?,
+    };
+    let Some(tip) = replay_independent(repository, remaining, tip, &paths)? else {
+        return Ok(None);
+    };
+    Ok(Some(Carry { tip, paths, owner: line.branch_name.clone() }))
+}
+
+fn replay_independent(
+    repository: &Repository,
+    commits: &[Oid],
+    onto: Oid,
+    paths: &BTreeSet<String>,
+) -> Result<Option<Oid>, Error> {
+    let mut base = onto;
+    for oid in commits {
+        let picked = repository.find_commit(*oid).map_err(|err| git_err(OPERATION, err))?;
+        if picked.parent_count() != SINGLE_PARENT {
+            return Ok(None);
+        }
+        let parent = picked.parent(FIRST_PARENT).map_err(|err| git_err(OPERATION, err))?;
+        if !changed_paths(repository, parent.tree_id(), picked.tree_id())?.is_disjoint(paths) {
+            return Ok(None);
+        }
+        let base_commit = repository.find_commit(base).map_err(|err| git_err(OPERATION, err))?;
+        let mut index = repository
+            .cherrypick_commit(&picked, &base_commit, NON_MERGE_MAINLINE, None)
+            .map_err(|err| git_err(OPERATION, err))?;
+        if index.has_conflicts() {
+            return Ok(None);
+        }
+        let tree = index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?;
+        base = commit_like(repository, &picked, tree, &base_commit)?;
+    }
+    Ok(Some(base))
 }
 
 pub(super) fn commit_like(
@@ -483,7 +650,8 @@ pub(super) fn merge_commit_like(
 
 enum Join {
     Merged(Oid),
-    Halted(HaltCause),
+    Conflicted(Index),
+    Diverged(Vec<String>),
 }
 
 fn join(
@@ -496,14 +664,14 @@ fn join(
         .merge_commits(base_commit, secondary_commit, None)
         .map_err(|err| git_err(OPERATION, err))?;
     if index.has_conflicts() {
-        return Ok(Join::Halted(HaltCause::Conflict));
+        return Ok(Join::Conflicted(index));
     }
     let tree = index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?;
     let diverged_paths = join_divergence(repository, picked_commit, base_commit.tree_id(), tree)?;
     if diverged_paths.is_empty() {
         return Ok(Join::Merged(tree));
     }
-    Ok(Join::Halted(HaltCause::JoinTreeDiverged { diverged_paths }))
+    Ok(Join::Diverged(diverged_paths))
 }
 
 // see NGG-500: a re-pause recovered after a crash rebuilds the cause the
@@ -523,7 +691,8 @@ pub(super) fn halt_cause(
     let base_commit = repository.find_commit(base).map_err(|err| git_err(OPERATION, err))?;
     let secondary_commit = repository.find_commit(joined).map_err(|err| git_err(OPERATION, err))?;
     match join(repository, &picked_commit, &base_commit, &secondary_commit)? {
-        Join::Halted(cause) => Ok(cause),
+        Join::Conflicted(_) => Ok(HaltCause::Conflict),
+        Join::Diverged(diverged_paths) => Ok(HaltCause::JoinTreeDiverged { diverged_paths }),
         Join::Merged(_) => Err(Error::Validation { reason: HALT_WITHOUT_CAUSE.to_string() }),
     }
 }
@@ -600,11 +769,22 @@ pub(super) fn drive<'a>(
         }
         let (outcome, cause) = match line_base(&outcomes, trunk_branch, trunk_tip, line)? {
             LineBase::Blocked { cause } => (Outcome::Blocked, Some(cause)),
-            LineBase::Ready { parent_tip, secondary_tip } => {
+            LineBase::Ready { parent_tip, secondary_tip, carry } => {
                 if requested && !unchanged(line, parent_tip, secondary_tip) {
                     return suspend(lines, index, outcomes, stops);
                 }
-                (replay_line(repository, anchors, lines, line, parent_tip, secondary_tip)?, None)
+                let owner = carry.as_ref().map(|carry| carry.owner.clone());
+                let outcome = replay_line(
+                    repository,
+                    anchors,
+                    lines,
+                    line,
+                    parent_tip,
+                    secondary_tip,
+                    carry,
+                )?;
+                let cause = matches!(outcome, Outcome::Blocked).then_some(owner).flatten();
+                (outcome, cause)
             }
         };
         stops.record(&line.branch_name, &outcome, cause.as_deref())?;
@@ -646,10 +826,20 @@ pub(super) fn drive_seeded<'a>(
             Some(Seed::Replay) | None => {
                 match line_base(&outcomes, trunk_branch, trunk_tip, line)? {
                     LineBase::Blocked { cause } => (Outcome::Blocked, Some(cause)),
-                    LineBase::Ready { parent_tip, secondary_tip } => (
-                        replay_line(repository, anchors, lines, line, parent_tip, secondary_tip)?,
-                        None,
-                    ),
+                    LineBase::Ready { parent_tip, secondary_tip, carry } => {
+                        let owner = carry.as_ref().map(|carry| carry.owner.clone());
+                        let outcome = replay_line(
+                            repository,
+                            anchors,
+                            lines,
+                            line,
+                            parent_tip,
+                            secondary_tip,
+                            carry,
+                        )?;
+                        let cause = matches!(outcome, Outcome::Blocked).then_some(owner).flatten();
+                        (outcome, cause)
+                    }
                 }
             }
         };
@@ -661,7 +851,7 @@ pub(super) fn drive_seeded<'a>(
 
 enum LineBase {
     Blocked { cause: String },
-    Ready { parent_tip: Oid, secondary_tip: Option<Oid> },
+    Ready { parent_tip: Oid, secondary_tip: Option<Oid>, carry: Option<Carry> },
 }
 
 fn line_base(
@@ -670,22 +860,29 @@ fn line_base(
     trunk_tip: Oid,
     line: &RestackLine,
 ) -> Result<LineBase, Error> {
-    let Some(parent_tip) = resolved_tip(outcomes, trunk_branch, trunk_tip, &line.parent_branch)?
-    else {
+    let Some(parent) = resolved_tip(outcomes, trunk_branch, trunk_tip, &line.parent_branch)? else {
         return Ok(LineBase::Blocked { cause: line.parent_branch.clone() });
+    };
+    let (parent_tip, carry) = match parent {
+        ReplayTip::Ready(tip) => (tip, None),
+        ReplayTip::Carried(carry) if line.secondary_parent.is_none() => (carry.tip, Some(carry)),
+        ReplayTip::Carried(carry) => return Ok(LineBase::Blocked { cause: carry.owner }),
     };
     let secondary_tip = match &line.secondary_parent {
         Some(SecondaryParent::StackNode { parent_branch, .. }) => {
             let resolved = resolved_tip(outcomes, trunk_branch, trunk_tip, parent_branch)?;
-            let Some(tip) = resolved else {
-                return Ok(LineBase::Blocked { cause: parent_branch.clone() });
-            };
-            Some(tip)
+            match resolved {
+                Some(ReplayTip::Ready(tip)) => Some(tip),
+                Some(ReplayTip::Carried(carry)) => {
+                    return Ok(LineBase::Blocked { cause: carry.owner });
+                }
+                None => return Ok(LineBase::Blocked { cause: parent_branch.clone() }),
+            }
         }
         Some(SecondaryParent::External { tip, .. }) => Some(*tip),
         None => None,
     };
-    Ok(LineBase::Ready { parent_tip, secondary_tip })
+    Ok(LineBase::Ready { parent_tip, secondary_tip, carry })
 }
 
 fn resolved_tip(
@@ -693,16 +890,16 @@ fn resolved_tip(
     trunk_branch: &str,
     trunk_tip: Oid,
     parent_branch: &str,
-) -> Result<Option<Oid>, Error> {
+) -> Result<Option<ReplayTip>, Error> {
     if parent_branch == trunk_branch {
-        return Ok(Some(trunk_tip));
+        return Ok(Some(ReplayTip::Ready(trunk_tip)));
     }
     Ok(outcomes
         .iter()
         .find(|entry| entry.line.branch_name == parent_branch)
         .ok_or_else(missing_line)?
         .outcome
-        .tip())
+        .replay_tip())
 }
 
 fn unchanged(line: &RestackLine, parent_tip: Oid, secondary_tip: Option<Oid>) -> bool {
@@ -722,11 +919,21 @@ fn replay_line(
     line: &RestackLine,
     parent_tip: Oid,
     secondary_tip: Option<Oid>,
+    carry: Option<Carry>,
 ) -> Result<Outcome, Error> {
     if unchanged(line, parent_tip, secondary_tip) {
         return Ok(Outcome::Unchanged(line.original_tip));
     }
     let commits = line_commits(repository, lines, line)?;
+    if let Some(mut carry) = carry {
+        return match replay_independent(repository, &commits, parent_tip, &carry.paths)? {
+            Some(tip) => {
+                carry.tip = tip;
+                Ok(Outcome::Carried(carry))
+            }
+            None => Ok(Outcome::Blocked),
+        };
+    }
     Ok(
         match replay_commits(
             ReplayContext { repository, anchors, lines, line },

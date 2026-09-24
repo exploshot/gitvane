@@ -106,6 +106,8 @@ const CANCEL_AFTER_FIRST_NODE: usize = 1;
 const ONE_BOUNDARY: usize = 1;
 const BLOCKED_BY_SUSPENSION: usize = 1;
 const TREE_BRANCHES: [&str; 4] = [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D];
+const CARRY_BRANCHES: [&str; 5] = [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D, BRANCH_E];
+const CARRY_DIAMOND_STACK_ID: &str = "carry-diamond-fixture";
 const SIBLING_SUBTREE_ROOTS: usize = 1;
 const ONE_PAUSE: usize = 1;
 const OWED_BY_THE_CONFLICT: usize = 1;
@@ -562,6 +564,60 @@ fn conflicted_tree_scenario(name: &str) -> Scenario {
         branch_commit(repo, BRANCH_C, a);
         branch_commit(repo, BRANCH_D, b);
     })
+}
+
+fn conflicted_fanout_scenario(name: &str) -> Scenario {
+    scenario(name, &CARRY_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        let b = branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
+        branch_commit(repo, BRANCH_C, b);
+        branch_commit(repo, BRANCH_D, b);
+        branch_commit(repo, BRANCH_E, a);
+    })
+}
+
+fn conflicted_diamond_carry_scenario(name: &str) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let repo = &fixture.local;
+    let base = repo.refname_to_id(MAIN_REF).unwrap();
+    let a = branch_commit(repo, BRANCH_A, base);
+    let b = branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
+    let c = branch_commit(repo, BRANCH_C, b);
+    let d = branch_commit(repo, BRANCH_D, a);
+    let e = join_commit(repo, c, d, JOIN_MESSAGE);
+    repo.reference(&format!("{REF_PREFIX}{BRANCH_E}"), e, true, REF_LOG).unwrap();
+    let tips = [(BRANCH_A, a), (BRANCH_B, b), (BRANCH_C, c), (BRANCH_D, d), (BRANCH_E, e)];
+    let stack = Stack {
+        id: StackId::new(CARRY_DIAMOND_STACK_ID.to_string()),
+        repository_identity: REPOSITORY_IDENTITY.to_string(),
+        trunk_branch: MAIN_BRANCH.to_string(),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: tips
+            .iter()
+            .map(|(branch_name, oid)| StackNode {
+                branch_name: branch_name.to_string(),
+                tip_oid: oid.to_string(),
+                provider_binding: None,
+            })
+            .collect(),
+        edges: vec![
+            stack_edge(BRANCH_A, MAIN_BRANCH, base, true),
+            stack_edge(BRANCH_B, BRANCH_A, a, true),
+            stack_edge(BRANCH_C, BRANCH_B, b, true),
+            stack_edge(BRANCH_D, BRANCH_A, a, true),
+            stack_edge(BRANCH_E, BRANCH_C, c, true),
+            stack_edge(BRANCH_E, BRANCH_D, d, false),
+        ],
+        native_chain_overrides: Vec::new(),
+    };
+    let path = repo.workdir().unwrap().to_str().unwrap();
+    let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let validated = validate_stack(&stack, &ancestry).unwrap();
+    assert_eq!(validated.ordered_nodes().len(), CARRY_BRANCHES.len());
+    let originals = tips.iter().map(|(branch_name, oid)| (branch_name.to_string(), *oid)).collect();
+    let trunk = advance_trunk(repo);
+    Scenario { fixture, validated, originals, trunk }
 }
 
 fn stack_rejection(error: Error) -> StackRejection {
@@ -2325,7 +2381,9 @@ fn conflict_pauses_only_its_subtree_while_the_sibling_completes() {
         tip(scenario.repo(), BRANCH_A)
     );
     assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
-    assert_eq!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+    assert_eq!(tip(scenario.repo(), BRANCH_D), proposed(&preview, BRANCH_D));
+    assert!(file_at(scenario.repo(), tip(scenario.repo(), BRANCH_D), TRACKED_FILE)
+        .contains(CONFLICT_MARKER));
     let backups: Vec<String> = all_ref_names(scenario.repo())
         .into_iter()
         .filter(|name| name.starts_with(STACK_RESTACK_BACKUP_REF_PREFIX))
@@ -2341,8 +2399,128 @@ fn conflict_pauses_only_its_subtree_while_the_sibling_completes() {
         let entry = preview.affected_refs.iter().find(|entry| entry.ref_name == ref_name);
         let entry = entry.expect("a held branch must be listed as affected");
         assert_eq!(entry.current_oid, scenario.original(held).to_string());
-        assert_eq!(entry.proposed_oid, None);
+        if held == BRANCH_B {
+            assert_eq!(entry.proposed_oid, None);
+        } else {
+            assert_eq!(entry.proposed_oid, Some(tip(scenario.repo(), held).to_string()));
+        }
     }
+}
+
+#[test]
+fn conflicted_fanout_carries_independent_children_and_repairs_them_after_resolution() {
+    let scenario = conflicted_fanout_scenario("restack-carry-fanout");
+    let population = scenario.validated.ordered_nodes().len();
+    assert_eq!(population, CARRY_BRANCHES.len());
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), population);
+    assert_eq!(verdict(&preview, BRANCH_B), StackNodePreviewVerdict::NeedsResolution);
+    for branch_name in [BRANCH_C, BRANCH_D] {
+        assert_eq!(
+            verdict(&preview, branch_name),
+            StackNodePreviewVerdict::BlockedByUpstreamConflict
+        );
+        let ref_name = format!("{REF_PREFIX}{branch_name}");
+        let affected =
+            preview.affected_refs.iter().find(|entry| entry.ref_name == ref_name).unwrap();
+        assert!(affected.proposed_oid.is_some());
+    }
+    assert_eq!(verdict(&preview, BRANCH_E), StackNodePreviewVerdict::Clean);
+    let mut journal = RecordingJournal::default();
+
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    assert_eq!(pauses[0].branch_name, BRANCH_B);
+    assert_eq!(pauses[0].blocked_descendants, vec![BRANCH_C.to_string(), BRANCH_D.to_string()]);
+    let repo = scenario.repo();
+    assert_eq!(tip(repo, BRANCH_B), scenario.original(BRANCH_B));
+    for branch_name in [BRANCH_C, BRANCH_D] {
+        let carried = tip(repo, branch_name);
+        assert_eq!(carried, proposed(&preview, branch_name));
+        assert_ne!(carried, scenario.original(branch_name));
+        assert!(file_at(repo, carried, TRACKED_FILE).contains(CONFLICT_MARKER));
+        assert_eq!(file_at(repo, carried, &own_file(branch_name)), branch_name);
+    }
+    assert_eq!(tip(repo, BRANCH_E), proposed(&preview, BRANCH_E));
+
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    for branch_name in [BRANCH_C, BRANCH_D] {
+        let repaired = tip(repo, branch_name);
+        assert_eq!(file_at(repo, repaired, TRACKED_FILE), RESOLVED_CONTENT);
+        assert_eq!(file_at(repo, repaired, &own_file(branch_name)), branch_name);
+        assert_eq!(parent_of(repo, repaired), tip(repo, BRANCH_B));
+    }
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn conflicted_diamond_carries_its_independent_arm_and_waits_to_rebuild_the_join() {
+    let scenario = conflicted_diamond_carry_scenario("restack-carry-diamond");
+    let population = scenario.validated.ordered_nodes().len();
+    assert_eq!(population, CARRY_BRANCHES.len());
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), population);
+    assert_eq!(verdict(&preview, BRANCH_B), StackNodePreviewVerdict::NeedsResolution);
+    assert_eq!(verdict(&preview, BRANCH_C), StackNodePreviewVerdict::BlockedByUpstreamConflict);
+    assert_eq!(verdict(&preview, BRANCH_D), StackNodePreviewVerdict::Clean);
+    assert_eq!(verdict(&preview, BRANCH_E), StackNodePreviewVerdict::BlockedByUpstreamConflict);
+    let c_ref = format!("{REF_PREFIX}{BRANCH_C}");
+    let c_affected = preview.affected_refs.iter().find(|entry| entry.ref_name == c_ref).unwrap();
+    assert!(c_affected.proposed_oid.is_some());
+    let mut journal = RecordingJournal::default();
+
+    let operation = apply_conflicted(&scenario, &mut journal);
+
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    assert_eq!(pauses[0].branch_name, BRANCH_B);
+    assert_eq!(pauses[0].blocked_descendants, vec![BRANCH_C.to_string(), BRANCH_E.to_string()]);
+    let repo = scenario.repo();
+    assert_eq!(tip(repo, BRANCH_C), proposed(&preview, BRANCH_C));
+    assert!(file_at(repo, tip(repo, BRANCH_C), TRACKED_FILE).contains(CONFLICT_MARKER));
+    assert_eq!(tip(repo, BRANCH_D), proposed(&preview, BRANCH_D));
+    assert_eq!(tip(repo, BRANCH_E), scenario.original(BRANCH_E));
+
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(file_at(repo, tip(repo, BRANCH_C), TRACKED_FILE), RESOLVED_CONTENT);
+    let join = repo.find_commit(tip(repo, BRANCH_E)).unwrap();
+    assert_eq!(join.parent_count(), 2);
+    assert_eq!(join.parent_id(0).unwrap(), tip(repo, BRANCH_C));
+    assert_eq!(join.parent_id(1).unwrap(), tip(repo, BRANCH_D));
+    assert_eq!(file_at(repo, join.id(), TRACKED_FILE), RESOLVED_CONTENT);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn carried_descendant_ref_change_refuses_resolution_without_replacing_the_new_tip() {
+    let scenario = conflicted_fanout_scenario("restack-carry-tip-changed");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let expected = tip(scenario.repo(), BRANCH_C);
+    let observed = scenario.original(BRANCH_C);
+    scenario.repo().reference(&format!("{REF_PREFIX}{BRANCH_C}"), observed, true, REF_LOG).unwrap();
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+
+    let error = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap_err();
+
+    assert_eq!(
+        stack_rejection(error),
+        StackRejection::ExpectedTipMismatch {
+            branch_name: BRANCH_C.to_string(),
+            expected_oid: expected.to_string(),
+            observed_oid: observed.to_string(),
+        }
+    );
+    assert_eq!(tip(scenario.repo(), BRANCH_C), observed);
+    assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
 }
 
 #[test]
@@ -2408,7 +2586,7 @@ fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
     assert_eq!(restacked_b.author().when(), original_b.author().when());
     let moved: Vec<&StackOperationStep> =
         completed.steps.iter().filter(|step| step.state == StackStepState::Applied).collect();
-    assert_eq!(moved.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(moved.len(), scenario.validated.ordered_nodes().len() + ONE_BOUNDARY);
     let ordinals: Vec<u32> = completed.steps.iter().map(|step| step.ordinal).collect();
     let expected: Vec<u32> = (0..).take(completed.steps.len()).collect();
     assert_eq!(ordinals, expected);
@@ -2640,7 +2818,7 @@ fn a_failed_journal_append_keeps_the_pause_and_refs_so_continue_can_retry() {
     assert_eq!(journal.recorded(), &recorded_before);
     assert_eq!(paused(journal.recorded()).len(), 1);
     assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
-    assert_eq!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+    assert_ne!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
     assert!(pause_path.join(TRACKED_FILE).exists());
 
     let completed = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
@@ -2905,7 +3083,7 @@ fn continue_refuses_a_pause_worktree_whose_head_moved_off_the_conflict_base() {
     );
     assert_eq!(journal.recorded(), &recorded_before);
     assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
-    assert_eq!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+    assert_ne!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
 }
 
 #[test]
@@ -6463,11 +6641,11 @@ fn restack_preview_edges_carry_distinct_before_and_after_resolution() {
         .filter(|edge| edge.child_oid.is_none())
         .map(|edge| edge.child_branch.as_str())
         .collect();
-    assert_eq!(unresolved_after.len(), 2);
+    assert_eq!(unresolved_after.len(), ONE_BOUNDARY);
     assert!(unresolved_after.contains(BRANCH_B), "B is conflicted, so its after edge is pending");
     assert!(
-        unresolved_after.contains(BRANCH_D),
-        "D is blocked by B's conflict, so its after edge is pending too"
+        edge_for(&preview.after_edges, BRANCH_D).child_oid.is_some(),
+        "D carries B's conflict while its independent edit is replayed"
     );
     assert!(
         edge_for(&preview.after_edges, BRANCH_C).child_oid.is_some(),

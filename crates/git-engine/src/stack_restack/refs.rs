@@ -20,6 +20,8 @@ pub const STACK_RESTACK_REPAUSE_PICK_REF_PREFIX: &str = "refs/ngg/stack-repause-
 pub const STACK_RESTACK_REPAUSE_BASE_REF_PREFIX: &str = "refs/ngg/stack-repause-base/";
 pub const STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX: &str = "refs/ngg/stack-repause-secondary/";
 pub const STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX: &str = "refs/ngg/stack-repause-picked/";
+pub const STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX: &str = "refs/ngg/stack-repause-carry/";
+pub const STACK_RESTACK_CARRY_REF_PREFIX: &str = "refs/ngg/stack-carry/";
 pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
@@ -81,6 +83,10 @@ pub(super) fn base_ref(operation_id: &StackOperationId, branch_name: &str) -> St
 
 pub(super) fn secondary_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
     format!("{STACK_RESTACK_SECONDARY_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
+}
+
+pub(super) fn carry_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
+    format!("{STACK_RESTACK_CARRY_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
 }
 
 pub(super) fn ref_tip(repository: &Repository, ref_name: &str) -> Result<Option<Oid>, Error> {
@@ -219,29 +225,38 @@ pub(super) fn write_pause_site(
     repository: &Repository,
     operation_id: &StackOperationId,
     branch_name: &str,
-    picked: Oid,
-    base: Oid,
-    secondary_tip: Option<Oid>,
+    site: &PauseRefs,
 ) -> Result<(), Error> {
     let pick_name = checked_ref_name(pick_ref(operation_id, branch_name))?;
     let base_name = checked_ref_name(base_ref(operation_id, branch_name))?;
     let secondary_name = checked_ref_name(secondary_ref(operation_id, branch_name))?;
+    let carry_name = checked_ref_name(carry_ref(operation_id, branch_name))?;
     let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
     transaction.lock_ref(&pick_name).map_err(|err| git_err(OPERATION, err))?;
     transaction.lock_ref(&base_name).map_err(|err| git_err(OPERATION, err))?;
-    if secondary_tip.is_some() {
+    transaction.lock_ref(&carry_name).map_err(|err| git_err(OPERATION, err))?;
+    if site.secondary_tip.is_some() {
         transaction.lock_ref(&secondary_name).map_err(|err| git_err(OPERATION, err))?;
     }
     transaction
-        .set_target(&pick_name, picked, None, REFLOG_MESSAGE)
+        .set_target(&pick_name, site.picked, None, REFLOG_MESSAGE)
         .map_err(|err| git_err(OPERATION, err))?;
     transaction
-        .set_target(&base_name, base, None, REFLOG_MESSAGE)
+        .set_target(&base_name, site.base, None, REFLOG_MESSAGE)
         .map_err(|err| git_err(OPERATION, err))?;
-    if let Some(tip) = secondary_tip {
+    if let Some(tip) = site.secondary_tip {
         transaction
             .set_target(&secondary_name, tip, None, REFLOG_MESSAGE)
             .map_err(|err| git_err(OPERATION, err))?;
+    }
+    match site.carry {
+        Some(tip) => transaction
+            .set_target(&carry_name, tip, None, REFLOG_MESSAGE)
+            .map_err(|err| git_err(OPERATION, err))?,
+        None if ref_tip(repository, &carry_name)?.is_some() => {
+            transaction.remove(&carry_name).map_err(|err| git_err(OPERATION, err))?
+        }
+        None => {}
     }
     transaction.commit().map_err(|err| git_err(OPERATION, err))
 }
@@ -250,10 +265,11 @@ fn repause_ref(prefix: &str, operation_id: &StackOperationId, branch_name: &str)
     format!("{prefix}{}/{branch_name}", operation_id.as_str())
 }
 
-pub(super) struct RepauseIntent {
+pub(super) struct PauseRefs {
     pub picked: Oid,
     pub base: Oid,
     pub secondary_tip: Option<Oid>,
+    pub carry: Option<Oid>,
 }
 
 // see NGG-500: the base ref is written last and alone, so its presence is the
@@ -262,7 +278,7 @@ pub(super) fn repause_intent(
     repository: &Repository,
     operation_id: &StackOperationId,
     branch_name: &str,
-) -> Result<Option<RepauseIntent>, Error> {
+) -> Result<Option<PauseRefs>, Error> {
     let Some(base) = ref_tip(
         repository,
         &repause_ref(STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, operation_id, branch_name),
@@ -279,7 +295,11 @@ pub(super) fn repause_intent(
         repository,
         &repause_ref(STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, operation_id, branch_name),
     )?;
-    Ok(Some(RepauseIntent { picked, base, secondary_tip }))
+    let carry = ref_tip(
+        repository,
+        &repause_ref(STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, operation_id, branch_name),
+    )?;
+    Ok(Some(PauseRefs { picked, base, secondary_tip, carry }))
 }
 
 const PAUSE_INTENT_INCOMPLETE: &str = "re-pause intent has incomplete refs";
@@ -288,7 +308,7 @@ pub(super) fn write_repause_intent(
     repository: &Repository,
     operation_id: &StackOperationId,
     branch_name: &str,
-    intent: &RepauseIntent,
+    intent: &PauseRefs,
 ) -> Result<(), Error> {
     delete_repause_intent(repository, operation_id, branch_name)?;
     let mut targets = vec![(
@@ -307,6 +327,16 @@ pub(super) fn write_repause_intent(
                 branch_name,
             ))?,
             secondary,
+        ));
+    }
+    if let Some(carry) = intent.carry {
+        targets.push((
+            checked_ref_name(repause_ref(
+                STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
+                operation_id,
+                branch_name,
+            ))?,
+            carry,
         ));
     }
     let base_name = checked_ref_name(repause_ref(
@@ -366,6 +396,7 @@ pub(super) fn delete_repause_intent(
         STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
         STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
         STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
+        STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
     ] {
         delete_ref(repository, &repause_ref(prefix, operation_id, branch_name))?;
     }

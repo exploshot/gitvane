@@ -1,4 +1,5 @@
 pub mod schema;
+pub mod stack;
 pub mod status;
 pub mod worktree;
 
@@ -8,6 +9,7 @@ use crate::GlobalArgs;
 use clap::Subcommand;
 
 const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error codes";
+const STACK_ABOUT: &str = "Inspect and manage stacked branches";
 const STATUS_ABOUT: &str = "Show the working tree status";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 
@@ -15,6 +17,11 @@ const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 pub enum Command {
     #[command(about = SCHEMA_ABOUT)]
     Schema,
+    #[command(about = STACK_ABOUT)]
+    Stack {
+        #[command(subcommand)]
+        command: stack::StackCommand,
+    },
     #[command(about = STATUS_ABOUT)]
     Status,
     #[command(about = WORKTREE_ABOUT)]
@@ -39,6 +46,7 @@ pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failur
 async fn dispatch(command: Command, target: &Target) -> Result<Output, Failure> {
     match command {
         Command::Schema => schema::run(),
+        Command::Stack { command } => stack::run(command, target).await,
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target).await,
     }

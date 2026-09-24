@@ -1,0 +1,405 @@
+use crate::data_dir;
+use crate::reply::{Failure, Output};
+use crate::target::Local;
+use crate::views;
+use clap::Subcommand;
+use gitvane_core::stack_commands::{self, StackExecutionScope, StackJobContext, STACK_SERVICES};
+use shared_errors::Error;
+use shared_types::{
+    JobId, Stack, StackBackupRestore, StackOperation, StackPreview, StackRestorePoint,
+};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+const LIST_ABOUT: &str = "List stacks in the repository";
+const SHOW_ABOUT: &str = "Show a stack and its branches";
+const CREATE_ABOUT: &str = "Create a stack from a JSON payload";
+const DELETE_ABOUT: &str = "Delete a stack";
+const PREVIEW_ABOUT: &str = "Preview restacking a stack onto its current bases";
+const RESTACK_ABOUT: &str = "Restack a stack onto its current bases";
+const CONTINUE_ABOUT: &str = "Continue a paused restack past a resolved branch";
+const SKIP_ABOUT: &str = "Skip a paused restack node";
+const ABORT_ABOUT: &str = "Abort an in-progress restack";
+const RESTORE_POINTS_ABOUT: &str = "List restore points recorded for a stack";
+const RESTORE_ABOUT: &str = "Restore branches from a restack's backup refs";
+
+const CREATE_JSON_HELP: &str = "The stack as a JSON-encoded shared_types::Stack payload";
+
+const LIST_COMMAND: &str = "stack.list";
+const SHOW_COMMAND: &str = "stack.show";
+const CREATE_COMMAND: &str = "stack.create";
+const DELETE_COMMAND: &str = "stack.delete";
+const PREVIEW_COMMAND: &str = "stack.preview";
+const RESTACK_COMMAND: &str = "stack.restack";
+const CONTINUE_COMMAND: &str = "stack.continue";
+const SKIP_COMMAND: &str = "stack.skip";
+const ABORT_COMMAND: &str = "stack.abort";
+const RESTORE_POINTS_COMMAND: &str = "stack.restore-points";
+const RESTORE_COMMAND: &str = "stack.restore";
+
+const STACK_JOB_QUERY_KEY: &str = "gv-stack";
+const INVALID_STACK_JSON: &str = "invalid stack JSON payload";
+const BLOCKING_TASK_FAILED: &str = "background stack task did not complete";
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum StackCommand {
+    #[command(about = LIST_ABOUT)]
+    List,
+    #[command(about = SHOW_ABOUT)]
+    Show {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+    },
+    #[command(about = CREATE_ABOUT)]
+    Create {
+        #[arg(long, value_name = "JSON", help = CREATE_JSON_HELP, value_parser = crate::parse_text)]
+        payload: String,
+    },
+    #[command(about = DELETE_ABOUT)]
+    Delete {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+    },
+    #[command(about = PREVIEW_ABOUT)]
+    Preview {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+    },
+    #[command(about = RESTACK_ABOUT)]
+    Restack {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+    },
+    #[command(about = CONTINUE_ABOUT)]
+    Continue {
+        #[arg(value_parser = crate::parse_text)]
+        operation_id: String,
+        #[arg(value_parser = crate::parse_text)]
+        branch_name: String,
+    },
+    #[command(about = SKIP_ABOUT)]
+    Skip {
+        #[arg(value_parser = crate::parse_text)]
+        operation_id: String,
+        #[arg(value_parser = crate::parse_text)]
+        branch_name: String,
+    },
+    #[command(about = ABORT_ABOUT)]
+    Abort {
+        #[arg(value_parser = crate::parse_text)]
+        operation_id: String,
+    },
+    #[command(about = RESTORE_POINTS_ABOUT)]
+    RestorePoints {
+        #[arg(value_parser = crate::parse_text)]
+        stack_id: String,
+    },
+    #[command(about = RESTORE_ABOUT)]
+    Restore {
+        #[arg(value_parser = crate::parse_text)]
+        operation_id: String,
+    },
+}
+
+#[derive(serde::Serialize)]
+#[serde(tag = "operation", content = "data", rename_all = "camelCase")]
+enum StackResult {
+    List(Vec<Stack>),
+    Show(Stack),
+    Create(Stack),
+    Delete(()),
+    Preview(StackPreview),
+    Restack(StackOperation),
+    Continue(StackOperation),
+    Skip(StackOperation),
+    Abort(StackOperation),
+    RestorePoints(Vec<StackRestorePoint>),
+    Restore(StackBackupRestore),
+}
+
+struct NoCancellationContext;
+
+impl StackJobContext for NoCancellationContext {
+    fn cancellation_requested(&self) -> shared_errors::Result<bool> {
+        Ok(false)
+    }
+
+    fn complete_safe_point_cancellation(&self) -> shared_errors::Result<()> {
+        Ok(())
+    }
+}
+
+pub async fn run(command: StackCommand, target: &crate::target::Target) -> Result<Output, Failure> {
+    let local = target.local()?;
+    match command {
+        StackCommand::List => list(local).await,
+        StackCommand::Show { stack_id } => show(local, stack_id).await,
+        StackCommand::Create { payload } => create(local, payload).await,
+        StackCommand::Delete { stack_id } => delete(local, stack_id).await,
+        StackCommand::Preview { stack_id } => preview(local, stack_id).await,
+        StackCommand::Restack { stack_id } => restack(local, stack_id).await,
+        StackCommand::Continue { operation_id, branch_name } => {
+            continue_restack(local, operation_id, branch_name).await
+        }
+        StackCommand::Skip { operation_id, branch_name } => {
+            skip(local, operation_id, branch_name).await
+        }
+        StackCommand::Abort { operation_id } => abort(local, operation_id).await,
+        StackCommand::RestorePoints { stack_id } => restore_points(local, stack_id).await,
+        StackCommand::Restore { operation_id } => restore(local, operation_id).await,
+    }
+}
+
+fn stack_job_id() -> JobId {
+    JobId { query_key: STACK_JOB_QUERY_KEY.to_owned(), sequence: 0 }
+}
+
+fn repo_path_string(local: &Local) -> Result<String, Failure> {
+    Ok(stack_commands::path_to_utf8_owned(local.path())?)
+}
+
+async fn blocking<T, F>(operation: F) -> Result<T, Failure>
+where
+    T: Send + 'static,
+    F: FnOnce() -> shared_errors::Result<T> + Send + 'static,
+{
+    match tokio::task::spawn_blocking(operation).await {
+        Ok(result) => Ok(result?),
+        Err(error) => Err(Error::Ipc { detail: format!("{BLOCKING_TASK_FAILED}: {error}") }.into()),
+    }
+}
+
+async fn identity_path(repo_path: String) -> Result<PathBuf, Failure> {
+    blocking(move || git_engine::repository_identity(&repo_path)).await
+}
+
+async fn open_store() -> Result<Arc<store::SqlStore>, Failure> {
+    let directory = data_dir::app_data_dir()?;
+    let opened = blocking(move || store::open_peer_sql_store(&directory)).await?;
+    Ok(Arc::new(opened))
+}
+
+async fn list(local: &Local) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let identity = identity_path(repo_path).await?;
+    let store = open_store().await?;
+    let stacks =
+        stack_commands::list_stacks_for_repository_impl(&STACK_SERVICES, &store, identity).await?;
+    let text = views::stack::list(&stacks);
+    let result = StackResult::List(stacks);
+    Output::new(LIST_COMMAND, &result, text)
+}
+
+async fn show(local: &Local, stack_id: String) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let identity = identity_path(repo_path).await?;
+    let store = open_store().await?;
+    let stack = stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity, stack_id).await?;
+    let text = views::stack::show(&stack);
+    let result = StackResult::Show(stack);
+    Output::new(SHOW_COMMAND, &result, text)
+}
+
+async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
+    let stack: Stack = serde_json::from_str(&payload)
+        .map_err(|error| Error::Validation { reason: format!("{INVALID_STACK_JSON}: {error}") })?;
+    let repo_path = repo_path_string(local)?;
+    let canonical = local.path().to_path_buf();
+    let store = open_store().await?;
+    let created = blocking(move || {
+        let job_context = NoCancellationContext;
+        stack_commands::create_stack_impl(
+            &STACK_SERVICES,
+            store,
+            repo_path,
+            stack,
+            canonical,
+            &job_context,
+        )
+    })
+    .await?;
+    let text = views::stack::create(&created);
+    let result = StackResult::Create(created);
+    Output::new(CREATE_COMMAND, &result, text)
+}
+
+async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let canonical = local.path().to_path_buf();
+    let store = open_store().await?;
+    let deleted_id = stack_id.clone();
+    blocking(move || {
+        let job_context = NoCancellationContext;
+        stack_commands::delete_stack_impl(
+            &STACK_SERVICES,
+            store,
+            repo_path,
+            stack_id,
+            canonical,
+            &job_context,
+        )
+    })
+    .await?;
+    let text = views::stack::delete(&deleted_id);
+    let result = StackResult::Delete(());
+    Output::new(DELETE_COMMAND, &result, text)
+}
+
+async fn preview(local: &Local, stack_id: String) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let identity = identity_path(repo_path.clone()).await?;
+    let store = open_store().await?;
+    let stack =
+        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
+    let preview = blocking(move || {
+        stack_commands::preview_stack_restack_impl(&STACK_SERVICES, repo_path, stack, identity)
+    })
+    .await?;
+    let text = views::stack::preview(&preview);
+    let result = StackResult::Preview(preview);
+    Output::new(PREVIEW_COMMAND, &result, text)
+}
+
+async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let identity = identity_path(repo_path.clone()).await?;
+    let store = open_store().await?;
+    let stack =
+        stack_commands::get_stack_impl(&STACK_SERVICES, &store, identity.clone(), stack_id).await?;
+    let stack_for_preview = stack.clone();
+    let preview = blocking(move || {
+        stack_commands::preview_stack_restack_impl(
+            &STACK_SERVICES,
+            repo_path,
+            stack_for_preview,
+            identity,
+        )
+    })
+    .await?;
+    let canonical = local.path().to_path_buf();
+    let job = stack_job_id();
+    let operation = blocking(move || {
+        let job_context = NoCancellationContext;
+        let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
+        stack_commands::apply_stack_restack_impl(
+            scope,
+            stack,
+            preview,
+            job,
+            stack_commands::NODE_BOUNDARY_CANCELLATION,
+            &job_context,
+        )
+    })
+    .await?;
+    let text = views::stack::operation(&operation);
+    let result = StackResult::Restack(operation);
+    Output::new(RESTACK_COMMAND, &result, text)
+}
+
+async fn continue_restack(
+    local: &Local,
+    operation_id: String,
+    branch_name: String,
+) -> Result<Output, Failure> {
+    let canonical = local.path().to_path_buf();
+    let store = open_store().await?;
+    let job = stack_job_id();
+    let operation = blocking(move || {
+        let job_context = NoCancellationContext;
+        let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
+        stack_commands::continue_stack_restack_impl(
+            scope,
+            operation_id,
+            branch_name,
+            job,
+            &job_context,
+        )
+    })
+    .await?;
+    let text = views::stack::operation(&operation);
+    let result = StackResult::Continue(operation);
+    Output::new(CONTINUE_COMMAND, &result, text)
+}
+
+async fn skip(local: &Local, operation_id: String, branch_name: String) -> Result<Output, Failure> {
+    let canonical = local.path().to_path_buf();
+    let store = open_store().await?;
+    let job = stack_job_id();
+    let operation = blocking(move || {
+        let job_context = NoCancellationContext;
+        let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
+        stack_commands::skip_stack_restack_node_impl(
+            scope,
+            operation_id,
+            branch_name,
+            job,
+            &job_context,
+        )
+    })
+    .await?;
+    let text = views::stack::operation(&operation);
+    let result = StackResult::Skip(operation);
+    Output::new(SKIP_COMMAND, &result, text)
+}
+
+async fn abort(local: &Local, operation_id: String) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let canonical = local.path().to_path_buf();
+    let store = open_store().await?;
+    let job = stack_job_id();
+    let operation = blocking(move || {
+        let job_context = NoCancellationContext;
+        stack_commands::abort_stack_restack_impl(
+            &STACK_SERVICES,
+            store,
+            repo_path,
+            operation_id,
+            job,
+            canonical,
+            &job_context,
+        )
+    })
+    .await?;
+    let text = views::stack::operation(&operation);
+    let result = StackResult::Abort(operation);
+    Output::new(ABORT_COMMAND, &result, text)
+}
+
+async fn restore_points(local: &Local, stack_id: String) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let store = open_store().await?;
+    let all_points = blocking(move || {
+        stack_commands::list_stack_restore_points_impl(&STACK_SERVICES, store.as_ref(), &repo_path)
+    })
+    .await?;
+    let points: Vec<StackRestorePoint> = all_points
+        .into_iter()
+        .filter(|point| point.stack_id.as_ref().map(|id| id.as_str()) == Some(stack_id.as_str()))
+        .collect();
+    let text = views::stack::restore_points(&points);
+    let result = StackResult::RestorePoints(points);
+    Output::new(RESTORE_POINTS_COMMAND, &result, text)
+}
+
+async fn restore(local: &Local, operation_id: String) -> Result<Output, Failure> {
+    let repo_path = repo_path_string(local)?;
+    let canonical = local.path().to_path_buf();
+    let store = open_store().await?;
+    let job = stack_job_id();
+    let restored = blocking(move || {
+        let job_context = NoCancellationContext;
+        stack_commands::restore_stack_backup_impl(
+            &STACK_SERVICES,
+            store,
+            repo_path,
+            operation_id,
+            job,
+            canonical,
+            &job_context,
+        )
+    })
+    .await?;
+    let text = views::stack::restore(&restored);
+    let result = StackResult::Restore(restored);
+    Output::new(RESTORE_COMMAND, &result, text)
+}

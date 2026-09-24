@@ -12,8 +12,8 @@ const MANIFEST: &str = include_str!("fixtures/cargo/direct.toml");
 const LOCK: &str = include_str!("fixtures/cargo/direct.lock");
 const WORKSPACE: &str = include_str!("fixtures/cargo/workspace.toml");
 const MEMBER: &str = include_str!("fixtures/cargo/member.toml");
-const INHERITED_PACKAGE_VERSION: &str = include_str!("../Cargo.toml");
-const ROOT_WORKSPACE: &str = include_str!("../../../Cargo.toml");
+const INHERITED_PACKAGE_VERSION: &str = include_str!("fixtures/cargo/inherited_member.toml");
+const ROOT_WORKSPACE: &str = include_str!("fixtures/cargo/inherited_workspace.toml");
 
 fn analyze(manifest: &str, lock: Option<&str>) -> shared_errors::Result<Vec<DependencyInsight>> {
     analyze_cargo(CargoAnalysisInput {
@@ -122,8 +122,15 @@ fn workspace_dependency_inheritance_resolves_from_workspace_root() {
 
 #[test]
 fn package_version_inheritance_preserves_dependency_insights() {
+    let fixture = toml_edit::ImDocument::parse(INHERITED_PACKAGE_VERSION).expect("valid fixture");
+    let expected_count: usize = ["dependencies", "dev-dependencies", "build-dependencies"]
+        .into_iter()
+        .filter_map(|name| fixture.get(name))
+        .map(|table| table.as_table_like().expect("fixture dependency table").len())
+        .sum();
+    assert!(expected_count > 0);
     let insights = analyze_cargo(CargoAnalysisInput {
-        manifest_path: "crates/dependency-insights/Cargo.toml",
+        manifest_path: "crates/member/Cargo.toml",
         manifest_text: INHERITED_PACKAGE_VERSION,
         workspace_root: "",
         workspace_manifest: Some(ROOT_WORKSPACE),
@@ -131,7 +138,7 @@ fn package_version_inheritance_preserves_dependency_insights() {
     })
     .expect("inherited package version");
     populated(INHERITED_PACKAGE_VERSION, &insights);
-    assert_eq!(insights.len(), 11);
+    assert_eq!(insights.len(), expected_count);
     assert!(insights.iter().any(|insight| insight.identity.name == "serde"));
 }
 

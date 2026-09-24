@@ -180,18 +180,15 @@ fn collect_spans(
     if let Some(table) = item.as_table_like() {
         for (name, value) in table.iter() {
             let child = collect_spans(value, spans, path, context.child(name))?;
-            let key = table.key(name).and_then(|key| key.span());
+            let key = table
+                .key(name)
+                .and_then(|key| key.span())
+                .ok_or_else(|| input::manifest_error(path, MISSING_DEPENDENCY_SPAN))?;
             if let Some(child) = child {
                 if context == SpanContext::DependencyTable {
-                    let key = key
-                        .clone()
-                        .ok_or_else(|| input::manifest_error(path, MISSING_DEPENDENCY_SPAN))?;
                     spans.insert(key.start, constraint_span(value, child.clone(), path)?);
                 }
-                let start = match key {
-                    Some(key) => key.start.min(child.start),
-                    None => child.start,
-                };
+                let start = key.start.min(child.start);
                 range = Some(match range {
                     Some(range) => range.start.min(start)..range.end.max(child.end),
                     None => start..child.end,

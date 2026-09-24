@@ -23,6 +23,7 @@ mod sqlite_catalog;
 pub mod stack;
 pub mod stack_operation;
 mod stack_records;
+mod stack_resolution;
 mod store;
 pub(crate) mod tables;
 mod types;

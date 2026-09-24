@@ -8,7 +8,7 @@ use git2::{
 };
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, StackRejection};
-use shared_types::{StackOperationId, StackResolutionTier};
+use shared_types::{StackOperationId, StackPauseReason, StackResolutionTier};
 
 use super::refs::{
     base_ref, branch_ref, carry_ref, delete_ref, delete_repause_intent, mark_repause_picked,
@@ -18,8 +18,10 @@ use super::refs::{
 use super::replay::{
     commit_like, conflicted_paths, is_join_merge, line_commits, merge_commit_like, recovered_halt,
     replay_commits, Halt, HaltCause, RecoveredHalt, Replay, ReplayContext, RestackLine,
+    FIRST_PARENT,
 };
 use super::synthetic_anchor::Anchors;
+use super::{StackOperationJournal, StackResolutionKey};
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
 
@@ -34,6 +36,8 @@ const NEXT_COMMIT: usize = 1;
 const PAUSE_PATH_NOT_UTF8: &str = "restack pause worktree path is not valid UTF-8";
 const PAUSE_SECONDARY_MISMATCH: &str =
     "paused secondary tip does not match the join shape of the branch being restacked";
+const CACHED_TREE_MISMATCH: &str = "recorded resolution checkout did not reproduce its tree";
+const SINGLE_MERGE_BASE: usize = 1;
 
 pub(super) struct PauseSite {
     name: String,
@@ -81,6 +85,7 @@ pub(super) fn materialize(
     operation_id: &StackOperationId,
     line: &RestackLine,
     halt: &Halt,
+    cached_tree: Option<Oid>,
 ) -> Result<Materialized, Error> {
     let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
     fs::create_dir_all(worktree_root).map_err(fs_err)?;
@@ -90,7 +95,7 @@ pub(super) fn materialize(
             detail: PAUSE_SITE_OCCUPIED.to_string(),
         });
     }
-    match create_site(repository, &site, operation_id, line, halt) {
+    match create_site(repository, &site, operation_id, line, halt, cached_tree) {
         Ok(materialized) => Ok(materialized),
         Err(error) => {
             remove(repository, worktree_root, operation_id, &line.branch_name)?;
@@ -105,6 +110,7 @@ fn create_site(
     operation_id: &StackOperationId,
     line: &RestackLine,
     halt: &Halt,
+    cached_tree: Option<Oid>,
 ) -> Result<Materialized, Error> {
     let base = repository.find_commit(halt.base).map_err(|err| git_err(OPERATION, err))?;
     let transient =
@@ -121,7 +127,7 @@ fn create_site(
     isolated.set_head_detached(halt.base).map_err(|err| git_err(OPERATION, err))?;
     drop(transient);
     delete_ref(repository, &branch_ref(&site.name))?;
-    let conflicted_paths = {
+    let mut conflicted_paths = {
         let picked_commit =
             repository.find_commit(halt.picked).map_err(|err| git_err(OPERATION, err))?;
         if is_join_merge(line, &picked_commit) {
@@ -130,17 +136,73 @@ fn create_site(
             pick_into(&isolated, halt.picked)?
         }
     };
+    if let Some(tree) = cached_tree {
+        apply_cached_resolution(&isolated, tree)?;
+        conflicted_paths.clear();
+    }
     write_pause_site(repository, operation_id, &line.branch_name, &pause_refs(halt))?;
     Ok(Materialized { worktree_path: site.path_string()?, conflicted_paths })
 }
 
-pub(super) fn resolve(
+pub(super) fn resolution_key(
+    repository: &Repository,
+    line: &RestackLine,
+    picked: Oid,
+    base: Oid,
+    secondary_tip: Option<Oid>,
+) -> Result<Option<StackResolutionKey>, Error> {
+    let commit = repository.find_commit(picked).map_err(|err| git_err(OPERATION, err))?;
+    let (ancestor, theirs) = if is_join_merge(line, &commit) {
+        let secondary = secondary_tip.ok_or_else(join_tip_missing)?;
+        let bases = match repository.merge_bases(base, secondary) {
+            Ok(bases) => bases,
+            Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+            Err(error) => return Err(git_err(OPERATION, error)),
+        };
+        if bases.len() != SINGLE_MERGE_BASE {
+            return Ok(None);
+        }
+        let ancestor = repository.find_commit(bases[0]).map_err(|err| git_err(OPERATION, err))?;
+        let theirs = repository.find_commit(secondary).map_err(|err| git_err(OPERATION, err))?;
+        (ancestor.tree_id(), theirs.tree_id())
+    } else {
+        let parent = commit.parent(FIRST_PARENT).map_err(|err| git_err(OPERATION, err))?;
+        (parent.tree_id(), commit.tree_id())
+    };
+    let ours = repository.find_commit(base).map_err(|err| git_err(OPERATION, err))?;
+    Ok(Some(StackResolutionKey {
+        ancestor_tree: ancestor,
+        ours_tree: ours.tree_id(),
+        theirs_tree: theirs,
+    }))
+}
+
+fn apply_cached_resolution(isolated: &Repository, tree: Oid) -> Result<(), Error> {
+    let tree = isolated.find_tree(tree).map_err(|err| git_err(OPERATION, err))?;
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force().remove_untracked(true);
+    isolated
+        .checkout_tree(tree.as_object(), Some(&mut checkout))
+        .map_err(|err| git_err(OPERATION, err))?;
+    let mut index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
+    index.read_tree(&tree).map_err(|err| git_err(OPERATION, err))?;
+    if index.has_conflicts()
+        || index.write_tree().map_err(|err| git_err(OPERATION, err))? != tree.id()
+    {
+        return Err(Error::Validation { reason: CACHED_TREE_MISMATCH.to_string() });
+    }
+    index.write().map_err(|err| git_err(OPERATION, err))
+}
+
+pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
     repository: &Repository,
     anchors: &mut Anchors<'_>,
     worktree_root: &Path,
     operation_id: &StackOperationId,
     lines: &[RestackLine],
     line: &RestackLine,
+    reason: StackPauseReason,
+    journal: &mut J,
 ) -> Result<Resolution, Error> {
     let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
     let not_paused =
@@ -185,6 +247,11 @@ pub(super) fn resolve(
         }));
     }
     let tree = index.write_tree().map_err(|err| git_err(OPERATION, err))?;
+    if reason == StackPauseReason::Conflict {
+        if let Some(key) = resolution_key(repository, line, picked, base, secondary_tip)? {
+            journal.record_resolution(&key, tree)?;
+        }
+    }
     let picked_commit = repository.find_commit(picked).map_err(|err| git_err(OPERATION, err))?;
     let parent = repository.find_commit(head.id()).map_err(|err| git_err(OPERATION, err))?;
     let resolved = if is_join_merge(line, &picked_commit) {

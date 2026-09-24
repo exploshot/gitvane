@@ -19,7 +19,7 @@ use shared_types::{
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{rejected, ValidatedStack};
 
-use pause::{materialize, pause_path, recover_site, resolve, Resolution};
+use pause::{materialize, pause_path, recover_site, resolution_key, resolve, Resolution};
 use refs::{
     backup_ref, base_ref, branch_ref, branch_tip, carry_ref, checked_out_branches,
     delete_abort_refs, delete_backups, delete_repause_intent, delete_restore_scope, move_branches,
@@ -70,6 +70,10 @@ impl StackRestackCancellation for () {
 }
 
 pub trait StackOperationJournal {
+    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<Oid>, Error>;
+
+    fn record_resolution(&mut self, key: &StackResolutionKey, tree: Oid) -> Result<(), Error>;
+
     fn begin(&mut self, operation: &StackOperation) -> Result<(), Error>;
 
     fn append_steps(
@@ -93,6 +97,13 @@ pub trait StackOperationJournal {
         state: &StackOperationState,
         updated_at_unix_ms: i64,
     ) -> Result<(), Error>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StackResolutionKey {
+    pub ancestor_tree: Oid,
+    pub ours_tree: Oid,
+    pub theirs_tree: Oid,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -264,7 +275,7 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
     if let Some(completed) = recover_completion(context, validated, operation, journal)? {
         return Ok(completed);
     }
-    let session = Session::resume(context, validated, operation, journal, Resumption::Advance)?;
+    let mut session = Session::resume(context, validated, operation, journal, Resumption::Advance)?;
     let PausedNode { line, reason } = session.paused_node(branch_name)?;
     if reason == StackPauseReason::Cancelled {
         return session.advance(&line, Target::Replay);
@@ -284,6 +295,8 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
         &session.operation.id,
         &session.lines,
         &line,
+        reason,
+        &mut *session.journal,
     )? {
         Resolution::Resolved { tip, tier } => Target::Resolved { tip, tier },
         Resolution::Paused { conflicted_paths, cause } => {
@@ -1021,13 +1034,31 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                     return Err(error);
                 }
             };
-            match materialize(
-                &self.repository,
-                self.context.worktree_root,
-                &self.operation.id,
-                line,
-                halt,
-            ) {
+            let materialized = match &halt.cause {
+                HaltCause::Conflict => resolution_key(
+                    &self.repository,
+                    line,
+                    halt.picked,
+                    halt.base,
+                    halt.secondary_tip,
+                ),
+                HaltCause::JoinTreeDiverged { .. } => Ok(None),
+            }
+            .and_then(|key| match key {
+                Some(key) => self.journal.load_resolution(&key),
+                None => Ok(None),
+            })
+            .and_then(|cached| {
+                materialize(
+                    &self.repository,
+                    self.context.worktree_root,
+                    &self.operation.id,
+                    line,
+                    halt,
+                    cached,
+                )
+            });
+            match materialized {
                 Ok(materialized) => pauses.push(StackPause {
                     branch_name: line.branch_name.clone(),
                     worktree_path: materialized.worktree_path,

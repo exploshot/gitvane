@@ -16,9 +16,10 @@ use git_engine::{
     list_stack_restore_point_refs, list_worktrees, preview_restack,
     refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
     skip_restack_node, validate_stack, StackMergeDetector, StackOperationJournal,
-    StackOperationsInFlight, StackRepository, StackRestackCancellation, StackRestackContext,
-    ValidatedStack, STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS,
-    STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
+    StackOperationsInFlight, StackRepository, StackResolutionKey, StackRestackCancellation,
+    StackRestackContext, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS,
+    STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
+    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
     STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
     STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
     STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
@@ -235,6 +236,7 @@ struct RecordingJournal {
     operation: Option<StackOperation>,
     transitions: Vec<StackOperationState>,
     fault: Option<Fault>,
+    resolutions: BTreeMap<StackResolutionKey, Oid>,
 }
 
 impl RecordingJournal {
@@ -275,6 +277,15 @@ fn terminal(state: &StackOperationState) -> bool {
 }
 
 impl StackOperationJournal for RecordingJournal {
+    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<Oid>, Error> {
+        Ok(self.resolutions.get(key).copied())
+    }
+
+    fn record_resolution(&mut self, key: &StackResolutionKey, tree: Oid) -> Result<(), Error> {
+        self.resolutions.insert(*key, tree);
+        Ok(())
+    }
+
     fn begin(&mut self, operation: &StackOperation) -> Result<(), Error> {
         assert!(self.operation.is_none(), "an operation may begin only once");
         assert_eq!(operation.state, StackOperationState::Planned);
@@ -2608,6 +2619,104 @@ fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
     let expected: Vec<u32> = (0..).take(completed.steps.len()).collect();
     assert_eq!(ordinals, expected);
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn a_recorded_resolution_prefills_the_same_three_way_conflict_on_a_later_restack() {
+    let scenario = conflicted_tree_scenario("restack-recorded-resolution");
+    let mut journal = RecordingJournal::default();
+    let first = apply_conflicted(&scenario, &mut journal);
+    assert!(!paused(&first).is_empty());
+    assert_eq!(paused(&first)[0].branch_name, BRANCH_B);
+    resolve_pause(&first, BRANCH_B, RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &first, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert!(!journal.resolutions.is_empty(), "the hand resolution must be recorded");
+
+    assert!(!scenario.originals.is_empty());
+    for (branch_name, original) in &scenario.originals {
+        scenario
+            .repo()
+            .reference(&format!("{REF_PREFIX}{branch_name}"), *original, true, REF_LOG)
+            .unwrap();
+    }
+    journal.operation = None;
+    let preview = scenario.preview();
+    let root = scenario.pause_root();
+    let second = apply_restack(
+        context(scenario.repo_path(), &root),
+        &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+    assert!(!paused(&second).is_empty());
+    let cached_pause = paused(&second).iter().find(|pause| pause.branch_name == BRANCH_B).unwrap();
+    assert!(cached_pause.conflicted_paths.is_empty());
+    let isolated = Repository::open(&cached_pause.worktree_path).unwrap();
+    assert!(!isolated.index().unwrap().has_conflicts());
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&cached_pause.worktree_path).join(TRACKED_FILE)).unwrap(),
+        RESOLVED_CONTENT
+    );
+
+    let resumed = run_continue(&scenario, &second, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(resumed.state, StackOperationState::Completed);
+    assert_eq!(
+        file_at(scenario.repo(), tip(scenario.repo(), BRANCH_B), TRACKED_FILE),
+        RESOLVED_CONTENT
+    );
+}
+
+#[test]
+fn a_recorded_join_resolution_prefills_the_same_merge_on_a_later_restack() {
+    let scenario = diamond_join_conflict_scenario("restack-recorded-join-resolution");
+    let mut journal = RecordingJournal::default();
+    let first = apply_conflicted(&scenario, &mut journal);
+    assert!(!paused(&first).is_empty());
+    assert_eq!(paused(&first)[0].branch_name, BRANCH_D);
+    resolve_pause_file(&first, BRANCH_D, JOIN_FILE, RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &first, BRANCH_D, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert!(!journal.resolutions.is_empty(), "the join resolution must be recorded");
+
+    assert!(!scenario.originals.is_empty());
+    for (branch_name, original) in &scenario.originals {
+        scenario
+            .repo()
+            .reference(&format!("{REF_PREFIX}{branch_name}"), *original, true, REF_LOG)
+            .unwrap();
+    }
+    journal.operation = None;
+    let preview = scenario.preview();
+    let root = scenario.pause_root();
+    let second = apply_restack(
+        context(scenario.repo_path(), &root),
+        &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+    assert!(!paused(&second).is_empty());
+    let cached_pause = paused(&second).iter().find(|pause| pause.branch_name == BRANCH_D).unwrap();
+    assert!(cached_pause.conflicted_paths.is_empty());
+    let isolated = Repository::open(&cached_pause.worktree_path).unwrap();
+    assert!(!isolated.index().unwrap().has_conflicts());
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&cached_pause.worktree_path).join(JOIN_FILE)).unwrap(),
+        RESOLVED_CONTENT
+    );
+
+    let resumed = run_continue(&scenario, &second, BRANCH_D, &mut journal).unwrap();
+    assert_eq!(resumed.state, StackOperationState::Completed);
+    assert_eq!(
+        file_at(scenario.repo(), tip(scenario.repo(), BRANCH_D), JOIN_FILE),
+        RESOLVED_CONTENT
+    );
 }
 
 #[test]

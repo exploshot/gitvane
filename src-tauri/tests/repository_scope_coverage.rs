@@ -171,9 +171,8 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
     "preview_stack_submission",
     "confirm_stack_submission",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 15] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 14] = [
     "save_workspace_session",
-    "list_provider_change_requests",
     "get_provider_review",
     "load_provider_review_page",
     "submit_provider_review",

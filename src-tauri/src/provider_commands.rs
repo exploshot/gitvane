@@ -208,15 +208,6 @@ impl Adapter {
             Self::GitLab(adapter) => adapter.repository(locator).await,
         }
     }
-    async fn repositories(
-        &self,
-        cursor: PageCursor,
-    ) -> Result<Page<domain::RepositorySummary>, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.repositories(cursor).await,
-            Self::GitLab(adapter) => adapter.repositories(cursor).await,
-        }
-    }
     async fn requests(
         &self,
         repository: &identity::RepositoryIdentity,
@@ -378,26 +369,11 @@ impl ProviderCommandConnection for Connection {
         Connection::can_review(self)
     }
 
-    fn repositories(
-        &self,
-        cursor: PageCursor,
-    ) -> ProviderFuture<'_, Page<domain::RepositorySummary>> {
-        Box::pin(self.adapter.repositories(cursor))
-    }
-
     fn repository<'a>(
         &'a self,
         locator: &'a identity::RepositoryLocator,
     ) -> ProviderFuture<'a, domain::RepositorySummary> {
         Box::pin(self.adapter.repository(locator))
-    }
-
-    fn requests<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        cursor: PageCursor,
-    ) -> ProviderFuture<'a, Page<domain::ChangeRequest>> {
-        Box::pin(self.adapter.requests(repository, cursor))
     }
 
     fn request<'a>(
@@ -1706,36 +1682,12 @@ pub async fn disconnect_provider(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_provider_repositories(
-    state: State<'_, Arc<ProviderService>>,
-    connection_id: String,
-    cursor: Option<String>,
-) -> Result<ProviderRepositoryPage, IpcError> {
-    core::list_provider_repositories_impl(&**state, connection_id, cursor)
-        .await
-        .map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn map_provider_repository(
     state: State<'_, Arc<ProviderService>>,
     connection_id: String,
     full_path: String,
 ) -> Result<ProviderRepository, IpcError> {
     core::map_provider_repository_impl(&**state, connection_id, full_path)
-        .await
-        .map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn list_provider_change_requests(
-    state: State<'_, Arc<ProviderService>>,
-    repository: ProviderRepository,
-    cursor: Option<String>,
-) -> Result<ProviderChangeRequestPage, IpcError> {
-    core::list_provider_change_requests_impl(&**state, repository, cursor)
         .await
         .map_err(IpcError::from)
 }

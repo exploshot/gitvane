@@ -709,11 +709,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   list_provider_accounts: (): ProviderAccountListing => ({ accounts: [], unavailable: [] }),
   disconnect_provider: (): null => null,
-  list_provider_repositories: () => emptyPage<ProviderRepository>(),
   map_provider_repository: (): ProviderRepository => ({
     connectionId: '', remoteId: '', fullPath: '', webUrl: '', canWrite: false,
   }),
-  list_provider_change_requests: () => emptyPage<ProviderChangeRequest>(),
   get_provider_review: (): ProviderReviewDetail => ({
     request: providerChangeRequest(),
     files: emptyPage<ProviderChangedFile>(),

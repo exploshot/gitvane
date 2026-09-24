@@ -10,9 +10,17 @@ const MIN_SOURCE_FILES: usize = 17;
 struct Constants {
     branch_prefixes: Vec<String>,
     mode_aliases: Vec<String>,
+    prefix_literals: Vec<String>,
 }
 
 impl<'ast> Visit<'ast> for Constants {
+    fn visit_lit_str(&mut self, literal: &'ast syn::LitStr) {
+        if literal.value() == LOCAL_BRANCH_REF_PREFIX || literal.value() == REMOTE_BRANCH_REF_PREFIX
+        {
+            self.prefix_literals.push(literal.value());
+        }
+    }
+
     fn visit_item_const(&mut self, item: &'ast syn::ItemConst) {
         let name = item.ident.to_string();
         if name == "REGULAR_FILE_MODE" || name == "EXECUTABLE_FILE_MODE" {
@@ -50,6 +58,7 @@ fn branch_prefixes_have_one_owner_and_mode_aliases_are_removed_from_the_cited_fi
     assert!(files.len() >= MIN_SOURCE_FILES, "source inventory unexpectedly shrank");
 
     let mut prefixes = Vec::new();
+    let mut prefix_literals = Vec::new();
     let mut cited_mode_files = 0;
     for path in files {
         let relative = path.strip_prefix(&source).expect("source-relative path");
@@ -60,6 +69,7 @@ fn branch_prefixes_have_one_owner_and_mode_aliases_are_removed_from_the_cited_fi
         for name in constants.branch_prefixes {
             prefixes.push((relative.to_path_buf(), name));
         }
+        prefix_literals.extend(constants.prefix_literals);
         if matches!(
             relative.to_str().expect("UTF-8 source path"),
             "anchor_source.rs" | "diff_context.rs" | "mode_evidence.rs" | "stack_restack/replay.rs"
@@ -74,6 +84,11 @@ fn branch_prefixes_have_one_owner_and_mode_aliases_are_removed_from_the_cited_fi
     }
     assert_eq!(cited_mode_files, 4);
     prefixes.sort();
+    prefix_literals.sort();
+    assert_eq!(
+        prefix_literals,
+        vec![LOCAL_BRANCH_REF_PREFIX.to_string(), REMOTE_BRANCH_REF_PREFIX.to_string()]
+    );
     assert_eq!(
         prefixes,
         vec![

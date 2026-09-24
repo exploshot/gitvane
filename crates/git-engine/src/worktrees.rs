@@ -663,7 +663,7 @@ fn validate_worktree_name(name: &str) -> Result<(), Error> {
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {
     validate_name(name, "branch name")?;
-    let full_name = format!("refs/heads/{name}");
+    let full_name = format!("{LOCAL_BRANCH_REF_PREFIX}{name}");
     if !Reference::is_valid_name(&full_name) {
         return Err(invalid_worktree(ADD_OPERATION, "branch name is invalid"));
     }

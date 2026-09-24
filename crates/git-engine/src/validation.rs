@@ -135,12 +135,25 @@ pub(crate) fn validated_oid(value: &str) -> Result<Oid, Error> {
     })
 }
 
-pub(crate) fn canonical_oid(value: &str, reason: &'static str) -> Result<Oid, Error> {
-    let oid = validated_oid(value)?;
+#[derive(Debug)]
+pub(crate) enum CanonicalOidFailure {
+    Invalid(Error),
+    NonCanonical,
+}
+
+pub(crate) fn parsed_canonical_oid(value: &str) -> Result<Oid, CanonicalOidFailure> {
+    let oid = validated_oid(value).map_err(CanonicalOidFailure::Invalid)?;
     if oid.is_zero() || oid.to_string() != value {
-        return Err(Error::Validation { reason: reason.to_string() });
+        return Err(CanonicalOidFailure::NonCanonical);
     }
     Ok(oid)
+}
+
+pub(crate) fn canonical_oid(value: &str, reason: &'static str) -> Result<Oid, Error> {
+    parsed_canonical_oid(value).map_err(|failure| match failure {
+        CanonicalOidFailure::Invalid(error) => error,
+        CanonicalOidFailure::NonCanonical => Error::Validation { reason: reason.to_string() },
+    })
 }
 
 #[cfg(test)]

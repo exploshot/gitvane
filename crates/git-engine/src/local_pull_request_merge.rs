@@ -1,5 +1,5 @@
 use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
-use git2::{ErrorCode, IndexConflict, MergeOptions, Oid, Reference, Repository, StatusOptions};
+use git2::{ErrorCode, IndexConflict, MergeOptions, Reference, StatusOptions};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
 

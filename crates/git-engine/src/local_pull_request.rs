@@ -8,7 +8,7 @@ use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, R
 use crate::{
     remote_guard::sanitized_rejected_ref_name,
     repository::{git_err, observed_ref_target, open_repository},
-    validation::canonical_oid,
+    validation::{canonical_oid, parsed_canonical_oid},
 };
 
 pub const LOCAL_PULL_REQUEST_REF_PREFIX: &str = "refs/local-prs/";
@@ -1540,7 +1540,7 @@ fn require_comparison_commit(
 }
 
 fn canonical_manifest_oid(value: &str) -> Result<Oid, ReadFailure> {
-    canonical_oid(value, "local pull request manifest oid is not canonical")
+    parsed_canonical_oid(value)
         .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))
 }
 

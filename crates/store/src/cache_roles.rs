@@ -3,7 +3,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use redb::{Database, ReadableTable, TableHandle};
+use redb::{Database, ReadableTable};
 #[cfg(unix)]
 use rustix::fs::{linkat, mkdirat, openat, renameat, unlinkat, AtFlags, Dir, Mode, OFlags};
 use shared_errors::{Error, Result};
@@ -25,7 +25,6 @@ const CACHE_IDENTITY_OPERATION: &str = "cache_identity";
 const CACHE_PATH_SUBJECT: &str = "cache_path";
 const CACHE_ROLE_SUBJECT: &str = "cache_role";
 const QUARANTINE_PREFIX: &str = "cache-quarantine-";
-
 static CLI_INSTANCE: OnceLock<CacheInstance> = OnceLock::new();
 static DAEMON_INSTANCE: OnceLock<CacheInstance> = OnceLock::new();
 
@@ -246,15 +245,6 @@ pub fn open_gui_cache_store_report(
 
 #[cfg(unix)]
 fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheCleanup> {
-    if !instance.role.clears_inactive() {
-        return Ok(CacheCleanup {
-            removed_inactive: 0,
-            retained_active: 0,
-            retained_invalid: 0,
-            residues: Vec::new(),
-            compaction: CacheCompaction::NotAttempted,
-        });
-    }
     let mut removed_inactive = 0;
     let mut retained_active = 0;
     let mut retained_invalid = 0;
@@ -303,6 +293,11 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
                 continue;
             }
         };
+        if file_length(&file)? == 0 {
+            retained_invalid += 1;
+            residues.push(CacheCleanupResidue::Invalid { location: name });
+            continue;
+        }
         let identity = file_identity_from_file(&file)?;
         let database = match crate::db::try_open_file(file) {
             Ok(Some(database)) if validate_identity(&database, &candidate).is_ok() => database,

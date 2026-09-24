@@ -317,6 +317,59 @@ fn cleanup_quarantines_foreign_cache_candidate_without_blocking_startup() {
 }
 
 #[test]
+fn cleanup_does_not_initialize_an_instance_file_before_its_owner() {
+    let root = tempfile::tempdir().unwrap();
+    let pending_name = format!("cache-cli-{}.redb", "0".repeat(32));
+    let pending = root.path().join(&pending_name);
+    std::fs::File::create(&pending).unwrap();
+
+    let instance = store::CacheInstance::daemon().unwrap();
+    let (database, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
+    assert_eq!(cleanup.removed_inactive, 0);
+    assert_eq!(cleanup.retained_invalid, 1);
+    assert!(matches!(
+        cleanup.residues.as_slice(),
+        [store::CacheCleanupResidue::Invalid { location }]
+            if location == &pending_name
+    ));
+    assert_eq!(std::fs::metadata(&pending).unwrap().len(), 0);
+    assert_eq!(cache_files(root.path()).len(), 2);
+    drop(database);
+}
+
+#[cfg(unix)]
+#[test]
+fn cleanup_retains_symlinked_inactive_cache_without_following_its_target() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let cli = store::CacheInstance::cli().unwrap();
+    let (database, _) = store::open_cache_store(outside.path(), &cli).unwrap();
+    drop(database);
+    let target_files = cache_files(outside.path());
+    assert_eq!(target_files.len(), 1);
+    let target_name = &target_files[0];
+    let target = outside.path().join(target_name);
+    let target_bytes = std::fs::read(&target).unwrap();
+    let link = root.path().join(target_name);
+    std::os::unix::fs::symlink(&target, &link).unwrap();
+    let planted = cache_files(root.path());
+    assert_eq!(planted.len(), 1);
+    assert_eq!(&planted[0], target_name);
+
+    let daemon = store::CacheInstance::daemon().unwrap();
+    let (_, cleanup) = store::open_cache_store(root.path(), &daemon).unwrap();
+    assert_eq!(cleanup.removed_inactive, 0);
+    assert_eq!(cleanup.retained_invalid, 1);
+    assert_eq!(cleanup.residues.len(), 1);
+    assert!(matches!(
+        cleanup.residues.as_slice(),
+        [store::CacheCleanupResidue::Invalid { location }] if location == target_name
+    ));
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert_eq!(std::fs::read(&target).unwrap(), target_bytes);
+}
+
+#[test]
 fn cleanup_removes_closed_cache_left_in_quarantine_after_an_interrupted_claim() {
     let root = tempfile::tempdir().unwrap();
     let first = store::CacheInstance::cli().unwrap();

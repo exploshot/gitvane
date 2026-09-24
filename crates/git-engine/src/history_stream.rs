@@ -193,6 +193,27 @@ where
 pub fn stream_commit_history_with_progress<C, P, E>(
     snapshot: &CommitHistorySnapshot,
     batch_size: usize,
+    checkpoint: C,
+    population_ready: P,
+    mut emit: E,
+) -> Result<u64, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    P: FnMut(u64) -> Result<(), Error>,
+    E: FnMut(u64, &[CommitNode]) -> Result<(), Error>,
+{
+    stream_commit_history_with_membership(
+        snapshot,
+        batch_size,
+        checkpoint,
+        population_ready,
+        |start, nodes, _| emit(start, nodes),
+    )
+}
+
+pub fn stream_commit_history_with_membership<C, P, E>(
+    snapshot: &CommitHistorySnapshot,
+    batch_size: usize,
     mut checkpoint: C,
     mut population_ready: P,
     mut emit: E,
@@ -200,7 +221,7 @@ pub fn stream_commit_history_with_progress<C, P, E>(
 where
     C: FnMut() -> Result<(), Error>,
     P: FnMut(u64) -> Result<(), Error>,
-    E: FnMut(u64, &[CommitNode]) -> Result<(), Error>,
+    E: FnMut(u64, &[CommitNode], &dyn Fn(&str) -> Result<bool, Error>) -> Result<(), Error>,
 {
     if batch_size == 0 || batch_size > MAX_BATCH_NODES {
         return Err(invalid(INVALID_BATCH));
@@ -318,7 +339,11 @@ where
             && (batch.len() == batch_size || batch_bytes + encoded_size > MAX_BATCH_BYTES)
         {
             checkpoint()?;
-            emit(emitted, &batch)?;
+            let contains = |sha: &str| -> Result<bool, Error> {
+                let oid = Oid::from_str(sha).map_err(|error| git_err(OPERATION, error))?;
+                Ok(metadata.contains_key(&oid))
+            };
+            emit(emitted, &batch, &contains)?;
             emitted =
                 emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(INVALID_ORDER))?;
             batch.clear();
@@ -340,7 +365,11 @@ where
     }
     checkpoint()?;
     if !batch.is_empty() {
-        emit(emitted, &batch)?;
+        let contains = |sha: &str| -> Result<bool, Error> {
+            let oid = Oid::from_str(sha).map_err(|error| git_err(OPERATION, error))?;
+            Ok(metadata.contains_key(&oid))
+        };
+        emit(emitted, &batch, &contains)?;
         emitted = emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(INVALID_ORDER))?;
     }
     if emitted != population as u64 {

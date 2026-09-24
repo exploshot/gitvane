@@ -2,9 +2,28 @@ use redb::{ReadableTable, ReadableTableMetadata, TableDefinition};
 use sha2::{Digest, Sha256};
 use shared_types::{CommitNode, Signature};
 use store::{
-    append_indexed_commits, begin_commit_index, cleanup_commit_index_batch, finish_commit_index,
-    get_commit_index_status,
+    begin_commit_index, cleanup_commit_index_batch, finish_commit_index, get_commit_index_status,
 };
+
+fn append_indexed_commits(
+    db: &store::StoreHandle,
+    repo_id: &str,
+    snapshot: &str,
+    start: u64,
+    nodes: &[CommitNode],
+) -> shared_errors::Result<shared_types::CommitIndexStatus> {
+    let layouts = nodes
+        .iter()
+        .enumerate()
+        .map(|(offset, node)| shared_types::GraphLayoutRow {
+            sha: node.sha.clone(),
+            row: start as usize + offset,
+            lane: 0,
+            edges: Vec::new(),
+        })
+        .collect::<Vec<_>>();
+    store::append_indexed_commits(db, repo_id, snapshot, start, nodes, &layouts, &[])
+}
 
 const INDEX_BYTES_TABLE: TableDefinition<&[u8], u64> =
     TableDefinition::new("commit_index_bytes_v2");

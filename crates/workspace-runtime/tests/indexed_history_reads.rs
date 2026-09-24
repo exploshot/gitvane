@@ -22,6 +22,9 @@ const ABSENT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const OWNER_A: &str = "session-aaaaaaaaaaaa:incarnation-aaaaaaaa:grant-aaaaaaaaaaaaa";
 const OWNER_B: &str = "session-bbbbbbbbbbbb:incarnation-bbbbbbbb:grant-bbbbbbbbbbbbb";
 const SCOPE_A: &str = "session-aaaaaaaaaaaa:";
+const LARGE_MESSAGE_BYTES: usize = 900 * 1024;
+const LARGE_HISTORY_NODES: usize = 150;
+const OLD_LAYOUT_CAP_BYTES: usize = 128 * 1024 * 1024;
 
 fn git(path: &Path, arguments: &[&str]) {
     let output = Command::new("git").arg("-C").arg(path).args(arguments).output().unwrap();
@@ -143,6 +146,78 @@ async fn local_completed(fixture: &Fixture, snapshot: &str) -> HistoryIndexStatu
         assert!(Instant::now() < deadline, "the index worker never completed");
         tokio::time::sleep(POLL).await;
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn indexed_ranges_survive_history_messages_above_the_old_layout_cap() {
+    let fixture = Fixture::build();
+    let message = fixture.path.join("large-message.txt");
+    std::fs::write(&message, format!("large message\n\n{}", "x".repeat(LARGE_MESSAGE_BYTES)))
+        .expect("message fixture");
+    let message_path = message.to_str().expect("message path");
+    for _ in 0..LARGE_HISTORY_NODES {
+        git(&fixture.path, &["commit", "--allow-empty", "-F", message_path]);
+    }
+    let message_bytes = std::fs::metadata(&message).expect("message size").len();
+    assert!(message_bytes * LARGE_HISTORY_NODES as u64 > OLD_LAYOUT_CAP_BYTES as u64);
+    let expected = (LARGE_HISTORY_NODES + COMMITS) as u64;
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["rev-list", "--count", "HEAD"])
+        .output()
+        .expect("population query");
+    assert!(output.status.success());
+    let actual: u64 =
+        String::from_utf8(output.stdout).expect("count text").trim().parse().expect("count");
+    assert!(actual >= 2);
+    assert_eq!(actual, expected);
+    let started = fixture
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await
+        .expect("start")
+        .into_commit_index_status()
+        .expect("status");
+    let deadline = Instant::now() + Duration::from_secs(120);
+    loop {
+        let status = fixture
+            .read(ReadOperation::CommitIndexProgress { snapshot: started.snapshot.clone() })
+            .await
+            .expect("progress")
+            .into_commit_index_progress()
+            .expect("progress payload");
+        if status.is_complete {
+            assert_eq!(status.indexed_count, expected);
+            break;
+        }
+        assert!(Instant::now() < deadline, "large history did not finish indexing");
+        tokio::time::sleep(POLL).await;
+    }
+    let first = fixture
+        .read(ReadOperation::CommitRange {
+            snapshot: started.snapshot.clone(),
+            start: 0,
+            count: 2,
+            pinned_sha: None,
+        })
+        .await
+        .expect("first range")
+        .into_commit_range()
+        .expect("first payload");
+    let last = fixture
+        .read(ReadOperation::CommitRange {
+            snapshot: started.snapshot,
+            start: expected - 1,
+            count: 1,
+            pinned_sha: None,
+        })
+        .await
+        .expect("last range")
+        .into_commit_range()
+        .expect("last payload");
+    assert_eq!(first.layout.len(), 2);
+    assert_eq!(last.layout.len(), 1);
+    assert_eq!(last.layout[0].row as u64, expected - 1);
 }
 
 async fn owned_completed(fixture: &Fixture, owner: &str, snapshot: &str) -> HistoryIndexStatus {

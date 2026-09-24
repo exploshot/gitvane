@@ -27,6 +27,7 @@ git2 = { workspace = true, features = ["vendored-openssl"] }
 libc = { workspace = true }
 
 [dev-dependencies]
+redb = { workspace = true }
 git2 = { workspace = true, features = ["vendored-libgit2"] }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

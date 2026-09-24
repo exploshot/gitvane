@@ -789,7 +789,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   open_provider_sign_in_verification: (): null => null,
   get_feedback_kinds: (): FeedbackKind[] => [],
   submit_feedback: (): FeedbackReceipt => ({ issueId: '' }),
-  get_commit_graph: (_args?: InvokeArgs): CommitGraph => ({ nodes: commits, layout: graphLayout }),
+  get_commit_graph: (): CommitGraph => ({ nodes: commits, layout: graphLayout }),
   get_commit_index_status: (): HistoryIndexStatus => ({
     snapshot: HEAD_SHA, indexedCount: commits.length, isComplete: true, totalCount: commits.length,
   }),

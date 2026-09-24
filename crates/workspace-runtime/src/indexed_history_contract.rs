@@ -7,7 +7,6 @@ const RANGE_COUNT: u32 = 5000;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
 const SHA_LENGTHS: [usize; 2] = [40, 64];
-const PINNED_OID_HEX_BYTES: usize = 40;
 const REF_PREFIX: &str = "refs/";
 const INVALID_REQUEST: &str = "indexed history request is invalid";
 const INVALID_RESPONSE: &str = "indexed history response is invalid";
@@ -47,7 +46,7 @@ impl ReadOperation {
                     && start.checked_add(u64::from(*count)).is_some()
                     && pinned_sha
                         .as_ref()
-                        .is_none_or(|value| value.len() == PINNED_OID_HEX_BYTES && sha(value))
+                        .is_none_or(|value| crate::graph_layout::valid_pinned_sha(value))
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
             Self::Remotes { .. }
@@ -116,7 +115,20 @@ impl ReadResult {
                         .len()
                         == value.nodes.len()
                     && value.layout.len() == value.nodes.len()
-                    && value.layout.iter().zip(&value.nodes).all(|(row, node)| row.sha == node.sha)
+                    && value.layout.iter().zip(&value.nodes).enumerate().all(
+                        |(offset, (row, node))| {
+                            row.sha == node.sha
+                                && row.row as u64 == value.start + offset as u64
+                                && row.lane as u64 <= value.indexed_count
+                                && row.edges.iter().all(|edge| {
+                                    sha(&edge.parent_sha)
+                                        && node.parents.contains(&edge.parent_sha)
+                                        && edge.parent_row > row.row
+                                        && (edge.parent_row as u64) < value.indexed_count
+                                        && (edge.parent_lane as u64) <= value.indexed_count
+                                })
+                        },
+                    )
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
             (

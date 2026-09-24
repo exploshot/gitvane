@@ -44,8 +44,8 @@ fn the_ported_typescript_cases_preserve_lanes_and_edges() {
             vec![0; 500],
         ),
     ];
-    assert!(!TS_CASES.is_empty());
-    assert!(cases.len() >= TS_CASES.len());
+    assert!(cases.iter().filter(|(_, commits, _)| !commits.is_empty()).count() >= 4);
+    assert_eq!(cases.len(), TS_CASES.len());
     for ((name, commits, lanes), original) in cases.iter().zip(TS_CASES) {
         assert_eq!(*name, original);
         let layout = layout_commits(commits, None);
@@ -59,9 +59,10 @@ fn the_ported_typescript_cases_preserve_lanes_and_edges() {
                     GraphLayoutEdge { parent_sha: "B".into(), parent_lane: 1, parent_row: 2 },
                 ]
             );
-            assert_eq!(layout[1].edges.len() + layout[2].edges.len(), 2);
-            assert_eq!(layout[1].edges[0].parent_lane, layout[3].lane);
-            assert_eq!(layout[2].edges[0].parent_row, layout[3].row);
+            let root_edge =
+                GraphLayoutEdge { parent_sha: "Root".into(), parent_lane: 0, parent_row: 3 };
+            assert_eq!(layout[1].edges, vec![root_edge.clone()]);
+            assert_eq!(layout[2].edges, vec![root_edge]);
         }
         if *name == "missing_parent" || *name == "truncated_tips" {
             assert!(layout.iter().all(|row| row.edges.is_empty()));

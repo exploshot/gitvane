@@ -8,24 +8,17 @@ use std::thread::JoinHandle;
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_errors::{Error, Result};
-use shared_types::{
-    CommitIndexStatus, CommitNode, CommitRange, GraphLayoutRow, GraphSeedFilter, HistoryIndexStatus,
-};
+use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus};
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
 const MAX_ENTRIES: usize = 16;
-const BATCH_SIZE: usize = 10_000;
+const BATCH_SIZE: usize = 256;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
 const INDEX_STOPPED: &str = "history indexing was cancelled";
 const OWNER_BYTES: usize = 512;
 const LOCAL_OWNER: &str = "gitvane:in-process";
 const OWNER_INVALID: &str = "history index owner is invalid";
-const MAX_LAYOUT_NODES: usize = 200_000;
-const MAX_LAYOUT_SESSION_BYTES: usize = 128 * 1024 * 1024;
-const MAX_LAYOUT_STORE_BYTES: usize = 256 * 1024 * 1024;
-const MAX_LAYOUT_SESSIONS: usize = 4;
-const PINNED_OID_HEX_BYTES: usize = 40;
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,8 +30,6 @@ pub struct IndexProgress {
     pub total_count: Option<u64>,
 }
 
-/// Live worker ownership. Two remote sessions granting one repository must
-/// never share a revocable worker, so the owner keys the live entry.
 #[derive(Clone, PartialEq, Eq)]
 pub struct HistoryOwner(Arc<str>);
 impl HistoryOwner {
@@ -107,85 +98,11 @@ struct Entry {
     authority: HistoryAdmission,
     repo: String,
     snapshot: String,
-    history_snapshot: Arc<git_engine::CommitHistorySnapshot>,
     store_key: String,
     cancel: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     total: Arc<AtomicU64>,
     failure: Arc<Mutex<Option<String>>>,
-}
-
-type LayoutKey = (String, String, String, Option<String>);
-
-struct RetainedLayout {
-    rows: Arc<Vec<GraphLayoutRow>>,
-    bytes: usize,
-    sequence: u64,
-}
-
-#[derive(Default)]
-struct LayoutCache {
-    entries: HashMap<LayoutKey, RetainedLayout>,
-    next_sequence: u64,
-}
-
-impl LayoutCache {
-    fn get_or_capture(
-        &mut self,
-        key: LayoutKey,
-        snapshot: &git_engine::CommitHistorySnapshot,
-        pinned_sha: Option<&str>,
-        checkpoint: impl Fn() -> Result<()>,
-    ) -> Result<Arc<Vec<GraphLayoutRow>>> {
-        self.next_sequence = self.next_sequence.wrapping_add(1);
-        if let Some(retained) = self.entries.get_mut(&key) {
-            retained.sequence = self.next_sequence;
-            return Ok(Arc::clone(&retained.rows));
-        }
-        let mut nodes = Vec::<CommitNode>::new();
-        let mut node_bytes = 0;
-        git_engine::stream_commit_history(snapshot, BATCH_SIZE, &checkpoint, |_, batch| {
-            if nodes.len() + batch.len() > MAX_LAYOUT_NODES {
-                return Err(invalid("history layout exceeds the node budget"));
-            }
-            for node in batch {
-                node_bytes +=
-                    serde_json::to_vec(node).map_err(|error| invalid(error.to_string()))?.len();
-                if node_bytes > MAX_LAYOUT_SESSION_BYTES {
-                    return Err(invalid("history layout exceeds the byte budget"));
-                }
-                nodes.push(node.clone());
-            }
-            Ok(())
-        })?;
-        checkpoint()?;
-        let rows = crate::graph_layout::commit_graph(nodes, pinned_sha).layout;
-        let bytes = rows.iter().try_fold(node_bytes, |total, row| {
-            let size = serde_json::to_vec(row).map_err(|error| invalid(error.to_string()))?.len();
-            Ok::<usize, Error>(total + size)
-        })?;
-        if bytes > MAX_LAYOUT_SESSION_BYTES {
-            return Err(invalid("history layout exceeds the byte budget"));
-        }
-        let rows = Arc::new(rows);
-        while self.entries.len() >= MAX_LAYOUT_SESSIONS
-            || self.entries.values().map(|entry| entry.bytes).sum::<usize>() + bytes
-                > MAX_LAYOUT_STORE_BYTES
-        {
-            let oldest = self
-                .entries
-                .iter()
-                .min_by_key(|(_, entry)| entry.sequence)
-                .map(|(key, _)| key.clone())
-                .ok_or_else(|| invalid("history layout cache cannot fit snapshot"))?;
-            self.entries.remove(&oldest);
-        }
-        self.entries.insert(
-            key,
-            RetainedLayout { rows: Arc::clone(&rows), bytes, sequence: self.next_sequence },
-        );
-        Ok(rows)
-    }
 }
 
 type LiveKey = (String, String);
@@ -194,7 +111,6 @@ pub struct HistoryIndexService {
     db: Arc<store::StoreHandle>,
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
     entries: Mutex<HashMap<LiveKey, Entry>>,
-    layouts: Mutex<LayoutCache>,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     runtime: tokio::runtime::Handle,
@@ -271,7 +187,6 @@ impl HistoryIndexService {
             db,
             progress,
             entries: Mutex::new(HashMap::new()),
-            layouts: Mutex::new(LayoutCache::default()),
             stopped: AtomicBool::new(false),
             scope,
             scheduler,
@@ -417,7 +332,6 @@ impl HistoryIndexService {
             authority: admission.clone(),
             repo,
             snapshot: token.clone(),
-            history_snapshot: Arc::new(snapshot.clone()),
             store_key: store_key.clone(),
             cancel: Arc::clone(&cancel),
             worker: None,
@@ -435,126 +349,28 @@ impl HistoryIndexService {
                 .name("history-index".into())
                 .spawn(move || {
                     let checkpoints = std::sync::atomic::AtomicUsize::new(0);
-                    let work =
-                        move |admission: &HistoryAdmission, context: &JobContext| -> Result<()> {
-                            context.checkpoint()?;
-                            admission.checkpoint()?;
-                            if cancel.load(Ordering::Acquire) {
-                                return Err(invalid(INDEX_STOPPED));
-                            }
-                            let initialized = store::begin_commit_index_with_checkpoint(
-                                &db,
-                                &worker_key,
-                                &token,
-                                || {
-                                    context.checkpoint()?;
-                                    admission.checkpoint()?;
-                                    if cancel.load(Ordering::Acquire) {
-                                        return Err(invalid(INDEX_STOPPED));
-                                    }
-                                    Ok(())
-                                },
-                            )?;
-                            if initialized.is_complete {
-                                reclaim_history_tail(
-                                    &db,
-                                    &worker_key,
-                                    &token,
-                                    admission,
-                                    context,
-                                    &cancel,
-                                )?;
-                                return Ok(());
-                            }
-                            let resumed = initialized.indexed_count;
-                            let streamed_count = git_engine::stream_commit_history_with_progress(
-                                &snapshot,
-                                BATCH_SIZE,
-                                || {
-                                    context.checkpoint()?;
-                                    if cancel.load(Ordering::Acquire) {
-                                        return Err(invalid(INDEX_STOPPED));
-                                    }
-                                    if checkpoints
-                                        .fetch_add(1, Ordering::Relaxed)
-                                        .is_multiple_of(GRANT_CHECK_INTERVAL)
-                                    {
-                                        admission.checkpoint()?;
-                                    }
-                                    Ok(())
-                                },
-                                |population| {
-                                    admission.checkpoint()?;
-                                    context.checkpoint()?;
-                                    if cancel.load(Ordering::Acquire) {
-                                        return Err(invalid(INDEX_STOPPED));
-                                    }
-                                    total.store(population, Ordering::Release);
-                                    progress(IndexProgress {
-                                        repo_path: event_repo.clone(),
-                                        snapshot: token.clone(),
-                                        indexed_count: resumed,
-                                        is_complete: false,
-                                        total_count: Some(population),
-                                    })?;
-                                    Ok(())
-                                },
-                                |start, nodes| {
-                                    admission.checkpoint()?;
-                                    context.checkpoint()?;
-                                    if cancel.load(Ordering::Acquire) {
-                                        return Err(invalid(INDEX_STOPPED));
-                                    }
-                                    let end = start
-                                        .checked_add(nodes.len() as u64)
-                                        .ok_or_else(|| invalid("history index ordinal overflow"))?;
-                                    if end <= resumed {
-                                        return Ok(());
-                                    }
-                                    let offset = resumed.saturating_sub(start) as usize;
-                                    let status = store::append_indexed_commits(
-                                        &db,
-                                        &worker_key,
-                                        &token,
-                                        start.max(resumed),
-                                        &nodes[offset..],
-                                    )?;
-                                    admission.checkpoint()?;
-                                    context.checkpoint()?;
-                                    progress(IndexProgress {
-                                        repo_path: event_repo.clone(),
-                                        snapshot: status.snapshot,
-                                        indexed_count: status.indexed_count,
-                                        is_complete: status.is_complete,
-                                        total_count: Some(total.load(Ordering::Acquire)),
-                                    })?;
-                                    Ok(())
-                                },
-                            )?;
-                            context.checkpoint()?;
-                            admission.checkpoint()?;
-                            if cancel.load(Ordering::Acquire) {
-                                return Err(invalid(INDEX_STOPPED));
-                            }
-                            let stored = store::get_commit_index_status(&db, &worker_key)?
-                                .ok_or_else(|| {
-                                    invalid("history metadata disappeared before completion")
-                                })?;
-                            if stored.snapshot != token || stored.indexed_count != streamed_count {
-                                return Err(invalid(
-                                    "history stream population does not match stored rows",
-                                ));
-                            }
-                            let status = store::finish_commit_index(&db, &worker_key, &token)?;
-                            admission.checkpoint()?;
-                            context.checkpoint()?;
-                            progress(IndexProgress {
-                                repo_path: event_repo.clone(),
-                                snapshot: status.snapshot,
-                                indexed_count: status.indexed_count,
-                                is_complete: status.is_complete,
-                                total_count: Some(status.indexed_count),
-                            })?;
+                    let work = move |admission: &HistoryAdmission,
+                                     context: &JobContext|
+                          -> Result<()> {
+                        context.checkpoint()?;
+                        admission.checkpoint()?;
+                        if cancel.load(Ordering::Acquire) {
+                            return Err(invalid(INDEX_STOPPED));
+                        }
+                        let initialized = store::begin_commit_index_with_checkpoint(
+                            &db,
+                            &worker_key,
+                            &token,
+                            || {
+                                context.checkpoint()?;
+                                admission.checkpoint()?;
+                                if cancel.load(Ordering::Acquire) {
+                                    return Err(invalid(INDEX_STOPPED));
+                                }
+                                Ok(())
+                            },
+                        )?;
+                        if initialized.is_complete {
                             reclaim_history_tail(
                                 &db,
                                 &worker_key,
@@ -563,8 +379,115 @@ impl HistoryIndexService {
                                 context,
                                 &cancel,
                             )?;
-                            Ok(())
-                        };
+                            return Ok(());
+                        }
+                        let resumed = initialized.indexed_count;
+                        let mut layout = git_engine::IncrementalGraphLayout::default();
+                        let streamed_count = git_engine::stream_commit_history_with_membership(
+                            &snapshot,
+                            BATCH_SIZE,
+                            || {
+                                context.checkpoint()?;
+                                if cancel.load(Ordering::Acquire) {
+                                    return Err(invalid(INDEX_STOPPED));
+                                }
+                                if checkpoints
+                                    .fetch_add(1, Ordering::Relaxed)
+                                    .is_multiple_of(GRANT_CHECK_INTERVAL)
+                                {
+                                    admission.checkpoint()?;
+                                }
+                                Ok(())
+                            },
+                            |population| {
+                                admission.checkpoint()?;
+                                context.checkpoint()?;
+                                if cancel.load(Ordering::Acquire) {
+                                    return Err(invalid(INDEX_STOPPED));
+                                }
+                                total.store(population, Ordering::Release);
+                                progress(IndexProgress {
+                                    repo_path: event_repo.clone(),
+                                    snapshot: token.clone(),
+                                    indexed_count: resumed,
+                                    is_complete: false,
+                                    total_count: Some(population),
+                                })?;
+                                Ok(())
+                            },
+                            |start, nodes, contains| {
+                                admission.checkpoint()?;
+                                context.checkpoint()?;
+                                if cancel.load(Ordering::Acquire) {
+                                    return Err(invalid(INDEX_STOPPED));
+                                }
+                                let end = start
+                                    .checked_add(nodes.len() as u64)
+                                    .ok_or_else(|| invalid("history index ordinal overflow"))?;
+                                let (rows, resolved) = layout.push_batch(start, nodes, contains)?;
+                                if end <= resumed {
+                                    return Ok(());
+                                }
+                                let offset = resumed.saturating_sub(start) as usize;
+                                let resolved = resolved
+                                    .into_iter()
+                                    .filter(|(_, edge)| edge.parent_row as u64 >= resumed)
+                                    .collect::<Vec<_>>();
+                                let status = store::append_indexed_commits(
+                                    &db,
+                                    &worker_key,
+                                    &token,
+                                    start.max(resumed),
+                                    &nodes[offset..],
+                                    &rows[offset..],
+                                    &resolved,
+                                )?;
+                                admission.checkpoint()?;
+                                context.checkpoint()?;
+                                progress(IndexProgress {
+                                    repo_path: event_repo.clone(),
+                                    snapshot: status.snapshot,
+                                    indexed_count: status.indexed_count,
+                                    is_complete: status.is_complete,
+                                    total_count: Some(total.load(Ordering::Acquire)),
+                                })?;
+                                Ok(())
+                            },
+                        )?;
+                        context.checkpoint()?;
+                        admission.checkpoint()?;
+                        if cancel.load(Ordering::Acquire) {
+                            return Err(invalid(INDEX_STOPPED));
+                        }
+                        let stored =
+                            store::get_commit_index_status(&db, &worker_key)?.ok_or_else(|| {
+                                invalid("history metadata disappeared before completion")
+                            })?;
+                        if stored.snapshot != token || stored.indexed_count != streamed_count {
+                            return Err(invalid(
+                                "history stream population does not match stored rows",
+                            ));
+                        }
+                        let status = store::finish_commit_index(&db, &worker_key, &token)?;
+                        admission.checkpoint()?;
+                        context.checkpoint()?;
+                        progress(IndexProgress {
+                            repo_path: event_repo.clone(),
+                            snapshot: status.snapshot,
+                            indexed_count: status.indexed_count,
+                            is_complete: status.is_complete,
+                            total_count: Some(status.indexed_count),
+                        })?;
+                        reclaim_history_tail(
+                            &db,
+                            &worker_key,
+                            &token,
+                            admission,
+                            context,
+                            &cancel,
+                        )?;
+                        Ok(())
+                    };
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         runtime.block_on(run_history_operation(&scheduler, admission, work))
                     }));
@@ -635,72 +558,39 @@ impl HistoryIndexService {
         pinned_sha: Option<&str>,
     ) -> Result<CommitRange> {
         if let Some(sha) = pinned_sha {
-            if sha.len() != PINNED_OID_HEX_BYTES
-                || !sha.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-            {
+            if !crate::graph_layout::valid_pinned_sha(sha) {
                 return Err(invalid("pinned commit is not an object id"));
             }
         }
-        let (mut range, store_key, history_snapshot, authority, cancel) = {
-            let entries =
-                self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
-            self.validate(admission)?;
-            let canonical_repo = admission.repository_key().to_path_buf();
-            let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
-            entry.authority.checkpoint()?;
-            if let Some(message) =
-                entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
+        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+        self.validate(admission)?;
+        let canonical_repo = admission.repository_key().to_path_buf();
+        let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
+        entry.authority.checkpoint()?;
+        if let Some(message) =
+            entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
+        {
+            return Err(invalid(message.clone()));
+        }
+        if entry.cancel.load(Ordering::Acquire) {
+            return Err(invalid(INDEX_STOPPED));
+        }
+        let mut range =
+            store::get_commit_range(&self.db, &entry.store_key, snapshot, start, count)?;
+        if let Some(sha) = pinned_sha {
+            if let Some(lane) =
+                store::get_commit_pinned_lane(&self.db, &entry.store_key, snapshot, sha)?
             {
-                return Err(invalid(message.clone()));
-            }
-            if entry.cancel.load(Ordering::Acquire) {
-                return Err(invalid(INDEX_STOPPED));
-            }
-            entry.authority.checkpoint()?;
-            let range =
-                store::get_commit_range(&self.db, &entry.store_key, snapshot, start, count)?;
-            (
-                range,
-                entry.store_key.clone(),
-                Arc::clone(&entry.history_snapshot),
-                entry.authority.clone(),
-                Arc::clone(&entry.cancel),
-            )
-        };
-        let live = || -> Result<()> {
-            if cancel.load(Ordering::Acquire) {
-                return Err(invalid(INDEX_STOPPED));
-            }
-            self.validate(admission)?;
-            authority.checkpoint()
-        };
-        if !range.nodes.is_empty() {
-            let key = (
-                admission.owner.key().to_owned(),
-                store_key,
-                snapshot.to_owned(),
-                pinned_sha.map(str::to_owned),
-            );
-            let rows = self
-                .layouts
-                .lock()
-                .map_err(|_| invalid("history layout lock poisoned"))?
-                .get_or_capture(key, &history_snapshot, pinned_sha, &live)?;
-            let end = usize::try_from(start)
-                .ok()
-                .and_then(|first| first.checked_add(range.nodes.len()))
-                .ok_or_else(|| invalid("history layout range overflows"))?;
-            let first =
-                usize::try_from(start).map_err(|_| invalid("history layout range overflows"))?;
-            range.layout = rows
-                .get(first..end)
-                .ok_or_else(|| invalid("history layout range exceeds snapshot"))?
-                .to_vec();
-            if range.layout.iter().zip(&range.nodes).any(|(row, node)| row.sha != node.sha) {
-                return Err(invalid("history layout differs from indexed snapshot"));
+                for row in &mut range.layout {
+                    row.lane = swap_lane(row.lane, lane);
+                    for edge in &mut row.edges {
+                        edge.parent_lane = swap_lane(edge.parent_lane, lane);
+                    }
+                }
             }
         }
-        live()?;
+        entry.authority.checkpoint()?;
+        self.validate(admission)?;
         Ok(range)
     }
 
@@ -749,9 +639,6 @@ impl HistoryIndexService {
         Ok(position)
     }
 
-    /// Fence every worker whose owner key starts with `scope` immediately.
-    /// Occupancy stays held until `stop_owner_scope` or `shutdown` observes an
-    /// actual worker join, never on a timeout.
     pub fn cancel_owner_scope(&self, scope: &str) {
         let entries = match self.entries.lock() {
             Ok(entries) => entries,
@@ -826,6 +713,16 @@ impl HistoryIndexService {
         } else {
             Err(invalid(failures.join("; ")))
         }
+    }
+}
+
+fn swap_lane(current: usize, pinned: usize) -> usize {
+    if current == 0 {
+        pinned
+    } else if current == pinned {
+        0
+    } else {
+        current
     }
 }
 impl Drop for HistoryIndexService {

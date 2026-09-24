@@ -212,8 +212,17 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
         store::open_or_create(&prefix_directory.path().join("state.redb")).expect("prefix store"),
     );
     store::begin_commit_index(&prefix_db, &key, &token).expect("prefix begin");
-    let prefix = store::append_indexed_commits(&prefix_db, &key, &token, 0, &expected[..1])
-        .expect("persist one of three");
+    let prefix_layout = git_engine::layout_commits(&expected[..1], None);
+    let prefix = store::append_indexed_commits(
+        &prefix_db,
+        &key,
+        &token,
+        0,
+        &expected[..1],
+        &prefix_layout,
+        &[],
+    )
+    .expect("persist one of three");
     assert_eq!(prefix.indexed_count, 1);
     let prefix_service = FixtureService::with_progress(prefix_db, Arc::new(|_| {}));
     let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
@@ -240,8 +249,17 @@ async fn failed_worker_latches_until_explicit_retry_and_resumes_nonempty_rows() 
         store::open_or_create(&pending_directory.path().join("state.redb")).expect("pending store"),
     );
     store::begin_commit_index(&pending_db, &key, "old-snapshot").expect("old begin");
-    store::append_indexed_commits(&pending_db, &key, "old-snapshot", 0, &expected)
-        .expect("old rows");
+    let pending_layout = git_engine::layout_commits(&expected, None);
+    store::append_indexed_commits(
+        &pending_db,
+        &key,
+        "old-snapshot",
+        0,
+        &expected,
+        &pending_layout,
+        &[],
+    )
+    .expect("old rows");
     store::finish_commit_index(&pending_db, &key, "old-snapshot").expect("old finish");
     let pending_service =
         Arc::new(FixtureService::with_progress(Arc::clone(&pending_db), Arc::new(|_| {})));

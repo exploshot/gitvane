@@ -33,7 +33,17 @@ fn fixture() -> (tempfile::TempDir, String, String, Arc<store::StoreHandle>) {
         summary: "retained indexed row".into(),
         body: Some("populated admission fixture".into()),
     };
-    store::append_indexed_commits(&db, REPO_KEY, SNAPSHOT, 0, &[node]).unwrap();
+    let layout = git_engine::layout_commits(std::slice::from_ref(&node), None);
+    store::append_indexed_commits(
+        &db,
+        REPO_KEY,
+        SNAPSHOT,
+        0,
+        std::slice::from_ref(&node),
+        &layout,
+        &[],
+    )
+    .unwrap();
     let complete = store::finish_commit_index(&db, REPO_KEY, SNAPSHOT).unwrap();
     assert_eq!(complete.indexed_count, 1);
     assert!(complete.is_complete);

@@ -4,11 +4,12 @@ use bincode::Options;
 use redb::{Database, ReadableTable, ReadableTableMetadata};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
-use shared_types::{CommitIndexStatus, CommitNode, CommitRange};
+use shared_types::{CommitIndexStatus, CommitNode, CommitRange, GraphLayoutEdge, GraphLayoutRow};
 
 use crate::schema::{
-    COMMIT_INDEX_BYTES as BYTES, COMMIT_INDEX_META as META, COMMIT_INDEX_POSITIONS as POSITIONS,
-    COMMIT_INDEX_ROWS as ROWS, OLD_COMMIT_INDEX_META, OLD_COMMIT_INDEX_ROWS,
+    COMMIT_INDEX_BYTES as BYTES, COMMIT_INDEX_LAYOUT as LAYOUT, COMMIT_INDEX_META as META,
+    COMMIT_INDEX_POSITIONS as POSITIONS, COMMIT_INDEX_ROWS as ROWS, OLD_COMMIT_INDEX_META,
+    OLD_COMMIT_INDEX_ROWS,
 };
 pub const COMMIT_INDEX_MAX_BYTES: u64 = 512 * 1024 * 1024;
 pub const COMMIT_INDEX_MAX_NAMESPACES: u64 = 8;
@@ -118,6 +119,7 @@ where
         write.delete_table(OLD_COMMIT_INDEX_ROWS).map_err(failure)?;
         write.delete_table(OLD_COMMIT_INDEX_META).map_err(failure)?;
         write.open_table(ROWS).map_err(failure)?;
+        write.open_table(LAYOUT).map_err(failure)?;
         let mut budgets = write.open_table(BYTES).map_err(failure)?;
         let mut positions = write.open_table(POSITIONS).map_err(failure)?;
         let mut metadata = write.open_table(META).map_err(failure)?;
@@ -147,23 +149,42 @@ pub fn append_indexed_commits(
     snapshot: &str,
     start: u64,
     nodes: &[CommitNode],
+    layouts: &[GraphLayoutRow],
+    resolved_edges: &[(u64, GraphLayoutEdge)],
 ) -> Result<CommitIndexStatus, Error> {
     let key = key(repo_id)?;
     if nodes.is_empty() || nodes.len() > COMMIT_INDEX_MAX_CHUNK {
         return Err(failure("commit index chunk must contain 1 through 10000 nodes"));
     }
+    if layouts.len() != nodes.len() {
+        return Err(failure("commit layout length differs from indexed nodes"));
+    }
     let mut encoded = Vec::with_capacity(nodes.len());
+    let mut encoded_layout = Vec::with_capacity(nodes.len());
     let mut bytes_total = 0_u64;
-    for node in nodes {
+    for (offset, (node, layout)) in nodes.iter().zip(layouts).enumerate() {
+        if layout.sha != node.sha || layout.row as u64 != start + offset as u64 {
+            return Err(failure("commit layout row differs from indexed node"));
+        }
         if serde_json::to_vec(node).map_err(failure)?.len() > MAX_NODE_JSON_BYTES {
             return Err(failure("commit node exceeds JSON byte budget"));
         }
         let bytes = encode(node, MAX_NODE_BYTES)?;
-        bytes_total += bytes.len() as u64 + node.sha.len() as u64 + 40;
+        let layout_bytes = encode(layout, MAX_NODE_BYTES)?;
+        bytes_total += bytes.len() as u64 + layout_bytes.len() as u64 + node.sha.len() as u64 + 40;
         if bytes_total > MAX_BATCH_BYTES {
             return Err(failure("commit index chunk exceeds byte budget"));
         }
         encoded.push(bytes);
+        encoded_layout.push(layout_bytes);
+    }
+    for (_, edge) in resolved_edges {
+        bytes_total = bytes_total
+            .checked_add(encode(edge, MAX_NODE_BYTES)?.len() as u64)
+            .ok_or_else(|| failure("commit layout byte projection overflow"))?;
+        if bytes_total > MAX_BATCH_BYTES {
+            return Err(failure("commit index chunk exceeds byte budget"));
+        }
     }
     make_room_for_append(db, &key, snapshot, bytes_total)?;
     let write = db.begin_write().map_err(failure)?;
@@ -193,6 +214,7 @@ pub fn append_indexed_commits(
         let reserved = other_namespace_bytes(&budgets, key.as_slice())?;
         let mut total = used;
         let mut rows = write.open_table(ROWS).map_err(failure)?;
+        let mut layout_rows = write.open_table(LAYOUT).map_err(failure)?;
         let mut positions = write.open_table(POSITIONS).map_err(failure)?;
         let covered =
             positions.get((key.as_slice(), "")).map_err(failure)?.map(|value| value.value());
@@ -214,11 +236,20 @@ pub fn append_indexed_commits(
                         .ok_or_else(|| failure("commit index byte accounting underflow"))?;
                 }
             }
+            if let Some(old) = layout_rows.remove((key.as_slice(), ordinal)).map_err(failure)? {
+                total = total
+                    .checked_sub(old.value().len() as u64)
+                    .ok_or_else(|| failure("commit layout byte accounting underflow"))?;
+            }
             rows.insert((key.as_slice(), ordinal), bytes.as_slice()).map_err(failure)?;
+            layout_rows
+                .insert((key.as_slice(), ordinal), encoded_layout[offset].as_slice())
+                .map_err(failure)?;
             let previous = positions
                 .insert((key.as_slice(), nodes[offset].sha.as_str()), ordinal)
                 .map_err(failure)?;
             let added = bytes.len() as u64
+                + encoded_layout[offset].len() as u64
                 + if previous.is_none() { nodes[offset].sha.len() as u64 + 40 } else { 0 };
             total = total
                 .checked_add(added)
@@ -230,6 +261,54 @@ pub fn append_indexed_commits(
             if aggregate > COMMIT_INDEX_AGGREGATE_BUDGET_BYTES {
                 return Err(failure("commit index cache exceeds aggregate byte budget"));
             }
+        }
+        for (child, edge) in resolved_edges {
+            if *child >= end || edge.parent_row as u64 >= end || *child >= edge.parent_row as u64 {
+                return Err(failure("commit layout edge exceeds indexed extent"));
+            }
+            let parent_layout_bytes = layout_rows
+                .get((key.as_slice(), edge.parent_row as u64))
+                .map_err(failure)?
+                .ok_or_else(|| failure("commit layout parent is missing"))?;
+            let parent_layout: GraphLayoutRow =
+                decode(parent_layout_bytes.value(), MAX_NODE_BYTES)?;
+            drop(parent_layout_bytes);
+            if parent_layout.sha != edge.parent_sha || parent_layout.lane != edge.parent_lane {
+                return Err(failure("commit layout parent differs from indexed edge"));
+            }
+            let existing = layout_rows
+                .get((key.as_slice(), *child))
+                .map_err(failure)?
+                .ok_or_else(|| failure("commit layout child is missing"))?;
+            let mut row: GraphLayoutRow = decode(existing.value(), MAX_NODE_BYTES)?;
+            let previous_bytes = existing.value().len() as u64;
+            drop(existing);
+            row.edges.push(edge.clone());
+            let child_node_bytes = rows
+                .get((key.as_slice(), *child))
+                .map_err(failure)?
+                .ok_or_else(|| failure("commit layout child node is missing"))?;
+            let child_node: CommitNode = decode(child_node_bytes.value(), MAX_NODE_BYTES)?;
+            if !child_node.parents.contains(&edge.parent_sha) {
+                return Err(failure("commit layout edge is not a parent"));
+            }
+            row.edges.sort_by_key(|candidate| {
+                child_node.parents.iter().position(|parent| parent == &candidate.parent_sha)
+            });
+            let updated = encode(&row, MAX_NODE_BYTES)?;
+            total = total
+                .checked_sub(previous_bytes)
+                .and_then(|used| used.checked_add(updated.len() as u64))
+                .filter(|used| *used <= COMMIT_INDEX_MAX_BYTES)
+                .ok_or_else(|| failure("commit layout namespace exceeds byte budget"))?;
+            if total
+                .checked_add(reserved)
+                .ok_or_else(|| failure("commit index aggregate byte accounting overflow"))?
+                > COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
+            {
+                return Err(failure("commit layout aggregate exceeds byte budget"));
+            }
+            layout_rows.insert((key.as_slice(), *child), updated.as_slice()).map_err(failure)?;
         }
         if start == 0 || covered == Some(start) {
             positions.insert((key.as_slice(), ""), end).map_err(failure)?;
@@ -263,6 +342,45 @@ pub fn get_commit_index_status(
     status
 }
 
+pub fn get_commit_pinned_lane(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    sha: &str,
+) -> Result<Option<usize>, Error> {
+    let key = key(repo_id)?;
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = read.open_table(META).map_err(failure)?;
+    let status: CommitIndexStatus = decode(
+        metadata
+            .get(key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit index has not begun"))?
+            .value(),
+        MAX_METADATA_BYTES,
+    )?;
+    require_snapshot(&status, snapshot)?;
+    let positions = read.open_table(POSITIONS).map_err(failure)?;
+    let position =
+        positions.get((key.as_slice(), sha)).map_err(failure)?.map(|value| value.value());
+    let Some(position) = position.filter(|position| *position < status.indexed_count) else {
+        return Ok(None);
+    };
+    let layouts = read.open_table(LAYOUT).map_err(failure)?;
+    let row: GraphLayoutRow = decode(
+        layouts
+            .get((key.as_slice(), position))
+            .map_err(failure)?
+            .ok_or_else(|| failure("pinned commit layout is missing"))?
+            .value(),
+        MAX_NODE_BYTES,
+    )?;
+    if row.sha != sha {
+        return Err(failure("pinned commit layout differs from index"));
+    }
+    Ok(Some(row.lane))
+}
+
 pub fn get_commit_range(
     db: &Database,
     repo_id: &str,
@@ -284,7 +402,9 @@ pub fn get_commit_range(
     require_snapshot(&status, snapshot)?;
     let end = start.saturating_add(u64::from(count)).min(status.indexed_count);
     let rows = read.open_table(ROWS).map_err(failure)?;
+    let layouts = read.open_table(LAYOUT).map_err(failure)?;
     let mut nodes = Vec::with_capacity(end.saturating_sub(start) as usize);
+    let mut layout = Vec::with_capacity(end.saturating_sub(start) as usize);
     let mut bytes_total = 0_u64;
     let envelope = CommitRange {
         snapshot: status.snapshot.clone(),
@@ -309,11 +429,25 @@ pub fn get_commit_range(
                 return Err(failure("commit range exceeds byte budget"));
             }
             let node: CommitNode = decode(value.value(), MAX_NODE_BYTES)?;
+            let layout_bytes = layouts
+                .get((key.as_slice(), ordinal))
+                .map_err(failure)?
+                .ok_or_else(|| failure("commit index layout is missing"))?;
+            bytes_total += layout_bytes.value().len() as u64;
+            if bytes_total > MAX_BATCH_BYTES {
+                return Err(failure("commit range exceeds byte budget"));
+            }
+            let row: GraphLayoutRow = decode(layout_bytes.value(), MAX_NODE_BYTES)?;
+            if row.sha != node.sha || row.row as u64 != ordinal {
+                return Err(failure("commit index layout differs from node"));
+            }
             let node_bytes = serde_json::to_vec(&node).map_err(failure)?.len();
+            let layout_json_bytes = serde_json::to_vec(&row).map_err(failure)?.len();
             if node_bytes > MAX_NODE_JSON_BYTES {
                 return Err(failure("commit node exceeds JSON byte budget"));
             }
-            let next_bytes = json_bytes + node_bytes + usize::from(!nodes.is_empty());
+            let next_bytes =
+                json_bytes + node_bytes + layout_json_bytes + 2 * usize::from(!nodes.is_empty());
             if next_bytes > MAX_RANGE_JSON_BYTES {
                 if nodes.is_empty() {
                     return Err(failure("commit range envelope exceeds byte budget"));
@@ -323,6 +457,7 @@ pub fn get_commit_range(
             }
             json_bytes = next_bytes;
             nodes.push(node);
+            layout.push(row);
             expected += 1;
         }
         if expected != end && !limited {
@@ -333,7 +468,7 @@ pub fn get_commit_range(
         snapshot: status.snapshot,
         start,
         nodes,
-        layout: Vec::new(),
+        layout,
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
     })
@@ -490,6 +625,7 @@ fn cleanup_commit_index_key(
             0
         };
         let mut rows = write.open_table(ROWS).map_err(failure)?;
+        let mut layouts = write.open_table(LAYOUT).map_err(failure)?;
         let ordinals = rows
             .range((key.as_slice(), start)..=(key.as_slice(), u64::MAX))
             .map_err(failure)?
@@ -506,6 +642,11 @@ fn cleanup_commit_index_key(
                 .map_err(failure)?
                 .ok_or_else(|| failure("commit cleanup row disappeared"))?;
             removed += old.value().len() as u64;
+            let layout = layouts
+                .remove((key.as_slice(), ordinal))
+                .map_err(failure)?
+                .ok_or_else(|| failure("commit cleanup layout disappeared"))?;
+            removed += layout.value().len() as u64;
             let node: CommitNode = decode(old.value(), MAX_NODE_BYTES)?;
             let position = positions
                 .get((key.as_slice(), node.sha.as_str()))

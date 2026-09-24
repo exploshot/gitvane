@@ -149,7 +149,17 @@ fn main() -> Result<(), Error> {
             node_json_bytes_min = node_json_bytes_min.min(bytes);
             node_json_bytes_max = node_json_bytes_max.max(bytes);
         }
-        store::append_indexed_commits(&db, REPO, SNAPSHOT, start as u64, &nodes)?;
+        let layout = nodes
+            .iter()
+            .enumerate()
+            .map(|(offset, node)| shared_types::GraphLayoutRow {
+                sha: node.sha.clone(),
+                row: start + offset,
+                lane: 0,
+                edges: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        store::append_indexed_commits(&db, REPO, SNAPSHOT, start as u64, &nodes, &layout, &[])?;
     }
     let status = store::finish_commit_index(&db, REPO, SNAPSHOT)?;
     require(

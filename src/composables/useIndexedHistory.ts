@@ -160,7 +160,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       }
       statusFailures = 0
       statusError.value = null
-      if (snapshot.value !== value.snapshot) { nodes.value = new Map(); layout.value = new Map() }
+      if (snapshot.value !== value.snapshot || (value.isComplete && !isComplete.value)) {
+        nodes.value = new Map(); layout.value = new Map()
+      }
       snapshot.value = value.snapshot
       totalCount.value = value.totalCount
       indexedCount.value = value.indexedCount

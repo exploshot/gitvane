@@ -14,11 +14,12 @@ pub fn render(commits: &[CommitNode], layout: &[GraphLayoutRow], branches: &[Bra
         None => return NO_COMMITS.to_owned(),
     };
     let mut output = String::new();
+    let mut rail_end = vec![None::<usize>; lane_count];
     for (commit, row) in commits.iter().zip(layout) {
         let mut rails = vec![' '; lane_count * LANE_SPACING];
-        for edge in layout.iter().take(row.row).flat_map(|prior| &prior.edges) {
-            if edge.parent_row >= row.row {
-                rails[edge.parent_lane * LANE_SPACING] = '|';
+        for (lane, end) in rail_end.iter().enumerate() {
+            if end.is_some_and(|end| end >= row.row) {
+                rails[lane * LANE_SPACING] = '|';
             }
         }
         rails[row.lane * LANE_SPACING] = '*';
@@ -50,6 +51,12 @@ pub fn render(commits: &[CommitNode], layout: &[GraphLayoutRow], branches: &[Bra
             }
             output.push_str(connectors.iter().collect::<String>().trim_end());
             output.push('\n');
+        }
+        for edge in &row.edges {
+            let end = &mut rail_end[edge.parent_lane];
+            if end.is_none_or(|known| edge.parent_row > known) {
+                *end = Some(edge.parent_row);
+            }
         }
     }
     output

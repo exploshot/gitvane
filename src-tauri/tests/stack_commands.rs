@@ -1050,8 +1050,12 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
         .unwrap();
     assert_eq!(cleared.len(), 0);
     assert_eq!(
-        git2::Repository::open(path).unwrap().find_reference(&backup_ref).unwrap_err().code(),
-        git2::ErrorCode::NotFound
+        git2::Repository::open(path)
+            .unwrap()
+            .find_reference(&backup_ref)
+            .err()
+            .map(|error| error.code()),
+        Some(git2::ErrorCode::NotFound)
     );
 }
 

@@ -2,7 +2,12 @@ mod common;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, json_in};
+use gitvane_cli::reply::{Failure, Reply, EXIT_CREDENTIAL};
 use gitvane_cli::{commands::Command, Cli};
+use shared_types::remote_protocol::{
+    JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId,
+    RpcErrorResponse, RpcFailure, RpcFailureCode, REMOTE_PROTOCOL_VERSION,
+};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
@@ -217,4 +222,28 @@ fn insecure_token_file_refusal_redacts_json_and_stderr() {
     assert_eq!(symlink_exit, 4, "{symlink_reply}");
     assert_failure(&symlink_reply, "credential_file", "refused");
     assert!(!symlink_reply.to_string().contains(SECRET));
+}
+
+#[test]
+fn daemon_host_credential_refusal_maps_to_typed_cli_json_and_exit() {
+    let response = RpcErrorResponse {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        session_id: RemoteSessionId::try_from("credential-session".to_owned()).unwrap(),
+        incarnation: RemoteIncarnationId::try_from("credential-incarnation".to_owned()).unwrap(),
+        id: RequestId::new(1).unwrap(),
+        grant_id: RemoteGrantId::try_from("credential-grant".to_owned()).unwrap(),
+        error: RpcFailure {
+            code: RpcFailureCode::HostCredentialUnavailable,
+            message: ProtocolText::try_from("Remote host credentials are unavailable".to_owned())
+                .unwrap(),
+            data: None,
+        },
+    };
+    let failure = Failure::from_rpc(response);
+    assert_eq!(failure.exit_code(), EXIT_CREDENTIAL);
+    let reply: serde_json::Value =
+        serde_json::from_str(&Reply::failure(&failure).to_json().unwrap()).unwrap();
+    assert_failure(&reply, "remote_host_credential_unavailable", "credential");
+    assert_eq!(reply["message"], "Remote host credentials are unavailable");
 }

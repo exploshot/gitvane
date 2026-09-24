@@ -1,11 +1,15 @@
 #![cfg(unix)]
+use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
+use gitvane_cli::{commands, reply::Reply, Cli};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, RpcResponse, REMOTE_PROTOCOL_VERSION,
 };
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::net::UnixListener;
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use tokio::net::UnixStream;
@@ -13,6 +17,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
+const POLL: Duration = Duration::from_millis(10);
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -40,14 +45,201 @@ fn setup() -> tempfile::TempDir {
     root
 }
 fn spawn(root: &std::path::Path) -> Running {
-    Running(
-        Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
-            .arg(root.canonicalize().unwrap())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
+    spawn_with_agent(root, None)
+}
+fn spawn_with_agent(root: &Path, agent: Option<&Path>) -> Running {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"));
+    command
+        .arg(root.canonicalize().unwrap())
+        .env("HOME", root.canonicalize().unwrap())
+        .env_remove("SSH_AUTH_SOCK")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(agent) = agent {
+        command.env("SSH_AUTH_SOCK", agent);
+    }
+    Running(command.spawn().unwrap())
+}
+fn configure_host_agent(root: &Path) -> UnixListener {
+    let home = root.canonicalize().unwrap();
+    let directory = home.join(".config/gitvane");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::set_permissions(home.join(".config"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = home.join("host-agent.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let config = serde_json::json!({"version":1,"sshAgentSocket":socket});
+    let path = directory.join("transport-credentials.json");
+    std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    listener
+}
+async fn assert_startup_refused(mut daemon: Running, expected: &str) {
+    let status = tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Some(status) = daemon.0.try_wait().unwrap() {
+                break status;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!status.success());
+    let mut stderr = String::new();
+    daemon.0.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    assert!(stderr.contains(expected), "{stderr}");
+}
+#[tokio::test]
+async fn configured_agent_without_ssh_auth_sock_refuses_startup() {
+    let root = setup();
+    let _listener = configure_host_agent(root.path());
+    assert_startup_refused(spawn(root.path()), "SSH_AUTH_SOCK is absent or differs").await;
+}
+#[tokio::test]
+async fn configured_agent_with_matching_ssh_auth_sock_starts() {
+    let root = setup();
+    let _listener = configure_host_agent(root.path());
+    let socket = root.path().canonicalize().unwrap().join("host-agent.sock");
+    let mut daemon = spawn_with_agent(root.path(), Some(&socket));
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+}
+#[tokio::test]
+async fn configured_agent_with_mismatched_ssh_auth_sock_refuses_startup() {
+    let root = setup();
+    let _listener = configure_host_agent(root.path());
+    let other_socket = root.path().canonicalize().unwrap().join("other-agent.sock");
+    let _other_listener = UnixListener::bind(&other_socket).unwrap();
+    assert_startup_refused(
+        spawn_with_agent(root.path(), Some(&other_socket)),
+        "SSH_AUTH_SOCK is absent or differs",
     )
+    .await;
+}
+#[tokio::test]
+async fn invalid_host_config_is_refused_before_missing_ssh_auth_sock() {
+    let root = setup();
+    let _listener = configure_host_agent(root.path());
+    let config =
+        root.path().canonicalize().unwrap().join(".config/gitvane/transport-credentials.json");
+    let invalid = serde_json::json!({
+        "version": 2,
+        "sshAgentSocket": root.path().canonicalize().unwrap().join("host-agent.sock")
+    });
+    std::fs::write(config, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert_startup_refused(
+        spawn(root.path()),
+        "host transport credential configuration is invalid",
+    )
+    .await;
+}
+#[tokio::test]
+async fn unsafe_host_config_is_refused_before_missing_ssh_auth_sock() {
+    let root = setup();
+    let _listener = configure_host_agent(root.path());
+    let config =
+        root.path().canonicalize().unwrap().join(".config/gitvane/transport-credentials.json");
+    std::fs::set_permissions(config, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_startup_refused(
+        spawn(root.path()),
+        "daemon configuration or private runtime directory is invalid",
+    )
+    .await;
+}
+async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
+    let mut arguments = vec![
+        "gv".to_owned(),
+        "--remote".to_owned(),
+        root.display().to_string(),
+        "--grant".to_owned(),
+        "Fixture repository".to_owned(),
+        "--json".to_owned(),
+    ];
+    arguments.extend(command.iter().map(|argument| (*argument).to_owned()));
+    let cli = Cli::try_parse_from(arguments).unwrap();
+    let output = commands::run(cli.command, &cli.global).await.unwrap();
+    serde_json::from_str(&Reply::success(&output).to_json().unwrap()).unwrap()
+}
+#[tokio::test]
+async fn gv_remote_fetch_pull_and_push_use_a_bare_filesystem_remote_without_an_agent() {
+    let root = setup();
+    let repository = git2::Repository::open(root.path().join("repository")).unwrap();
+    let branch = repository.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = root.path().join("bare.git");
+    let bare = git2::Repository::init_bare(&bare_path).unwrap();
+    repository.remote("origin", bare_path.to_str().unwrap()).unwrap();
+    let push_refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    repository.find_remote("origin").unwrap().push(&[push_refspec.as_str()], None).unwrap();
+    let parent =
+        bare.find_reference(&format!("refs/heads/{branch}")).unwrap().peel_to_commit().unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let advanced = bare
+        .commit(
+            Some(&format!("refs/heads/{branch}")),
+            &signature,
+            &signature,
+            "Advance remote",
+            &tree,
+            &[&parent],
+        )
+        .unwrap();
+
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+    let reply = gv_remote(root.path(), &["fetch", "origin"]).await;
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], "fetch");
+    assert_eq!(reply["result"]["operation"], "fetch");
+    let updates = reply["result"]["data"]["updates"].as_array().unwrap();
+    let expected_updates = bare.references_glob("refs/heads/*").unwrap().count();
+    assert!(expected_updates > 0);
+    assert_eq!(expected_updates, 1);
+    assert_eq!(updates.len(), expected_updates);
+    assert_eq!(updates[0]["newOid"], advanced.to_string());
+    assert_eq!(
+        repository.find_reference(&format!("refs/remotes/origin/{branch}")).unwrap().target(),
+        Some(advanced)
+    );
+    let mut local_branch = repository.find_branch(&branch, git2::BranchType::Local).unwrap();
+    local_branch.set_upstream(Some(&format!("origin/{branch}"))).unwrap();
+    let pull = gv_remote(root.path(), &["pull", "--policy", "fast-forward-only"]).await;
+    assert_eq!(pull["status"], "success");
+    assert_eq!(pull["command"], "pull");
+    assert_eq!(pull["result"]["operation"], "pull");
+    assert_eq!(repository.head().unwrap().target(), Some(advanced));
+
+    let parent = repository.find_commit(advanced).unwrap();
+    let tree = parent.tree().unwrap();
+    let published = repository
+        .commit(Some("HEAD"), &signature, &signature, "Publish local", &tree, &[&parent])
+        .unwrap();
+    let push = gv_remote(root.path(), &["push", "origin", &branch]).await;
+    assert_eq!(push["status"], "success");
+    assert_eq!(push["command"], "push");
+    assert_eq!(push["result"]["operation"], "push");
+    assert_eq!(
+        bare.find_reference(&format!("refs/heads/{branch}")).unwrap().target(),
+        Some(published)
+    );
 }
 fn hello() -> ClientHello {
     ClientHello {
@@ -181,7 +373,7 @@ async fn actual_daemon_authenticates_catalog_reads_and_drains_on_termination() {
                 assert!(status.success());
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::time::sleep(POLL).await;
         }
     })
     .await
@@ -201,6 +393,8 @@ fn unsafe_token_modes_and_symlinks_are_refused_without_listening() {
         }
         let output = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
             .arg(root.path().canonicalize().unwrap())
+            .env("HOME", root.path().canonicalize().unwrap())
+            .env_remove("SSH_AUTH_SOCK")
             .output()
             .unwrap();
         assert!(!output.status.success());

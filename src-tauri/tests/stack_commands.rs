@@ -1521,7 +1521,10 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
     let stack = build_linear_two_node_stack(path);
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
-    store.write_stack(ngg::stack_convert::stack_to_stored(&stack, 1, 1).unwrap()).await.unwrap();
+    store
+        .write_stack(gitvane_core::stack_convert::stack_to_stored(&stack, 1, 1).unwrap())
+        .await
+        .unwrap();
     let edge = stack.edges.iter().find(|edge| edge.child_branch == BRANCH_B).unwrap().clone();
     enroll(path);
     let repo_path = path.to_str().unwrap().to_string();
@@ -1634,7 +1637,7 @@ async fn reparent_stack_onto_merged_upstream_rewrites_the_parent_and_rejects_unm
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(unchanged, ngg::stack_convert::stack_to_stored(&stack, 1, 1).unwrap());
+    assert_eq!(unchanged, gitvane_core::stack_convert::stack_to_stored(&stack, 1, 1).unwrap());
     let mut stale_edge = edge.clone();
     stale_edge.fork_oid = UNKNOWN_COMMIT_OID.to_string();
     let stale = ngg::stack_commands::reparent_stack_onto_merged_upstream_impl(
@@ -1691,7 +1694,10 @@ async fn reparent_stack_onto_merged_upstream_accepts_a_parent_deleted_after_its_
     let stack = build_linear_two_node_stack(path);
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
-    store.write_stack(ngg::stack_convert::stack_to_stored(&stack, 1, 1).unwrap()).await.unwrap();
+    store
+        .write_stack(gitvane_core::stack_convert::stack_to_stored(&stack, 1, 1).unwrap())
+        .await
+        .unwrap();
     let edge = stack.edges.iter().find(|edge| edge.child_branch == BRANCH_B).unwrap().clone();
     enroll(path);
     let repo_path = path.to_str().unwrap().to_string();
@@ -1733,7 +1739,10 @@ async fn reparent_stack_onto_merged_upstream_refuses_a_deleted_parent_that_never
     let stack = build_linear_two_node_stack(path);
     let store_directory = tempfile::tempdir().unwrap();
     let store = sql_store_fixture(store_directory.path()).await;
-    store.write_stack(ngg::stack_convert::stack_to_stored(&stack, 1, 1).unwrap()).await.unwrap();
+    store
+        .write_stack(gitvane_core::stack_convert::stack_to_stored(&stack, 1, 1).unwrap())
+        .await
+        .unwrap();
     let edge = stack.edges.iter().find(|edge| edge.child_branch == BRANCH_B).unwrap().clone();
     enroll(path);
     let repo_path = path.to_str().unwrap().to_string();

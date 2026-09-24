@@ -15,7 +15,7 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::{
     run_repository_identity_operation, run_repository_mutation, GitOperationKind,
 };
-use crate::stack_journal::block_on;
+use gitvane_core::stack_journal::block_on;
 
 const STORE_UNAVAILABLE: &str = "local pull request store is not registered";
 const INVALID_REPOSITORY_PATH: &str = "local merge repository path is not UTF-8";

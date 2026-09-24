@@ -68,12 +68,12 @@ fn submission_actions_round_trip_through_the_store_mapping() {
     assert_eq!(actions.len(), ACTION_COUNT, "the fixture must cover every submission action");
     let stored: Vec<store::StoredStackStepAction> = actions
         .iter()
-        .map(ngg::stack_convert::stack_step_action_to_stored)
+        .map(gitvane_core::stack_convert::stack_step_action_to_stored)
         .collect::<Result<_, _>>()
         .expect("submission actions stored");
     let restored: Vec<StackStepAction> = stored
         .into_iter()
-        .map(ngg::stack_convert::stored_stack_step_action_to_dto)
+        .map(gitvane_core::stack_convert::stored_stack_step_action_to_dto)
         .collect::<Result<_, _>>()
         .expect("submission actions restored");
 
@@ -104,7 +104,7 @@ fn dispatching_and_uncertain_step_states_round_trip_through_the_store_mapping() 
         .expect("stack step state enum exists");
     assert_eq!(cases.iter().count(), state_count);
     for (dto, stored) in cases {
-        assert_eq!(ngg::stack_convert::stack_step_state_to_stored(dto), stored);
-        assert_eq!(ngg::stack_convert::stored_stack_step_state_to_dto(stored), dto);
+        assert_eq!(gitvane_core::stack_convert::stack_step_state_to_stored(dto), stored);
+        assert_eq!(gitvane_core::stack_convert::stored_stack_step_state_to_dto(stored), dto);
     }
 }

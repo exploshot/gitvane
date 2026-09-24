@@ -30,7 +30,7 @@ impl SqlStackOperationJournal {
     }
 }
 
-pub(crate) fn block_on<T, F>(future: F) -> Result<T>
+pub fn block_on<T, F>(future: F) -> Result<T>
 where
     F: Future<Output = Result<T>>,
 {

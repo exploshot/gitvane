@@ -1,6 +1,5 @@
 // see NGG-374: typed IPC commands and background jobs for stack operations.
 use std::collections::BTreeSet;
-use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,6 +12,8 @@ use shared_types::{
     StackProviderProjection, StackReconciliation, StackRestorePoint, StackRestorePointRefusal,
     StackRestorePointStatus,
 };
+
+use crate::stack_journal::{block_on, SqlStackOperationJournal};
 
 pub struct StackServices {
     pub stack_import_record_for: fn(&Stack) -> Option<store::StackImportRecord>,
@@ -44,16 +45,20 @@ impl StackJobContext for workspace_runtime::jobs::JobContext {
     }
 }
 
-const NO_TOKIO_RUNTIME: &str = "stack operation journal requires an active tokio runtime";
-
-fn block_on<T, F>(future: F) -> shared_errors::Result<T>
-where
-    F: Future<Output = shared_errors::Result<T>>,
-{
-    let handle = tokio::runtime::Handle::try_current()
-        .map_err(|_| Error::Ipc { detail: NO_TOKIO_RUNTIME.to_string() })?;
-    handle.block_on(future)
+fn new_journal(
+    store: Arc<store::SqlStore>,
+    identity: String,
+) -> Box<dyn git_engine::StackOperationJournal> {
+    Box::new(SqlStackOperationJournal::new(store, identity))
 }
+
+pub static STACK_SERVICES: StackServices = StackServices {
+    stack_import_record_for: crate::stack_convert::stack_import_record_for,
+    stack_to_stored: crate::stack_convert::stack_to_stored,
+    stack_with_import_to_dto: crate::stack_convert::stack_with_import_to_dto,
+    stored_stack_operation_to_dto: crate::stack_convert::stored_stack_operation_to_dto,
+    new_journal,
+};
 
 fn stack_import_record_for(
     services: &StackServices,

@@ -29,8 +29,6 @@ pub mod review_mark_commands;
 pub mod review_repository;
 pub mod saved_pr_view_commands;
 pub mod stack_commands;
-pub mod stack_convert;
-pub mod stack_journal;
 pub mod stack_submission;
 
 pub fn specta_typescript_config() -> specta_typescript::Typescript {

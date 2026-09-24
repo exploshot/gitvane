@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use gitvane_core::stack_commands::{StackExecutionScope, StackServices};
+use gitvane_core::stack_commands::{StackExecutionScope, STACK_SERVICES};
 use shared_errors::Error;
 use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
@@ -19,11 +19,6 @@ use crate::provider_commands::ProviderService;
 use crate::remote_connections::routing::RemoteRoute;
 use crate::remote_connections::service::RemoteConnectionService;
 use crate::remote_connections::RemoteWindowRegistry;
-use crate::stack_convert::{
-    stack_import_record_for, stack_to_stored, stack_with_import_to_dto,
-    stored_stack_operation_to_dto,
-};
-use crate::stack_journal::SqlStackOperationJournal;
 
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
 
@@ -33,21 +28,6 @@ fn stack_store(window: &tauri::Window) -> Result<Arc<store::SqlStore>, IpcError>
         .map(|state| Arc::clone(state.inner()))
         .ok_or_else(|| Error::Ipc { detail: STACK_STORE_UNAVAILABLE.to_string() }.into())
 }
-
-fn new_journal(
-    store: Arc<store::SqlStore>,
-    identity: String,
-) -> Box<dyn git_engine::StackOperationJournal> {
-    Box::new(SqlStackOperationJournal::new(store, identity))
-}
-
-static STACK_SERVICES: StackServices = StackServices {
-    stack_import_record_for,
-    stack_to_stored,
-    stack_with_import_to_dto,
-    stored_stack_operation_to_dto,
-    new_journal,
-};
 
 pub use gitvane_core::stack_commands::{
     StackRestackCancellationSource, NODE_BOUNDARY_CANCELLATION,

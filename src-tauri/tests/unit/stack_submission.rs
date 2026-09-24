@@ -832,7 +832,10 @@ async fn prepared_fixture(
     .unwrap();
     let stack = fixture_stack(&fixture);
     let store = Arc::new(store::open_app_sql_store(fixture._directory.path()).unwrap());
-    store.write_stack(crate::stack_convert::stack_to_stored(&stack, 1, 1).unwrap()).await.unwrap();
+    store
+        .write_stack(gitvane_core::stack_convert::stack_to_stored(&stack, 1, 1).unwrap())
+        .await
+        .unwrap();
     let provider = Arc::new(ProviderService::new(Arc::clone(&store), Arc::clone(&store)).unwrap());
     let credentials: Arc<dyn CredentialSource> = Arc::new(NoNetworkCredentials);
     (fixture, store, provider, credentials, stack)
@@ -925,7 +928,10 @@ async fn successful_bound_lease_persists_the_new_provider_head() {
         state: ProviderRequestState::Open,
     };
     stack.nodes[2].provider_binding = Some(binding.clone());
-    store.write_stack(crate::stack_convert::stack_to_stored(&stack, 1, 2).unwrap()).await.unwrap();
+    store
+        .write_stack(gitvane_core::stack_convert::stack_to_stored(&stack, 1, 2).unwrap())
+        .await
+        .unwrap();
     let layer = StackSubmissionLayer { provider_binding: Some(binding), ..top.clone() };
     let store_copy = Arc::clone(&store);
     let identity = stack.repository_identity.clone();
@@ -1025,7 +1031,10 @@ async fn bound_submission_refuses_a_local_push_remote_before_dispatch() {
         target_branch: "main".to_string(),
         state: ProviderRequestState::Open,
     });
-    store.write_stack(crate::stack_convert::stack_to_stored(&stack, 1, 2).unwrap()).await.unwrap();
+    store
+        .write_stack(gitvane_core::stack_convert::stack_to_stored(&stack, 1, 2).unwrap())
+        .await
+        .unwrap();
     provider.install_test_connection(connection, account_id).await;
     let error = preview_stack_submission_impl(
         &store,

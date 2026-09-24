@@ -11,7 +11,7 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::{
     run_custom_repository_mutation, run_repository_identity_operation, GitOperationKind,
 };
-use crate::stack_journal::block_on;
+use gitvane_core::stack_journal::block_on;
 
 const INVALID_REPOSITORY_PATH: &str = "local check repository path is not UTF-8";
 

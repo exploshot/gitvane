@@ -17,7 +17,7 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::{
     run_custom_repository_mutation, run_repository_identity_operation, GitOperationKind,
 };
-use crate::stack_journal::block_on;
+use gitvane_core::stack_journal::block_on;
 
 const STORE_UNAVAILABLE: &str = "local pull request store is not registered";
 const CLOCK_UNREPRESENTABLE: &str = "local pull request projection timestamp is unavailable";

@@ -125,6 +125,25 @@ fn stacked_fixture() -> StackedFixture {
 }
 
 #[test]
+fn a_data_directory_without_a_database_is_refused_and_left_uncreated() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let database = store::sql_database_path(data_dir.path());
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([STACK_SUBCOMMAND, "list", "--repo"])
+        .arg(&fixture.path)
+        .arg("--json")
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir.path())
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_ne!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "failure", "{reply}");
+    assert!(!database.exists());
+}
+
+#[test]
 fn list_on_a_fresh_repository_is_empty() {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();

@@ -16,8 +16,7 @@ use shared_types::{
 };
 use tokio::sync::{mpsc, oneshot};
 
-use crate::secure_fs::create_private_directory;
-use crate::secure_fs::restrict_existing_file;
+use crate::secure_fs::{create_private_directory, restrict_existing_file};
 use crate::sql::backup::{backup_to, RestoreCandidate};
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};

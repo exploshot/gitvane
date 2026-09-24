@@ -91,7 +91,7 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             .unwrap()
             .to_string()
     };
-    let expectations: [(&str, &[&str], &[&str]); 14] = [
+    let expectations: [(&str, &[&str], &[&str]); 15] = [
         ("IpcStackRefusal", &["\"reparentEdgeMismatch\""], &[]),
         (
             "StackStepAction",

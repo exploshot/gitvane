@@ -212,11 +212,12 @@ pub use stack_navigation::stack_navigation_view;
 mod stack_restack;
 mod stack_restore_points;
 pub use stack_restack::{
-    abort_restack, apply_restack, continue_restack, delete_restore_points,
+    abort_restack, apply_restack, continue_restack, delete_restore_points, has_abort_residue,
     list_restore_point_operations, preview_restack, refresh_stack_restore_checkouts,
     restore_stack_backup, skip_restack_node, StackOperationJournal, StackOperationsInFlight,
     StackRestackCancellation, StackRestackContext, STACK_OPERATION_ID_MAX_BYTES,
-    STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
+    STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
+    STACK_RESTACK_CANCELLED_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
     STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
     STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
     STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,

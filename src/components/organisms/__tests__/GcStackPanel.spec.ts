@@ -930,7 +930,7 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-cleanup]').trigger('click')
     await flushPromises()
     expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
-    expect(mockCommands.abortStackRestack).toHaveBeenLastCalledWith(repoPath, aborted.id, expect.any(String))
+    expect(mockCommands.abortStackRestack).toHaveBeenLastCalledWith(repoPath, aborted.id, { queryKey: expect.any(String), sequence: expect.any(Number) })
     expect(wrapper.get('[data-stack-operation-error]').text()).toContain(RAW_IPC_MESSAGE)
     expect(wrapper.find('[data-stack-cleanup]').exists()).toBe(true)
 

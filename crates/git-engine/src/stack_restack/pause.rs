@@ -11,11 +11,13 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackResolutionTier};
 
 use super::refs::{
-    base_ref, branch_ref, delete_ref, pick_ref, ref_tip, secondary_ref, write_pause_site,
+    base_ref, branch_ref, cancelled_ref, carry_ref, delete_ref, delete_repause_intent,
+    mark_repause_picked, pick_ref, ref_tip, repause_intent, repause_picked, secondary_ref,
+    write_pause_site, write_repause_intent, PauseRefs,
 };
 use super::replay::{
-    commit_like, conflicted_paths, is_join_merge, line_commits, merge_commit_like, replay_commits,
-    Halt, HaltCause, Replay, ReplayContext, RestackLine,
+    commit_like, conflicted_paths, is_join_merge, line_commits, merge_commit_like, recovered_halt,
+    replay_commits, Halt, HaltCause, RecoveredHalt, Replay, ReplayContext, RestackLine,
 };
 use super::synthetic_anchor::Anchors;
 use crate::repository::git_err;
@@ -26,6 +28,7 @@ const PAUSE_NAME_PREFIX: &str = "ngg-restack-";
 const PAUSE_NAME_DIGEST_BYTES: usize = 12;
 const PAUSE_NAME_FIELD_SEPARATOR: &[u8] = b"\0";
 const PAUSE_SITE_OCCUPIED: &str = "restack pause worktree path is already occupied";
+const PAUSE_SITE_INCOMPLETE: &str = "restack pause site has a pick ref but no base ref";
 const PICK_OUTSIDE_LINE: &str = "paused commit is not part of the branch being restacked";
 const NEXT_COMMIT: usize = 1;
 const PAUSE_PATH_NOT_UTF8: &str = "restack pause worktree path is not valid UTF-8";
@@ -59,6 +62,23 @@ impl PauseSite {
             .to_str()
             .map(str::to_string)
             .ok_or_else(|| Error::Validation { reason: PAUSE_PATH_NOT_UTF8.to_string() })
+    }
+}
+
+pub(super) fn residue_present(
+    repository: &Repository,
+    worktree_root: &Path,
+    operation_id: &StackOperationId,
+    branch_name: &str,
+) -> Result<bool, Error> {
+    let site = PauseSite::new(worktree_root, operation_id, branch_name);
+    if path_occupied(&site.path)? || ref_tip(repository, &branch_ref(&site.name))?.is_some() {
+        return Ok(true);
+    }
+    match repository.find_worktree(&site.name) {
+        Ok(_) => Ok(true),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
+        Err(err) => Err(git_err(OPERATION, err)),
     }
 }
 
@@ -127,14 +147,7 @@ fn create_site(
             pick_into(&isolated, halt.picked)?
         }
     };
-    write_pause_site(
-        repository,
-        operation_id,
-        &line.branch_name,
-        halt.picked,
-        halt.base,
-        halt.secondary_tip,
-    )?;
+    write_pause_site(repository, operation_id, &line.branch_name, &pause_refs(halt))?;
     Ok(Materialized { worktree_path: site.path_string()?, conflicted_paths })
 }
 
@@ -168,6 +181,11 @@ pub(super) fn resolve(
         .head()
         .and_then(|head| head.peel_to_commit())
         .map_err(|err| git_err(OPERATION, err))?;
+    if let Some(intent) = repause_intent(repository, operation_id, &line.branch_name)? {
+        if head.id() == intent.base {
+            return recover_repause(repository, &isolated, operation_id, line, &intent);
+        }
+    }
     if head.id() != base {
         return Err(rejected(StackRejection::RestackPauseHeadMoved {
             branch_name: line.branch_name.clone(),
@@ -175,6 +193,7 @@ pub(super) fn resolve(
             observed_oid: head.id().to_string(),
         }));
     }
+    delete_repause_intent(repository, operation_id, &line.branch_name)?;
     let mut index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
     if index.has_conflicts() {
         return Err(rejected(StackRejection::RestackResolutionUnfinished {
@@ -208,30 +227,87 @@ pub(super) fn resolve(
     )? {
         Replay::Replayed { tip, tier } => Ok(Resolution::Resolved { tip, tier }),
         Replay::Halted(halt) => {
-            isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
+            let intent = pause_refs(&halt);
+            write_repause_intent(repository, operation_id, &line.branch_name, &intent)?;
             isolated.set_head_detached(halt.base).map_err(|err| git_err(OPERATION, err))?;
-            let mut checkout = CheckoutBuilder::new();
-            checkout.force().remove_untracked(true);
-            isolated.checkout_head(Some(&mut checkout)).map_err(|err| git_err(OPERATION, err))?;
-            let paths = {
-                let repaused_commit =
-                    repository.find_commit(halt.picked).map_err(|err| git_err(OPERATION, err))?;
-                if is_join_merge(line, &repaused_commit) {
-                    merge_into(&isolated, halt.secondary_tip.ok_or_else(join_tip_missing)?)?
-                } else {
-                    pick_into(&isolated, halt.picked)?
-                }
-            };
-            write_pause_site(
-                repository,
-                operation_id,
-                &line.branch_name,
-                halt.picked,
-                halt.base,
-                halt.secondary_tip,
-            )?;
-            Ok(Resolution::Paused { conflicted_paths: paths, cause: halt.cause })
+            let conflicted_paths = repick(repository, &isolated, operation_id, line, &intent)?;
+            settle_repause(repository, operation_id, line, &intent)?;
+            Ok(Resolution::Paused { conflicted_paths, cause: halt.cause })
         }
+    }
+}
+
+// see NGG-500: a pause site outlives a lost Paused journal write; its refs
+// rebuild the pause that write would have recorded (NGG-407: not the index).
+pub(super) fn recover_site(
+    repository: &Repository,
+    worktree_root: &Path,
+    operation_id: &StackOperationId,
+    line: &RestackLine,
+) -> Result<Option<RecoveredHalt>, Error> {
+    let Some(picked) = ref_tip(repository, &pick_ref(operation_id, &line.branch_name))? else {
+        return Ok(None);
+    };
+    let base = ref_tip(repository, &base_ref(operation_id, &line.branch_name))?
+        .ok_or_else(|| Error::Validation { reason: PAUSE_SITE_INCOMPLETE.to_string() })?;
+    let secondary_tip = ref_tip(repository, &secondary_ref(operation_id, &line.branch_name))?;
+    let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
+    repository.find_worktree(&site.name).map_err(|err| git_err(OPERATION, err))?;
+    recovered_halt(repository, line, picked, base, secondary_tip).map(Some)
+}
+
+// see NGG-500: an armed intent whose base HEAD already reached means a halt
+// was interrupted; finish it and re-pause. The caller journals this pause
+// and deletes the intent only once that write commits.
+fn recover_repause(
+    repository: &Repository,
+    isolated: &Repository,
+    operation_id: &StackOperationId,
+    line: &RestackLine,
+    intent: &PauseRefs,
+) -> Result<Resolution, Error> {
+    if !repause_picked(repository, operation_id, &line.branch_name)? {
+        repick(repository, isolated, operation_id, line, intent)?;
+    }
+    settle_repause(repository, operation_id, line, intent)?;
+    let RecoveredHalt { cause, conflicted_paths } =
+        recovered_halt(repository, line, intent.picked, intent.base, intent.secondary_tip)?;
+    Ok(Resolution::Paused { conflicted_paths, cause })
+}
+
+fn repick(
+    repository: &Repository,
+    isolated: &Repository,
+    operation_id: &StackOperationId,
+    line: &RestackLine,
+    intent: &PauseRefs,
+) -> Result<Vec<String>, Error> {
+    isolated.cleanup_state().map_err(|err| git_err(OPERATION, err))?;
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force().remove_untracked(true);
+    isolated.checkout_head(Some(&mut checkout)).map_err(|err| git_err(OPERATION, err))?;
+    let conflicted_paths = apply_pause_pick(isolated, line, intent.picked, intent.secondary_tip)?;
+    mark_repause_picked(repository, operation_id, &line.branch_name, intent.picked)?;
+    Ok(conflicted_paths)
+}
+
+// see NGG-500: the intent stays armed here; the caller deletes it only
+// after journaling this pause, so a crash mid-journal can still recover.
+fn settle_repause(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    line: &RestackLine,
+    intent: &PauseRefs,
+) -> Result<(), Error> {
+    write_pause_site(repository, operation_id, &line.branch_name, intent)
+}
+
+fn pause_refs(halt: &Halt) -> PauseRefs {
+    PauseRefs {
+        picked: halt.picked,
+        base: halt.base,
+        secondary_tip: halt.secondary_tip,
+        carry: halt.carry.as_ref().map(|carry| carry.tip),
     }
 }
 
@@ -255,9 +331,26 @@ pub(super) fn remove(
         fs::remove_dir_all(&site.path).map_err(fs_err)?;
     }
     delete_ref(repository, &branch_ref(&site.name))?;
+    delete_ref(repository, &cancelled_ref(operation_id, branch_name))?;
+    delete_ref(repository, &carry_ref(operation_id, branch_name))?;
     delete_ref(repository, &pick_ref(operation_id, branch_name))?;
     delete_ref(repository, &base_ref(operation_id, branch_name))?;
-    delete_ref(repository, &secondary_ref(operation_id, branch_name))
+    delete_ref(repository, &secondary_ref(operation_id, branch_name))?;
+    delete_repause_intent(repository, operation_id, branch_name)
+}
+
+fn apply_pause_pick(
+    isolated: &Repository,
+    line: &RestackLine,
+    picked: Oid,
+    secondary_tip: Option<Oid>,
+) -> Result<Vec<String>, Error> {
+    let commit = isolated.find_commit(picked).map_err(|err| git_err(OPERATION, err))?;
+    if is_join_merge(line, &commit) {
+        merge_into(isolated, secondary_tip.ok_or_else(join_tip_missing)?)
+    } else {
+        pick_into(isolated, picked)
+    }
 }
 
 pub(super) fn pause_path(

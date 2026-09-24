@@ -1,4 +1,5 @@
 pub mod branch_hygiene;
+pub mod branch_integration;
 pub mod cli_provider;
 pub mod inbox_filters;
 pub mod issue_trackers;

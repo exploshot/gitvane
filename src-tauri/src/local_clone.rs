@@ -3,8 +3,9 @@ use std::sync::Arc;
 
 use shared_errors::{Error, RemoteCloneRefusal};
 use shared_types::remote_clone::{
-    consent_declined, unknown_clone_job, CloneCancelOutcome, CloneDestination, CloneJobUpdate,
-    CloneStartOutcome, LocalCloneProgressEvent, RemoteCloneRequest, LOCAL_CLONE_PROGRESS_EVENT,
+    consent_declined, unknown_clone_job, CloneCancelOutcome, CloneCompletion, CloneDestination,
+    CloneJobUpdate, CloneStartOutcome, LocalCloneProgressEvent, RemoteCloneRequest,
+    LOCAL_CLONE_PROGRESS_EVENT,
 };
 use shared_types::remote_protocol::RemoteCloneJobId;
 use tauri::{Emitter, State};
@@ -99,6 +100,26 @@ impl LocalCloneRegistry {
         publish: LocalCloneProgressPublish,
         consent: LocalCloneConsent,
     ) -> shared_errors::Result<CloneStartOutcome> {
+        self.start_inner(request, publish, consent, None)
+    }
+
+    pub fn start_with_store(
+        &self,
+        request: RemoteCloneRequest,
+        publish: LocalCloneProgressPublish,
+        consent: LocalCloneConsent,
+        sql_store: Arc<store::SqlStore>,
+    ) -> shared_errors::Result<CloneStartOutcome> {
+        self.start_inner(request, publish, consent, Some(sql_store))
+    }
+
+    fn start_inner(
+        &self,
+        request: RemoteCloneRequest,
+        publish: LocalCloneProgressPublish,
+        consent: LocalCloneConsent,
+        sql_store: Option<Arc<store::SqlStore>>,
+    ) -> shared_errors::Result<CloneStartOutcome> {
         if consent != LocalCloneConsent::Granted {
             return Err(consent_declined());
         }
@@ -108,7 +129,18 @@ impl LocalCloneRegistry {
         let job_id = next_local_clone_job_id()?;
         let publisher: Arc<dyn CloneProgressPublisher> =
             Arc::new(WindowProgressPublisher { publish });
-        self.jobs.start(job_id, request, publisher)
+        self.jobs.start_with_run(job_id, request, publisher, move |process, progress| {
+            let completion = process.run_with_parent_guard(progress, |destination, parent| {
+                crate::ipc::dispatch::repository_scope()
+                    .guard_clone_destination(Path::new(destination.as_str()), parent)
+            })?;
+            if let (CloneCompletion::Succeeded { destination, .. }, Some(sql_store)) =
+                (&completion, sql_store.as_ref())
+            {
+                grant_cloned_repository(sql_store.as_ref(), destination)?;
+            }
+            Ok(completion)
+        })
     }
 
     // see NGG-346: the shared registry reports an unknown job as
@@ -129,6 +161,30 @@ impl LocalCloneRegistry {
     pub fn cancel_all_and_join(&self) {
         self.jobs.cancel_all_and_join();
     }
+}
+
+fn grant_cloned_repository(
+    sql_store: &store::SqlStore,
+    destination: &CloneDestination,
+) -> shared_errors::Result<()> {
+    let canonical = Path::new(destination.as_str())
+        .canonicalize()
+        .map_err(|_| Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })?;
+    let canonical_text = canonical
+        .to_str()
+        .ok_or(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })?;
+    let identity = crate::ipc::dispatch::repository_identity_from_directory(&canonical)?;
+    store::record_authorized_repository(
+        sql_store,
+        store::DurableGrantee::Gui,
+        identity.as_str(),
+        canonical_text,
+    )?;
+    crate::ipc::dispatch::grant_repository_identity(
+        identity,
+        &canonical,
+        crate::ipc::dispatch::GrantSource::UserDialog,
+    )
 }
 
 fn window_publisher(window: tauri::Window) -> LocalCloneProgressPublish {
@@ -169,12 +225,16 @@ pub async fn start_local_clone(
     window: tauri::Window,
     request: RemoteCloneRequest,
     registry: State<'_, Arc<LocalCloneRegistry>>,
+    sql_store: State<'_, Arc<store::SqlStore>>,
 ) -> Result<CloneStartOutcome, IpcError> {
     let consent = confirm_local_clone_destination(&window, request.destination())
         .await
         .map_err(IpcError::from)?;
     let publish = window_publisher(window);
-    registry.inner().start(request, publish, consent).map_err(IpcError::from)
+    registry
+        .inner()
+        .start_with_store(request, publish, consent, Arc::clone(sql_store.inner()))
+        .map_err(IpcError::from)
 }
 
 #[tauri::command]

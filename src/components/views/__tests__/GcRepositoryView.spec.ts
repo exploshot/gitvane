@@ -32,11 +32,12 @@ import type { DiffFile, DiffTarget, WorktreeViewState } from '@/types/generated/
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
+  listBranchIntegrationSessions: vi.fn(),
   listDiffFiles: vi.fn(), getDiffFile: vi.fn(), listWorktrees: vi.fn(), getWorktreeState: vi.fn(),
   getWorktreeViewState: vi.fn(), saveWorktreeViewState: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
 
@@ -44,6 +45,7 @@ enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   vi.resetAllMocks()
+  commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
   commands.getWorktreeViewState.mockResolvedValue({ status: 'ok', data: { state: null, recovery: null } })

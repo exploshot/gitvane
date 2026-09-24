@@ -1,7 +1,8 @@
 import type { PrInboxBucket, PrInboxProviderFailure, PrInboxStaleReason } from '@/types/generated/bindings'
+import { PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
 
-export const PR_INBOX_LIST_LIMIT = 1000
-export const PR_INBOX_CHANGED_EVENT = 'pr-inbox-changed'
+export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
+export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
 export const PR_INBOX_ROW_HEIGHT_PX = 56
 export const PR_INBOX_OVERSCAN_ROWS = 6
 export const PR_INBOX_FILTER_TEXT_MAX_LENGTH = 256
@@ -59,6 +60,11 @@ export const PR_INBOX_COPY = {
   truncated: 'Only the most recent pull requests are shown. Narrow the filter to see others.',
   reconnect: 'Reconnect this account in Settings → Git host accounts to include its pull requests.',
   neverSynced: 'This account has not synced yet. Refresh to load its pull requests.',
+  teamCurrent: (teams: number) => `Team membership is current (${teams} teams).`,
+  teamRefreshed: (teams: number) => `Team membership refreshed (${teams} teams).`,
+  teamRefreshFailed: 'Team membership could not be refreshed. Team-routed review requests may be missing.',
+  teamUnavailable: 'Team membership is unavailable. Team-routed review requests may be missing.',
+  gitLabVerdictUnavailable: 'GitLab per-reviewer review verdicts are not yet synced.',
   failed: (reason: string) => `Some pull requests could not be refreshed: ${reason}.`,
   accountTruncated: 'An account returned more pull requests than one sync covers.',
   unknownAuthor: 'Unknown author',

@@ -16,6 +16,7 @@ use ngg::pull_request_inbox_commands::{
     InboxAccount, InboxAccountId, PrInboxChangeSink, PullRequestInboxGate, PullRequestInboxSource,
     ReconnectAccount, MIN_PR_INBOX_POLL_SECONDS,
 };
+use ngg::pull_request_teams::TeamMembershipSource;
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken},
     capability::CapabilityOutcome,
@@ -43,6 +44,9 @@ use shared_types::pull_request_inbox::{
     PrInboxChangedEvent, PrInboxProviderFailure, PrInboxStaleReason,
 };
 use shared_types::saved_pr_view_ipc::SavedPrViewOrigin;
+use shared_types::{
+    PrTeamMembershipStatus, PrTeamMembershipUnavailableReason, ViewerTeams, ViewerTeamsOutcome,
+};
 use store::{
     open_app_sql_store, CredentialReference, ProviderAccountRecord, RecordId, SqlStore,
     StoredDeployment, StoredProviderKind, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
@@ -87,16 +91,26 @@ struct FakeSource {
     signals: Mutex<VecDeque<Result<InboxSignalPoll>>>,
     commits: Mutex<Vec<Vec<ValidatorCapture>>>,
     fetches: AtomicUsize,
+    teams: Mutex<VecDeque<Result<ViewerTeamsOutcome>>>,
 }
 
 impl FakeSource {
     fn new(remote_account: &str) -> Self {
+        Self::with_scope(account_scope(remote_account))
+    }
+
+    fn new_gitlab(remote_account: &str) -> Self {
+        Self::with_scope(gitlab_account_scope(remote_account))
+    }
+
+    fn with_scope(scope: AccountScope) -> Self {
         Self {
-            scope: account_scope(remote_account),
+            scope,
             pages: Mutex::new(HashMap::new()),
             signals: Mutex::new(VecDeque::new()),
             commits: Mutex::new(Vec::new()),
             fetches: AtomicUsize::new(0),
+            teams: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -106,6 +120,22 @@ impl FakeSource {
 
     fn script_signal(&self, signal: Result<InboxSignalPoll>) {
         self.signals.lock().unwrap().push_back(signal);
+    }
+
+    fn script_teams(&self, teams: Result<ViewerTeamsOutcome>) {
+        self.teams.lock().unwrap().push_back(teams);
+    }
+}
+
+impl TeamMembershipSource for FakeSource {
+    fn viewer_teams(&self) -> FakeFuture<'_, ViewerTeamsOutcome> {
+        let outcome = self
+            .teams
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or_else(|| Ok(ViewerTeamsOutcome::Available(ViewerTeams::none())));
+        Box::pin(async move { outcome })
     }
 }
 
@@ -187,6 +217,16 @@ fn account_scope(remote_account: &str) -> AccountScope {
         Deployment::Cloud,
         InstanceOrigin::parse("https://api.github.com").unwrap(),
         InstanceOrigin::parse("https://github.com").unwrap(),
+    );
+    AccountScope::new(instance, AccountId::new(remote_account).unwrap())
+}
+
+fn gitlab_account_scope(remote_account: &str) -> AccountScope {
+    let instance = ProviderInstance::new(
+        ProviderKind::GitLab,
+        Deployment::Cloud,
+        InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap(),
+        InstanceOrigin::parse("https://gitlab.com").unwrap(),
     );
     AccountScope::new(instance, AccountId::new(remote_account).unwrap())
 }
@@ -357,6 +397,13 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
     assert!(summary.changed);
     let expected_statuses = accounts.len() * BUCKET_COUNT + reconnect.len();
     assert_eq!(summary.accounts.len(), expected_statuses);
+    let offline_memberships: Vec<_> =
+        summary.accounts.iter().filter(|status| status.connection_id == "offline").collect();
+    assert_eq!(offline_memberships.len(), BUCKET_COUNT);
+    assert!(offline_memberships.iter().all(|status| matches!(
+        &status.team_membership,
+        Some(PrTeamMembershipStatus::RefreshFailed { .. })
+    )));
     for status in &summary.accounts {
         let expected = match status.connection_id.as_str() {
             "first" | "second" => PrInboxAccountState::Complete,
@@ -402,6 +449,84 @@ async fn sweep_covers_every_connected_account_and_reports_reconnect_and_failures
         authored.items.iter().map(|row| row.connection_id.as_str()).collect();
     assert_eq!(owners, HashSet::from(["first", "second"]));
     assert_eq!(authored.accounts.len(), expected_statuses);
+}
+
+#[tokio::test]
+async fn inbox_sweep_reports_current_failed_and_unavailable_team_membership() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let current_id = register_account(&store, "team-current").await;
+    let failed_id = register_account(&store, "team-failed").await;
+    let unavailable_id = register_account(&store, "team-unavailable").await;
+    store
+        .replace_provider_account_teams(current_id.clone(), ViewerTeams::none(), BASE_TIMESTAMP)
+        .await
+        .unwrap();
+    let current = FakeSource::new("team-current");
+    let failed = FakeSource::new("team-failed");
+    failed.script_teams(Err(Error::Transport { host: GITHUB_HOST.into(), username: None }));
+    let unavailable = FakeSource::new("team-unavailable");
+    unavailable.script_teams(Ok(ViewerTeamsOutcome::Unavailable(
+        PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
+    )));
+    let accounts = vec![
+        InboxAccount { id: account_id("current", &current_id), source: Ok(current) },
+        InboxAccount { id: account_id("failed", &failed_id), source: Ok(failed) },
+        InboxAccount { id: account_id("unavailable", &unavailable_id), source: Ok(unavailable) },
+    ];
+    let summary =
+        sweep_pull_request_inbox_with(&store, &gate, &accounts, &[], &clock).await.unwrap();
+    const EXPECTED_STATUSES: usize = 6;
+    assert_eq!(summary.accounts.len(), EXPECTED_STATUSES);
+    let membership = |id: &str| {
+        summary
+            .accounts
+            .iter()
+            .find(|status| status.connection_id == id)
+            .and_then(|status| status.team_membership.as_ref())
+    };
+    assert!(matches!(
+        membership("current"),
+        Some(PrTeamMembershipStatus::Current { teams: 0, .. })
+    ));
+    assert!(matches!(membership("failed"), Some(PrTeamMembershipStatus::RefreshFailed { .. })));
+    assert!(matches!(
+        membership("unavailable"),
+        Some(PrTeamMembershipStatus::Unavailable {
+            reason: PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
+        })
+    ));
+}
+
+#[tokio::test]
+async fn inbox_sweep_marks_gitlab_team_membership_unavailable_without_a_provider_call() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let gitlab_id = register_account(&store, "gitlab-account").await;
+    let gitlab = FakeSource::new_gitlab("gitlab-account");
+    gitlab.script_teams(Ok(ViewerTeamsOutcome::Available(ViewerTeams::none())));
+    let accounts = vec![InboxAccount { id: account_id("gitlab", &gitlab_id), source: Ok(gitlab) }];
+
+    let summary =
+        sweep_pull_request_inbox_with(&store, &gate, &accounts, &[], &clock).await.unwrap();
+
+    let membership = summary
+        .accounts
+        .iter()
+        .find(|status| status.connection_id == "gitlab")
+        .and_then(|status| status.team_membership.as_ref());
+    assert!(matches!(
+        membership,
+        Some(PrTeamMembershipStatus::Unavailable {
+            reason: PrTeamMembershipUnavailableReason::UnsupportedProvider,
+        })
+    ));
+    let stored = store.find_provider_account_team_refresh(gitlab_id).await.unwrap();
+    assert!(stored.is_none());
 }
 
 #[tokio::test]

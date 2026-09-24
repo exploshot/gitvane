@@ -104,3 +104,38 @@ pub enum TrackerIssueOutcome {
         reason: TrackerUnavailableReason,
     },
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum TrackerIssueListFailure {
+    SignInRequired,
+    PermissionDenied,
+    Network,
+    RateLimited,
+    InvalidResponse,
+    ConnectionUnavailable,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum TrackerIssueListOutcome {
+    Fresh {
+        issues: Vec<TrackerIssuePreview>,
+        #[serde(rename = "nextOffset")]
+        next_offset: Option<u32>,
+        #[serde(rename = "fetchedAtMillis")]
+        fetched_at_millis: u64,
+    },
+    Stale {
+        issues: Vec<TrackerIssuePreview>,
+        #[serde(rename = "nextOffset")]
+        next_offset: Option<u32>,
+        #[serde(rename = "fetchedAtMillis")]
+        fetched_at_millis: u64,
+        reason: TrackerIssueListFailure,
+    },
+    Unavailable {
+        reason: TrackerIssueListFailure,
+    },
+    MissingMapping,
+}

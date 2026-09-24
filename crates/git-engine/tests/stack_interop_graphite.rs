@@ -488,6 +488,7 @@ fn frozen_state_submitted_version_and_pull_request_info_reach_the_preview() {
 
     let preview = preview_foreign_stack_import(&request, &[], PREVIEWED_AT_UNIX_MS).unwrap();
     assert_eq!(preview.frozen_branches, [BRANCH_B]);
+    assert_eq!(preview.stacks[1].frozen_branches, [BRANCH_B]);
     assert_eq!(
         preview.binding_hints,
         [StackImportBindingHint {
@@ -500,6 +501,7 @@ fn frozen_state_submitted_version_and_pull_request_info_reach_the_preview() {
     let plan =
         confirm_foreign_stack_import(&request, &[], &preview, &[], IMPORTED_AT_UNIX_MS).unwrap();
     assert_eq!(plan.imported_stacks.len(), 2);
+    assert_eq!(plan.imported_stacks[1].frozen_branches, [BRANCH_B]);
 
     std::fs::remove_file(git_dir(&fixture).join(PULL_REQUEST_INFO_FILE)).unwrap();
     let rejection = stack_rejection(

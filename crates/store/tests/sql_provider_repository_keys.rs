@@ -11,6 +11,7 @@ const OTHER_FULL_PATH: &str = "exploshot/other-repo";
 const SINGLE_ROW: usize = 1;
 const STORED_ROWS: usize = 2;
 const OVERFLOW_ROWS: usize = 1;
+const SECOND_ACCOUNT_SEED: &str = "c4";
 
 fn seeded_account(connection: &mut SqliteConnection) -> RecordId {
     let account = provider_account();
@@ -147,4 +148,36 @@ fn listing_provider_repositories_signals_page_overflow() {
         population.last().cloned(),
         "the truncated page must keep the ordered prefix"
     );
+}
+
+#[test]
+fn batch_full_path_lookup_reaches_beyond_the_repository_list_page() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let account_id = seeded_account(&mut connection);
+    let mut second_account = provider_account();
+    second_account.id = seeded_id(SECOND_ACCOUNT_SEED);
+    second_account.remote_account_id = "second-account".to_string();
+    store::upsert_provider_account(&mut connection, &second_account)
+        .expect("second provider account written");
+
+    let page_rows = usize::try_from(PROVIDER_REPOSITORY_LIST_LIMIT).expect("page limit");
+    let row_count = page_rows + OVERFLOW_ROWS;
+    insert_raw_repositories(&mut connection, &account_id, 1..=row_count);
+    let population = stored_full_paths(&mut connection, &account_id);
+    assert_eq!(population.len(), row_count, "the target must be beyond the list page");
+    let target = format!("account/repo-{row_count:06}");
+    assert_eq!(population.last(), Some(&target));
+
+    let accounts = [account_id.clone(), second_account.id];
+    assert_eq!(accounts.len(), STORED_ROWS, "the lookup must span multiple accounts");
+    let matches = store::find_provider_repositories_by_accounts_and_full_path(
+        &mut connection,
+        &accounts,
+        &target,
+    )
+    .expect("batched full path lookup");
+    assert_eq!(matches.len(), SINGLE_ROW, "only the account owning the target may match");
+    assert_eq!(matches[0].provider_account_id, account_id);
+    assert_eq!(matches[0].full_path, target);
 }

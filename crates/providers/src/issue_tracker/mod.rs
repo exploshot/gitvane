@@ -22,7 +22,10 @@ use crate::wire;
 use reqwest::{header::AUTHORIZATION, redirect::Policy, Client, Response, StatusCode};
 use serde_json::Value;
 use shared_errors::{Error, Result};
-use shared_types::{TrackerConnection, TrackerIssueOutcome, TrackerUnavailableReason};
+use shared_types::{
+    TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerIssuePreview,
+    TrackerUnavailableReason,
+};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -32,6 +35,8 @@ const MAX_RESPONSE_BYTES: usize = 262_144;
 const TIMEOUT_SECONDS: u64 = 15;
 const CONCURRENT_REQUEST_LIMIT: usize = 3;
 const ISSUE_FIELDS: &str = "idReadable,summary,resolved,project(shortName,name,iconUrl),customFields(name,value(name,login,fullName,avatarUrl,color(background)))";
+pub const ISSUE_PAGE_SIZE: usize = 20;
+pub const ISSUE_MAX_OFFSET: u32 = 1_000;
 static REQUEST_LIMIT: Semaphore = Semaphore::const_new(CONCURRENT_REQUEST_LIMIT);
 
 pub struct TrackerClient {
@@ -42,7 +47,89 @@ pub struct TrackerClient {
     asset_generation: assets::AssetGeneration,
 }
 
+pub enum TrackerIssueFetch {
+    Page { issues: Vec<TrackerIssuePreview>, has_more: bool },
+    Failed(TrackerIssueListFailure),
+}
+
 impl TrackerClient {
+    pub async fn assigned_open_issues(
+        &self,
+        project_key: &str,
+        offset: u32,
+    ) -> Result<TrackerIssueFetch> {
+        validate_prefix(project_key)?;
+        if offset > ISSUE_MAX_OFFSET || !offset.is_multiple_of(ISSUE_PAGE_SIZE as u32) {
+            return Err(config::invalid("invalid issue tracker page offset"));
+        }
+        let _permit = REQUEST_LIMIT
+            .acquire()
+            .await
+            .map_err(|_| failure("issue tracker request capacity unavailable"))?;
+        let url = self.connection.endpoint("api/issues")?;
+        let query = format!("in: {project_key} for: me #Unresolved");
+        let top = (ISSUE_PAGE_SIZE + 1).to_string();
+        let skip = offset.to_string();
+        let response = match self
+            .client
+            .get(url)
+            .header(AUTHORIZATION, self.token.bearer_header_value()?)
+            .query(&[
+                ("fields", ISSUE_FIELDS),
+                ("query", query.as_str()),
+                ("$top", top.as_str()),
+                ("$skip", skip.as_str()),
+            ])
+            .send()
+            .await
+        {
+            Ok(response) => response,
+            Err(_) => return Ok(TrackerIssueFetch::Failed(TrackerIssueListFailure::Network)),
+        };
+        let failure = match response.status() {
+            StatusCode::OK => None,
+            StatusCode::UNAUTHORIZED => Some(TrackerIssueListFailure::SignInRequired),
+            StatusCode::FORBIDDEN => Some(TrackerIssueListFailure::PermissionDenied),
+            StatusCode::TOO_MANY_REQUESTS => Some(TrackerIssueListFailure::RateLimited),
+            _ => Some(TrackerIssueListFailure::ConnectionUnavailable),
+        };
+        if let Some(reason) = failure {
+            return Ok(TrackerIssueFetch::Failed(reason));
+        }
+        let value = match read_body(response).await {
+            Ok(value) => value,
+            Err(reason) => {
+                return Ok(TrackerIssueFetch::Failed(match reason {
+                    TrackerUnavailableReason::Network => TrackerIssueListFailure::Network,
+                    _ => TrackerIssueListFailure::InvalidResponse,
+                }))
+            }
+        };
+        let parsed = (|| {
+            let rows = wire::root_list(&value, "issues")?;
+            if rows.len() > ISSUE_PAGE_SIZE + 1 {
+                return Err(wire::rejected("issues"));
+            }
+            let mut seen = std::collections::HashSet::new();
+            let mut issues = Vec::new();
+            for row in rows.iter().take(ISSUE_PAGE_SIZE) {
+                let issue_id = wire::text(row, "idReadable")?;
+                let issue = parser::parse_issue_preview(&self.connection, &issue_id, row)?;
+                if issue.project.key != project_key
+                    || issue.resolved_at_millis.is_some()
+                    || !seen.insert(issue_id)
+                {
+                    return Err(wire::rejected("issues"));
+                }
+                issues.push(issue);
+            }
+            Ok::<_, Error>((issues, rows.len() > ISSUE_PAGE_SIZE))
+        })();
+        match parsed {
+            Ok((issues, has_more)) => Ok(TrackerIssueFetch::Page { issues, has_more }),
+            Err(_) => Ok(TrackerIssueFetch::Failed(TrackerIssueListFailure::InvalidResponse)),
+        }
+    }
     pub fn new(connection: ValidatedTrackerConnection, token: ApiToken) -> Result<Self> {
         let client = transport_builder()
             .build()

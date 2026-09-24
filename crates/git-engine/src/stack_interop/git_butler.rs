@@ -1,5 +1,5 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Component, Path, PathBuf};
 
 use git2::{ErrorCode, Repository};
 use rusqlite::Connection;
@@ -16,6 +16,7 @@ use super::{
     FOREIGN_STACK_MAX_STACKS,
 };
 use crate::repository::git_err;
+use crate::validation::nearest_existing_ancestor;
 
 pub(crate) const TOOL_LABEL: &str = "GitButler";
 
@@ -101,6 +102,8 @@ const TOO_MANY_BRANCHES_REASON: &str =
     "GitButler metadata lists more branches than the import bound";
 const NOT_IN_WORKSPACE: i64 = 0;
 const IN_WORKSPACE: i64 = 1;
+const INVALID_STORAGE_PATH_REASON: &str =
+    "GitButler storagePath resolves outside repository metadata";
 
 struct ColumnShape(&'static str, &'static str, bool, i64);
 
@@ -120,8 +123,7 @@ struct StackMeta {
 }
 
 pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
-    refuse_relocated_storage(git)?;
-    let database_path = git.commondir().join(STORAGE_DIR).join(DATABASE_FILE);
+    let (database_path, location) = database_location(git)?;
     if !entry_present(&database_path)? {
         return Ok(None);
     }
@@ -138,7 +140,7 @@ pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
     Ok(Some(ForeignRead {
         detection: ForeignStackDetection {
             tool: TOOL,
-            location: LOCATION.to_string(),
+            location,
             format: FORMAT.to_string(),
             version: SUPPORTED_USER_VERSION.to_string(),
         },
@@ -147,16 +149,64 @@ pub(crate) fn read(git: &Repository) -> Result<Option<ForeignRead>, Error> {
     }))
 }
 
-fn refuse_relocated_storage(git: &Repository) -> Result<(), Error> {
+fn database_location(git: &Repository) -> Result<(PathBuf, String), Error> {
+    let root = git.commondir().canonicalize().map_err(|err| Error::Repo {
+        operation: OPERATION,
+        path: Some(git.commondir().to_path_buf()),
+        detail: err.to_string(),
+    })?;
     let config = git.config().map_err(|err| git_err(OPERATION, err))?;
     for key in STORAGE_PATH_KEYS {
         match config.get_entry(key) {
-            Ok(_) => return Err(schema_unsupported(TOOL, key)),
+            Ok(entry) => {
+                let value = bounded_text(
+                    entry.value().map_err(|err| git_err(OPERATION, err))?.to_string(),
+                )?;
+                let configured = Path::new(&value);
+                if value.is_empty()
+                    || configured.components().any(|component| {
+                        !matches!(
+                            component,
+                            Component::Normal(_) | Component::RootDir | Component::CurDir
+                        )
+                    })
+                {
+                    return Err(invalid_storage_path());
+                }
+                let storage = if configured.is_absolute() {
+                    configured.to_path_buf()
+                } else {
+                    root.join(configured)
+                };
+                if !storage.starts_with(&root) {
+                    return Err(invalid_storage_path());
+                }
+                let ancestor = nearest_existing_ancestor(&storage)?;
+                let canonical = ancestor.canonicalize().map_err(|err| Error::Repo {
+                    operation: OPERATION,
+                    path: Some(ancestor),
+                    detail: err.to_string(),
+                })?;
+                if !canonical.starts_with(&root) {
+                    return Err(invalid_storage_path());
+                }
+                let relative = storage.strip_prefix(&root).map_err(|_| invalid_storage_path())?;
+                let location = relative
+                    .join(DATABASE_FILE)
+                    .to_str()
+                    .ok_or_else(invalid_storage_path)?
+                    .to_string();
+                return Ok((storage.join(DATABASE_FILE), location));
+            }
             Err(err) if err.code() == ErrorCode::NotFound => {}
             Err(err) => return Err(git_err(OPERATION, err)),
         }
     }
-    Ok(())
+    Ok((root.join(STORAGE_DIR).join(DATABASE_FILE), LOCATION.to_string()))
+}
+
+fn invalid_storage_path() -> Error {
+    Error::Validation { reason: INVALID_STORAGE_PATH_REASON.to_string() }
 }
 
 fn ensure_idle(database_path: &Path) -> Result<(), Error> {

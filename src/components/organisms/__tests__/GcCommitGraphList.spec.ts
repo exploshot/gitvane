@@ -1,6 +1,7 @@
 import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
+import { createPinia, setActivePinia } from 'pinia'
 
 import { GRAPH_HOVER_DELAY_MS } from '@/constants/graphWorkspace'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
@@ -39,6 +40,7 @@ class RecordingResizeObserver {
 }
 
 beforeEach(() => {
+  setActivePinia(createPinia())
   observers.length = 0
   vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(VIEWPORT_HEIGHT_PX)
   vi.stubGlobal('ResizeObserver', RecordingResizeObserver)

@@ -8,6 +8,7 @@ import {
   setPrInboxLastUsedFilter,
   sweepPullRequestInbox,
   upsertSavedPrInboxFilter,
+  PR_INBOX_LIST_LIMIT,
 } from '@/api/pullRequestInbox'
 import { rankPullRequestInbox } from '@/api/reviewAnalysis'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
@@ -15,7 +16,6 @@ import {
   PR_INBOX_COPY,
   PR_INBOX_DEFAULT_BUCKET,
   PR_INBOX_FIRST_SORT_ORDER,
-  PR_INBOX_LIST_LIMIT,
   PR_INBOX_POLL,
   PR_INBOX_SERVER_STAMPED_AT,
   PR_INBOX_SORT_ORDER_STEP,
@@ -28,6 +28,7 @@ import type {
   PrInboxFilter,
   PrInboxPage,
   PrInboxRow,
+  PrInboxSyncSummary,
   RankedInboxRow,
   SavedPrInboxFilterDto,
 } from '@/types/generated/bindings'
@@ -55,6 +56,7 @@ interface PullRequestInboxState {
   rejectedFilterCount: number
   rankedRows: RankedInboxRow[]
   rankingError: string | null
+  lastSyncSummary: PrInboxSyncSummary | null
 }
 
 export const EMPTY_PR_INBOX_FILTER: PrInboxFilter = { query: null, includeDrafts: true }
@@ -114,6 +116,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
     rejectedFilterCount: 0,
     rankedRows: [],
     rankingError: null,
+    lastSyncSummary: null,
   }),
   getters: {
     page(state): PrInboxPage | null {
@@ -136,7 +139,13 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       return result
     },
     accountStatuses(): PrInboxAccountStatus[] {
-      return this.page?.accounts ?? []
+      const memberships = new Map<string, PrInboxAccountStatus['teamMembership']>(
+        this.lastSyncSummary?.accounts.map((status) => [status.connectionId, status.teamMembership] as const) ?? [],
+      )
+      return (this.page?.accounts ?? []).map((status) => ({
+        ...status,
+        teamMembership: memberships.get(status.connectionId) ?? status.teamMembership,
+      }))
     },
     reconnectAccounts(): PrInboxAccountStatus[] {
       const seen = new Set<string>()
@@ -223,8 +232,9 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       if (this.syncing) return
       this.syncing = true
       this.syncError = null
+      this.lastSyncSummary = null
       try {
-        await sweepPullRequestInbox()
+        this.lastSyncSummary = await sweepPullRequestInbox()
       } catch (reason: unknown) {
         this.syncError = message(reason)
       } finally {

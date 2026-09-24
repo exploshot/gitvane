@@ -553,6 +553,7 @@ pub fn stack_with_import_to_dto(with_import: store::StackWithImport) -> Result<D
             .into_iter()
             .map(stored_native_chain_override_to_dto)
             .collect(),
+        frozen_branches: stack.frozen_branches,
     })
 }
 
@@ -653,6 +654,7 @@ pub fn stack_to_stored(
         nodes,
         edges,
         native_chain_overrides,
+        frozen_branches: stack.frozen_branches.clone(),
         created_at_unix_ms,
         updated_at_unix_ms,
     })

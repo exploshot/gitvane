@@ -137,6 +137,8 @@ pub struct Stack {
     pub nodes: Vec<StackNode>,
     pub edges: Vec<StackEdge>,
     pub native_chain_overrides: Vec<StackNativeChainOverride>,
+    #[serde(default)]
+    pub frozen_branches: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -855,6 +857,7 @@ pub enum StackRestorePointRefusal {
     TipDiverged,
     CheckoutStale,
     CheckoutStaleUnrefreshable,
+    CheckoutMissing,
     AlreadyApplied,
 }
 

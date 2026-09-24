@@ -177,7 +177,8 @@ fn submission_push_remote(
         match providers::parse_remote_repository_identity(&remote.sanitized_url) {
             Ok(identity)
                 if repositories.values().all(|bound| {
-                    bound.host == identity.host() && bound.full_path == identity.full_path()
+                    bound.host == identity.host()
+                        && bound.full_path.eq_ignore_ascii_case(&identity.full_path())
                 }) =>
             {
                 matches.push(remote.name.clone())

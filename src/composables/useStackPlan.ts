@@ -30,7 +30,7 @@ import type {
   StackRestorePoint,
   StackSyntheticAnchorVerdict,
 } from '@/types/generated/bindings'
-import { STACK_RESTORE_POINT_REFUSAL_COPY } from '@/constants/stacks'
+import { STACK_PROVISIONAL_VERDICTS, STACK_RESTORE_POINT_REFUSAL_COPY } from '@/constants/stacks'
 
 const REF_HEADS_PREFIX = 'refs/heads/'
 
@@ -68,7 +68,9 @@ export function isStack(value: unknown): value is Stack {
     typeof value.trunkBranch === 'string' && typeof value.schemaVersion === 'number' &&
     isStackProvenance(value.provenance) &&
     Array.isArray(value.nodes) && value.nodes.every(isStackNode) &&
-    Array.isArray(value.edges) && value.edges.every(isStackEdge)
+    Array.isArray(value.edges) && value.edges.every(isStackEdge) &&
+    (value.frozenBranches === undefined ||
+      (Array.isArray(value.frozenBranches) && value.frozenBranches.every((branch) => typeof branch === 'string')))
 }
 
 export function isStackList(value: unknown): value is Stack[] {
@@ -309,8 +311,20 @@ export function affectedRefForBranch(preview: StackPreview, branchName: string):
   return preview.affectedRefs.find((ref) => stackRefToBranchName(ref.refName) === branchName) ?? null
 }
 
+export function isProvisionalBranch(preview: StackPreview, branchName: string): boolean {
+  return STACK_PROVISIONAL_VERDICTS.has(verdictForBranch(preview, branchName))
+}
+
+function movingRefs(preview: StackPreview): StackPreview['affectedRefs'] {
+  return preview.affectedRefs.filter((ref) => ref.proposedOid !== null && ref.proposedOid !== ref.currentOid)
+}
+
+function settledMovingRefs(preview: StackPreview): StackPreview['affectedRefs'] {
+  return movingRefs(preview).filter((ref) => !isProvisionalBranch(preview, stackRefToBranchName(ref.refName)))
+}
+
 export function stackPreviewMovingRefCount(preview: StackPreview): number {
-  return preview.affectedRefs.filter((ref) => ref.proposedOid !== null && ref.proposedOid !== ref.currentOid).length
+  return movingRefs(preview).length
 }
 
 export function stackPreviewHasConflicts(preview: StackPreview): boolean {
@@ -324,11 +338,7 @@ export interface StackNextSteps {
 }
 
 export function computeStackNextSteps(stack: Stack, preview: StackPreview): StackNextSteps {
-  const movedBranches = new Set(
-    preview.affectedRefs
-      .filter((ref) => ref.proposedOid !== null && ref.proposedOid !== ref.currentOid)
-      .map((ref) => stackRefToBranchName(ref.refName)),
-  )
+  const movedBranches = new Set(settledMovingRefs(preview).map((ref) => stackRefToBranchName(ref.refName)))
   const pushBranches = stack.nodes
     .filter((node) => movedBranches.has(node.branchName) && node.providerBinding !== null)
     .map((node) => node.branchName)

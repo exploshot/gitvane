@@ -30,6 +30,8 @@ const commands = vi.hoisted(() => ({
   setBranchUpstream: vi.fn(),
   deleteRemoteBranch: vi.fn(),
   openChangeRequestInBrowser: vi.fn(),
+  checkStartPullRequest: vi.fn(),
+  startPullRequestInBrowser: vi.fn(),
   createTag: vi.fn(),
   applyPatch: vi.fn(),
   getCommitIdentity: vi.fn(),
@@ -130,6 +132,11 @@ beforeEach(() => {
   commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: COMPLETED_HISTORY_EDIT })
   commands.deleteRemoteBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'topic', deletedRemoteOid: remoteBranch.targetSha } })
   commands.openChangeRequestInBrowser.mockResolvedValue({ status: 'ok', data: null })
+  commands.checkStartPullRequest.mockResolvedValue({ status: 'error', error: {
+    code: 'pull_request_start_refused', message: 'Remote is not linked',
+    refusal: { kind: 'pullRequestStart', reason: 'remoteNotLinked' },
+  } })
+  commands.startPullRequestInBrowser.mockResolvedValue({ status: 'ok', data: null })
   commands.setBranchUpstream.mockResolvedValue({ status: 'ok', data: null })
   commands.renameBranch.mockResolvedValue({ status: 'ok', data: null })
   commands.createTag.mockResolvedValue({ status: 'ok', data: { tagName: 'v1', tagOid: 't1', targetOid: 'a1b2c3', annotated: false } })
@@ -154,8 +161,9 @@ function mountRow(branch: BranchRef) {
   return mount(GcExplorerRefRow, { props: { branch }, global: { stubs: { teleport: true } } })
 }
 
-async function openMenu(branch: BranchRef) {
+async function openMenu(branch: BranchRef, remoteUrl = 'https://github.com/group/repo.git') {
   const wrapper = mountRow(branch)
+  useRepositoryStore().remoteEntries = [{ name: 'origin', sanitizedUrl: remoteUrl }]
   await wrapper.get('[data-ui="explorer-ref"]').trigger('contextmenu', { clientX: 20, clientY: 20 })
   await nextTick()
   const items = wrapper.findAll('[role="menuitem"]')
@@ -538,6 +546,81 @@ describe('Set Upstream', () => {
 
 
 describe('Remote branch actions', () => {
+  const START_REQUEST = {
+    repoPath: REPO_PATH, remoteRefName: remoteBranch.fullName, expectedOid: remoteBranch.targetSha,
+  }
+
+  it.each(['gitHub', 'gitLab'] as const)('starts a %s pull request with exact IPC arguments', async kind => {
+    useProvidersStore().accounts = [{ ...providerAccount, kind }]
+    commands.checkStartPullRequest.mockResolvedValueOnce({ status: 'ok', data: null })
+    const { wrapper } = await openMenu(remoteBranch)
+    await flushPromises()
+    const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
+    expect(action.attributes('disabled')).toBeUndefined()
+    expect(commands.checkStartPullRequest).toHaveBeenCalledTimes(1)
+    expect(commands.checkStartPullRequest).toHaveBeenCalledWith(START_REQUEST)
+    await action.trigger('click')
+    await flushPromises()
+    expect(commands.startPullRequestInBrowser).toHaveBeenCalledTimes(1)
+    expect(commands.startPullRequestInBrowser).toHaveBeenCalledWith(START_REQUEST)
+  })
+
+  it.each([
+    ['gitHub', 'https://ghe.example.com/group/repo.git', CONTEXT_MENU_COPY.unavailable.githubEnterpriseStartPr],
+    ['gitLab', 'https://gitlab.example.com/group/repo.git', CONTEXT_MENU_COPY.unavailable.selfHostedStartPr],
+  ] as const)('disables %s self-hosted start with its named reason', async (kind, remoteUrl, reason) => {
+    useProvidersStore().accounts = [{ ...providerAccount, kind, deployment: 'selfHosted' }]
+    commands.checkStartPullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'pull_request_start_refused', message: 'Unsupported provider host',
+      refusal: { kind: 'pullRequestStart', reason: 'unsupportedHost' },
+    } })
+    const { wrapper } = await openMenu(remoteBranch, remoteUrl)
+    await flushPromises()
+    const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
+    expect(action.attributes('disabled')).toBeDefined()
+    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text'))).toContain(reason)
+    expect(commands.startPullRequestInBrowser).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['https://gitlab.example.com/group/repo.git', [{ ...providerAccount, kind: 'gitHub', deployment: 'selfHosted' }], CONTEXT_MENU_COPY.unavailable.selfHostedStartPr],
+    ['https://ghe.example.com/group/repo.git', [providerAccount], CONTEXT_MENU_COPY.unavailable.githubEnterpriseStartPr],
+    ['https://bitbucket.org/group/repo.git', [{ ...providerAccount, deployment: 'selfHosted' }], CONTEXT_MENU_COPY.unavailable.unsupportedProviderHost],
+  ] as const)('uses the selected remote host for the unavailable reason', async (remoteUrl, accounts, expected) => {
+    useProvidersStore().accounts = [...accounts]
+    commands.checkStartPullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'pull_request_start_refused', message: 'Unsupported provider host',
+      refusal: { kind: 'pullRequestStart', reason: 'unsupportedHost' },
+    } })
+    const { wrapper } = await openMenu(remoteBranch, remoteUrl)
+    await flushPromises()
+    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text'))).toContain(expected)
+  })
+
+  it('asks for a connected account before starting a pull request', async () => {
+    const { wrapper } = await openMenu(remoteBranch)
+    await flushPromises()
+    const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
+    expect(action.attributes('disabled')).toBeDefined()
+    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text')))
+      .toContain(CONTEXT_MENU_COPY.unavailable.connectProviderAccount)
+    expect(commands.checkStartPullRequest).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a start pull request refusal in the row error', async () => {
+    useProvidersStore().accounts = [providerAccount]
+    commands.checkStartPullRequest.mockResolvedValueOnce({ status: 'ok', data: null })
+    commands.startPullRequestInBrowser.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'pull_request_start_refused', message: 'Default branch disappeared',
+      refusal: { kind: 'pullRequestStart', reason: 'missingDefaultBranch' },
+    } })
+    const { wrapper } = await openMenu(remoteBranch)
+    await flushPromises()
+    await itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName)).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe('Default branch disappeared')
+  })
+
   async function readyMenu() {
     useProvidersStore().accounts = [providerAccount]
     commands.resolveRemoteBranchReview.mockResolvedValue({ status: 'ok', data: { kind: 'resolved', review: {

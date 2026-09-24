@@ -1,4 +1,5 @@
 pub mod branch_hygiene_commands;
+pub mod branch_integration_commands;
 pub mod dependency_insights_commands;
 pub mod desktop_workers;
 pub mod error;
@@ -29,6 +30,13 @@ pub mod saved_pr_view_commands;
 pub mod stack_commands;
 pub mod stack_submission;
 
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+struct PrInboxBindingConstants {
+    changed_event: &'static str,
+    list_limit: u32,
+}
+
 pub fn specta_typescript_config() -> specta_typescript::Typescript {
     specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number)
 }
@@ -43,6 +51,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             issue_tracker_commands::put_issue_tracker_binding,
             issue_tracker_commands::remove_issue_tracker_binding,
             issue_tracker_commands::get_issue_tracker_preview,
+            issue_tracker_commands::list_assigned_issue_tracker_issues,
             issue_tracker_commands::get_issue_tracker_asset,
             issue_tracker_commands::open_issue_tracker_issue,
             provider_commands::connect_provider,
@@ -140,6 +149,8 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::push_branch,
             ipc::delete_remote_branch,
             provider_commands::open_change_request_in_browser,
+            provider_commands::check_start_pull_request,
+            provider_commands::start_pull_request_in_browser,
             ipc::pull_branch,
             ipc::get_repository_status,
             ipc::get_repository_change_token,
@@ -257,6 +268,17 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             branch_hygiene_commands::classify_branch_hygiene,
             branch_hygiene_commands::remove_branch_and_worktree,
             branch_hygiene_commands::undo_branch_removal,
+            branch_integration_commands::preview_branch_integration,
+            branch_integration_commands::list_branch_integration_sessions,
+            branch_integration_commands::list_branch_integration_moved_commits,
+            branch_integration_commands::integrate_branches,
+            branch_integration_commands::get_branch_integration_conflicts,
+            branch_integration_commands::resolve_branch_integration_conflicts,
+            branch_integration_commands::continue_branch_integration_merge,
+            branch_integration_commands::abort_branch_integration_merge,
+            branch_integration_commands::continue_branch_integration_rebase,
+            branch_integration_commands::abort_branch_integration_rebase,
+            branch_integration_commands::undo_branch_integration,
             dependency_insights_commands::analyze_dependencies,
             dependency_insights_commands::get_dependency_insight,
             dependency_insights_commands::compare_dependencies,
@@ -265,6 +287,13 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             dependency_insights_commands::scan_dependencies_online,
         ])
         .events(tauri_specta::collect_events![])
+        .constant(
+            "PR_INBOX_CONSTANTS",
+            PrInboxBindingConstants {
+                changed_event: shared_types::pull_request_inbox::PR_INBOX_CHANGED_EVENT,
+                list_limit: shared_types::pull_request_inbox::PR_INBOX_LIST_LIMIT,
+            },
+        )
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()
         .typ::<shared_types::remote_connect::RemoteConnectionCatalog>()
         .typ::<shared_types::remote_connect::RemoteConnectIntent>()
@@ -286,6 +315,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<shared_types::TrackerConnection>()
         .typ::<shared_types::RepositoryTrackerBinding>()
         .typ::<shared_types::TrackerIssueOutcome>()
+        .typ::<shared_types::TrackerIssueListOutcome>()
         .typ::<shared_types::repository_configuration::EffectiveConfiguration>()
         .typ::<shared_types::repository_configuration::ResolutionContext>()
         .typ::<shared_types::Stack>()

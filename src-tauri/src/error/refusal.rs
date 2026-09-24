@@ -40,11 +40,17 @@ pub enum IpcRefusal {
     BranchUpstream {
         reason: IpcBranchUpstreamRefusal,
     },
+    BranchIntegration {
+        reason: IpcBranchIntegrationRefusal,
+    },
     ReviewCapture {
         reason: IpcReviewCaptureRefusal,
     },
     ReviewRepository {
         reason: IpcReviewRepositoryRefusal,
+    },
+    PullRequestStart {
+        reason: IpcPullRequestStartRefusal,
     },
     ReviewOrderRules {
         table_source: IpcReviewOrderRuleSource,
@@ -456,12 +462,14 @@ pub enum IpcStackRefusal {
     RestackExternalSecondaryUnresolved,
     RestackPreviewStale,
     CheckedOutBranchDirty,
+    CheckedOutBranchMissing,
     RestackNodeNotPaused,
     RestackResolutionUnfinished,
     RestackOperationFinished,
     RestackPauseHeadMoved,
     RestackBackupMissing,
     RestackBackupDiverged,
+    RestackCarriedBranchAdvanced,
     ForkNotAncestorOfParentTip,
     ReparentSelfLoop,
     ReparentTargetBranchEmpty,
@@ -580,6 +588,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::CheckedOutBranchDirty { .. } => {
                 Self::CheckedOutBranchDirty
             }
+            shared_errors::StackRejection::CheckedOutBranchMissing { .. } => {
+                Self::CheckedOutBranchMissing
+            }
             shared_errors::StackRejection::RestackNodeNotPaused { .. } => {
                 Self::RestackNodeNotPaused
             }
@@ -597,6 +608,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             }
             shared_errors::StackRejection::RestackBackupDiverged { .. } => {
                 Self::RestackBackupDiverged
+            }
+            shared_errors::StackRejection::RestackCarriedBranchAdvanced { .. } => {
+                Self::RestackCarriedBranchAdvanced
             }
             shared_errors::StackRejection::ForkNotAncestorOfParentTip { .. } => {
                 Self::ForkNotAncestorOfParentTip
@@ -909,6 +923,68 @@ pub enum IpcWorktreeRefusal {
     OccupiedByAgent,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcPullRequestStartRefusal {
+    DisconnectedAccount,
+    RemoteNotLinked,
+    UnsupportedHost,
+    MissingDefaultBranch,
+    DefaultBranch,
+    StaleRemoteBranch,
+}
+
+impl From<&shared_errors::PullRequestStartRejection> for IpcPullRequestStartRefusal {
+    fn from(reason: &shared_errors::PullRequestStartRejection) -> Self {
+        match reason {
+            shared_errors::PullRequestStartRejection::DisconnectedAccount => {
+                Self::DisconnectedAccount
+            }
+            shared_errors::PullRequestStartRejection::RemoteNotLinked => Self::RemoteNotLinked,
+            shared_errors::PullRequestStartRejection::UnsupportedHost => Self::UnsupportedHost,
+            shared_errors::PullRequestStartRejection::MissingDefaultBranch => {
+                Self::MissingDefaultBranch
+            }
+            shared_errors::PullRequestStartRejection::DefaultBranch => Self::DefaultBranch,
+            shared_errors::PullRequestStartRejection::StaleRemoteBranch => Self::StaleRemoteBranch,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcBranchIntegrationRefusal {
+    InvalidPair,
+    Stale,
+    NonFastForward,
+    CheckedOutElsewhere,
+    DirtyTarget,
+    DirtySource,
+    Locked,
+    MergeCommitReplay,
+    Empty,
+}
+
+impl From<&shared_errors::BranchIntegrationRejection> for IpcBranchIntegrationRefusal {
+    fn from(reason: &shared_errors::BranchIntegrationRejection) -> Self {
+        match reason {
+            shared_errors::BranchIntegrationRejection::InvalidPair => Self::InvalidPair,
+            shared_errors::BranchIntegrationRejection::Stale { .. } => Self::Stale,
+            shared_errors::BranchIntegrationRejection::NonFastForward { .. } => {
+                Self::NonFastForward
+            }
+            shared_errors::BranchIntegrationRejection::CheckedOutElsewhere { .. } => {
+                Self::CheckedOutElsewhere
+            }
+            shared_errors::BranchIntegrationRejection::DirtyTarget { .. } => Self::DirtyTarget,
+            shared_errors::BranchIntegrationRejection::DirtySource { .. } => Self::DirtySource,
+            shared_errors::BranchIntegrationRejection::Locked { .. } => Self::Locked,
+            shared_errors::BranchIntegrationRejection::MergeCommitReplay => Self::MergeCommitReplay,
+            shared_errors::BranchIntegrationRejection::Empty => Self::Empty,
+        }
+    }
+}
+
 pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
         shared_errors::Error::SavedPrView { reason } => {
@@ -941,6 +1017,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         shared_errors::Error::ReviewRepository { reason } => {
             Some(IpcRefusal::ReviewRepository { reason: reason.into() })
         }
+        shared_errors::Error::PullRequestStart { reason } => {
+            Some(IpcRefusal::PullRequestStart { reason: reason.into() })
+        }
         shared_errors::Error::ReviewCapture { reason } => {
             Some(IpcRefusal::ReviewCapture { reason: reason.into() })
         }
@@ -969,6 +1048,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::BranchUpstreamRefused { reason, .. } => {
             Some(IpcRefusal::BranchUpstream { reason: reason.into() })
+        }
+        shared_errors::Error::BranchIntegration { reason } => {
+            Some(IpcRefusal::BranchIntegration { reason: reason.into() })
         }
         shared_errors::Error::LeaseSettlement { .. } => None,
         _ => None,

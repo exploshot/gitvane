@@ -17,6 +17,9 @@ import type {
   BranchRemovalOutcome,
   BranchRemovalUndo,
   BranchRef,
+  BranchIntegrationOutcome,
+  BranchIntegrationPreview,
+  BranchIntegrationSession,
   CheckoutOutcome,
   CloneCancelOutcome,
   CloneStartOutcome,
@@ -41,6 +44,7 @@ import type {
   HistoryIndexStatus,
   IpcError,
   InboxRanking,
+  PrInboxAccountStatus,
   JobProgress,
   LinkedProviderRepository,
   LocalCheckDefinition,
@@ -126,6 +130,7 @@ import type {
   TrackerConnection,
   TrackerConnectOutcome,
   RepositoryTrackerBinding,
+  TrackerIssueListOutcome,
   TrackerIssueOutcome,
   WorkspaceReview,
   Worktree,
@@ -166,6 +171,7 @@ const REVIEW_SCOPE: ReviewAnalysisScope = {
 const REVIEW_MARKS: ReviewMarkSet = { current: [], olderHead: [] }
 const REVIEW_DENSITY: ReviewDensity = '1x'
 const REVIEW_EXPANDED_NODES: ReviewNodeId[] = []
+const INBOX_ACCOUNTS: PrInboxAccountStatus[] = []
 const LOCAL_PULL_REQUEST_ID: LocalPullRequestId = 'qa-local-pull-request'
 const LOCAL_PULL_REQUEST_RECORD: LocalPullRequestRecord = {
   repository_identity: 'qa-local-repository',
@@ -243,7 +249,7 @@ function stackFixture(): Stack {
     id: STACK_ID, repositoryIdentity: `${DEFAULT_PATH}/.git`, trunkBranch: MAIN_BRANCH,
     schemaVersion: 2, provenance: { kind: 'native' },
     nodes: [{ branchName: STACK_BRANCH, tipOid: HEAD_SHA, providerBinding: null }],
-    edges: [STACK_EDGE], nativeChainOverrides: [],
+    edges: [STACK_EDGE], nativeChainOverrides: [], frozenBranches: [],
   }
 }
 
@@ -281,6 +287,7 @@ function importedStackFixture(): Stack {
     },
     nodes: [{ branchName: IMPORTED_BRANCH, tipOid: HEAD_SHA, providerBinding: null }],
     edges: [{ childBranch: IMPORTED_BRANCH, parentBranch: MAIN_BRANCH, forkOid: ROOT_SHA, primary: true }],
+    frozenBranches: [IMPORTED_BRANCH],
   }
 }
 
@@ -294,7 +301,7 @@ function stackImportPreview(): StackImportPreview {
       importedStackId: IMPORTED_STACK_ID, keep: 'imported',
     }],
     bindingHints: [{ branchName: IMPORTED_BRANCH, changeRequestNumber: 42 }],
-    frozenBranches: ['wip/qa-frozen'],
+    frozenBranches: [IMPORTED_BRANCH],
   }
 }
 
@@ -698,6 +705,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   get_issue_tracker_bindings: (): RepositoryTrackerBinding[] => [],
   put_issue_tracker_binding: (): null => null,
   remove_issue_tracker_binding: (): null => null,
+  list_assigned_issue_tracker_issues: (): TrackerIssueListOutcome => ({ kind: 'fresh', issues: [], nextOffset: null, fetchedAtMillis: 0 }),
   get_issue_tracker_preview: (): TrackerIssueOutcome => ({ kind: 'notFound', connectionId: TRACKER_CONNECTION.connectionId, issueId: 'NGG-303' }),
   get_issue_tracker_asset: (): number[] => Array.from(atob(TRACKER_PNG), character => character.charCodeAt(0)),
   open_issue_tracker_issue: (): null => null,
@@ -761,10 +769,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   preview_saved_pr_view_matches: () => ({
     matched: 0, truncated: false, limit: 0,
   }),
-  sweep_pull_request_inbox: () => ({ accounts: [], changed: false }),
+  sweep_pull_request_inbox: () => ({ accounts: INBOX_ACCOUNTS, changed: false }),
   poll_pull_request_inbox: () => ({ changed: false, nextPollAfterSeconds: 60 }),
   list_pull_request_inbox: () => ({
-    bucket: 'authored', items: [], authoredCount: 0, reviewRequestedCount: 0, truncated: false, accounts: [],
+    bucket: 'authored', items: [], authoredCount: 0, reviewRequestedCount: 0, truncated: false, accounts: INBOX_ACCOUNTS,
   }),
   list_saved_pr_inbox_filters: () => ({ filters: [], rejected: [], limit: 0, truncated: false }),
   upsert_saved_pr_inbox_filter: () => ({
@@ -807,6 +815,34 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     totalUnits: null,
   }),
   list_branches: () => branches,
+  preview_branch_integration: (): BranchIntegrationPreview => ({
+    sourceRef: 'refs/heads/main', sourceOid: HEAD_SHA, candidates: [],
+  }),
+  list_branch_integration_sessions: (): BranchIntegrationSession[] => [],
+  list_branch_integration_moved_commits: (): string[] => [],
+  integrate_branches: (): BranchIntegrationOutcome => ({
+    kind: 'applied', operation: 'fastForward', branchRef: 'refs/heads/main',
+    previousOid: ROOT_SHA, resultOid: HEAD_SHA, movedCommits: 1,
+    movedCommitIds: [HEAD_SHA], undoRef: 'refs/heads/main@{1}',
+  }),
+  get_branch_integration_conflicts: (): MergeConflict[] => [],
+  resolve_branch_integration_conflicts: (): null => null,
+  continue_branch_integration_merge: (): BranchIntegrationOutcome => ({
+    kind: 'applied', operation: 'merge', branchRef: 'refs/heads/main',
+    previousOid: ROOT_SHA, resultOid: HEAD_SHA, movedCommits: 1,
+    movedCommitIds: [HEAD_SHA], undoRef: 'refs/heads/main@{1}',
+  }),
+  abort_branch_integration_merge: (): null => null,
+  continue_branch_integration_rebase: (): BranchIntegrationOutcome => ({
+    kind: 'applied', operation: 'rebase', branchRef: 'refs/heads/main',
+    previousOid: ROOT_SHA, resultOid: HEAD_SHA, movedCommits: 1,
+    movedCommitIds: [HEAD_SHA], undoRef: 'refs/heads/main@{1}',
+  }),
+  abort_branch_integration_rebase: (): null => null,
+  undo_branch_integration: (): BranchIntegrationOutcome => ({
+    kind: 'undone', branchRef: 'refs/heads/main',
+    previousOid: HEAD_SHA, resultOid: ROOT_SHA,
+  }),
   checkout_branch: (): CheckoutOutcome => ({ headOid: HEAD_SHA, branchName: MAIN_BRANCH, refusalReason: null }),
   get_commit_identity: (): null => null,
   create_commit: commitOutcome,
@@ -907,6 +943,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     general: { restoreSessionOnLaunch: false }, appearance: { density: 'comfortable' },
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
+    branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
   }),
   save_app_settings: (): null => null,
   analyze_dependencies: (args): DependencyInsightReport => dependencyInsightReport(args),
@@ -943,6 +980,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     repoPath: DEFAULT_PATH,
   }),
   open_change_request_in_browser: (): null => null,
+  check_start_pull_request: (): null => null,
+  start_pull_request_in_browser: (): null => null,
   register_window: (): null => null,
   connect: (): RemoteConnectionCatalog => ({
     schemaVersion: 0, sessionId: '', incarnation: '', daemonVersion: '', repositories: [],

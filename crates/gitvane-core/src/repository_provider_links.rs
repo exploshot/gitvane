@@ -4,7 +4,7 @@ use std::pin::Pin;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
-use shared_errors::Error;
+use shared_errors::{Error, PullRequestStartRejection};
 use shared_types::provider::ProviderRepository;
 use shared_types::{
     ForwardRepositoryLinkOutcome, ForwardRepositoryLinkResolution, LinkedProviderRepository,
@@ -91,6 +91,72 @@ pub trait RemoteBranchReviewSource<E> {
         &'a self,
         target: &'a RemoteBranchReviewProviderTarget,
     ) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>>;
+}
+
+pub trait PullRequestStartSource<E>: RemoteBranchReviewSource<E> {
+    fn start_url<'a>(
+        &'a self,
+        target: &'a RemoteBranchReviewProviderTarget,
+        source_branch: &'a str,
+    ) -> ReviewFuture<'a, String, E>;
+}
+
+fn start_refused<E: From<Error>>(reason: PullRequestStartRejection) -> E {
+    Error::PullRequestStart { reason }.into()
+}
+
+pub async fn start_pull_request_url_impl<S, E>(
+    source: &S,
+    request: ResolveRemoteBranchReviewRequest,
+    first: RemoteBranchReviewSnapshotOutcome,
+) -> Result<String, E>
+where
+    S: PullRequestStartSource<E>,
+    E: From<Error>,
+{
+    let RemoteBranchReviewSnapshotOutcome::Snapshot(first) = first else {
+        return Err(start_refused::<E>(PullRequestStartRejection::RemoteNotLinked));
+    };
+    if first.observed_oid != request.expected_oid {
+        return Err(start_refused::<E>(PullRequestStartRejection::StaleRemoteBranch));
+    }
+    let remote = providers::parse_remote_repository_identity(&first.remote_url)
+        .map_err(|_| start_refused::<E>(PullRequestStartRejection::RemoteNotLinked))?;
+    if !providers::pull_request_start::supported_cloud_host(remote.host()) {
+        return Err(start_refused::<E>(PullRequestStartRejection::UnsupportedHost));
+    }
+    let target = source.target(&first).await?.map_err(|reason| match reason {
+        RemoteBranchReviewUnavailableReason::DisconnectedAccount => {
+            start_refused::<E>(PullRequestStartRejection::DisconnectedAccount)
+        }
+        _ => start_refused::<E>(PullRequestStartRejection::RemoteNotLinked),
+    })?;
+    let url = source.start_url(&target, &first.source_branch).await?;
+    if !source.account_connected(&target).await {
+        return Err(start_refused::<E>(PullRequestStartRejection::DisconnectedAccount));
+    }
+    let second = source.snapshot(request.repo_path, first.remote_ref_name.clone()).await?;
+    let RemoteBranchReviewSnapshotOutcome::Snapshot(second) = second else {
+        return Err(start_refused::<E>(PullRequestStartRejection::StaleRemoteBranch));
+    };
+    if second.canonical_git_dir != first.canonical_git_dir
+        || second.remote_url != first.remote_url
+        || second.source_branch != first.source_branch
+        || second.observed_oid != first.observed_oid
+    {
+        return Err(start_refused::<E>(PullRequestStartRejection::StaleRemoteBranch));
+    }
+    let current = source
+        .target(&second)
+        .await?
+        .map_err(|_| start_refused::<E>(PullRequestStartRejection::RemoteNotLinked))?;
+    if current.provider_account_id != target.provider_account_id
+        || current.repository.connection_id != target.repository.connection_id
+        || current.repository.remote_id != target.repository.remote_id
+    {
+        return Err(start_refused::<E>(PullRequestStartRejection::RemoteNotLinked));
+    }
+    Ok(url)
 }
 
 fn unavailable(reason: RemoteBranchReviewUnavailableReason) -> ResolveRemoteBranchReviewResolution {
@@ -274,6 +340,8 @@ pub async fn resolve_forward_link(
 
     let mut unconnected_hosts: Vec<String> = Vec::new();
     let mut candidates: Vec<(store::RecordId, LinkedProviderRepository)> = Vec::new();
+    let mut cached_matches: Vec<(store::ProviderRepositoryRecord, LinkedProviderRepository)> =
+        Vec::new();
     for identity in &identities {
         let lookup_host = store::ProviderHost::parse(&identity.host)?;
         let accounts = store.find_provider_accounts_by_host(lookup_host).await?;
@@ -283,6 +351,14 @@ pub async fn resolve_forward_link(
             }
             continue;
         }
+        let account_ids: Vec<store::RecordId> =
+            accounts.iter().map(|account| account.id.clone()).collect();
+        let cached = store
+            .find_provider_repositories_by_accounts_and_full_path(
+                account_ids,
+                identity.full_path.clone(),
+            )
+            .await?;
         for account in accounts {
             let linked = LinkedProviderRepository {
                 provider_account_id: account.id.as_str().to_string(),
@@ -296,6 +372,17 @@ pub async fn resolve_forward_link(
                 candidates.push((account.id.clone(), linked));
             }
         }
+        for record in cached {
+            if cached_matches.iter().any(|(existing, _)| existing.id == record.id) {
+                continue;
+            }
+            let linked = LinkedProviderRepository {
+                provider_account_id: record.provider_account_id.as_str().to_string(),
+                host: identity.host.clone(),
+                full_path: record.full_path.clone(),
+            };
+            cached_matches.push((record, linked));
+        }
     }
 
     if candidates.is_empty() {
@@ -308,17 +395,6 @@ pub async fn resolve_forward_link(
 
     // see NGG-344: the cache check is mandatory on every path, single
     // candidate included, so an unverified folding never resolves silently.
-    let mut cached_matches: Vec<(store::ProviderRepositoryRecord, LinkedProviderRepository)> =
-        Vec::new();
-    for (account_id, linked) in &candidates {
-        let cached = store
-            .find_provider_repository_by_full_path(account_id.clone(), linked.full_path.clone())
-            .await?;
-        if let Some(record) = cached {
-            cached_matches.push((record, linked.clone()));
-        }
-    }
-
     let resolution = if cached_matches.len() == 1 {
         let (provider_repository, linked) = cached_matches.remove(0);
         persist_forward_link(store, canonical_git_dir, display_name, provider_repository, linked)
@@ -356,18 +432,14 @@ pub async fn resolve_reverse_link(
         return Ok(ReverseRepositoryLinkResolution::UnconnectedHost { host: reported_host });
     }
 
+    let account_ids: Vec<store::RecordId> =
+        accounts.iter().map(|account| account.id.clone()).collect();
+    let linked = store
+        .find_linked_repositories_by_accounts_and_full_path(account_ids, full_path.clone())
+        .await?;
     let mut resolved: Vec<(LinkedProviderRepository, String)> = Vec::new();
-    for account in &accounts {
-        let matching = store
-            .find_provider_repository_by_full_path(account.id.clone(), full_path.clone())
-            .await?;
-        let Some(provider_repository) = matching else { continue };
-        let link = store
-            .find_repository_provider_link_by_provider_repository(provider_repository.id.clone())
-            .await?;
-        let Some(link) = link else { continue };
+    for (provider_repository, link, repository) in linked {
         let local_repository_id = link.local_repository_id.clone();
-        let repository = store.find_repository(link.local_repository_id).await?;
         let Some(repository) = repository else {
             return Err(Error::Store {
                 operation: REVERSE_LINK_OPERATION,
@@ -377,9 +449,9 @@ pub async fn resolve_reverse_link(
         };
         resolved.push((
             LinkedProviderRepository {
-                provider_account_id: account.id.as_str().to_string(),
+                provider_account_id: provider_repository.provider_account_id.as_str().to_string(),
                 host: reported_host.clone(),
-                full_path: full_path.clone(),
+                full_path: provider_repository.full_path.clone(),
             },
             repository.canonical_git_dir.as_str().to_string(),
         ));

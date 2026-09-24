@@ -1,6 +1,6 @@
 use super::{
-    transport_builder, ApiToken, TrackerClient, ValidatedTrackerConnection, ISSUE_FIELDS,
-    MAX_RESPONSE_BYTES,
+    transport_builder, ApiToken, TrackerClient, TrackerIssueFetch, ValidatedTrackerConnection,
+    ISSUE_FIELDS, ISSUE_PAGE_SIZE, MAX_RESPONSE_BYTES,
 };
 use openssl::asn1::Asn1Time;
 use openssl::bn::BigNum;
@@ -13,7 +13,9 @@ use openssl::x509::extension::{BasicConstraints, SubjectAlternativeName};
 use openssl::x509::{X509NameBuilder, X509};
 use serde_json::json;
 use shared_errors::Error;
-use shared_types::{TrackerConnection, TrackerIssueOutcome, TrackerUnavailableReason};
+use shared_types::{
+    TrackerConnection, TrackerIssueListFailure, TrackerIssueOutcome, TrackerUnavailableReason,
+};
 use std::collections::VecDeque;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener};
@@ -362,6 +364,78 @@ async fn account_verification_uses_bound_endpoint_and_refuses_invalid_or_unauthe
     for request in requests {
         assert_request(&request, "/youtrack/api/users/me", "login");
     }
+}
+
+#[tokio::test]
+async fn assigned_open_list_uses_scoped_query_and_bounded_pagination() {
+    let rows: Vec<_> = (0..=ISSUE_PAGE_SIZE)
+        .map(|index| {
+            let mut row = issue();
+            row["idReadable"] = json!(format!("NGG-{}", index + 1));
+            row
+        })
+        .collect();
+    let server = Server::new(vec![Reply::json(200, json!(rows))]);
+    let result = server.client(true).assigned_open_issues("NGG", 20).await.unwrap();
+    assert!(
+        matches!(result, TrackerIssueFetch::Page { issues, has_more: true } if issues.len() == ISSUE_PAGE_SIZE)
+    );
+    let requests = server.captured();
+    assert_eq!(requests.len(), 1);
+    let target = requests[0].lines().next().unwrap().split_whitespace().nth(1).unwrap();
+    let url = reqwest::Url::parse(&format!("https://tracker.test{target}")).unwrap();
+    assert_eq!(url.path(), "/youtrack/api/issues");
+    let parameters: std::collections::HashMap<_, _> = url.query_pairs().collect();
+    assert_eq!(
+        parameters.get("query").map(|value| value.as_ref()),
+        Some("in: NGG for: me #Unresolved")
+    );
+    assert_eq!(parameters.get("$top").map(|value| value.as_ref()), Some("21"));
+    assert_eq!(parameters.get("$skip").map(|value| value.as_ref()), Some("20"));
+    assert!(server.client(true).assigned_open_issues("NGG OR project: OTHER", 0).await.is_err());
+    assert!(server.client(true).assigned_open_issues("NGG", 1).await.is_err());
+    assert_eq!(server.captured().len(), 1);
+}
+
+#[tokio::test]
+async fn assigned_open_list_rejects_foreign_or_resolved_rows_and_denied_access() {
+    let mut foreign = issue();
+    foreign["idReadable"] = json!("OTHER-1");
+    foreign["project"]["shortName"] = json!("OTHER");
+    let mut resolved = issue();
+    resolved["resolved"] = json!(1);
+    let server = Server::new(vec![
+        Reply::json(200, json!([foreign])),
+        Reply::json(200, json!([resolved])),
+        Reply::json(403, json!({})),
+        Reply::json(401, json!({})),
+    ]);
+    let client = server.client(true);
+    for _ in 0..2 {
+        assert!(matches!(
+            client.assigned_open_issues("NGG", 0).await.unwrap(),
+            TrackerIssueFetch::Failed(TrackerIssueListFailure::InvalidResponse)
+        ));
+    }
+    assert!(matches!(
+        client.assigned_open_issues("NGG", 0).await.unwrap(),
+        TrackerIssueFetch::Failed(TrackerIssueListFailure::PermissionDenied)
+    ));
+    assert!(matches!(
+        client.assigned_open_issues("NGG", 0).await.unwrap(),
+        TrackerIssueFetch::Failed(TrackerIssueListFailure::SignInRequired)
+    ));
+    assert_eq!(server.captured().len(), 4);
+}
+
+#[tokio::test]
+async fn assigned_open_list_reports_network_failure_without_exposing_a_page() {
+    let server = Server::new(vec![Reply::json(200, json!([issue()]))]);
+    assert!(matches!(
+        server.client(false).assigned_open_issues("NGG", 0).await.unwrap(),
+        TrackerIssueFetch::Failed(TrackerIssueListFailure::Network)
+    ));
+    assert!(server.captured().is_empty());
 }
 
 fn metadata_with_icon() -> serde_json::Value {

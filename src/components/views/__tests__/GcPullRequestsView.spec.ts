@@ -19,7 +19,7 @@ const mockCommands = vi.hoisted(() => ({
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
-  return { commands: buildIpcCommands(mockCommands) }
+  return { commands: buildIpcCommands(mockCommands), PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }
 })
 vi.mock('@/composables/usePullRequestInboxAutoRefresh', () => ({ usePullRequestInboxAutoRefresh: vi.fn() }))
 
@@ -82,5 +82,15 @@ describe('GcPullRequestsView', () => {
     expect(rows).toHaveLength(2)
     await rows.at(0)?.trigger('click')
     expect(useShellStore().activeView).toBe('review')
+  })
+
+  it('gives the inbox a single native scroll owner instead of a second one on the content wrapper', async () => {
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    const content = wrapper.get('[data-ui="provider.content"]')
+    expect(content.attributes('style')).toContain('overflow: hidden')
+    const scrollers = wrapper.findAll('.overflow-y-auto')
+    expect(scrollers).toHaveLength(1)
+    expect(scrollers.at(0)?.attributes('data-ui')).toBe('pr-inbox.scroll')
   })
 })

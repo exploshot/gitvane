@@ -59,6 +59,10 @@ const PARALLEL_BRANCHES: [(&str, &str); 2] =
     [("capture-beta", "capture-beta-top"), ("capture-alpha", "capture-alpha-top")];
 const TARGET_REF_CONFIG_KEY: &str = "gitbutler.project.targetref";
 const STORAGE_PATH_KEY: &str = "gitbutler.storagePath";
+const NIGHTLY_STORAGE_PATH_KEY: &str = "gitbutler.nightly.storagePath";
+const DEV_STORAGE_PATH_KEY: &str = "gitbutler.dev.storagePath";
+const RELOCATED_STORAGE_DIR: &str = "gitbutler-custom";
+const RELOCATED_LOCATION: &str = "gitbutler-custom/but.sqlite";
 const HEADS_COLUMNS_FOUND: &str = "vb_stack_heads columns";
 const STACKS_COLUMNS_FOUND: &str = "vb_stacks columns";
 const REVIEW_ID_COLUMN: &str = "`review_id` TEXT,";
@@ -388,17 +392,67 @@ fn column_drift_from_the_upstream_schema_is_unsupported() {
 }
 
 #[test]
-fn relocated_storage_path_is_refused_instead_of_reported_absent() {
-    let fixture = BareRemoteFixture::new("interop-butler-storage-path");
-    fixture.local.config().unwrap().set_str(STORAGE_PATH_KEY, "elsewhere").unwrap();
-    let rejection = stack_rejection(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err());
-    assert_eq!(
-        rejection,
-        StackRejection::ForeignSchemaUnsupported {
-            tool: TOOL_LABEL.to_string(),
-            found: STORAGE_PATH_KEY.to_string(),
-        }
-    );
+fn relocated_storage_paths_are_previewed_and_confirmed_without_writes() {
+    let keys = [STORAGE_PATH_KEY, NIGHTLY_STORAGE_PATH_KEY, DEV_STORAGE_PATH_KEY];
+    let mut checked = 0;
+    for (index, key) in keys.into_iter().enumerate() {
+        let fixture = BareRemoteFixture::new(&format!("interop-butler-storage-path-{index}"));
+        let lanes = lanes(&fixture);
+        write_database(&fixture, &lanes, &supported());
+        let relocated_dir = git_dir(&fixture).join(RELOCATED_STORAGE_DIR);
+        std::fs::create_dir_all(&relocated_dir).unwrap();
+        let relocated = relocated_dir.join(DATABASE_FILE);
+        std::fs::rename(database_path(&fixture), &relocated).unwrap();
+        let configured = if key == NIGHTLY_STORAGE_PATH_KEY {
+            relocated_dir.to_str().unwrap()
+        } else {
+            RELOCATED_STORAGE_DIR
+        };
+        fixture.local.config().unwrap().set_str(key, configured).unwrap();
+        let files = file_states(&[relocated]);
+        let refs = ref_snapshot(&fixture.local);
+        assert!(!refs.is_empty());
+        let detection = detect_foreign_stack(repo_path(&fixture), TOOL).unwrap().unwrap();
+        assert_eq!(detection.location, RELOCATED_LOCATION);
+        let request = request(&fixture, TOOL);
+        let preview = preview_foreign_stack_import(&request, &[], PREVIEWED_AT_UNIX_MS).unwrap();
+        assert!(!preview.stacks.is_empty());
+        assert_eq!(preview.stacks.len(), supported().stack_ids.len());
+        assert_eq!(preview.snapshot.location, RELOCATED_LOCATION);
+        let plan = confirm_foreign_stack_import(&request, &[], &preview, &[], IMPORTED_AT_UNIX_MS)
+            .unwrap();
+        assert_eq!(plan.imported_stacks.len(), preview.stacks.len());
+        assert_eq!(plan.record.snapshot.location, RELOCATED_LOCATION);
+        assert_files_unchanged(&files);
+        assert_eq!(ref_snapshot(&fixture.local), refs);
+        checked += 1;
+    }
+    assert_eq!(checked, 3);
+}
+
+#[test]
+fn storage_path_traversal_and_outside_absolute_paths_are_rejected() {
+    let fixture = BareRemoteFixture::new("interop-butler-storage-path-traversal");
+    let outside = fixture.root().join("outside");
+    let cases = ["../outside".to_string(), outside.to_str().unwrap().to_string()];
+    let mut checked = 0;
+    for value in cases {
+        fixture.local.config().unwrap().set_str(STORAGE_PATH_KEY, &value).unwrap();
+        assert_validation(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err());
+        checked += 1;
+    }
+    assert_eq!(checked, 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn storage_path_symlink_outside_repository_is_rejected() {
+    let fixture = BareRemoteFixture::new("interop-butler-storage-path-symlink");
+    let outside = fixture.root().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    std::os::unix::fs::symlink(&outside, git_dir(&fixture).join(RELOCATED_STORAGE_DIR)).unwrap();
+    fixture.local.config().unwrap().set_str(STORAGE_PATH_KEY, RELOCATED_STORAGE_DIR).unwrap();
+    assert_validation(detect_foreign_stack(repo_path(&fixture), TOOL).unwrap_err());
 }
 
 #[test]
@@ -433,6 +487,8 @@ fn frozen_stack_marks_all_its_branches_frozen_without_dropping_heads() {
     let mut frozen = preview.frozen_branches.clone();
     frozen.sort();
     assert_eq!(frozen, [BRANCH_A.to_string(), BRANCH_B.to_string()]);
+    assert_eq!(preview.stacks[0].frozen_branches.len(), frozen.len());
+    assert!(preview.stacks[1].frozen_branches.is_empty());
     assert_eq!(node_names(&preview.stacks[0]), [BRANCH_A, BRANCH_B]);
     assert_eq!(node_names(&preview.stacks[1]), [BRANCH_C]);
     assert!(preview.unimportable.iter().all(|item| item.branch_name != BRANCH_A));

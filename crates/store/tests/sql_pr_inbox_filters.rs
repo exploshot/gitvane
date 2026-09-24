@@ -385,3 +385,57 @@ fn conditional_validators_beyond_capacity_evict_the_oldest_of_their_own_scope() 
     assert_eq!(survivors.len(), 1);
     assert_eq!(survivors, vec![foreign]);
 }
+
+#[test]
+fn conditional_validators_with_equal_timestamps_use_request_key_for_load_and_eviction() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let tied_keys = [
+        format!("{PAGED_REQUEST_KEY_PREFIX}c"),
+        format!("{PAGED_REQUEST_KEY_PREFIX}a"),
+        format!("{PAGED_REQUEST_KEY_PREFIX}b"),
+    ];
+    for request_key in &tied_keys {
+        let record = validator(ACCOUNT_SCOPE, request_key, FIRST_ETAG, BASE_TIMESTAMP);
+        assert_eq!(
+            store::upsert_conditional_validator(&mut connection, &record).expect("seeded"),
+            0
+        );
+    }
+    let loaded =
+        store::load_conditional_validators(&mut connection, ACCOUNT_SCOPE).expect("loaded");
+    assert!(!loaded.is_empty());
+    assert_eq!(loaded.len(), tied_keys.len());
+    let loaded_keys: Vec<_> = loaded.iter().map(|record| record.request_key()).collect();
+    assert_eq!(loaded_keys, [tied_keys[1].as_str(), tied_keys[2].as_str(), tied_keys[0].as_str()]);
+
+    for index in tied_keys.len()..MAX_CONDITIONAL_VALIDATORS {
+        let record = validator(
+            ACCOUNT_SCOPE,
+            &format!("{PAGED_REQUEST_KEY_PREFIX}{index}"),
+            FIRST_ETAG,
+            BASE_TIMESTAMP + 1,
+        );
+        assert_eq!(
+            store::upsert_conditional_validator(&mut connection, &record).expect("filled"),
+            0
+        );
+    }
+    let overflow = validator(
+        ACCOUNT_SCOPE,
+        &format!("{PAGED_REQUEST_KEY_PREFIX}overflow"),
+        FIRST_ETAG,
+        BASE_TIMESTAMP + 2,
+    );
+    assert_eq!(
+        store::upsert_conditional_validator(&mut connection, &overflow).expect("evicted"),
+        1
+    );
+    let survivors =
+        store::load_conditional_validators(&mut connection, ACCOUNT_SCOPE).expect("survivors");
+    assert_eq!(survivors.len(), MAX_CONDITIONAL_VALIDATORS);
+    let survivor_keys: Vec<_> = survivors.iter().map(|record| record.request_key()).collect();
+    assert!(!survivor_keys.contains(&tied_keys[1].as_str()));
+    assert!(survivor_keys.contains(&tied_keys[2].as_str()));
+    assert!(survivor_keys.contains(&tied_keys[0].as_str()));
+}

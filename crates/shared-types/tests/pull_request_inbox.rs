@@ -6,8 +6,9 @@ use shared_types::pull_request_inbox::{
 use shared_types::{
     ConditionalValidatorRecord, NormalizedPullRequest, PrInboxAccountState, PrInboxAccountStatus,
     PrInboxBucket, PrInboxFilter, PrInboxLastUsedFilter, PrInboxPage, PrInboxPollOutcome,
-    PrInboxRow, PrInboxSyncSummary, PrQuery, PrQueryState, SavedPrInboxFilterDto,
-    SavedPrViewOrigin, MAX_CONDITIONAL_VALIDATOR_BYTES,
+    PrInboxRow, PrInboxSyncSummary, PrQuery, PrQueryState, PrTeamMembershipStatus,
+    PrTeamMembershipUnavailableReason, SavedPrInboxFilterDto, SavedPrViewOrigin,
+    MAX_CONDITIONAL_VALIDATOR_BYTES,
 };
 
 const CONNECTION_ID: &str = "connection-1";
@@ -48,6 +49,7 @@ fn status(bucket: PrInboxBucket, state: PrInboxAccountState) -> PrInboxAccountSt
         bucket: Some(bucket),
         state,
         last_complete_at: Some(1_700_000_200),
+        team_membership: None,
     }
 }
 
@@ -154,6 +156,7 @@ fn sync_summary_and_poll_outcome_round_trip() {
             bucket: None,
             state: PrInboxAccountState::ReconnectRequired,
             last_complete_at: None,
+            team_membership: None,
         }],
         changed: true,
     };
@@ -171,6 +174,43 @@ fn sync_summary_and_poll_outcome_round_trip() {
     assert_eq!(wire, "{\"changed\":false,\"nextPollAfterSeconds\":60}");
     let back: PrInboxPollOutcome = serde_json::from_str(&wire).expect("deserialize outcome");
     assert_eq!(back, outcome);
+}
+
+#[test]
+fn inbox_account_team_membership_outcomes_round_trip() {
+    let outcomes = [
+        PrTeamMembershipStatus::Current { teams: 2, refreshed_at: 1_700_000_200 },
+        PrTeamMembershipStatus::RefreshFailed { detail: "offline".to_string() },
+        PrTeamMembershipStatus::Unavailable {
+            reason: PrTeamMembershipUnavailableReason::UnsupportedProvider,
+        },
+    ];
+    const EXPECTED_OUTCOMES: usize = 3;
+    assert_eq!(outcomes.len(), EXPECTED_OUTCOMES);
+    for outcome in outcomes {
+        let account = PrInboxAccountStatus {
+            team_membership: Some(outcome.clone()),
+            ..status(PrInboxBucket::ReviewRequested, PrInboxAccountState::Complete)
+        };
+        let encoded = serde_json::to_string(&account).expect("encode account");
+        assert!(encoded.contains("\"teamMembership\""));
+        let decoded: PrInboxAccountStatus = serde_json::from_str(&encoded).expect("decode account");
+        assert_eq!(decoded.team_membership, Some(outcome));
+    }
+}
+
+#[test]
+fn inbox_account_status_decodes_a_payload_missing_team_membership() {
+    let pre_ngg_388 = serde_json::json!({
+        "connectionId": CONNECTION_ID,
+        "providerAccountId": PROVIDER_ACCOUNT_ID,
+        "bucket": "authored",
+        "state": { "kind": "complete" },
+        "lastCompleteAt": 1_700_000_200,
+    });
+    let decoded: PrInboxAccountStatus =
+        serde_json::from_value(pre_ngg_388).expect("decode pre-NGG-388 account payload");
+    assert_eq!(decoded.team_membership, None);
 }
 
 fn draft_filter() -> PrInboxFilter {

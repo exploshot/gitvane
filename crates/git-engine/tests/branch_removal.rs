@@ -865,3 +865,35 @@ fn two_removals_of_the_same_branch_with_no_delay_produce_distinct_restorable_bac
     let recreated = scratch.repo.find_branch(NO_DELAY_BRANCH, git2::BranchType::Local).unwrap();
     assert_eq!(recreated.get().target(), Some(first_tip));
 }
+
+#[test]
+fn a_locked_worktree_with_a_deleted_directory_still_refuses_branch_removal() {
+    let locked = init_repo("removal-worktree-locked-missing");
+    let locked_root = root_commit(&locked.repo);
+    checkout_main(&locked, locked_root);
+    let locked_state =
+        git_engine::add_worktree(locked.path(), WORKTREE_NAME, WORKTREE_PATH, LOCKED_BRANCH)
+            .unwrap();
+    git_engine::set_worktree_lock(locked.path(), &lock_request(&locked_state.worktree.path))
+        .unwrap();
+    std::fs::remove_dir_all(&locked_state.worktree.path).unwrap();
+
+    let reason = rejection(
+        remove_branch_and_worktree(
+            locked.path(),
+            BASE_BRANCH,
+            &removal_request(LOCKED_BRANCH, locked_root, landed_verdict(locked_root)),
+        )
+        .unwrap_err(),
+    );
+
+    assert!(
+        matches!(
+            &reason,
+            BranchRemovalRejection::WorktreeLocked { branch_name, .. }
+                if branch_name == LOCKED_BRANCH
+        ),
+        "unexpected rejection: {reason:?}"
+    );
+    assert!(locked.repo.find_branch(LOCKED_BRANCH, git2::BranchType::Local).is_ok());
+}

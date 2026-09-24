@@ -131,11 +131,12 @@ const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
 // start_local_clone and start_remote_clone) is visible to this audit.
 const PATH_BEARING_FIELD_EXACT_NAMES: [&str; 4] =
     ["path", "repository_path", "worktree_path", "destination"];
+const PATH_BEARING_TUPLE_TYPE_SUFFIXES: [&str; 2] = ["Path", "Destination"];
 const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 33] = [
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -171,6 +172,11 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
     // see NGG-235: repo_path names the checkout the stack is submitted from.
     "preview_stack_submission",
     "confirm_stack_submission",
+    // see NGG-366: pause and conflict paths must match a registered
+    // worktree and rebase recovery of the admitted repo_path.
+    "resolve_branch_integration_conflicts",
+    "continue_branch_integration_rebase",
+    "abort_branch_integration_rebase",
 ];
 const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 15] = [
     "save_workspace_session",
@@ -191,9 +197,11 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 15] = [
 ];
 const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
 const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";
+const START_PULL_REQUEST_IMPL: &str = "start_pull_request_url_impl";
 const REMOTE_BRANCH_REVIEW_SNAPSHOT: &str = "snapshot_remote_branch_review";
 const REMOTE_BRANCH_REVIEW_SNAPSHOT_AT: &str = "snapshot_remote_branch_review_at";
-const RETAINED_ADMISSION_PAYLOAD_COMMANDS: [&str; 1] = [REMOTE_BRANCH_REVIEW_COMMAND];
+const RETAINED_ADMISSION_PAYLOAD_COMMANDS: [&str; 3] =
+    [REMOTE_BRANCH_REVIEW_COMMAND, "check_start_pull_request", "start_pull_request_in_browser"];
 const RETAINED_ADMISSION_PAYLOAD_COMMAND_FLOOR: usize = 1;
 // see NGG-271: paths on the remote SSH host, not the local repository the
 // grant chokepoint guards; verified against the shared trust anchor below.
@@ -214,23 +222,21 @@ const REMOTE_TRUST_ANCHOR_FUNCTION: &str = "user_known_hosts";
 const REMOTE_TRANSPORT_CONFIG_TYPE: &str = "RemoteTransportConfig";
 const REMOTE_TRANSPORT_KNOWN_HOSTS_FIELD: &str = "known_hosts";
 const REMOTE_TRANSPORT_CONSENT_FIELD: &str = "consent";
-// see NGG-346 (G6): the local clone destination is a filesystem path this
-// process itself creates; gated by an OS-native consent dialog plus a
-// canonical overlap check against the repository-grant registry, verified
-// below against the real LocalCloneRegistry::start body, not merely named.
+// see NGG-346 (G6): verify the dialog and registry gate bodies.
 const START_LOCAL_CLONE_COMMAND: &str = "start_local_clone";
 const LOCAL_CLONE_DESTINATION_PAYLOAD_COMMANDS: [&str; 1] = [START_LOCAL_CLONE_COMMAND];
 const LOCAL_CLONE_DESTINATION_PAYLOAD_COMMAND_FLOOR: usize = 1;
 const LOCAL_CLONE_SOURCE: &str = "src/local_clone.rs";
 const LOCAL_CLONE_REGISTRY_TYPE: &str = "LocalCloneRegistry";
-const LOCAL_CLONE_START_METHOD: &str = "start";
+const LOCAL_CLONE_START_METHOD: &str = "start_with_store";
+const LOCAL_CLONE_GATE_METHOD: &str = "start_inner";
 const LOCAL_CLONE_CONSENT_TYPE: &str = "LocalCloneConsent";
 const LOCAL_CLONE_CONSENT_PARAMETER: &str = "consent";
 const LOCAL_CLONE_CONSENT_DECLINED_CALL: &str = "consent_declined";
 const LOCAL_CLONE_OVERLAP_CHECK_CALL: &str = "destination_overlaps_granted_checkout";
 const LOCAL_CLONE_CONFIRM_DIALOG_CALL: &str = "confirm_local_clone_destination";
 
-const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 54] = [
+const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 56] = [
     (ENDPOINT_DISPATCH_MODULE, ENGINE_IMPORT_SITE),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "managed_request"),
     (MANAGED_REVIEW_DISPATCH_SOURCE, "open_review_root"),
@@ -248,6 +254,10 @@ const ENGINE_SITES_OUTSIDE_THE_CHOKEPOINT: [(&str, &str); 54] = [
     ("../crates/workspace-runtime/src/clone_operation.rs", "new_clone_process"),
     // see NGG-291
     ("../crates/workspace-runtime/src/clone_operation.rs", "run_clone_job"),
+    // see NGG-367
+    ("../crates/workspace-runtime/src/clone_operation.rs", "CloneJobRegistry::start_with_run"),
+    // see NGG-367
+    ("../crates/workspace-runtime/src/graph_cache.rs", "GraphCacheService::load_with"),
     // see NGG-243
     ("../crates/workspace-runtime/src/agent_leases.rs", "break_agent_lease"),
     // see NGG-243
@@ -861,8 +871,19 @@ impl EngineScan {
     fn of_body(signature: &Signature, block: &Block) -> Self {
         let mut scan =
             Self { engine_bindings: engine_typed_parameters(signature), ..Self::default() };
+        scan.scan_generic_bounds(signature);
         scan.visit_block(block);
         scan
+    }
+
+    // see NGG-367
+    fn scan_generic_bounds(&mut self, signature: &Signature) {
+        self.visit_generics(&signature.generics);
+        for input in &signature.inputs {
+            if let FnArg::Typed(pat_type) = input {
+                ArgumentPositionImplTrait { scan: &mut *self }.visit_type(&pat_type.ty);
+            }
+        }
     }
 
     fn of_signature(signature: &Signature) -> Self {
@@ -889,6 +910,16 @@ impl EngineScan {
         self.dispatches |= nested.dispatches;
         self.calls.extend(nested.calls);
         self.expanding_helpers.remove(name);
+    }
+}
+
+struct ArgumentPositionImplTrait<'a> {
+    scan: &'a mut EngineScan,
+}
+
+impl<'ast> Visit<'ast> for ArgumentPositionImplTrait<'_> {
+    fn visit_type_impl_trait(&mut self, bound: &'ast syn::TypeImplTrait) {
+        self.scan.visit_type_impl_trait(bound);
     }
 }
 
@@ -1377,14 +1408,29 @@ fn shared_type_structs() -> BTreeMap<String, Vec<SharedTypeField>> {
 
 fn path_bearing_types() -> BTreeSet<String> {
     let structs = shared_type_structs();
+    path_bearing_types_from(&structs)
+}
+
+fn path_bearing_types_from(structs: &BTreeMap<String, Vec<SharedTypeField>>) -> BTreeSet<String> {
     let mut path_bearing: BTreeSet<String> = structs
         .iter()
-        .filter(|(_, fields)| fields.iter().any(|field| is_path_bearing_field_name(&field.name)))
+        .filter(|(name, fields)| {
+            fields.iter().any(|field| is_path_bearing_field_name(&field.name))
+                || (fields.len() == 1
+                    && fields[0].name.is_empty()
+                    && fields[0].type_name.as_deref().is_some_and(|inner| {
+                        inner == "PathBuf"
+                            || (inner == "String"
+                                && PATH_BEARING_TUPLE_TYPE_SUFFIXES
+                                    .iter()
+                                    .any(|suffix| name.ends_with(suffix)))
+                    }))
+        })
         .map(|(name, _)| name.clone())
         .collect();
     loop {
         let mut grew = false;
-        for (name, fields) in &structs {
+        for (name, fields) in structs {
             if path_bearing.contains(name) {
                 continue;
             }
@@ -1401,6 +1447,59 @@ fn path_bearing_types() -> BTreeSet<String> {
         }
     }
     path_bearing
+}
+
+#[test]
+fn tuple_path_newtypes_are_classified_without_classifying_ids() {
+    let source: File = syn::parse_quote! {
+        struct CloneDestination(String);
+        struct CheckoutPath(PathBuf);
+        struct AccountId(String);
+        struct CloneRequest { destination: CloneDestination }
+        struct NestedRequest { request: CloneRequest }
+    };
+    let mut structs = SharedTypeStructs::default();
+    structs.visit_file(&source);
+    assert_eq!(structs.structs.len(), 5);
+    let actual = path_bearing_types_from(&structs.structs);
+    assert_eq!(actual.len(), 4);
+    assert_eq!(
+        actual,
+        ["CloneDestination", "CheckoutPath", "CloneRequest", "NestedRequest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    );
+    let live = path_bearing_types();
+    assert!(live.len() >= PATH_BEARING_TYPE_POPULATION_FLOOR);
+    assert!(live.contains("CloneDestination"));
+}
+
+#[test]
+fn repository_chokepoints_match_the_dispatch_module() {
+    let source = parse(ENDPOINT_DISPATCH_MODULE);
+    let candidates: BTreeSet<String> = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function)
+                if function.sig.ident.to_string().starts_with("run_")
+                    && function.sig.inputs.iter().any(|input| {
+                        matches!(
+                            input,
+                            FnArg::Typed(typed)
+                                if matches!(typed.pat.as_ref(), Pat::Ident(name)
+                                    if name.ident == REPOSITORY_PATH_PARAMETER)
+                        )
+                    }) =>
+            {
+                Some(function.sig.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!candidates.is_empty());
+    assert_eq!(candidates, CHOKEPOINTS.iter().map(|name| (*name).to_owned()).collect());
 }
 
 fn payload_path_bearing_type(
@@ -1572,6 +1671,32 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
 }
 
 #[test]
+fn branch_integration_commands_reach_their_admitted_wrappers() {
+    let universe = universe();
+    let expected = [
+        ("preview_branch_integration", "run_repository_identity_operation"),
+        ("list_branch_integration_sessions", "run_repository_identity_operation"),
+        ("list_branch_integration_moved_commits", "run_repository_identity_operation"),
+        ("integrate_branches", "run_repository_stack_mutation"),
+        ("get_branch_integration_conflicts", "run_repository_identity_operation"),
+        ("resolve_branch_integration_conflicts", "run_repository_stack_mutation"),
+        ("continue_branch_integration_merge", "run_repository_stack_mutation"),
+        ("abort_branch_integration_merge", "run_repository_stack_mutation"),
+        ("continue_branch_integration_rebase", "run_repository_stack_mutation"),
+        ("abort_branch_integration_rebase", "run_repository_stack_mutation"),
+        ("undo_branch_integration", "run_repository_stack_mutation"),
+    ];
+    assert!(universe.commands.len() >= REGISTERED_COMMAND_FLOOR);
+    for (name, wrapper) in expected {
+        let (_, block) =
+            universe.commands.get(name).expect("branch integration command registered");
+        let calls = EngineScan::of_block(block);
+        assert!(calls.calls.contains(wrapper), "{name} must use {wrapper}");
+        assert!(calls.dispatches, "{name} must retain the repository grant chokepoint");
+    }
+}
+
+#[test]
 fn payload_carried_repository_paths_are_explicitly_classified() {
     let path_bearing = path_bearing_types();
     assert!(
@@ -1714,18 +1839,23 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             .commands
             .get(name)
             .unwrap_or_else(|| panic!("{name} is not a registered command"));
+        let implementation_name = match name.as_str() {
+            REMOTE_BRANCH_REVIEW_COMMAND => REMOTE_BRANCH_REVIEW_IMPL,
+            "check_start_pull_request" | "start_pull_request_in_browser" => START_PULL_REQUEST_IMPL,
+            _ => panic!("{name} has no retained-admission implementation mapping"),
+        };
         assert!(
-            history_call_names(command).contains(REMOTE_BRANCH_REVIEW_IMPL),
-            "{name} must delegate to {REMOTE_BRANCH_REVIEW_IMPL}; a payload path cannot be \
+            history_call_names(command).contains(implementation_name),
+            "{name} must delegate to {implementation_name}; a payload path cannot be \
              treated as an opaque exception"
         );
         let implementation = helpers
-            .get(REMOTE_BRANCH_REVIEW_IMPL)
-            .unwrap_or_else(|| panic!("{REMOTE_BRANCH_REVIEW_IMPL} is not defined"));
+            .get(implementation_name)
+            .unwrap_or_else(|| panic!("{implementation_name} is not defined"));
         let calls = history_call_names(&implementation.block);
         assert!(
             calls.contains(REMOTE_BRANCH_REVIEW_SNAPSHOT),
-            "{REMOTE_BRANCH_REVIEW_IMPL} must snapshot through retained repository admission"
+            "{implementation_name} must snapshot through retained repository admission"
         );
         let snapshot = helpers
             .get(REMOTE_BRANCH_REVIEW_SNAPSHOT)
@@ -1786,11 +1916,7 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
     }
 }
 
-// see NGG-346 (G6): history_call_names only walks the given block, so the
-// command's own body cannot prove the gate inside LocalCloneRegistry::start
-// runs; this locates that method's real body in src/local_clone.rs and
-// inspects it directly, the same pattern admitted_history_status_preserves_
-// the_capability_inside_read_dispatch uses for HistoryAdmission::checkpoint.
+// see NGG-346 (G6): inspect the registry gate reached by the command.
 fn find_impl_fn<'a>(source: &'a File, self_type: &str, method: &str) -> &'a syn::ImplItemFn {
     let methods: Vec<&syn::ImplItemFn> = source
         .items
@@ -1833,7 +1959,9 @@ fn start_local_clone_routes_through_the_consent_and_overlap_gate() {
          {LOCAL_CLONE_START_METHOD}"
     );
 
-    let gate = find_impl_fn(&source, LOCAL_CLONE_REGISTRY_TYPE, LOCAL_CLONE_START_METHOD);
+    let entry = find_impl_fn(&source, LOCAL_CLONE_REGISTRY_TYPE, LOCAL_CLONE_START_METHOD);
+    assert!(history_call_names(&entry.block).contains(LOCAL_CLONE_GATE_METHOD));
+    let gate = find_impl_fn(&source, LOCAL_CLONE_REGISTRY_TYPE, LOCAL_CLONE_GATE_METHOD);
     let takes_consent = gate.sig.inputs.iter().any(|input| match input {
         FnArg::Typed(typed) => {
             let named = matches!(typed.pat.as_ref(), Pat::Ident(pattern) if pattern.ident == LOCAL_CLONE_CONSENT_PARAMETER);
@@ -1844,19 +1972,19 @@ fn start_local_clone_routes_through_the_consent_and_overlap_gate() {
     });
     assert!(
         takes_consent,
-        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_START_METHOD} must take an explicit typed \
+        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_GATE_METHOD} must take an explicit typed \
          {LOCAL_CLONE_CONSENT_TYPE} parameter named {LOCAL_CLONE_CONSENT_PARAMETER}"
     );
 
     let gate_calls = history_call_names(&gate.block);
     assert!(
         gate_calls.contains(LOCAL_CLONE_CONSENT_DECLINED_CALL),
-        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_START_METHOD} must refuse with \
+        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_GATE_METHOD} must refuse with \
          {LOCAL_CLONE_CONSENT_DECLINED_CALL} when consent was not granted"
     );
     assert!(
         gate_calls.contains(LOCAL_CLONE_OVERLAP_CHECK_CALL),
-        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_START_METHOD} must call \
+        "{LOCAL_CLONE_REGISTRY_TYPE}::{LOCAL_CLONE_GATE_METHOD} must call \
          {LOCAL_CLONE_OVERLAP_CHECK_CALL} before starting the clone job"
     );
 }
@@ -1998,6 +2126,51 @@ fn git_engine_is_named_only_inside_the_grant_chokepoint() {
         "these engine-reaching helpers are ambiguous or absent: {ambiguous:?}; this audit \
          recognises calls by name and requires exactly one definition for every helper"
     );
+}
+
+// see NGG-367
+#[test]
+fn engine_scan_attributes_generic_bounds_and_where_clauses_to_the_enclosing_fn() {
+    let source: File = match syn::parse_str(
+        r#"
+        fn where_clause_site<F>(run: F)
+        where
+            F: FnOnce(git_engine::CloneProcess),
+        {
+        }
+        fn inline_bound_site<F: FnOnce(git_engine::CloneProcess)>(run: F) {}
+        fn impl_trait_site(run: impl FnOnce(git_engine::CloneProcess)) {}
+        impl Registry {
+            fn method_site<F>(&self, run: F)
+            where
+                F: FnOnce(git_engine::CloneProcess) + Send + 'static,
+            {
+            }
+        }
+        fn forwarded_capability(credentials: std::sync::Arc<dyn git_engine::CredentialSource>) {}
+        fn engine_free<F>(run: F)
+        where
+            F: FnOnce(String),
+        {
+        }
+        "#,
+    ) {
+        Ok(source) => source,
+        Err(error) => panic!("the inline scanner fixture must parse: {error}"),
+    };
+    let file = "inline_fixture.rs";
+    let mut library = LibraryScan::default();
+    ModuleScan { file: file.to_owned(), enclosing: Vec::new(), library: &mut library }
+        .visit_file(&source);
+
+    assert_eq!(library.definitions.len(), 6, "the scanner must visit every fixture function");
+    let expected: BTreeSet<(String, String)> =
+        ["where_clause_site", "inline_bound_site", "impl_trait_site", "Registry::method_site"]
+            .into_iter()
+            .map(|function| (file.to_owned(), function.to_owned()))
+            .collect();
+    assert_eq!(library.sites.len(), 4, "expected four generic engine sites");
+    assert_eq!(library.sites, expected);
 }
 
 fn match_scrutinee_call_name(expr: &Expr) -> Option<String> {
@@ -3910,6 +4083,7 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         "no command in {ISSUE_TRACKER_COMMANDS_MODULE} delegates to a core \
          {CORE_ISSUE_TRACKER_MODULE}::*{CORE_ADMITTED_SUFFIX} function; the scan lost the commands"
     );
+    assert!(referenced.contains("list_assigned_admitted"));
     assert!(
         undispatched.is_empty(),
         "these commands hand {CORE_ISSUE_TRACKER_MODULE} an admission callback that never reaches \
@@ -4049,6 +4223,7 @@ fn stack_mutation_dispatch_retains_admission_and_exclusive_queue_fences() {
     assert!(checkpoints[0] < position("acquire"));
     assert!(checkpoints[1] > position("acquire"));
     assert!(checkpoints[1] < position("operation"));
+    assert!(stack_fence_propagates_and_retains_guard(&closures.0[0]));
 
     let wrappers = [
         (STACK_MUTATION_HELPER, REFUSING_PROPERTY),
@@ -4072,6 +4247,89 @@ fn stack_mutation_dispatch_retains_admission_and_exclusive_queue_fences() {
         delegating += 1;
     }
     assert_eq!(delegating, wrappers.len());
+}
+
+fn stack_fence_propagates_and_retains_guard(block: &Block) -> bool {
+    let statements = &block.stmts;
+    let calls: Vec<_> = statements
+        .iter()
+        .map(|statement| {
+            history_call_names(&Block {
+                brace_token: Default::default(),
+                stmts: vec![statement.clone()],
+            })
+        })
+        .collect();
+    let position = |name: &str| calls.iter().position(|found| found.contains(name));
+    let (Some(admission), Some(acquire), Some(operation)) =
+        (position("validate_repository_admission"), position("acquire"), position("operation"))
+    else {
+        return false;
+    };
+    let propagated = |statement: &syn::Stmt| match statement {
+        syn::Stmt::Expr(Expr::Try(_), _) => true,
+        syn::Stmt::Local(local) => {
+            local.init.as_ref().is_some_and(|init| matches!(init.expr.as_ref(), Expr::Try(_)))
+        }
+        _ => false,
+    };
+    if !propagated(&statements[admission]) || !propagated(&statements[acquire]) {
+        return false;
+    }
+    let drops: Vec<_> = statements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, statement)| match statement {
+            syn::Stmt::Expr(Expr::Call(call), _)
+                if called_name(&call.func).as_deref() == Some("drop")
+                    && call.args.len() == 1
+                    && matches!(&call.args[0], Expr::Path(path) if path.path.is_ident("guard")) =>
+            {
+                Some(index)
+            }
+            _ => None,
+        })
+        .collect();
+    drops.len() == 1 && drops[0] > operation
+}
+
+#[test]
+fn stack_fence_audit_rejects_ignored_errors_and_early_guard_drop() {
+    let valid: Block = syn::parse_quote!({
+        log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
+        context.checkpoint()?;
+        let guard = MutationAdmission::acquire(gate.as_ref(), Arc::clone(&admission))?;
+        MutationGuard::checkpoint(guard.as_ref())?;
+        let outcome = operation(canonical, context);
+        drop(guard);
+        outcome
+    });
+    assert!(stack_fence_propagates_and_retains_guard(&valid));
+    let ignored_admission: Block = syn::parse_quote!({
+        log_scope_result(admission.local(), scope.validate_repository_admission(&admission));
+        context.checkpoint()?;
+        let guard = MutationAdmission::acquire(gate.as_ref(), Arc::clone(&admission))?;
+        let outcome = operation(canonical, context);
+        drop(guard);
+        outcome
+    });
+    assert!(!stack_fence_propagates_and_retains_guard(&ignored_admission));
+    let ignored_guard: Block = syn::parse_quote!({
+        log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
+        let guard = MutationAdmission::acquire(gate.as_ref(), Arc::clone(&admission));
+        let outcome = operation(canonical, context);
+        drop(guard);
+        outcome
+    });
+    assert!(!stack_fence_propagates_and_retains_guard(&ignored_guard));
+    let early_drop: Block = syn::parse_quote!({
+        log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
+        let guard = MutationAdmission::acquire(gate.as_ref(), Arc::clone(&admission))?;
+        drop(guard);
+        let outcome = operation(canonical, context);
+        outcome
+    });
+    assert!(!stack_fence_propagates_and_retains_guard(&early_drop));
 }
 
 #[derive(Default)]

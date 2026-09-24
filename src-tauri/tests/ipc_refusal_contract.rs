@@ -1,10 +1,10 @@
 use ngg::error::{IpcError, IpcErrorCode};
 use serde_json::json;
-use shared_errors::{Error, StashMutationRefusal};
+use shared_errors::{BranchIntegrationRejection, Error, StashMutationRefusal};
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
-const STACK_REFUSAL_VARIANTS: usize = 87;
+const STACK_REFUSAL_VARIANTS: usize = 89;
 const STACK_SUBMISSION_REFUSAL_VARIANTS: usize = 5;
 
 fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) {
@@ -19,6 +19,42 @@ fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) 
             "refusal": { "kind": family, "reason": reason },
         })
     );
+}
+
+#[test]
+fn start_pull_request_refusals_preserve_typed_wire_shape() {
+    use shared_errors::PullRequestStartRejection as Reason;
+    let cases = [
+        (Reason::DisconnectedAccount, "disconnectedAccount"),
+        (Reason::RemoteNotLinked, "remoteNotLinked"),
+        (Reason::UnsupportedHost, "unsupportedHost"),
+        (Reason::MissingDefaultBranch, "missingDefaultBranch"),
+        (Reason::DefaultBranch, "defaultBranch"),
+        (Reason::StaleRemoteBranch, "staleRemoteBranch"),
+    ];
+    let parsed =
+        syn::parse_file(include_str!("../../crates/shared-errors/src/pull_request_start.rs"))
+            .expect("valid refusal source");
+    let population = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "PullRequestStartRejection" => {
+                Some(item.variants.len())
+            }
+            _ => None,
+        })
+        .expect("refusal enum exists");
+    assert!(population >= 5);
+    assert_eq!(cases.len(), population);
+    for (reason, wire_reason) in cases {
+        assert_mapping(
+            Error::PullRequestStart { reason },
+            IpcErrorCode::PullRequestStartRefused,
+            "pullRequestStart",
+            wire_reason,
+        );
+    }
 }
 
 fn source_variant_count(source: &str, name: &str) -> usize {
@@ -39,6 +75,52 @@ fn source_variant_count(source: &str, name: &str) -> usize {
     let count = refusal.variants.len();
     assert!(count > 0, "empty refusal enum: {name}");
     count
+}
+
+#[test]
+fn branch_integration_rejections_preserve_typed_refusals() {
+    let cases = [
+        (BranchIntegrationRejection::InvalidPair, "invalidPair"),
+        (BranchIntegrationRejection::Stale { branch_ref: "topic".into() }, "stale"),
+        (
+            BranchIntegrationRejection::NonFastForward {
+                source_ref: "topic".into(),
+                target_ref: "main".into(),
+            },
+            "nonFastForward",
+        ),
+        (
+            BranchIntegrationRejection::CheckedOutElsewhere {
+                branch_ref: "main".into(),
+                path: "/private/worktree".into(),
+            },
+            "checkedOutElsewhere",
+        ),
+        (
+            BranchIntegrationRejection::DirtyTarget { path: "/private/worktree".into() },
+            "dirtyTarget",
+        ),
+        (
+            BranchIntegrationRejection::DirtySource { path: "/private/worktree".into() },
+            "dirtySource",
+        ),
+        (BranchIntegrationRejection::Locked { branch_ref: "main".into() }, "locked"),
+        (BranchIntegrationRejection::MergeCommitReplay, "mergeCommitReplay"),
+        (BranchIntegrationRejection::Empty, "empty"),
+    ];
+    let variant_count = source_variant_count(
+        include_str!("../../crates/shared-errors/src/branch_integration.rs"),
+        "BranchIntegrationRejection",
+    );
+    assert_eq!(cases.len(), variant_count);
+    for (reason, wire) in cases {
+        assert_mapping(
+            Error::BranchIntegration { reason },
+            IpcErrorCode::BranchIntegration,
+            "branchIntegration",
+            wire,
+        );
+    }
 }
 
 fn stack_rejection_variants(source: &str) -> Vec<syn::Variant> {
@@ -801,4 +883,24 @@ fn ipc_refusal_mirrors_every_domain_rejection_variant() {
             wire_reason,
         );
     }
+}
+
+#[test]
+fn carried_branch_refusal_names_the_branch_and_serializes_only_its_discriminant() {
+    let branch_name = "private/carried";
+    let new_commit = "c".repeat(40);
+    let reason = shared_errors::StackRejection::RestackCarriedBranchAdvanced {
+        branch_name: branch_name.into(),
+        expected_oid: "e".repeat(40),
+        new_commits: vec![new_commit.clone()],
+    };
+    let message = reason.to_string();
+    assert!(message.contains(branch_name));
+    assert!(message.contains(&new_commit));
+    assert_mapping(
+        Error::Stack { reason },
+        IpcErrorCode::Stack,
+        "stack",
+        "restackCarriedBranchAdvanced",
+    );
 }

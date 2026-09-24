@@ -5,7 +5,10 @@ import { CONFLICT_COPY } from '@/constants/conflict'
 import { useConflictStore } from '@/stores/conflict'
 import type { ConflictBlob, ConflictResolution, IpcError, MergeConflict } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ getMergeConflicts: vi.fn(), resolveMergeConflicts: vi.fn() }))
+const commands = vi.hoisted(() => ({
+  getMergeConflicts: vi.fn(), resolveMergeConflicts: vi.fn(),
+  getBranchIntegrationConflicts: vi.fn(), resolveBranchIntegrationConflicts: vi.fn(),
+}))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 const REPO = '/repo'
@@ -63,6 +66,8 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: conflicts })
   commands.resolveMergeConflicts.mockResolvedValue({ status: 'ok', data: null })
+  commands.getBranchIntegrationConflicts.mockResolvedValue({ status: 'ok', data: conflicts })
+  commands.resolveBranchIntegrationConflicts.mockResolvedValue({ status: 'ok', data: null })
 })
 
 async function readyStore() {
@@ -210,6 +215,33 @@ describe('conflict store choices', () => {
 })
 
 describe('conflict store submission', () => {
+  it('routes a retained branch rebase conflict through the admitted repository', async () => {
+    const store = useConflictStore()
+    const admission = { repoPath: REPO, sourceWorktreePath: '/repo/.worktrees/source', request: null }
+    const sequencer = '/repo/.git/branch-rebase-sequencer'
+    await store.loadConflicts(sequencer, null, admission)
+    expect(store.conflicts.length).toBeGreaterThan(0)
+    expect(commands.getBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, admission.sourceWorktreePath, sequencer, null)
+    expect(commands.getMergeConflicts).not.toHaveBeenCalled()
+    resolveEverything(store)
+    await expect(store.submit()).resolves.toBe(true)
+    expect(commands.resolveBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, admission.sourceWorktreePath, sequencer, null, expect.any(Array))
+    expect(commands.resolveMergeConflicts).not.toHaveBeenCalled()
+  })
+  it('routes a temporary branch merge through the admitted repository', async () => {
+    const store = useConflictStore()
+    const request = {
+      sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+      expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'merge' as const,
+    }
+    const worktreePath = '/repo/.gitvane-integration-merged'
+    await store.loadConflicts(worktreePath, null, { repoPath: REPO, sourceWorktreePath: null, request })
+    expect(store.conflicts.length).toBeGreaterThan(0)
+    expect(commands.getBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, null, worktreePath, request)
+    resolveEverything(store)
+    await expect(store.submit()).resolves.toBe(true)
+    expect(commands.resolveBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, null, worktreePath, request, expect.any(Array))
+  })
   it('never reaches the backend with a partial resolution set', async () => {
     const store = await readyStore()
     store.chooseSide(addAdd.path, 'ours')

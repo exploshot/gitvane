@@ -63,6 +63,7 @@ const SESSION_REPOSITORY_DETAIL: &str = "rebase session belongs to another repos
 const REBASE_CAS_STEP: &str = "compare_and_swap";
 const REBASE_CHECKOUT_STEP: &str = "checkout";
 const REBASE_REFLOG: &str = "rebase: apply sequencer result [NGG-50]";
+const INVALID_REFLOG_MESSAGE_DETAIL: &str = "rebase reflog message contains a NUL byte";
 pub(crate) const RECOVERY_REF_PREFIX: &str = "refs/ngg/rebase";
 const RECOVERY_OLD_SUFFIX: &str = "original";
 const RECOVERY_NEW_SUFFIX: &str = "result";
@@ -104,6 +105,8 @@ struct RebaseSession {
     version: u32,
     #[serde(default)]
     publication_only: bool,
+    #[serde(default = "default_reflog_message")]
+    reflog_message: String,
     source_branch: String,
     phase: SessionPhase,
     source_git_dir: PathBuf,
@@ -112,6 +115,10 @@ struct RebaseSession {
     applied_step_count: u32,
     edit_commit_oid: String,
     aborted: bool,
+}
+
+fn default_reflog_message() -> String {
+    REBASE_REFLOG.to_owned()
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -166,7 +173,7 @@ pub fn parse_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebasePlan
 }
 
 pub fn execute_rebase_plan(repo_path: &str, plan: RebasePlan) -> Result<RebaseExecution, Error> {
-    execute_plan(repo_path, plan, None, false)
+    execute_plan(repo_path, plan, None, false, REBASE_REFLOG)
 }
 
 pub(crate) fn execute_pull_fast_forward(
@@ -180,7 +187,7 @@ pub(crate) fn execute_pull_fast_forward(
         head_oid: previous.to_string(),
         steps: Vec::new(),
     };
-    execute_plan(repo_path, plan, Some(branch), true)
+    execute_plan(repo_path, plan, Some(branch), true, REBASE_REFLOG)
 }
 
 fn validate_publication_plan(source: &Repository, plan: &RebasePlan) -> Result<Oid, Error> {
@@ -201,6 +208,7 @@ fn execute_plan(
     plan: RebasePlan,
     expected_branch: Option<&str>,
     publication_only: bool,
+    reflog_message: &str,
 ) -> Result<RebaseExecution, Error> {
     let source = open_repository(repo_path)?;
     let upstream = if publication_only {
@@ -217,6 +225,7 @@ fn execute_plan(
     let mut session = RebaseSession {
         version: SESSION_VERSION,
         publication_only,
+        reflog_message: reflog_message.to_owned(),
         source_branch,
         phase: if publication_only {
             SessionPhase::Complete { head_oid: upstream.to_string() }
@@ -257,7 +266,16 @@ pub(crate) fn execute_pull_rebase(
     branch: &str,
     plan: RebasePlan,
 ) -> Result<RebaseExecution, Error> {
-    match execute_plan(repo_path, plan, Some(branch), false) {
+    execute_rebase_with_reflog(repo_path, branch, plan, REBASE_REFLOG)
+}
+
+pub(crate) fn execute_rebase_with_reflog(
+    repo_path: &str,
+    branch: &str,
+    plan: RebasePlan,
+    reflog_message: &str,
+) -> Result<RebaseExecution, Error> {
+    match execute_plan(repo_path, plan, Some(branch), false, reflog_message) {
         Ok(execution) => Ok(execution),
         Err(Error::RebaseConflict { sequencer_path, .. }) => {
             let source = open_repository(repo_path)?;
@@ -437,6 +455,7 @@ pub fn cleanup_rebase_session(repo_path: &str, pause: RebasePause) -> Result<(),
     let session = read_rebase_session(&repository)?;
     validate_rebase_session(&source, &repository, &pause, &session)?;
     validate_sequencer_path(&source, &pause.sequencer_path)?;
+    remove_recovery_refs(&source, &repository)?;
     drop(repository);
     fs::remove_dir_all(&path)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
@@ -1382,6 +1401,20 @@ fn recovery_ref(repository: &Repository, suffix: &str) -> Result<String, Error> 
     Ok(format!("{RECOVERY_REF_PREFIX}/{name}/{suffix}"))
 }
 
+fn remove_recovery_refs(source: &Repository, sequencer: &Repository) -> Result<(), Error> {
+    for suffix in [RECOVERY_OLD_SUFFIX, RECOVERY_NEW_SUFFIX] {
+        let name = recovery_ref(sequencer, suffix)?;
+        match source.find_reference(&name) {
+            Ok(mut reference) => {
+                reference.delete().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?
+            }
+            Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+            Err(error) => return Err(rebase_git_error(REBASE_EXECUTE_STEP, error)),
+        }
+    }
+    Ok(())
+}
+
 fn persist_rebase_result(
     source_repository: &Repository,
     sequencer_repository: &Repository,
@@ -1455,8 +1488,15 @@ fn persist_rebase_result(
         .map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
     let result_tree =
         result_commit.tree().map_err(|err| rebase_git_error(REBASE_CHECKOUT_STEP, err))?;
+    std::ffi::CString::new(session.reflog_message.as_str())
+        .map_err(|_| rebase_error(REBASE_CAS_STEP, INVALID_REFLOG_MESSAGE_DETAIL))?;
     transaction
-        .set_target(&session.source_branch, head, Some(&result_commit.committer()), REBASE_REFLOG)
+        .set_target(
+            &session.source_branch,
+            head,
+            Some(&result_commit.committer()),
+            &session.reflog_message,
+        )
         .map_err(|err| rebase_git_error(REBASE_CAS_STEP, err))?;
     if !already_checked_out {
         match fs::symlink_metadata(source_repository.path().join(SOURCE_INDEX_LOCK)) {

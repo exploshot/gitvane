@@ -22,7 +22,7 @@ const mockCommands = vi.hoisted(() => ({
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
-  return { commands: buildIpcCommands(mockCommands) }
+  return { commands: buildIpcCommands(mockCommands), PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }
 })
 
 const ok = <T>(data: T) => ({ status: 'ok' as const, data })
@@ -48,6 +48,19 @@ beforeEach(() => {
 })
 
 describe('pull request inbox store', () => {
+  it('retains the sweep team outcome after the account page reloads', async () => {
+    const status = inboxAccountStatus({ teamMembership: { kind: 'refreshFailed', detail: 'offline' } })
+    mockCommands.sweepPullRequestInbox.mockResolvedValue(ok({ accounts: [status], changed: false }))
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [
+      inboxAccountStatus({ state: { kind: 'complete' } }),
+    ])))
+    const store = usePullRequestInboxStore()
+    await store.sweep()
+    expect(store.lastSyncSummary?.accounts).toHaveLength(1)
+    expect(store.accountStatuses).toHaveLength(1)
+    expect(store.accountStatuses[0]?.teamMembership).toEqual(status.teamMembership)
+  })
+
   it('ranks only rows represented by the current filtered page and retains unranked rows', async () => {
     const rankedFirst = inboxRow(1)
     const first = { ...rankedFirst, connectionId: 'github|reconnected-account-1' }
@@ -84,7 +97,7 @@ describe('pull request inbox store', () => {
   })
 
   it('reloads account status after an unchanged sweep so a new failure becomes visible', async () => {
-    const complete: PrInboxPage['accounts'] = [{ connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'complete' }, lastCompleteAt: 1 }]
+    const complete: PrInboxPage['accounts'] = [{ connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'complete' }, lastCompleteAt: 1, teamMembership: null }]
     const failed: PrInboxPage['accounts'] = [{ ...complete[0], state: { kind: 'failed', reason: 'authentication' } }]
     mockCommands.listPullRequestInbox.mockResolvedValueOnce(ok(inboxPage('authored', [inboxRow(1)], complete)))
     const store = usePullRequestInboxStore()
@@ -201,10 +214,10 @@ describe('pull request inbox store', () => {
 
   it('reports one reconnect row per restored but disconnected account', async () => {
     const accounts: PrInboxPage['accounts'] = [
-      { connectionId: 'github|stale', providerAccountId: null, bucket: 'authored', state: { kind: 'reconnectRequired' }, lastCompleteAt: null },
-      { connectionId: 'github|stale', providerAccountId: null, bucket: 'reviewRequested', state: { kind: 'reconnectRequired' }, lastCompleteAt: null },
-      { connectionId: 'gitlab|stale', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null },
-      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'failed', reason: 'rateLimited' }, lastCompleteAt: 1 },
+      { connectionId: 'github|stale', providerAccountId: null, bucket: 'authored', state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
+      { connectionId: 'github|stale', providerAccountId: null, bucket: 'reviewRequested', state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
+      { connectionId: 'gitlab|stale', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
+      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'failed', reason: 'rateLimited' }, lastCompleteAt: 1, teamMembership: null },
     ]
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [inboxRow(1)], accounts)))
     const store = usePullRequestInboxStore()
@@ -216,8 +229,8 @@ describe('pull request inbox store', () => {
 
   it('keeps incomplete account status scoped to the selected bucket', async () => {
     const accounts: PrInboxPage['accounts'] = [
-      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null },
-      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'reviewRequested', state: { kind: 'neverSynced' }, lastCompleteAt: null },
+      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null, teamMembership: null },
+      { connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'reviewRequested', state: { kind: 'neverSynced' }, lastCompleteAt: null, teamMembership: null },
     ]
     mockCommands.listPullRequestInbox.mockImplementation(async (request: { bucket: 'authored' | 'reviewRequested' }) =>
       ok(inboxPage(request.bucket, [], accounts)))

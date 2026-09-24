@@ -22,7 +22,7 @@ const commands = vi.hoisted(() => ({
   listRemoteDirectory: vi.fn(), prepareRemoteDeploymentConsent: vi.fn(), grantRemoteDeploymentConsent: vi.fn(),
   startRemoteClone: vi.fn(), cancelRemoteClone: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 const navigationMock = vi.hoisted(() => ({ openPath: vi.fn() }))
 vi.mock('@/composables/useRepositoryNavigation', () => ({ useRepositoryNavigation: () => navigationMock }))
 

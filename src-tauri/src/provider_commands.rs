@@ -31,7 +31,8 @@ use providers::transport::{
 use shared_errors::Error;
 use shared_types::provider::*;
 use shared_types::{
-    RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewResolution, WorkspaceReview,
+    RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
+    ResolveRemoteBranchReviewResolution, WorkspaceReview,
 };
 use tauri::State;
 
@@ -1275,6 +1276,40 @@ async fn open_change_request_in_browser_impl(
     let url = core::change_request_browser_url_impl(state, connection_id, remote_id, number)
         .await
         .map_err(IpcError::from)?;
+    tauri_plugin_opener::open_url(url, None::<&str>)
+        .map_err(|_| Error::Ipc { detail: BROWSER_REVIEW_OPEN_FAILED.to_owned() })?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn check_start_pull_request(
+    request: ResolveRemoteBranchReviewRequest,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<(), IpcError> {
+    crate::repository_provider_link_commands::start_pull_request_url_impl(
+        store.inner(),
+        &provider,
+        request,
+    )
+    .await?;
+    Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn start_pull_request_in_browser(
+    request: ResolveRemoteBranchReviewRequest,
+    store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
+) -> Result<(), IpcError> {
+    let url = crate::repository_provider_link_commands::start_pull_request_url_impl(
+        store.inner(),
+        &provider,
+        request,
+    )
+    .await?;
     tauri_plugin_opener::open_url(url, None::<&str>)
         .map_err(|_| Error::Ipc { detail: BROWSER_REVIEW_OPEN_FAILED.to_owned() })?;
     Ok(())

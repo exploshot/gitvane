@@ -2,7 +2,9 @@ use std::sync::Arc;
 
 use gitvane_core::issue_trackers::{self, TrackerPersistence};
 use shared_errors::Error;
-use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerIssueOutcome};
+use shared_types::{
+    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListOutcome, TrackerIssueOutcome,
+};
 use tauri::State;
 
 use crate::error::IpcError;
@@ -168,6 +170,26 @@ pub async fn get_issue_tracker_preview(
         repo_path,
         connection_id,
         issue_id,
+        admitted_bindings,
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_assigned_issue_tracker_issues(
+    repo_path: String,
+    connection_id: String,
+    project_key: String,
+    offset: u32,
+    service: State<'_, Arc<TrackerService>>,
+) -> Result<TrackerIssueListOutcome, IpcError> {
+    issue_trackers::list_assigned_admitted(
+        &service,
+        repo_path,
+        connection_id,
+        project_key,
+        offset,
         admitted_bindings,
     )
     .await

@@ -10,7 +10,10 @@ destination=
 for argument do
 	destination=$argument
 done
-root=${destination%/*}
+case "$destination" in
+	*/*) root=${destination%/*} ;;
+	*) root=. ;;
+esac
 if [ -z "$root" ] || [ ! -d "$root" ]; then
 	exit "$missing_root_exit"
 fi

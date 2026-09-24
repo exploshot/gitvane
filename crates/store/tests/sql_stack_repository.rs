@@ -98,6 +98,7 @@ fn writing_and_loading_a_dag_round_trips_every_field() {
         vec![stack_edge("left", "base", true), stack_edge("right", "base", true)],
     );
     record.native_chain_overrides = vec![stack_native_chain_override("left", "right")];
+    record.frozen_branches = vec!["left".to_string()];
 
     store::write_stack(&mut connection, &record).expect("stack written");
     let mut loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
@@ -120,6 +121,7 @@ fn writing_and_loading_a_dag_round_trips_every_field() {
     let mut expected_overrides = record.native_chain_overrides.clone();
     expected_overrides.sort_by(|a, b| a.fork_branch.cmp(&b.fork_branch));
     assert_eq!(loaded.native_chain_overrides, expected_overrides);
+    assert_eq!(loaded.frozen_branches, record.frozen_branches);
 
     assert_eq!(loaded.id, record.id);
     assert_eq!(loaded.repository_identity, record.repository_identity);

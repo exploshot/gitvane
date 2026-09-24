@@ -2,6 +2,8 @@ use std::any::Any;
 use std::cell::Cell;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+#[cfg(feature = "test-support")]
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -155,6 +157,8 @@ thread_local! {
 pub struct SqlStore {
     sender: mpsc::Sender<Job>,
     queued: Arc<AtomicU32>,
+    #[cfg(feature = "test-support")]
+    dispatched_round_trips: AtomicU64,
 }
 
 struct QueueSlot {
@@ -267,7 +271,12 @@ fn start_store(
         receiver,
         WorkerState { connection: Some(connection), path, closed: false, schema_policy },
     )?;
-    Ok(SqlStore { sender, queued: Arc::new(AtomicU32::new(0)) })
+    Ok(SqlStore {
+        sender,
+        queued: Arc::new(AtomicU32::new(0)),
+        #[cfg(feature = "test-support")]
+        dispatched_round_trips: AtomicU64::new(0),
+    })
 }
 
 fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Result<()> {
@@ -284,6 +293,11 @@ fn spawn_worker(mut receiver: mpsc::Receiver<Job>, mut state: WorkerState) -> Re
 }
 
 impl SqlStore {
+    #[cfg(feature = "test-support")]
+    pub fn dispatched_round_trips(&self) -> u64 {
+        self.dispatched_round_trips.load(Ordering::SeqCst)
+    }
+
     pub async fn list_local_check_definitions(
         &self,
         repository_identity: LocalRepositoryIdentity,
@@ -593,6 +607,38 @@ impl SqlStore {
             store::find_provider_repository_by_full_path(
                 connection,
                 &provider_account_id,
+                &full_path,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_provider_repositories_by_accounts_and_full_path(
+        &self,
+        provider_account_ids: Vec<RecordId>,
+        full_path: String,
+    ) -> Result<Vec<ProviderRepositoryRecord>> {
+        self.call(move |connection| {
+            store::find_provider_repositories_by_accounts_and_full_path(
+                connection,
+                &provider_account_ids,
+                &full_path,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_linked_repositories_by_accounts_and_full_path(
+        &self,
+        provider_account_ids: Vec<RecordId>,
+        full_path: String,
+    ) -> Result<
+        Vec<(ProviderRepositoryRecord, RepositoryProviderLinkRecord, Option<RepositoryRecord>)>,
+    > {
+        self.call(move |connection| {
+            store::find_linked_repositories_by_accounts_and_full_path(
+                connection,
+                &provider_account_ids,
                 &full_path,
             )
         })
@@ -1511,17 +1557,25 @@ impl SqlStore {
     }
 
     fn dispatch(&self, job: Job) -> Result<()> {
+        #[cfg(feature = "test-support")]
+        self.dispatched_round_trips.fetch_add(1, Ordering::SeqCst);
         match self.sender.try_send(job) {
             Ok(()) => Ok(()),
-            Err(mpsc::error::TrySendError::Full(_)) => Err(Error::SchedulerSaturated {
-                queued: self.queued.load(Ordering::SeqCst),
-                capacity: SQL_WORKER_QUEUE_CAPACITY,
-            }),
-            Err(mpsc::error::TrySendError::Closed(_)) => Err(sql_failure(
-                DISPATCH_OPERATION,
-                SQL_DATABASE_SUBJECT,
-                WORKER_STOPPED.to_string(),
-            )),
+            Err(dispatch_error) => {
+                #[cfg(feature = "test-support")]
+                self.dispatched_round_trips.fetch_sub(1, Ordering::SeqCst);
+                match dispatch_error {
+                    mpsc::error::TrySendError::Full(_) => Err(Error::SchedulerSaturated {
+                        queued: self.queued.load(Ordering::SeqCst),
+                        capacity: SQL_WORKER_QUEUE_CAPACITY,
+                    }),
+                    mpsc::error::TrySendError::Closed(_) => Err(sql_failure(
+                        DISPATCH_OPERATION,
+                        SQL_DATABASE_SUBJECT,
+                        WORKER_STOPPED.to_string(),
+                    )),
+                }
+            }
         }
     }
 }

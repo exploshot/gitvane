@@ -8,10 +8,17 @@ import { CONFLICT_COPY, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_STEP } from '@/const
 import type { ConflictChoiceKind } from '@/constants/conflict'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
-import type { ConflictResolution, IpcError, MergeConflict } from '@/types/generated/bindings'
+import type { BranchIntegrationRequest, ConflictResolution, IpcError, MergeConflict } from '@/types/generated/bindings'
+
+interface ConflictAdmission {
+  repoPath: string
+  sourceWorktreePath: string | null
+  request: BranchIntegrationRequest | null
+}
 
 interface ConflictTabState {
   repoPath: string | null
+  admission: ConflictAdmission | null
   loadState: ConflictLoadState
   conflicts: MergeConflict[]
   error: IpcError | null
@@ -44,6 +51,7 @@ interface ConflictStoreState extends ConflictTabState, ConflictTabHandles {
 function initialTabState(): ConflictTabState {
   return {
     repoPath: null,
+    admission: null,
     loadState: 'idle',
     conflicts: [],
     error: null,
@@ -64,6 +72,7 @@ function initialTabHandles(): ConflictTabHandles {
 function snapshotTabState(source: ConflictTabState): ConflictTabState {
   return {
     repoPath: source.repoPath,
+    admission: source.admission,
     loadState: source.loadState,
     conflicts: source.conflicts,
     error: source.error,
@@ -216,6 +225,7 @@ export const useConflictStore = defineStore('conflict', {
       if (tab === null) return
       ++tab.handles.generation
       tab.state.repoPath = null
+      tab.state.admission = null
       tab.state.loadState = 'idle'
       tab.state.conflicts = []
       tab.state.error = null
@@ -244,7 +254,8 @@ export const useConflictStore = defineStore('conflict', {
         ? selected
         : first === undefined ? null : first.path
     },
-    async loadConflicts(repoPath: string, tabId: TabId | null = null): Promise<void> {
+    async loadConflicts(repoPath: string, tabId: TabId | null = null,
+      admission: ConflictAdmission | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
@@ -255,6 +266,7 @@ export const useConflictStore = defineStore('conflict', {
         tab.handles.draftChoices[previousRepoPath] = { ...tab.state.choices }
       }
       tab.state.repoPath = repoPath
+      tab.state.admission = admission
       tab.state.loadState = 'loading'
       tab.state.error = null
       tab.state.submitError = null
@@ -265,7 +277,9 @@ export const useConflictStore = defineStore('conflict', {
         tab.state.choices = { ...(tab.handles.draftChoices[repoPath] ?? {}) }
       }
       try {
-        const result = await commands.getMergeConflicts(repoPath)
+        const result = admission === null
+          ? await commands.getMergeConflicts(repoPath)
+          : await commands.getBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, admission.request)
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.generation) return
         if (result.status === 'error') {
@@ -372,6 +386,7 @@ export const useConflictStore = defineStore('conflict', {
       const tab = this.resolveTab(scope)
       if (tab === null || tab.state.submitting) return false
       const repoPath = tab.state.repoPath
+      const admission = tab.state.admission
       const resolutions = resolutionsOf(tab.state)
       if (repoPath === null || tab.state.loadState !== 'ready'
         || tab.state.conflicts.length === EMPTY_COUNT || resolutions.length !== tab.state.conflicts.length) {
@@ -385,7 +400,9 @@ export const useConflictStore = defineStore('conflict', {
       tab.state.submitting = true
       tab.state.submitError = null
       try {
-        const result = await commands.resolveMergeConflicts(repoPath, resolutions)
+        const result = admission === null
+          ? await commands.resolveMergeConflicts(repoPath, resolutions)
+          : await commands.resolveBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, admission.request, resolutions)
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.generation || repoPath !== live.state.repoPath) return false
         if (result.status === 'error') {
@@ -393,7 +410,7 @@ export const useConflictStore = defineStore('conflict', {
           return false
         }
         live.state.submitting = false
-        await this.loadConflicts(repoPath, scope)
+        await this.loadConflicts(repoPath, scope, admission)
         return true
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)

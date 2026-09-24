@@ -1,4 +1,5 @@
 import { CONFLICT_COPY } from '@/constants/conflict'
+import { ISSUE_INTAKE_COPY } from '@/constants/issueTracker'
 import { REBASE_COPY } from '@/constants/rebase'
 import { REPOSITORY_PULL_REQUESTS_PANEL_COPY } from '@/constants/repositoryPullRequestsPanel'
 import type { IconName } from '@/constants/shell'
@@ -104,6 +105,7 @@ export const REPOSITORY_SURFACES = [
   { id: 'conflicts', label: CONFLICT_COPY.heading, icon: 'warning' },
   { id: 'compare', label: 'Compare revisions', icon: 'file' },
   { id: 'pullRequests', label: REPOSITORY_PULL_REQUESTS_PANEL_COPY.heading, icon: 'pullRequests' },
+  { id: 'issues', label: ISSUE_INTAKE_COPY.navigation, icon: 'pullRequests' },
   { id: 'stacks', label: STACK_COPY.heading, icon: 'branch' },
 ] as const satisfies readonly { id: string; label: string; icon: IconName }[]
 

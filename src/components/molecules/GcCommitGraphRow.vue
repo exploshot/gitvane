@@ -11,6 +11,7 @@ import { graphRefEntries, graphRefIdentity } from '@/composables/useGraphRefMenu
 import type { GraphRefAnchor, GraphRefEntry, GraphRefRequest, GraphRefViewport, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import { refLabel, refTone } from '@/composables/useRefTone'
 import { relativeShort } from '@/composables/useRelativeTime'
+import { useStartPullRequest } from '@/composables/useStartPullRequest'
 import { signatureLabel } from '@/composables/useSignature'
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH, COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { COMMIT_ACTION_IDS, isEmittedCommitAction } from '@/constants/commitActions'
@@ -174,6 +175,8 @@ function onRowClick(event: MouseEvent): void {
 
 const { labels: menuLabels, unavailable } = CONTEXT_MENU_COPY
 const primaryRef = computed(() => props.refs[0] ?? null)
+const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() =>
+  props.refs.find(branch => branch.kind === 'remoteBranch') ?? primaryRef.value))
 const pinnedHere = computed(() => primaryRef.value !== null && primaryRef.value.fullName === props.pinnedRef)
 
 function commitActions(): ContextMenuAction[] {
@@ -194,7 +197,8 @@ function commitActions(): ContextMenuAction[] {
     menuItem(COMMIT_ACTION_IDS.drop, menuLabels.dropCommit, true),
     menuItem(COMMIT_ACTION_IDS.moveDown, menuLabels.moveCommitDown),
     menuSeparator('separator-review'),
-    disabledItem('pull-request', menuLabels.startPullRequest, unavailable.providerIntegration),
+    conditionalItem(startPullRequest.reason.value === null, 'pull-request', menuLabels.startPullRequest,
+      startPullRequest.reason.value ?? unavailable.remoteNotLinked),
     disabledItem('explain', menuLabels.explainBranchChanges, unavailable.aiReview),
     menuSeparator('separator-view'),
     menuItem(COMMIT_ACTION_IDS.compare, menuLabels.compareWithWorkingDirectory),
@@ -206,6 +210,7 @@ function commitActions(): ContextMenuAction[] {
 }
 
 async function chooseCommitAction(action: string): Promise<void> {
+  if (action === 'pull-request') { await startPullRequest.open(); return }
   if (action === COMMIT_ACTION_IDS.select) { emit('select', props.commit.sha); return }
   if (action === COMMIT_ACTION_IDS.copySha) { await navigator.clipboard.writeText(props.commit.sha); return }
   if (!isEmittedCommitAction(action)) return
@@ -246,6 +251,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 <template>
   <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected"
     :actions="commitActions()" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
+    @open="startPullRequest.check()" @close="startPullRequest.close()"
     class="graph-hover-row grid items-center border-b border-bd2 text-gc-12"
     :style="{ gridTemplateColumns: graphGridTemplate(widths), height: `${COMMIT_ROW_HEIGHT_PX}px` }"
     @mouseenter="emit('hover', commit.sha)" @mouseleave="emit('hover', null); issueText?.leave($event)" @click="onRowClick" @contextmenu="issueText?.dismiss()" @select="chooseCommitAction">
@@ -256,7 +262,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
         :aria-label="GRAPH_REF_MENU_COPY.trigger(entries.length)"
         class="flex min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
         @click="onTriggerClick" @keydown="onTriggerKeydown" @focus="onTriggerFocus" @blur="hoverBlocked = false" @mouseenter="onTriggerEnter" @mouseleave="onTriggerLeave">
-        <span v-for="branch in refs.slice(0, GRAPH_REF_PREVIEW_LIMIT)" :key="branch.fullName" class="min-w-0 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" /></span>
+        <span v-for="branch in refs.slice(0, GRAPH_REF_PREVIEW_LIMIT)" :key="branch.fullName" class="min-w-0 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" /></span>
         <span v-if="refs.length > GRAPH_REF_PREVIEW_LIMIT" class="shrink-0 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - GRAPH_REF_PREVIEW_LIMIT) }}</span>
       </button>
     </span>
@@ -275,5 +281,9 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
     <GcGraphRefMenu v-if="menuOpen" ref="menuRef" :entries="entries" :anchor="anchor" :viewport="viewport"
       :pending="refActionPending" :error="refActionError" :menu-id="menuId"
       @act="onAct" @hover-enter="clearCloseTimer(); emit('hover', commit.sha)" @hover-leave="scheduleClose(); emit('hover', null)" />
+    <span v-if="startPullRequest.error.value !== null" role="alert" data-ui="start-pr.error"
+      class="fixed bottom-4 right-4 z-50 max-w-sm rounded-gc-6 bg-elev px-gc-8 py-gc-6 text-red">
+      {{ startPullRequest.error.value }}
+    </span>
   </GcContextMenu>
 </template>

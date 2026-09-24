@@ -1,5 +1,7 @@
 use shared_errors::Error;
 use shared_types::{JobId, JobPhase};
+#[cfg(unix)]
+use std::os::fd::OwnedFd;
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -9,12 +11,66 @@ use workspace_runtime::repository_scope::{
 };
 
 const DEADLINE: Duration = Duration::from_secs(10);
+#[cfg(unix)]
+const GRANT_BLOCK_CHECK: Duration = Duration::from_millis(50);
 
 fn enroll(scope: &RepositoryScope, path: &Path) -> String {
     let identity = repository_identity_from_directory(path).unwrap();
     let recorded = identity.as_str().to_owned();
     scope.grant_repository_identity(identity, path, GrantSource::UserDialog).unwrap();
     recorded
+}
+
+#[cfg(unix)]
+#[test]
+fn clone_spawn_guard_blocks_a_new_overlapping_grant_until_released() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().canonicalize().unwrap();
+    let destination = parent.join("clone");
+    let parent_fd: OwnedFd = std::fs::File::open(&parent).unwrap().into();
+    let scope = Arc::new(RepositoryScope::default());
+    let guard = scope.guard_clone_destination(&destination, &parent_fd).unwrap();
+    let (attempted, ready) = std::sync::mpsc::channel();
+    let (completed, result) = std::sync::mpsc::channel();
+    let worker_scope = Arc::clone(&scope);
+    let worker_parent = parent.clone();
+    let worker = std::thread::spawn(move || {
+        let identity = repository_identity_from_directory(&worker_parent).unwrap();
+        attempted.send(()).unwrap();
+        let outcome = worker_scope.grant_repository_identity(
+            identity,
+            &worker_parent,
+            GrantSource::UserDialog,
+        );
+        completed.send(outcome).unwrap();
+    });
+    ready.recv_timeout(DEADLINE).unwrap();
+    assert!(result.recv_timeout(GRANT_BLOCK_CHECK).is_err());
+    drop(guard);
+    result.recv_timeout(DEADLINE).unwrap().unwrap();
+    worker.join().unwrap();
+    let expected_grants = 1;
+    assert_eq!(scope.list().unwrap().len(), expected_grants);
+    assert!(matches!(
+        scope.guard_clone_destination(&destination, &parent_fd),
+        Err(Error::RemoteClone { .. })
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn clone_spawn_guard_refuses_a_parent_replaced_after_open() {
+    let root = tempfile::tempdir().unwrap();
+    let parent = root.path().join("parent");
+    std::fs::create_dir(&parent).unwrap();
+    let parent_fd: OwnedFd = std::fs::File::open(&parent).unwrap().into();
+    std::fs::rename(&parent, root.path().join("moved")).unwrap();
+    std::fs::create_dir(&parent).unwrap();
+    let scope = RepositoryScope::default();
+    assert!(matches!(
+        scope.guard_clone_destination(&parent.join("clone"), &parent_fd),
+        Err(Error::RemoteClone { .. })
+    ));
 }
 
 #[test]

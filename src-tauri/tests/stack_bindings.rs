@@ -92,7 +92,11 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             .to_string()
     };
     let expectations: [(&str, &[&str], &[&str]); 15] = [
-        ("IpcStackRefusal", &["\"reparentEdgeMismatch\""], &[]),
+        (
+            "IpcStackRefusal",
+            &["\"reparentEdgeMismatch\"", "\"restackCarriedBranchAdvanced\""],
+            &["\"RestackCarriedBranchAdvanced\""],
+        ),
         (
             "StackStepAction",
             &[
@@ -205,6 +209,7 @@ fn stack_contract_exports_camel_case_dag_types_once() {
                 "\"operationInFlight\"",
                 "\"checkoutStale\"",
                 "\"checkoutStaleUnrefreshable\"",
+                "\"checkoutMissing\"",
                 "\"alreadyApplied\"",
             ],
             &[
@@ -212,6 +217,7 @@ fn stack_contract_exports_camel_case_dag_types_once() {
                 "\"OperationInFlight\"",
                 "\"CheckoutStale\"",
                 "\"CheckoutStaleUnrefreshable\"",
+                "\"CheckoutMissing\"",
                 "\"AlreadyApplied\"",
             ],
         ),

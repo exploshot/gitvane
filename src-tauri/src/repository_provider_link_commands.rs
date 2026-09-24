@@ -3,7 +3,9 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use shared_errors::Error;
+use gitvane_core::provider_commands::ProviderCommandConnection;
+use providers::contract::identity;
+use shared_errors::{Error, PullRequestStartRejection};
 use shared_types::provider::ProviderRepository;
 use shared_types::{
     ForwardRepositoryLinkOutcome, RemoteBranchReviewUnavailableReason,
@@ -19,7 +21,7 @@ use crate::ipc::dispatch::{
 use crate::provider_commands::ProviderService;
 use gitvane_core::repository_provider_links::{
     resolve_forward_link, resolve_reverse_link,
-    resolve_review_tab_repository_impl as resolve_review_tab_store,
+    resolve_review_tab_repository_impl as resolve_review_tab_store, PullRequestStartSource,
     RemoteBranchReviewProviderTarget, RemoteBranchReviewSnapshot,
     RemoteBranchReviewSnapshotOutcome, RemoteBranchReviewSource,
 };
@@ -249,6 +251,45 @@ impl RemoteBranchReviewSource<IpcError> for RemoteBranchReviewServices<'_> {
     }
 }
 
+impl PullRequestStartSource<IpcError> for RemoteBranchReviewServices<'_> {
+    fn start_url<'a>(
+        &'a self,
+        target: &'a RemoteBranchReviewProviderTarget,
+        source_branch: &'a str,
+    ) -> gitvane_core::repository_provider_links::ReviewFuture<'a, String, IpcError> {
+        Box::pin(async move {
+            let connection = self
+                .provider
+                .connection(&target.repository.connection_id)
+                .await
+                .map_err(|_| start_refused(PullRequestStartRejection::DisconnectedAccount))?;
+            let scope = connection.scope();
+            let locator = identity::RepositoryLocator::parse(&target.repository.full_path)
+                .map_err(IpcError::from)?;
+            let detail = connection.repository(&locator).await.map_err(IpcError::from)?;
+            if detail.remote_id.as_str() != target.repository.remote_id
+                || detail.full_path != target.repository.full_path
+            {
+                return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
+            }
+            let url = providers::pull_request_start::new_change_request_url(
+                scope.instance().kind(),
+                scope.instance().deployment(),
+                scope.instance().web_origin(),
+                &detail.full_path,
+                detail.default_branch.as_deref(),
+                source_branch,
+            )
+            .map_err(IpcError::from)?;
+            gitvane_core::provider_commands::validate_change_request_browser_url(
+                scope.instance().web_origin(),
+                &url,
+            )
+            .map_err(IpcError::from)
+        })
+    }
+}
+
 pub async fn resolve_remote_branch_review_impl(
     store: &store::SqlStore,
     provider: &ProviderService,
@@ -258,6 +299,26 @@ pub async fn resolve_remote_branch_review_impl(
         snapshot_remote_branch_review(request.repo_path.clone(), request.remote_ref_name.clone())
             .await?;
     gitvane_core::repository_provider_links::resolve_remote_branch_review_impl(
+        &RemoteBranchReviewServices { store, provider },
+        request,
+        first,
+    )
+    .await
+}
+
+fn start_refused(reason: PullRequestStartRejection) -> IpcError {
+    IpcError::from(Error::PullRequestStart { reason })
+}
+
+pub async fn start_pull_request_url_impl(
+    store: &store::SqlStore,
+    provider: &ProviderService,
+    request: ResolveRemoteBranchReviewRequest,
+) -> Result<String, IpcError> {
+    let first =
+        snapshot_remote_branch_review(request.repo_path.clone(), request.remote_ref_name.clone())
+            .await?;
+    gitvane_core::repository_provider_links::start_pull_request_url_impl(
         &RemoteBranchReviewServices { store, provider },
         request,
         first,

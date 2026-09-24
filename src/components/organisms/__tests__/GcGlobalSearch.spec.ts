@@ -15,7 +15,7 @@ import { useWorkspaceStore } from '@/stores/workspace'
 const commands = vi.hoisted(() => ({
   checkoutBranch: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 const main = { ...makeBranch('main', rootCommit.sha), fullName: 'refs/heads/main', isHead: true }
 const topic = makeBranch('topic', 'c'.repeat(40))

@@ -1,13 +1,19 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use providers::contract::auth::ApiToken;
 use providers::issue_tracker::{
-    self, PreviewCache, TrackerAssets, TrackerClient, ValidatedTrackerConnection,
+    self, PreviewCache, TrackerAssets, TrackerClient, TrackerIssueFetch, ValidatedTrackerConnection,
 };
 use shared_errors::Error;
-use shared_types::{RepositoryTrackerBinding, TrackerConnection, TrackerIssueOutcome};
+use shared_types::{
+    RepositoryTrackerBinding, TrackerConnection, TrackerIssueListFailure, TrackerIssueListOutcome,
+    TrackerIssueOutcome, TrackerIssuePreview,
+};
 use tokio::sync::Mutex;
 
 const PREFIX_NOT_CONFIGURED: &str = "issue prefix is not configured for this repository";
@@ -18,6 +24,19 @@ const CONNECTION_ORIGIN_CHANGED: &str = "remove the connection before changing i
 const CONNECTION_ORIGIN_MISMATCH: &str = "issue tracker connection origin does not match";
 const TRACKER_PROVIDER: &str = "YouTrack";
 const ISSUE_IMAGES_SIGN_IN: &str = "sign in to view issue images";
+const ISSUE_LIST_CACHE_CAPACITY: usize = 128;
+const ISSUE_LIST_CACHE_AGE_SECONDS: u64 = 86_400;
+const ISSUE_LIST_CLOCK_FAILED: &str = "issue tracker clock is unavailable";
+
+type IssueListKey = (String, String, String, String, u32);
+
+#[derive(Clone)]
+struct CachedIssueList {
+    issues: Vec<TrackerIssuePreview>,
+    next_offset: Option<u32>,
+    fetched_at_millis: u64,
+    fetched_at: Instant,
+}
 
 pub enum TrackerPersistence {
     Connected(TrackerConnection),
@@ -59,6 +78,8 @@ pub struct TrackerService {
     store: Arc<store::SqlStore>,
     edits: Mutex<()>,
     cache: PreviewCache,
+    issue_lists: Mutex<HashMap<IssueListKey, CachedIssueList>>,
+    issue_list_generation: AtomicU64,
     assets: Arc<TrackerAssets>,
 }
 
@@ -68,6 +89,8 @@ impl TrackerService {
             store,
             edits: Mutex::new(()),
             cache: PreviewCache::default(),
+            issue_lists: Mutex::new(HashMap::new()),
+            issue_list_generation: AtomicU64::new(0),
             assets: Arc::new(TrackerAssets::default()),
         }
     }
@@ -76,9 +99,11 @@ impl TrackerService {
         Arc::clone(&self.store)
     }
 
-    fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
+    async fn invalidate_connection(&self, connection_id: &str) -> Result<(), Error> {
         self.cache.invalidate_connection(connection_id)?;
         self.assets.invalidate_connection(connection_id)?;
+        self.issue_list_generation.fetch_add(1, Ordering::SeqCst);
+        self.issue_lists.lock().await.clear();
         Ok(())
     }
 
@@ -149,7 +174,7 @@ pub async fn connect_impl(
     if previous.as_ref().is_some_and(|old| old.base_url != canonical.base_url) {
         return Err(invalid(CONNECTION_ORIGIN_CHANGED));
     }
-    service.invalidate_connection(&canonical.connection_id)?;
+    service.invalidate_connection(&canonical.connection_id).await?;
     let token = ApiToken::from_secret(access_token.into_bytes())?;
     issue_tracker::connect(&canonical, token).await?;
     let store = Arc::clone(&service.store);
@@ -176,7 +201,7 @@ pub async fn disconnect_impl(
     if previous.as_ref().is_some_and(|old| old.base_url != canonical.base_url) {
         return Err(invalid(CONNECTION_ORIGIN_MISMATCH));
     }
-    service.invalidate_connection(&canonical.connection_id)?;
+    service.invalidate_connection(&canonical.connection_id).await?;
     issue_tracker::disconnect(&canonical)?;
     if previous.is_some() {
         let store = Arc::clone(&service.store);
@@ -219,7 +244,7 @@ where
     E: From<Error>,
 {
     let _edit = service.edits.lock().await;
-    service.invalidate_connection(&binding.connection_id)?;
+    service.invalidate_connection(&binding.connection_id).await?;
     admitted(Arc::clone(&service.store), binding).await
 }
 
@@ -235,7 +260,7 @@ where
     E: From<Error>,
 {
     let _edit = service.edits.lock().await;
-    service.invalidate_connection(&connection_id)?;
+    service.invalidate_connection(&connection_id).await?;
     admitted(Arc::clone(&service.store), repo_path, connection_id).await
 }
 
@@ -265,6 +290,124 @@ where
             .await
             .map_err(|error| E::from(error.as_ref())),
         None => Ok(TrackerIssueOutcome::SignInRequired { connection_id, issue_id }),
+    }
+}
+
+pub async fn list_assigned_admitted<F, Fut, E>(
+    service: &TrackerService,
+    repo_path: String,
+    connection_id: String,
+    project_key: String,
+    offset: u32,
+    admitted: F,
+) -> Result<TrackerIssueListOutcome, E>
+where
+    F: FnOnce(Arc<store::SqlStore>, String) -> Fut,
+    Fut: Future<Output = Result<Vec<RepositoryTrackerBinding>, E>>,
+    E: From<Error>,
+{
+    issue_tracker::validate_prefix(&project_key)?;
+    if offset > issue_tracker::ISSUE_MAX_OFFSET
+        || !offset.is_multiple_of(issue_tracker::ISSUE_PAGE_SIZE as u32)
+    {
+        return Err(invalid("invalid issue tracker page offset").into());
+    }
+    let (key, client, generation) = {
+        let _edit = service.edits.lock().await;
+        let bindings = admitted(Arc::clone(&service.store), repo_path).await?;
+        let Some(binding) = bindings.iter().find(|binding| {
+            binding.connection_id == connection_id
+                && binding.prefixes.iter().any(|prefix| prefix == &project_key)
+        }) else {
+            return Ok(TrackerIssueListOutcome::MissingMapping);
+        };
+        let connection =
+            service.connection_for_prefix(&bindings, &connection_id, &project_key).await?;
+        let key = (
+            binding.repository_path.clone(),
+            connection.connection_id.clone(),
+            connection.base_url.clone(),
+            project_key.clone(),
+            offset,
+        );
+        let client = service.client(&connection)?;
+        (key, client, service.issue_list_generation.load(Ordering::SeqCst))
+    };
+    let Some(client) = client else {
+        let mut lists = service.issue_lists.lock().await;
+        if service.issue_list_generation.load(Ordering::SeqCst) == generation {
+            lists.remove(&key);
+        }
+        return Ok(TrackerIssueListOutcome::Unavailable {
+            reason: TrackerIssueListFailure::SignInRequired,
+        });
+    };
+    let fetched = client.assigned_open_issues(&project_key, offset).await?;
+    match fetched {
+        TrackerIssueFetch::Page { issues, has_more } => {
+            let next_offset = if has_more {
+                offset
+                    .checked_add(issue_tracker::ISSUE_PAGE_SIZE as u32)
+                    .filter(|next| *next <= issue_tracker::ISSUE_MAX_OFFSET)
+            } else {
+                None
+            };
+            let fetched_at_millis = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_err(|_| invalid(ISSUE_LIST_CLOCK_FAILED))?
+                .as_millis();
+            let fetched_at_millis =
+                u64::try_from(fetched_at_millis).map_err(|_| invalid(ISSUE_LIST_CLOCK_FAILED))?;
+            let cached = CachedIssueList {
+                issues: issues.clone(),
+                next_offset,
+                fetched_at_millis,
+                fetched_at: Instant::now(),
+            };
+            let mut lists = service.issue_lists.lock().await;
+            if service.issue_list_generation.load(Ordering::SeqCst) != generation {
+                return Ok(TrackerIssueListOutcome::Unavailable {
+                    reason: TrackerIssueListFailure::ConnectionUnavailable,
+                });
+            }
+            if lists.len() >= ISSUE_LIST_CACHE_CAPACITY && !lists.contains_key(&key) {
+                let oldest = lists
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.fetched_at)
+                    .map(|(key, _)| key.clone());
+                if let Some(oldest) = oldest {
+                    lists.remove(&oldest);
+                }
+            }
+            lists.insert(key, cached);
+            Ok(TrackerIssueListOutcome::Fresh { issues, next_offset, fetched_at_millis })
+        }
+        TrackerIssueFetch::Failed(reason) => {
+            let mut lists = service.issue_lists.lock().await;
+            if service.issue_list_generation.load(Ordering::SeqCst) != generation {
+                return Ok(TrackerIssueListOutcome::Unavailable {
+                    reason: TrackerIssueListFailure::ConnectionUnavailable,
+                });
+            }
+            if matches!(
+                reason,
+                TrackerIssueListFailure::PermissionDenied | TrackerIssueListFailure::SignInRequired
+            ) {
+                lists.remove(&key);
+                return Ok(TrackerIssueListOutcome::Unavailable { reason });
+            }
+            match lists.get(&key).filter(|entry| {
+                entry.fetched_at.elapsed().as_secs() <= ISSUE_LIST_CACHE_AGE_SECONDS
+            }) {
+                Some(entry) => Ok(TrackerIssueListOutcome::Stale {
+                    issues: entry.issues.clone(),
+                    next_offset: entry.next_offset,
+                    fetched_at_millis: entry.fetched_at_millis,
+                    reason,
+                }),
+                None => Ok(TrackerIssueListOutcome::Unavailable { reason }),
+            }
+        }
     }
 }
 

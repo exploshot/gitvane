@@ -90,7 +90,7 @@ export function linearStackFixture(overrides: Partial<Stack> = {}): Stack {
     provenance: { kind: 'native' },
     nodes: [stackNode('feature/a', NODE_A_SHA)],
     edges: [stackEdge('feature/a', 'main', TRUNK_SHA)],
-    nativeChainOverrides: [],
+    nativeChainOverrides: [], frozenBranches: [],
     ...overrides,
   }
 }
@@ -117,7 +117,7 @@ export function diamondStackFixture(overrides: Partial<Stack> = {}): Stack {
       stackEdge('feature/join', 'feature/c', NODE_C_SHA, false),
       stackEdge('feature/d', 'feature/join', NODE_JOIN_SHA),
     ],
-    nativeChainOverrides: [],
+    nativeChainOverrides: [], frozenBranches: [],
     ...overrides,
   }
 }
@@ -340,6 +340,7 @@ export function graphiteImportPreviewFixture(overrides: Partial<StackImportPrevi
         id: 'stack-imported-2',
         nodes: [stackNode('feature/e', NODE_C_SHA)],
         edges: [stackEdge('feature/e', 'main', TRUNK_SHA)],
+        frozenBranches: ['feature/e'],
       }),
     ],
     unimportable: [
@@ -350,7 +351,7 @@ export function graphiteImportPreviewFixture(overrides: Partial<StackImportPrevi
       { branchName: 'feature/a', existingStackId: LINEAR_STACK_ID, importedStackId: 'stack-imported-1', keep: 'imported' },
     ],
     bindingHints: [{ branchName: 'feature/a', changeRequestNumber: 101 }],
-    frozenBranches: ['feature/frozen'],
+    frozenBranches: ['feature/e'],
     ...overrides,
   }
 }

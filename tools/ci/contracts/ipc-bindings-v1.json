@@ -1,7 +1,7 @@
 {
   "version": 1,
-  "baselineCommit": "c74d6e854249b84dfdc48570a87fa2466dbeb9d4",
-  "commandCount": 227,
+  "baselineCommit": "0e0ad06a05c4c637873f2446c41f91f88319dd3e",
+  "commandCount": 241,
   "commands": [
     "list_issue_tracker_connections",
     "connect_issue_tracker",
@@ -10,6 +10,7 @@
     "put_issue_tracker_binding",
     "remove_issue_tracker_binding",
     "get_issue_tracker_preview",
+    "list_assigned_issue_tracker_issues",
     "get_issue_tracker_asset",
     "open_issue_tracker_issue",
     "connect_provider",
@@ -107,6 +108,8 @@
     "push_branch",
     "delete_remote_branch",
     "open_change_request_in_browser",
+    "check_start_pull_request",
+    "start_pull_request_in_browser",
     "pull_branch",
     "get_repository_status",
     "get_repository_change_token",
@@ -224,6 +227,17 @@
     "classify_branch_hygiene",
     "remove_branch_and_worktree",
     "undo_branch_removal",
+    "preview_branch_integration",
+    "list_branch_integration_sessions",
+    "list_branch_integration_moved_commits",
+    "integrate_branches",
+    "get_branch_integration_conflicts",
+    "resolve_branch_integration_conflicts",
+    "continue_branch_integration_merge",
+    "abort_branch_integration_merge",
+    "continue_branch_integration_rebase",
+    "abort_branch_integration_rebase",
+    "undo_branch_integration",
     "analyze_dependencies",
     "get_dependency_insight",
     "compare_dependencies",
@@ -231,6 +245,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 161608,
-  "sha256": "252fd06be9abe977c91d14aedd5811d5ad24f8e085de995ec4d2694b2bad66e8"
+  "byteLength": 170409,
+  "sha256": "8ff8f7d34596125cd4e3100f3a8b7cfa8a2582251aef3c9c137a74d9015e77cf"
 }

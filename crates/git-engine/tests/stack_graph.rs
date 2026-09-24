@@ -104,6 +104,7 @@ fn stack_of(id: &str, repository: &str, nodes: Vec<StackNode>, edges: Vec<StackE
         nodes,
         edges,
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 
@@ -943,6 +944,8 @@ fn rejection_ordinal(reason: &StackRejection) -> usize {
         StackRejection::StackSubmissionInterrupted { .. } => 84,
         StackRejection::StackSubmissionProviderAccountUnavailable { .. } => 85,
         StackRejection::StackSubmissionUnboundChangeRequest { .. } => 86,
+        StackRejection::CheckedOutBranchMissing { .. } => 87,
+        StackRejection::RestackCarriedBranchAdvanced { .. } => 88,
     }
 }
 
@@ -1055,6 +1058,21 @@ fn every_stack_rejection_variant_is_exercised_and_renders_its_subject() {
                 worktree_path: WORKTREE_PATH_FIXTURE.to_string(),
                 head_oid: oid(A_SEED),
                 stale_oid: oid(NEW_A_SEED),
+            },
+            oid(NEW_A_SEED),
+        ),
+        (
+            StackRejection::CheckedOutBranchMissing {
+                branch_name: BRANCH_A.to_string(),
+                worktree_path: WORKTREE_PATH_FIXTURE.to_string(),
+            },
+            WORKTREE_PATH_FIXTURE.to_string(),
+        ),
+        (
+            StackRejection::RestackCarriedBranchAdvanced {
+                branch_name: BRANCH_A.to_string(),
+                expected_oid: oid(A_SEED),
+                new_commits: vec![oid(NEW_A_SEED)],
             },
             oid(NEW_A_SEED),
         ),

@@ -9,8 +9,8 @@ import { useProvidersStore } from '@/stores/providers'
 import { prInboxFilterFromFields } from '@/stores/pullRequestInbox'
 import { useShellStore } from '@/stores/shell'
 import { useWorkspaceStore } from '@/stores/workspace'
-import { inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
-import type { InboxRankingSignal, InboxScoreComponent, PrInboxAccountStatus, PrInboxLastUsedFilter, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
+import { inboxAccountStatus, inboxPage, inboxRow } from '@/tests/support/pullRequestInboxFixtures'
+import type { InboxRankingSignal, InboxScoreComponent, PrInboxAccountStatus, PrInboxLastUsedFilter, PrTeamMembershipStatus, ProviderAccountView, SavedPrInboxFilterInput } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   sweepPullRequestInbox: vi.fn(),
@@ -24,7 +24,7 @@ const mockCommands = vi.hoisted(() => ({
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
-  return { commands: buildIpcCommands(mockCommands) }
+  return { commands: buildIpcCommands(mockCommands), PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }
 })
 vi.mock('@/composables/usePullRequestInboxAutoRefresh', () => ({ usePullRequestInboxAutoRefresh: vi.fn() }))
 
@@ -46,10 +46,10 @@ const scoreBreakdown: InboxScoreComponent[] = signals.map((signal, index) => ({
 }))
 const emptyRanking = { policyVersion: 1, evaluatedAt: 1, accounts: [], truncated: false, rows: [] }
 const statuses: PrInboxAccountStatus[] = [
-  { connectionId: 'github|restored', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null },
-  { connectionId: 'gitlab|restored', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null },
-  { connectionId: 'gitlab|account-2', providerAccountId: 'provider_account:2', bucket: 'authored', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: 1 },
-  { connectionId: 'github|unswept', providerAccountId: 'provider_account:3', bucket: 'authored', state: { kind: 'neverSynced' }, lastCompleteAt: null },
+  { connectionId: 'github|restored', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
+  { connectionId: 'gitlab|restored', providerAccountId: null, bucket: null, state: { kind: 'reconnectRequired' }, lastCompleteAt: null, teamMembership: null },
+  { connectionId: 'gitlab|account-2', providerAccountId: 'provider_account:2', bucket: 'authored', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: 1, teamMembership: null },
+  { connectionId: 'github|unswept', providerAccountId: 'provider_account:3', bucket: 'authored', state: { kind: 'neverSynced' }, lastCompleteAt: null, teamMembership: null },
 ]
 
 enableAutoUnmount(afterEach)
@@ -75,6 +75,28 @@ async function mountInbox() {
 }
 
 describe('GcPullRequestInbox', () => {
+  it.each([
+    [{ kind: 'current', teams: 2, refreshedAt: 1_700_000_000 }, PR_INBOX_COPY.teamCurrent(2)],
+    [{ kind: 'refreshFailed', detail: 'offline' }, PR_INBOX_COPY.teamRefreshFailed],
+    [{ kind: 'unavailable', reason: 'credentialNotAuthorized' }, PR_INBOX_COPY.teamUnavailable],
+  ] as [PrTeamMembershipStatus, string][])('shows the %s team membership outcome', async (teamMembership, expected) => {
+    mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, [inboxAccountStatus({ teamMembership })])))
+    const wrapper = await mountInbox()
+    const notices = wrapper.findAll('[data-ui="pr-inbox.team-membership"]')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.text()).toBe(`reviewer: ${expected}`)
+  })
+
+  it('labels the GitLab verdict limit from provider kind', async () => {
+    useProvidersStore().accounts = [account, {
+      ...account, connectionId: 'opaque-connection', kind: 'gitLab', login: 'gitlab-reviewer',
+    }]
+    const wrapper = await mountInbox()
+    const notices = wrapper.findAll('[data-ui="pr-inbox.gitlab-verdict"]')
+    expect(notices).toHaveLength(1)
+    expect(notices[0]?.text()).toBe(`gitlab-reviewer: ${PR_INBOX_COPY.gitLabVerdictUnavailable}`)
+  })
+
   it('renders both buckets and tags every row with its source repository', async () => {
     const wrapper = await mountInbox()
     const tabs = wrapper.findAll('[data-ui="pr-inbox.bucket"]')
@@ -150,7 +172,7 @@ describe('GcPullRequestInbox', () => {
     const cause = { code: 'provider_response', statusCode, message: 'Provider temporarily unavailable' }
     const providerFailure = {
       connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored',
-      state: { kind: 'failed', reason: { provider: cause } }, lastCompleteAt: 1,
+      state: { kind: 'failed', reason: { provider: cause } }, lastCompleteAt: 1, teamMembership: null,
     } as unknown as PrInboxAccountStatus
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, [providerFailure])))
 
@@ -165,7 +187,7 @@ describe('GcPullRequestInbox', () => {
     const cause = { code: 'store', statusCode: null, message: 'pull request sync failed with an unclassified error' }
     const storeFailure = {
       connectionId: 'github|account-1', providerAccountId: 'provider_account:1', bucket: 'authored',
-      state: { kind: 'failed', reason: { provider: cause } }, lastCompleteAt: 1,
+      state: { kind: 'failed', reason: { provider: cause } }, lastCompleteAt: 1, teamMembership: null,
     } as unknown as PrInboxAccountStatus
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', rows, [storeFailure])))
 
@@ -186,7 +208,7 @@ describe('GcPullRequestInbox', () => {
   it('shows an unavailable bucket instead of an empty result after a first refresh fails', async () => {
     const failed: PrInboxAccountStatus = {
       connectionId: account.connectionId, providerAccountId: account.providerAccountId, bucket: 'authored',
-      state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null,
+      state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null, teamMembership: null,
     }
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [failed])))
 
@@ -201,7 +223,7 @@ describe('GcPullRequestInbox', () => {
   it('does not treat an empty stale snapshot as a confirmed empty bucket', async () => {
     const failed: PrInboxAccountStatus = {
       connectionId: account.connectionId, providerAccountId: account.providerAccountId, bucket: 'authored',
-      state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: 1,
+      state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: 1, teamMembership: null,
     }
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [failed])))
 
@@ -215,10 +237,10 @@ describe('GcPullRequestInbox', () => {
   it('keeps a confirmed empty bucket distinct from a failure in the other bucket', async () => {
     const completed: PrInboxAccountStatus = {
       connectionId: account.connectionId, providerAccountId: account.providerAccountId, bucket: 'authored',
-      state: { kind: 'complete' }, lastCompleteAt: 1,
+      state: { kind: 'complete' }, lastCompleteAt: 1, teamMembership: null,
     }
     const failedElsewhere: PrInboxAccountStatus = {
-      ...completed, bucket: 'reviewRequested', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null,
+      ...completed, bucket: 'reviewRequested', state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: null, teamMembership: null,
     }
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [], [completed, failedElsewhere])))
 
@@ -232,7 +254,7 @@ describe('GcPullRequestInbox', () => {
   it('keeps cached pull requests visible while reporting a failed refresh', async () => {
     const cachedFailure: PrInboxAccountStatus = {
       connectionId: account.connectionId, providerAccountId: account.providerAccountId, bucket: 'authored',
-      state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: 1,
+      state: { kind: 'failed', reason: 'offline' }, lastCompleteAt: 1, teamMembership: null,
     }
     mockCommands.listPullRequestInbox.mockResolvedValue(ok(inboxPage('authored', [updatedRow], [cachedFailure])))
 

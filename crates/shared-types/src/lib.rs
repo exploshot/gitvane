@@ -1081,8 +1081,8 @@ pub use youtrack::IssuePreviewDto;
 mod issue_tracker;
 pub use issue_tracker::{
     RepositoryTrackerBinding, TrackerAsset, TrackerAssignee, TrackerColor, TrackerConnection,
-    TrackerField, TrackerIssueOutcome, TrackerIssuePreview, TrackerProject,
-    TrackerUnavailableReason,
+    TrackerField, TrackerIssueListFailure, TrackerIssueListOutcome, TrackerIssueOutcome,
+    TrackerIssuePreview, TrackerProject, TrackerUnavailableReason,
 };
 
 mod repository_provider_link;

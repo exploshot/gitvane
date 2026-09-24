@@ -23,6 +23,33 @@ fn binding(path: &std::path::Path, id: &str, prefixes: &[&str]) -> RepositoryTra
 fn sql_store(root: &std::path::Path) -> SqlStore {
     open_app_sql_store(root).unwrap()
 }
+
+#[test]
+fn tracker_bindings_isolate_repository_account_and_host() {
+    let root = tempfile::tempdir().unwrap();
+    let first = root.path().join("first");
+    let second = root.path().join("second");
+    std::fs::create_dir(&first).unwrap();
+    std::fs::create_dir(&second).unwrap();
+    let sql = sql_store(root.path());
+    let first_connection = connection("first-account");
+    let mut second_connection = connection("second-account");
+    second_connection.base_url = "https://other.example/youtrack/".into();
+    put_tracker_connection(&sql, &first_connection).unwrap();
+    put_tracker_connection(&sql, &second_connection).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&first, "first-account", &["NGG"])).unwrap();
+    put_repository_tracker_binding(&sql, &binding(&second, "second-account", &["NGG"])).unwrap();
+    let first_bindings = get_repository_tracker_bindings(&sql, &first).unwrap();
+    let second_bindings = get_repository_tracker_bindings(&sql, &second).unwrap();
+    assert_eq!(first_bindings.len(), 1);
+    assert_eq!(second_bindings.len(), 1);
+    assert_eq!(first_bindings[0].connection_id, first_connection.connection_id);
+    assert_eq!(second_bindings[0].connection_id, second_connection.connection_id);
+    assert_ne!(
+        get_tracker_connection(&sql, &first_bindings[0].connection_id).unwrap(),
+        get_tracker_connection(&sql, &second_bindings[0].connection_id).unwrap()
+    );
+}
 fn insert_raw(root: &std::path::Path, table: &str, key: &str, payload: &[u8]) {
     let mut sql = open_migrated(&sql_database_path(root)).unwrap();
     diesel::sql_query(format!("INSERT INTO {table} (record_key, payload) VALUES (?1, ?2) ON CONFLICT(record_key) DO UPDATE SET payload = excluded.payload")).bind::<Text, _>(key).bind::<Binary, _>(payload).execute(&mut sql).unwrap();

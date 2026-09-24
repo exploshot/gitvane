@@ -243,10 +243,24 @@ fn parse_source<F: Fn() -> bool>(
             return Ok(Err(StructuralDeclineReason::DuplicateJsonKey));
         }
     }
+    if let Some(reason) = interruption(started, is_cancelled) {
+        return Ok(Err(reason));
+    }
     Ok(Ok(ParsedSource {
         blob: ParsedBlob { source: source.to_vec(), parse_span, nodes },
         language: effective_language,
     }))
+}
+
+fn interruption<F: Fn() -> bool>(
+    started: Instant,
+    is_cancelled: &F,
+) -> Option<StructuralDeclineReason> {
+    if is_cancelled() {
+        return Some(StructuralDeclineReason::Cancelled);
+    }
+    (started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION)
+        .then_some(StructuralDeclineReason::ParseTimeout)
 }
 
 fn grammar_for(language: StructuralLanguage) -> Language {

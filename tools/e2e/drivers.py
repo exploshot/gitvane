@@ -7,6 +7,7 @@ import socket
 import ssl
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 from pathlib import Path
@@ -22,6 +23,9 @@ OPERATION_TIMEOUT_SECONDS = 120
 BOOT_TIMEOUT_SECONDS = 90
 POLL_INTERVAL_SECONDS = 1
 HTTP_TIMEOUT_SECONDS = 130
+SSH_READY_SECONDS = 15
+SSH_RETRY_SECONDS = 0.2
+SSH_CONNECT_TIMEOUT_SECONDS = 1
 MAX_RESPONSE_BYTES = 1024 * 1024
 SUCCESS_STATUS = 200
 ASYNC_STATUS = 202
@@ -89,6 +93,42 @@ class DockerDriver:
         if not argv:
             raise DriverError('empty guest command')
         return self.command(['docker', 'exec', name, *argv])
+
+    def ssh_login(self, name, public_key_path):
+        public_key_path = Path(public_key_path)
+        if public_key_path.suffix != '.pub':
+            raise DriverError('Docker SSH public key path must end in .pub')
+        private_key_path = public_key_path.with_suffix('')
+        if not private_key_path.is_file():
+            raise DriverError(f'Docker SSH private key is missing: {private_key_path}')
+        port = self.ssh_port(name)
+        deadline = time.monotonic() + SSH_READY_SECONDS
+        with tempfile.TemporaryDirectory() as directory:
+            known_hosts = Path(directory) / 'known_hosts'
+            while time.monotonic() < deadline:
+                try:
+                    host_key = self.exec(name, ['cat', '/etc/ssh/ssh_host_ed25519_key.pub'])
+                except DriverError:
+                    time.sleep(SSH_RETRY_SECONDS)
+                    continue
+                parts = validate_ssh_key(host_key).split()
+                if parts[0] != 'ssh-ed25519':
+                    raise DriverError('Docker returned an unexpected SSH host key')
+                known_hosts.write_text(f'[127.0.0.1]:{port} {parts[0]} {parts[1]}\n')
+                try:
+                    result = self.command([
+                        'ssh', '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes',
+                        '-o', f'UserKnownHostsFile={known_hosts}', '-o', 'IdentitiesOnly=yes',
+                        '-o', f'ConnectTimeout={SSH_CONNECT_TIMEOUT_SECONDS}',
+                        '-i', str(private_key_path), '-p', str(port),
+                        'root@127.0.0.1', 'git', '--version',
+                    ])
+                    if result.startswith('git version '):
+                        return
+                except DriverError:
+                    pass
+                time.sleep(SSH_RETRY_SECONDS)
+        raise DriverError('Docker SSH did not accept the injected key before timeout')
 
     def delete(self, name):
         validate_instance_name(name)
@@ -196,12 +236,12 @@ class IncusClient:
         }
         try:
             self.wait(self.request('POST', f'{API_VERSION}/instances', payload))
-        except DriverError as error:
+        except Exception as error:
             try:
                 self.delete(name)
-            except DriverError as cleanup_error:
-                raise DriverError(f'{error}; cleanup failed: {cleanup_error}') from error
-            raise
+            except Exception as cleanup_error:
+                raise DriverError(f'Incus create failed: {error}; cleanup failed: {cleanup_error}') from error
+            raise DriverError(f'Incus create failed: {error}') from error
 
     def start(self, name):
         validate_instance_name(name)
@@ -260,7 +300,7 @@ def run_smoke(driver, name, key):
             driver.snapshot(name, name)
         else:
             driver.exec(name, ['/bin/true'])
-            driver.ssh_port(name)
+            driver.ssh_login(name, key)
     finally:
         if created:
             driver.delete(name)

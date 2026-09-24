@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import ssl
 import tempfile
 import unittest
 from pathlib import Path
@@ -72,6 +73,60 @@ class DriverTests(unittest.TestCase):
         self.assertEqual(calls[2], ['docker', 'exec', NAME, '/bin/true'])
         self.assertEqual(calls[3], ['docker', 'rm', '--force', NAME])
 
+    def test_docker_smoke_authenticates_ssh_with_pinned_host_key(self):
+        with tempfile.TemporaryDirectory() as directory:
+            private_key = Path(directory) / 'id_ed25519'
+            public_key = Path(directory) / 'id_ed25519.pub'
+            private_key.write_text('fixture private key')
+            public_key.write_text(KEY + '\n')
+            calls = []
+
+            def command(argv):
+                calls.append(argv)
+                if argv[:2] == ['docker', 'port']:
+                    return '127.0.0.1:49152'
+                if argv[:3] == ['docker', 'exec', NAME] and argv[3] == 'cat':
+                    return KEY
+                if argv[0] == 'ssh':
+                    known_hosts = Path(next(part.split('=', 1)[1] for part in argv
+                                            if part.startswith('UserKnownHostsFile=')))
+                    self.assertEqual(known_hosts.read_text(),
+                                     '[127.0.0.1]:49152 ' + ' '.join(KEY.split()[:2]) + '\n')
+                    return 'git version 2.43.0'
+                return ''
+
+            drivers.run_smoke(drivers.DockerDriver(command=command), NAME, public_key)
+        ssh_call = next(call for call in calls if call[0] == 'ssh')
+        self.assertIn('StrictHostKeyChecking=yes', ssh_call)
+        self.assertIn(str(private_key), ssh_call)
+        self.assertEqual(ssh_call[-3:], ['root@127.0.0.1', 'git', '--version'])
+        self.assertEqual(calls[-1], ['docker', 'rm', '--force', NAME])
+
+    def test_docker_smoke_fails_and_cleans_up_when_ssh_login_fails(self):
+        with tempfile.TemporaryDirectory() as directory:
+            private_key = Path(directory) / 'id_ed25519'
+            public_key = Path(directory) / 'id_ed25519.pub'
+            private_key.write_text('fixture private key')
+            public_key.write_text(KEY + '\n')
+            calls = []
+
+            def command(argv):
+                calls.append(argv)
+                if argv[:2] == ['docker', 'port']:
+                    return '127.0.0.1:49152'
+                if argv[:3] == ['docker', 'exec', NAME] and argv[3] == 'cat':
+                    return KEY
+                if argv[0] == 'ssh':
+                    raise drivers.DriverError('entrypoint did not install authorized key')
+                return ''
+
+            with patch.object(drivers.time, 'monotonic', side_effect=[0, 0, 16]), \
+                    patch.object(drivers.time, 'sleep'):
+                with self.assertRaises(drivers.DriverError):
+                    drivers.run_smoke(drivers.DockerDriver(command=command), NAME, public_key)
+        self.assertEqual(len([call for call in calls if call[0] == 'ssh']), 1)
+        self.assertEqual(calls[-1], ['docker', 'rm', '--force', NAME])
+
     def test_incus_create_injects_key_before_start_and_is_project_scoped(self):
         responses = [
             FakeResponse(202, {'type': 'async', 'operation': OPERATION}),
@@ -139,6 +194,37 @@ class DriverTests(unittest.TestCase):
             client.create(NAME, KEY)
         self.assertEqual(len(connection.calls), 5)
         self.assertEqual(connection.calls[3][0], 'DELETE')
+
+    def test_incus_create_cleans_up_post_and_wait_network_faults(self):
+        faults = (OSError('socket lost'), ssl.SSLError('TLS alert'), TimeoutError('timed out'))
+        for stage in ('post', 'wait'):
+            for fault in faults:
+                with self.subTest(stage=stage, fault=type(fault).__name__):
+                    responses = [FakeResponse(202, {'type': 'async', 'operation': OPERATION})]
+                    connection = FakeConnection(responses)
+                    if stage == 'post':
+                        connection.getresponse = Mock(side_effect=fault)
+                    else:
+                        connection.getresponse = Mock(side_effect=[responses[0], fault])
+                    client = drivers.IncusClient(connection_factory=lambda: connection)
+                    client.delete = Mock()
+                    with self.assertRaises(drivers.DriverError) as raised:
+                        client.create(NAME, KEY)
+                    self.assertIs(raised.exception.__cause__, fault)
+                    client.delete.assert_called_once_with(NAME)
+                    expected_requests = 1 if stage == 'post' else 2
+                    self.assertEqual(len(connection.calls), expected_requests)
+
+    def test_incus_create_reports_cleanup_failure_as_typed_error(self):
+        fault = TimeoutError('timed out')
+        connection = FakeConnection([])
+        connection.getresponse = Mock(side_effect=fault)
+        client = drivers.IncusClient(connection_factory=lambda: connection)
+        client.delete = Mock(side_effect=OSError('cleanup socket lost'))
+        with self.assertRaisesRegex(drivers.DriverError, 'cleanup failed') as raised:
+            client.create(NAME, KEY)
+        self.assertIs(raised.exception.__cause__, fault)
+        client.delete.assert_called_once_with(NAME)
 
     def test_smoke_cleans_up_when_guest_command_fails(self):
         class FailingDocker:

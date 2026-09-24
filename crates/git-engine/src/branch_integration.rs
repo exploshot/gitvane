@@ -288,16 +288,21 @@ fn rebase_replay_reason(
     Ok(None)
 }
 
+struct BranchTip<'a> {
+    name: &'a str,
+    oid: Oid,
+}
+
 fn candidate(
     repo: &Repository,
     repo_path: &Path,
-    source_ref: &str,
-    source_oid: Oid,
-    target_ref: &str,
-    target_oid: Oid,
+    source: BranchTip<'_>,
+    target: BranchTip<'_>,
     worktrees: &[shared_types::Worktree],
     source_worktree_reason: &Option<BranchIntegrationBlockReason>,
 ) -> Result<BranchIntegrationCandidate, Error> {
+    let BranchTip { name: source_ref, oid: source_oid } = source;
+    let BranchTip { name: target_ref, oid: target_oid } = target;
     if worktrees.len() > MAX_WORKTREES {
         return Err(Error::Validation { reason: WORKTREE_COUNT_EXCEEDS_BOUND.to_owned() });
     }
@@ -397,10 +402,8 @@ pub fn preview_branch_integration(
         candidates.push(candidate(
             &repo,
             &repo_root,
-            source_ref,
-            source_oid,
-            target_ref,
-            target_oid,
+            BranchTip { name: source_ref, oid: source_oid },
+            BranchTip { name: target_ref, oid: target_oid },
             &worktrees,
             &source_reason,
         )?);
@@ -441,31 +444,26 @@ fn require_candidate(
     let candidate = candidate(
         repo,
         &repo_root,
-        &request.source_ref,
-        source_oid,
-        &request.target_ref,
-        target_oid,
+        BranchTip { name: &request.source_ref, oid: source_oid },
+        BranchTip { name: &request.target_ref, oid: target_oid },
         &worktrees,
         &source_reason,
     )?;
     if candidate.source_commit_count == 0 {
         return Err(refusal(BranchIntegrationRejection::Empty));
     }
-    if request.operation != BranchIntegrationOperation::Rebase {
-        if candidate.blocked_reason.is_some() {
-            if let Some(path) = checked_out_path(&worktrees, &request.target_ref)? {
-                if !same_path(Path::new(path), &repo_root)? {
-                    return Err(refusal(BranchIntegrationRejection::CheckedOutElsewhere {
-                        branch_ref: request.target_ref.clone(),
-                        path: path.to_owned(),
-                    }));
-                }
-                return Err(refusal(BranchIntegrationRejection::DirtyTarget {
+    if request.operation != BranchIntegrationOperation::Rebase && candidate.blocked_reason.is_some()
+    {
+        if let Some(path) = checked_out_path(&worktrees, &request.target_ref)? {
+            if !same_path(Path::new(path), &repo_root)? {
+                return Err(refusal(BranchIntegrationRejection::CheckedOutElsewhere {
+                    branch_ref: request.target_ref.clone(),
                     path: path.to_owned(),
                 }));
             }
-            return Err(Error::Validation { reason: INVALID_CANDIDATE_STATE.to_owned() });
+            return Err(refusal(BranchIntegrationRejection::DirtyTarget { path: path.to_owned() }));
         }
+        return Err(Error::Validation { reason: INVALID_CANDIDATE_STATE.to_owned() });
     }
     if request.operation == BranchIntegrationOperation::FastForward && !candidate.fast_forward {
         return Err(refusal(BranchIntegrationRejection::NonFastForward {

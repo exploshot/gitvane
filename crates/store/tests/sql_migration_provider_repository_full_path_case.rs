@@ -120,7 +120,7 @@ fn migration_preserves_case_collisions_without_choosing_an_owner() {
     assert!(resolved.is_none(), "a colliding path must not pick either owner");
     let matches = store::find_provider_repositories_by_accounts_and_full_path(
         &mut upgraded,
-        &[account.id.clone()],
+        std::slice::from_ref(&account.id),
         LOWER_PATH,
     )
     .expect("case-insensitive batch lookup");

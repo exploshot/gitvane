@@ -27,6 +27,10 @@ pub fn rejected(field: &str) -> Error {
     Error::Validation { reason: format!("provider response field '{field}' is invalid") }
 }
 
+pub(crate) fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_owned() }
+}
+
 pub fn present<'a>(value: &'a Value, field: &str) -> Result<&'a Value> {
     value.get(field).ok_or_else(|| rejected(field))
 }

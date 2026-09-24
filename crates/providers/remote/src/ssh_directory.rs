@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 use std::os::unix::fs::PermissionsExt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::{ExitStatus, Stdio};
 use std::time::Duration;
 
@@ -11,29 +11,21 @@ use shared_types::remote_connect::{
     MAX_REMOTE_DIRECTORY_ENTRIES, MAX_REMOTE_DIRECTORY_PATH_BYTES, MAX_REMOTE_ENTRY_NAME_BYTES,
     REMOTE_HOME_ALIAS, REMOTE_HOME_PREFIX, USER_BYTES,
 };
-use tokio::io::{AsyncRead, AsyncReadExt};
 use tokio::process::{Child, Command};
 
+use crate::ssh_capture::{
+    self, ReapOutcome, SessionFailure, CONNECT_TIMEOUT_SECONDS, EMPTY_KNOWN_HOSTS,
+};
 use crate::ssh_invocation::{quote, HARDENED_SSH_ARGUMENTS};
 
 type Result<T> = std::result::Result<T, Error>;
 
 const SCRIPT: &str = include_str!("directory_list.sh");
 pub const LISTING_LIMIT: Duration = Duration::from_secs(20);
-const CLEANUP_LIMIT: Duration = Duration::from_secs(5);
-const CONNECT_TIMEOUT_SECONDS: u64 = 10;
 const READ_CHUNK: usize = 4096;
 const STDERR_LIMIT: usize = 8 * 1024;
-const LOCAL_PATH_LIMIT: usize = 4096;
-const MAX_KNOWN_HOSTS_BYTES: u64 = 1_048_576;
 const SSH_DIRECTORY_NAME: &str = ".ssh";
 const KNOWN_HOSTS_FILE_NAME: &str = "known_hosts";
-const EMPTY_KNOWN_HOSTS: &str = "/dev/null";
-const TRUST_PATH_UNSUPPORTED: &str =
-    "its path contains whitespace or control characters, which ssh cannot be given safely";
-const TRUST_NOT_A_FILE: &str = "it is not a regular file";
-const TRUST_TOO_LARGE: &str = "it exceeds its size limit";
-const TRUST_UNREADABLE: &str = "it could not be inspected";
 const EXECUTABLE_BITS: u32 = 0o111;
 const FIELD_TERMINATOR: u8 = 0;
 const HEADER: &[u8] = b"GITVANE_DIR_V1";
@@ -62,28 +54,6 @@ const FRAMED_PREFIX_BYTES: usize =
     HEADER.len() + MAX_REMOTE_DIRECTORY_PATH_BYTES + FRAMED_PREFIX_FIELDS;
 const MAX_LISTING_BYTES: usize = FRAMED_PREFIX_BYTES
     + (MAX_REMOTE_DIRECTORY_ENTRIES + 1) * (ENTRY_RECORD_BYTES + REPOSITORY_RECORD_BYTES);
-
-const HOST_KEY_MARKERS: [&str; 3] = [
-    "host key verification failed",
-    "remote host identification has changed",
-    "no matching host key",
-];
-const AUTHENTICATION_MARKERS: [&str; 4] = [
-    "permission denied",
-    "too many authentication failures",
-    "no supported authentication methods",
-    "authentications that can continue",
-];
-const UNREACHABLE_MARKERS: [&str; 8] = [
-    "could not resolve hostname",
-    "name or service not known",
-    "connection refused",
-    "connection timed out",
-    "connection closed by remote host",
-    "no route to host",
-    "network is unreachable",
-    "operation timed out",
-];
 
 pub struct SshDirectoryConfig {
     pub ssh_binary: PathBuf,
@@ -119,8 +89,16 @@ async fn capture(child: &mut Child, timeout: Duration) -> Result<Captured> {
         return Err(reap(child, Error::SupervisorStopped).await);
     };
     let drained = tokio::time::timeout(timeout, async {
-        let out = tokio::spawn(read_bounded(stdout, MAX_LISTING_BYTES, "read_directory_stdout"));
-        let err = tokio::spawn(read_bounded(stderr, STDERR_LIMIT, "read_directory_stderr"));
+        let out = tokio::spawn(async move {
+            ssh_capture::read_bounded(stdout, MAX_LISTING_BYTES, READ_CHUNK)
+                .await
+                .map_err(|source| io("read_directory_stdout", source))
+        });
+        let err = tokio::spawn(async move {
+            ssh_capture::read_bounded(stderr, STDERR_LIMIT, READ_CHUNK)
+                .await
+                .map_err(|source| io("read_directory_stderr", source))
+        });
         let status = child.wait().await.map_err(|source| io("wait_ssh_directory", source))?;
         let (stdout, capped) = out.await.map_err(|_| Error::SupervisorStopped)??;
         let (stderr, _) = err.await.map_err(|_| Error::SupervisorStopped)??;
@@ -135,38 +113,22 @@ async fn capture(child: &mut Child, timeout: Duration) -> Result<Captured> {
 }
 
 async fn reap(child: &mut Child, primary: Error) -> Error {
-    match tokio::time::timeout(CLEANUP_LIMIT, child.kill()).await {
-        Ok(Ok(())) => primary,
-        Ok(Err(source)) if source.kind() == std::io::ErrorKind::InvalidInput => primary,
-        Ok(Err(source)) => io("kill_ssh_directory", source),
-        Err(_) => Error::CleanupTimeout,
-    }
-}
-
-async fn read_bounded(
-    mut stream: impl AsyncRead + Unpin,
-    limit: usize,
-    operation: &'static str,
-) -> Result<(Vec<u8>, bool)> {
-    let mut bytes = Vec::new();
-    let mut chunk = [0; READ_CHUNK];
-    loop {
-        let count = stream.read(&mut chunk).await.map_err(|source| io(operation, source))?;
-        if count == 0 {
-            return Ok((bytes, false));
-        }
-        bytes.extend_from_slice(&chunk[..count]);
-        if bytes.len() >= limit {
-            bytes.truncate(limit);
-            return Ok((bytes, true));
-        }
+    match ssh_capture::reap(child).await {
+        ReapOutcome::Killed => primary,
+        ReapOutcome::KillFailed(source) => io("kill_ssh_directory", source),
+        ReapOutcome::TimedOut => Error::CleanupTimeout,
     }
 }
 
 fn failure(status: ExitStatus, stderr: &[u8]) -> Option<Error> {
     match status.code() {
         Some(0) => None,
-        Some(SSH_FAILURE_EXIT) => Some(classify_session_failure(stderr)),
+        Some(SSH_FAILURE_EXIT) => Some(match ssh_capture::classify_session_failure(stderr) {
+            SessionFailure::HostKeyUnverified => Error::HostKeyUnverified,
+            SessionFailure::AuthenticationFailed => Error::AuthenticationFailed,
+            SessionFailure::HostUnreachable => Error::HostUnreachable,
+            SessionFailure::SessionFailed => Error::SessionFailed,
+        }),
         Some(REMOTE_EXIT_PATH_REFUSED) => Some(Error::PathRefused),
         Some(REMOTE_EXIT_MISSING) => Some(Error::DirectoryMissing),
         Some(REMOTE_EXIT_DENIED) => Some(Error::PermissionDenied),
@@ -175,20 +137,6 @@ fn failure(status: ExitStatus, stderr: &[u8]) -> Option<Error> {
         Some(REMOTE_EXIT_ARGUMENTS) => Some(Error::MalformedOutput),
         Some(_) | None => Some(Error::UnexpectedExit),
     }
-}
-
-fn classify_session_failure(stderr: &[u8]) -> Error {
-    let text = String::from_utf8_lossy(stderr).to_ascii_lowercase();
-    if HOST_KEY_MARKERS.iter().any(|marker| text.contains(marker)) {
-        return Error::HostKeyUnverified;
-    }
-    if AUTHENTICATION_MARKERS.iter().any(|marker| text.contains(marker)) {
-        return Error::AuthenticationFailed;
-    }
-    if UNREACHABLE_MARKERS.iter().any(|marker| text.contains(marker)) {
-        return Error::HostUnreachable;
-    }
-    Error::SessionFailed
 }
 
 fn accepted_entry(kind: &[u8], name: &[u8]) -> Option<RemoteDirectoryEntry> {
@@ -332,33 +280,8 @@ pub fn user_known_hosts_at(home: &Path) -> Result<PathBuf> {
         return Ok(PathBuf::from(EMPTY_KNOWN_HOSTS));
     }
     let candidate = home.join(SSH_DIRECTORY_NAME).join(KNOWN_HOSTS_FILE_NAME);
-    trusted_anchor(&candidate)?;
+    ssh_capture::trusted_anchor(&candidate).map_err(|refusal| unusable(refusal.reason))?;
     Ok(candidate)
-}
-
-fn trusted_anchor(candidate: &Path) -> Result<()> {
-    let text = candidate.to_str().ok_or_else(|| unusable(TRUST_PATH_UNSUPPORTED))?;
-    if !candidate.is_absolute()
-        || text.len() > LOCAL_PATH_LIMIT
-        || candidate
-            .components()
-            .any(|part| matches!(part, Component::CurDir | Component::ParentDir))
-        || text.chars().any(|character| character.is_whitespace() || character.is_control())
-    {
-        return Err(unusable(TRUST_PATH_UNSUPPORTED));
-    }
-    let metadata = match std::fs::metadata(candidate) {
-        Ok(metadata) => metadata,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err(unusable(TRUST_UNREADABLE)),
-    };
-    if !metadata.is_file() && candidate != Path::new(EMPTY_KNOWN_HOSTS) {
-        return Err(unusable(TRUST_NOT_A_FILE));
-    }
-    if metadata.len() > MAX_KNOWN_HOSTS_BYTES {
-        return Err(unusable(TRUST_TOO_LARGE));
-    }
-    Ok(())
 }
 
 fn validate(config: &SshDirectoryConfig, request: &RemoteDirectoryRequest) -> Result<()> {
@@ -377,7 +300,7 @@ fn validate(config: &SshDirectoryConfig, request: &RemoteDirectoryRequest) -> Re
     if config.timeout.is_zero() || config.timeout > LISTING_LIMIT {
         return Err(invalid("timeout"));
     }
-    trusted_anchor(&config.known_hosts)?;
+    ssh_capture::trusted_anchor(&config.known_hosts).map_err(|refusal| unusable(refusal.reason))?;
     if !config.ssh_binary.is_absolute() || !config.ssh_binary.is_file() {
         return Err(invalid("ssh_binary"));
     }

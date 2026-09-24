@@ -1,3 +1,4 @@
+use crate::wire::invalid;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -6,7 +7,7 @@ use reqwest::{
     Url,
 };
 use serde_json::Value;
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::pull_request_inbox::{
     ConditionalValidatorRecord, MAX_CONDITIONAL_REQUEST_KEY_BYTES, MAX_CONDITIONAL_VALIDATORS,
 };
@@ -346,8 +347,4 @@ fn reading_value(reading: ValidatorReading) -> Option<String> {
 
 fn encoded(value: &str) -> Result<HeaderValue> {
     HeaderValue::from_str(value).map_err(|_| invalid(UNENCODABLE_VALIDATOR))
-}
-
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
 }

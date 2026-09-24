@@ -4,6 +4,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use shared_errors::SshTunnelError;
+use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
 use tokio::io::AsyncReadExt;
 use tokio::net::UnixStream;
 use tokio::process::Command;
@@ -16,8 +17,6 @@ const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const STDERR_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
 const SOCKET_PATH_LIMIT: usize = 103;
-const HOST_LIMIT: usize = 253;
-const USER_LIMIT: usize = 64;
 const SOCKET_NAME: &str = "s";
 const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 const PRIVATE_SOCKET_MODE: u32 = 0o600;
@@ -307,10 +306,10 @@ async fn read_stderr(
 }
 
 fn validate(config: &SshTunnelConfig) -> Result<(), SshTunnelError> {
-    if !label(&config.host, HOST_LIMIT) {
+    if !ssh_label(&config.host, HOST_BYTES) {
         return Err(invalid("host"));
     }
-    if config.user.as_ref().is_some_and(|user| !label(user, USER_LIMIT)) {
+    if config.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
         return Err(invalid("user"));
     }
     if config.port == 0 {
@@ -346,12 +345,6 @@ fn safe_path(path: &Path, field: &'static str) -> Result<(), SshTunnelError> {
         return Err(invalid(field));
     }
     Ok(())
-}
-fn label(value: &str, limit: usize) -> bool {
-    !value.is_empty()
-        && value.len() <= limit
-        && !value.starts_with('-')
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 fn invalid(field: &'static str) -> SshTunnelError {
     SshTunnelError::InvalidConfig { field }

@@ -1,5 +1,6 @@
+use crate::wire::invalid;
 use serde_json::Value;
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::{PrInboxBucket, MAX_PR_INBOX_PAGES_PER_BUCKET};
 
 use crate::contract::{
@@ -46,10 +47,6 @@ const INBOX_AUTHOR_MISMATCH: &str =
     "pull request inbox item was not authored by the current account";
 const INBOX_REVIEWER_MISMATCH: &str =
     "pull request inbox item does not request review from the current account";
-
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
-}
 
 impl GitlabAdapter {
     pub async fn list_pull_request_inbox_page(

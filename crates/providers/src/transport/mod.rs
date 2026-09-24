@@ -1,3 +1,4 @@
+use crate::wire::invalid;
 pub mod backoff;
 pub mod bounded;
 pub mod conditional;
@@ -1425,10 +1426,6 @@ fn transport_fault(error: &reqwest::Error, response_received: bool) -> Transport
 
 fn transport_error(error: &reqwest::Error) -> Error {
     provider_error(classify_transport(&ErrorSignature::from_transport_error(error)))
-}
-
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_string() }
 }
 
 fn rate_limited(provider: &str, retry_in_seconds: u64, faults: &[RateLimitHeaderFault]) -> Error {

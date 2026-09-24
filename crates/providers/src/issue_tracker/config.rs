@@ -1,6 +1,7 @@
+use crate::wire::invalid;
 use reqwest::Url;
 use sha2::{Digest, Sha256};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::TrackerConnection;
 
 const MAX_BASE_BYTES: usize = 2048;
@@ -122,8 +123,4 @@ pub fn validate_issue_id(issue_id: &str) -> Result<()> {
         return Err(invalid("invalid issue key"));
     }
     Ok(())
-}
-
-pub(crate) fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
 }

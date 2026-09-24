@@ -1,8 +1,9 @@
+use crate::wire::invalid;
 use std::time::Duration;
 
 use reqwest::header::HeaderMap;
 use serde_json::Value;
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::{pull_request_inbox::ConditionalValidatorRecord, PrInboxBucket};
 
 use crate::contract::inbox::InboxSignal;
@@ -111,8 +112,4 @@ fn merge_request_fingerprint(value: &Value, headers: &HeaderMap) -> Result<Optio
     let id = wire::count(latest, ID_FIELD)?;
     let updated_at = wire::text(latest, UPDATED_AT_FIELD)?;
     Ok(Some(format!("{total}:{id}:{updated_at}")))
-}
-
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
 }

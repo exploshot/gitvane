@@ -353,10 +353,9 @@ impl GitlabAdapter {
         ]);
         let outcome =
             self.client.put(&borrow_path(&path), json!({ "target_branch": target_branch })).await?;
-        let fault = match outcome {
-            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
-            WriteOutcome::Confirmed(_) => None,
-            WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
+        let (_written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
         };
         let verified = match self.change_request_once(repository, number).await {
             Ok(verified) => verified,
@@ -395,10 +394,9 @@ impl GitlabAdapter {
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?]);
         let outcome = self.client.put(&borrow_path(&path), json!({ "description": body })).await?;
-        let fault = match outcome {
-            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
-            WriteOutcome::Confirmed(_) => None,
-            WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
+        let (_written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
         };
         let verified = self.change_request(repository, number).await?;
         confirm_description(

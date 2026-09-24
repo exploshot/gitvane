@@ -60,7 +60,7 @@ impl TrackerClient {
     ) -> Result<TrackerIssueFetch> {
         validate_prefix(project_key)?;
         if offset > ISSUE_MAX_OFFSET || !offset.is_multiple_of(ISSUE_PAGE_SIZE as u32) {
-            return Err(config::invalid("invalid issue tracker page offset"));
+            return Err(wire::invalid("invalid issue tracker page offset"));
         }
         let _permit = REQUEST_LIMIT
             .acquire()

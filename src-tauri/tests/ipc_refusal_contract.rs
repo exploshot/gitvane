@@ -1,6 +1,6 @@
 use ngg::error::{IpcError, IpcErrorCode};
 use serde_json::json;
-use shared_errors::{Error, StashMutationRefusal};
+use shared_errors::{BranchIntegrationRejection, Error, StashMutationRefusal};
 use specta_typescript::{BigIntExportBehavior, Typescript};
 
 const MIN_DEPENDENCY_REFUSAL_VARIANTS: usize = 29;
@@ -75,6 +75,52 @@ fn source_variant_count(source: &str, name: &str) -> usize {
     let count = refusal.variants.len();
     assert!(count > 0, "empty refusal enum: {name}");
     count
+}
+
+#[test]
+fn branch_integration_rejections_preserve_typed_refusals() {
+    let cases = [
+        (BranchIntegrationRejection::InvalidPair, "invalidPair"),
+        (BranchIntegrationRejection::Stale { branch_ref: "topic".into() }, "stale"),
+        (
+            BranchIntegrationRejection::NonFastForward {
+                source_ref: "topic".into(),
+                target_ref: "main".into(),
+            },
+            "nonFastForward",
+        ),
+        (
+            BranchIntegrationRejection::CheckedOutElsewhere {
+                branch_ref: "main".into(),
+                path: "/private/worktree".into(),
+            },
+            "checkedOutElsewhere",
+        ),
+        (
+            BranchIntegrationRejection::DirtyTarget { path: "/private/worktree".into() },
+            "dirtyTarget",
+        ),
+        (
+            BranchIntegrationRejection::DirtySource { path: "/private/worktree".into() },
+            "dirtySource",
+        ),
+        (BranchIntegrationRejection::Locked { branch_ref: "main".into() }, "locked"),
+        (BranchIntegrationRejection::MergeCommitReplay, "mergeCommitReplay"),
+        (BranchIntegrationRejection::Empty, "empty"),
+    ];
+    let variant_count = source_variant_count(
+        include_str!("../../crates/shared-errors/src/branch_integration.rs"),
+        "BranchIntegrationRejection",
+    );
+    assert_eq!(cases.len(), variant_count);
+    for (reason, wire) in cases {
+        assert_mapping(
+            Error::BranchIntegration { reason },
+            IpcErrorCode::BranchIntegration,
+            "branchIntegration",
+            wire,
+        );
+    }
 }
 
 fn stack_rejection_variants(source: &str) -> Vec<syn::Variant> {

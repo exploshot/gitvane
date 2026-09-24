@@ -81,6 +81,7 @@ pub enum IpcErrorCode {
     SavedPrView,
     Stack,
     BranchHygiene,
+    BranchIntegration,
     LeaseSettlement,
     NotFound,
     Unknown,
@@ -109,6 +110,7 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    shared_errors::Error::BranchIntegration { .. } => BranchIntegration, ERROR_CODE_BRANCH_INTEGRATION = "branch_integration",
     shared_errors::Error::Authentication { .. } => Credential, ERROR_CODE_AUTHENTICATION = "authentication",
     shared_errors::Error::Transport { .. } => Transport, ERROR_CODE_TRANSPORT = "transport",
     shared_errors::Error::Validation { .. } => Validation, ERROR_CODE_VALIDATION = "validation",

@@ -35,6 +35,7 @@ fn settings_and_mixed_workspace_session_survive_sql_reopen() {
         appearance: shared_types::AppearanceSettings { density: SurfaceDensity::Compact },
         review_order: shared_types::ReviewOrderRules::default(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
+        branch_integration: shared_types::BranchIntegrationSettings::default(),
     };
     let mut saved = session();
     saved.tabs.push(WorkspaceTab {
@@ -88,6 +89,7 @@ fn app_settings_round_trips_populated_review_order_rules_and_overrides() {
         appearance: shared_types::AppearanceSettings { density: SurfaceDensity::Comfortable },
         review_order: populated_review_order_rules(),
         dependency_insights: shared_types::DependencyInsightSettings::default(),
+        branch_integration: shared_types::BranchIntegrationSettings::default(),
     };
     {
         let store = open_app_sql_store(root.path()).unwrap();

@@ -231,11 +231,19 @@ pub use stash::{
     StashSaveRequest,
 };
 
+pub mod branch_integration;
 pub mod durable;
 
+pub use branch_integration::{
+    BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
+    BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
+    BranchIntegrationSession,
+};
+
 pub use durable::{
-    AppSettings, AppearanceSettings, ApplicationIdentity, GeneralSettings, StoreIdentity,
-    SurfaceDensity, WorkspaceReview, WorkspaceSession, WorkspaceTab,
+    AppSettings, AppearanceSettings, ApplicationIdentity, BranchIntegrationDefault,
+    BranchIntegrationSettings, GeneralSettings, StoreIdentity, SurfaceDensity, WorkspaceReview,
+    WorkspaceSession, WorkspaceTab,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -520,7 +528,7 @@ pub struct RebaseExecution {
     pub pause: Option<RebasePause>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RebasePause {
     pub sequencer_path: String,

@@ -18,6 +18,7 @@ import GcWorkingChangesLists from '@/components/organisms/GcWorkingChangesLists.
 import GcCommitComposer from '@/components/organisms/GcCommitComposer.vue'
 import GcCommitDetailPanel from '@/components/organisms/GcCommitDetailPanel.vue'
 import GcCommitGraphPanel from '@/components/organisms/GcCommitGraphPanel.vue'
+import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
 import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import GcDiffViewer from '@/components/organisms/GcDiffViewer.vue'
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
@@ -49,6 +50,7 @@ import type { NormalizedWorktreeViewState } from '@/composables/useWorktreeViewP
 import { VIEW_STATE_COPY, VIEW_STATE_MAX_UNSIGNED, VIEW_STATE_RENDER_FRAMES, VIEW_STATE_SELECTORS } from '@/constants/worktreeViewPersistence'
 import type { WorktreeViewState } from '@/types/generated/bindings'
 import { CONFLICT_COPY } from '@/constants/conflict'
+import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
 import { DIFF_COPY } from '@/constants/diff'
 import type { RepositoryStatusGroup } from '@/constants/repositoryStatus'
 import { REPOSITORY_SURFACES, REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
@@ -59,18 +61,89 @@ import { STASH_COPY } from '@/constants/stash'
 import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { UNATTACHED_TAB_KEY } from '@/constants/workspace'
 import { useRepositoryStore } from '@/stores/repository'
+import { useConflictStore } from '@/stores/conflict'
+import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useShellStore } from '@/stores/shell'
 import { useStashStore } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { RepositoryTabViewRecord, TabId } from '@/stores/workspace'
 
 const repository = useRepositoryStore()
+const integrationConflicts = useConflictStore()
+const branchIntegration = useBranchIntegrationStore()
 const { repoPath, selectedSha, selectedPath, selectedDiffFile, commitDiffLoadState, commitDiffError, remoteNames, status,
   diffFiles, diffFileSummaries, workingDiffPath, diffTarget, diffLoadState, diffError, stagingError, stagingPending, discardConfirmation } = storeToRefs(repository)
 const shell = useShellStore()
 const { repositorySurface: surface, managingWorktrees } = storeToRefs(shell)
 const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
+const integrationConflictPath = ref<string | null>(null)
+const integrationConflictSourcePath = ref<string | null>(null)
+watch(repoPath, (path) => {
+  integrationConflictPath.value = null
+  integrationConflictSourcePath.value = null
+  branchIntegration.end()
+  void branchIntegration.recover(path)
+}, { immediate: true })
+async function inspectRecoveredIntegration(index: number): Promise<void> {
+  const session = branchIntegration.selectSession(index)
+  if (session === null) return
+  await inspectIntegrationConflicts(session.worktreePath, session.sourceWorktreePath)
+}
+async function inspectIntegrationConflicts(path: string, sourceWorktreePath: string | null): Promise<void> {
+  const parent = repoPath.value
+  if (parent === null) return
+  if (sourceWorktreePath !== null || branchIntegration.mergeRequest !== null) {
+    integrationConflictPath.value = path
+    integrationConflictSourcePath.value = sourceWorktreePath
+  } else if (path !== parent && repository.worktreeRows.some(row => row.worktree.path === path)) {
+    const failure = await navigation.openWorktree(parent, path)
+    if (failure !== null) { branchIntegration.error = failure.message; return }
+    integrationConflictPath.value = null
+    integrationConflictSourcePath.value = null
+  } else {
+    integrationConflictPath.value = path === parent ? null : path
+    integrationConflictSourcePath.value = null
+  }
+  shell.navigate({ view: 'repository', surface: 'conflicts' })
+}
+async function continueIntegrationRebase(): Promise<void> {
+  const parent = repoPath.value
+  if (parent === null) return
+  const outcome = await branchIntegration.continueRebase()
+  if (outcome === null) return
+  if (outcome.kind === 'conflicted') {
+    integrationConflictPath.value = outcome.worktreePath
+    integrationConflictSourcePath.value = outcome.sourceWorktreePath
+    if (outcome.sourceWorktreePath !== null) {
+      await integrationConflicts.loadConflicts(outcome.worktreePath, null,
+        { repoPath: parent, sourceWorktreePath: outcome.sourceWorktreePath, request: null })
+    }
+    branchIntegration.dismiss()
+    return
+  }
+  integrationConflictPath.value = null
+  integrationConflictSourcePath.value = null
+  shell.navigate({ view: 'repository', surface: 'graph' })
+}
+async function abortIntegrationRebase(): Promise<void> {
+  if (!await branchIntegration.abortRebase()) return
+  integrationConflictPath.value = null
+  integrationConflictSourcePath.value = null
+  shell.navigate({ view: 'repository', surface: 'graph' })
+}
+async function continueIntegrationMerge(): Promise<void> {
+  if (!await branchIntegration.continueMerge()) return
+  integrationConflictPath.value = null
+  integrationConflictSourcePath.value = null
+  shell.navigate({ view: 'repository', surface: 'graph' })
+}
+async function abortIntegrationMerge(): Promise<void> {
+  if (!await branchIntegration.abortMerge()) return
+  integrationConflictPath.value = null
+  integrationConflictSourcePath.value = null
+  shell.navigate({ view: 'repository', surface: 'graph' })
+}
 const inspection = useWorktreeInspection()
 const { path: inspectionPath, operationPath: inspectionOperationPath, comparison: inspectionComparison, entries: inspectionFiles,
   selectedPath: inspectionSelectedPath, row: inspectionRow, error: inspectionError, loading: inspectionLoading } = inspection
@@ -649,6 +722,15 @@ watch(tab, async value => {
     </GcWorkspaceToolbar>
     <p v-if="restoringView" class="view-state-note" role="status">{{ VIEW_STATE_COPY.restoring }}</p>
     <GcRemoteConnectionBanner :repo-path="repoPath" />
+    <GcBranchIntegrationDialog @inspect-conflicts="inspectIntegrationConflicts" />
+    <div v-if="branchIntegration.sessions.length > 0" class="flex flex-wrap gap-gc-8 px-gc-8 py-gc-6">
+      <button v-for="(session, index) in branchIntegration.sessions" :key="session.worktreePath" type="button"
+        class="gc-settings-button" data-integration-recovered @click="inspectRecoveredIntegration(index)">
+        {{ BRANCH_INTEGRATION_COPY.resumeSession(session.request.sourceRef, session.request.targetRef) }}
+      </button>
+    </div>
+    <p v-if="branchIntegration.error && !branchIntegration.showMenu" role="alert" class="px-gc-8 text-red">{{ branchIntegration.error }}</p>
+    <p v-if="branchIntegration.recoveryError" role="alert" class="px-gc-8 text-red">{{ branchIntegration.recoveryError }}</p>
     <GcRepositorySettings
       v-if="settingsOpen"
       :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"
@@ -766,7 +848,30 @@ watch(tab, async value => {
       <GcRepositoryPullRequestsPanel v-else-if="surface === 'pullRequests'" :repo-path="repoPath" />
       <div v-else-if="surface === 'issues'" class="min-h-0 flex-1 overflow-y-auto px-gc-22 py-gc-18"><GcIssueIntake /></div>
       <GcStackPanel v-else-if="surface === 'stacks'" :repo-path="repoPath" />
-      <GcConflictResolutionPanel v-else :repo-path="repoPath" :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
+      <div v-else class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div v-if="branchIntegration.mergeRequest !== null" class="flex shrink-0 items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
+          <span class="text-gc-12 text-tx2">{{ BRANCH_INTEGRATION_COPY.mergeResolution }}</span>
+          <button type="button" class="gc-settings-button" data-integration-continue-merge
+            :disabled="branchIntegration.pending || integrationConflicts.loadState !== 'ready' || integrationConflicts.conflicts.length > 0"
+            @click="continueIntegrationMerge">{{ BRANCH_INTEGRATION_COPY.continueMerge }}</button>
+          <button type="button" class="gc-settings-button" data-integration-abort-merge :disabled="branchIntegration.pending"
+            @click="abortIntegrationMerge">{{ BRANCH_INTEGRATION_COPY.abortMerge }}</button>
+          <span v-if="branchIntegration.error" role="alert" class="text-gc-12 text-red">{{ branchIntegration.error }}</span>
+        </div>
+        <div v-else-if="branchIntegration.rebaseRequest !== null" class="flex shrink-0 items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
+          <span class="text-gc-12 text-tx2">{{ BRANCH_INTEGRATION_COPY.rebaseResolution }}</span>
+          <button type="button" class="gc-settings-button" data-integration-continue-rebase
+            :disabled="branchIntegration.pending || integrationConflicts.loadState !== 'ready' || integrationConflicts.conflicts.length > 0"
+            @click="continueIntegrationRebase">{{ BRANCH_INTEGRATION_COPY.continueRebase }}</button>
+          <button type="button" class="gc-settings-button" data-integration-abort-rebase :disabled="branchIntegration.pending"
+            @click="abortIntegrationRebase">{{ BRANCH_INTEGRATION_COPY.abortRebase }}</button>
+          <span v-if="branchIntegration.error" role="alert" class="text-gc-12 text-red">{{ branchIntegration.error }}</span>
+        </div>
+        <GcConflictResolutionPanel :repo-path="integrationConflictPath ?? repoPath"
+          :scope-repo-path="integrationConflictSourcePath !== null || branchIntegration.mergeRequest !== null ? repoPath : null"
+          :source-worktree-path="integrationConflictSourcePath" :merge-request="branchIntegration.mergeRequest"
+          :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
+      </div>
     </div>
   </div>
 </template>

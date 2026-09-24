@@ -18,6 +18,7 @@ import { useRepositoryStore } from '@/stores/repository'
 
 const commands = vi.hoisted(() => ({
   listWorktrees: vi.fn(), getMergeConflicts: vi.fn(),
+  listBranchIntegrationSessions: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(),
   listAgentWorktreeLeases: vi.fn(),
 }))
@@ -27,6 +28,7 @@ enableAutoUnmount(afterEach)
 
 beforeEach(() => {
   vi.resetAllMocks()
+  commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
   commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [] })
   commands.listSubmodules.mockResolvedValue({ status: 'ok', data: { entries: [], truncation: null, issues: [] } })

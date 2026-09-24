@@ -1,4 +1,6 @@
+mod branch_integration;
 mod branch_upstream;
+pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub mod account_registry;
 pub mod branch_hygiene;
@@ -82,6 +84,8 @@ pub enum DispatchPhase {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("branch integration refused: {reason}")]
+    BranchIntegration { reason: BranchIntegrationRejection },
     #[error("{source}")]
     Dispatch {
         phase: DispatchPhase,

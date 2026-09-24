@@ -1,4 +1,5 @@
 pub mod branch_hygiene_commands;
+pub mod branch_integration_commands;
 pub mod dependency_insights_commands;
 pub mod desktop_workers;
 pub mod error;
@@ -271,6 +272,17 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             branch_hygiene_commands::classify_branch_hygiene,
             branch_hygiene_commands::remove_branch_and_worktree,
             branch_hygiene_commands::undo_branch_removal,
+            branch_integration_commands::preview_branch_integration,
+            branch_integration_commands::list_branch_integration_sessions,
+            branch_integration_commands::list_branch_integration_moved_commits,
+            branch_integration_commands::integrate_branches,
+            branch_integration_commands::get_branch_integration_conflicts,
+            branch_integration_commands::resolve_branch_integration_conflicts,
+            branch_integration_commands::continue_branch_integration_merge,
+            branch_integration_commands::abort_branch_integration_merge,
+            branch_integration_commands::continue_branch_integration_rebase,
+            branch_integration_commands::abort_branch_integration_rebase,
+            branch_integration_commands::undo_branch_integration,
             dependency_insights_commands::analyze_dependencies,
             dependency_insights_commands::get_dependency_insight,
             dependency_insights_commands::compare_dependencies,

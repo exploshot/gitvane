@@ -1,0 +1,85 @@
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum BranchIntegrationOperation {
+    FastForward,
+    Merge,
+    Rebase,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum BranchIntegrationBlockReason {
+    InvalidPair,
+    Empty,
+    CheckedOutElsewhere { branch_ref: String, path: String },
+    DirtyTarget { path: String },
+    DirtySource { path: String },
+    MergeCommitReplay,
+    RebaseCommitLimit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchIntegrationCandidate {
+    pub target_ref: String,
+    pub target_oid: String,
+    pub fast_forward: bool,
+    pub blocked_reason: Option<BranchIntegrationBlockReason>,
+    pub rebase_reason: Option<BranchIntegrationBlockReason>,
+    pub source_commit_count: u32,
+    pub target_commit_count: u32,
+    pub moved_commit_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchIntegrationPreview {
+    pub source_ref: String,
+    pub source_oid: String,
+    pub candidates: Vec<BranchIntegrationCandidate>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct BranchIntegrationRequest {
+    pub source_ref: String,
+    pub target_ref: String,
+    pub expected_source_oid: String,
+    pub expected_target_oid: String,
+    pub operation: BranchIntegrationOperation,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchIntegrationSession {
+    pub request: BranchIntegrationRequest,
+    pub worktree_path: String,
+    pub source_worktree_path: Option<String>,
+    pub pause: Option<crate::RebasePause>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum BranchIntegrationOutcome {
+    Applied {
+        operation: BranchIntegrationOperation,
+        branch_ref: String,
+        previous_oid: String,
+        result_oid: String,
+        moved_commits: u32,
+        moved_commit_ids: Vec<String>,
+        undo_ref: String,
+    },
+    Conflicted {
+        operation: BranchIntegrationOperation,
+        worktree_path: String,
+        source_worktree_path: Option<String>,
+        pause: Option<crate::RebasePause>,
+        paths: Vec<String>,
+    },
+    Undone {
+        branch_ref: String,
+        previous_oid: String,
+        result_oid: String,
+    },
+}

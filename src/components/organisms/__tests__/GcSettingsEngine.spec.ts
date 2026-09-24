@@ -65,7 +65,7 @@ describe('GcSettingsEngine', () => {
     expect(rows[1].text()).toContain(archive.sanitizedUrl)
     expect(wrapper.get('[data-settings-engine-repository]').text()).toBe('repo')
     expect(wrapper.get('[data-settings-engine-branch]').text()).toBe('main')
-    expect(wrapper.findAll('.gc-settings-select option')).toHaveLength(3)
+    expect(wrapper.findAll('select[aria-label="Remote"] option')).toHaveLength(3)
   })
 
   it('renders only the sanitized URL returned by the engine', async () => {
@@ -94,7 +94,7 @@ describe('GcSettingsEngine', () => {
     await flushPromises()
     expect(mocks.listRemotes).toHaveBeenCalledTimes(1)
     expect(mocks.listRemotes).toHaveBeenCalledWith('/repo')
-    await wrapper.get('.gc-settings-select').setValue(archive.name)
+    await wrapper.get('select[aria-label="Remote"]').setValue(archive.name)
     await flushPromises()
     expect(mocks.fetchRemote).not.toHaveBeenCalled()
     expect(mocks.pushBranch).not.toHaveBeenCalled()
@@ -211,7 +211,7 @@ describe('GcSettingsEngine', () => {
     mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: archive.name, updates: [
       { refName: 'refs/remotes/archive/main', oldOid: head, newOid: fetched },
     ] } })
-    await wrapper.get('.gc-settings-select').setValue(archive.name)
+    await wrapper.get('select[aria-label="Remote"]').setValue(archive.name)
     await wrapper.get('[data-settings-engine-prune]').setValue(true)
     await wrapper.get('[data-settings-engine-fetch]').trigger('click')
     await flushPromises()
@@ -220,7 +220,7 @@ describe('GcSettingsEngine', () => {
     repository.$patch({ repoPath: '/other' })
     await flushPromises()
     expect(wrapper.findAll(updateSelector)).toHaveLength(0)
-    expect(wrapper.get<HTMLSelectElement>('.gc-settings-select').element.value).toBe(origin.name)
+    expect(wrapper.get<HTMLSelectElement>('select[aria-label="Remote"]').element.value).toBe(origin.name)
     expect(wrapper.get<HTMLInputElement>('[data-settings-engine-prune]').element.checked).toBe(false)
     expect(wrapper.get<HTMLInputElement>('[data-settings-engine-tags]').element.checked).toBe(true)
   })

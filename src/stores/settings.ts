@@ -3,7 +3,7 @@ import { defineStore } from 'pinia'
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, SETTINGS_COPY } from '@/constants/settings'
-import type { AppSettings, ApplicationIdentity, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
+import type { AppSettings, ApplicationIdentity, BranchIntegrationDefault, StoreIdentity, SurfaceDensity } from '@/types/generated/bindings'
 import { commands } from '@/types/generated/bindings'
 
 interface SettingsStoreState {
@@ -30,6 +30,7 @@ function defaultSettings(): AppSettings {
     appearance: { density: 'comfortable' },
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
+    branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
   }
 }
 
@@ -140,6 +141,12 @@ export const useSettingsStore = defineStore('settings', {
     },
     setRestoreSessionOnLaunch(restoreSessionOnLaunch: boolean): Promise<boolean> {
       return this.persist((current) => ({ ...current, general: { ...current.general, restoreSessionOnLaunch } }))
+    },
+    setBranchIntegrationDefault(defaultOperation: BranchIntegrationDefault): Promise<boolean> {
+      return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, defaultOperation } }))
+    },
+    setBranchIntegrationChoiceMenu(showChoiceMenu: boolean): Promise<boolean> {
+      return this.persist(current => ({ ...current, branchIntegration: { ...current.branchIntegration, showChoiceMenu } }))
     },
     reportSessionError(message: string): void {
       this.sessionError = message

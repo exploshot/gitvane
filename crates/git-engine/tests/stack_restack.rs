@@ -624,6 +624,7 @@ fn conflicted_diamond_carry_scenario(name: &str) -> Scenario {
             stack_edge(BRANCH_E, BRANCH_D, d, false),
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = repo.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -1458,6 +1459,7 @@ fn anchor_fixture_in(fixture: BareRemoteFixture, layers: AnchorLayers<'_>) -> Sc
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
     let validated = validate_stack(&stack, &ancestry).unwrap();
@@ -1576,6 +1578,7 @@ fn partially_merged_anchor_fixture(
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -1678,6 +1681,7 @@ fn anchor_landing_fixture(name: &str, landing: AnchorLanding) -> Scenario {
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -1716,6 +1720,7 @@ fn ancestor_fork_conflict_fixture(name: &str) -> Scenario {
             primary: true,
         }],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -1904,6 +1909,7 @@ fn diamond_scenario(
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -1948,6 +1954,7 @@ fn external_join_scenario(name: &str, join: fn(&Repository, Oid, Oid, &str) -> O
             stack_edge(BRANCH_B, BRANCH_A, a, true),
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -2071,6 +2078,7 @@ fn joined_sibling_conflict_scenario(name: &str) -> Scenario {
             stack_edge(BRANCH_F, BRANCH_E, e, true),
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -2147,6 +2155,7 @@ fn join_merge_gate_scenario(name: &str) -> Scenario {
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();

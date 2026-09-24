@@ -361,6 +361,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   v-for="node in orderedNodes" :key="node.branchName"
                   :branch-name="node.branchName" :verdict="nodeVerdict(node.branchName)"
                   :paused="pausedBranches.has(node.branchName)"
+                  :frozen="stack.frozenBranches?.includes(node.branchName) === true"
                   :merge-base-collapse="nodeMergeBaseCollapse(node.branchName)"
                   :resolution-tier="nodeResolutionTier(node.branchName)"
                   :join="nodeJoin(node.branchName)"

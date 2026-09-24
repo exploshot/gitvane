@@ -269,6 +269,7 @@ export const STACK_COPY = {
   provenanceNative: 'Native',
   provenanceImported: (tool: string) => `Imported from ${tool}`,
   provenanceDiscovered: (provider: string) => `Discovered from ${provider}`,
+  frozenBranch: 'Frozen',
 
   previewHeading: 'Restack preview',
   previewBefore: 'Before',

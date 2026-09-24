@@ -27,6 +27,7 @@ const props = defineProps<{
   branchName: string
   verdict: StackNodePreviewVerdict
   paused?: boolean
+  frozen?: boolean
   trailingOid?: string
   mergeBaseCollapse?: StackMergeBaseCollapse | null
   resolutionTier?: StackResolutionTier | null
@@ -68,6 +69,7 @@ const collapseExplanation = computed(() => {
     :class="paused === true ? 'border border-amber bg-running' : 'border border-transparent'"
   >
     <span class="min-w-0 flex-1 truncate font-mono text-gc-12_5 text-tx">{{ branchName }}</span>
+    <GcStatusPill v-if="frozen === true" :data-stack-frozen="branchName" tone="neutral" :label="STACK_COPY.frozenBranch" />
     <span v-if="trailingOid !== undefined" :data-stack-after="branchName" class="shrink-0 font-mono text-gc-12 text-tx3">{{ trailingOid }}</span>
     <GcStatusPill
       v-if="collapseExplanation !== null && collapseVerdict !== null"

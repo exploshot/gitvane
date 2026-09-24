@@ -158,5 +158,6 @@ pub fn native_stack(repo: &Repository, id: &str, branch_name: &str, fork: Oid) -
             primary: true,
         }],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }

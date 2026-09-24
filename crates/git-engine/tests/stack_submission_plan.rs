@@ -109,6 +109,7 @@ fn candidate(identity: &str) -> Stack {
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 

@@ -208,6 +208,7 @@ fn build_anchor_landing_stack(path: &Path, landing: AnchorLanding) -> (Stack, St
         nodes: vec![stack_node(BRANCH_B, &descendant)],
         edges: vec![stack_edge(BRANCH_B, TRUNK_BRANCH, &fork, true)],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     (stack, fork, split)
 }
@@ -278,6 +279,7 @@ fn build_join_stack(path: &Path) -> Stack {
             stack_edge(BRANCH_B, BRANCH_C, &branch_c_tip, false),
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 
@@ -471,6 +473,7 @@ async fn unscoped_repository_paths_are_rejected_before_any_git_or_store_access()
         nodes: Vec::new(),
         edges: Vec::new(),
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
 
     let invalid_uri =
@@ -1820,6 +1823,7 @@ async fn paused_restack_refuses_stack_edits_and_delete_then_aborts_every_branch(
             })
             .collect(),
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     assert_eq!(stack.nodes.len(), 2);
     let original_a = git(path, &["rev-parse", BRANCH_A]);

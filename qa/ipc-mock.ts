@@ -249,7 +249,7 @@ function stackFixture(): Stack {
     id: STACK_ID, repositoryIdentity: `${DEFAULT_PATH}/.git`, trunkBranch: MAIN_BRANCH,
     schemaVersion: 2, provenance: { kind: 'native' },
     nodes: [{ branchName: STACK_BRANCH, tipOid: HEAD_SHA, providerBinding: null }],
-    edges: [STACK_EDGE], nativeChainOverrides: [],
+    edges: [STACK_EDGE], nativeChainOverrides: [], frozenBranches: [],
   }
 }
 
@@ -287,6 +287,7 @@ function importedStackFixture(): Stack {
     },
     nodes: [{ branchName: IMPORTED_BRANCH, tipOid: HEAD_SHA, providerBinding: null }],
     edges: [{ childBranch: IMPORTED_BRANCH, parentBranch: MAIN_BRANCH, forkOid: ROOT_SHA, primary: true }],
+    frozenBranches: [IMPORTED_BRANCH],
   }
 }
 
@@ -300,7 +301,7 @@ function stackImportPreview(): StackImportPreview {
       importedStackId: IMPORTED_STACK_ID, keep: 'imported',
     }],
     bindingHints: [{ branchName: IMPORTED_BRANCH, changeRequestNumber: 42 }],
-    frozenBranches: ['wip/qa-frozen'],
+    frozenBranches: [IMPORTED_BRANCH],
   }
 }
 

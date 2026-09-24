@@ -538,9 +538,45 @@ pub fn stack(
         nodes,
         edges,
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     }
+}
+
+pub fn seed_historical_stack(
+    connection: &mut SqliteConnection,
+    stack_id: &str,
+    repository_identity: &str,
+) {
+    diesel::sql_query(
+        "INSERT INTO stack (id, repository_identity, trunk_branch, schema_version, provenance, \
+         created_at, updated_at) VALUES (?, ?, 'main', 2, 'native', 1, 1)",
+    )
+    .bind::<Text, _>(stack_id)
+    .bind::<Text, _>(repository_identity)
+    .execute(connection)
+    .expect("historical stack inserted");
+    for (branch_name, oid_seed) in [("base", "01"), ("feature", "02")] {
+        let oid = seeded_oid(oid_seed);
+        diesel::sql_query(
+            "INSERT INTO stack_node (stack_id, branch_name, tip_oid) VALUES (?, ?, ?)",
+        )
+        .bind::<Text, _>(stack_id)
+        .bind::<Text, _>(branch_name)
+        .bind::<Text, _>(oid.as_str())
+        .execute(connection)
+        .expect("historical stack node inserted");
+    }
+    let fork_oid = seeded_oid("30");
+    diesel::sql_query(
+        "INSERT INTO stack_edge (stack_id, child_branch, parent_branch, fork_oid, is_primary) \
+         VALUES (?, 'feature', 'base', ?, 1)",
+    )
+    .bind::<Text, _>(stack_id)
+    .bind::<Text, _>(fork_oid.as_str())
+    .execute(connection)
+    .expect("historical stack edge inserted");
 }
 
 pub fn stack_import_record() -> StackImportRecord {

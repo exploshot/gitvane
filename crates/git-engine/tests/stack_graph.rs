@@ -104,6 +104,7 @@ fn stack_of(id: &str, repository: &str, nodes: Vec<StackNode>, edges: Vec<StackE
         nodes,
         edges,
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 

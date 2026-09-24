@@ -14,8 +14,8 @@ use store::sql_schema::{
     repository, repository_provider_link, review_analysis, review_analysis_configured_teammate,
     review_analysis_node_expansion, review_analysis_settings, review_draft, review_mark,
     review_mark_head, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack,
-    stack_edge, stack_import, stack_native_chain_override, stack_node, stack_operation,
-    stack_operation_step, stack_provider_binding, worktree,
+    stack_edge, stack_frozen_branch, stack_import, stack_native_chain_override, stack_node,
+    stack_operation, stack_operation_step, stack_provider_binding, worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -731,6 +731,14 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String)>(&mut connection)
         .expect("stack native chain override projection");
     assert!(stack_native_chain_overrides.is_empty());
+    covered += 1;
+
+    let stack_frozen_branches = stack_frozen_branch::table
+        .select((stack_frozen_branch::stack_id, stack_frozen_branch::branch_name))
+        .limit(ZERO_ROWS)
+        .load::<(String, String)>(&mut connection)
+        .expect("stack frozen branch projection");
+    assert!(stack_frozen_branches.is_empty());
     covered += 1;
 
     let advisory_corpus_pointers = advisory_corpus_pointer::table

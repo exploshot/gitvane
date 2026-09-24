@@ -1,5 +1,6 @@
 mod sql_support;
 
+use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel::sql_types::Text;
 use diesel_migrations::MigrationHarness;
@@ -10,12 +11,14 @@ use store::{
 };
 
 use crate::sql_support::{
-    applied_migration_versions, open_in, revert_after, scratch, stack, stack_edge, stack_node,
-    stack_operation, stack_step, stack_step_resolved, STACK_REPOSITORY_IDENTITY,
+    applied_migration_versions, open_in, revert_after, scratch, stack_operation, stack_step,
+    stack_step_resolved, STACK_REPOSITORY_IDENTITY,
 };
 
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
+const FROZEN_BRANCHES_VERSION: &str = "00000000000033";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
+const MIGRATION_COUNT: usize = 33;
 const STACK_ID: &str = "stack-step-dispatch";
 const STEP_STATES: [StoredStackStepState; 2] =
     [StoredStackStepState::Dispatching, StoredStackStepState::Uncertain];
@@ -24,13 +27,7 @@ type StepRow = (String, i32, String, String, String, Option<String>, i32);
 type ForeignKeyRow = (i32, i32, String, String, String, String, String, String);
 
 fn seed_stack(connection: &mut SqliteConnection) {
-    let record = stack(
-        STACK_ID,
-        STACK_REPOSITORY_IDENTITY,
-        vec![stack_node("base", "01"), stack_node("feature", "02")],
-        vec![stack_edge("feature", "base", true)],
-    );
-    store::write_stack(connection, &record).expect("stack seeded");
+    crate::sql_support::seed_historical_stack(connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
 }
 
 fn step_rows(connection: &mut SqliteConnection) -> Vec<StepRow> {
@@ -149,7 +146,17 @@ fn assert_step_table_structure_matches(expected: &StepTableStructure, actual: &S
 }
 
 #[test]
-fn stack_step_dispatch_states_reverts_cleanly_to_local_checks() {
+fn stack_step_dispatch_states_precedes_the_latest_gap_free_migration_and_reverts_cleanly() {
+    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
+        .expect("embedded migrations");
+    assert_eq!(embedded.len(), MIGRATION_COUNT);
+    let versions: Vec<String> =
+        embedded.iter().map(|migration| migration.name().version().to_string()).collect();
+    let expected_versions: Vec<String> =
+        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    assert_eq!(versions, expected_versions);
+    assert_eq!(versions[MIGRATION_COUNT - 1], FROZEN_BRANCHES_VERSION);
+
     let directory = scratch();
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, STEP_DISPATCH_VERSION);

@@ -852,6 +852,7 @@ impl DbStack {
         nodes: Vec<StackNodeRecord>,
         edges: Vec<StackEdgeRecord>,
         native_chain_overrides: Vec<StackNativeChainOverrideRecord>,
+        frozen_branches: Vec<String>,
     ) -> Result<StackRecord> {
         let provenance = provenance_from_columns(self.provenance, self.discovered_provider)?;
         let record = StackRecord {
@@ -863,6 +864,7 @@ impl DbStack {
             nodes,
             edges,
             native_chain_overrides,
+            frozen_branches,
             created_at_unix_ms: self.created_at,
             updated_at_unix_ms: self.updated_at,
         };

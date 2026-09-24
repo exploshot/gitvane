@@ -204,6 +204,7 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   addSubtree: notFixtured('addSubtree'),
   pullSubtree: notFixtured('pullSubtree'),
   getDiff: notFixtured('getDiff'),
+  getWorktreeWipDiff: notFixtured('getWorktreeWipDiff'),
   listDiffFiles: notFixtured('listDiffFiles'),
   getDiffFile: notFixtured('getDiffFile'),
   getDiffFileStats: notFixtured('getDiffFileStats'),

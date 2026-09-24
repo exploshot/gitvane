@@ -887,6 +887,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   add_subtree: (): SubtreeEntry => subtreeEntry(),
   pull_subtree: (): SubtreeEntry => subtreeEntry(),
   get_diff: (): DiffFile[] => [],
+  get_worktree_wip_diff: (): DiffFile[] => [],
   list_diff_files: (): DiffFileSummary[] => [],
   get_diff_file: (): DiffFile => ({
     context: null, contextUnavailableReason: null, oldPath: null, newPath: null,

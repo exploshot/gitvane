@@ -953,7 +953,7 @@ impl ApiClient {
         }
     }
 
-    // see NGG-377, NGG-390: a documented 404 identifies a missing stack.
+    // see NGG-377, NGG-390
     pub async fn get_stack_capability(
         &self,
         segments: &[&str],
@@ -1293,12 +1293,12 @@ fn missing_native_stack(response: &HttpResponse) -> Result<bool> {
     if response.body.len() > MAX_RESPONSE_BYTES {
         return Err(invalid("provider response exceeds its size limit"));
     }
-    let value: Value = serde_json::from_slice(&response.body)
-        .map_err(|_| invalid("provider response is not valid JSON"))?;
-    Ok(value.get("message").and_then(Value::as_str) == Some("Not Found")
-        && value.get("documentation_url").and_then(Value::as_str)
-            == Some(GITHUB_STACK_GET_DOCUMENTATION_URL)
-        && value.get("status").and_then(Value::as_str) == Some("404"))
+    Ok(serde_json::from_slice::<Value>(&response.body).is_ok_and(|value| {
+        value.get("message").and_then(Value::as_str) == Some("Not Found")
+            && value.get("documentation_url").and_then(Value::as_str)
+                == Some(GITHUB_STACK_GET_DOCUMENTATION_URL)
+            && value.get("status").and_then(Value::as_str) == Some("404")
+    }))
 }
 
 fn failure_error(provider: &str, status_code: u16, failure: ConnectionFailure) -> Error {

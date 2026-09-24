@@ -673,6 +673,26 @@ async fn github_get_stack_retains_capability_absence_for_an_undocumented_404() {
 }
 
 #[tokio::test]
+async fn github_get_stack_retains_capability_absence_for_a_non_json_404() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        Ok(HttpResponse {
+            status: StatusCode::NOT_FOUND,
+            headers: HeaderMap::new(),
+            body: b"<html>Not Found</html>".to_vec(),
+        }),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.get_stack(&identity(&scope), 3).await.unwrap();
+    assert!(matches!(
+        outcome,
+        CapabilityOutcome::Unavailable { capability: Capability::NativeStacks, .. }
+    ));
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
 async fn github_stack_pagination_accepts_observed_numeric_repository_link() {
     let scope = account_scope(ProviderKind::GitHub);
     let list: Value =

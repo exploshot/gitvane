@@ -27,6 +27,9 @@ fn row_count(connection: &mut SqliteConnection, query: &str) -> i64 {
 fn v1_review_analysis_rows_are_purged_and_v2_rows_survive_the_migration() {
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let reverted_frozen =
+        connection.revert_last_migration(MIGRATIONS).expect("revert frozen branches");
+    assert_eq!(reverted_frozen.to_string(), "00000000000033");
     let head = seeded_oid("b2");
     seed_chain(&mut connection, &head);
     let reverted_dispatch =

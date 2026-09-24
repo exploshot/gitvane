@@ -119,6 +119,7 @@ fn stack() -> Stack {
         }],
         edges: Vec::new(),
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 
@@ -812,6 +813,7 @@ fn fixture_stack(fixture: &BareRemoteFixture) -> Stack {
             .collect(),
         edges,
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 

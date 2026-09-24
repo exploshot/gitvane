@@ -15,12 +15,13 @@ use crate::sql::stack_records::{
     StackRecord,
 };
 use crate::sql::tables::{
-    STACK_EDGE_TABLE, STACK_IMPORT_TABLE, STACK_NATIVE_CHAIN_OVERRIDE_TABLE, STACK_NODE_TABLE,
-    STACK_PROVIDER_BINDING_TABLE, STACK_TABLE,
+    STACK_EDGE_TABLE, STACK_FROZEN_BRANCH_TABLE, STACK_IMPORT_TABLE,
+    STACK_NATIVE_CHAIN_OVERRIDE_TABLE, STACK_NODE_TABLE, STACK_PROVIDER_BINDING_TABLE, STACK_TABLE,
 };
 
 const UPSERT_OPERATION: &str = "stack_upsert";
 const REPLACE_NODES_OPERATION: &str = "stack_node_replace";
+const REPLACE_FROZEN_BRANCHES_OPERATION: &str = "stack_frozen_branch_replace";
 const REPLACE_EDGES_OPERATION: &str = "stack_edge_replace";
 const REPLACE_BINDINGS_OPERATION: &str = "stack_provider_binding_replace";
 const REPLACE_NATIVE_CHAIN_OVERRIDES_OPERATION: &str = "stack_native_chain_override_replace";
@@ -72,6 +73,7 @@ impl StackRepository {
         }
 
         Self::replace_nodes(conn, &record.id, &record.nodes)?;
+        Self::replace_frozen_branches(conn, &record.id, &record.frozen_branches)?;
         Self::replace_edges(conn, &record.id, &record.edges)?;
         Self::replace_bindings(conn, &record.id, &record.nodes)?;
         Self::replace_native_chain_overrides(conn, &record.id, &record.native_chain_overrides)?;
@@ -98,6 +100,60 @@ impl StackRepository {
             .execute(conn)
             .map_err(|error| map_backend_error(REPLACE_NODES_OPERATION, STACK_NODE_TABLE, error))?;
         Ok(())
+    }
+
+    fn replace_frozen_branches(
+        conn: &mut SqliteConnection,
+        stack_id: &str,
+        frozen_branches: &[String],
+    ) -> Result<()> {
+        use crate::sql::schema::stack_frozen_branch::dsl as frozen_dsl;
+
+        diesel::delete(frozen_dsl::stack_frozen_branch.filter(frozen_dsl::stack_id.eq(stack_id)))
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(
+                    REPLACE_FROZEN_BRANCHES_OPERATION,
+                    STACK_FROZEN_BRANCH_TABLE,
+                    error,
+                )
+            })?;
+        if frozen_branches.is_empty() {
+            return Ok(());
+        }
+        let rows: Vec<(&str, &str)> =
+            frozen_branches.iter().map(|branch_name| (stack_id, branch_name.as_str())).collect();
+        diesel::insert_into(frozen_dsl::stack_frozen_branch)
+            .values(
+                rows.iter()
+                    .map(|(id, name)| {
+                        (frozen_dsl::stack_id.eq(*id), frozen_dsl::branch_name.eq(*name))
+                    })
+                    .collect::<Vec<_>>(),
+            )
+            .execute(conn)
+            .map_err(|error| {
+                map_backend_error(
+                    REPLACE_FROZEN_BRANCHES_OPERATION,
+                    STACK_FROZEN_BRANCH_TABLE,
+                    error,
+                )
+            })?;
+        Ok(())
+    }
+
+    fn frozen_branches_for_stack(
+        conn: &mut SqliteConnection,
+        stack_id: &str,
+    ) -> Result<Vec<String>> {
+        use crate::sql::schema::stack_frozen_branch::dsl as frozen_dsl;
+
+        frozen_dsl::stack_frozen_branch
+            .filter(frozen_dsl::stack_id.eq(stack_id))
+            .select(frozen_dsl::branch_name)
+            .order(frozen_dsl::branch_name.asc())
+            .load(conn)
+            .map_err(|error| map_backend_error(FIND_OPERATION, STACK_FROZEN_BRANCH_TABLE, error))
     }
 
     fn replace_edges(
@@ -233,7 +289,8 @@ impl StackRepository {
         let nodes = Self::nodes_for_stack(conn, id)?;
         let edges = Self::edges_for_stack(conn, id)?;
         let native_chain_overrides = Self::native_chain_overrides_for_stack(conn, id)?;
-        Ok(Some(row.into_record(nodes, edges, native_chain_overrides)?))
+        let frozen_branches = Self::frozen_branches_for_stack(conn, id)?;
+        Ok(Some(row.into_record(nodes, edges, native_chain_overrides, frozen_branches)?))
     }
 
     pub(crate) fn list_for_repository(
@@ -255,7 +312,8 @@ impl StackRepository {
             let nodes = Self::nodes_for_stack(conn, &stack_id)?;
             let edges = Self::edges_for_stack(conn, &stack_id)?;
             let native_chain_overrides = Self::native_chain_overrides_for_stack(conn, &stack_id)?;
-            records.push(row.into_record(nodes, edges, native_chain_overrides)?);
+            let frozen_branches = Self::frozen_branches_for_stack(conn, &stack_id)?;
+            records.push(row.into_record(nodes, edges, native_chain_overrides, frozen_branches)?);
         }
         Ok(records)
     }

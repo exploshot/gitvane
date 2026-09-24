@@ -27,6 +27,7 @@ fn stack_validation_error_maps_to_stack_changed_and_other_errors_propagate() {
         nodes: Vec::new(),
         edges: Vec::new(),
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let validation = git_engine::validate_stack(&stack, &UnusedAncestry).unwrap_err();
     assert!(matches!(validation, Error::Stack { reason: StackRejection::StackIdEmpty }));

@@ -466,6 +466,13 @@ diesel::table! {
 }
 
 diesel::table! {
+    stack_frozen_branch (stack_id, branch_name) {
+        stack_id -> Text,
+        branch_name -> Text,
+    }
+}
+
+diesel::table! {
     stack_import (stack_id) {
         stack_id -> Text,
         tool -> Text,
@@ -628,6 +635,7 @@ diesel::allow_tables_to_appear_in_same_query!(
     saved_pr_view_preset_seed,
     stack,
     stack_edge,
+    stack_frozen_branch,
     stack_import,
     stack_native_chain_override,
     stack_node,

@@ -8,8 +8,8 @@ use store::{
 };
 
 use crate::sql_support::{
-    open_before_durable, revert_through, scratch, seeded_id, stack, stack_edge, stack_node,
-    stack_operation, stack_step, STACK_REPOSITORY_IDENTITY,
+    open_before_durable, revert_through, scratch, seeded_id, stack_operation, stack_step,
+    STACK_REPOSITORY_IDENTITY,
 };
 
 const COLLAPSE_VERSION: &str = "00000000000021";
@@ -126,13 +126,7 @@ fn collapse_column_present(connection: &mut SqliteConnection) -> bool {
 }
 
 fn seed_stack(connection: &mut SqliteConnection) {
-    let record = stack(
-        STACK_ID,
-        STACK_REPOSITORY_IDENTITY,
-        vec![stack_node("base", "01"), stack_node("feature", "02")],
-        vec![stack_edge("feature", "base", true)],
-    );
-    store::write_stack(connection, &record).expect("stack seeded");
+    crate::sql_support::seed_historical_stack(connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
 }
 
 fn collapse_of(branch_name: &str) -> StoredStackMergeBaseCollapse {

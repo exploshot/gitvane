@@ -325,6 +325,17 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('shows frozen state beside the persisted branch', async () => {
+    const frozenBranch = 'feature/a'
+    const candidate = diamondStackFixture({ frozenBranches: [frozenBranch] })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([candidate]))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    expect(wrapper.get(`[data-stack-frozen="${frozenBranch}"]`).text()).toBe(STACK_COPY.frozenBranch)
+    expect(wrapper.findAll('[data-stack-frozen]')).toHaveLength(candidate.frozenBranches?.length ?? 0)
+  })
+
   it('lists durable restore points with refusals even when no stack is selected', async () => {
     const operation = stackOperationFixture()
     const points = [

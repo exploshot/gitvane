@@ -25,6 +25,8 @@ const TOO_MANY_BINDINGS: &str = "stack provider binding count exceeds limit";
 const TOO_MANY_STEPS: &str = "stack operation step count exceeds limit";
 const TOO_MANY_NATIVE_CHAIN_OVERRIDES: &str = "stack native chain override count exceeds limit";
 const DUPLICATE_BRANCH: &str = "stack node branch name is duplicated";
+const UNKNOWN_FROZEN_BRANCH: &str = "stack frozen branch is not a known node";
+const DUPLICATE_FROZEN_BRANCH: &str = "stack frozen branch is duplicated";
 const UNKNOWN_EDGE_CHILD: &str = "stack edge child branch is not a known node";
 const MULTIPLE_PRIMARY_PARENTS: &str = "stack edge child has more than one primary parent";
 const NO_PRIMARY_PARENT: &str = "stack edge child has no primary parent";
@@ -148,6 +150,7 @@ pub struct StackRecord {
     pub nodes: Vec<StackNodeRecord>,
     pub edges: Vec<StackEdgeRecord>,
     pub native_chain_overrides: Vec<StackNativeChainOverrideRecord>,
+    pub frozen_branches: Vec<String>,
     pub created_at_unix_ms: i64,
     pub updated_at_unix_ms: i64,
 }
@@ -223,6 +226,21 @@ impl StackRecord {
                     "{TOO_MANY_BINDINGS}: {binding_count} exceeds {STACK_MAX_BINDINGS}"
                 ),
             });
+        }
+
+        let mut frozen_branches = std::collections::HashSet::new();
+        for branch_name in &self.frozen_branches {
+            validate_text_field(branch_name)?;
+            if !seen_branches.contains(branch_name.as_str()) {
+                return Err(Error::Validation {
+                    reason: format!("{UNKNOWN_FROZEN_BRANCH}: {branch_name}"),
+                });
+            }
+            if !frozen_branches.insert(branch_name.as_str()) {
+                return Err(Error::Validation {
+                    reason: format!("{DUPLICATE_FROZEN_BRANCH}: {branch_name}"),
+                });
+            }
         }
 
         let mut primary_parent_seen = std::collections::HashSet::with_capacity(self.edges.len());

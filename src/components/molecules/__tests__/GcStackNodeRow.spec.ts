@@ -42,6 +42,10 @@ function renderedGate(join: StackNavigationJoin) {
 }
 
 describe('GcStackNodeRow join gate', () => {
+  it('labels a frozen branch', () => {
+    const row = mount(GcStackNodeRow, { props: { branchName: BRANCH_NAME, verdict: 'unchanged', frozen: true } })
+    expect(row.get(`[data-stack-frozen="${BRANCH_NAME}"]`).text()).toBe('Frozen')
+  })
   it('renders a blocked join distinguishably from an open one', () => {
     const gates = declaredGates()
     expect(gates.length).toBeGreaterThanOrEqual(MINIMUM_DISTINGUISHABLE_GATES)

@@ -487,6 +487,8 @@ fn frozen_stack_marks_all_its_branches_frozen_without_dropping_heads() {
     let mut frozen = preview.frozen_branches.clone();
     frozen.sort();
     assert_eq!(frozen, [BRANCH_A.to_string(), BRANCH_B.to_string()]);
+    assert_eq!(preview.stacks[0].frozen_branches.len(), frozen.len());
+    assert!(preview.stacks[1].frozen_branches.is_empty());
     assert_eq!(node_names(&preview.stacks[0]), [BRANCH_A, BRANCH_B]);
     assert_eq!(node_names(&preview.stacks[1]), [BRANCH_C]);
     assert!(preview.unimportable.iter().all(|item| item.branch_name != BRANCH_A));

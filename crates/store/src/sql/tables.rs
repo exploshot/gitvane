@@ -34,6 +34,7 @@ pub const PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE: &str = "provider_account_team_ref
 pub const STACK_TABLE: &str = "stack";
 pub const STACK_NODE_TABLE: &str = "stack_node";
 pub const STACK_EDGE_TABLE: &str = "stack_edge";
+pub const STACK_FROZEN_BRANCH_TABLE: &str = "stack_frozen_branch";
 pub const STACK_PROVIDER_BINDING_TABLE: &str = "stack_provider_binding";
 pub const STACK_IMPORT_TABLE: &str = "stack_import";
 pub const STACK_OPERATION_TABLE: &str = "stack_operation";
@@ -52,7 +53,7 @@ pub const DURABLE_TRACKER_BINDINGS_TABLE: &str = "durable_tracker_bindings";
 pub const DURABLE_IMPORT_COMPLETION_TABLE: &str = "durable_import_completion";
 pub const ADVISORY_CORPUS_POINTER_TABLE: &str = "advisory_corpus_pointer";
 pub const DEPENDENCY_ANALYSIS_PROVENANCE_TABLE: &str = "dependency_analysis_provenance";
-pub const SQL_TABLE_NAMES: [&str; 51] = [
+pub const SQL_TABLE_NAMES: [&str; 52] = [
     DURABLE_APP_SETTINGS_TABLE,
     DURABLE_WORKSPACE_SESSION_TABLE,
     DURABLE_WORKTREE_VIEW_STATE_TABLE,
@@ -97,6 +98,7 @@ pub const SQL_TABLE_NAMES: [&str; 51] = [
     STACK_TABLE,
     STACK_NODE_TABLE,
     STACK_EDGE_TABLE,
+    STACK_FROZEN_BRANCH_TABLE,
     STACK_PROVIDER_BINDING_TABLE,
     STACK_IMPORT_TABLE,
     STACK_OPERATION_TABLE,

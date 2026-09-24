@@ -82,6 +82,9 @@ fn dependency_insights_migration_drops_only_its_own_tables() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let reverted_frozen =
+        connection.revert_last_migration(MIGRATIONS).expect("revert frozen branches");
+    assert_eq!(reverted_frozen.to_string(), "00000000000033");
     let reverted_dispatch =
         connection.revert_last_migration(MIGRATIONS).expect("revert dispatch states");
     assert_eq!(reverted_dispatch.to_string(), STEP_DISPATCH_VERSION);

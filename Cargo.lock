@@ -7202,7 +7202,6 @@ dependencies = [
  "git2",
  "libc",
  "notify",
- "redb",
  "rustix",
  "serde",
  "serde_json",

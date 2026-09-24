@@ -694,9 +694,8 @@ impl HistoryIndexService {
                 .name("history-index".into())
                 .spawn(move || {
                     if let Some(worker_gate) = worker_gate {
-                        match worker_gate.recv() {
-                            Ok(never) => match never {},
-                            Err(std::sync::mpsc::RecvError) => {}
+                        if let Ok(never) = worker_gate.recv() {
+                            match never {}
                         }
                         if cancel.load(Ordering::Acquire) {
                             return;

@@ -80,9 +80,10 @@ async fn retiring_start_releases_replacement_worker_after_join() {
     *target.lock().expect("progress target") = Some(replacement_token.clone());
     std::thread::scope(|threads| {
         let (finished, result) = std::sync::mpsc::channel();
-        threads.spawn(|| {
+        let start_service = &service;
+        threads.spawn(move || {
             finished
-                .send(service.start(repo, None, replacement, admission, true))
+                .send(start_service.start(repo, None, replacement, admission, true))
                 .expect("replacement start result");
         });
         let stopped_worker = stopped.recv_timeout(RETIREMENT_WAIT);
@@ -318,6 +319,7 @@ async fn replacing_an_entry_records_stale_pin_failure_without_failing_the_new_st
     assert!(retired[0].1.contains("stale pin failed"));
     drop(retired);
     assert!(service
+        .0
         .shutdown()
         .expect_err("retired failure is surfaced")
         .to_string()
@@ -411,16 +413,18 @@ async fn owner_stop_releases_shutdown_lock_while_joining_worker() {
     std::thread::scope(|threads| {
         let (stop_finished, stop_result) = std::sync::mpsc::channel();
         let owner = admission.owner.key().to_owned();
-        threads.spawn(|| {
-            stop_finished.send(service.stop_owner_scope(&owner)).expect("stop result");
+        let stop_service = &service;
+        threads.spawn(move || {
+            stop_finished.send(stop_service.stop_owner_scope(&owner)).expect("stop result");
         });
         stopping.recv_timeout(Duration::from_secs(10)).expect("worker stopping");
         let shutdown = service.shutdown_lock.try_lock().expect("stop released shutdown lock");
         drop(shutdown);
         assert_eq!(service.retiring.lock().expect("retiring").values().sum::<usize>(), 1);
         let (shutdown_finished, shutdown_result) = std::sync::mpsc::channel();
-        threads.spawn(|| {
-            shutdown_finished.send(service.0.shutdown()).expect("shutdown result");
+        let shutdown_service = &service;
+        threads.spawn(move || {
+            shutdown_finished.send(shutdown_service.0.shutdown()).expect("shutdown result");
         });
         assert!(matches!(
             shutdown_result.recv_timeout(Duration::from_millis(200)),
@@ -500,9 +504,10 @@ async fn same_key_start_does_not_hold_shutdown_during_retired_join() {
         let (first_finished, first_result) = std::sync::mpsc::channel();
         let first_repo = repo.clone();
         let first_admission = admission.clone();
-        threads.spawn(|| {
+        let first_service = &service;
+        threads.spawn(move || {
             first_finished
-                .send(service.start(first_repo, None, first, first_admission, true))
+                .send(first_service.start(first_repo, None, first, first_admission, true))
                 .expect("first start result");
         });
         stopping.recv_timeout(RETIREMENT_WAIT).expect("retired worker stopping");
@@ -512,14 +517,16 @@ async fn same_key_start_does_not_hold_shutdown_during_retired_join() {
         let (second_finished, second_result) = std::sync::mpsc::channel();
         let second_repo = repo.clone();
         let second_admission = admission.clone();
-        threads.spawn(|| {
+        let second_service = &service;
+        threads.spawn(move || {
             second_finished
-                .send(service.start(second_repo, None, second, second_admission, true))
+                .send(second_service.start(second_repo, None, second, second_admission, true))
                 .expect("second start result");
         });
         let (shutdown_finished, shutdown_result) = std::sync::mpsc::channel();
-        threads.spawn(|| {
-            shutdown_finished.send(service.0.shutdown()).expect("shutdown result");
+        let shutdown_service = &service;
+        threads.spawn(move || {
+            shutdown_finished.send(shutdown_service.0.shutdown()).expect("shutdown result");
         });
         let deadline = Instant::now() + SHUTDOWN_ADVANCE_WAIT;
         while !service.stopped.load(Ordering::Acquire) && Instant::now() < deadline {
@@ -591,8 +598,9 @@ async fn corrupt_status_keeps_retired_workers_registered() {
     assert_eq!(service.entries.lock().expect("entries").len(), 1);
     std::thread::scope(|threads| {
         let (shutdown_finished, shutdown_result) = std::sync::mpsc::channel();
-        threads.spawn(|| {
-            shutdown_finished.send(service.0.shutdown()).expect("shutdown result");
+        let shutdown_service = &service;
+        threads.spawn(move || {
+            shutdown_finished.send(shutdown_service.0.shutdown()).expect("shutdown result");
         });
         stopping.recv_timeout(RETIREMENT_WAIT).expect("worker joined");
         assert!(matches!(
@@ -748,7 +756,7 @@ async fn retired_worker_blocks_stop_until_joined(shutdown: bool) {
         let read_service = &service;
         let read_snapshot = &live_snapshot.1;
         threads.spawn(move || {
-            let result = read_service.range(&read_admission, read_snapshot, 0, 1, None);
+            let result = read_service.0.range(&read_admission, read_snapshot, 0, 1, None);
             read_finished.send(result).expect("read result");
         });
         let result = read_result.recv_timeout(Duration::from_secs(2));

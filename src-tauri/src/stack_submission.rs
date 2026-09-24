@@ -3,9 +3,10 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use git_engine::StackOperationJournal;
+use gitvane_core::stack_submission_sources::stale;
 use providers::contract::capability::CapabilityOutcome;
 use providers::contract::dto::{
-    BranchAnchor, ChangeRequestState, StackPullRequestState, WriteOutcome,
+    ChangeRequest, ChangeRequestState, StackPullRequestState, WriteOutcome,
 };
 use providers::contract::identity::{RemoteRepositoryId, RepositoryIdentity, RepositoryLocator};
 use shared_errors::{DispatchPhase, Error, StackRejection};
@@ -52,18 +53,6 @@ type BoundRepositories = BTreeMap<(String, ProviderRepositoryKey), BoundReposito
 
 fn rejected(reason: StackRejection) -> Error {
     Error::Stack { reason }
-}
-
-fn stale(stack: &Stack) -> Error {
-    rejected(StackRejection::StackSubmissionPreviewStale {
-        stack_id: stack.id.as_str().to_string(),
-    })
-}
-
-fn observed_source_matches(binding: &StackProviderBinding, source: &BranchAnchor) -> bool {
-    binding.source_repository_id.as_deref().is_none_or(|expected| {
-        source.repository_id.as_ref().is_some_and(|observed| observed.as_str() == expected)
-    })
 }
 
 fn now_unix_ms() -> shared_errors::Result<i64> {
@@ -243,8 +232,9 @@ fn provider_request_state(state: ChangeRequestState) -> ProviderRequestState {
 async fn submission_observed_provider_state(
     stack: &Stack,
     repositories: &BoundRepositories,
-) -> shared_errors::Result<git_engine::ObservedProviderState> {
+) -> shared_errors::Result<(git_engine::ObservedProviderState, Vec<(String, ChangeRequest)>)> {
     let mut change_requests = Vec::new();
+    let mut requests = Vec::new();
     for node in &stack.nodes {
         let Some(binding) = &node.provider_binding else { continue };
         let bound = bound_for(repositories, binding)?;
@@ -257,7 +247,6 @@ async fn submission_observed_provider_state(
             || request.head_oid != binding.last_seen_head_oid
             || request.source.ref_name != node.branch_name
             || provider_request_state(request.state) != binding.state
-            || !observed_source_matches(binding, &request.source)
         {
             return Err(stale(stack));
         }
@@ -269,9 +258,10 @@ async fn submission_observed_provider_state(
                 },
                 number: binding.change_request_number,
             },
-            target_branch: request.target.ref_name,
+            target_branch: request.target.ref_name.clone(),
             from_fork: request.from_fork,
         });
+        requests.push((node.branch_name.clone(), request));
     }
     let mut native_stack_repositories = Vec::new();
     let mut seen_native_repositories = BTreeSet::new();
@@ -306,7 +296,17 @@ async fn submission_observed_provider_state(
         native_stack_repositories
             .push(git_engine::ObservedNativeStackRepository { repository: key.clone(), support });
     }
-    Ok(git_engine::ObservedProviderState { change_requests, native_stack_repositories })
+    Ok((git_engine::ObservedProviderState { change_requests, native_stack_repositories }, requests))
+}
+
+async fn submission_observed_and_enriched_stack(
+    stack: &Stack,
+    repositories: &BoundRepositories,
+) -> shared_errors::Result<(Stack, git_engine::ObservedProviderState)> {
+    let (observed, requests) = submission_observed_provider_state(stack, repositories).await?;
+    let enriched =
+        gitvane_core::stack_submission_sources::enrich_observed_sources(stack, &requests)?;
+    Ok((enriched, observed))
 }
 
 pub async fn preview_stack_submission_impl(
@@ -334,7 +334,8 @@ pub async fn preview_stack_submission_impl(
             let identity = path_to_string(&identity_path)?;
             repository_identity(&stack, &identity, PREVIEW_COMMAND)?;
             let remote = submission_push_remote(&repo_path, &stack, &repositories)?;
-            let observed = block_on(submission_observed_provider_state(&stack, &repositories))?;
+            let (stack, observed) =
+                block_on(submission_observed_and_enriched_stack(&stack, &repositories))?;
             let repository = git_engine::StackRepository::open(
                 &repo_path,
                 git_engine::STACK_ANCESTRY_MAX_COMMITS,
@@ -799,9 +800,10 @@ pub async fn confirm_stack_submission_impl(
                 &repo_path,
                 git_engine::STACK_ANCESTRY_MAX_COMMITS,
             )?;
-            let validated = git_engine::validate_stack(&stack, &repository)?;
+            let (enriched, observed) =
+                block_on(submission_observed_and_enriched_stack(&stack, &repositories))?;
+            let validated = git_engine::validate_stack(&enriched, &repository)?;
             let projection = git_engine::project_for_providers(&validated);
-            let observed = block_on(submission_observed_provider_state(&stack, &repositories))?;
             let sync = git_engine::diff_against_observed(&validated, &projection, &observed)?;
             git_engine::verify_submission_preview_is_current(
                 &repo_path,
@@ -811,6 +813,14 @@ pub async fn confirm_stack_submission_impl(
                 &preview,
                 &expected_remote,
             )?;
+            block_on(gitvane_core::stack_submission_sources::persist_observed_sources(
+                &store,
+                &stack,
+                &enriched,
+                stack_with_import_to_dto,
+                now_unix_ms()?,
+            ))?;
+            let stack = enriched;
             let id = StackOperationId::new(store::RecordId::generate()?.as_str().to_string());
             let operation = operation_for(&preview, id.clone())?;
             let mut journal = SqlStackOperationJournal::new(Arc::clone(&store), identity.clone());

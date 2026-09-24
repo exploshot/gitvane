@@ -17,13 +17,14 @@ use shared_types::{
 use tokio::sync::{mpsc, oneshot};
 
 use crate::secure_fs::create_private_directory;
+use crate::secure_fs::restrict_existing_file;
 use crate::sql::backup::{backup_to, RestoreCandidate};
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
 use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::local_checks;
-use crate::sql::migrate::apply_migrations;
+use crate::sql::migrate::{apply_migrations, require_current_migrations};
 use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
@@ -85,6 +86,7 @@ const UNREPRESENTABLE_SWEEP_TIMESTAMP: &str =
     "sweep timestamp is unrepresentable as i64 unix seconds";
 const JOB_PANICKED: &str = "sql store job panicked and was contained";
 const STORE_NEEDS_REOPEN: &str = "sql store connection could not be reopened after a restore";
+const PEER_RESTORE_REFUSED: &str = "a peer store cannot restore the shared database";
 const UNRENDERABLE_PANIC: &str = "panic payload is not renderable as text";
 const QUEUE_STEP: u32 = 1;
 
@@ -96,6 +98,13 @@ struct WorkerState {
     connection: Option<SqliteConnection>,
     path: PathBuf,
     closed: bool,
+    schema_policy: SchemaPolicy,
+}
+
+#[derive(Clone, Copy)]
+enum SchemaPolicy {
+    Migrate,
+    RequireCurrent,
 }
 
 impl WorkerState {
@@ -129,7 +138,10 @@ impl WorkerState {
 
     fn reopen(&mut self) -> Result<()> {
         let mut connection = establish(&self.path)?;
-        apply_migrations(&mut connection)?;
+        match self.schema_policy {
+            SchemaPolicy::Migrate => apply_migrations(&mut connection)?,
+            SchemaPolicy::RequireCurrent => require_current_migrations(&mut connection)?,
+        }
         restrict_sidecars(&self.path)?;
         self.connection = Some(connection);
         self.closed = false;
@@ -190,6 +202,13 @@ fn panic_detail(payload: Box<dyn Any + Send>) -> String {
 
 fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
     state.connection()?;
+    if matches!(state.schema_policy, SchemaPolicy::RequireCurrent) {
+        return Err(sql_failure(
+            RESTORE_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            PEER_RESTORE_REFUSED.to_string(),
+        ));
+    }
     let candidate = RestoreCandidate::stage(&state.path, source)?;
     state.connection = None;
     let applied = candidate.apply(&state.path);
@@ -217,13 +236,19 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         )
     })?;
     store::recover_interrupted_review_draft_submissions(&mut connection, swept_at)?;
-    start_store(connection, path)
+    start_store(connection, path, SchemaPolicy::Migrate)
 }
 
-// see NGG-471: a peer process (gv) must not sweep the GUI's in-flight drafts.
+// see NGG-471: peers must not sweep the GUI's in-flight drafts.
 pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
-    let (connection, path) = open_app_connection(app_data_dir)?;
-    start_store(connection, path)
+    create_private_directory(app_data_dir)?;
+    let path = sql_database_path(app_data_dir);
+    restrict_existing_file(&path)?;
+    let mut connection = establish(&path)?;
+    restrict_sidecars(&path)?;
+    require_current_migrations(&mut connection)?;
+    restrict_sidecars(&path)?;
+    start_store(connection, path, SchemaPolicy::RequireCurrent)
 }
 
 fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf)> {
@@ -233,9 +258,16 @@ fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf
     Ok((connection, path))
 }
 
-fn start_store(connection: SqliteConnection, path: PathBuf) -> Result<SqlStore> {
+fn start_store(
+    connection: SqliteConnection,
+    path: PathBuf,
+    schema_policy: SchemaPolicy,
+) -> Result<SqlStore> {
     let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
-    spawn_worker(receiver, WorkerState { connection: Some(connection), path, closed: false })?;
+    spawn_worker(
+        receiver,
+        WorkerState { connection: Some(connection), path, closed: false, schema_policy },
+    )?;
     Ok(SqlStore { sender, queued: Arc::new(AtomicU32::new(0)) })
 }
 

@@ -15,6 +15,9 @@ const UNKNOWN_OPERATION: &str = "op-unknown";
 const BUSY_EXIT: i32 = 6;
 
 fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
+    if !store::sql_database_path(data_dir).exists() {
+        drop(store::open_app_sql_store(data_dir).unwrap());
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(arguments)
         .arg("--repo")

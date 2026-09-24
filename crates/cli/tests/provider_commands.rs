@@ -61,11 +61,13 @@ fn provider_command_tree_parses_all_requested_paths() {
 #[test]
 fn pr_list_refuses_an_unlinked_provider_account_with_typed_json() {
     let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("app-data");
+    drop(store::open_app_sql_store(&data_dir).unwrap());
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["pr", "list", "--repo"])
         .arg(&fixture.path)
         .arg("--json")
-        .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
+        .env("GITVANE_DATA_DIR", data_dir)
         .output()
         .unwrap();
     assert!(output.stderr.is_empty());
@@ -79,6 +81,8 @@ fn pr_list_refuses_an_unlinked_provider_account_with_typed_json() {
 #[test]
 fn review_draft_refuses_an_unlinked_provider_account_before_writing() {
     let fixture = common::repository();
+    let data_dir = fixture.temp.path().join("app-data");
+    drop(store::open_app_sql_store(&data_dir).unwrap());
     let payload = serde_json::json!({
         "id": "draft",
         "pullRequestId": "request",
@@ -96,7 +100,7 @@ fn review_draft_refuses_an_unlinked_provider_account_before_writing() {
         .args(["review", "draft", "--payload", &payload, "--repo"])
         .arg(&fixture.path)
         .arg("--json")
-        .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
+        .env("GITVANE_DATA_DIR", data_dir)
         .output()
         .unwrap();
     assert!(output.stderr.is_empty());
@@ -116,7 +120,7 @@ fn pr_list_reads_the_linked_sqlite_cache_without_network() {
     let fixture = common::repository();
     fixture.repo.remote("origin", "https://github.com/owner/repo.git").unwrap();
     let data_dir = fixture.temp.path().join("app-data");
-    let sql = store::open_peer_sql_store(&data_dir).unwrap();
+    let sql = store::open_app_sql_store(&data_dir).unwrap();
     let profile = ProviderProfile {
         account: ProviderAccount {
             connection_id: "github|https://api.github.com:443|1".to_owned(),

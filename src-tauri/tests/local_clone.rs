@@ -19,6 +19,7 @@ const CLONE_SHIM: &str =
 const FIXTURE_URL: &str = "ssh://fixture.example.test/srv/repo.git";
 const WAIT_DEADLINE: Duration = Duration::from_secs(10);
 const POLL_INTERVAL: Duration = Duration::from_millis(10);
+const REPOSITORY_HELPER: &str = "local_clone_repository_helper";
 
 static SHIM_DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
 
@@ -340,4 +341,48 @@ fn a_destination_that_is_the_parent_of_a_granted_checkout_is_rejected() {
     );
 
     ngg::ipc::dispatch::remove_repository_grant(&identity_text).unwrap();
+}
+
+#[test]
+fn a_successful_local_clone_is_granted_and_persisted_before_publication() {
+    ensure_shim_on_path();
+    let (_root, root) = canonical_tempdir();
+    fs::write(root.join("mode"), "repository").unwrap();
+    fs::write(root.join("shim-executable"), std::env::current_exe().unwrap()).unwrap();
+    fs::write(root.join("shim-helper"), REPOSITORY_HELPER).unwrap();
+    let data = root.join("data");
+    fs::create_dir(&data).unwrap();
+    let sql_store = Arc::new(store::open_app_sql_store(&data).unwrap());
+    let destination = root.join("dest");
+    let registry = LocalCloneRegistry::new();
+    let publisher = Arc::new(RecordingPublisher::default());
+    let outcome = registry
+        .start_with_store(
+            request(&destination),
+            publisher.as_publish(),
+            LocalCloneConsent::Granted,
+            Arc::clone(&sql_store),
+        )
+        .unwrap();
+    assert!(matches!(
+        publisher.wait_for_finished(&outcome.job_id),
+        CloneCompletion::Succeeded { .. }
+    ));
+    let admission = ngg::ipc::dispatch::repository_scope().admit(&destination).unwrap();
+    let identity = ngg::ipc::dispatch::repository_identity_from_directory(&destination).unwrap();
+    assert_eq!(admission.local(), destination.as_path());
+    let recorded =
+        store::load_authorized_repositories(&sql_store, store::DurableGrantee::Gui).unwrap();
+    let expected_grants = 1;
+    assert_eq!(recorded.grants.len(), expected_grants);
+    assert_eq!(recorded.grants[0].identity, identity.as_str());
+    assert_eq!(recorded.grants[0].canonical_path, destination.to_str().unwrap());
+    ngg::ipc::dispatch::remove_repository_grant(identity.as_str()).unwrap();
+}
+
+#[test]
+#[ignore = "child process fixture launched only by the clone shim"]
+fn local_clone_repository_helper() {
+    let destination = std::env::var("GITVANE_CLONE_DESTINATION").unwrap();
+    git2::Repository::init(destination).unwrap();
 }

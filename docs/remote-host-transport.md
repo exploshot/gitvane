@@ -31,11 +31,14 @@ remote URLs must contain an explicit username. Host-key
 verification remains enforced by the Git engine; configure the host's trusted
 known-hosts entries independently.
 
-Missing configuration or `SSH_AUTH_SOCK` disables authenticated host transport. Local/public
-operations that do not request credentials may still work. Missing credentials
-are returned as a typed, sanitized host-credential refusal. This configuration
-does not provide private HTTPS credentials. Agent keys, OAuth tokens and
-private key material do not belong in this file or repository requests.
+Only a missing transport configuration disables authenticated host transport.
+When the configuration exists, the daemon validates it before checking
+`SSH_AUTH_SOCK`; an absent or different socket refuses startup. Local/public
+operations that do not request credentials may still work without a transport
+configuration. Missing credentials are returned as a typed, sanitized
+host-credential refusal. This configuration does not provide private HTTPS
+credentials. Agent keys, OAuth tokens and private key material do not belong in
+this file or repository requests.
 
 Automated fixture coverage does not replace a real authenticated remote-host
 fetch/pull/push acceptance run. The daemon and desktop must both use protocol 4.

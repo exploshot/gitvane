@@ -6,8 +6,9 @@ use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, RpcResponse, REMOTE_PROTOCOL_VERSION,
 };
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::os::unix::fs::{symlink, PermissionsExt};
+use std::os::unix::net::UnixListener;
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
@@ -16,6 +17,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const TOKEN: [u8; 32] = [71; 32];
 const DEADLINE: Duration = Duration::from_secs(15);
+const POLL: Duration = Duration::from_millis(10);
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -43,15 +45,98 @@ fn setup() -> tempfile::TempDir {
     root
 }
 fn spawn(root: &std::path::Path) -> Running {
-    Running(
-        Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
-            .arg(root.canonicalize().unwrap())
-            .env_remove("SSH_AUTH_SOCK")
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap(),
+    spawn_with_agent(root, None)
+}
+fn spawn_with_agent(root: &Path, agent: Option<&Path>) -> Running {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"));
+    command
+        .arg(root.canonicalize().unwrap())
+        .env("HOME", root.canonicalize().unwrap())
+        .env_remove("SSH_AUTH_SOCK")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(agent) = agent {
+        command.env("SSH_AUTH_SOCK", agent);
+    }
+    Running(command.spawn().unwrap())
+}
+fn configure_host_agent(root: &Path) -> UnixListener {
+    let home = root.canonicalize().unwrap();
+    let directory = home.join(".config/gitvane");
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::set_permissions(home.join(".config"), std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let socket = home.join("host-agent.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let config = serde_json::json!({"version":1,"sshAgentSocket":socket});
+    let path = directory.join("transport-credentials.json");
+    std::fs::write(&path, serde_json::to_vec(&config).unwrap()).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    listener
+}
+async fn assert_startup_refused(mut daemon: Running, expected: &str) {
+    let status = tokio::time::timeout(DEADLINE, async {
+        loop {
+            if let Some(status) = daemon.0.try_wait().unwrap() {
+                break status;
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert!(!status.success());
+    let mut stderr = String::new();
+    daemon.0.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
+    assert!(stderr.contains(expected), "{stderr}");
+}
+#[tokio::test]
+async fn configured_agent_without_ssh_auth_sock_refuses_startup() {
+    let root = setup();
+    let _listener = configure_host_agent(root.path());
+    assert_startup_refused(spawn(root.path()), "SSH_AUTH_SOCK is absent or differs").await;
+}
+#[tokio::test]
+async fn configured_agent_with_mismatched_ssh_auth_sock_refuses_startup() {
+    let root = setup();
+    let _listener = configure_host_agent(root.path());
+    let other_socket = root.path().canonicalize().unwrap().join("other-agent.sock");
+    let _other_listener = UnixListener::bind(&other_socket).unwrap();
+    assert_startup_refused(
+        spawn_with_agent(root.path(), Some(&other_socket)),
+        "SSH_AUTH_SOCK is absent or differs",
     )
+    .await;
+}
+#[tokio::test]
+async fn invalid_host_config_is_refused_before_missing_ssh_auth_sock() {
+    let root = setup();
+    let _listener = configure_host_agent(root.path());
+    let config =
+        root.path().canonicalize().unwrap().join(".config/gitvane/transport-credentials.json");
+    let invalid = serde_json::json!({
+        "version": 2,
+        "sshAgentSocket": root.path().canonicalize().unwrap().join("host-agent.sock")
+    });
+    std::fs::write(config, serde_json::to_vec(&invalid).unwrap()).unwrap();
+    assert_startup_refused(
+        spawn(root.path()),
+        "host transport credential configuration is invalid",
+    )
+    .await;
+}
+#[tokio::test]
+async fn unsafe_host_config_is_refused_before_missing_ssh_auth_sock() {
+    let root = setup();
+    let _listener = configure_host_agent(root.path());
+    let config =
+        root.path().canonicalize().unwrap().join(".config/gitvane/transport-credentials.json");
+    std::fs::set_permissions(config, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_startup_refused(
+        spawn(root.path()),
+        "daemon configuration or private runtime directory is invalid",
+    )
+    .await;
 }
 async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
     let mut arguments = vec![
@@ -271,7 +356,7 @@ async fn actual_daemon_authenticates_catalog_reads_and_drains_on_termination() {
                 assert!(status.success());
                 break;
             }
-            tokio::time::sleep(Duration::from_millis(10)).await;
+            tokio::time::sleep(POLL).await;
         }
     })
     .await
@@ -291,6 +376,8 @@ fn unsafe_token_modes_and_symlinks_are_refused_without_listening() {
         }
         let output = Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
             .arg(root.path().canonicalize().unwrap())
+            .env("HOME", root.path().canonicalize().unwrap())
+            .env_remove("SSH_AUTH_SOCK")
             .output()
             .unwrap();
         assert!(!output.status.success());

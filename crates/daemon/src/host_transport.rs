@@ -19,10 +19,7 @@ struct HostConfig {
 }
 
 pub fn prepare() -> owned_runtime::Result<HostSshAgent> {
-    if std::env::var_os(AGENT_VARIABLE).is_none() {
-        return Ok(HostSshAgent::disabled());
-    }
-    let Some(home) = std::env::var_os("HOME") else { return Ok(HostSshAgent::disabled()) };
+    let home = std::env::var_os("HOME").ok_or(DaemonBootstrapError::InvalidPath)?;
     let home = PathBuf::from(home);
     if !home.is_absolute() {
         return Err(DaemonBootstrapError::InvalidPath);
@@ -45,10 +42,11 @@ pub fn prepare() -> owned_runtime::Result<HostSshAgent> {
         config::private_file(&directory, CONFIG_FILE).map_err(owned_runtime::lifecycle)?;
     let bytes = config::read_bounded(&mut file, CONFIG_LIMIT).map_err(owned_runtime::lifecycle)?;
     let config = parse(&bytes).map_err(owned_runtime::lifecycle)?;
-    let source = HostSshAgent::configured(config.ssh_agent_socket.clone())
-        .map_err(owned_runtime::lifecycle)?;
     // NGG-241: validate the host agent before Tokio workers start.
-    Ok(source)
+    if std::env::var_os(AGENT_VARIABLE).as_deref() != Some(config.ssh_agent_socket.as_os_str()) {
+        return Err(DaemonBootstrapError::HostAgentEnvironmentMismatch);
+    }
+    HostSshAgent::configured(config.ssh_agent_socket).map_err(owned_runtime::lifecycle)
 }
 
 fn parse(bytes: &[u8]) -> Result<HostConfig, Error> {

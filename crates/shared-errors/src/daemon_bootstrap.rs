@@ -14,6 +14,8 @@ pub enum DaemonBootstrapError {
     InvalidRepositories,
     #[error("bootstrap socket path exceeds the supported byte limit")]
     SocketPathTooLong,
+    #[error("bootstrap SSH_AUTH_SOCK is absent or differs from the configured host agent socket")]
+    HostAgentEnvironmentMismatch,
     #[error("bootstrap artifact validation failed: {0}")]
     Artifact(#[from] crate::DaemonArtifactError),
     #[error("bootstrap artifact does not match this executable or target")]

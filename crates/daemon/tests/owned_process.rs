@@ -106,7 +106,7 @@ impl Fixture {
         if owned {
             command.arg("--serve-owned");
         }
-        command.arg(&self.runtime).env_clear();
+        command.arg(&self.runtime).env_clear().env("HOME", &self.root);
         if let Some(home) = home {
             command.env("HOME", home);
         }

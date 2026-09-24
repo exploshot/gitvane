@@ -13,9 +13,7 @@ const MODE_BITS: u32 = 0o7777;
 const OWNER_MODE: u32 = 0o700;
 const UNTRUSTED_WRITE: u32 = 0o022;
 const STICKY_BIT: u32 = 0o1000;
-const CONFIG_NAME: &str = "config.json";
-const TOKEN_NAME: &str = "token";
-const OWNED_FILE_NAMES: [&str; 2] = [CONFIG_NAME, TOKEN_NAME];
+const OWNED_FILE_NAMES: [&str; 2] = [config::CONFIG_NAME, config::TOKEN_NAME];
 const PRIVATE_FILE: Mode = Mode::from_raw_mode(0o600);
 const PRIVATE_DIRECTORY: Mode = Mode::RWXU;
 
@@ -38,8 +36,8 @@ impl Runtime {
             Err(error) => return Err(io("claim_runtime", error.into())),
         }
         config::verify_directory(&config).map_err(lifecycle)?;
-        verify_file(&config.directory, CONFIG_NAME, &config.config_file)?;
-        verify_file(&config.directory, TOKEN_NAME, &config.token_file)?;
+        verify_file(&config.directory, config::CONFIG_NAME, &config.config_file)?;
+        verify_file(&config.directory, config::TOKEN_NAME, &config.token_file)?;
         let parent_path = path.parent().ok_or(Error::InvalidPath)?;
         let parent = if owned {
             private_parent(parent_path)?
@@ -90,8 +88,8 @@ impl Runtime {
         config::verify_directory(&self.config).map_err(lifecycle)?;
         verify_directory(&self.parent, &self.name, &self.config.directory)?;
         if self.owned {
-            verify_file(&self.config.directory, CONFIG_NAME, &self.config.config_file)?;
-            verify_file(&self.config.directory, TOKEN_NAME, &self.config.token_file)?;
+            verify_file(&self.config.directory, config::CONFIG_NAME, &self.config.config_file)?;
+            verify_file(&self.config.directory, config::TOKEN_NAME, &self.config.token_file)?;
             verify_population(&self.config.directory, self.socket.is_some())?;
         }
         if let Some(expected) = &self.socket {

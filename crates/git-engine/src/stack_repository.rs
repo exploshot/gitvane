@@ -1,3 +1,4 @@
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
@@ -23,7 +24,6 @@ pub const STACK_ANCESTRY_MAX_COMMITS: usize = 200_000;
 pub const STACK_DISCOVERY_MAX_BRANCHES: usize = 4_096;
 
 const WALK_BOUND_RANGE: RangeInclusive<usize> = 1..=STACK_ANCESTRY_MAX_COMMITS;
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const DISCOVERED_STACK_MIN_NODES: usize = 2;
 const DISCOVERED_STACK_ID_PREFIX: &str = "discovered-";
 const LOCAL_DISCOVERY_SOURCE: &str = "local";

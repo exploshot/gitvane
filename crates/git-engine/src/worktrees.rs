@@ -1,3 +1,4 @@
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
@@ -30,7 +31,6 @@ const EMPTY_LOCK_REASON: &str = "lock reason must not be blank";
 const FIND_OPERATION: &str = "find";
 const INVALID_BRANCH_NAME: &str = "branch name is invalid";
 const LIST_OPERATION: &str = "list";
-const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const LOCK_OPERATION: &str = "set_worktree_lock";
 const MAIN_WORKTREE_NOT_LOCKABLE: &str = "the repository's main worktree cannot be locked";
 const MAIN_WORKTREE_NOT_REMOVABLE: &str = "the repository's main worktree cannot be removed";
@@ -214,7 +214,7 @@ pub fn preview_worktree_removal_with_branch(
             branch_name: request.branch_name.clone(),
         },
         discarded_commits: Vec::new(),
-        deleted_refs: vec![format!("{LOCAL_BRANCH_PREFIX}{}", request.branch_name)],
+        deleted_refs: vec![format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name)],
         discarded_paths,
         changed_paths: Vec::new(),
         removed_worktree_paths: vec![worktree_path],
@@ -464,7 +464,7 @@ fn admin_head_details(
             Err(_) => Err(invalid_worktree(STATE_OPERATION, MALFORMED_WORKTREE_HEAD)),
         };
     };
-    let branch_name = match reference.strip_prefix(LOCAL_BRANCH_PREFIX) {
+    let branch_name = match reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
         Some(short) => short.to_string(),
         None => reference.to_string(),
     };

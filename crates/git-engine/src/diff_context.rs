@@ -1,3 +1,4 @@
+use crate::mode_evidence::is_blob_mode;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{Diff, ObjectType, Oid, Repository, Tree};
@@ -17,8 +18,6 @@ const MAX_PATH_BYTES: usize = 4096;
 const SNAPSHOT_HEX_LENGTH: usize = 40;
 const JSON_ARRAY_DELIMITERS: usize = 2;
 const MAX_RESPONSE_BYTES: usize = 256 * 1024;
-const REGULAR_FILE_MODE: i32 = 0o100644;
-const EXECUTABLE_FILE_MODE: i32 = 0o100755;
 const BINARY_REASON: &str = "Unchanged context is unavailable for binary files.";
 const SIZE_REASON: &str = "Unchanged context is limited to files of at most 4 MiB per side.";
 const TYPE_REASON: &str = "Unchanged context requires regular files without symlink ancestors.";
@@ -334,7 +333,7 @@ fn tree_path_entry(
 }
 
 fn read_blob(repo: &Repository, oid: Oid, mode: i32) -> Result<Source, Error> {
-    if mode != REGULAR_FILE_MODE && mode != EXECUTABLE_FILE_MODE {
+    if !is_blob_mode(mode) {
         return Ok(Source::Unavailable(TYPE_REASON));
     }
     let odb = repo.odb().map_err(|error| git_err("context_odb", error))?;

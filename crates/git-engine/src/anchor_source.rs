@@ -1,3 +1,4 @@
+use crate::mode_evidence::is_blob_mode;
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
@@ -14,8 +15,6 @@ pub const MAX_MANIFEST_TREE_ENTRIES_WALKED: usize = 50_000;
 pub const MAX_MANIFEST_TREE_DEPTH: usize = 32;
 pub const MAX_MANIFEST_MATCHES: usize = 64;
 pub const VENDORED_TREE_DIRECTORY_NAMES: [&str; 3] = ["node_modules", "vendor", "target"];
-const REGULAR_FILE_MODE: i32 = 0o100644;
-const EXECUTABLE_FILE_MODE: i32 = 0o100755;
 
 const BLOB_TOO_LARGE: &str = "anchor source blob exceeds the reconciliation read budget";
 const MANIFEST_BLOB_TOO_LARGE: &str = "manifest blob exceeds the read size cap";
@@ -146,7 +145,7 @@ impl RevisionBlobReader<'_> {
             Err(err) => return Err(git_err("anchor_source_tree_path", err)),
         };
         let mode = entry.filemode();
-        if mode != REGULAR_FILE_MODE && mode != EXECUTABLE_FILE_MODE {
+        if !is_blob_mode(mode) {
             return Ok(None);
         }
         let object = entry
@@ -202,7 +201,7 @@ impl RevisionBlobReader<'_> {
                 return TreeWalkResult::Ok;
             }
             let mode = entry.filemode();
-            if mode != REGULAR_FILE_MODE && mode != EXECUTABLE_FILE_MODE {
+            if !is_blob_mode(mode) {
                 return TreeWalkResult::Ok;
             }
             let name = match entry.name() {
@@ -264,7 +263,7 @@ impl RevisionBlobReader<'_> {
             Err(err) => return Err(git_err("anchor_source_manifest_blob_path", err)),
         };
         let mode = entry.filemode();
-        if mode != REGULAR_FILE_MODE && mode != EXECUTABLE_FILE_MODE {
+        if !is_blob_mode(mode) {
             return Ok(None);
         }
         let object = entry

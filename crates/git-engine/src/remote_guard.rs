@@ -1,3 +1,4 @@
+use crate::remotes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use std::cell::Cell;
 
 use git2::{CertificateCheckStatus, Cred, CredentialType, ErrorClass, ErrorCode, Reference};
@@ -11,8 +12,6 @@ use crate::credentials::{
 pub const MAX_CREDENTIAL_ATTEMPTS: usize = 3;
 
 const SCHEME_SEPARATOR: &str = "://";
-const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/";
-const BRANCH_REF_PREFIX: &str = "refs/heads/";
 const TAG_REF_PREFIX: &str = "refs/tags/";
 const FORCE_REFSPEC_PREFIX: &str = "+";
 const REFSPEC_SEPARATOR: char = ':';
@@ -306,7 +305,7 @@ pub fn validated_fetch_refspec(refspec: &str) -> Result<String, Error> {
         }
         return Ok(refspec.to_string());
     }
-    if !destination.starts_with(REMOTE_TRACKING_PREFIX) {
+    if !destination.starts_with(REMOTE_BRANCH_REF_PREFIX) {
         return Err(fetch_destination_error(refspec));
     }
     Ok(refspec.to_string())
@@ -318,7 +317,7 @@ pub fn validated_push_refspec(refspec: &str) -> Result<String, Error> {
         Some((source, destination)) => {
             if source.is_empty() {
                 if refspec.starts_with(FORCE_REFSPEC_PREFIX)
-                    || !destination.starts_with(BRANCH_REF_PREFIX)
+                    || !destination.starts_with(LOCAL_BRANCH_REF_PREFIX)
                     || !Reference::is_valid_name(destination)
                 {
                     return Err(refspec_error(refspec));

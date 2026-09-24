@@ -135,6 +135,18 @@ pub(crate) fn validated_oid(value: &str) -> Result<Oid, Error> {
     })
 }
 
+pub(crate) fn canonical_oid(value: &str, reason: &'static str) -> Result<Oid, Error> {
+    let oid = validated_oid(value)?;
+    if oid.is_zero() || oid.to_string() != value {
+        return Err(Error::Validation { reason: reason.to_string() });
+    }
+    Ok(oid)
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/validation.rs"]
+mod tests;
+
 pub(crate) fn nearest_existing_ancestor(path: &Path) -> Result<PathBuf, Error> {
     let mut candidate = path.to_path_buf();
     loop {

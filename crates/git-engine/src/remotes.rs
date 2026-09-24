@@ -22,7 +22,8 @@ use crate::{
     validation::canonical_input_path,
 };
 
-pub(crate) const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
+pub(crate) const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
+pub(crate) const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
 const SCHEME_SEPARATOR: &str = "://";
 const FILE_SCHEME_PREFIX: &str = "file://";
 const FORCE_REFSPEC_PREFIX: &str = "+";
@@ -68,8 +69,6 @@ const LOCAL_REMOTE_WITHOUT_CREDENTIALS: &str =
     "a filesystem remote must not be handed network credentials";
 const LOCAL_REMOTE_UNRESOLVABLE: &str = "filesystem remote path cannot be resolved";
 const CREDENTIAL_CALLBACK_FAILED: &str = "credential callback failed";
-const REMOTE_TRACKING_REF_PREFIX: &str = "refs/remotes/";
-const HEAD_REF_PREFIX: &str = "refs/heads/";
 
 pub use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
@@ -328,7 +327,7 @@ pub fn capture_remote_tracking_snapshot(
     remote_ref_name: &str,
 ) -> Result<RemoteTrackingSnapshotOutcome, Error> {
     if !git2::Reference::is_valid_name(remote_ref_name)
-        || !remote_ref_name.starts_with(REMOTE_TRACKING_REF_PREFIX)
+        || !remote_ref_name.starts_with(REMOTE_BRANCH_REF_PREFIX)
     {
         return Ok(RemoteTrackingSnapshotOutcome::InvalidReference);
     }
@@ -371,7 +370,7 @@ pub fn capture_remote_tracking_snapshot(
         Ok(source_ref) => source_ref,
         Err(_) => return Ok(RemoteTrackingSnapshotOutcome::InvalidReference),
     };
-    let Some(source_branch) = source_ref.strip_prefix(HEAD_REF_PREFIX) else {
+    let Some(source_branch) = source_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX) else {
         return Ok(RemoteTrackingSnapshotOutcome::InvalidReference);
     };
     if source_branch.is_empty() {
@@ -528,7 +527,7 @@ pub fn push_branch_with_checkpoint(
     let repo = open_repository(repo_path)?;
     let remote_name = validated_remote_name(&request.remote_name)?;
     let branch_name = validated_branch_name(&request.branch_name)?;
-    let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let local_oid = local_branch_oid(&repo, &branch_ref)?;
     let refspec_prefix = if request.force { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
     let refspec = validated_push_refspec(&format!("{refspec_prefix}{branch_ref}:{branch_ref}"))?;
@@ -640,7 +639,7 @@ pub fn delete_remote_branch_with_checkpoint(
     }
     let expected_oid = Oid::from_str(&request.expected_remote_oid)
         .map_err(|_| Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_string() })?;
-    let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     let refspec = validated_push_refspec(&format!(":{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
     validate_delete_tracking_mapping(&repo, &remote, &remote_name, &branch_name, &branch_ref)?;
@@ -713,7 +712,7 @@ fn validate_delete_tracking_mapping(
     branch_ref: &str,
 ) -> Result<(), Error> {
     let refused = || Error::Validation { reason: DELETE_TRACKING_MAPPING_REFUSED.to_string() };
-    let tracking_ref = format!("{REMOTE_TRACKING_REF_PREFIX}{remote_name}/{branch_name}");
+    let tracking_ref = format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}/{branch_name}");
     let mapped_remote = repo.branch_remote_name(&tracking_ref).map_err(|_| refused())?;
     if mapped_remote.as_str().map_err(|_| refused())? != remote_name {
         return Err(refused());

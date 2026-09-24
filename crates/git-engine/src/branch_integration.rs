@@ -1,3 +1,4 @@
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use std::{
     fs,
     io::Write,
@@ -26,7 +27,6 @@ use crate::{
     validation::validated_oid,
 };
 
-const LOCAL_PREFIX: &str = "refs/heads/";
 const OPERATION: &str = "branch_integration";
 const REFLOG_MESSAGE: &str = "GitVane branch integration [NGG-366]";
 const MAX_TARGETS: usize = 1024;
@@ -157,7 +157,7 @@ fn read_session(repo: &Repository) -> Result<Option<SessionMarker>, Error> {
 
 fn branch_name(value: &str) -> Result<&str, Error> {
     let name = value
-        .strip_prefix(LOCAL_PREFIX)
+        .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
         .ok_or_else(|| Error::Validation { reason: LOCAL_BRANCH_REQUIRED.to_owned() })?;
     if name.is_empty() || value.len() > MAX_BRANCH_REF_BYTES || !Reference::is_valid_name(value) {
         return Err(Error::Validation { reason: INVALID_LOCAL_BRANCH.to_owned() });

@@ -1,3 +1,4 @@
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,7 +19,6 @@ use crate::stack_repository::StackRepository;
 use crate::validation::local_branch_name_is_valid;
 
 const OPERATION: &str = "stack_interop";
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const IMPORTED_STACK_ID_PREFIX: &str = "imported-";
 const FIELD_SEPARATOR: [u8; 1] = [0];
 const DIGEST_ENCODING_REASON: &str = "foreign stack state could not be encoded for its digest";

@@ -8,7 +8,7 @@ use shared_types::{
 };
 
 use crate::{
-    remotes::{find_remote, local_branch_oid, validated_remote_name, LOCAL_BRANCH_PREFIX},
+    remotes::{find_remote, local_branch_oid, validated_remote_name, LOCAL_BRANCH_REF_PREFIX},
     repository::{open_repository, repository_identity},
     stack_export_projection::{ChangeRequestKey, StackProviderSyncPlan, StackProviderSyncStep},
     stack_graph::{rejected, ValidatedStack},
@@ -121,7 +121,7 @@ pub fn verify_submission_preview_is_current(
     }
     for layer in &layers {
         let oid = validated_oid(&layer.tip_oid).map_err(|_| stale(validated))?;
-        let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{}", layer.branch_name);
+        let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", layer.branch_name);
         let current = local_branch_oid(&repo, &branch_ref).map_err(|_| stale(validated))?;
         if current != oid {
             return Err(stale(validated));

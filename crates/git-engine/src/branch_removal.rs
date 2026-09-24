@@ -1,3 +1,4 @@
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use git2::{BranchType, ErrorCode, Oid, Reference, Repository};
 use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
 use shared_types::{
@@ -17,7 +18,6 @@ use crate::{
 pub use crate::branch_hygiene::BRANCH_REMOVAL_BACKUP_REF_PREFIX;
 pub const BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH: usize = 3;
 
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const REMOVE_OPERATION: &str = "remove_branch_and_worktree";
 const UNDO_OPERATION: &str = "undo_branch_removal";
 const REFLOG_MESSAGE: &str = "gitvane: branch removal backup";

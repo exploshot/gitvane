@@ -2,4 +2,4 @@ gitbutler.project.targetref refs/remotes/gb-local/main
 gitbutler.project.targetcommitid be678f998f9a728a93415a3812e0bed6042553ea
 gitbutler.project.pushremote gb-local
 gitbutler.project.portedmeta true
-remote.gb-local.url /private/tmp/claude-501/-Users-dev-Development-next-git-gui-phase3/183421be-e916-4d90-9e92-1c6ae2d9c63e/scratchpad/stack-capture/gitbutler
+remote.gb-local.url ../gb-local.git

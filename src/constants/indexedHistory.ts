@@ -2,6 +2,9 @@ export const INDEX_SELECTED_CACHE_LIMIT = 16
 export const INDEX_STATUS_RETRIES = 3
 export const INDEX_RETRY_MULTIPLIER = 2
 export const WIP_POSITION_CONCURRENCY = 2
+export const INDEX_OVERSCAN_ROWS = 8
+export const INDEX_PARTIAL_VIEWPORT_ROWS = 2
+export const INDEX_VISIBLE_ROW_PADDING = INDEX_OVERSCAN_ROWS * 2 + INDEX_PARTIAL_VIEWPORT_ROWS
 export const INDEX_COPY = {
   commitNotInIndex: 'The selected commit is not reachable in the current history filter.',
   invalidPosition: 'Invalid indexed commit position',

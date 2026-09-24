@@ -3,7 +3,7 @@ use std::fmt;
 use shared_errors::{Error, Result};
 
 use crate::contract::{
-    auth::{ApiToken, MAX_TOKEN_BYTES, REDACTED},
+    auth::{credential_error, ApiToken, MAX_TOKEN_BYTES, REDACTED},
     credential_owner::CredentialOwner,
     identity::AccountScope,
 };
@@ -226,12 +226,5 @@ impl OAuthCredentialStore for OsOAuthCredentialStore {
                 "OS credential store could not remove the OAuth credential",
             )),
         }
-    }
-}
-
-fn credential_error(scope: &AccountScope, detail: &str) -> Error {
-    Error::Provider {
-        provider: scope.instance().kind().label().to_string(),
-        detail: detail.to_string(),
     }
 }

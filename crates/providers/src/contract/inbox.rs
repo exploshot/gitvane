@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::PrInboxBucket;
 
 use crate::contract::{
@@ -8,6 +8,7 @@ use crate::contract::{
     sync::{PullRequestSyncItem, MAX_PULL_REQUESTS_PER_PAGE},
 };
 use crate::transport::pagination::RateLimit;
+use crate::wire::invalid;
 
 pub const MAX_INBOX_CURSOR_BYTES: usize = 512;
 
@@ -19,10 +20,6 @@ const INBOX_CURSOR_SCOPE_MISMATCH: &str =
 const INBOX_CURSOR_BUCKET_MISMATCH: &str =
     "pull request inbox cursor does not match the requested bucket";
 const INBOX_PAGE_TOO_LARGE: &str = "pull request inbox page exceeds the item bound";
-
-fn invalid(reason: &str) -> Error {
-    Error::Validation { reason: reason.to_owned() }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct InboxRepositoryRef {

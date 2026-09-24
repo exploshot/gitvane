@@ -2,6 +2,7 @@ use crate::ssh_invocation::HARDENED_SSH_ARGUMENTS;
 use crate::Cancellation;
 use shared_errors::{RemoteConnectError as Error, RemoteConnectPhase as Phase};
 use shared_types::daemon_bootstrap::DaemonBootstrapReceipt;
+use shared_types::remote_connect::{ssh_label, HOST_BYTES, USER_BYTES};
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -16,8 +17,6 @@ const REAP_LIMIT: Duration = Duration::from_secs(5);
 const PIPE_LIMIT: Duration = Duration::from_secs(5);
 const OUTPUT_LIMIT: usize = 16 * 1024;
 const READ_CHUNK: usize = 1024;
-const HOST_LIMIT: usize = 253;
-const USER_LIMIT: usize = 64;
 const PATH_LIMIT: usize = 4096;
 type Result<T> = std::result::Result<T, Error>;
 
@@ -285,10 +284,10 @@ fn command(config: &SshLauncherConfig, receipt: &DaemonBootstrapReceipt) -> Resu
     Ok(command)
 }
 fn validate(config: &SshLauncherConfig) -> Result<()> {
-    if !label(&config.host, HOST_LIMIT) {
+    if !ssh_label(&config.host, HOST_BYTES) {
         return Err(invalid("host"));
     }
-    if config.user.as_ref().is_some_and(|user| !label(user, USER_LIMIT)) {
+    if config.user.as_ref().is_some_and(|user| !ssh_label(user, USER_BYTES)) {
         return Err(invalid("user"));
     }
     if config.port == 0 {
@@ -322,12 +321,6 @@ fn safe_path(path: &Path, field: &'static str) -> Result<()> {
         return Err(invalid(field));
     }
     Ok(())
-}
-fn label(value: &str, limit: usize) -> bool {
-    !value.is_empty()
-        && value.len() <= limit
-        && !value.starts_with('-')
-        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 fn invalid(field: &'static str) -> Error {
     Error::InvalidIntent { field }

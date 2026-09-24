@@ -222,7 +222,7 @@ impl ApiCredentialStore for OsApiCredentialStore {
     }
 }
 
-fn credential_error(scope: &AccountScope, detail: &str) -> Error {
+pub(crate) fn credential_error(scope: &AccountScope, detail: &str) -> Error {
     Error::Provider {
         provider: scope.instance().kind().label().to_string(),
         detail: detail.to_string(),

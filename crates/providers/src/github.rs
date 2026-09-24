@@ -405,10 +405,9 @@ impl GithubAdapter {
         path.extend(["pulls".into(), pre_send(positive_number(number))?]);
         let outcome =
             self.client.patch(&borrow_path(&path), json!({ "base": target_branch })).await?;
-        let fault = match outcome {
-            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
-            WriteOutcome::Confirmed(_) => None,
-            WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
+        let (_written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
         };
         let verified = match self.change_request_once(repository, number).await {
             Ok(verified) => verified,
@@ -448,10 +447,9 @@ impl GithubAdapter {
         let mut path = self.repository_path(repository).await?;
         path.extend(["pulls".into(), positive_number(number)?]);
         let outcome = self.client.patch(&borrow_path(&path), json!({ "body": body })).await?;
-        let fault = match outcome {
-            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
-            WriteOutcome::Confirmed(_) => None,
-            WriteOutcome::ConfirmedWithFault { fault, .. } => Some(fault),
+        let (_written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
         };
         let verified = self.change_request(repository, number).await?;
         confirm_description(
@@ -553,10 +551,9 @@ impl GithubAdapter {
             .post(&borrow_path(&path), json!({ "pull_requests": pull_requests_bottom_to_top }))
             .await?;
         let outcome = map_write(outcome, parse_provider_stack)?;
-        let (written, fault) = match outcome {
-            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
-            WriteOutcome::Confirmed(stack) => (stack, None),
-            WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
+        let (written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
         };
         let readback_path = match self.stack_path_once(repository, written.number).await {
             Ok(path) => path,
@@ -596,10 +593,9 @@ impl GithubAdapter {
             .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
             .await?;
         let outcome = map_write(outcome, parse_provider_stack)?;
-        let (_written, fault) = match outcome {
-            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
-            WriteOutcome::Confirmed(stack) => (stack, None),
-            WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
+        let (_written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
         };
         let readback_path = match self.stack_path_once(repository, stack_number).await {
             Ok(path) => path,
@@ -638,10 +634,9 @@ impl GithubAdapter {
             .post(&borrow_path(&path), json!({ "pull_request_number": pull_request_number }))
             .await?;
         let outcome = map_write(outcome, parse_provider_stack)?;
-        let (written, fault) = match outcome {
-            WriteOutcome::Uncertain { detail } => return Ok(WriteOutcome::Uncertain { detail }),
-            WriteOutcome::Confirmed(stack) => (stack, None),
-            WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
+        let (written, fault) = match outcome.into_parts() {
+            Ok(parts) => parts,
+            Err(uncertain) => return Ok(uncertain),
         };
         let readback_path = match self.stack_path_once(repository, stack_number).await {
             Ok(path) => path,

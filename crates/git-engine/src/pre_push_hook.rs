@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::Write,
+    io::{ErrorKind, Write},
     path::PathBuf,
     process::{Command, Stdio},
 };
@@ -14,7 +14,6 @@ const CONFIG_KEY: &str = "core.hooksPath";
 const HOOK_NAME: &str = "pre-push";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const OP_CONFIG: &str = "read_pre_push_hook_config";
-const UNAVAILABLE: &str = "configured pre-push hook is missing or not executable";
 const FAILED: &str = "configured pre-push hook refused or could not run";
 const DELETE_REF: &str = "(delete)";
 const ABSENT_OBJECT_DIGIT: &str = "0";
@@ -36,10 +35,15 @@ pub(crate) fn run(
     remote_oid: Option<Oid>,
 ) -> Result<(), Error> {
     let hook = hook_path(repo)?;
-    let metadata =
-        fs::metadata(&hook).map_err(|_| Error::Validation { reason: UNAVAILABLE.to_owned() })?;
+    let metadata = match fs::metadata(&hook) {
+        Ok(metadata) => metadata,
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
+            return Ok(());
+        }
+        Err(_) => return Err(Error::Validation { reason: FAILED.to_owned() }),
+    };
     if !metadata.is_file() || !executable(&metadata) {
-        return Err(Error::Validation { reason: UNAVAILABLE.to_owned() });
+        return Ok(());
     }
     let directory = match repo.workdir() {
         Some(path) => path,

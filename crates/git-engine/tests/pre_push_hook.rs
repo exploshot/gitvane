@@ -113,12 +113,23 @@ fn relative_core_hooks_path_is_resolved_from_the_worktree() {
 }
 
 #[test]
-fn missing_hook_refuses_without_moving_the_remote_ref() {
+fn missing_hook_allows_push() {
     let fixture = fixture_with_topic(true, CODE_FILE);
-    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
     fs::remove_file(fixture.local.path().join("hooks/pre-push")).unwrap();
-    refused(&fixture, TOPIC, false);
-    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
+    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+}
+
+#[test]
+fn non_regular_hook_allows_push() {
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    let hook = fixture.local.path().join("hooks/pre-push");
+    fs::remove_file(&hook).unwrap();
+    fs::create_dir(&hook).unwrap();
+    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
 }
 
 #[test]
@@ -132,15 +143,25 @@ fn failing_hook_refuses_without_moving_the_remote_ref() {
 
 #[cfg(unix)]
 #[test]
-fn non_executable_hook_refuses_without_moving_the_remote_ref() {
+fn non_executable_hook_allows_push() {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = fixture_with_topic(true, CODE_FILE);
-    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
     let hook = fixture.local.path().join("hooks/pre-push");
     fs::set_permissions(hook, fs::Permissions::from_mode(0o644)).unwrap();
-    refused(&fixture, TOPIC, false);
-    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
+    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_null_hooks_path_allows_push() {
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    fixture.local.config().unwrap().set_str("core.hooksPath", "/dev/null").unwrap();
+    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
 }
 
 #[test]

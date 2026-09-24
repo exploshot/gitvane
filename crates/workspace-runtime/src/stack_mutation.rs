@@ -40,12 +40,11 @@ where
                 let (operation, context) = pending.take().ok_or_else(|| Error::Validation {
                     reason: PUBLICATION_REENTERED.to_owned(),
                 })?;
-                outcome = Some(operation(canonical.clone(), context));
+                outcome = Some(operation(canonical.clone(), context)?);
                 Ok(())
             })?;
-            outcome.ok_or_else(|| Error::Validation {
-                reason: PUBLICATION_WITHOUT_RESULT.to_owned(),
-            })?
+            outcome
+                .ok_or_else(|| Error::Validation { reason: PUBLICATION_WITHOUT_RESULT.to_owned() })
         })
         .await
 }

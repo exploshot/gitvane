@@ -21,6 +21,7 @@ const UNVERSIONED_POPULATED_DATABASE: &str =
 const UNVERSIONED_RESTORE_SOURCE: &str =
     "restore source records no schema version and is not a database this build wrote";
 const EMPTY_RESTORE_SOURCE: &str = "restore source holds no application tables";
+const MIGRATION_VERSIONS_MISMATCH: &str = "database migration versions do not match this build";
 
 pub const MIGRATIONS: EmbeddedMigrations = embed_migrations!("migrations");
 
@@ -47,6 +48,31 @@ pub(crate) fn apply_migrations(connection: &mut SqliteConnection) -> Result<()> 
     if applied > embedded {
         return Err(Error::Migration { version_found: applied, version_expected: embedded });
     }
+    ProviderAccountRepository::verify_host_conformance(connection)
+}
+
+pub(crate) fn require_current_migrations(connection: &mut SqliteConnection) -> Result<()> {
+    let embedded = embedded_migration_count()?;
+    if !migration_table_present(connection)? {
+        return Err(Error::Migration { version_found: 0, version_expected: embedded });
+    }
+
+    let applied = applied_migration_count(connection)?;
+    if applied != embedded {
+        return Err(Error::Migration { version_found: applied, version_expected: embedded });
+    }
+
+    let pending = connection
+        .pending_migrations(MIGRATIONS)
+        .map_err(sql_err(VERSION_OPERATION, SQL_DATABASE_SUBJECT))?;
+    if !pending.is_empty() {
+        return Err(sql_failure(
+            VERSION_OPERATION,
+            SQL_DATABASE_SUBJECT,
+            MIGRATION_VERSIONS_MISMATCH.to_string(),
+        ));
+    }
+
     ProviderAccountRepository::verify_host_conformance(connection)
 }
 

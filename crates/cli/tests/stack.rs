@@ -15,6 +15,9 @@ const UNKNOWN_OPERATION: &str = "op-unknown";
 const BUSY_EXIT: i32 = 6;
 
 fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
+    if !store::sql_database_path(data_dir).exists() {
+        drop(store::open_app_sql_store(data_dir).unwrap());
+    }
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(arguments)
         .arg("--repo")
@@ -119,6 +122,25 @@ fn stacked_fixture() -> StackedFixture {
     assert_eq!(reply["result"]["data"]["id"], stack_id);
 
     StackedFixture { fixture, data_dir, stack_id, trunk_branch, node_branch, payload }
+}
+
+#[test]
+fn a_data_directory_without_a_database_is_refused_and_left_uncreated() {
+    let fixture = common::repository();
+    let data_dir = tempfile::tempdir().unwrap();
+    let database = store::sql_database_path(data_dir.path());
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([STACK_SUBCOMMAND, "list", "--repo"])
+        .arg(&fixture.path)
+        .arg("--json")
+        .env(gitvane_cli::data_dir::DATA_DIR_ENV_VAR, data_dir.path())
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    assert_ne!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "failure", "{reply}");
+    assert!(!database.exists());
 }
 
 #[test]

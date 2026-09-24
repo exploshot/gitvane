@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use proc_macro2::{TokenStream, TokenTree};
 use syn::{parse::Parser, punctuated::Punctuated, FnArg, Item, Path, Token, Type};
 
-const EXPECTED_COMMAND_COUNT: usize = 226;
+const EXPECTED_COMMAND_COUNT: usize = 227;
 const MINIMUM_COMMAND_POPULATION: usize = 200;
 const EXPECTED_PROGRESS_COMMAND_COUNT: usize = 2;
 const MINIMUM_REVIEW_COMMAND_POPULATION: usize = 8;

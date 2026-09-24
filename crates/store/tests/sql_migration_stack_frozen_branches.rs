@@ -5,7 +5,7 @@ use store::MIGRATIONS;
 
 use crate::sql_support::{open_in, scratch, stack, stack_node, STACK_REPOSITORY_IDENTITY};
 
-const MIGRATION_VERSION: &str = "00000000000033";
+const MIGRATION_VERSION: &str = "00000000000034";
 
 #[test]
 fn frozen_branch_migration_round_trips_rows_and_reverts_cleanly() {

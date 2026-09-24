@@ -19,6 +19,7 @@ const REVIEW_MARKS_VERSION: &str = "00000000000030";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const PROVIDER_REPOSITORY_CASE_VERSION: &str = "00000000000033";
+const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 
 fn row_count(connection: &mut SqliteConnection, query: &str) -> i64 {
     diesel::sql_query(query).get_result::<Count>(connection).expect("row count query").count
@@ -30,7 +31,7 @@ fn v1_review_analysis_rows_are_purged_and_v2_rows_survive_the_migration() {
     let mut connection = open_in(directory.path());
     let reverted_frozen =
         connection.revert_last_migration(MIGRATIONS).expect("revert frozen branches");
-    assert_eq!(reverted_frozen.to_string(), "00000000000033");
+    assert_eq!(reverted_frozen.to_string(), FROZEN_BRANCHES_VERSION);
     let head = seeded_oid("b2");
     seed_chain(&mut connection, &head);
     let reverted_case =

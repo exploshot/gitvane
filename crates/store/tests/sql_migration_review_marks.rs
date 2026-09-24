@@ -12,6 +12,7 @@ const REVIEW_MARKS_TRIGGER: &str = "review_mark_head_advanced";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const PROVIDER_REPOSITORY_CASE_VERSION: &str = "00000000000033";
+const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 const LOCAL_CHECKS_TABLES: [&str; 2] = ["local_check_definitions", "local_check_runs"];
 const UP_SQL: &str = include_str!("../migrations/00000000000030_review_marks/up.sql");
 
@@ -50,7 +51,7 @@ fn review_marks_migration_drops_only_its_own_tables() {
     let mut connection = open_in(directory.path());
     let reverted_frozen =
         connection.revert_last_migration(MIGRATIONS).expect("revert frozen branches");
-    assert_eq!(reverted_frozen.to_string(), "00000000000033");
+    assert_eq!(reverted_frozen.to_string(), FROZEN_BRANCHES_VERSION);
     let reverted_case =
         connection.revert_last_migration(MIGRATIONS).expect("revert provider repository case");
     assert_eq!(reverted_case.to_string(), PROVIDER_REPOSITORY_CASE_VERSION);

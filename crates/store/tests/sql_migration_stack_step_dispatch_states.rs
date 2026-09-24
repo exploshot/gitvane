@@ -16,9 +16,9 @@ use crate::sql_support::{
 };
 
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
-const FROZEN_BRANCHES_VERSION: &str = "00000000000033";
+const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
-const MIGRATION_COUNT: usize = 33;
+const MIGRATION_COUNT: usize = 34;
 const STACK_ID: &str = "stack-step-dispatch";
 const STEP_STATES: [StoredStackStepState; 2] =
     [StoredStackStepState::Dispatching, StoredStackStepState::Uncertain];

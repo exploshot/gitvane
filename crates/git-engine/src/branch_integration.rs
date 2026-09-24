@@ -758,7 +758,7 @@ pub fn continue_branch_integration_rebase(
     let target = validated_oid(&request.expected_target_oid)?;
     let name =
         require_registered_integration_rebase(repo_path, source_worktree_path, request, &pause)?;
-    let execution = match continue_rebase_plan(source_worktree_path, pause) {
+    let execution = match continue_rebase_plan(source_worktree_path, pause.clone()) {
         Ok(execution) => execution,
         Err(Error::RebaseConflict { sequencer_path, paths, .. }) => {
             let recoveries = list_rebase_recoveries(source_worktree_path)?;
@@ -1105,7 +1105,8 @@ fn require_merge_session(
             reason: TEMPORARY_MERGE_WORKTREE_REQUIRED.to_owned(),
         })?)
     };
-    let registered = checked_out_path(&list_worktrees(repo_path)?, &request.target_ref)?
+    let worktrees = list_worktrees(repo_path)?;
+    let registered = checked_out_path(&worktrees, &request.target_ref)?
         .ok_or_else(|| Error::Validation { reason: MERGE_TARGET_NOT_CHECKED_OUT.to_owned() })?;
     if !same_path(Path::new(registered), &worktree_path)? {
         return Err(refusal(BranchIntegrationRejection::CheckedOutElsewhere {
@@ -1140,6 +1141,7 @@ fn require_merge_session(
     if merge_head.lines().count() != 1 || merge_head.trim() != source.to_string() {
         return Err(Error::Validation { reason: MERGE_SOURCE_CHANGED.to_owned() });
     }
+    drop(head);
     Ok((worktree, source, target, temporary))
 }
 
@@ -1174,6 +1176,7 @@ pub fn continue_branch_integration_merge(
     update_ref(&worktree, &request.target_ref, target, result)?;
     worktree.cleanup_state().map_err(|error| git_err(OPERATION, error))?;
     remove_session(&worktree)?;
+    drop((tree, base, head));
     drop(worktree);
     if let Some(name) = temporary {
         let root = open_repository(repo_path)?;

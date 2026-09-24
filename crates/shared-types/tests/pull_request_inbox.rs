@@ -199,6 +199,20 @@ fn inbox_account_team_membership_outcomes_round_trip() {
     }
 }
 
+#[test]
+fn inbox_account_status_decodes_a_payload_missing_team_membership() {
+    let pre_ngg_388 = serde_json::json!({
+        "connectionId": CONNECTION_ID,
+        "providerAccountId": PROVIDER_ACCOUNT_ID,
+        "bucket": "authored",
+        "state": { "kind": "complete" },
+        "lastCompleteAt": 1_700_000_200,
+    });
+    let decoded: PrInboxAccountStatus =
+        serde_json::from_value(pre_ngg_388).expect("decode pre-NGG-388 account payload");
+    assert_eq!(decoded.team_membership, None);
+}
+
 fn draft_filter() -> PrInboxFilter {
     PrInboxFilter {
         query: Some(PrQuery::And(vec![

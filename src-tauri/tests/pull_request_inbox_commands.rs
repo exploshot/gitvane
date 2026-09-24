@@ -96,8 +96,16 @@ struct FakeSource {
 
 impl FakeSource {
     fn new(remote_account: &str) -> Self {
+        Self::with_scope(account_scope(remote_account))
+    }
+
+    fn new_gitlab(remote_account: &str) -> Self {
+        Self::with_scope(gitlab_account_scope(remote_account))
+    }
+
+    fn with_scope(scope: AccountScope) -> Self {
         Self {
-            scope: account_scope(remote_account),
+            scope,
             pages: Mutex::new(HashMap::new()),
             signals: Mutex::new(VecDeque::new()),
             commits: Mutex::new(Vec::new()),
@@ -209,6 +217,16 @@ fn account_scope(remote_account: &str) -> AccountScope {
         Deployment::Cloud,
         InstanceOrigin::parse("https://api.github.com").unwrap(),
         InstanceOrigin::parse("https://github.com").unwrap(),
+    );
+    AccountScope::new(instance, AccountId::new(remote_account).unwrap())
+}
+
+fn gitlab_account_scope(remote_account: &str) -> AccountScope {
+    let instance = ProviderInstance::new(
+        ProviderKind::GitLab,
+        Deployment::Cloud,
+        InstanceOrigin::parse("https://gitlab.com/api/v4").unwrap(),
+        InstanceOrigin::parse("https://gitlab.com").unwrap(),
     );
     AccountScope::new(instance, AccountId::new(remote_account).unwrap())
 }
@@ -480,6 +498,35 @@ async fn inbox_sweep_reports_current_failed_and_unavailable_team_membership() {
             reason: PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
         })
     ));
+}
+
+#[tokio::test]
+async fn inbox_sweep_marks_gitlab_team_membership_unavailable_without_a_provider_call() {
+    let directory = TempDir::new().unwrap();
+    let store = sql_store(&directory);
+    let clock = TestClock::new(BASE_TIMESTAMP);
+    let gate = PullRequestInboxGate::default();
+    let gitlab_id = register_account(&store, "gitlab-account").await;
+    let gitlab = FakeSource::new_gitlab("gitlab-account");
+    gitlab.script_teams(Ok(ViewerTeamsOutcome::Available(ViewerTeams::none())));
+    let accounts = vec![InboxAccount { id: account_id("gitlab", &gitlab_id), source: Ok(gitlab) }];
+
+    let summary =
+        sweep_pull_request_inbox_with(&store, &gate, &accounts, &[], &clock).await.unwrap();
+
+    let membership = summary
+        .accounts
+        .iter()
+        .find(|status| status.connection_id == "gitlab")
+        .and_then(|status| status.team_membership.as_ref());
+    assert!(matches!(
+        membership,
+        Some(PrTeamMembershipStatus::Unavailable {
+            reason: PrTeamMembershipUnavailableReason::UnsupportedProvider,
+        })
+    ));
+    let stored = store.find_provider_account_team_refresh(gitlab_id).await.unwrap();
+    assert!(stored.is_none());
 }
 
 #[tokio::test]

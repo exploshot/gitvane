@@ -342,9 +342,11 @@ pub async fn list_recoverable_stack_operations_impl(
         )
         .await
         .map_err(stack_read_error)?;
-    let target = identity_path.clone();
     dispatch::run_repository_operation(dispatch_path, GitOperationKind::Read, move || {
-        gitvane_core::stack_commands::filter_recoverable_stack_operations_impl(&target, candidates)
+        gitvane_core::stack_commands::filter_recoverable_stack_operations_impl(
+            &identity_path,
+            candidates,
+        )
     })
     .await
 }

@@ -1815,38 +1815,27 @@ pub struct StackRecoverySeed {
     pub repositories_failed: usize,
 }
 
-#[derive(Debug)]
-enum StackRecoveryRepositoryFailure {
-    Store(shared_errors::Error),
-    Probe(IpcError),
-}
-
 async fn recover_repository_operation_count(
     sql_store: &store::SqlStore,
     repository_identity: String,
     identity_path: std::path::PathBuf,
     canonical_path: String,
-) -> Result<usize, StackRecoveryRepositoryFailure> {
-    let incomplete = sql_store
-        .list_incomplete_stack_operations(repository_identity)
-        .await
-        .map_err(StackRecoveryRepositoryFailure::Store)?;
+) -> Result<usize, IpcError> {
+    let incomplete = sql_store.list_incomplete_stack_operations(repository_identity).await?;
     let candidates =
         gitvane_core::stack_commands::list_recoverable_stack_operation_candidates_impl(
             &crate::stack_commands::STACK_SERVICES,
             sql_store,
             identity_path.clone(),
         )
-        .await
-        .map_err(StackRecoveryRepositoryFailure::Store)?;
+        .await?;
     let recoverable = run_repository_operation(canonical_path, GitOperationKind::Read, move || {
         gitvane_core::stack_commands::filter_recoverable_stack_operations_impl(
             &identity_path,
             candidates,
         )
     })
-    .await
-    .map_err(StackRecoveryRepositoryFailure::Probe)?;
+    .await?;
     let operation_ids: std::collections::BTreeSet<&str> = incomplete
         .iter()
         .map(|operation| operation.id.as_str())
@@ -1899,17 +1888,11 @@ pub async fn recover_stack_operations(
         .await
         {
             Ok(count) => count,
-            Err(failure) => {
-                match failure {
-                    StackRecoveryRepositoryFailure::Store(error) => {
-                        eprintln!(
-                            "{STACK_RECOVERY_REPOSITORY_FAILED_PREFIX}: {repository_identity}: {error}"
-                        );
-                    }
-                    StackRecoveryRepositoryFailure::Probe(error) => {
-                        eprintln!("{STACK_RECOVERY_REPOSITORY_FAILED_PREFIX}: {repository_identity}: {:?}: {}", error.code, error.message);
-                    }
-                }
+            Err(error) => {
+                eprintln!(
+                    "{STACK_RECOVERY_REPOSITORY_FAILED_PREFIX}: {repository_identity}: {:?}: {}",
+                    error.code, error.message
+                );
                 seed.repositories_failed += 1;
                 continue;
             }

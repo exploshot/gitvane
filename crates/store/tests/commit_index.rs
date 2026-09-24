@@ -172,6 +172,33 @@ fn covered_pinned_rows_remain_pending_until_later_parent_edges_are_resolved() {
 }
 
 #[test]
+fn covered_pinned_rows_settle_while_indexing_continues() {
+    let db = store::open_in_memory().expect("store");
+    let nodes: Vec<_> = (0..2).map(node).collect();
+    assert_eq!(nodes.len(), 2);
+    begin_commit_index(&db, "repo", "snapshot").expect("begin");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("append");
+    let layouts: Vec<_> = nodes
+        .iter()
+        .enumerate()
+        .map(|(row, node)| shared_types::GraphLayoutRow {
+            sha: node.sha.clone(),
+            row,
+            lane: 0,
+            edges: Vec::new(),
+        })
+        .collect();
+    assert_eq!(layouts.len(), nodes.len());
+    store::append_pinned_layout(&db, "repo", "snapshot", &nodes[0].sha, 0, &layouts, &[])
+        .expect("pinned layout");
+    let range = store::get_commit_range_with_pin(&db, "repo", "snapshot", 0, 2, &nodes[0].sha)
+        .expect("covered range");
+    assert!(!range.is_complete);
+    assert_eq!(range.nodes.len(), nodes.len());
+    assert!(!range.layout_pending);
+}
+
+#[test]
 fn completed_membership_and_compact_layout_inputs_match_commits() {
     let db = store::open_in_memory().expect("store");
     let mut nodes: Vec<_> = (0..3).map(node).collect();

@@ -34,6 +34,25 @@ it('evicts distant cached rows and preserves the visible prefetch neighborhood',
 })
 
 describe('indexed requests', () => {
+  it('refreshes settled pinned rows when later indexed commits resolve edges', async () => {
+    commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'growing-pin', indexedCount: 1, totalCount: 2, isComplete: false } })
+    commands.getCommitIndexProgress.mockResolvedValue({ status: 'ok', data: { snapshot: 'growing-pin', indexedCount: 2, totalCount: 2, isComplete: false } })
+    const edge = { parentSha: childCommit.sha, parentLane: 0, parentRow: 1 }
+    commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
+      snapshot, start, indexedCount: count, isComplete: false, layoutPending: false,
+      nodes: Array.from({ length: count }, () => childCommit),
+      layout: Array.from({ length: count }, (_, row) => ({ sha: childCommit.sha, row, lane: 0, edges: count > 1 && row === 0 ? [edge] : [] })),
+    } }))
+    const scope = effectScope()
+    const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null), ref(childCommit.sha)))!
+    await vi.advanceTimersByTimeAsync(32)
+    expect(history.layoutPending.value).toBe(false)
+    expect(history.layout.value.get(0)?.edges).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(300)
+    expect(history.layout.value.get(0)?.edges).toEqual([edge])
+    expect(history.layoutPending.value).toBe(false)
+    scope.stop()
+  })
   it('refetches covered pinned rows when their later edges become final', async () => {
     commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'edges', indexedCount: 1, totalCount: 1, isComplete: true } })
     const edge = { parentSha: childCommit.sha, parentLane: 0, parentRow: 1 }

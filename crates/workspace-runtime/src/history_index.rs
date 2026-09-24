@@ -122,7 +122,7 @@ pub struct HistoryIndexService {
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
     entries: Arc<Mutex<HashMap<LiveKey, Entry>>>,
     pin_guards: Mutex<HashMap<String, Weak<Mutex<()>>>>,
-    retirement_failures: Mutex<Vec<String>>,
+    retirement_failures: Mutex<Vec<(HistoryOwner, String)>>,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     runtime: tokio::runtime::Handle,
@@ -501,6 +501,8 @@ impl HistoryIndexService {
         admission: HistoryAdmission,
         retry_failed: bool,
     ) -> Result<HistoryIndexStatus> {
+        let _shutdown =
+            self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
         if self.stopped.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));
         }
@@ -664,6 +666,13 @@ impl HistoryIndexService {
                                 maintenance_only: true,
                             };
                             evict_unrequested_pins(&cleanup, admission)?;
+                        } else {
+                            let _guard = worker_guard
+                                .lock()
+                                .map_err(|_| invalid("pin eviction lock poisoned"))?;
+                            if cancel.load(Ordering::Acquire) {
+                                return Err(invalid(INDEX_STOPPED));
+                            }
                         }
                         let initialized = store::begin_commit_index_with_checkpoint(
                             &db,
@@ -907,13 +916,20 @@ impl HistoryIndexService {
             if let Some(worker) = old.worker.take() {
                 if worker.join().is_err() {
                     history_failure = Some("retired history worker panicked");
+                    self.retirement_failures
+                        .lock()
+                        .map_err(|_| invalid("retired pin failure lock poisoned"))?
+                        .push((
+                            old.authority.owner.clone(),
+                            "retired history worker panicked".to_owned(),
+                        ));
                 }
             }
             if let Err(error) = join_pin_workers(&mut old) {
                 self.retirement_failures
                     .lock()
                     .map_err(|_| invalid("retired pin failure lock poisoned"))?
-                    .push(error.to_string());
+                    .push((old.authority.owner.clone(), error.to_string()));
             }
         }
         if let Some(message) = history_failure {
@@ -998,7 +1014,7 @@ impl HistoryIndexService {
             self.retirement_failures
                 .lock()
                 .map_err(|_| invalid("retired pin failure lock poisoned"))?
-                .extend(retired);
+                .extend(retired.into_iter().map(|error| (entry.authority.owner.clone(), error)));
         }
         entry.authority.checkpoint()?;
         if let Some(message) =
@@ -1175,6 +1191,8 @@ impl HistoryIndexService {
     }
 
     pub fn stop_owner_scope(&self, scope: &str) -> Result<()> {
+        let _shutdown =
+            self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
         self.cancel_owner_scope(scope);
         let stopped: Vec<Entry> = {
             let mut entries =
@@ -1205,6 +1223,17 @@ impl HistoryIndexService {
                 failures.push(error.to_string());
             }
         }
+        self.retirement_failures
+            .lock()
+            .map_err(|_| invalid("retired pin failure lock poisoned"))?
+            .retain(|(owner, error)| {
+                if owner.key().starts_with(scope) {
+                    failures.push(error.clone());
+                    false
+                } else {
+                    true
+                }
+            });
         if failures.is_empty() {
             Ok(())
         } else {
@@ -1221,6 +1250,7 @@ impl HistoryIndexService {
             .lock()
             .map_err(|_| invalid("retired pin failure lock poisoned"))?
             .drain(..)
+            .map(|(_, error)| error)
             .collect::<Vec<_>>();
         let entries = match self.entries.lock() {
             Ok(mut entries) => std::mem::take(&mut *entries),

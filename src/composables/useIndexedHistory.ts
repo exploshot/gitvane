@@ -97,6 +97,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const owned = generation
     const token = snapshot.value
     const repo = path.value
+    const requestedIndexCount = indexedCount.value
     busy = true
     try {
       const result = await commands.getCommitRange(repo, token, first, count, pinnedSha.value)
@@ -118,7 +119,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       nodes.value = next
       layout.value = nextLayout
       progressed = range.nodes.length > 0
-      layoutPending.value = range.layoutPending
+      layoutPending.value = range.layoutPending || (pinnedSha.value !== null && indexedCount.value > requestedIndexCount)
       rangeError.value = null
     } catch (reason: unknown) {
       if (owned === generation) { layoutPending.value = false; rangeError.value = reason instanceof Error ? reason.message : INDEX_COPY.rangeUnavailable }
@@ -171,6 +172,8 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       if (snapshot.value !== value.snapshot || (value.isComplete && !isComplete.value)) {
         nodes.value = new Map(); layout.value = new Map()
         layoutPending.value = false
+      } else if (pinnedSha.value !== null && value.indexedCount > indexedCount.value) {
+        layoutPending.value = true
       }
       snapshot.value = value.snapshot
       totalCount.value = value.totalCount

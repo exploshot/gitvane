@@ -852,8 +852,7 @@ pub fn get_commit_range_with_pin(
     }
     let coverage = get_pinned_layout_coverage(db, repo_id, snapshot, pin)?;
     let available = coverage.saturating_sub(start) as usize;
-    range.layout_pending =
-        available < range.nodes.len() || !range.is_complete || coverage < range.indexed_count;
+    range.layout_pending = available < range.nodes.len() || coverage < range.indexed_count;
     range.nodes.truncate(available);
     range.layout.truncate(available);
     if range.nodes.is_empty() {

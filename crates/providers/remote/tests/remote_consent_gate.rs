@@ -79,13 +79,16 @@ impl Fixture {
         let known_hosts = root.path().join("known_hosts");
         fs::write(&known_hosts, b"populated consent gate fixture trust\n").unwrap();
         let ssh_binary = root.path().join("ssh-shim.sh");
+        let staged_ssh_binary = ssh_binary.with_extension("tmp");
         let marker = root.path().join(SHIM_MARKER);
         fs::write(
-            &ssh_binary,
+            &staged_ssh_binary,
             format!("#!/bin/sh\nprintf 'invoked\\n' > '{}'\nexit 99\n", marker.to_str().unwrap()),
         )
         .unwrap();
-        fs::set_permissions(&ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE)).unwrap();
+        fs::set_permissions(&staged_ssh_binary, fs::Permissions::from_mode(EXECUTABLE_MODE))
+            .unwrap();
+        fs::rename(&staged_ssh_binary, &ssh_binary).unwrap();
         Self { root, known_hosts, ssh_binary }
     }
 

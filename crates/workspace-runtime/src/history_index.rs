@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
-    Arc, Mutex, TryLockError, Weak,
+    Arc, Condvar, Mutex, TryLockError, Weak,
 };
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -123,6 +123,8 @@ pub struct HistoryIndexService {
     entries: Arc<Mutex<HashMap<LiveKey, Entry>>>,
     pin_guards: Mutex<HashMap<String, Weak<Mutex<()>>>>,
     retirement_failures: Mutex<Vec<(HistoryOwner, String)>>,
+    retiring: Mutex<HashMap<String, usize>>,
+    retirement_ready: Condvar,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     runtime: tokio::runtime::Handle,
@@ -431,6 +433,47 @@ fn evict_unrequested_pins(job: &PinLayoutJob, admission: &HistoryAdmission) -> R
 }
 
 impl HistoryIndexService {
+    fn register_retiring_entries<'a>(
+        &self,
+        entries: impl IntoIterator<Item = &'a Entry>,
+    ) -> Result<()> {
+        let mut retiring =
+            self.retiring.lock().map_err(|_| invalid("retired worker registry poisoned"))?;
+        for entry in entries {
+            *retiring.entry(entry.authority.owner.key().to_owned()).or_insert(0) += 1;
+        }
+        Ok(())
+    }
+
+    fn finish_retiring(&self, owner: &HistoryOwner) -> Result<()> {
+        let mut retiring =
+            self.retiring.lock().map_err(|_| invalid("retired worker registry poisoned"))?;
+        let count = retiring
+            .get_mut(owner.key())
+            .ok_or_else(|| invalid("retired worker registry is inconsistent"))?;
+        if *count == 0 {
+            return Err(invalid("retired worker registry is inconsistent"));
+        }
+        *count -= 1;
+        if *count == 0 {
+            retiring.remove(owner.key());
+        }
+        self.retirement_ready.notify_all();
+        Ok(())
+    }
+
+    fn wait_retiring(&self, scope: Option<&str>) -> Result<()> {
+        let retiring =
+            self.retiring.lock().map_err(|_| invalid("retired worker registry poisoned"))?;
+        let _retiring = self
+            .retirement_ready
+            .wait_while(retiring, |active| {
+                active.keys().any(|owner| scope.is_none_or(|scope| owner.starts_with(scope)))
+            })
+            .map_err(|_| invalid("retired worker registry poisoned"))?;
+        Ok(())
+    }
+
     pub fn new(
         db: Arc<store::StoreHandle>,
         scope: Arc<RepositoryScope>,
@@ -444,6 +487,8 @@ impl HistoryIndexService {
             entries: Arc::new(Mutex::new(HashMap::new())),
             pin_guards: Mutex::new(HashMap::new()),
             retirement_failures: Mutex::new(Vec::new()),
+            retiring: Mutex::new(HashMap::new()),
+            retirement_ready: Condvar::new(),
             stopped: AtomicBool::new(false),
             scope,
             scheduler,
@@ -916,13 +961,6 @@ impl HistoryIndexService {
             if let Some(worker) = old.worker.take() {
                 if worker.join().is_err() {
                     history_failure = Some("retired history worker panicked");
-                    self.retirement_failures
-                        .lock()
-                        .map_err(|_| invalid("retired pin failure lock poisoned"))?
-                        .push((
-                            old.authority.owner.clone(),
-                            "retired history worker panicked".to_owned(),
-                        ));
                 }
             }
             if let Err(error) = join_pin_workers(&mut old) {
@@ -1191,7 +1229,7 @@ impl HistoryIndexService {
     }
 
     pub fn stop_owner_scope(&self, scope: &str) -> Result<()> {
-        let _shutdown =
+        let shutdown =
             self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
         self.cancel_owner_scope(scope);
         let stopped: Vec<Entry> = {
@@ -1202,6 +1240,9 @@ impl HistoryIndexService {
                 .filter(|(_, entry)| entry.authority.owner.key().starts_with(scope))
                 .map(|(key, _)| key.clone())
                 .collect();
+            self.register_retiring_entries(
+                entries.values().filter(|entry| entry.authority.owner.key().starts_with(scope)),
+            )?;
             let mut removed = Vec::with_capacity(owned.len());
             for key in owned {
                 removed.push(
@@ -1212,6 +1253,7 @@ impl HistoryIndexService {
             }
             removed
         };
+        drop(shutdown);
         let mut failures = Vec::new();
         for mut entry in stopped {
             if let Some(worker) = entry.worker.take() {
@@ -1222,7 +1264,9 @@ impl HistoryIndexService {
             if let Err(error) = join_pin_workers(&mut entry) {
                 failures.push(error.to_string());
             }
+            self.finish_retiring(&entry.authority.owner)?;
         }
+        self.wait_retiring(Some(scope))?;
         self.retirement_failures
             .lock()
             .map_err(|_| invalid("retired pin failure lock poisoned"))?
@@ -1242,26 +1286,26 @@ impl HistoryIndexService {
     }
 
     pub fn shutdown(&self) -> Result<()> {
-        let _shutdown =
+        let shutdown =
             self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
         self.stopped.store(true, Ordering::Release);
-        let mut failures = self
-            .retirement_failures
-            .lock()
-            .map_err(|_| invalid("retired pin failure lock poisoned"))?
-            .drain(..)
-            .map(|(_, error)| error)
-            .collect::<Vec<_>>();
+        let mut failures = Vec::new();
         let entries = match self.entries.lock() {
-            Ok(mut entries) => std::mem::take(&mut *entries),
+            Ok(mut entries) => {
+                self.register_retiring_entries(entries.values())?;
+                std::mem::take(&mut *entries)
+            }
             Err(poisoned) => {
                 failures.push("history index lock poisoned".to_owned());
-                std::mem::take(&mut *poisoned.into_inner())
+                let mut entries = poisoned.into_inner();
+                self.register_retiring_entries(entries.values())?;
+                std::mem::take(&mut *entries)
             }
         };
         for entry in entries.values() {
             entry.cancel.store(true, Ordering::Release);
         }
+        drop(shutdown);
         for (_, mut entry) in entries {
             if let Some(worker) = entry.worker.take() {
                 if worker.join().is_err() {
@@ -1271,7 +1315,16 @@ impl HistoryIndexService {
             if let Err(error) = join_pin_workers(&mut entry) {
                 failures.push(error.to_string());
             }
+            self.finish_retiring(&entry.authority.owner)?;
         }
+        self.wait_retiring(None)?;
+        failures.extend(
+            self.retirement_failures
+                .lock()
+                .map_err(|_| invalid("retired pin failure lock poisoned"))?
+                .drain(..)
+                .map(|(_, error)| error),
+        );
         if failures.is_empty() {
             Ok(())
         } else {

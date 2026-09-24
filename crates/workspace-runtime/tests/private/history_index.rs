@@ -189,6 +189,119 @@ async fn replacing_an_entry_records_stale_pin_failure_without_failing_the_new_st
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn retired_history_panic_is_returned_once() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    git(&path, &["commit", "--allow-empty", "-m", "one"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
+        &path,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let repo = path.to_str().expect("repo path").to_owned();
+    let service = FixtureService::with_progress(
+        Arc::new(store::open_in_memory().expect("store")),
+        Arc::new(|_| {}),
+    );
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+    service.start(repo.clone(), None, snapshot, admission.clone(), false).expect("initial start");
+    settled(&service).await;
+    {
+        let mut entries = service.entries.lock().expect("entries");
+        assert_eq!(entries.len(), 1);
+        let entry = entries.values_mut().next().expect("entry");
+        entry.cancel.store(true, Ordering::Release);
+        entry.worker = Some(std::thread::spawn(|| panic!("retired worker panic")));
+    }
+    let snapshot = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
+        .expect("replacement snapshot");
+    let error = service
+        .start(repo, None, snapshot, admission, true)
+        .expect_err("retired worker panic is returned from start");
+    assert!(error.to_string().contains("retired history worker panicked"));
+    assert!(service.retirement_failures.lock().expect("retirement failures").is_empty());
+    service.0.shutdown().expect("panic is not returned again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn owner_stop_releases_shutdown_lock_while_joining_worker() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    git(&path, &["commit", "--allow-empty", "-m", "one"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
+        &path,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let repo = path.to_str().expect("repo path").to_owned();
+    let service = FixtureService::with_progress(
+        Arc::new(store::open_in_memory().expect("store")),
+        Arc::new(|_| {}),
+    );
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    let snapshot =
+        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+    service.start(repo, None, snapshot, admission.clone(), false).expect("initial start");
+    settled(&service).await;
+    let (worker_stopping, stopping) = std::sync::mpsc::channel();
+    let (release_worker, released) = std::sync::mpsc::channel();
+    {
+        let mut entries = service.entries.lock().expect("entries");
+        assert_eq!(entries.len(), 1);
+        let entry = entries.values_mut().next().expect("entry");
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let handle = std::thread::spawn(move || -> Result<()> {
+            while !worker_cancel.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            worker_stopping.send(()).expect("worker stopping signal");
+            released.recv_timeout(Duration::from_secs(10)).expect("release worker");
+            Ok(())
+        });
+        entry.pin_workers.insert("pin".to_owned(), PinWorker { cancel, handle });
+        assert_eq!(entry.pin_workers.len(), 1);
+    }
+    std::thread::scope(|threads| {
+        let (stop_finished, stop_result) = std::sync::mpsc::channel();
+        let owner = admission.owner.key().to_owned();
+        threads.spawn(|| {
+            stop_finished.send(service.stop_owner_scope(&owner)).expect("stop result");
+        });
+        stopping.recv_timeout(Duration::from_secs(10)).expect("worker stopping");
+        let shutdown = service.shutdown_lock.try_lock().expect("stop released shutdown lock");
+        drop(shutdown);
+        assert_eq!(service.retiring.lock().expect("retiring").values().sum::<usize>(), 1);
+        let (shutdown_finished, shutdown_result) = std::sync::mpsc::channel();
+        threads.spawn(|| {
+            shutdown_finished.send(service.0.shutdown()).expect("shutdown result");
+        });
+        assert!(matches!(
+            shutdown_result.recv_timeout(Duration::from_millis(200)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        ));
+        release_worker.send(()).expect("release worker");
+        stop_result.recv_timeout(Duration::from_secs(10)).expect("owner stop").expect("joined");
+        shutdown_result
+            .recv_timeout(Duration::from_secs(10))
+            .expect("shutdown waits")
+            .expect("shutdown");
+    });
+    assert!(service.retiring.lock().expect("retiring").is_empty());
+    service.0.shutdown().expect("subsequent shutdown");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn live_history_read_proceeds_while_evicted_pin_worker_stops() {
     retired_worker_blocks_stop_until_joined(false).await;
 }

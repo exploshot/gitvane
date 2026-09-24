@@ -26,6 +26,7 @@ mod local_pull_request_merge;
 pub mod managed_review;
 pub mod network_timeouts;
 mod patch;
+mod pre_push_hook;
 mod pull;
 mod rebase;
 mod remote_guard;

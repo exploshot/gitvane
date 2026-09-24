@@ -41,6 +41,21 @@ pub fn write_file(repo_path: &Path, relative: &str, content: &str) {
     std::fs::write(target, content).unwrap();
 }
 
+pub fn install_pre_push_hook(repo: &Repository, script: &str) -> PathBuf {
+    let hooks = repo.path().join("hooks");
+    std::fs::create_dir_all(&hooks).unwrap();
+    let hook = hooks.join("pre-push");
+    std::fs::write(&hook, script).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    hook
+}
+
 pub fn commit_all(repo: &Repository, message: &str, parent: Option<Oid>) -> Oid {
     let mut index = repo.index().unwrap();
     let tree_oid = index.write_tree().unwrap();

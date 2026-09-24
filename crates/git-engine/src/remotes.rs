@@ -12,6 +12,7 @@ use shared_errors::{DispatchPhase, Error, PushRejection};
 
 use crate::{
     credentials::{CredentialSource, RemoteIdentity, RemoteIntent},
+    pre_push_hook,
     remote_guard::{
         bounded_push_rejections, certificate_pin, classify_remote_error, credential_request,
         into_cred, is_scp_like_remote_url, matched_endpoint, sanitized_rejected_ref_name,
@@ -545,6 +546,15 @@ pub fn push_branch_with_checkpoint(
             });
         }
     }
+    pre_push_hook::run(
+        &repo,
+        &remote_name,
+        &session.url,
+        Some(&branch_ref),
+        Some(local_oid),
+        &branch_ref,
+        advertised_oid,
+    )?;
     let rejections: Cell<Vec<PushRejection>> = Cell::new(Vec::new());
     let non_fast_forward = Cell::new(false);
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
@@ -655,6 +665,7 @@ pub fn delete_remote_branch_with_checkpoint(
     if advertised_oid != Some(expected_oid) {
         return Err(refused(advertised_oid));
     }
+    pre_push_hook::run(&repo, &remote_name, &session.url, None, None, &branch_ref, advertised_oid)?;
     let rejections = Cell::new(Vec::new());
     let negotiation_failure = RefCell::new(None);
     let push_result = {

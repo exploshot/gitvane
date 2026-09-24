@@ -901,7 +901,6 @@ describe('GcStackPanel', () => {
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
     mockCommands.listRecoverableStackOperations
       .mockResolvedValueOnce(ok([aborted]))
-      .mockResolvedValueOnce(ok([aborted]))
       .mockResolvedValue(ok([]))
     mockCommands.abortStackRestack
       .mockResolvedValueOnce(ipcFailure())

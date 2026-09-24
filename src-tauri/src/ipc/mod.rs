@@ -1859,8 +1859,8 @@ pub async fn recover_stack_operations(
         .await?;
         let operation_ids: std::collections::BTreeSet<&str> = incomplete
             .iter()
-            .chain(recoverable.iter())
             .map(|operation| operation.id.as_str())
+            .chain(recoverable.iter().map(|operation| operation.id.as_str()))
             .collect();
         if !operation_ids.is_empty() {
             seed.repositories_with_recoverable += 1;

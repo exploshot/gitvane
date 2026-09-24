@@ -22,6 +22,10 @@ export const STACK_NODE_VERDICT_LABELS = {
   blockedByUpstreamConflict: 'Blocked upstream',
 } as const satisfies Record<StackNodePreviewVerdict, string>
 
+export const STACK_PROVISIONAL_VERDICTS: ReadonlySet<StackNodePreviewVerdict> = new Set<StackNodePreviewVerdict>([
+  'blockedByUpstreamConflict',
+])
+
 export const STACK_NODE_VERDICT_TONES = {
   unchanged: 'neutral',
   clean: 'passed',
@@ -272,6 +276,7 @@ export const STACK_COPY = {
   previewVerdictCount: (label: string, count: number) => `${label}: ${count}`,
   previewConflicts: 'Some nodes need you before this restack can finish.',
   previewUnchangedOid: 'unchanged',
+  previewProvisionalOid: (shortOid: string) => `${shortOid} (provisional, holds conflict markers)`,
   previewEmpty: 'Nothing to restack — the stack already matches its bases.',
   previewGraphHeading: 'Restack shape',
   previewGraphBefore: 'Before this restack',

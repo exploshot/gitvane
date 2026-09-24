@@ -538,6 +538,7 @@ diesel::table! {
         last_seen_head_oid -> Text,
         target_branch -> Text,
         state -> Text,
+        source_repository_id -> Nullable<Text>,
     }
 }
 

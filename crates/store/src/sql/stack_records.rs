@@ -79,6 +79,7 @@ pub struct StackProviderBindingDetails {
     pub provider: StoredProviderKind,
     pub account_id: String,
     pub remote_repository_id: String,
+    pub source_repository_id: Option<String>,
     pub change_request_number: i64,
     pub last_seen_head_oid: CommitOid,
     pub target_branch: String,
@@ -89,6 +90,9 @@ impl StackProviderBindingDetails {
     pub fn validated(&self) -> Result<()> {
         validate_text_field(&self.account_id)?;
         validate_text_field(&self.remote_repository_id)?;
+        if let Some(source_repository_id) = &self.source_repository_id {
+            validate_text_field(source_repository_id)?;
+        }
         validate_text_field(&self.target_branch)?;
         if self.change_request_number <= 0 {
             return Err(Error::Validation {

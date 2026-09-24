@@ -261,6 +261,10 @@ fn validate_provider_bindings(stack: &Stack) -> Result<(), Error> {
     for (node, binding) in bound_nodes {
         let incomplete = binding.account_id.trim().is_empty()
             || binding.remote_repository_id.trim().is_empty()
+            || binding
+                .source_repository_id
+                .as_ref()
+                .is_some_and(|repository_id| repository_id.trim().is_empty())
             || binding.change_request_number == 0;
         if incomplete {
             return Err(rejected(StackRejection::ProviderBindingIncomplete {

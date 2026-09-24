@@ -13,6 +13,7 @@ const ACCOUNT_ID: &str = "unconnected-account";
 const REMOTE_ID: &str = "42";
 const BRANCH: &str = "stack/one";
 const OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const FORK_SOURCE_ID: &str = "99";
 
 fn classification_action() -> StackSubmissionAction {
     StackSubmissionAction::LeasePush {
@@ -111,6 +112,7 @@ fn stack() -> Stack {
                 provider: ProviderKind::GitHub,
                 account_id: ACCOUNT_ID.to_string(),
                 remote_repository_id: REMOTE_ID.to_string(),
+                source_repository_id: None,
                 change_request_number: 1,
                 last_seen_head_oid: OID.to_string(),
                 target_branch: "main".to_string(),
@@ -694,6 +696,26 @@ fn bound_remote_selection_checks_the_push_endpoint_and_ignores_bad_siblings() {
 }
 
 #[tokio::test]
+async fn observed_state_refuses_a_binding_whose_fork_origin_disagrees_with_the_provider() {
+    let transport =
+        ScriptedProviderTransport::new(vec![repository_response(), pull_response("main")]);
+    let repositories = scripted_repositories(Arc::clone(&transport));
+    let mut fork_stack = stack();
+    let binding = fork_stack.nodes[0].provider_binding.as_mut().unwrap();
+    binding.source_repository_id = Some(FORK_SOURCE_ID.to_string());
+
+    let error = submission_observed_provider_state(&fork_stack, &repositories).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
+    ));
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|(method, _)| *method == reqwest::Method::GET));
+}
+
+#[tokio::test]
 async fn provider_readback_mismatch_is_uncertain_after_the_patch() {
     let transport = ScriptedProviderTransport::new(vec![
         repository_response(),
@@ -921,6 +943,7 @@ async fn successful_bound_lease_persists_the_new_provider_head() {
         provider: ProviderKind::GitHub,
         account_id: ACCOUNT_ID.to_string(),
         remote_repository_id: REMOTE_ID.to_string(),
+        source_repository_id: None,
         change_request_number: 1,
         last_seen_head_oid: OID.to_string(),
         target_branch: "main".to_string(),
@@ -1022,6 +1045,7 @@ async fn bound_submission_refuses_a_local_push_remote_before_dispatch() {
         provider: ProviderKind::GitHub,
         account_id: account_id.as_str().to_string(),
         remote_repository_id: REMOTE_ID.to_string(),
+        source_repository_id: None,
         change_request_number: 1,
         last_seen_head_oid: top.tip_oid,
         target_branch: "main".to_string(),

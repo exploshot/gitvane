@@ -11,6 +11,7 @@ fn binding(number: u64) -> StackProviderBinding {
         provider: ProviderKind::GitHub,
         account_id: "account-1".to_string(),
         remote_repository_id: "repo-1".to_string(),
+        source_repository_id: None,
         change_request_number: number,
         last_seen_head_oid: "a".repeat(40),
         target_branch: "main".to_string(),

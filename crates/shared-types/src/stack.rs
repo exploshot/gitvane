@@ -96,6 +96,7 @@ pub struct StackProviderBinding {
     pub provider: ProviderKind,
     pub account_id: String,
     pub remote_repository_id: String,
+    pub source_repository_id: Option<String>,
     pub change_request_number: u64,
     pub last_seen_head_oid: String,
     pub target_branch: String,

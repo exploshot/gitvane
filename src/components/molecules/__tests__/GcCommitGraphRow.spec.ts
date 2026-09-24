@@ -128,6 +128,7 @@ describe('GcCommitGraphRow context menu', () => {
     expect(enabled).toContain(COMMIT_ACTION_IDS.copySha)
     for (const id of EMITTED_COMMIT_ACTIONS) expect(enabled).toContain(id)
     expect(disabled).toEqual(EXPECTED_DISABLED_IDS)
+    expect(disabledReason(actions, 'pull-request')).toBe(CONTEXT_MENU_COPY.unavailable.providerIntegrationNgg39)
     expect(actions.map((action) => action.id)).not.toContain('hide')
     expect(actions.map((action) => action.id)).not.toContain('solo')
   })

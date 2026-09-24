@@ -194,7 +194,7 @@ function commitActions(): ContextMenuAction[] {
     menuItem(COMMIT_ACTION_IDS.drop, menuLabels.dropCommit, true),
     menuItem(COMMIT_ACTION_IDS.moveDown, menuLabels.moveCommitDown),
     menuSeparator('separator-review'),
-    disabledItem('pull-request', menuLabels.startPullRequest, unavailable.providerIntegration),
+    disabledItem('pull-request', menuLabels.startPullRequest, unavailable.providerIntegrationNgg39),
     disabledItem('explain', menuLabels.explainBranchChanges, unavailable.aiReview),
     menuSeparator('separator-view'),
     menuItem(COMMIT_ACTION_IDS.compare, menuLabels.compareWithWorkingDirectory),

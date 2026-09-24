@@ -30,8 +30,8 @@ use refs::{
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 use replay::{
-    drive, drive_seeded, restack_lines, Carry, Driven, Halt, HaltCause, LineOutcome, Outcome,
-    RestackLine, Seed, Stop,
+    adopted_commits, drive, drive_seeded, restack_lines, Carry, Driven, Halt, HaltCause,
+    LineOutcome, Outcome, RestackLine, Seed, Stop,
 };
 use synthetic_anchor::Anchors;
 
@@ -56,7 +56,6 @@ const PAUSE_WITHOUT_STOP: &str = "restack pause has no matching stop in the repl
 const STOP_WITHOUT_PAUSE: &str = "restack outcomes stop at a node that no pause owns";
 const COMPLETION_EMPTY_PLAN: &str = "restack completion has no stack nodes";
 const STEP_ORIGIN_MISSING: &str = "restack step has no original branch update";
-const MOVE_LINE_MISSING: &str = "restack move names a branch outside the replayed lines";
 
 pub trait StackRestackCancellation {
     fn cancellation_requested(&self) -> Result<bool, Error>;
@@ -191,7 +190,7 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
             stack_id: validated.stack().id.as_str().to_string(),
         }));
     }
-    let moves = rewritten_moves(&outcomes);
+    let moves = rewritten_moves(&outcomes, |line| Ok(line.original_tip))?;
     let checkouts = checked_out_branches(context.repo_path, &move_names(&moves))?;
     require_clean_checkouts(&checkouts)?;
     let backups: Vec<(String, Oid)> = outcomes
@@ -326,7 +325,9 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
         };
         let live = branch_tip(&session.repository, &line.branch_name)?;
         if live != original {
-            if !session.recorded_new_tip(&line.branch_name, live)? {
+            if !session.recorded_new_tip(&line.branch_name, live)?
+                && session.carried_advance(line)?.is_none()
+            {
                 return Err(tip_mismatch(&line.branch_name, original, live));
             }
             restores.push(BranchMove {
@@ -596,7 +597,46 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             }
         }
         let lines = restack_lines(&repository, validated, &originals)?;
-        Ok(Self { context, repository, validated, lines, operation: operation.clone(), journal })
+        let mut session =
+            Self { context, repository, validated, lines, operation: operation.clone(), journal };
+        if resumption != Resumption::Abort {
+            session.adopt_carried_commits()?;
+        }
+        Ok(session)
+    }
+
+    fn adopt_carried_commits(&mut self) -> Result<(), Error> {
+        let mut adoptions = Vec::with_capacity(self.lines.len());
+        for line in &self.lines {
+            adoptions.push(match self.carried_advance(line)? {
+                Some((live, settled)) => adopted_commits(&self.repository, line, live, settled)?,
+                None => Vec::new(),
+            });
+        }
+        for (line, adopted) in self.lines.iter_mut().zip(adoptions) {
+            line.adopted = adopted;
+        }
+        Ok(())
+    }
+
+    fn carried_advance(&self, line: &RestackLine) -> Result<Option<(Oid, Oid)>, Error> {
+        let carried =
+            self.pauses().iter().any(|pause| pause.blocked_descendants.contains(&line.branch_name));
+        if !carried {
+            return Ok(None);
+        }
+        let Some(settled) = self.settled_tip(line)? else {
+            return Ok(None);
+        };
+        let live = branch_tip(&self.repository, &line.branch_name)?;
+        if settled == line.original_tip || live == settled {
+            return Ok(None);
+        }
+        let descends = self
+            .repository
+            .graph_descendant_of(live, settled)
+            .map_err(|err| git_err(OPERATION, err))?;
+        Ok(descends.then_some((live, settled)))
     }
 
     fn pauses(&self) -> &[StackPause] {
@@ -659,22 +699,17 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     }
 
     fn settled_tip(&self, line: &RestackLine) -> Result<Option<Oid>, Error> {
-        let Some(step) =
-            self.operation.steps.iter().rev().find(|step| step.branch_name == line.branch_name)
-        else {
-            return Ok(None);
-        };
-        let new_tip =
-            Oid::from_str(ref_update(step)?.new_oid).map_err(|err| git_err(OPERATION, err))?;
-        let settled = match step.state {
-            StackStepState::Applied | StackStepState::Skipped => true,
-            StackStepState::Pending => branch_tip(&self.repository, &line.branch_name)? == new_tip,
-            StackStepState::Failed
-            | StackStepState::RolledBack
-            | StackStepState::Dispatching
-            | StackStepState::Uncertain => false,
-        };
-        Ok(settled.then_some(new_tip))
+        settled_tip(&self.repository, &self.operation.steps, &line.branch_name)
+    }
+
+    fn expected_tip(&self, line: &RestackLine) -> Result<Oid, Error> {
+        if let Some(adopted) = line.adopted.last() {
+            return Ok(*adopted);
+        }
+        match self.settled_tip(line)? {
+            Some(tip) => Ok(tip),
+            None => Ok(line.original_tip),
+        }
     }
 
     fn advance(
@@ -721,26 +756,12 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             &self.lines,
             seeds,
         )?;
-        let mut moves = rewritten_moves(&outcomes);
-        for branch_move in &mut moves {
-            let line =
-                self.lines
-                    .iter()
-                    .find(|line| line.branch_name == branch_move.branch_name)
-                    .ok_or_else(|| Error::Validation { reason: STEP_ORIGIN_MISSING.to_string() })?;
-            branch_move.expected = match self.settled_tip(line)? {
-                Some(tip) => tip,
-                None => line.original_tip,
-            };
-        }
+        let mut moves = rewritten_moves(&outcomes, |line| self.expected_tip(line))?;
         for entry in &outcomes {
             if blocked.contains(&entry.line.branch_name)
                 && matches!(entry.outcome, Outcome::Unchanged(_))
             {
-                let expected = match self.settled_tip(entry.line)? {
-                    Some(tip) => tip,
-                    None => entry.line.original_tip,
-                };
+                let expected = self.expected_tip(entry.line)?;
                 if expected != entry.line.original_tip {
                     moves.push(BranchMove {
                         branch_name: entry.line.branch_name.clone(),
@@ -1187,6 +1208,28 @@ fn ref_update(step: &StackOperationStep) -> Result<RefUpdate<'_>, Error> {
     }
 }
 
+fn settled_tip(
+    repository: &Repository,
+    steps: &[StackOperationStep],
+    branch_name: &str,
+) -> Result<Option<Oid>, Error> {
+    let live = branch_tip(repository, branch_name)?;
+    for step in steps.iter().rev().filter(|step| step.branch_name == branch_name) {
+        let new_tip =
+            Oid::from_str(ref_update(step)?.new_oid).map_err(|err| git_err(OPERATION, err))?;
+        match step.state {
+            StackStepState::Applied | StackStepState::Skipped => return Ok(Some(new_tip)),
+            StackStepState::Pending if live == new_tip => return Ok(Some(new_tip)),
+            StackStepState::Pending => continue,
+            StackStepState::Failed
+            | StackStepState::RolledBack
+            | StackStepState::Dispatching
+            | StackStepState::Uncertain => return Ok(None),
+        }
+    }
+    Ok(None)
+}
+
 fn first_expected_oid<'o>(
     operation: &'o StackOperation,
     branch_name: &str,
@@ -1425,23 +1468,24 @@ fn build_preview(
     })
 }
 
-fn rewritten_moves(outcomes: &[LineOutcome<'_>]) -> Vec<BranchMove> {
-    outcomes
-        .iter()
-        .filter_map(|entry| match entry.outcome {
-            Outcome::Rewritten { tip, .. } => Some(BranchMove {
-                branch_name: entry.line.branch_name.clone(),
-                expected: entry.line.original_tip,
-                target: tip,
-            }),
-            Outcome::Carried(ref carry) => Some(BranchMove {
-                branch_name: entry.line.branch_name.clone(),
-                expected: entry.line.original_tip,
-                target: carry.tip,
-            }),
-            _ => None,
-        })
-        .collect()
+fn rewritten_moves(
+    outcomes: &[LineOutcome<'_>],
+    expected: impl Fn(&RestackLine) -> Result<Oid, Error>,
+) -> Result<Vec<BranchMove>, Error> {
+    let mut moves = Vec::with_capacity(outcomes.len());
+    for entry in outcomes {
+        let target = match &entry.outcome {
+            Outcome::Rewritten { tip, .. } => *tip,
+            Outcome::Carried(carry) => carry.tip,
+            _ => continue,
+        };
+        moves.push(BranchMove {
+            branch_name: entry.line.branch_name.clone(),
+            expected: expected(entry.line)?,
+            target,
+        });
+    }
+    Ok(moves)
 }
 
 fn halted_lines(outcomes: &[LineOutcome<'_>]) -> Vec<(RestackLine, Halt)> {

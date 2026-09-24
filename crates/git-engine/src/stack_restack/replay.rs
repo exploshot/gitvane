@@ -54,6 +54,7 @@ pub(super) struct RestackLine {
     pub fork: Oid,
     pub original_tip: Oid,
     pub secondary_parent: Option<SecondaryParent>,
+    pub adopted: Vec<Oid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -258,6 +259,7 @@ pub(super) fn restack_lines(
             fork,
             original_tip,
             secondary_parent,
+            adopted: Vec::new(),
         });
     }
     Ok(lines)
@@ -373,10 +375,7 @@ pub(super) fn line_commits(
     let mut join_merge_seen = false;
     for visited in walk {
         if commits.len() == STACK_RESTACK_MAX_REPLAY_COMMITS {
-            return Err(rejected(StackRejection::AncestryWalkBoundExceeded {
-                descendant_oid: line.original_tip.to_string(),
-                max_commits: STACK_RESTACK_MAX_REPLAY_COMMITS,
-            }));
+            return Err(walk_bound_exceeded(line));
         }
         let oid = visited.map_err(|err| git_err(OPERATION, err))?;
         let commit = repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?;
@@ -399,7 +398,49 @@ pub(super) fn line_commits(
         }
         commits.push(oid);
     }
+    if commits.len() + line.adopted.len() > STACK_RESTACK_MAX_REPLAY_COMMITS {
+        return Err(walk_bound_exceeded(line));
+    }
+    commits.extend(line.adopted.iter().copied());
     Ok(commits)
+}
+
+pub(super) fn adopted_commits(
+    repository: &Repository,
+    line: &RestackLine,
+    live: Oid,
+    settled: Oid,
+) -> Result<Vec<Oid>, Error> {
+    let mut walk = repository.revwalk().map_err(|err| git_err(OPERATION, err))?;
+    walk.set_sorting(Sort::TOPOLOGICAL | Sort::REVERSE).map_err(|err| git_err(OPERATION, err))?;
+    walk.push(live).map_err(|err| git_err(OPERATION, err))?;
+    walk.hide(settled).map_err(|err| git_err(OPERATION, err))?;
+    let mut adopted = Vec::new();
+    for visited in walk {
+        if adopted.len() == STACK_RESTACK_MAX_REPLAY_COMMITS {
+            return Err(walk_bound_exceeded(line));
+        }
+        let oid = visited.map_err(|err| git_err(OPERATION, err))?;
+        let commit = repository.find_commit(oid).map_err(|err| git_err(OPERATION, err))?;
+        if commit.parent_count() != SINGLE_PARENT {
+            let merged =
+                commit.parent_id(SECONDARY_PARENT).map_err(|err| git_err(OPERATION, err))?;
+            return Err(rejected(StackRejection::RestackMergeCommitUnsupported {
+                branch_name: line.branch_name.clone(),
+                commit_oid: oid.to_string(),
+                merged_branch: merged.to_string(),
+            }));
+        }
+        adopted.push(oid);
+    }
+    Ok(adopted)
+}
+
+fn walk_bound_exceeded(line: &RestackLine) -> Error {
+    rejected(StackRejection::AncestryWalkBoundExceeded {
+        descendant_oid: line.original_tip.to_string(),
+        max_commits: STACK_RESTACK_MAX_REPLAY_COMMITS,
+    })
 }
 
 pub(super) fn is_join_merge(line: &RestackLine, commit: &Commit<'_>) -> bool {
@@ -903,7 +944,8 @@ fn resolved_tip(
 }
 
 fn unchanged(line: &RestackLine, parent_tip: Oid, secondary_tip: Option<Oid>) -> bool {
-    parent_tip == line.fork
+    line.adopted.is_empty()
+        && parent_tip == line.fork
         && match (&line.secondary_parent, secondary_tip) {
             (Some(SecondaryParent::StackNode { fork, .. }), Some(tip)) => tip == *fork,
             (Some(SecondaryParent::External { .. }), Some(_)) => true,

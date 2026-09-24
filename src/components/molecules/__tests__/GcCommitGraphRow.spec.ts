@@ -245,6 +245,7 @@ describe('GcCommitGraphRow context menu', () => {
 
   it.each(['tag', 'localBranch'] as const)('explains why a %s without upstream cannot start a pull request', async kind => {
     useProvidersStore().accounts = [account]
+    useRepositoryStore().repoPath = REPOSITORY_KEY
     const branch = { ...makeBranch('topic', childCommit.sha), kind }
     const wrapper = mountCommitRow({ refs: [branch] })
     await wrapper.trigger('contextmenu', { clientX: 20, clientY: 20 })

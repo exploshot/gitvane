@@ -10,6 +10,8 @@ use workspace_runtime::remote_codec::{
     decode_hello, decode_welcome, encode_hello, encode_welcome, ProtocolBinding, RequestReplayGuard,
 };
 
+const VERSION_SIX: u16 = 6;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "operation", content = "parameters", deny_unknown_fields)]
 enum FixtureOperation {
@@ -97,6 +99,28 @@ fn handshake_round_trips_and_rejects_nonce_version_and_limit_changes() {
     welcome.request_bytes = MIN_FRAME_BYTES;
     welcome.response_bytes = 0;
     refuses(ProtocolBinding::from_welcome(&hello, &welcome), RemoteProtocolRefusal::InvalidLimits);
+}
+
+#[test]
+fn version_six_peers_are_refused_with_typed_handshake_errors() {
+    let (mut hello, mut welcome) = handshake();
+    assert_eq!(hello.protocol_version, REMOTE_PROTOCOL_VERSION);
+    assert_eq!(welcome.protocol_version, REMOTE_PROTOCOL_VERSION);
+
+    hello.protocol_version = VERSION_SIX;
+    refuses(
+        decode_hello(&serde_json::to_vec(&hello).unwrap()),
+        RemoteProtocolRefusal::UnsupportedVersion,
+    );
+    refuses(encode_hello(&hello), RemoteProtocolRefusal::UnsupportedVersion);
+
+    hello.protocol_version = REMOTE_PROTOCOL_VERSION;
+    welcome.protocol_version = VERSION_SIX;
+    refuses(
+        decode_welcome(&serde_json::to_vec(&welcome).unwrap(), &hello),
+        RemoteProtocolRefusal::UnsupportedVersion,
+    );
+    refuses(encode_welcome(&welcome, &hello), RemoteProtocolRefusal::UnsupportedVersion);
 }
 
 #[test]

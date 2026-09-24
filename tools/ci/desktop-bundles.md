@@ -31,7 +31,7 @@ Secrets, referenced by name: `APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`,
 `APPLE_SIGNING_IDENTITY`, `APPLE_ID`, `APPLE_PASSWORD`, `APPLE_TEAM_ID`,
 `TS_OAUTH_CLIENT_ID`, `TS_OAUTH_SECRET`.
 
-The `publish` job runs only for a tag ref (tag push, or dispatch with `publish: true`),
+The `publish` job runs only for a tag ref dispatched with `publish: true`,
 in the `release` environment. It requires every Apple secret, notarized macOS bundles,
 and matching revisions and checksums, then creates a **draft** GitHub Release. Nothing
 is published automatically; a maintainer publishes the draft.

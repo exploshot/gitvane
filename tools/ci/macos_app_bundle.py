@@ -14,6 +14,7 @@ PACKAGE_SIGNATURE = '????'
 INFO_DICTIONARY_VERSION = '6.0'
 DEVELOPMENT_REGION = 'en'
 VERSION_PATTERN = re.compile(r'^[0-9]+\.[0-9]+\.[0-9]+$')
+PRODUCT_NAME_PATTERN = re.compile(r'^[A-Za-z0-9](?:[A-Za-z0-9 _.-]*[A-Za-z0-9])?$')
 IDENTIFIER_PATTERN = re.compile(r'^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$')
 SYSTEM_VERSION_PATTERN = re.compile(r'^[0-9]+\.[0-9]+(\.[0-9]+)?$')
 
@@ -49,7 +50,7 @@ def icon(config: dict, icons: Path) -> Path:
 
 
 def information(config: dict, executable: str, minimum_system_version: str) -> dict:
-    name = required(config, 'productName')
+    name = required(config, 'productName', PRODUCT_NAME_PATTERN)
     identifier = required(config, 'identifier', IDENTIFIER_PATTERN)
     version = required(config, 'version', VERSION_PATTERN)
     plist = {

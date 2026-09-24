@@ -55,7 +55,7 @@ class MacosAppBundleTests(unittest.TestCase):
             'CFBundleURLTypes': [{'CFBundleURLName': 'dev.example.fixture',
                                   'CFBundleURLSchemes': ['dev.example.fixture']}],
         }
-        self.assertGreater(len(expected), 0)
+        self.assertGreaterEqual(len(plist), len(expected))
         for key, value in expected.items():
             with self.subTest(key=key):
                 self.assertEqual(plist[key], value)
@@ -70,12 +70,13 @@ class MacosAppBundleTests(unittest.TestCase):
         base = json.loads(self.config.read_text())
         cases = [
             {key: value for key, value in base.items() if key != 'productName'},
+            {**base, 'productName': '../../outside'},
             {**base, 'version': 'latest'},
             {**base, 'identifier': 'no-dots'},
             {**base, 'bundle': {'icon': ['icons/icon.png']}},
             {**base, 'plugins': {'deep-link': {'desktop': {'schemes': [7]}}}},
         ]
-        self.assertEqual(len(cases), 5)
+        self.assertGreater(len(cases), 0)
         for index, config in enumerate(cases):
             with self.subTest(index=index):
                 self.write_config(config)

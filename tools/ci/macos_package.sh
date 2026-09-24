@@ -1,5 +1,5 @@
-#!/bin/sh
-set -eu
+#!/usr/bin/env bash
+set -euo pipefail
 
 usage() { echo "usage: $0 <bundle-directory> <output-directory> <target>" >&2; exit 2; }
 [ "$#" -eq 3 ] || usage
@@ -36,7 +36,26 @@ if [ -n "${APPLE_SIGNING_IDENTITY:-}" ]; then
 fi
 hdiutil verify "$dmg"
 if [ -n "${APPLE_SIGNING_IDENTITY:-}" ] && [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_PASSWORD:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ]; then
-	xcrun notarytool submit "$dmg" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+	keychain="${RUNNER_TEMP:?}/ngg-signing.keychain-db"
+	profile=ngg-notarization
+	NGG_NOTARY_KEYCHAIN="$keychain" NGG_NOTARY_PROFILE="$profile" expect <<'EXPECT'
+log_user 0
+set timeout 120
+spawn xcrun notarytool store-credentials $env(NGG_NOTARY_PROFILE) --apple-id $env(APPLE_ID) --team-id $env(APPLE_TEAM_ID) --keychain $env(NGG_NOTARY_KEYCHAIN)
+expect {
+    -re {(?i)password[^\r\n]*:} {}
+    eof { exit 1 }
+    timeout { exit 1 }
+}
+send -- "$env(APPLE_PASSWORD)\r"
+expect {
+    eof {}
+    timeout { exit 1 }
+}
+set result [wait]
+exit [lindex $result 3]
+EXPECT
+	xcrun notarytool submit "$dmg" --keychain-profile "$profile" --keychain "$keychain" --wait
 	xcrun stapler staple "$dmg"
 	xcrun stapler staple "$app"
 	xcrun stapler validate "$dmg"

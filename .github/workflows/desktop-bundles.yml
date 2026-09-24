@@ -20,6 +20,7 @@ concurrency:
 
 env:
   DAGGER_VERSION: 0.21.9
+  DAGGER_INSTALL_SHA256: 0e02969050598a7749167ff1ba1f8bdb1d823e3bdab1dc6b1e609e502450230c
 
 jobs:
   linux:
@@ -40,12 +41,18 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
 
       - name: Install Dagger
-        run: curl -fsSL https://dl.dagger.io/dagger/install.sh | sudo env DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sh
+        run: |
+          set -euo pipefail
+          installer="$RUNNER_TEMP/dagger-install.sh"
+          curl -fsSL https://dl.dagger.io/dagger/install.sh -o "$installer"
+          test "$(shasum -a 256 "$installer" | cut -d ' ' -f1)" = "$DAGGER_INSTALL_SHA256"
+          sudo env DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sh "$installer"
 
       - name: Build and smoke-test AppImage and deb
         run: |
           set -euo pipefail
-          dagger --mod ci call --progress plain tauri-linux-bundle --source=. --target="${{ matrix.target }}" --source-revision="$GITHUB_SHA" export --path=dist/bundle
+          make tauri-bundle TAURI_BUNDLE_TARGET="${{ matrix.target }}" DAGGER_RUN='dagger --mod ci call --progress plain'
+          mv "dist/tauri-bundles/${{ matrix.target }}" dist/bundle
           test "$(cat dist/bundle/source-revision.txt)" = "$GITHUB_SHA"
           (cd dist/bundle && sha256sum -c SHA256SUMS)
 
@@ -84,7 +91,12 @@ jobs:
           args: --accept-dns=true
 
       - name: Install Dagger
-        run: curl -fsSL https://dl.dagger.io/dagger/install.sh | sudo env DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sh
+        run: |
+          set -euo pipefail
+          installer="$RUNNER_TEMP/dagger-install.sh"
+          curl -fsSL https://dl.dagger.io/dagger/install.sh -o "$installer"
+          test "$(shasum -a 256 "$installer" | cut -d ' ' -f1)" = "$DAGGER_INSTALL_SHA256"
+          sudo env DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sh "$installer"
 
       - name: Cross-build the app bundle
         env:
@@ -92,7 +104,8 @@ jobs:
         run: |
           set -euo pipefail
           sdk=$(xcrun --sdk macosx --show-sdk-path)
-          dagger --mod ci call --progress plain tauri-macos-bundle --source=. --macos-sdk="$sdk" --target="${{ matrix.target }}" --source-revision="$GITHUB_SHA" export --path=dist/bundle
+          make tauri-bundle TAURI_BUNDLE_TARGET="${{ matrix.target }}" MACOS_SDK="$sdk" DAGGER_RUN='dagger --mod ci call --progress plain'
+          mv "dist/tauri-bundles/${{ matrix.target }}" dist/bundle
           test "$(cat dist/bundle/source-revision.txt)" = "$GITHUB_SHA"
 
       - name: Import signing certificate
@@ -134,7 +147,7 @@ jobs:
   publish:
     name: Draft GitHub Release
     needs: [linux, macos]
-    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
+    if: github.ref_type == 'tag' && github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: release

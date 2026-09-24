@@ -45,6 +45,7 @@ const CARGO_GIT_VOLUME = 'ngg-cargo-git'
 const CARGO_TARGET_PATH = '/src/target'
 const CARGO_TARGET_VOLUME = 'ngg-cargo-target'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_snapshot.py']
+const NIX_TEST_PYTHON = '/nix/store/00000000000000000000000000000000-ngg-test-python/bin/python3'
 const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', '.claude/hooks/git/pre-push', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/review_order.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
@@ -297,6 +298,8 @@ export class Ci {
         'pkg-config',
         'python3',
       ])
+      .withExec(['install', '-D', '/usr/bin/python3', NIX_TEST_PYTHON])
+      .withEnvVariable('GITVANE_PYTHON', NIX_TEST_PYTHON)
       .withMountedCache(CARGO_REGISTRY_PATH, dag.cacheVolume(CARGO_REGISTRY_VOLUME))
       .withMountedCache(CARGO_GIT_PATH, dag.cacheVolume(CARGO_GIT_VOLUME))
       .withWorkdir('/src')

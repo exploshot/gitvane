@@ -9,6 +9,7 @@ on:
     branches:
       - main
       - phase3
+      - verify/**
   workflow_dispatch:
 
 permissions:

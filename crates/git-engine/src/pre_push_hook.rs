@@ -1,7 +1,7 @@
 use std::{
-    fs,
+    fs, io,
     io::Write,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -41,34 +41,34 @@ pub(crate) fn run(
     remote_ref: &str,
     remote_oid: Option<Oid>,
 ) -> Result<(), Error> {
+    let tracked_hook = tracked_hook(repo)?;
     let hook = hook_path(repo)?;
+    match fs::symlink_metadata(&hook) {
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound && tracked_hook.is_none() => {
+            return Ok(());
+        }
+        Err(_) => return Err(Error::Validation { reason: UNAVAILABLE.to_owned() }),
+    }
     let metadata =
         fs::metadata(&hook).map_err(|_| Error::Validation { reason: UNAVAILABLE.to_owned() })?;
     if !metadata.is_file() || !executable(&metadata) {
         return Err(Error::Validation { reason: UNAVAILABLE.to_owned() });
     }
-    let tracked_hook = tracked_hook(repo)?;
-    if let Some(source) = tracked_hook.as_deref() {
-        let installed =
-            fs::read(&hook).map_err(|_| Error::Validation { reason: UNAVAILABLE.to_owned() })?;
-        if installed != source {
-            return Err(Error::Validation { reason: ALTERED.to_owned() });
-        }
+    let source = tracked_hook.ok_or_else(|| Error::Validation { reason: ALTERED.to_owned() })?;
+    let installed =
+        fs::read(&hook).map_err(|_| Error::Validation { reason: UNAVAILABLE.to_owned() })?;
+    if installed != source {
+        return Err(Error::Validation { reason: ALTERED.to_owned() });
     }
     let directory = match repo.workdir() {
         Some(path) => path,
         None => repo.path(),
     };
-    let mut command = match tracked_hook {
-        Some(source) => {
-            let script = String::from_utf8(source)
-                .map_err(|_| Error::Validation { reason: ALTERED.to_owned() })?;
-            let mut command = Command::new(nix_python()?);
-            command.arg(PYTHON_SCRIPT_ARG).arg(script);
-            command
-        }
-        None => Command::new(&hook),
-    };
+    let script =
+        String::from_utf8(source).map_err(|_| Error::Validation { reason: ALTERED.to_owned() })?;
+    let mut command = Command::new(nix_python()?);
+    command.arg(PYTHON_SCRIPT_ARG).arg(script);
     command
         .arg(remote_name)
         .arg(remote_url)
@@ -141,7 +141,14 @@ fn tracked_hook(repo: &Repository) -> Result<Option<Vec<u8>>, Error> {
 fn nix_python() -> Result<PathBuf, Error> {
     let configured = std::env::var_os(NIX_PYTHON_ENV)
         .ok_or_else(|| Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() })?;
-    let resolved = fs::canonicalize(configured)
+    let path = Path::new(&configured);
+    if !path.is_absolute()
+        || !path.starts_with(NIX_STORE)
+        || path.components().any(|component| component == Component::ParentDir)
+    {
+        return Err(Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() });
+    }
+    let resolved = fs::canonicalize(path)
         .map_err(|_| Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() })?;
     if !resolved.starts_with(NIX_STORE) || !resolved.is_file() {
         return Err(Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() });

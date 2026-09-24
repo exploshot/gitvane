@@ -18,6 +18,7 @@ const MASTER_REF: &str = "refs/heads/master";
 const CODE_FILE: &str = "src/change.rs";
 const DOC_FILE: &str = "docs/change.md";
 const CONTENT: &str = "changed\n";
+const MORE_CONTENT: &str = "changed again\n";
 const COMMIT_MESSAGE: &str = "change";
 const GATE_GREEN: &str = "GATE GREEN\n";
 const GATE_RED: &str = "GATE RED\n";
@@ -27,7 +28,10 @@ const HOOK_INPUT: &str = "hook-input";
 const HOOK_ARGS: &str = "hook-args";
 const TRACKED_HOOK: &str = ".claude/hooks/git/pre-push";
 const TRUSTED_SCRIPT: &str = "#!/usr/bin/env python3\nraise SystemExit(0)\n";
+const FAILING_SCRIPT: &str = "#!/usr/bin/env python3\nraise SystemExit(1)\n";
+const CAPTURE_SCRIPT: &str = "#!/usr/bin/env python3\nimport pathlib, sys\npathlib.Path('hook-input').write_text(sys.stdin.read())\npathlib.Path('hook-args').write_text('\\n'.join(sys.argv[1:]) + '\\n')\n";
 const PYTHON_PROBE_ENV: &str = "NGG_PYTHON_PROBE";
+const NIX_PYTHON_ENV: &str = "GITVANE_PYTHON";
 
 struct NoCredentials;
 
@@ -64,6 +68,8 @@ fn fixture_with_topic(remote_branch: bool, file: &str) -> BareRemoteFixture {
 
 fn use_repository_hook(fixture: &BareRemoteFixture) {
     let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/hooks/git");
+    let script = fs::read_to_string(hooks.join("pre-push")).unwrap();
+    track_hook(fixture, &script);
     fixture.local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
 }
 
@@ -93,10 +99,8 @@ fn refused(fixture: &BareRemoteFixture, branch: &str, force: bool) {
 #[test]
 fn configured_hook_receives_git_stdin_and_remote_arguments() {
     let fixture = fixture_with_topic(true, CODE_FILE);
-    install_pre_push_hook(
-        &fixture.local,
-        "#!/bin/sh\ncat > \"$PWD/hook-input\"\nprintf '%s\\n' \"$1\" \"$2\" > \"$PWD/hook-args\"\n",
-    );
+    track_hook(&fixture, CAPTURE_SCRIPT);
+    install_pre_push_hook(&fixture.local, CAPTURE_SCRIPT);
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
     push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
@@ -115,10 +119,11 @@ fn configured_hook_receives_git_stdin_and_remote_arguments() {
 #[test]
 fn relative_core_hooks_path_is_resolved_from_the_worktree() {
     let fixture = fixture_with_topic(true, CODE_FILE);
+    track_hook(&fixture, FAILING_SCRIPT);
     let root = fixture.local.workdir().unwrap();
     let hooks = root.join(".local-hooks");
     fs::create_dir_all(&hooks).unwrap();
-    let installed = install_pre_push_hook(&fixture.local, "#!/bin/sh\nexit 1\n");
+    let installed = install_pre_push_hook(&fixture.local, FAILING_SCRIPT);
     fs::rename(installed, hooks.join("pre-push")).unwrap();
     fixture.local.config().unwrap().set_str("core.hooksPath", ".local-hooks").unwrap();
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
@@ -147,6 +152,29 @@ fn substituted_hooks_path_is_refused_against_the_head_blob() {
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
 }
 
+#[test]
+fn configured_hook_without_a_head_blob_refuses_without_running() {
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    let marker = fixture.local.workdir().unwrap().join("unpinned-hook-ran");
+    install_pre_push_hook(
+        &fixture.local,
+        &format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display()),
+    );
+    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
+    refused(&fixture, TOPIC, false);
+    assert!(!marker.exists());
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
+}
+
+#[test]
+fn no_hook_and_no_head_blob_allows_push() {
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    fs::remove_file(fixture.local.path().join("hooks/pre-push")).unwrap();
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+}
+
 #[cfg(unix)]
 #[test]
 fn python_on_path_cannot_run_the_tracked_hook() {
@@ -165,6 +193,10 @@ fn python_on_path_cannot_run_the_tracked_hook() {
     let fixture = fixture_with_topic(true, CODE_FILE);
     track_hook(&fixture, TRUSTED_SCRIPT);
     install_pre_push_hook(&fixture.local, TRUSTED_SCRIPT);
+    let pinned_python = std::env::var_os(NIX_PYTHON_ENV).expect("pinned Python must be configured");
+    assert!(Path::new(&pinned_python).starts_with("/nix/store/"));
+    assert!(Command::new(&pinned_python).arg("--version").status().unwrap().success());
+    std::env::set_var(NIX_PYTHON_ENV, &pinned_python);
     let root = fixture.local.workdir().unwrap();
     let bin = root.join("substituted-bin");
     fs::create_dir_all(&bin).unwrap();
@@ -177,25 +209,54 @@ fn python_on_path_cannot_run_the_tracked_hook() {
     altered_path.push(":");
     altered_path.push(&original_path);
     std::env::set_var("PATH", altered_path);
-    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
-    let result = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials);
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
     std::env::set_var("PATH", original_path);
     assert!(!marker.exists());
-    match result {
-        Ok(_) => assert_eq!(
-            fixture.remote.refname_to_id(TOPIC_REF).unwrap(),
-            fixture.local.refname_to_id(TOPIC_REF).unwrap()
-        ),
-        Err(error) => {
-            assert!(matches!(error, Error::Validation { reason } if reason.contains("pre-push")));
-            assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
-        }
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+}
+
+#[cfg(unix)]
+#[test]
+fn python_path_outside_store_or_with_parent_component_is_refused() {
+    use std::os::unix::fs::symlink;
+
+    if std::env::var_os(PYTHON_PROBE_ENV).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("python_path_outside_store_or_with_parent_component_is_refused")
+            .env(PYTHON_PROBE_ENV, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    track_hook(&fixture, TRUSTED_SCRIPT);
+    install_pre_push_hook(&fixture.local, TRUSTED_SCRIPT);
+    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
+    let pinned = Path::new(&std::env::var_os(NIX_PYTHON_ENV).unwrap()).to_path_buf();
+    assert!(pinned.starts_with("/nix/store/"));
+    assert!(Command::new(&pinned).arg("--version").status().unwrap().success());
+    let outside_link = fixture.local.workdir().unwrap().join("outside-python");
+    symlink(&pinned, &outside_link).unwrap();
+    let suffix = pinned.strip_prefix("/nix/store").unwrap();
+    let parent_path = Path::new("/nix/store/../store").join(suffix);
+    for invalid in [outside_link, parent_path] {
+        std::env::set_var(NIX_PYTHON_ENV, invalid);
+        let error = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials)
+            .expect_err("invalid interpreter path must be refused");
+        assert!(
+            matches!(error, Error::Validation { reason } if reason.contains("Nix-store Python"))
+        );
+        assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
     }
 }
 
 #[test]
 fn missing_hook_refuses_without_moving_the_remote_ref() {
     let fixture = fixture_with_topic(true, CODE_FILE);
+    track_hook(&fixture, TRUSTED_SCRIPT);
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     fs::remove_file(fixture.local.path().join("hooks/pre-push")).unwrap();
     refused(&fixture, TOPIC, false);
@@ -205,8 +266,9 @@ fn missing_hook_refuses_without_moving_the_remote_ref() {
 #[test]
 fn failing_hook_refuses_without_moving_the_remote_ref() {
     let fixture = fixture_with_topic(true, CODE_FILE);
+    track_hook(&fixture, FAILING_SCRIPT);
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
-    install_pre_push_hook(&fixture.local, "#!/bin/sh\nexit 1\n");
+    install_pre_push_hook(&fixture.local, FAILING_SCRIPT);
     refused(&fixture, TOPIC, false);
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
 }
@@ -217,6 +279,7 @@ fn non_executable_hook_refuses_without_moving_the_remote_ref() {
     use std::os::unix::fs::PermissionsExt;
 
     let fixture = fixture_with_topic(true, CODE_FILE);
+    track_hook(&fixture, TRUSTED_SCRIPT);
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     let hook = fixture.local.path().join("hooks/pre-push");
     fs::set_permissions(hook, fs::Permissions::from_mode(0o644)).unwrap();
@@ -323,6 +386,18 @@ fn green_gate_for_the_pushed_sha_allows_a_code_push() {
 fn docs_only_range_can_push_without_gate() {
     let fixture = fixture_with_topic(true, DOC_FILE);
     use_repository_hook(&fixture);
+    let baseline = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    gate(&fixture, GATE_GREEN, &baseline.to_string());
+    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    let root = fixture.local.workdir().unwrap();
+    fs::remove_file(root.join(GATE_LOG)).unwrap();
+    fs::remove_file(root.join(GATE_SHA)).unwrap();
+    write_file(root, DOC_FILE, MORE_CONTENT);
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(DOC_FILE)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, COMMIT_MESSAGE, Some(baseline));
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
     push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);

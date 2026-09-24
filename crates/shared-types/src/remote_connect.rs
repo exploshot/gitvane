@@ -445,14 +445,14 @@ const ROOT_DIRECTORY: &str = "/";
 const PATH_SEPARATOR: char = '/';
 const CURRENT_COMPONENT: &str = ".";
 const PARENT_COMPONENT: &str = "..";
-const BIDIRECTIONAL_CONTROLS: [char; 12] = [
+pub(crate) const BIDIRECTIONAL_CONTROLS: [char; 12] = [
     '\u{061c}', '\u{200e}', '\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}', '\u{202d}', '\u{202e}',
     '\u{2066}', '\u{2067}', '\u{2068}', '\u{2069}',
 ];
 
 type DirectoryResult<T> = std::result::Result<T, SshDirectoryError>;
 
-fn has_forgeable_character(value: &str) -> bool {
+pub(crate) fn has_forgeable_character(value: &str) -> bool {
     value
         .chars()
         .any(|character| character.is_control() || BIDIRECTIONAL_CONTROLS.contains(&character))

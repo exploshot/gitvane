@@ -1,4 +1,6 @@
+use crate::remote_connect::has_forgeable_character;
 use crate::remote_protocol::{RpcMethod, RpcOperation};
+use crate::validated_string::validated_string;
 use crate::AgentWorktreeLease;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
@@ -10,30 +12,12 @@ const MAX_PATH_BYTES: usize = 4096;
 pub(crate) const MAX_LABEL_BYTES: usize = 256;
 const MAX_REMAINING_MS: u64 = 3_600_000;
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct RemoteLeaseId(String);
-impl RemoteLeaseId {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+fn valid_lease_id(value: &str) -> bool {
+    value.len() == LEASE_ID_LENGTH
+        && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
 }
-impl TryFrom<String> for RemoteLeaseId {
-    type Error = Error;
-    fn try_from(value: String) -> Result<Self> {
-        if value.len() != LEASE_ID_LENGTH
-            || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
-            return Err(invalid());
-        }
-        Ok(Self(value))
-    }
-}
-impl From<RemoteLeaseId> for String {
-    fn from(value: RemoteLeaseId) -> Self {
-        value.0
-    }
-}
+
+validated_string!(RemoteLeaseId, valid_lease_id, invalid());
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
@@ -184,11 +168,7 @@ impl From<RemoteOccupiedRefusal> for OccupiedWire {
     }
 }
 pub(crate) fn is_valid_text(value: &str, limit: usize) -> bool {
-    !value.trim().is_empty()
-        && value.len() <= limit
-        && !value.chars().any(|c| {
-            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
+    !value.trim().is_empty() && value.len() <= limit && !has_forgeable_character(value)
 }
 fn validate_text(value: &str, limit: usize) -> Result<()> {
     if !is_valid_text(value, limit) {

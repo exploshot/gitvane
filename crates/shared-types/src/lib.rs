@@ -26,6 +26,10 @@ pub mod remote_host_specs;
 pub mod remote_leases;
 pub mod remote_protocol;
 pub mod remote_workers;
+mod validated_string;
+#[cfg(test)]
+#[path = "../tests/unit/validation_helpers.rs"]
+mod validation_helpers_tests;
 
 pub mod endpoint;
 pub mod local_checks;

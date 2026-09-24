@@ -3,11 +3,12 @@ use std::path::PathBuf;
 
 use shared_errors::{DispatchPhase, Error, ErrorClass, ERROR_CODES};
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 88;
+const EXPECTED_ERROR_CODE_COUNT: usize = 89;
 const EXPECTED_CLASS_COUNT: usize = 8;
 
 #[test]
 fn error_codes_are_unique_and_cover_every_variant() {
+    assert!(ERROR_CODES.len() >= ErrorClass::ALL.len());
     assert_eq!(ERROR_CODES.len(), EXPECTED_ERROR_CODE_COUNT);
     let unique: HashSet<&str> = ERROR_CODES.iter().copied().collect();
     assert_eq!(unique.len(), ERROR_CODES.len());
@@ -44,6 +45,11 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Busy,
         ),
         (
+            Error::RepositoryLeaseHandoffRefused,
+            "repository_lease_handoff_refused",
+            ErrorClass::Refused,
+        ),
+        (
             Error::Authentication { host: "h".into(), username: None },
             "authentication",
             ErrorClass::Credential,
@@ -51,7 +57,7 @@ fn representative_variants_carry_their_code_and_class() {
         (Error::Transport { host: "h".into(), username: None }, "transport", ErrorClass::Transport),
         (Error::Git { operation: "log", detail: "x".into() }, "git", ErrorClass::Internal),
     ];
-    assert_eq!(cases.len(), 7);
+    assert!(cases.len() >= ErrorClass::ALL.len());
     for (error, code, class) in cases {
         assert!(ERROR_CODES.contains(&error.code()));
         assert_eq!(error.code(), code);

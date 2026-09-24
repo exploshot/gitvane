@@ -1,6 +1,35 @@
 mod common;
 
 use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};
+use serde_json::Value;
+use std::path::Path;
+use std::process::Command;
+
+const OWNER: &str = "marc";
+const TASK: &str = "ngg-507";
+
+fn child_take(repository: &Path, command: &[&str]) -> (i32, Vec<Value>) {
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args([
+            "--repo",
+            repository.to_str().unwrap(),
+            "--json",
+            "lease",
+            "take",
+            "--owner",
+            OWNER,
+            "--task",
+            TASK,
+            "--",
+        ])
+        .args(command)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
+    let lines = String::from_utf8(output.stdout).unwrap();
+    let replies = lines.lines().map(|line| serde_json::from_str(line).unwrap()).collect();
+    (output.status.code().unwrap(), replies)
+}
 
 #[test]
 fn take_holds_a_lease_that_list_reports_until_stdin_closes() {
@@ -59,4 +88,94 @@ fn break_an_unknown_lease_id_is_refused_as_not_found() {
     let (exit, reply) = json_in(&fixture.path, ["lease", "break", "not-a-real-lease-id"]);
     assert_eq!(exit, 3, "{reply}");
     assert_failure(&reply, "agent_lease_not_found", "not_found");
+}
+
+#[test]
+fn child_branch_mutation_publishes_under_the_holders_fence() {
+    let fixture = common::repository();
+    let binary = env!("CARGO_BIN_EXE_gv");
+    let (exit, replies) = child_take(
+        &fixture.path,
+        &[
+            binary,
+            "--repo",
+            fixture.path.to_str().unwrap(),
+            "--json",
+            "branch",
+            "create",
+            "handoff",
+        ],
+    );
+    assert_eq!(exit, 0);
+    assert_eq!(replies.len(), 3, "{replies:?}");
+    assert_success(&replies[0], "lease.take", "lease");
+    assert_success(&replies[1], "branch.create", "createBranch");
+    assert_success(&replies[2], "lease.release", "lease");
+    assert_eq!(replies[0]["result"]["data"]["fence"], replies[2]["result"]["data"]["fence"]);
+    assert!(fixture.repo.find_branch("handoff", git2::BranchType::Local).is_ok());
+    let held = spawn_take(&fixture.path, OWNER, TASK);
+    let (busy_exit, busy) = json_in(&fixture.path, ["branch", "create", "unrelated"]);
+    assert_eq!(busy_exit, 6);
+    assert_failure(&busy, "worktree_occupied_by_agent", "busy");
+    close_and_wait(held);
+}
+
+#[test]
+fn handoff_rejects_wrong_fence_and_different_repository() {
+    let fixture = common::repository();
+    let other = common::repository();
+    let binary = env!("CARGO_BIN_EXE_gv");
+    let wrong_fence = "GITVANE_LEASE_FENCE=$((GITVANE_LEASE_FENCE + 1)) \"$1\" --repo \"$2\" --json branch create wrong-fence; true";
+    let (exit, replies) = child_take(
+        &fixture.path,
+        &["sh", "-c", wrong_fence, "sh", binary, fixture.path.to_str().unwrap()],
+    );
+    assert_eq!(exit, 0);
+    assert_eq!(replies.len(), 3, "{replies:?}");
+    assert_failure(&replies[1], "repository_lease_handoff_refused", "refused");
+
+    let other_repository = "\"$1\" --repo \"$2\" --json branch create other-repository; true";
+    let (exit, replies) = child_take(
+        &fixture.path,
+        &["sh", "-c", other_repository, "sh", binary, other.path.to_str().unwrap()],
+    );
+    assert_eq!(exit, 0);
+    assert_eq!(replies.len(), 3, "{replies:?}");
+    assert_failure(&replies[1], "repository_lease_handoff_refused", "refused");
+}
+
+#[test]
+fn forged_and_released_handoff_environment_is_refused() {
+    let fixture = common::repository();
+    let common = fixture.repo.path().canonicalize().unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--repo", fixture.path.to_str().unwrap(), "--json", "branch", "create", "forged"])
+        .env("GITVANE_LEASE_FD", "98765")
+        .env("GITVANE_LEASE_FENCE", "1")
+        .env("GITVANE_LEASE_COMMON", &common)
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(4));
+    let forged: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_failure(&forged, "repository_lease_handoff_refused", "refused");
+
+    let handoff_file = fixture.temp.path().join("handoff.txt");
+    let capture = "printf '%s\\n' \"$GITVANE_LEASE_FD\" \"$GITVANE_LEASE_FENCE\" \"$GITVANE_LEASE_COMMON\" > \"$1\"";
+    let (exit, replies) =
+        child_take(&fixture.path, &["sh", "-c", capture, "sh", handoff_file.to_str().unwrap()]);
+    assert_eq!(exit, 0);
+    assert_eq!(replies.len(), 2, "{replies:?}");
+    let handoff = std::fs::read_to_string(&handoff_file).unwrap();
+    let values: Vec<&str> = handoff.lines().collect();
+    assert_eq!(values.len(), 3, "{values:?}");
+    let released = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["--repo", fixture.path.to_str().unwrap(), "--json", "branch", "create", "released"])
+        .env("GITVANE_LEASE_FD", values[0])
+        .env("GITVANE_LEASE_FENCE", values[1])
+        .env("GITVANE_LEASE_COMMON", values[2])
+        .output()
+        .unwrap();
+    assert_eq!(released.status.code(), Some(4));
+    let reply: Value = serde_json::from_slice(&released.stdout).unwrap();
+    assert_failure(&reply, "repository_lease_handoff_refused", "refused");
 }

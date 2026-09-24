@@ -1,7 +1,10 @@
 #![cfg(unix)]
 
-use agents::{LeaseService, SystemLeaseClock};
+use agents::{
+    LeaseError, LeaseService, PublicationPermit, RepositoryLeasePermit, SystemLeaseClock,
+};
 use shared_errors::Error;
+use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 use std::sync::Arc;
 use workspace_runtime::lease_gate::LeaseMutationAdmission;
@@ -9,6 +12,7 @@ use workspace_runtime::mutations::MutationAdmission;
 use workspace_runtime::repository_lease_admin::{
     break_repository_lease, hold_repository_lease, inspect_repository_lease, RepositoryLeaseState,
 };
+use workspace_runtime::repository_leases::RepositoryLocalLeaseBackend;
 use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
 };
@@ -105,5 +109,71 @@ fn breaking_an_unknown_lease_is_not_found() {
         hold_repository_lease(scope.clone(), admission.clone(), HOLD_OWNER, HOLD_TASK).unwrap();
     let mismatched = break_repository_lease(scope, admission, UNKNOWN_LEASE_ID);
     assert!(matches!(mismatched, Err(Error::AgentLeaseNotFound { .. })));
+    hold.release().unwrap();
+}
+
+#[test]
+fn inherited_handoff_uses_the_active_fence_and_closes_on_release() {
+    let (_root, scope, admission) = setup();
+    let hold =
+        hold_repository_lease(scope.clone(), admission.clone(), HOLD_OWNER, HOLD_TASK).unwrap();
+    let handoff = hold.handoff().unwrap();
+    let backend = RepositoryLocalLeaseBackend::new(scope, admission.clone()).unwrap();
+    let inherited =
+        backend.inherit(handoff.descriptor(), handoff.fence(), handoff.common()).unwrap();
+    assert_eq!(inherited.grant().record().fence().get(), handoff.fence());
+    inherited.enter_publication().unwrap().checkpoint().unwrap();
+    inherited.release().unwrap();
+    hold.release().unwrap();
+    assert!(matches!(
+        backend.inherit(handoff.descriptor(), handoff.fence(), handoff.common()),
+        Err(LeaseError::Fenced)
+    ));
+}
+
+#[test]
+fn inherited_handoff_refuses_forged_fd_wrong_fence_and_other_repository() {
+    let (_root, scope, admission) = setup();
+    let (_other_root, other_scope, other_admission) = setup();
+    let hold =
+        hold_repository_lease(scope.clone(), admission.clone(), HOLD_OWNER, HOLD_TASK).unwrap();
+    let handoff = hold.handoff().unwrap();
+    let forged = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(admission.common().join("gitvane-lease.lock"))
+        .unwrap();
+    let unrelated = std::fs::File::open(admission.common().join("HEAD")).unwrap();
+    let other_hold =
+        hold_repository_lease(other_scope.clone(), other_admission.clone(), HOLD_OWNER, HOLD_TASK)
+            .unwrap();
+    let other_common = other_admission.common().to_path_buf();
+    let backend = RepositoryLocalLeaseBackend::new(scope, admission).unwrap();
+    let other_backend = RepositoryLocalLeaseBackend::new(other_scope, other_admission).unwrap();
+    assert!(matches!(
+        backend.inherit(unrelated.as_raw_fd(), handoff.fence(), handoff.common()),
+        Err(LeaseError::AuthorityRefused)
+    ));
+    assert!(matches!(
+        other_backend.inherit(handoff.descriptor(), handoff.fence(), &other_common),
+        Err(LeaseError::AuthorityRefused)
+    ));
+    assert!(matches!(
+        backend.inherit(-1, handoff.fence(), handoff.common()),
+        Err(LeaseError::AuthorityRefused)
+    ));
+    assert!(matches!(
+        backend.inherit(forged.as_raw_fd(), handoff.fence(), handoff.common()),
+        Err(LeaseError::AuthorityRefused)
+    ));
+    assert!(matches!(
+        backend.inherit(handoff.descriptor(), handoff.fence() + 1, handoff.common()),
+        Err(LeaseError::Fenced)
+    ));
+    assert!(matches!(
+        other_backend.inherit(handoff.descriptor(), handoff.fence(), handoff.common()),
+        Err(LeaseError::AuthorityRefused)
+    ));
+    other_hold.release().unwrap();
     hold.release().unwrap();
 }

@@ -1,5 +1,8 @@
 use crate::mutations::{MutationAdmission, MutationGuard};
-use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
+use crate::repository_leases::{
+    RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit, HANDOFF_COMMON_ENV, HANDOFF_FD_ENV,
+    HANDOFF_FENCE_ENV,
+};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
     LeaseError, LeaseId, LeaseService, PublicationPermit, RepositoryLeaseAcquire,
@@ -9,6 +12,7 @@ use agents::{
 use shared_errors::Error;
 use std::any::Any;
 use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 const LEASE_IDENTITY_UNAVAILABLE: &str = "repository lease identity unavailable";
@@ -162,10 +166,35 @@ impl MutationAdmission for LeaseMutationAdmission {
             Some(hook) => backend.with_test_hook(Arc::clone(hook)),
             None => backend,
         };
-        let permit = backend
-            .try_acquire(lease_request(&admission)?)
-            .map_err(|error| map_lease_error(&admission, error))?;
+        let permit = match handoff_environment()? {
+            Some((descriptor, fence, common)) => backend
+                .inherit(descriptor, fence, &common)
+                .map_err(|_| Error::RepositoryLeaseHandoffRefused)?,
+            None => backend
+                .try_acquire(lease_request(&admission)?)
+                .map_err(|error| map_lease_error(&admission, error))?,
+        };
         Ok(Box::new(Guard { admission, reservation, permit }))
+    }
+}
+fn handoff_environment() -> Result<Option<(i32, u64, PathBuf)>, Error> {
+    let descriptor = std::env::var_os(HANDOFF_FD_ENV);
+    let fence = std::env::var_os(HANDOFF_FENCE_ENV);
+    let common = std::env::var_os(HANDOFF_COMMON_ENV);
+    match (descriptor, fence, common) {
+        (None, None, None) => Ok(None),
+        (Some(descriptor), Some(fence), Some(common)) => {
+            let descriptor = descriptor
+                .to_str()
+                .and_then(|value| value.parse::<i32>().ok())
+                .ok_or(Error::RepositoryLeaseHandoffRefused)?;
+            let fence = fence
+                .to_str()
+                .and_then(|value| value.parse::<u64>().ok())
+                .ok_or(Error::RepositoryLeaseHandoffRefused)?;
+            Ok(Some((descriptor, fence, PathBuf::from(common))))
+        }
+        _ => Err(Error::RepositoryLeaseHandoffRefused),
     }
 }
 fn lease_request(admission: &RepositoryAdmission) -> Result<RepositoryLeaseAcquire, Error> {

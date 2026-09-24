@@ -2,7 +2,6 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 
-use redb::ReadableTable;
 use shared_types::{CommitNode, Signature};
 
 const CHILD_ROOT: &str = "NGG473_CACHE_CHILD_ROOT";

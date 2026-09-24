@@ -121,15 +121,19 @@ fn missing_hook_allows_push() {
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
 }
 
+#[cfg(unix)]
 #[test]
-fn non_regular_hook_allows_push() {
+fn executable_directory_hook_refuses_like_git() {
+    use std::os::unix::fs::PermissionsExt;
+
     let fixture = fixture_with_topic(true, CODE_FILE);
-    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     let hook = fixture.local.path().join("hooks/pre-push");
     fs::remove_file(&hook).unwrap();
     fs::create_dir(&hook).unwrap();
-    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
-    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    refused(&fixture, TOPIC, false);
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
 }
 
 #[test]

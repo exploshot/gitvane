@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::{ErrorKind, Write},
+    io::Write,
     path::PathBuf,
     process::{Command, Stdio},
 };
@@ -35,14 +35,10 @@ pub(crate) fn run(
     remote_oid: Option<Oid>,
 ) -> Result<(), Error> {
     let hook = hook_path(repo)?;
-    let metadata = match fs::metadata(&hook) {
-        Ok(metadata) => metadata,
-        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => {
-            return Ok(());
-        }
-        Err(_) => return Err(Error::Validation { reason: FAILED.to_owned() }),
+    let Ok(metadata) = fs::metadata(&hook) else {
+        return Ok(());
     };
-    if !metadata.is_file() || !executable(&metadata) {
+    if !executable(&metadata) {
         return Ok(());
     }
     let directory = match repo.workdir() {

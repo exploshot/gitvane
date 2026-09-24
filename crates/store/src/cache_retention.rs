@@ -1,9 +1,8 @@
-use crate::error::store_err;
-
 use redb::{ReadableTable, ReadableTableMetadata, TableDefinition, WriteTransaction};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 
+use crate::error::store_err;
 use crate::schema::{
     CACHE_ENTRY_BYTES_TABLE, CACHE_TOTAL_BYTES_TABLE, COMMIT_GRAPH_CACHE_TABLE,
     COMMIT_NODE_CACHE_TABLE,

@@ -1,9 +1,10 @@
-use crate::error::store_err;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
+
+use crate::error::store_err;
 
 pub const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 pub const PRIVATE_FILE_MODE: u32 = 0o600;

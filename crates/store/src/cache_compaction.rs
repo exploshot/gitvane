@@ -1,9 +1,9 @@
-use crate::error::{store_err, store_failure};
 use std::io::Write;
 
 use redb::Database;
 use shared_errors::Result;
 
+use crate::error::{store_err, store_failure};
 pub const CACHE_COMPACTION_FLOOR_BYTES: u64 = 8 * 1024 * 1024;
 pub const CACHE_COMPACTION_LIVE_RATIO_PERCENT: u64 = 200;
 

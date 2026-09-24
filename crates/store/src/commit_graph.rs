@@ -1,10 +1,9 @@
-use crate::error::store_err;
-
 use bincode::Options;
 use redb::{Database, TableHandle};
 use shared_errors::Error;
 use shared_types::CommitNode;
 
+use crate::error::store_err;
 use crate::schema::COMMIT_GRAPH_CACHE_TABLE;
 
 const CACHE_VALUE_ENCODING_VERSION: u8 = 1;

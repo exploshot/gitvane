@@ -1,10 +1,10 @@
-use crate::error::store_err;
 use std::fs::File;
 use std::path::Path;
 
 use redb::{Database, ReadableTable, TableHandle, WriteTransaction};
 use shared_errors::Error;
 
+use crate::error::store_err;
 use crate::schema::{
     ACCOUNT_REGISTRY_TABLE, APP_SETTINGS_TABLE, AUTHORIZED_REPOSITORY_TABLE, CACHE_IDENTITY_TABLE,
     COMMIT_GRAPH_CACHE_TABLE, COMMIT_NODE_CACHE_TABLE, META_TABLE, PROVIDER_PROFILES_TABLE,

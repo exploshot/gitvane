@@ -1,11 +1,9 @@
-use crate::error::store_err;
-use crate::error::store_failure;
-
 use shared_errors::{Error, RepositoryConfigurationRejection as Rejection, Result};
 use shared_types::repository_configuration::{
     ConfigurationScope, RepositoryConfiguration, MAX_CONFIGURATION_LAYERS, SCOPE_KEY_SEPARATOR,
 };
 
+use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
 use crate::sql::error::write_transaction;
 use crate::sql::tables::DURABLE_REPOSITORY_CONFIGURATION_TABLE;
@@ -26,6 +24,8 @@ const KEY_MISMATCH: &str = "repository configuration record key does not match i
 const IDENTITY_INVALID: &str = "repository identity is not a valid store key";
 const PUT_OPERATION: &str = "put_repository_configuration";
 
+const VALIDATION_OPERATION: &str = "repository_configuration_validation";
+
 #[derive(Debug)]
 pub struct RepositoryConfigurationLoad {
     pub layers: Vec<RepositoryConfiguration>,
@@ -38,7 +38,7 @@ fn validate_identity(repository_identity: &str) -> Result<()> {
         || repository_identity.bytes().any(|byte| !byte.is_ascii_graphic())
     {
         return Err(store_failure(
-            "repository_configuration_validation",
+            VALIDATION_OPERATION,
             DURABLE_REPOSITORY_CONFIGURATION_TABLE,
             IDENTITY_INVALID,
         ));
@@ -82,7 +82,7 @@ pub fn put_repository_configuration(
                         >= REPOSITORY_CONFIGURATION_TABLE_LIMIT
                     {
                         return Err(store_failure(
-                            "repository_configuration_validation",
+                            VALIDATION_OPERATION,
                             DURABLE_REPOSITORY_CONFIGURATION_TABLE,
                             TABLE_OVER_LIMIT,
                         ));
@@ -96,7 +96,7 @@ pub fn put_repository_configuration(
                         >= REPOSITORY_CONFIGURATION_LAYER_LIMIT
                     {
                         return Err(store_failure(
-                            "repository_configuration_validation",
+                            VALIDATION_OPERATION,
                             DURABLE_REPOSITORY_CONFIGURATION_TABLE,
                             LAYERS_OVER_LIMIT,
                         ));
@@ -138,7 +138,7 @@ pub fn list_repository_configurations(
             > REPOSITORY_CONFIGURATION_TABLE_LIMIT
         {
             return Err(store_failure(
-                "repository_configuration_validation",
+                VALIDATION_OPERATION,
                 DURABLE_REPOSITORY_CONFIGURATION_TABLE,
                 TABLE_OVER_LIMIT,
             ));
@@ -150,7 +150,7 @@ pub fn list_repository_configurations(
         )?;
         if rows.len() > REPOSITORY_CONFIGURATION_LAYER_LIMIT {
             return Err(store_failure(
-                "repository_configuration_validation",
+                VALIDATION_OPERATION,
                 DURABLE_REPOSITORY_CONFIGURATION_TABLE,
                 LAYERS_OVER_LIMIT,
             ));
@@ -172,7 +172,7 @@ fn encode(configuration: &RepositoryConfiguration) -> Result<Vec<u8>> {
         .map_err(store_err("encode", DURABLE_REPOSITORY_CONFIGURATION_TABLE))?;
     if body.len() + 1 > REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES {
         return Err(store_failure(
-            "repository_configuration_validation",
+            VALIDATION_OPERATION,
             DURABLE_REPOSITORY_CONFIGURATION_TABLE,
             RECORD_TOO_LARGE,
         ));
@@ -191,7 +191,7 @@ pub(crate) fn decode(
         || value.first() != Some(&REPOSITORY_CONFIGURATION_ENCODING_VERSION)
     {
         return Err(store_failure(
-            "repository_configuration_validation",
+            VALIDATION_OPERATION,
             DURABLE_REPOSITORY_CONFIGURATION_TABLE,
             UNSUPPORTED_ENCODING,
         ));
@@ -199,7 +199,7 @@ pub(crate) fn decode(
     let configuration: RepositoryConfiguration =
         serde_json::from_slice(&value[1..]).map_err(|_| {
             store_failure(
-                "repository_configuration_validation",
+                VALIDATION_OPERATION,
                 DURABLE_REPOSITORY_CONFIGURATION_TABLE,
                 CORRUPT_RECORD,
             )
@@ -207,7 +207,7 @@ pub(crate) fn decode(
     configuration.validate().map_err(refusal)?;
     if record_key(repository_identity, configuration.scope())? != key {
         return Err(store_failure(
-            "repository_configuration_validation",
+            VALIDATION_OPERATION,
             DURABLE_REPOSITORY_CONFIGURATION_TABLE,
             KEY_MISMATCH,
         ));

@@ -1,4 +1,3 @@
-use crate::error::store_err;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -6,6 +5,7 @@ use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use shared_errors::{Error, Result};
 use shared_types::{RepositoryIdentity, RepositoryTrackerBinding, TrackerConnection};
 
+use crate::error::store_err;
 use crate::sql::durable_records;
 use crate::sql::error::{transaction, write_transaction};
 use crate::sql::tables::{DURABLE_TRACKER_BINDINGS_TABLE, DURABLE_TRACKER_CONNECTIONS_TABLE};

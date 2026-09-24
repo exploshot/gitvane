@@ -1,11 +1,10 @@
-use crate::error::store_err;
-
 use redb::{Database, ReadableTableMetadata, TableHandle};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use shared_errors::Error;
 use shared_types::{AppSettings, StoreIdentity, WorkspaceSession};
 
+use crate::error::store_err;
 use crate::schema::{
     APP_SETTINGS_CURRENT_KEY, COMMIT_GRAPH_CACHE_TABLE, META_TABLE, SCHEMA_VERSION_KEY,
     WORKSPACE_SESSION_CURRENT_SLOT,

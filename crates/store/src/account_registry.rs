@@ -1,9 +1,7 @@
-use crate::error::store_err;
-use crate::error::store_failure;
-
 use shared_errors::{AccountRegistryRejection as Rejection, Error, Result};
 use shared_types::account_registry::{AccountRegistry, MAX_ENCODED_REGISTRY_BYTES};
 
+use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
 use crate::sql::error::write_transaction;
 use crate::sql::tables::DURABLE_ACCOUNT_REGISTRY_TABLE;

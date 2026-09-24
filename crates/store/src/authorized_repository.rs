@@ -1,10 +1,9 @@
-use crate::error::store_err;
-use crate::error::store_failure;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, Result};
 
+use crate::error::{store_err, store_failure};
 use crate::sql::durable_records;
 use crate::sql::tables::DURABLE_AUTHORIZED_REPOSITORIES_TABLE;
 use crate::SqlStore;
@@ -13,6 +12,8 @@ pub const AUTHORIZED_REPOSITORY_ENCODING_VERSION: u8 = 1;
 pub const AUTHORIZED_REPOSITORY_MAX_PATH_BYTES: usize = 4096;
 pub const AUTHORIZED_REPOSITORY_MAX_IDENTITY_BYTES: usize = 1024;
 pub const AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES: usize = 8 * 1024;
+
+const VALIDATION_OPERATION: &str = "authorized_repository_validation";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DurableGrantee {
@@ -112,7 +113,7 @@ fn encode_grant(grant: &AuthorizedRepositoryGrant) -> Result<Vec<u8>> {
         .map_err(store_err("encode", DURABLE_AUTHORIZED_REPOSITORIES_TABLE))?;
     if body.len() + 1 > AUTHORIZED_REPOSITORY_RECORD_BUDGET_BYTES {
         return Err(store_failure(
-            "authorized_repository_validation",
+            VALIDATION_OPERATION,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
             "authorized repository grant exceeds its size limit",
         ));
@@ -128,21 +129,21 @@ pub(crate) fn decode_grant(identity: &str, value: &[u8]) -> Result<AuthorizedRep
         || value.first() != Some(&AUTHORIZED_REPOSITORY_ENCODING_VERSION)
     {
         return Err(store_failure(
-            "authorized_repository_validation",
+            VALIDATION_OPERATION,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
             "authorized repository grant has an unsupported encoding or size",
         ));
     }
     let grant: AuthorizedRepositoryGrant = serde_json::from_slice(&value[1..]).map_err(|_| {
         store_failure(
-            "authorized_repository_validation",
+            VALIDATION_OPERATION,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
             "authorized repository grant record is corrupt",
         )
     })?;
     if grant.identity != identity {
         return Err(store_failure(
-            "authorized_repository_validation",
+            VALIDATION_OPERATION,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
             "authorized repository grant key does not match its identity",
         ));
@@ -157,7 +158,7 @@ fn validate_identity(identity: &str) -> Result<()> {
         || identity.chars().any(char::is_control)
     {
         return Err(store_failure(
-            "authorized_repository_validation",
+            VALIDATION_OPERATION,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
             "authorized repository identity is invalid",
         ));
@@ -171,7 +172,7 @@ fn validate_path(path: &str) -> Result<()> {
         || path.chars().any(char::is_control)
     {
         return Err(store_failure(
-            "authorized_repository_validation",
+            VALIDATION_OPERATION,
             DURABLE_AUTHORIZED_REPOSITORIES_TABLE,
             "authorized repository path is invalid",
         ));

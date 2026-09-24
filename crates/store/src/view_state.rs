@@ -1,4 +1,3 @@
-use crate::error::store_err;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -6,6 +5,7 @@ use redb::TableHandle;
 use shared_errors::Error;
 use shared_types::WorktreeViewState;
 
+use crate::error::store_err;
 use crate::schema::{worktree_view_state_key, WORKTREE_VIEW_STATE_TABLE};
 use crate::sql::durable_records;
 use crate::sql::error::write_transaction;

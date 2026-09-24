@@ -1,4 +1,3 @@
-use crate::error::{store_err, store_failure};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -11,6 +10,7 @@ use shared_errors::Result;
 use crate::cache_compaction::{
     compact_if_fragmented, report as report_compaction, CacheCompaction,
 };
+use crate::error::{store_err, store_failure};
 use crate::schema::{CACHE_IDENTITY_TABLE, STORE_FILE_NAME};
 use crate::secure_fs::open_private_directory;
 use crate::{SqlStore, StoreHandle};

@@ -14,7 +14,7 @@ use shared_types::{
     StackProviderBinding, StackProviderSyncStep, StackStepAction, StackStepState,
     StackSubmissionAction, StackSubmissionOutcome, StackSubmissionPreview,
     StackSubmissionPreviewRequest, StackSubmissionReceipt, StackSubmissionRejection,
-    StackSubmissionUncertainDelivery,
+    StackSubmissionRemoteTip, StackSubmissionUncertainDelivery,
 };
 
 use crate::error::IpcError;
@@ -641,10 +641,21 @@ fn submission_run_action(
             )? {
                 git_engine::SubmissionLeasePushOutcome::Pushed
                 | git_engine::SubmissionLeasePushOutcome::AlreadyApplied => ActionResult::Applied,
-                git_engine::SubmissionLeasePushOutcome::Rejected { observed_remote_tip } => {
+                git_engine::SubmissionLeasePushOutcome::Rejected {
+                    expected_remote_oid,
+                    observed_remote_oid,
+                } => {
+                    let expected_remote_tip = match expected_remote_oid {
+                        Some(oid) => StackSubmissionRemoteTip::AtOid { oid: oid.to_string() },
+                        None => StackSubmissionRemoteTip::Absent,
+                    };
+                    let observed_remote_tip = match observed_remote_oid {
+                        Some(oid) => StackSubmissionRemoteTip::AtOid { oid: oid.to_string() },
+                        None => StackSubmissionRemoteTip::Absent,
+                    };
                     ActionResult::Rejected(Box::new(StackSubmissionRejection::LeasePush {
                         layer: layer.clone(),
-                        lease_fence: lease_fence.clone(),
+                        lease_fence: expected_remote_tip,
                         observed_remote_tip,
                     }))
                 }

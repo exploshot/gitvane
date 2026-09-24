@@ -283,6 +283,46 @@ fn an_edge_referencing_an_unknown_child_branch_or_a_duplicate_branch_name_is_rej
 }
 
 #[test]
+fn a_stack_parent_must_be_a_node_or_the_trunk() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let valid = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "01")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    store::write_stack(&mut connection, &valid).expect("trunk parent accepted");
+    let before = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("stack read")
+        .expect("stack present");
+    assert!(!before.edges.is_empty());
+    assert_eq!(before, valid);
+
+    let mut invalid_primary = valid.clone();
+    invalid_primary.edges[0].parent_branch = "missing".to_string();
+    assert!(matches!(
+        store::write_stack(&mut connection, &invalid_primary),
+        Err(Error::Stack {
+            reason: StackRejection::DanglingParent { branch_name, parent_branch }
+        }) if branch_name == "feature" && parent_branch == "missing"
+    ));
+
+    let mut invalid_secondary = valid.clone();
+    invalid_secondary.edges.push(stack_edge("feature", "missing", false));
+    assert!(matches!(
+        store::write_stack(&mut connection, &invalid_secondary),
+        Err(Error::Stack {
+            reason: StackRejection::DanglingParent { branch_name, parent_branch }
+        }) if branch_name == "feature" && parent_branch == "missing"
+    ));
+    let loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("stack read")
+        .expect("stack present");
+    assert_eq!(loaded, before);
+}
+
+#[test]
 fn write_import_and_delete_are_blocked_while_an_operation_is_incomplete() {
     let directory = scratch();
     let mut connection = open_in(directory.path());

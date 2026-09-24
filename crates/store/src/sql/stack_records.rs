@@ -1,4 +1,4 @@
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, StackRejection};
 use shared_types::{
     StackProjectedBase, StackProjectedChain, StackProviderBinding, StackSubmissionLayer,
     StackSubmissionRemoteTip,
@@ -235,6 +235,16 @@ impl StackRecord {
             if !seen_branches.contains(edge.child_branch.as_str()) {
                 return Err(Error::Validation {
                     reason: format!("{UNKNOWN_EDGE_CHILD}: {}", edge.child_branch),
+                });
+            }
+            if edge.parent_branch != self.trunk_branch
+                && !seen_branches.contains(edge.parent_branch.as_str())
+            {
+                return Err(Error::Stack {
+                    reason: StackRejection::DanglingParent {
+                        branch_name: edge.child_branch.clone(),
+                        parent_branch: edge.parent_branch.clone(),
+                    },
                 });
             }
             children_with_edges.insert(edge.child_branch.as_str());

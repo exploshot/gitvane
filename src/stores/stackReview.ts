@@ -1,4 +1,3 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 import { isStackList, isStackNavigationView } from '@/composables/useStackPlan'
@@ -8,6 +7,8 @@ import { useReviewTabsStore } from '@/stores/reviewTabs'
 import { useWorkspaceStore } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
 import type { Stack, StackNavigationLink, StackNavigationView, StackNode, WorkspaceReview } from '@/types/generated/bindings'
+
+import { errorMessage } from '@/utils/ipcError'
 
 interface Association {
   generation: number

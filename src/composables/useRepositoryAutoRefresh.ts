@@ -1,9 +1,9 @@
-import { toIpcError } from '@/utils/ipcError'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import type { WatchStopHandle } from 'vue'
 
+import { toIpcError } from '@/utils/ipcError'
 import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME, REMOTE_REFRESH_COPY } from '@/composables/remoteRepositoryEvents'
 
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'

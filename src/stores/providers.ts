@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 
+import { errorMessage } from '@/utils/ipcError'
 import { PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL } from '@/constants/providers'
 import { commands } from '@/types/generated/bindings'
 import type {
@@ -23,7 +23,6 @@ interface ProviderState {
   signInCancelling: boolean
   verificationOpenError: string | null
 }
-
 
 function active(state: ProviderSignInState): boolean {
   return (PROVIDER_SIGN_IN_ACTIVE as readonly string[]).includes(state)

@@ -1,9 +1,10 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import { PROVIDER_COPY, PROVIDER_PAGE_LIMIT } from '@/constants/providers'
 import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/types/generated/bindings'
 import type { ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
+
+import { errorMessage } from '@/utils/ipcError'
 
 export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
 

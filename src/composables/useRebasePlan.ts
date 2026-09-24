@@ -2,7 +2,6 @@ import { isRecord as record } from '@/composables/validation'
 import { REBASE_ACTIONS } from '@/constants/rebase'
 import type { RebaseAction, RebaseExecution, RebasePause, RebasePlan } from '@/types/generated/bindings'
 
-
 export function isRebaseAction(value: unknown): value is RebaseAction {
   return REBASE_ACTIONS.some((action) => action === value)
 }

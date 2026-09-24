@@ -1,6 +1,5 @@
 import { toIpcError } from '@/utils/ipcError'
-import { isByteArray } from '@/composables/validation'
-import { isRecord } from '@/composables/validation'
+import { isByteArray, isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { CONFLICT_COPY, NUL_BYTE, TEXT_ENCODING } from '@/constants/conflict'
 import type { ConflictCase } from '@/constants/conflict'
@@ -27,8 +26,6 @@ export interface ConflictRow {
 
 const decoder = new TextDecoder(TEXT_ENCODING, { fatal: true })
 const encoder = new TextEncoder()
-
-
 
 function isConflictBlob(value: unknown): value is ConflictBlob {
   return isRecord(value) && typeof value.oid === 'string' && value.oid.trim().length > 0

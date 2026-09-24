@@ -1,7 +1,7 @@
-import { errorMessage } from '@/utils/ipcError'
-import { sameDiffTarget } from '@/composables/useDiffTarget'
 import { getCurrentScope, onScopeDispose, shallowRef } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
+import { sameDiffTarget } from '@/composables/useDiffTarget'
 import { diffFilePath, fileDiffStats } from '@/composables/useDiffStats'
 import { DIFF_COPY, MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'

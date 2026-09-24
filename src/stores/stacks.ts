@@ -1,7 +1,7 @@
-import { toIpcError } from '@/utils/ipcError'
-import { isRecord } from '@/composables/validation'
 import { defineStore } from 'pinia'
 
+import { toIpcError } from '@/utils/ipcError'
+import { isRecord } from '@/composables/validation'
 import {
   FOREIGN_STACK_TOOLS,
   foreignDetectionDigest,
@@ -163,11 +163,9 @@ function initialRepoState(): StackRepoState {
   }
 }
 
-
 function malformedPayloadError(): IpcError {
   return { code: 'validation', message: STACK_COPY.ipcFailed }
 }
-
 
 function isSubmissionRemoteTip(value: unknown): value is StackSubmissionRemoteTip {
   return isRecord(value) && (value.kind === 'absent' ||

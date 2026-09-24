@@ -1,7 +1,7 @@
-import { toIpcError } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
 
+import { toIpcError } from '@/utils/ipcError'
 import { SHELL_COPY } from '@/constants/copy'
 import { STASH_COPY, STASH_FIRST_JOB_SEQUENCE, STASH_JOB_SEQUENCE_STEP, STASH_LIST_JOB_PREFIX } from '@/constants/stash'
 import { useRepositoryStore } from '@/stores/repository'
@@ -23,7 +23,6 @@ interface StashRepoState {
 function initialRepoState(): StashRepoState {
   return { loadState: 'idle', entries: [], loadError: null, mutationError: null, pendingIndices: new Set(), savePending: false }
 }
-
 
 // see NGG-307, NGG-296
 function isEntryMovedRefusal(error: IpcError): boolean {

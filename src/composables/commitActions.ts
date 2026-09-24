@@ -1,7 +1,7 @@
-import { errorMessage } from '@/utils/ipcError'
 import { ref } from 'vue'
 import type { Ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_ACTION_COPY } from '@/constants/commitActions'
 import { HISTORY_ACTION_COPY, historyEditSummary, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
 import { commands } from '@/types/generated/bindings'

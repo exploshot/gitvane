@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { errorMessage } from '@/utils/ipcError'
 import { computed, toRef } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'

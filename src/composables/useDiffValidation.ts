@@ -1,10 +1,8 @@
-import { isByte } from '@/composables/validation'
-import { isRecord } from '@/composables/validation'
+import { isByte, isRecord } from '@/composables/validation'
 import { isDiffContext } from '@/composables/useDiffContext'
 import { DIFF_COPY, DIFF_ORIGINS, MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_VALIDATION } from '@/constants/diffValidation'
 import type { DiffFile } from '@/types/generated/bindings'
-
 
 function isLineNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_LINE_NUMBER
@@ -25,7 +23,6 @@ function isDiffLineShape(value: unknown): value is Record<string, unknown> & { r
     : value.origin === 'addition' ? oldLine === null && newValid : oldValid && newLine === null
   return validNumbers && typeof value.content === 'string' && Array.isArray(value.rawContent)
 }
-
 
 function isDiffLine(value: unknown): boolean {
   return isDiffLineShape(value) && value.rawContent.every(isByte)

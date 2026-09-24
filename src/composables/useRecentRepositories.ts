@@ -1,6 +1,6 @@
-import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import { defineStore } from 'pinia'
 
+import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { RECENT_REPOSITORIES_KEY, RECENT_REPOSITORIES_LIMIT } from '@/constants/shell'
 

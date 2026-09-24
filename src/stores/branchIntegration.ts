@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 
+import { errorMessage } from '@/utils/ipcError'
 import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, branchIntegrationReason } from '@/constants/branchIntegration'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'

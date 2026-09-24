@@ -65,7 +65,6 @@ function isAgentLeaseStatus(value: unknown): value is AgentLeaseStatus {
   return typeof value === 'string' && (AGENT_LEASE_STATUSES as readonly string[]).includes(value)
 }
 
-
 function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === 'string'
 }

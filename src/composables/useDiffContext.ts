@@ -1,19 +1,16 @@
-import { isByteArray } from '@/composables/validation'
-import { isRecord as record } from '@/composables/validation'
 import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
+import { isByteArray, isRecord as record } from '@/composables/validation'
 import { MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextDirection, DiffContextGap } from '@/constants/diffContext'
 import { commands } from '@/types/generated/bindings'
 import type { DiffContext, DiffFile, DiffLine } from '@/types/generated/bindings'
 
-
 function lineNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_LINE_NUMBER
 }
-
 
 export function isDiffContext(value: unknown): value is DiffContext {
   if (!record(value) || typeof value.id !== 'string' || value.id.length === 0

@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { ref, toRef } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useShellStore } from '@/stores/shell'

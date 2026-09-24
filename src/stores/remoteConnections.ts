@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 
+import { errorMessage } from '@/utils/ipcError'
 import {
   isRemotePort, isRemoteProtocolText, isRemoteRepositoryPath, isRemoteSshLabel,
   REMOTE_CONNECT_COPY, REMOTE_CONNECT_LIMITS, REMOTE_CONNECT_SCHEMA_VERSION,

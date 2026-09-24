@@ -1,4 +1,3 @@
-import { errorMessage } from '@/utils/ipcError'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 import * as api from '@/api/dependencyInsights'
@@ -14,6 +13,8 @@ import type { DependencyViewStatus } from '@/stores/dependencyInsights'
 import { useSettingsStore } from '@/stores/settings'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { DependencyAnalysisScope, DependencyIdentity, DependencyInsight, DependencyInsightReport, DiffHunk, DiffLine } from '@/types/generated/bindings'
+
+import { errorMessage } from '@/utils/ipcError'
 
 export interface DependencyDiffContext {
   repoPath: string | null

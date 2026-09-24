@@ -1,6 +1,6 @@
-import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import { defineStore } from 'pinia'
 
+import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import type { DiffMode } from '@/constants/repositoryWorkbench'
 import { REVIEW_DIFF_DEFAULT_MODE, REVIEW_DIFF_PREFERENCES_KEY } from '@/constants/reviewDiff'
 

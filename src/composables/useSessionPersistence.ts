@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { watch } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { DEFAULT_REPOSITORY_SURFACE, REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import {
@@ -22,7 +22,6 @@ export const SESSION_READ_MAX_ATTEMPTS = 2
 let restoreSettled = false
 let saveInFlight: Promise<boolean> | null = null
 let savePending = false
-
 
 function knownSurface(value: string): RepositorySurface {
   const match = REPOSITORY_SURFACES.find((surface) => surface.id === value)

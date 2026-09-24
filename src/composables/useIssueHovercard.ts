@@ -1,9 +1,10 @@
-import { isAnchorAvailable } from '@/composables/anchorVisibility'
 import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { IssueReference } from '@/composables/issueReferences'
 import type { TrackerIssueOutcome } from '@/types/generated/bindings'
 import { ISSUE_HOVER } from '@/constants/issueHover'
+
+import { isAnchorAvailable } from '@/composables/anchorVisibility'
 
 export type IssueHoverReference = Pick<IssueReference, 'connectionId' | 'issueId'>
 export interface IssueHoverTarget { reference: IssueHoverReference; anchor: HTMLElement }

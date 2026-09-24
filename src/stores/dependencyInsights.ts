@@ -1,4 +1,3 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import * as api from '@/api/dependencyInsights'
 import {
@@ -10,6 +9,8 @@ import type {
   AdvisoryCorpusStatus, DependencyAnalysisScope, DependencyComparison, DependencyIdentity,
   DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, SyncAdvisoryCorpusRequest,
 } from '@/types/generated/bindings'
+
+import { errorMessage } from '@/utils/ipcError'
 
 export type DependencyViewStatus = keyof typeof DEPENDENCY_STATUS_COPY
 export interface DependencySelection {

@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 
+import { errorMessage } from '@/utils/ipcError'
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, SETTINGS_COPY } from '@/constants/settings'
@@ -20,7 +20,6 @@ interface SettingsStoreState {
 }
 
 let persistChain: Promise<unknown> = Promise.resolve()
-
 
 function defaultSettings(): AppSettings {
   return {

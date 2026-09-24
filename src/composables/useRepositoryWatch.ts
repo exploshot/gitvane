@@ -1,9 +1,9 @@
-import { errorMessage } from '@/utils/ipcError'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { watch } from 'vue'
 import type { Ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/types/generated/bindings'
 import { REPOSITORY_REFRESH } from '@/constants/repositoryRefresh'
 import { useRepositoryStore } from '@/stores/repository'

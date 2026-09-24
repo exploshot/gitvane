@@ -35,7 +35,6 @@ import { STACK_PROVISIONAL_VERDICTS, STACK_RESTORE_POINT_REFUSAL_COPY } from '@/
 
 const REF_HEADS_PREFIX = 'refs/heads/'
 
-
 function isOidString(value: unknown): value is string {
   return typeof value === 'string'
 }

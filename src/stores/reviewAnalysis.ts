@@ -1,7 +1,7 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
+import { errorMessage } from '@/utils/ipcError'
 import {
   analyzePullRequest,
   getReviewAnalysis,

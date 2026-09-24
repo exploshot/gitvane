@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 
+import { errorMessage } from '@/utils/ipcError'
 import {
   getPrInboxLastUsedFilter,
   listPullRequestInbox,
@@ -93,7 +93,6 @@ function rankedRowKey(row: PrInboxRow): string {
 }
 
 const lastUsedWrites = new WeakMap<object, Promise<void>>()
-
 
 export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
   state: (): PullRequestInboxState => ({

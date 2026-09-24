@@ -1,7 +1,7 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
+import { errorMessage } from '@/utils/ipcError'
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/types/generated/bindings'
@@ -63,8 +63,6 @@ export interface ReviewSessionDraft {
 function generateRecordId(): string {
   return crypto.randomUUID().replace(/-/g, '')
 }
-
-
 
 async function resolveLocalRepositoryId(context: WorkspaceReview): Promise<{ id: string | null, error: string | null, repoPath: string | null }> {
   try {

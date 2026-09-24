@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { useRepositoryStore } from '@/stores/repository'

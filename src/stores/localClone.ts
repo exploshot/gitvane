@@ -1,7 +1,7 @@
-import { toIpcError } from '@/utils/ipcError'
-import { applyCloneUpdate, buildCloneRequest, TERMINAL_STATUSES } from '@/stores/cloneShared'
 import { defineStore } from 'pinia'
 
+import { toIpcError } from '@/utils/ipcError'
+import { applyCloneUpdate, buildCloneRequest, TERMINAL_STATUSES } from '@/stores/cloneShared'
 import { LOCAL_CLONE_COPY } from '@/constants/localClone'
 import { commands } from '@/types/generated/bindings'
 import type { CloneProgressJob } from '@/stores/remoteClone'

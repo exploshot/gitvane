@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { computed, onScopeDispose, shallowRef, watch, type Ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import { INDEX_RECOVERY_MS } from '@/composables/useIndexedHistory'
 import type { WorktreeRowGroup } from '@/composables/useIndexedRowMapping'

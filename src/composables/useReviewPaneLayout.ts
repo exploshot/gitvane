@@ -1,7 +1,7 @@
-import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import { ref, watch } from 'vue'
 import type { Ref } from 'vue'
 
+import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import {
   REVIEW_DETAIL_PANE_DEFAULT_WIDTH_PX,
   REVIEW_DETAIL_PANE_MAX_FRACTION,

@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { errorMessage } from '@/utils/ipcError'
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import GcCommitGraphHeader from '@/components/molecules/GcCommitGraphHeader.vue'

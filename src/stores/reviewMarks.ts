@@ -1,8 +1,9 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import { clearReviewMark, listReviewMarks, setReviewMark } from '@/api/reviewMarks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewAnalysis, ReviewAnalysisScope, ReviewMarkSet, ReviewNodeId, ReviewStack, WorkspaceReview } from '@/types/generated/bindings'
+
+import { errorMessage } from '@/utils/ipcError'
 
 export type ReviewMarkStatus = 'unreviewed' | 'reviewed' | 'olderHead'
 

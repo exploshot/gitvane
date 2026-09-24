@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { errorMessage } from '@/utils/ipcError'
 import { computed, ref, useId } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcModal from '@/components/atoms/GcModal.vue'

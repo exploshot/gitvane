@@ -16,6 +16,9 @@ export function buildCloneRequest(draft: { url: string; destination: string }): 
   }
 }
 
+// see NGG-335 review B1: the worker can publish Finished before the
+// start_local_clone response reaches the store, so this mutation is shared
+// by both the live-event path and the buffered-replay path in startClone.
 export function applyCloneUpdate(job: CloneProgressJob & { headOid: string | null }, update: CloneJobUpdate): void {
   if (update.kind === 'progress') {
     job.status = 'running'

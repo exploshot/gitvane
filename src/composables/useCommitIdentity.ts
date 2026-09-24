@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { onScopeDispose, ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'

@@ -1,9 +1,10 @@
-import { isAnchorAvailable } from '@/composables/anchorVisibility'
 import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { DependencyIdentity, DependencyInsight } from '@/types/generated/bindings'
 import type { DependencyTokenInteraction } from '@/constants/dependencyInsights'
 import { DEPENDENCY_POPOVER } from '@/constants/dependencyPopover'
+
+import { isAnchorAvailable } from '@/composables/anchorVisibility'
 
 export interface DependencyPopoverTarget {
   identity: DependencyIdentity

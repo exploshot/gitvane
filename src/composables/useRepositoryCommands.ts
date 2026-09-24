@@ -1,7 +1,7 @@
-import { errorMessage } from '@/utils/ipcError'
-import { isRecord as record } from '@/composables/validation'
 import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
+import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
 import { useRepositoryStore } from '@/stores/repository'

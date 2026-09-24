@@ -1,6 +1,6 @@
-import { toIpcError } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 
+import { toIpcError } from '@/utils/ipcError'
 import { isRebaseAction, isRebaseExecution, isRebasePlan } from '@/composables/useRebasePlan'
 import { isRebaseRecovery, partitionRebaseRecoveryListing } from '@/composables/useRebaseRecovery'
 import { isIpcErrorCode } from '@/composables/useWorktrees'

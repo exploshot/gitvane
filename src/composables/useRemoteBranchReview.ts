@@ -1,6 +1,6 @@
-import { errorMessage } from '@/utils/ipcError'
 import { computed, onScopeDispose, ref, watch, type Ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import {
   remoteBranchReviewUnavailableCopy,
   openChangeRequestInBrowser,

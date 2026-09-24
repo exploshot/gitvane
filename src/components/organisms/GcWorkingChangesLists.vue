@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import { errorMessage } from '@/utils/ipcError'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'

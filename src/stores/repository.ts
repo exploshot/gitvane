@@ -1,3 +1,6 @@
+import { defineStore } from 'pinia'
+import { markRaw } from 'vue'
+
 import { toIpcError } from '@/utils/ipcError'
 import { isRecord } from '@/composables/validation'
 import { commitDiffTarget } from '@/composables/useDiffTarget'
@@ -9,9 +12,6 @@ import { STAGING_COPY, stagingKey } from '@/constants/staging'
 import { copyHunkLines, validHunkLines } from '@/constants/lineSelection'
 import type { HunkLineSelection } from '@/types/generated/bindings'
 import type { DiscardConfirmation, StagingVerb } from '@/constants/staging'
-import { defineStore } from 'pinia'
-import { markRaw } from 'vue'
-
 import { commands } from '@/types/generated/bindings'
 import { WORKTREE_BACKGROUND_STATUS_BATCH_LIMIT, WORKTREE_COPY } from '@/constants/worktrees'
 import { isAgentWorktreeLeaseList, isWorktreeList, isWorktreeState, worktreeError } from '@/composables/useWorktrees'
@@ -296,7 +296,6 @@ function selectedCommitOf(state: RepositoryTabState): CommitNode | undefined {
     ?? state.indexedCommits.find((commit) => commit.sha === state.selectedSha)
 }
 
-
 function isCommitNode(value: unknown): value is CommitNode {
   return isRecord(value) && typeof value.sha === 'string' && Array.isArray(value.parents)
 }
@@ -367,7 +366,6 @@ function isRemoteEntry(value: unknown): value is RemoteEntry {
 function isRemoteEntryArray(value: unknown): value is RemoteEntry[] {
   return Array.isArray(value) && value.every(isRemoteEntry)
 }
-
 
 export const useRepositoryStore = defineStore('repository', {
   state: (): RepositoryStoreState => ({

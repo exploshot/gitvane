@@ -1,9 +1,8 @@
-import { toIpcError } from '@/utils/ipcError'
-import { errorMessage } from '@/utils/ipcError'
-import { isRecord } from '@/composables/validation'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
+import { errorMessage, toIpcError } from '@/utils/ipcError'
+import { isRecord } from '@/composables/validation'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
 import {
   canOpenDraft, discardDraft, draftKey, readDraft, releaseDraft, workingFileDraftCount, writeDraft,
@@ -27,7 +26,6 @@ export type SaveWorkingFile = (
   content: string,
   version: WorkingFileVersion,
 ) => Promise<IpcError | null>
-
 
 export function isWorkingFileVersion(value: unknown): value is WorkingFileVersion {
   return isRecord(value) && typeof value.blobOid === 'string' && OID_PATTERN.test(value.blobOid)

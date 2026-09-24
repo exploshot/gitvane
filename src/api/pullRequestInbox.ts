@@ -178,7 +178,6 @@ function isLastUsed(value: unknown): value is PrInboxLastUsedFilter {
     && optionalText(value.savedFilterId) && integer(value.updatedAt)
 }
 
-
 function validated<T>(value: unknown, guard: (candidate: unknown) => candidate is T): T {
   if (!guard(value)) throw new PullRequestInboxApiError({ code: 'validation', message: PR_INBOX_COPY.invalidPayload })
   return value

@@ -1,7 +1,7 @@
-import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import {
   LOCAL_PULL_REQUEST_COPY,
   LOCAL_PULL_REQUEST_ID_PREFIX,
@@ -69,7 +69,6 @@ interface LocalPullRequestsState {
   generation: number
   reviews: Record<string, LocalReviewState>
 }
-
 
 function branchSource(name: string): LocalPullRequestSource {
   return { kind: 'Branch', data: { name } }

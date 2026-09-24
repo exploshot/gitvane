@@ -9,7 +9,6 @@ const IDENTIFIER = /^[A-Za-z0-9_-]{16,128}$/
 const SEQUENCE = /^[1-9][0-9]{0,19}$/
 const HEX_OID = /^([0-9a-f]{40}|[0-9a-f]{64})$/
 
-
 function keys(value: Record<string, unknown>, expected: string[]): boolean {
   return Object.keys(value).length === expected.length && expected.every(key => Object.hasOwn(value, key))
 }

@@ -103,6 +103,7 @@ const GRAPHQL_ERROR_INTERNAL_MESSAGE: &str = "internal server error";
 const GRAPHQL_ERROR_EXECUTION_MESSAGE: &str = "something went wrong while executing";
 const GRAPHQL_INBOX_OPERATION: &str = "PullRequestInboxPage";
 const GRAPHQL_SYNC_OPERATION: &str = "PullRequestSyncPage";
+const GITLAB_REVIEWERS_OPERATION: &str = "GitLabMergeRequestReviewerStates";
 const GRAPHQL_INBOX_SEARCH_PATH: &str = "search";
 const GRAPHQL_INBOX_AUTHOR_PATH: &str = "search.nodes.author";
 const GRAPHQL_INBOX_REPOSITORY_PATH: &str = "search.nodes.repository";
@@ -334,6 +335,26 @@ const SYNC_QUERY: &str = r#"query PullRequestSyncPage($owner: String!, $name: St
         }
       }
       pageInfo { hasNextPage endCursor }
+    }
+  }
+}
+"#;
+
+const GITLAB_REVIEWERS_QUERY: &str = r#"query GitLabMergeRequestReviewerStates($projectPath: ID!, $iids: [String!]!, $pageSize: Int!, $reviewerSize: Int!) {
+  project(fullPath: $projectPath) {
+    fullPath
+    mergeRequests(iids: $iids, first: $pageSize) {
+      nodes {
+        iid
+        reviewers(first: $reviewerSize) {
+          nodes {
+            username
+            mergeRequestInteraction { reviewState }
+          }
+          pageInfo { hasNextPage }
+        }
+      }
+      pageInfo { hasNextPage }
     }
   }
 }
@@ -991,7 +1012,41 @@ impl ApiClient {
         request: &GitHubGraphQlRequest,
     ) -> Result<GraphQlResponse> {
         let url = self.credential.origin().resolve(&["graphql"], &[])?;
-        let bytes = serde_json::to_vec(&request.payload())
+        self.execute_graphql(url, request.payload(), request.operation()).await
+    }
+
+    pub(crate) async fn execute_gitlab_reviewer_states(
+        &self,
+        project_path: &str,
+        iids: &[u32],
+    ) -> Result<GraphQlResponse> {
+        if self.scope().instance().kind() != ProviderKind::GitLab
+            || iids.is_empty()
+            || iids.len() > crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE
+        {
+            return Err(invalid("GitLab reviewer query is invalid"));
+        }
+        let url = self.credential.origin().gitlab_graphql_url()?;
+        let iids: Vec<String> = iids.iter().map(u32::to_string).collect();
+        let payload = serde_json::json!({
+            "query": GITLAB_REVIEWERS_QUERY,
+            "variables": {
+                "projectPath": project_path,
+                "iids": iids,
+                "pageSize": crate::contract::sync::MAX_PULL_REQUESTS_PER_PAGE,
+                "reviewerSize": crate::contract::sync::MAX_SYNC_REVIEWERS,
+            }
+        });
+        self.execute_graphql(url, payload, GITLAB_REVIEWERS_OPERATION).await
+    }
+
+    async fn execute_graphql(
+        &self,
+        url: Url,
+        payload: Value,
+        operation: &'static str,
+    ) -> Result<GraphQlResponse> {
+        let bytes = serde_json::to_vec(&payload)
             .map_err(|_| invalid("provider request could not be encoded"))?;
         if bytes.len() > MAX_REQUEST_BYTES {
             return Err(invalid("provider request exceeds its size limit"));
@@ -1008,7 +1063,7 @@ impl ApiClient {
                 self.check_status(&attempted.response)?;
                 let rate_limit = RateLimit::from_headers(&attempted.response.headers)?;
                 let value = decode_response(&attempted.response)?;
-                validate_graphql_envelope(&value, request.operation())?;
+                validate_graphql_envelope(&value, operation, self.scope().instance().kind())?;
                 Ok(GraphQlResponse { value, rate_limit, headers: attempted.response.headers })
             }
         }
@@ -1399,7 +1454,11 @@ fn append_header_faults(detail: &mut String, faults: &[RateLimitHeaderFault]) {
     }
 }
 
-fn validate_graphql_envelope(value: &Value, operation: &'static str) -> Result<()> {
+fn validate_graphql_envelope(
+    value: &Value,
+    operation: &'static str,
+    provider: ProviderKind,
+) -> Result<()> {
     if !value.is_object() {
         return Err(invalid(MALFORMED_GRAPHQL_ENVELOPE));
     }
@@ -1407,7 +1466,7 @@ fn validate_graphql_envelope(value: &Value, operation: &'static str) -> Result<(
         let errors_array = errors.as_array().ok_or_else(|| invalid(MALFORMED_GRAPHQL_ENVELOPE))?;
         if !errors_array.is_empty() {
             return Err(Error::Provider {
-                provider: ProviderKind::GitHub.label().to_string(),
+                provider: provider.label().to_string(),
                 detail: graphql_error_detail(operation, errors_array),
             });
         }

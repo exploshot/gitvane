@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use reqwest::Url;
 use serde_json::Value;
@@ -55,8 +55,40 @@ impl GitlabAdapter {
 
         let query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_ALL);
         let page = self.client().page(&borrow_path(&path), &query, page_cursor).await?;
-        let (items, next) =
+        let (mut items, next) =
             parse_gitlab_sync_page(page.items, page.next, self.scope(), repository, current_page)?;
+        let reviewer_iids: Vec<u32> = items
+            .iter()
+            .filter(|item| item.reviewers.as_ref().is_some_and(|reviewers| !reviewers.is_empty()))
+            .map(|item| item.number)
+            .collect();
+        if !reviewer_iids.is_empty() {
+            let response = self
+                .client()
+                .execute_gitlab_reviewer_states(&repository.locator().full_path(), &reviewer_iids)
+                .await?;
+            let mut states =
+                parse_gitlab_reviewer_states(&response.value, repository, &reviewer_iids)?;
+            for item in &mut items {
+                if let Some(reviewers) = &mut item.reviewers {
+                    if !reviewers.is_empty() {
+                        let graphql_reviewers = states
+                            .remove(&item.number)
+                            .ok_or_else(|| wire::rejected("mergeRequests.nodes"))?;
+                        let rest_logins: BTreeSet<_> =
+                            reviewers.iter().map(|reviewer| reviewer.login.as_str()).collect();
+                        let graphql_logins: BTreeSet<_> = graphql_reviewers
+                            .iter()
+                            .map(|reviewer| reviewer.login.as_str())
+                            .collect();
+                        if rest_logins != graphql_logins {
+                            return Err(wire::rejected("mergeRequests.reviewers.nodes"));
+                        }
+                        *reviewers = graphql_reviewers;
+                    }
+                }
+            }
+        }
 
         Ok(CapabilityOutcome::Available(PullRequestSyncPage {
             items,
@@ -216,8 +248,7 @@ pub(crate) fn parse_gitlab_item_for_project(
     })
 }
 
-// see NGG-339: GitLab reports only the requested set, never a per-reviewer
-// verdict, and has no team-request shape; an absent field stays absent.
+// see NGG-339, NGG-387
 fn parse_gitlab_reviewers(value: &Value) -> Result<Option<Vec<PullRequestReviewer>>> {
     let nodes = match value.get("reviewers") {
         None => return Ok(None),
@@ -238,4 +269,70 @@ fn parse_gitlab_reviewers(value: &Value) -> Result<Option<Vec<PullRequestReviewe
         )?);
     }
     Ok(Some(checked_reviewers(parsed)?))
+}
+
+fn parse_gitlab_reviewer_states(
+    response: &Value,
+    repository: &RepositoryIdentity,
+    expected_iids: &[u32],
+) -> Result<BTreeMap<u32, Vec<PullRequestReviewer>>> {
+    let data = wire::object(response, "data")?;
+    let project = wire::object(data, "project")?;
+    if wire::text(project, "fullPath")? != repository.locator().full_path() {
+        return Err(Error::Validation { reason: REPOSITORY_IDENTITY_CHANGED.to_owned() });
+    }
+    let merge_requests = wire::object(project, "mergeRequests")?;
+    if wire::flag(wire::object(merge_requests, "pageInfo")?, "hasNextPage")? {
+        return Err(wire::rejected("mergeRequests.pageInfo"));
+    }
+    let nodes = wire::list(merge_requests, "nodes")?;
+    if nodes.len() != expected_iids.len() {
+        return Err(wire::rejected("mergeRequests.nodes"));
+    }
+    let expected: BTreeSet<_> = expected_iids.iter().copied().collect();
+    let mut states = BTreeMap::new();
+    for node in nodes {
+        let iid = wire::text(node, "iid")?
+            .parse::<u64>()
+            .map_err(|_| wire::rejected("mergeRequests.nodes.iid"))?;
+        let iid = checked_pr_number(iid)?;
+        if !expected.contains(&iid) || states.contains_key(&iid) {
+            return Err(wire::rejected("mergeRequests.nodes.iid"));
+        }
+        let connection = wire::object(node, "reviewers")?;
+        if wire::flag(wire::object(connection, "pageInfo")?, "hasNextPage")? {
+            return Err(wire::rejected("mergeRequests.reviewers.pageInfo"));
+        }
+        let reviewers = wire::list(connection, "nodes")?;
+        if reviewers.len() > MAX_SYNC_REVIEWERS {
+            return Err(wire::rejected("mergeRequests.reviewers.nodes"));
+        }
+        let parsed =
+            reviewers.iter().map(parse_gitlab_graphql_reviewer).collect::<Result<Vec<_>>>()?;
+        states.insert(iid, checked_reviewers(parsed)?);
+    }
+    Ok(states)
+}
+
+fn parse_gitlab_graphql_reviewer(node: &Value) -> Result<PullRequestReviewer> {
+    let login = wire::text(node, "username")?;
+    let state = match node.get("mergeRequestInteraction") {
+        Some(Value::Null) => PullRequestReviewerState::Requested,
+        Some(interaction) if interaction.is_object() => {
+            match wire::present(interaction, "reviewState")? {
+                Value::Null => PullRequestReviewerState::Requested,
+                Value::String(raw) => match raw.as_str() {
+                    "UNREVIEWED" | "UNAPPROVED" => PullRequestReviewerState::Requested,
+                    "REVIEW_STARTED" => PullRequestReviewerState::Pending,
+                    "REVIEWED" => PullRequestReviewerState::Commented,
+                    "APPROVED" => PullRequestReviewerState::Approved,
+                    "REQUESTED_CHANGES" => PullRequestReviewerState::ChangesRequested,
+                    _ => return Err(wire::rejected("reviewState")),
+                },
+                _ => return Err(wire::rejected("reviewState")),
+            }
+        }
+        _ => return Err(wire::rejected("mergeRequestInteraction")),
+    };
+    PullRequestReviewer::new(PullRequestReviewerKind::User, &login, state)
 }

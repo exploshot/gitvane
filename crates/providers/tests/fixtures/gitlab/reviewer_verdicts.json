@@ -1,0 +1,25 @@
+{
+  "project": {
+    "fullPath": "octocat/hello-world",
+    "mergeRequests": {
+      "nodes": [
+        {
+          "iid": "21",
+          "reviewers": {
+            "nodes": [
+              { "username": "unreviewed", "mergeRequestInteraction": { "reviewState": "UNREVIEWED" } },
+              { "username": "started", "mergeRequestInteraction": { "reviewState": "REVIEW_STARTED" } },
+              { "username": "reviewed", "mergeRequestInteraction": { "reviewState": "REVIEWED" } },
+              { "username": "approved", "mergeRequestInteraction": { "reviewState": "APPROVED" } },
+              { "username": "changes", "mergeRequestInteraction": { "reviewState": "REQUESTED_CHANGES" } },
+              { "username": "unapproved", "mergeRequestInteraction": { "reviewState": "UNAPPROVED" } },
+              { "username": "no-interaction", "mergeRequestInteraction": null }
+            ],
+            "pageInfo": { "hasNextPage": false }
+          }
+        }
+      ],
+      "pageInfo": { "hasNextPage": false }
+    }
+  }
+}

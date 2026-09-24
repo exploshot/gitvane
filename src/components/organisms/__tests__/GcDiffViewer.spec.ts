@@ -13,8 +13,11 @@ import { DIFF_COPY, DIFF_TARGET_KINDS } from '@/constants/diff'
 import { DIFF_VIEWPORT } from '@/constants/diffViewport'
 import { useRepositoryStore } from '@/stores/repository'
 
-const { listDiffFiles, getDiffFile } = vi.hoisted(() => ({ listDiffFiles: vi.fn(), getDiffFile: vi.fn() }))
-vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFile } }))
+const { listDiffFiles, getDiffFile, listBranchIntegrationSessions } = vi.hoisted(() => ({
+  listDiffFiles: vi.fn(), getDiffFile: vi.fn(),
+  listBranchIntegrationSessions: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
+}))
+vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFile, listBranchIntegrationSessions } }))
 enableAutoUnmount(afterEach)
 
 beforeEach(() => { listDiffFiles.mockReset(); getDiffFile.mockReset(); installLazyFileResponses(listDiffFiles, getDiffFile) })

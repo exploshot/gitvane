@@ -3,6 +3,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
+import GcModal from '@/components/atoms/GcModal.vue'
 import GcBranchIntegrationDialog from '@/components/organisms/GcBranchIntegrationDialog.vue'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import { useRepositoryStore } from '@/stores/repository'
@@ -12,6 +13,7 @@ import type { BranchRef } from '@/types/generated/bindings'
 const commands = vi.hoisted(() => ({
   previewBranchIntegration: vi.fn(), integrateBranches: vi.fn(), undoBranchIntegration: vi.fn(),
   listBranchIntegrationMovedCommits: vi.fn(),
+  listBranchIntegrationSessions: vi.fn(),
   continueBranchIntegrationMerge: vi.fn(), abortBranchIntegrationMerge: vi.fn(),
   continueBranchIntegrationRebase: vi.fn(), abortBranchIntegrationRebase: vi.fn(),
 }))
@@ -52,6 +54,40 @@ beforeEach(() => {
   commands.undoBranchIntegration.mockResolvedValue({ status: 'ok', data: {
     kind: 'undone', branchRef: main.fullName, previousOid: feature, resultOid: base,
   } })
+  commands.listBranchIntegrationSessions.mockResolvedValue({ status: 'ok', data: [] })
+})
+
+describe('branch integration recovery', () => {
+  it('recovers a merge request after store creation and clears it on repository switch', async () => {
+    const request = {
+      sourceRef: source.fullName, targetRef: main.fullName,
+      expectedSourceOid: feature, expectedTargetOid: base, operation: 'merge',
+    }
+    commands.listBranchIntegrationSessions.mockResolvedValueOnce({ status: 'ok', data: [{
+      request, worktreePath: '/repo', sourceWorktreePath: null, pause: null,
+    }] }).mockResolvedValueOnce({ status: 'ok', data: [] })
+    const integration = useBranchIntegrationStore()
+    await integration.recover('/repo')
+    expect(integration.sessions).toHaveLength(1)
+    expect(integration.mergeRequest).toEqual(request)
+    expect(integration.mergeWorktreePath).toBe('/repo')
+    useRepositoryStore().$patch({ repoPath: '/repo-two' })
+    await integration.recover('/repo-two')
+    expect(integration.sessions).toHaveLength(0)
+    expect(integration.mergeRequest).toBeNull()
+  })
+
+  it('keeps continue failures in the conflict banner', async () => {
+    const integration = useBranchIntegrationStore()
+    integration.mergeRequest = {
+      sourceRef: source.fullName, targetRef: main.fullName,
+      expectedSourceOid: feature, expectedTargetOid: base, operation: 'merge',
+    }
+    integration.mergeWorktreePath = '/repo'
+    integration.error = 'Could not complete the merge.'
+    const dialog = mount(GcBranchIntegrationDialog, { attachTo: document.body, global: { plugins: [pinia] } })
+    expect(dialog.getComponent(GcModal).props('open')).toBe(false)
+  })
 })
 
 describe('branch integration drag and drop', () => {

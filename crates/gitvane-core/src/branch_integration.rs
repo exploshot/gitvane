@@ -1,7 +1,7 @@
 use shared_errors::Error;
 use shared_types::{
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    ConflictResolution, MergeConflict, RebasePause,
+    BranchIntegrationSession, ConflictResolution, MergeConflict, RebasePause,
 };
 
 pub fn preview_branch_integration_impl(
@@ -9,6 +9,12 @@ pub fn preview_branch_integration_impl(
     source_ref: &str,
 ) -> Result<BranchIntegrationPreview, Error> {
     git_engine::preview_branch_integration(repo_path, source_ref)
+}
+
+pub fn list_branch_integration_sessions_impl(
+    repo_path: &str,
+) -> Result<Vec<BranchIntegrationSession>, Error> {
+    git_engine::list_branch_integration_sessions(repo_path)
 }
 
 pub fn list_branch_integration_moved_commits_impl(

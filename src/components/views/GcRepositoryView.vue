@@ -78,7 +78,17 @@ const workspace = useWorkspaceStore()
 const navigation = useRepositoryNavigation()
 const integrationConflictPath = ref<string | null>(null)
 const integrationConflictSourcePath = ref<string | null>(null)
-watch(repoPath, () => { integrationConflictPath.value = null; integrationConflictSourcePath.value = null; branchIntegration.end() })
+watch(repoPath, (path) => {
+  integrationConflictPath.value = null
+  integrationConflictSourcePath.value = null
+  branchIntegration.end()
+  void branchIntegration.recover(path)
+}, { immediate: true })
+async function inspectRecoveredIntegration(index: number): Promise<void> {
+  const session = branchIntegration.selectSession(index)
+  if (session === null) return
+  await inspectIntegrationConflicts(session.worktreePath, session.sourceWorktreePath)
+}
 async function inspectIntegrationConflicts(path: string, sourceWorktreePath: string | null): Promise<void> {
   const parent = repoPath.value
   if (parent === null) return
@@ -712,6 +722,12 @@ watch(tab, async value => {
     <p v-if="restoringView" class="view-state-note" role="status">{{ VIEW_STATE_COPY.restoring }}</p>
     <GcRemoteConnectionBanner :repo-path="repoPath" />
     <GcBranchIntegrationDialog @inspect-conflicts="inspectIntegrationConflicts" />
+    <div v-if="branchIntegration.sessions.length > 0" class="flex flex-wrap gap-gc-8 px-gc-8 py-gc-6">
+      <button v-for="(session, index) in branchIntegration.sessions" :key="session.worktreePath" type="button"
+        class="gc-settings-button" data-integration-recovered @click="inspectRecoveredIntegration(index)">
+        {{ BRANCH_INTEGRATION_COPY.resumeSession(session.request.sourceRef, session.request.targetRef) }}
+      </button>
+    </div>
     <p v-if="branchIntegration.error && !branchIntegration.showMenu" role="alert" class="px-gc-8 text-red">{{ branchIntegration.error }}</p>
     <GcRepositorySettings
       v-if="settingsOpen"

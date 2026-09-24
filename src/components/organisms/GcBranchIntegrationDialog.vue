@@ -40,7 +40,7 @@ function close(): void {
 </script>
 
 <template>
-  <GcModal :open="(integration.choice !== null && integration.showMenu) || integration.outcome !== null || integration.error !== null" :title="integration.choice === null
+  <GcModal :open="(integration.choice !== null && integration.showMenu) || integration.outcome !== null || (integration.error !== null && integration.mergeRequest === null && integration.rebaseRequest === null)" :title="integration.choice === null
     ? copy.resultTitle
     : copy.title(integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)" @close="close">
     <template v-if="integration.choice !== null">

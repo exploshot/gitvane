@@ -10,6 +10,8 @@ export const BRANCH_INTEGRATION_COPY = {
   sourceMoved: 'The source branch changed after the drag began. Start the drag again.',
   targetUnavailable: 'This branch cannot accept the drop.',
   previewFailed: 'Could not inspect branch targets.',
+  recoveryFailed: 'Could not recover branch integration sessions.',
+  resumeSession: (source: string, target: string) => `Resume ${source} into ${target}`,
   operationFailed: 'Could not integrate these branches.',
   continueFailed: 'Could not complete the merge.',
   abortFailed: 'Could not abort the merge.',

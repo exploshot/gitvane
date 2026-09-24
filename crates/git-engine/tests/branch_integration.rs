@@ -200,6 +200,15 @@ fn rebase_replays_source_onto_target_without_touching_target() {
         .repository
         .graph_descendant_of(tip(&fixture.repository, FEATURE), main)
         .expect("descendant"));
+    let undone = git_engine::undo_branch_integration(
+        fixture.path(),
+        FEATURE,
+        &result_oid,
+        &fixture.feature.to_string(),
+    )
+    .expect("undo drag rebase");
+    assert!(matches!(undone, BranchIntegrationOutcome::Undone { .. }));
+    assert_eq!(tip(&fixture.repository, FEATURE), fixture.feature);
 }
 
 #[test]
@@ -263,11 +272,40 @@ fn active_merge_abort_restores_target_checkout() {
     let request = fixture.request(MAIN, main, BranchIntegrationOperation::Merge);
     let outcome = git_engine::integrate_branches(fixture.path(), &request).expect("conflict");
     assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
+    let sessions = git_engine::list_branch_integration_sessions(fixture.path())
+        .expect("recover merge after restart");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request, request);
     git_engine::abort_branch_integration_merge(fixture.path(), fixture.path(), &request)
         .expect("abort merge");
     assert_eq!(fixture.repository.state(), git2::RepositoryState::Clean);
     assert_eq!(tip(&fixture.repository, MAIN), main);
     assert_eq!(fs::read_to_string(fixture.path.join(FILE)).expect("restored file"), MAIN_CONTENT);
+}
+
+#[test]
+fn active_merge_abort_preserves_unrelated_checkout_edits() {
+    let fixture = Fixture::new();
+    let main = commit(
+        &fixture.repository,
+        MAIN,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT), (OTHER, "tracked\n")],
+        "main conflict",
+    );
+    checkout(&fixture.repository);
+    let request = fixture.request(MAIN, main, BranchIntegrationOperation::Merge);
+    let outcome = git_engine::integrate_branches(fixture.path(), &request).expect("conflict");
+    assert!(matches!(outcome, BranchIntegrationOutcome::Conflicted { .. }));
+    fs::write(fixture.path.join(OTHER), "unrelated edit\n").expect("edit unrelated file");
+    git_engine::abort_branch_integration_merge(fixture.path(), fixture.path(), &request)
+        .expect("abort merge");
+    assert_eq!(fs::read_to_string(fixture.path.join(FILE)).expect("merge path"), MAIN_CONTENT);
+    assert_eq!(
+        fs::read_to_string(fixture.path.join(OTHER)).expect("unrelated path"),
+        "unrelated edit\n"
+    );
+    assert_eq!(fixture.repository.state(), git2::RepositoryState::Clean);
 }
 
 #[test]
@@ -359,6 +397,11 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
     };
     assert!(paths.len() >= 1);
     assert_eq!(paths, vec![FILE]);
+    let sessions = git_engine::list_branch_integration_sessions(fixture.path())
+        .expect("recover rebase after restart");
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].request.operation, BranchIntegrationOperation::Rebase);
+    assert_eq!(sessions[0].pause.as_ref(), Some(&pause));
     let conflicts = git_engine::get_branch_integration_conflicts(
         fixture.path(),
         Some(&source_path),
@@ -688,6 +731,30 @@ fn undo_refuses_matching_oids_from_unrelated_reflog_entry() {
     .expect_err("unrelated reflog must refuse");
     assert!(matches!(error, Error::Validation { .. }));
     assert_eq!(tip(&fixture.repository, MAIN), fixture.feature);
+}
+
+#[test]
+fn undo_refuses_pull_rebase_reflog_without_integration_message() {
+    let fixture = Fixture::new();
+    fixture
+        .repository
+        .reference_matching(
+            FEATURE,
+            fixture.base,
+            true,
+            fixture.feature,
+            "rebase: apply sequencer result [NGG-50]",
+        )
+        .expect("unrelated pull rebase entry");
+    let error = git_engine::undo_branch_integration(
+        fixture.path(),
+        FEATURE,
+        &fixture.base.to_string(),
+        &fixture.feature.to_string(),
+    )
+    .expect_err("pull rebase must not be undone as drag integration");
+    assert!(matches!(error, Error::Git { .. } | Error::Validation { .. }));
+    assert_eq!(tip(&fixture.repository, FEATURE), fixture.base);
 }
 
 #[test]

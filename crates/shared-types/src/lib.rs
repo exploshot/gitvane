@@ -237,6 +237,7 @@ pub mod durable;
 pub use branch_integration::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
+    BranchIntegrationSession,
 };
 
 pub use durable::{

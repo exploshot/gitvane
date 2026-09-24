@@ -263,6 +263,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             branch_hygiene_commands::remove_branch_and_worktree,
             branch_hygiene_commands::undo_branch_removal,
             branch_integration_commands::preview_branch_integration,
+            branch_integration_commands::list_branch_integration_sessions,
             branch_integration_commands::list_branch_integration_moved_commits,
             branch_integration_commands::integrate_branches,
             branch_integration_commands::get_branch_integration_conflicts,

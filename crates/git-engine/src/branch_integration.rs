@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -11,14 +12,15 @@ use shared_errors::{BranchIntegrationRejection, Error};
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    ConflictResolution, MergeConflict, RebasePause, RebaseRecoveryEntry, RebaseRecoveryPhase,
+    BranchIntegrationSession, ConflictResolution, MergeConflict, RebasePause, RebaseRecoveryEntry,
+    RebaseRecoveryPhase,
 };
 
 use crate::{
     list_worktrees,
     rebase::{
         abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
-        execute_pull_rebase, list_rebase_recoveries,
+        execute_branch_integration_rebase, list_rebase_recoveries,
     },
     repository::{git_err, open_repository},
     validation::validated_oid,
@@ -41,7 +43,12 @@ const MAX_MOVED_COMMIT_PAGE: u32 = 256;
 const MERGE_MESSAGE_PREFIX: &str = "Merge ";
 const MERGE_MESSAGE_INFIX: &str = " into ";
 const MERGE_HEAD_FILE: &str = "MERGE_HEAD";
-const REBASE_REFLOG_MESSAGE: &str = "rebase: apply sequencer result [NGG-50]";
+const SESSION_FILE: &str = "gitvane-branch-integration.json";
+const SESSION_VERSION: u32 = 1;
+const MAX_SESSION_BYTES: u64 = 16 * 1024;
+const INVALID_SESSION: &str = "invalid branch integration session";
+const SESSION_TOO_LARGE: &str = "branch integration session exceeds its bound";
+const NON_UTF8_SESSION_PATH: &str = "branch integration session path is not UTF-8";
 const LOCAL_BRANCH_REQUIRED: &str = "integration requires a local branch reference";
 const INVALID_LOCAL_BRANCH: &str = "invalid local branch reference";
 const WORKING_REPOSITORY_REQUIRED: &str = "branch integration requires a working repository";
@@ -83,6 +90,69 @@ const INVALID_CONFLICT_SESSION: &str = "invalid integration conflict session";
 
 fn refusal(reason: BranchIntegrationRejection) -> Error {
     Error::BranchIntegration { reason }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionMarker {
+    version: u32,
+    request: BranchIntegrationRequest,
+}
+
+fn session_path(repo: &Repository) -> PathBuf {
+    repo.path().join(SESSION_FILE)
+}
+
+fn write_session(repo: &Repository, request: &BranchIntegrationRequest) -> Result<(), Error> {
+    if read_session(repo)?.is_some() {
+        let path = current_path(repo)?
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: NON_UTF8_SESSION_PATH.to_owned() })?;
+        if repo.state() != RepositoryState::Clean
+            || !list_rebase_recoveries(path)?.entries.is_empty()
+        {
+            return Err(Error::Validation { reason: INVALID_SESSION.to_owned() });
+        }
+        remove_session(repo)?;
+    }
+    let bytes =
+        serde_json::to_vec(&SessionMarker { version: SESSION_VERSION, request: request.clone() })
+            .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(session_path(repo))
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    file.write_all(&bytes)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+}
+
+fn remove_session(repo: &Repository) -> Result<(), Error> {
+    fs::remove_file(session_path(repo))
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })
+}
+
+fn read_session(repo: &Repository) -> Result<Option<SessionMarker>, Error> {
+    let path = session_path(repo);
+    let metadata = match fs::metadata(&path) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Error::Git { operation: OPERATION, detail: error.to_string() }),
+    };
+    if metadata.len() > MAX_SESSION_BYTES {
+        return Err(Error::Validation { reason: SESSION_TOO_LARGE.to_owned() });
+    }
+    let bytes = fs::read(path)
+        .map_err(|error| Error::Git { operation: OPERATION, detail: error.to_string() })?;
+    if bytes.len() as u64 > MAX_SESSION_BYTES {
+        return Err(Error::Validation { reason: SESSION_TOO_LARGE.to_owned() });
+    }
+    let marker: SessionMarker = serde_json::from_slice(&bytes)
+        .map_err(|_| Error::Validation { reason: INVALID_SESSION.to_owned() })?;
+    if marker.version != SESSION_VERSION {
+        return Err(Error::Validation { reason: INVALID_SESSION.to_owned() });
+    }
+    Ok(Some(marker))
 }
 
 fn branch_name(value: &str) -> Result<&str, Error> {
@@ -185,21 +255,39 @@ pub fn list_branch_integration_moved_commits(
         .collect()
 }
 
-fn rebase_replay_reason(
-    repo: &Repository,
-    source_oid: Oid,
-    target_oid: Oid,
-) -> Result<Option<BranchIntegrationBlockReason>, Error> {
+fn replay_merge_commits(repo: &Repository, source_oid: Oid) -> Result<(Vec<Oid>, bool), Error> {
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.push(source_oid).map_err(|error| git_err(OPERATION, error))?;
-    walk.hide(target_oid).map_err(|error| git_err(OPERATION, error))?;
+    let mut merges = Vec::new();
     for (index, oid) in walk.enumerate() {
         if index == MAX_REBASE_COMMITS {
-            return Ok(Some(BranchIntegrationBlockReason::RebaseCommitLimit));
+            return Ok((merges, true));
         }
         let oid = oid.map_err(|error| git_err(OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         if commit.parent_count() > 1 {
+            merges.push(oid);
+        }
+    }
+    Ok((merges, false))
+}
+
+fn rebase_replay_reason(
+    repo: &Repository,
+    target_oid: Oid,
+    source_commit_count: u32,
+    merges: &[Oid],
+    history_exceeded: bool,
+) -> Result<Option<BranchIntegrationBlockReason>, Error> {
+    if source_commit_count as usize > MAX_REBASE_COMMITS || history_exceeded {
+        return Ok(Some(BranchIntegrationBlockReason::RebaseCommitLimit));
+    }
+    for merge in merges {
+        if *merge != target_oid
+            && !repo
+                .graph_descendant_of(target_oid, *merge)
+                .map_err(|error| git_err(OPERATION, error))?
+        {
             return Ok(Some(BranchIntegrationBlockReason::MergeCommitReplay));
         }
     }
@@ -215,6 +303,8 @@ fn candidate(
     target_oid: Oid,
     worktrees: &[shared_types::Worktree],
     source_worktree_reason: &Option<BranchIntegrationBlockReason>,
+    replay_merges: &[Oid],
+    replay_history_exceeded: bool,
 ) -> Result<BranchIntegrationCandidate, Error> {
     if worktrees.len() > MAX_WORKTREES {
         return Err(Error::Validation { reason: WORKTREE_COUNT_EXCEEDS_BOUND.to_owned() });
@@ -256,7 +346,13 @@ fn candidate(
     } else if source_worktree_reason.is_some() {
         source_worktree_reason.clone()
     } else {
-        rebase_replay_reason(repo, source_oid, target_oid)?
+        rebase_replay_reason(
+            repo,
+            target_oid,
+            source_commit_count,
+            replay_merges,
+            replay_history_exceeded,
+        )?
     };
     Ok(BranchIntegrationCandidate {
         target_ref: target_ref.to_owned(),
@@ -299,6 +395,7 @@ pub fn preview_branch_integration(
     let source_oid = tip(&repo, source_ref)?;
     let worktrees = list_worktrees(repo_path)?;
     let source_reason = source_worktree_reason(&repo_root, source_ref, &worktrees)?;
+    let (replay_merges, replay_history_exceeded) = replay_merge_commits(&repo, source_oid)?;
     let mut candidates = Vec::new();
     let refs =
         repo.branches(Some(git2::BranchType::Local)).map_err(|error| git_err(OPERATION, error))?;
@@ -321,6 +418,8 @@ pub fn preview_branch_integration(
             target_oid,
             &worktrees,
             &source_reason,
+            &replay_merges,
+            replay_history_exceeded,
         )?);
     }
     candidates.sort_by(|left, right| left.target_ref.cmp(&right.target_ref));
@@ -356,6 +455,7 @@ fn require_candidate(
     let worktrees = list_worktrees(repo_path)?;
     let repo_root = canonical_path(current_path(repo)?)?;
     let source_reason = source_worktree_reason(&repo_root, &request.source_ref, &worktrees)?;
+    let (replay_merges, replay_history_exceeded) = replay_merge_commits(repo, source_oid)?;
     let candidate = candidate(
         repo,
         &repo_root,
@@ -365,6 +465,8 @@ fn require_candidate(
         target_oid,
         &worktrees,
         &source_reason,
+        &replay_merges,
+        replay_history_exceeded,
     )?;
     if candidate.source_commit_count == 0 {
         return Err(refusal(BranchIntegrationRejection::Empty));
@@ -451,6 +553,42 @@ fn restore_checkout(repo: &Repository, previous: Oid) -> Result<(), Error> {
     let object = repo.find_object(previous, None).map_err(|error| git_err(OPERATION, error))?;
     let mut checkout = CheckoutBuilder::new();
     checkout.force();
+    repo.checkout_tree(&object, Some(&mut checkout)).map_err(|error| git_err(OPERATION, error))
+}
+
+fn restore_merge_paths(repo: &Repository, source: Oid, target: Oid) -> Result<(), Error> {
+    let ancestor = repo.merge_base(source, target).map_err(|error| git_err(OPERATION, error))?;
+    let ancestor_tree = repo
+        .find_commit(ancestor)
+        .map_err(|error| git_err(OPERATION, error))?
+        .tree()
+        .map_err(|error| git_err(OPERATION, error))?;
+    let source_tree = repo
+        .find_commit(source)
+        .map_err(|error| git_err(OPERATION, error))?
+        .tree()
+        .map_err(|error| git_err(OPERATION, error))?;
+    let diff = repo
+        .diff_tree_to_tree(Some(&ancestor_tree), Some(&source_tree), None)
+        .map_err(|error| git_err(OPERATION, error))?;
+    let mut paths = std::collections::BTreeSet::new();
+    for delta in diff.deltas() {
+        if let Some(path) = delta.old_file().path() {
+            paths.insert(path.to_path_buf());
+        }
+        if let Some(path) = delta.new_file().path() {
+            paths.insert(path.to_path_buf());
+        }
+    }
+    if paths.is_empty() {
+        return Err(Error::Validation { reason: INVALID_CONFLICT_SESSION.to_owned() });
+    }
+    let object = repo.find_object(target, None).map_err(|error| git_err(OPERATION, error))?;
+    let mut checkout = CheckoutBuilder::new();
+    checkout.force().disable_pathspec_match(true);
+    for path in paths {
+        checkout.path(path);
+    }
     repo.checkout_tree(&object, Some(&mut checkout)).map_err(|error| git_err(OPERATION, error))
 }
 
@@ -572,7 +710,10 @@ fn prune_temporary(repo: &Repository, name: &str) -> Result<(), Error> {
 
 fn temporary_name(repo: &Repository, path: &Path) -> Result<Option<String>, Error> {
     let names = repo.worktrees().map_err(|error| git_err(OPERATION, error))?;
-    for name in names.iter().flatten() {
+    for name in names.iter() {
+        let name = name
+            .map_err(|error| git_err(OPERATION, error))?
+            .ok_or_else(|| Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() })?;
         if !name.starts_with(TEMP_NAME_PREFIX) {
             continue;
         }
@@ -605,6 +746,10 @@ fn require_registered_integration_rebase(
         .ok_or_else(|| Error::Validation { reason: REBASE_SOURCE_NOT_CHECKED_OUT.to_owned() })?;
     if !same_path(Path::new(checked_out), &source)? {
         return Err(Error::Validation { reason: REBASE_SOURCE_NOT_REGISTERED.to_owned() });
+    }
+    let source_repo = open_repository(source_worktree_path)?;
+    if !read_session(&source_repo)?.is_some_and(|marker| &marker.request == request) {
+        return Err(Error::Validation { reason: INVALID_SESSION.to_owned() });
     }
     let recoveries = list_rebase_recoveries(source_worktree_path)?;
     if !recoveries.entries.iter().any(|entry| matches!(entry,
@@ -654,7 +799,15 @@ pub fn continue_branch_integration_rebase(
             }
             return Err(Error::Validation { reason: REBASE_CONFLICT_NOT_REGISTERED.to_owned() });
         }
-        Err(error) => return Err(error),
+        Err(error) => {
+            let source_repo = open_repository(source_worktree_path)?;
+            remove_session(&source_repo)?;
+            if let Some(name) = name.as_deref() {
+                let repo = open_repository(repo_path)?;
+                prune_temporary(&repo, name)?;
+            }
+            return Err(error);
+        }
     };
     if let Some(pause) = execution.pause {
         let sequencer = open_repository(&pause.sequencer_path)?;
@@ -674,6 +827,8 @@ pub fn continue_branch_integration_rebase(
         .map_err(|_| Error::Validation { reason: SOURCE_COUNT_EXCEEDS_BOUND.to_owned() })?;
     let moved_ids = source_commits(&repo, source, target)?;
     let result = validated_oid(&execution.sequencer_head_oid)?;
+    let source_repo = open_repository(source_worktree_path)?;
+    remove_session(&source_repo)?;
     if let Some(name) = name {
         prune_temporary(&repo, &name)?;
     }
@@ -704,6 +859,8 @@ pub fn abort_branch_integration_rebase(
         require_registered_integration_rebase(repo_path, source_worktree_path, request, &pause)?;
     abort_rebase(source_worktree_path, pause.clone())?;
     cleanup_rebase_session(source_worktree_path, pause)?;
+    let source_repo = open_repository(source_worktree_path)?;
+    remove_session(&source_repo)?;
     let repo = open_repository(repo_path)?;
     if let Some(name) = name {
         prune_temporary(&repo, &name)?;
@@ -740,6 +897,7 @@ fn merge(
             let (worktree, path, name) = temporary_worktree(repo, &request.target_ref)?;
             (worktree, path, Some(name))
         };
+        let mut marked = false;
         let merged = (|| -> Result<String, Error> {
             let path = path
                 .to_str()
@@ -749,6 +907,8 @@ fn merge(
                 .map_err(|error| git_err(OPERATION, error))?;
             let mut checkout = CheckoutBuilder::new();
             checkout.safe();
+            write_session(&worktree, request)?;
+            marked = true;
             worktree
                 .merge(&[&annotated], Some(&mut MergeOptions::new()), Some(&mut checkout))
                 .map_err(|error| git_err(OPERATION, error))?;
@@ -757,6 +917,9 @@ fn merge(
         let path = match merged {
             Ok(path) => path,
             Err(error) => {
+                if marked {
+                    remove_session(&worktree)?;
+                }
                 drop(worktree);
                 if let Some(name) = name {
                     prune_temporary(repo, &name)?;
@@ -814,12 +977,21 @@ fn rebase(
         };
         (path.to_owned(), Some(name))
     };
+    let mut marked = false;
     let execution = (|| -> Result<BranchIntegrationOutcome, Error> {
         let plan = build_rebase_plan(&source_path, &target.to_string(), &source.to_string())?;
         if plan.steps.is_empty() {
             return Err(refusal(BranchIntegrationRejection::Empty));
         }
-        let execution = execute_pull_rebase(&source_path, &request.source_ref, plan)?;
+        let source_repo = open_repository(&source_path)?;
+        write_session(&source_repo, request)?;
+        marked = true;
+        let execution = execute_branch_integration_rebase(
+            &source_path,
+            &request.source_ref,
+            plan,
+            REFLOG_MESSAGE,
+        )?;
         if let Some(pause) = execution.pause {
             let sequencer = Repository::open(&pause.sequencer_path)
                 .map_err(|error| git_err(OPERATION, error))?;
@@ -833,17 +1005,15 @@ fn rebase(
                 pause: Some(pause),
             });
         }
-        Ok(applied(
-            request.operation,
-            &request.source_ref,
-            source,
-            Oid::from_str(&execution.sequencer_head_oid)
-                .map_err(|error| git_err(OPERATION, error))?,
-            moved,
-            moved_ids,
-        ))
+        let result = Oid::from_str(&execution.sequencer_head_oid)
+            .map_err(|error| git_err(OPERATION, error))?;
+        Ok(applied(request.operation, &request.source_ref, source, result, moved, moved_ids))
     })();
-    if !matches!(execution, Ok(BranchIntegrationOutcome::Conflicted { .. })) {
+    if !matches!(&execution, Ok(BranchIntegrationOutcome::Conflicted { .. })) {
+        if marked {
+            let source_repo = open_repository(&source_path)?;
+            remove_session(&source_repo)?;
+        }
         if let Some(name) = temporary_name {
             prune_temporary(repo, &name)?;
         }
@@ -869,6 +1039,67 @@ pub fn integrate_branches(
             rebase(&repo, repo_path, request, source, target, candidate.source_commit_count)
         }
     }
+}
+
+pub fn list_branch_integration_sessions(
+    repo_path: &str,
+) -> Result<Vec<BranchIntegrationSession>, Error> {
+    let worktrees = list_worktrees(repo_path)?;
+    if worktrees.len() > MAX_WORKTREES {
+        return Err(Error::Validation { reason: WORKTREE_COUNT_EXCEEDS_BOUND.to_owned() });
+    }
+    let mut sessions = Vec::new();
+    for tree in worktrees.iter().filter(|tree| !tree.prunable) {
+        let worktree = open_repository(&tree.path)?;
+        let Some(marker) = read_session(&worktree)? else {
+            continue;
+        };
+        let path = canonical_path(current_path(&worktree)?)?;
+        let path = path
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: NON_UTF8_SESSION_PATH.to_owned() })?;
+        match marker.request.operation {
+            BranchIntegrationOperation::Merge if worktree.state() == RepositoryState::Merge => {
+                require_merge_session(repo_path, path, &marker.request)?;
+                sessions.push(BranchIntegrationSession {
+                    request: marker.request,
+                    worktree_path: path.to_owned(),
+                    source_worktree_path: None,
+                    pause: None,
+                });
+            }
+            BranchIntegrationOperation::Rebase => {
+                let recoveries = list_rebase_recoveries(path)?;
+                for entry in recoveries.entries {
+                    let RebaseRecoveryEntry::Available(recovery) = entry else {
+                        continue;
+                    };
+                    if recovery.plan.head_oid != marker.request.expected_source_oid
+                        || recovery.plan.upstream_oid != marker.request.expected_target_oid
+                    {
+                        continue;
+                    }
+                    let Some(pause) = recovery.execution.pause else {
+                        continue;
+                    };
+                    require_registered_integration_rebase(
+                        repo_path,
+                        path,
+                        &marker.request,
+                        &pause,
+                    )?;
+                    sessions.push(BranchIntegrationSession {
+                        request: marker.request.clone(),
+                        worktree_path: pause.sequencer_path.clone(),
+                        source_worktree_path: Some(path.to_owned()),
+                        pause: Some(pause),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(sessions)
 }
 
 fn require_merge_session(
@@ -909,11 +1140,14 @@ fn require_merge_session(
             .to_str()
             .ok_or_else(|| Error::Validation { reason: NON_UTF8_WORKTREE_PATH.to_owned() })?,
     )?;
+    if !read_session(&worktree)?.is_some_and(|marker| &marker.request == request) {
+        return Err(Error::Validation { reason: INVALID_SESSION.to_owned() });
+    }
     if worktree.state() != RepositoryState::Merge {
         return Err(Error::Validation { reason: MERGE_STATE_REQUIRED.to_owned() });
     }
     let head = worktree.head().map_err(|error| git_err(OPERATION, error))?;
-    if head.name() != Some(request.target_ref.as_str()) {
+    if head.name().map_err(|error| git_err(OPERATION, error))? != request.target_ref.as_str() {
         return Err(Error::Validation { reason: MERGE_TARGET_CHANGED.to_owned() });
     }
     if head.peel_to_commit().map_err(|error| git_err(OPERATION, error))?.id() != target
@@ -961,6 +1195,7 @@ pub fn continue_branch_integration_merge(
     let moved_ids = source_commits(&worktree, source, target)?;
     update_ref(&worktree, &request.target_ref, target, result)?;
     worktree.cleanup_state().map_err(|error| git_err(OPERATION, error))?;
+    remove_session(&worktree)?;
     drop(worktree);
     if let Some(name) = temporary {
         let root = open_repository(repo_path)?;
@@ -981,10 +1216,11 @@ pub fn abort_branch_integration_merge(
     worktree_path: &str,
     request: &BranchIntegrationRequest,
 ) -> Result<(), Error> {
-    let (worktree, _, target, temporary) =
+    let (worktree, source, target, temporary) =
         require_merge_session(repo_path, worktree_path, request)?;
-    restore_checkout(&worktree, target)?;
+    restore_merge_paths(&worktree, source, target)?;
     worktree.cleanup_state().map_err(|error| git_err(OPERATION, error))?;
+    remove_session(&worktree)?;
     drop(worktree);
     if let Some(name) = temporary {
         let root = open_repository(repo_path)?;
@@ -1013,7 +1249,8 @@ pub fn undo_branch_integration(
     let entry = reflog
         .get(0)
         .ok_or_else(|| Error::Validation { reason: INTEGRATION_REFLOG_MISSING.to_owned() })?;
-    let authorized = matches!(entry.message(), Some(REFLOG_MESSAGE) | Some(REBASE_REFLOG_MESSAGE));
+    let message = entry.message().map_err(|error| git_err(OPERATION, error))?;
+    let authorized = message == Some(REFLOG_MESSAGE);
     if !authorized || entry.id_new() != current || entry.id_old() != previous {
         return Err(Error::Validation { reason: INTEGRATION_REFLOG_MISMATCH.to_owned() });
     }

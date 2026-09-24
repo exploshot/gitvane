@@ -4,7 +4,7 @@ import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, branchInt
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { commands } from '@/types/generated/bindings'
-import type { BranchIntegrationCandidate, BranchIntegrationDefault, BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest, BranchRef, RebasePause } from '@/types/generated/bindings'
+import type { BranchIntegrationCandidate, BranchIntegrationDefault, BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest, BranchIntegrationSession, BranchRef, RebasePause } from '@/types/generated/bindings'
 
 interface Choice {
   preview: BranchIntegrationPreview
@@ -21,6 +21,8 @@ interface BranchIntegrationState {
   error: string | null
   generation: number
   repositoryPath: string | null
+  sessions: BranchIntegrationSession[]
+  recoveryGeneration: number
   mergeRequest: BranchIntegrationRequest | null
   mergeWorktreePath: string | null
   rebaseRequest: BranchIntegrationRequest | null
@@ -42,6 +44,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
   state: (): BranchIntegrationState => ({
     dragging: null, preview: null, choice: null, showMenu: false, outcome: null,
     pending: false, error: null, generation: 0, repositoryPath: null,
+    sessions: [], recoveryGeneration: 0,
     mergeRequest: null, mergeWorktreePath: null,
     rebaseRequest: null, rebaseSourceWorktreePath: null, rebasePause: null,
     movedRequest: null, movedCommitIds: [], movedCommitCount: 0, loadingCommits: false,
@@ -53,6 +56,50 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
     },
   },
   actions: {
+    selectSession(index: number): BranchIntegrationSession | null {
+      const session = this.sessions[index]
+      if (session === undefined) return null
+      this.mergeRequest = session.request.operation === 'merge' ? session.request : null
+      this.mergeWorktreePath = session.request.operation === 'merge' ? session.worktreePath : null
+      this.rebaseRequest = session.request.operation === 'rebase' ? session.request : null
+      this.rebaseSourceWorktreePath = session.request.operation === 'rebase' ? session.sourceWorktreePath : null
+      this.rebasePause = session.request.operation === 'rebase' ? session.pause : null
+      return session
+    },
+    async recover(repoPath: string | null): Promise<void> {
+      const generation = ++this.recoveryGeneration
+      if (this.repositoryPath !== repoPath) {
+        this.choice = null
+        this.showMenu = false
+        this.outcome = null
+        this.error = null
+        this.movedRequest = null
+        this.movedCommitIds = []
+        this.movedCommitCount = 0
+      }
+      this.repositoryPath = repoPath
+      this.sessions = []
+      this.mergeRequest = null
+      this.mergeWorktreePath = null
+      this.rebaseRequest = null
+      this.rebaseSourceWorktreePath = null
+      this.rebasePause = null
+      if (repoPath === null) return
+      try {
+        const result = await commands.listBranchIntegrationSessions(repoPath)
+        if (generation !== this.recoveryGeneration || useRepositoryStore().repoPath !== repoPath) return
+        if (result.status === 'error') {
+          this.error = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${result.error.message}`
+          return
+        }
+        this.sessions = result.data
+        if (result.data.length > 0) this.selectSession(0)
+      } catch (reason: unknown) {
+        if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
+          this.error = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        }
+      }
+    },
     async start(branch: BranchRef): Promise<void> {
       const repository = useRepositoryStore()
       const repoPath = repository.repoPath
@@ -217,6 +264,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         }
         this.mergeRequest = null
         this.mergeWorktreePath = null
+        this.sessions = this.sessions.filter(session => session.worktreePath !== worktreePath)
         await useRepositoryStore().refreshRepository()
         return true
       } catch (reason: unknown) {
@@ -249,6 +297,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
           this.rebaseRequest = null
           this.rebaseSourceWorktreePath = null
           this.rebasePause = null
+          this.sessions = this.sessions.filter(session => session.sourceWorktreePath !== sourcePath)
           if (result.data.kind === 'applied') {
             this.movedCommitIds = result.data.movedCommitIds
             this.movedCommitCount = result.data.movedCommits
@@ -281,6 +330,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         this.rebaseRequest = null
         this.rebaseSourceWorktreePath = null
         this.rebasePause = null
+        this.sessions = this.sessions.filter(session => session.sourceWorktreePath !== sourcePath)
         this.outcome = null
         await useRepositoryStore().refreshRepository()
         return true
@@ -306,6 +356,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         }
         this.mergeRequest = null
         this.mergeWorktreePath = null
+        this.sessions = this.sessions.filter(session => session.worktreePath !== worktreePath)
         this.outcome = null
         await useRepositoryStore().refreshRepository()
         return true

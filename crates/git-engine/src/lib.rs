@@ -50,7 +50,8 @@ pub use branch_integration::{
     abort_branch_integration_merge, abort_branch_integration_rebase,
     continue_branch_integration_merge, continue_branch_integration_rebase,
     get_branch_integration_conflicts, integrate_branches, list_branch_integration_moved_commits,
-    preview_branch_integration, resolve_branch_integration_conflicts, undo_branch_integration,
+    list_branch_integration_sessions, preview_branch_integration,
+    resolve_branch_integration_conflicts, undo_branch_integration,
 };
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;

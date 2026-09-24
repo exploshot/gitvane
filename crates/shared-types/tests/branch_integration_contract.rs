@@ -3,6 +3,7 @@ use serde_json::{json, Value};
 use shared_types::{
     BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
+    BranchIntegrationSession,
 };
 
 const SOURCE_OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -58,6 +59,25 @@ fn request_round_trip_rejects_unknown_fields() {
     let mut wire = round_trip(request);
     wire["untrustedExtra"] = json!(true);
     assert!(serde_json::from_value::<BranchIntegrationRequest>(wire).is_err());
+}
+
+#[test]
+fn recovered_session_round_trips_with_its_original_request() {
+    let request = BranchIntegrationRequest {
+        source_ref: "refs/heads/topic".to_owned(),
+        target_ref: "refs/heads/main".to_owned(),
+        expected_source_oid: SOURCE_OID.to_owned(),
+        expected_target_oid: TARGET_OID.to_owned(),
+        operation: BranchIntegrationOperation::Merge,
+    };
+    let wire = round_trip(BranchIntegrationSession {
+        request: request.clone(),
+        worktree_path: "/worktree".to_owned(),
+        source_worktree_path: None,
+        pause: None,
+    });
+    assert_eq!(wire["request"]["sourceRef"], request.source_ref);
+    assert_eq!(wire["worktreePath"], "/worktree");
 }
 
 #[test]

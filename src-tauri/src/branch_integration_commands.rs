@@ -1,6 +1,6 @@
 use shared_types::{
     BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
-    ConflictResolution, MergeConflict, RebasePause,
+    BranchIntegrationSession, ConflictResolution, MergeConflict, RebasePause,
 };
 
 use crate::error::IpcError;
@@ -33,6 +33,25 @@ pub async fn preview_branch_integration(
             gitvane_core::branch_integration::preview_branch_integration_impl(
                 canonical_repository_path(&canonical)?,
                 &source_ref,
+            )
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn list_branch_integration_sessions(
+    repo_path: String,
+) -> Result<Vec<BranchIntegrationSession>, IpcError> {
+    let target = repo_path.clone();
+    dispatch::run_repository_identity_operation(
+        repo_path,
+        GitOperationKind::Read,
+        move |_identity_path| {
+            let canonical = admitted_local_path(&target)?;
+            gitvane_core::branch_integration::list_branch_integration_sessions_impl(
+                canonical_repository_path(&canonical)?,
             )
         },
     )

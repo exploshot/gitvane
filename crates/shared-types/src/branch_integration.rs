@@ -50,6 +50,15 @@ pub struct BranchIntegrationRequest {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct BranchIntegrationSession {
+    pub request: BranchIntegrationRequest,
+    pub worktree_path: String,
+    pub source_worktree_path: Option<String>,
+    pub pause: Option<crate::RebasePause>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum BranchIntegrationOutcome {
     Applied {

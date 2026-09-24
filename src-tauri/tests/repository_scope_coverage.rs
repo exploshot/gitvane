@@ -1574,6 +1574,7 @@ fn branch_integration_commands_reach_their_admitted_wrappers() {
     let universe = universe();
     let expected = [
         ("preview_branch_integration", "run_repository_identity_operation"),
+        ("list_branch_integration_sessions", "run_repository_identity_operation"),
         ("list_branch_integration_moved_commits", "run_repository_identity_operation"),
         ("integrate_branches", "run_repository_stack_mutation"),
         ("get_branch_integration_conflicts", "run_repository_identity_operation"),

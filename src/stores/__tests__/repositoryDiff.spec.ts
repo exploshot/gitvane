@@ -11,7 +11,7 @@ const { listDiffFiles, getDiffFile } = vi.hoisted(() => ({ listDiffFiles: vi.fn(
 vi.mock('@/types/generated/bindings', () => ({
   commands: {
     listDiffFiles, getDiffFile,
-    getCommitGraph: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
+    getCommitGraph: vi.fn().mockResolvedValue({ status: 'ok', data: { nodes: [], layout: [] } }),
     listBranches: vi.fn().mockResolvedValue({ status: 'ok', data: [] }),
     getRepositoryStatus: vi.fn().mockResolvedValue({ status: 'ok', data: { head: null, headSha: null, detached: false, entries: [] } }),
   },

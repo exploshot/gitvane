@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -55,7 +56,7 @@ describe('useShellStore', () => {
     const path = '/ready-repo'
     const openedAt = Date.now()
     vi.spyOn(Date, 'now').mockReturnValue(openedAt)
-    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
     fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [] } })
     const loading = repository.loadRepository(path)

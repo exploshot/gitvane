@@ -1,3 +1,5 @@
+import { graphData } from '@/tests/support/graphData'
+import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -39,6 +41,7 @@ const emptyStatus: RepositoryStatus = { head: 'main', headSha: null, detached: f
 const TOKEN = 'a'.repeat(40)
 
 beforeEach(() => {
+  clearGraphPins()
   setActivePinia(createPinia())
   fetchCommitGraph.mockReset()
   fetchBranches.mockReset()
@@ -47,9 +50,21 @@ beforeEach(() => {
 })
 
 describe('useRepositoryStore', () => {
+  it('passes a non-first pinned branch commit on load', async () => {
+    const pinnedSha = 'a'.repeat(40)
+    const commits = [makeCommit('b'.repeat(40)), makeCommit(pinnedSha)]
+    const branch = makeBranch('pinned', pinnedSha)
+    seedGraphPin('/repo', branch.fullName)
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData(commits) })
+    fetchBranches.mockResolvedValue({ status: 'ok', data: [branch] })
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
+    await useRepositoryStore().loadRepository('/repo')
+    expect(fetchCommitGraph).toHaveBeenCalledWith('/repo', pinnedSha)
+  })
+
   it('populates commit graph, branches and status on success', async () => {
     const commits = [makeCommit('c2'), makeCommit('c1')]
-    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: commits })
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData(commits) })
     fetchBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', 'c2')] })
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
 
@@ -68,7 +83,7 @@ describe('useRepositoryStore', () => {
   })
 
   it('completes the load unseeded when the change token cannot be observed', async () => {
-    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: [makeCommit('c1')] })
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([makeCommit('c1')]) })
     fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
     fetchRepositoryChangeTokenSeed.mockResolvedValue(null)
@@ -84,7 +99,7 @@ describe('useRepositoryStore', () => {
     let resolveSeedA!: (value: string | null) => void
     const seedA = new Promise<string | null>((resolve) => { resolveSeedA = resolve })
     fetchRepositoryChangeTokenSeed.mockReturnValueOnce(seedA)
-    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: [makeCommit('b-commit')] })
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([makeCommit('b-commit')]) })
     fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
 
@@ -93,18 +108,18 @@ describe('useRepositoryStore', () => {
     await Promise.resolve()
 
     expect(fetchRepositoryChangeTokenSeed).toHaveBeenCalledWith('/repo-a')
-    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a')
+    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a', null)
 
     const loadB = store.loadRepository('/repo-b')
     await loadB
 
-    expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b')
+    expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b', null)
     expect(store.repoPath).toBe('/repo-b')
 
     resolveSeedA(TOKEN)
     await loadA
 
-    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a')
+    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a', null)
     expect(store.repoPath).toBe('/repo-b')
     expect(store.loadState).toBe('ready')
   })
@@ -125,7 +140,7 @@ describe('useRepositoryStore', () => {
       }
       const staleError = { status: 'error', error: { code: 'repo', message: 'A failed' } }
       fetchCommitGraph.mockReturnValueOnce(slowGraph)
-        .mockResolvedValueOnce({ status: 'ok', data: commitsB })
+        .mockResolvedValueOnce({ status: 'ok', data: graphData(commitsB) })
       fetchBranches.mockResolvedValueOnce(outcome === 'branches error'
         ? staleError : { status: 'ok', data: [makeBranch('a-branch', 'a-commit')] })
         .mockResolvedValueOnce({ status: 'ok', data: branchesB })
@@ -138,8 +153,8 @@ describe('useRepositoryStore', () => {
       await Promise.resolve()
       await store.loadRepository('/repo-b')
 
-      expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-a')
-      expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b')
+      expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-a', null)
+      expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b', null)
       expect(store.repoPath).toBe('/repo-b')
       expect(store.loadState).toBe('ready')
       expect(store.error).toBeNull()
@@ -153,7 +168,7 @@ describe('useRepositoryStore', () => {
         rejectSlow(new Error('A disconnected'))
       } else {
         resolveSlow(outcome === 'graph error' ? staleError : {
-          status: 'ok', data: outcome === 'invalid data' ? null : [makeCommit('a-commit')],
+          status: 'ok', data: outcome === 'invalid data' ? null : graphData([makeCommit('a-commit')]),
         })
       }
       await loadA
@@ -170,7 +185,7 @@ describe('useRepositoryStore', () => {
   )
 
   it('renders an explicit empty state for a repository with no commits', async () => {
-    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
     fetchBranches.mockResolvedValue({ status: 'ok', data: [] })
     fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
 

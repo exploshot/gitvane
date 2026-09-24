@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -49,7 +50,7 @@ function deferred<T>() {
 beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: null, detached: false, entries: [] } })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })
@@ -220,7 +221,7 @@ describe('navigation history', () => {
     const activeFutureBefore = shell.future.length
     expect(tabABefore.past).toBeGreaterThan(0)
     expect(activePastBefore).toBeGreaterThan(0)
-    deferredGraph.resolve({ status: 'ok', data: [] })
+    deferredGraph.resolve({ status: 'ok', data: graphData([]) })
     expect(await refresh).toBe(true)
     expect(repository.tabStates[tabA]?.refreshRevision).toBeGreaterThan(tabARevisionBefore)
     expect(shell.activeTabId).toBe(tabB)

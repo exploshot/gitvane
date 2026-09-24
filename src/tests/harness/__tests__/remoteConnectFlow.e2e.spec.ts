@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { flushPromises } from '@vue/test-utils'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -75,7 +76,7 @@ vi.mock('@/types/generated/bindings', () => ({
     // vi.fn()-wrapped (not a plain arrow, unlike the other overrides here):
     // the flow later calls mockImplementationOnce on this one to hold a
     // triggered refresh open and drive invariant 2 deterministically.
-    getCommitGraph: vi.fn(async () => ({ status: 'ok' as const, data: fixtureData.COMMITS })),
+    getCommitGraph: vi.fn(async () => ({ status: 'ok' as const, data: graphData(fixtureData.COMMITS) })),
     listBranches: async () => ({ status: 'ok', data: fixtureData.BRANCHES }),
     getRepositoryStatus: async () => ({ status: 'ok', data: fixtureData.STATUS }),
     listWorktrees: async () => ({ status: 'ok', data: [] }),
@@ -171,7 +172,7 @@ describe('remote connect flow, driven through the real App shell', () => {
       read: () => wrapper.get(HEALTH_PILL_SELECTOR).text(),
       transient: REMOTE_CONNECTION_PRESENTATION_COPY.syncing,
       trigger: () => { windowEvents.dispatch(REMOTE_EVENT_NAME, invalidatedEvent()) },
-      settle: () => { resolveGraph({ status: 'ok', data: fixtureData.COMMITS }) },
+      settle: () => { resolveGraph({ status: 'ok', data: graphData(fixtureData.COMMITS) }) },
     })
     expect(resting).toBe(REMOTE_CONNECTION_PRESENTATION_COPY.connected)
 

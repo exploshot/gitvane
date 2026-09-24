@@ -162,13 +162,18 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
     );
     check!(
         GraphPageRequest,
-        GraphPageRequest { seed_filter: None, cursor: Some(cursor()), limit: 500 },
-        ["cursor", "limit", "seedFilter"]
+        GraphPageRequest {
+            pinned_sha: None,
+            seed_filter: None,
+            cursor: Some(cursor()),
+            limit: 500
+        },
+        ["cursor", "limit", "pinnedSha", "seedFilter"]
     );
     check!(
         GraphPageRequest,
-        GraphPageRequest { seed_filter: None, cursor: None, limit: 1 },
-        ["cursor", "limit", "seedFilter"]
+        GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 1 },
+        ["cursor", "limit", "pinnedSha", "seedFilter"]
     );
     check!(GraphTruncation, GraphTruncation::NodeBudgetExhausted, []);
     check!(
@@ -176,22 +181,24 @@ fn every_phase_two_dto_round_trips_with_camel_case_fields() {
         GraphPage {
             snapshot_id: "snapshot-1".into(),
             nodes: vec![commit_node()],
+            layout: Vec::new(),
             next_cursor: Some(cursor()),
             has_more: true,
             truncation: Some(GraphTruncation::ResponseSizeBudgetExhausted),
         },
-        ["hasMore", "nextCursor", "nodes", "snapshotId", "truncation"]
+        ["hasMore", "layout", "nextCursor", "nodes", "snapshotId", "truncation"]
     );
     check!(
         GraphPage,
         GraphPage {
             snapshot_id: "snapshot-2".into(),
             nodes: Vec::new(),
+            layout: Vec::new(),
             next_cursor: None,
             has_more: false,
             truncation: None,
         },
-        ["hasMore", "nextCursor", "nodes", "snapshotId", "truncation"]
+        ["hasMore", "layout", "nextCursor", "nodes", "snapshotId", "truncation"]
     );
     check!(HunkLineSelection, HunkLineSelection::WholeHunk, ["kind"]);
     check!(
@@ -368,7 +375,12 @@ fn phase_two_input_dtos_reject_unknown_fields() {
     );
     check_input!(
         GraphPageRequest,
-        GraphPageRequest { seed_filter: None, cursor: Some(cursor()), limit: 250 }
+        GraphPageRequest {
+            pinned_sha: None,
+            seed_filter: None,
+            cursor: Some(cursor()),
+            limit: 250
+        }
     );
     check_input!(
         HunkSelection,

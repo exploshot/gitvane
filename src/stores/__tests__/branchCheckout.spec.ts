@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -35,7 +36,7 @@ beforeEach(() => {
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
   commands.checkoutBranch.mockResolvedValue({ status: 'ok', data: outcome })
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit, rootCommit] })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [{ ...main, isHead: false }, { ...topic, isHead: true }] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { ...status, head: 'topic', headSha: childCommit.sha } })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [worktree] })
@@ -233,7 +234,7 @@ describe('branch checkout store action', () => {
     await store.loadRepository(repoPath)
     store.selectedSha = childCommit.sha
     const generation = store.loadGeneration
-    oldReload.resolve({ status: 'ok', data: [rootCommit] })
+    oldReload.resolve({ status: 'ok', data: graphData([rootCommit]) })
     expect(await checkout).toBe(false)
     expect(store.loadGeneration).toBe(generation)
     expect(store.selectedSha).toBe(childCommit.sha)

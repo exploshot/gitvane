@@ -45,7 +45,8 @@ pub async fn run(
     cursor: Option<GraphCursor>,
     refs: Vec<String>,
 ) -> Result<Output, Failure> {
-    let request = GraphPageRequest { seed_filter: seed_filter(&refs)?, cursor, limit };
+    let request =
+        GraphPageRequest { seed_filter: seed_filter(&refs)?, pinned_sha: None, cursor, limit };
     let result = target.read(ReadOperation::GraphPage { request }).await?;
     let ReadResult::GraphPage(page) = &result else {
         return Err(result_mismatch(COMMAND));

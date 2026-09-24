@@ -81,9 +81,7 @@ pub fn migrate_legacy_durable_state(
         database.begin_write().map_err(redb_error("begin_write", META_TABLE.name()))?;
     let source_version = legacy_schema_version(&legacy_write)?;
     let marker = completion_kind(store, &source_path)?;
-    if source_version == FINALIZED_CACHE_SCHEMA_VERSION
-        || source_version == crate::schema::SCHEMA_VERSION
-    {
+    if (FINALIZED_CACHE_SCHEMA_VERSION..=crate::schema::SCHEMA_VERSION).contains(&source_version) {
         if marker.is_none() {
             return Err(migration_error("schema 12 requires a completion marker"));
         }

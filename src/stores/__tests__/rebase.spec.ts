@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -251,7 +252,7 @@ describe('rebase store', () => {
     await store.executePlan(path)
     const repository = useRepositoryStore()
     repository.repoPath = path
-    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
     commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
     commands.getRepositoryStatus.mockResolvedValue({
       status: 'ok', data: { head: 'main', headSha: 'new-head', detached: false, entries: [] },

@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { enableAutoUnmount, flushPromises, mount, type DOMWrapper, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -79,7 +80,7 @@ const DRAFT_B: WorktreeDraft = { name: 'beta', path: 'trees/beta', branch: 'beta
 
 beforeEach(() => {
   vi.resetAllMocks()
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: records })

@@ -41,10 +41,13 @@ impl ReadOperation {
                 })
             }
             Self::CommitIndexProgress { snapshot: value } => snapshot(value),
-            Self::CommitRange { snapshot: value, start, count } => {
+            Self::CommitRange { snapshot: value, start, count, pinned_sha } => {
                 snapshot(value)
                     && (1..=RANGE_COUNT).contains(count)
                     && start.checked_add(u64::from(*count)).is_some()
+                    && pinned_sha
+                        .as_ref()
+                        .is_none_or(|value| crate::graph_layout::valid_pinned_sha(value))
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
             Self::Remotes { .. }
@@ -97,12 +100,16 @@ impl ReadResult {
             (Self::CommitIndexProgress(value), ReadOperation::CommitIndexProgress { snapshot }) => {
                 status(value) && value.snapshot == *snapshot
             }
-            (Self::CommitRange(value), ReadOperation::CommitRange { snapshot, start, count }) => {
+            (
+                Self::CommitRange(value),
+                ReadOperation::CommitRange { snapshot, start, count, pinned_sha },
+            ) => {
                 let expected = value.indexed_count.saturating_sub(*start).min(u64::from(*count));
                 value.snapshot == *snapshot
                     && value.start == *start
                     && value.nodes.len() as u64 <= expected
-                    && (expected == 0) == value.nodes.is_empty()
+                    && (!value.layout_pending || pinned_sha.is_some())
+                    && (expected == 0 || value.layout_pending || !value.nodes.is_empty())
                     && value
                         .nodes
                         .iter()
@@ -114,6 +121,21 @@ impl ReadResult {
                         .collect::<std::collections::BTreeSet<_>>()
                         .len()
                         == value.nodes.len()
+                    && value.layout.len() == value.nodes.len()
+                    && value.layout.iter().zip(&value.nodes).enumerate().all(
+                        |(offset, (row, node))| {
+                            row.sha == node.sha
+                                && row.row as u64 == value.start + offset as u64
+                                && row.lane as u64 <= value.indexed_count
+                                && row.edges.iter().all(|edge| {
+                                    sha(&edge.parent_sha)
+                                        && node.parents.contains(&edge.parent_sha)
+                                        && edge.parent_row > row.row
+                                        && (edge.parent_row as u64) < value.indexed_count
+                                        && (edge.parent_lane as u64) <= value.indexed_count
+                                })
+                        },
+                    )
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
             (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),

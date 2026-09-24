@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
@@ -34,7 +35,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   commands.getDiffFile.mockImplementation(async (_repo, _target, path: string) => ({ status: 'ok', data: body(path) }))
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
 })
 

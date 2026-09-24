@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -86,7 +87,7 @@ function gatedRefresh(plans: Record<string, RefreshPlan>) {
     if (plan === undefined) return { status: 'error', error: { code: 'repo', message: repoPath } }
     return { status: 'ok', data: pick(plan) }
   }
-  commands.getCommitGraph.mockImplementation(gated((plan) => plan.graph))
+  commands.getCommitGraph.mockImplementation(gated((plan) => graphData(plan.graph)))
   commands.listBranches.mockImplementation(gated((plan) => plan.branches))
   commands.getRepositoryStatus.mockImplementation(gated((plan) => plan.status))
   commands.listWorktrees.mockImplementation(gated((plan) => plan.worktrees))
@@ -238,7 +239,7 @@ describe('repository tab isolation', () => {
     const deduped = store.refreshRepository(first)
     const secondRefresh = store.refreshRepository(second)
 
-    const dispatchedBeforeSettling = commands.getCommitGraph.mock.calls.map((call) => call[0])
+    const dispatchedBeforeSettling = commands.listBranches.mock.calls.map((call) => call[0])
     expect(dispatchedBeforeSettling.length).toBeGreaterThan(0)
     expect(dispatchedBeforeSettling).toEqual([FIRST_REPO, SECOND_REPO])
     expect(secondRefresh).not.toBe(firstRefresh)
@@ -269,7 +270,7 @@ describe('repository tab isolation', () => {
     const pending = store.refreshRepository()
     const deduped = store.refreshRepository()
 
-    const dispatchedBeforeSettling = commands.getCommitGraph.mock.calls.length
+    const dispatchedBeforeSettling = commands.listBranches.mock.calls.length
     expect(dispatchedBeforeSettling).toBeGreaterThan(0)
     expect(dispatchedBeforeSettling).toBe(1)
     gate.release()

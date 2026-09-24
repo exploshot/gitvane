@@ -294,6 +294,7 @@ async fn actual_daemon_authenticates_catalog_reads_and_drains_on_termination() {
             catalog.repositories[0].grant_id.clone(),
             ReadOperation::GraphPage {
                 request: shared_types::GraphPageRequest {
+                    pinned_sha: None,
                     seed_filter: None,
                     cursor: None,
                     limit: 10,

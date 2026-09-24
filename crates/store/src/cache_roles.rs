@@ -229,6 +229,7 @@ pub fn open_gui_cache_store_report(
             let measured = duplicate_for_measurement(&destination_file)?;
             let mut database = crate::db::open_file(destination_file)?;
             validate_identity(&database, &destination_instance)?;
+            crate::db::ensure_cache_schema(&database)?;
             let file_bytes = file_length(&measured)?;
             let compaction = compact_if_fragmented(&mut database, file_bytes)?;
             return Ok((database, compaction));

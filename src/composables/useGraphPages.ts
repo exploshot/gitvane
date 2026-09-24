@@ -1,8 +1,10 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
+import { graphPinFor } from '@/composables/graphPin'
 import { GRAPH_PAGES } from '@/constants/graphPages'
 import { useRepositoryStore } from '@/stores/repository'
+import { isGraphLayout } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type { GraphCursor, GraphPage, JobId } from '@/types/generated/bindings'
 
@@ -18,7 +20,7 @@ export function isGraphPage(value: unknown): value is GraphPage {
   if (value.truncation !== null && value.truncation !== 'nodeBudgetExhausted' && value.truncation !== 'responseSizeBudgetExhausted') return false
   if (value.hasMore !== (value.nextCursor !== null)) return false
   if (value.nextCursor !== null && (!object(value.nextCursor) || value.nextCursor.snapshotId !== value.snapshotId || !token(value.nextCursor.position))) return false
-  return value.nodes.every(node => object(node) && oid(node.sha) && Array.isArray(node.parents) && node.parents.every(oid)
+  return isGraphLayout(value.layout, value.nodes) && value.nodes.every(node => object(node) && oid(node.sha) && Array.isArray(node.parents) && node.parents.every(oid)
     && signature(node.author) && signature(node.committer) && typeof node.summary === 'string' && (node.body === null || typeof node.body === 'string'))
 }
 
@@ -37,7 +39,11 @@ export function useGraphPages() {
   const queryKey = `history-pages-${crypto.randomUUID()}`
   let activeJob: JobId | null = null
   let ownedGraph = repository.commitGraph
-  const scope = () => JSON.stringify([repository.activeTabId, repository.activeTabEpoch, repository.repoPath, repository.loadGeneration, graphSeedFilterFor(repository.repoPath)])
+  const pinnedSha = () => {
+    const pinned = graphPinFor(repository.repoPath)
+    return pinned === null ? null : repository.branches.find(branch => branch.fullName === pinned)?.targetSha ?? null
+  }
+  const scope = () => JSON.stringify([repository.activeTabId, repository.activeTabEpoch, repository.repoPath, repository.loadGeneration, graphSeedFilterFor(repository.repoPath), pinnedSha()])
   let ownedScope = scope()
 
   async function stop(report: boolean): Promise<void> {
@@ -89,7 +95,7 @@ export function useGraphPages() {
         const job: JobId = { queryKey, sequence: ++sequence }
         activeJob = job
         const requestedCursor = cursor.value
-        const result = await commands.getCommitGraphPage(path, { cursor: requestedCursor, limit: GRAPH_PAGES.size, seedFilter: graphSeedFilterFor(path) }, job)
+        const result = await commands.getCommitGraphPage(path, { cursor: requestedCursor, limit: GRAPH_PAGES.size, seedFilter: graphSeedFilterFor(path), pinnedSha: pinnedSha() }, job)
         if (!current()) return false
         activeJob = null
         if (result.status === 'error') { error.value = result.error.message; return false }
@@ -97,6 +103,7 @@ export function useGraphPages() {
         if (!isGraphPage(page) || snapshot !== null && snapshot !== page.snapshotId
           || requestedCursor !== null && page.nextCursor?.position === requestedCursor.position) throw new Error(GRAPH_PAGES.invalid)
         const previous = initialized.value ? repository.commitGraph : []
+        const previousLayout = initialized.value ? repository.commitGraphLayout : []
         if (previous.length + page.nodes.length > GRAPH_PAGES.nodeLimit) throw new Error(GRAPH_PAGES.invalid)
         const ids = new Set(previous.map(node => node.sha))
         for (const node of page.nodes) {
@@ -107,6 +114,7 @@ export function useGraphPages() {
         more.value = page.hasMore; truncated.value = page.truncation !== null
         ownedGraph = markRaw(previous.concat(page.nodes))
         repository.commitGraph = ownedGraph
+        repository.commitGraphLayout = markRaw(previousLayout.concat(page.layout.map((row, index) => ({ ...row, row: previous.length + index }))))
         initialized.value = true
         if (target !== null && ids.has(target)) return true
         if (!page.hasMore) {
@@ -125,11 +133,12 @@ export function useGraphPages() {
       if (run === generation) { busy.value = false; activeJob = null }
     }
   }
-  watch(() => graphSeedFilterFor(repository.repoPath), (filter, previous) => {
-    if ((previous === undefined && filter === null) || JSON.stringify(filter) === JSON.stringify(previous)) return
+  watch(() => JSON.stringify([graphSeedFilterFor(repository.repoPath), pinnedSha()]), (selection, previous) => {
+    if ((previous === undefined && selection === '[null,null]') || selection === previous) return
     reset()
     ownedGraph = markRaw([])
     repository.commitGraph = ownedGraph
+    repository.commitGraphLayout = markRaw([])
     void loadMore()
   }, { flush: 'post', immediate: true })
   function restart(): Promise<boolean> { reset(); return loadMore() }

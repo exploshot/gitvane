@@ -74,13 +74,20 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
             ReadResult::CommitIndexProgress(status),
         ),
         (
-            ReadOperation::CommitRange { snapshot: "snapshot".into(), start: 0, count: 2 },
+            ReadOperation::CommitRange {
+                snapshot: "snapshot".into(),
+                start: 0,
+                count: 2,
+                pinned_sha: None,
+            },
             ReadResult::CommitRange(CommitRange {
                 snapshot: "snapshot".into(),
                 start: 0,
                 nodes: vec![node(1), node(2)],
+                layout: git_engine::layout_commits(&[node(1), node(2)], None),
                 indexed_count: 2,
                 is_complete: true,
+                layout_pending: false,
             }),
         ),
         (
@@ -191,9 +198,14 @@ fn indexed_request_limits_and_unknown_or_duplicate_fields_are_refused() {
     assert_eq!(observed.len(), 7);
     assert!(observed.iter().all(|refused| *refused));
     for snapshot in ["x".repeat(1024), "é".repeat(512)] {
-        ReadOperation::CommitRange { snapshot, start: u64::MAX - 5000, count: 5000 }
-            .validate_indexed_history()
-            .unwrap();
+        ReadOperation::CommitRange {
+            snapshot,
+            start: u64::MAX - 5000,
+            count: 5000,
+            pinned_sha: None,
+        }
+        .validate_indexed_history()
+        .unwrap();
     }
     assert!(ReadOperation::CommitIndexProgress { snapshot: "é".repeat(513) }
         .validate_indexed_history()
@@ -234,8 +246,10 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
                 snapshot: "snapshot".into(),
                 start: 0,
                 nodes: vec![],
+                layout: vec![],
                 indexed_count: 2,
                 is_complete: true,
+                layout_pending: false,
             }),
         ),
         (
@@ -244,8 +258,10 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
                 snapshot: "snapshot".into(),
                 start: 0,
                 nodes: vec![node(1), node(1)],
+                layout: vec![],
                 indexed_count: 2,
                 is_complete: true,
+                layout_pending: false,
             }),
         ),
     ];
@@ -253,6 +269,40 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
         bad.iter().map(|(request, result)| result.validate_indexed_history(request)).collect();
     assert_eq!(observed.len(), 4);
     assert!(observed.iter().all(Result::is_err));
+    let pending = ReadResult::CommitRange(CommitRange {
+        snapshot: "snapshot".into(),
+        start: 0,
+        nodes: vec![],
+        layout: vec![],
+        indexed_count: 2,
+        is_complete: false,
+        layout_pending: true,
+    });
+    pending
+        .validate_indexed_history(&ReadOperation::CommitRange {
+            snapshot: "snapshot".into(),
+            start: 0,
+            count: 2,
+            pinned_sha: Some(node(1).sha),
+        })
+        .expect("pending is a valid range state");
+    let provisional = ReadResult::CommitRange(CommitRange {
+        snapshot: "snapshot".into(),
+        start: 0,
+        nodes: vec![node(1), node(2)],
+        layout: git_engine::layout_commits(&[node(1), node(2)], None),
+        indexed_count: 2,
+        is_complete: false,
+        layout_pending: true,
+    });
+    provisional
+        .validate_indexed_history(&ReadOperation::CommitRange {
+            snapshot: "snapshot".into(),
+            start: 0,
+            count: 2,
+            pinned_sha: Some(node(1).sha),
+        })
+        .expect("covered rows can still have provisional edges");
     let partial = ReadResult::CommitIndexStatus(HistoryIndexStatus {
         snapshot: "snapshot".into(),
         indexed_count: 1,
@@ -265,14 +315,17 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
         snapshot: "snapshot".into(),
         start: 5,
         nodes: vec![],
+        layout: vec![],
         indexed_count: 2,
         is_complete: false,
+        layout_pending: false,
     });
     empty
         .validate_indexed_history(&ReadOperation::CommitRange {
             snapshot: "snapshot".into(),
             start: 5,
             count: 1,
+            pinned_sha: None,
         })
         .unwrap();
     let (hello, mut welcome) = welcome();
@@ -292,8 +345,10 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
             snapshot: "snapshot".into(),
             start: 0,
             nodes: vec![large, node(2)],
+            layout: vec![],
             indexed_count: 2,
             is_complete: true,
+            layout_pending: false,
         }),
     });
     assert!(matches!(
@@ -302,6 +357,44 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
             reason: shared_errors::RemoteProtocolRefusal::FrameTooLarge
         })
     ));
+}
+
+#[test]
+fn remote_range_rejects_forged_parent_rows_and_unrelated_edges() {
+    let (request, result) = cases()
+        .into_iter()
+        .find(|(operation, _)| matches!(operation, ReadOperation::CommitRange { .. }))
+        .expect("range case");
+    let ReadResult::CommitRange(mut range) = result else { panic!("range result") };
+    assert!(range.nodes.len() >= 2);
+    range.nodes[0].parents.push(range.nodes[1].sha.clone());
+    range.layout[0].edges.push(shared_types::GraphLayoutEdge {
+        parent_sha: range.nodes[1].sha.clone(),
+        parent_lane: 0,
+        parent_row: 99,
+    });
+    assert!(ReadResult::CommitRange(range.clone()).validate_indexed_history(&request).is_err());
+    range.layout[0].edges[0].parent_row = 1;
+    range.layout[0].edges[0].parent_sha = node(99).sha;
+    assert!(ReadResult::CommitRange(range).validate_indexed_history(&request).is_err());
+}
+
+#[test]
+fn indexed_range_accepts_canonical_sha256_pin_and_refuses_invalid_pin() {
+    let valid = ReadOperation::CommitRange {
+        snapshot: "snapshot".into(),
+        start: 0,
+        count: 1,
+        pinned_sha: Some("a".repeat(64)),
+    };
+    valid.validate_indexed_history().expect("SHA-256 pin");
+    let invalid = ReadOperation::CommitRange {
+        snapshot: "snapshot".into(),
+        start: 0,
+        count: 1,
+        pinned_sha: Some("g".repeat(64)),
+    };
+    assert!(invalid.validate_indexed_history().is_err());
 }
 
 #[test]
@@ -318,8 +411,10 @@ fn store_byte_limited_prefixes_validate_and_resume_without_losing_indexed_rows()
             value
         })
         .collect();
-    store::append_indexed_commits(&database, "large", "snapshot", 0, &nodes).unwrap();
+    let layout = git_engine::layout_commits(&nodes, None);
+    store::append_indexed_commits(&database, "large", "snapshot", 0, &nodes, &layout, &[]).unwrap();
     store::finish_commit_index(&database, "large", "snapshot").unwrap();
+    assert_eq!(layout.len(), nodes.len());
     let first = store::get_commit_range(&database, "large", "snapshot", 0, POPULATION).unwrap();
     assert!(!first.nodes.is_empty());
     assert!(first.nodes.len() < nodes.len());
@@ -333,6 +428,7 @@ fn store_byte_limited_prefixes_validate_and_resume_without_losing_indexed_rows()
             snapshot: "snapshot".into(),
             start: 0,
             count: POPULATION,
+            pinned_sha: None,
         })
         .unwrap();
     let second = store::get_commit_range(&database, "large", "snapshot", next, POPULATION).unwrap();
@@ -346,6 +442,7 @@ fn store_byte_limited_prefixes_validate_and_resume_without_losing_indexed_rows()
             snapshot: "snapshot".into(),
             start: next,
             count: POPULATION,
+            pinned_sha: None,
         })
         .unwrap();
     let actual: Vec<_> = first

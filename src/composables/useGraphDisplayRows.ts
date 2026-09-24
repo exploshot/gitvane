@@ -1,7 +1,8 @@
-import { computeCommitGraphLayout, countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
+import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import type { CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
-import type { BranchRef, CommitNode } from '@/types/generated/bindings'
+import { COMMIT_GRAPH_INVALID_LAYOUT } from '@/constants/graph'
+import type { BranchRef, CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
 
 export type GraphRevealTarget = { kind: 'commit'; sha: string } | { kind: 'worktree'; path: string }
 
@@ -13,12 +14,12 @@ export function graphDisplayRows(
   commits: readonly CommitNode[],
   refsBySha: ReadonlyMap<string, readonly BranchRef[]>,
   worktrees: readonly GraphWorktree[],
+  layout: readonly GraphLayoutRow[],
   query = '',
-  pinnedSha: string | null = null,
 ): GraphDisplayRow[] {
   const needle = query.trim().toLocaleLowerCase()
   const matches = (values: readonly string[]) => values.some((value) => value.toLocaleLowerCase().includes(needle))
-  const layout = computeCommitGraphLayout(commits, pinnedSha)
+  if (layout.length !== commits.length || layout.some((row, index) => row.sha !== commits[index]?.sha)) throw new RangeError(COMMIT_GRAPH_INVALID_LAYOUT)
   const worktreeLaneStart = countCommitGraphLanes(layout)
   const worktreesByHead = new Map<string, GraphWorktree[]>()
   for (const worktree of worktrees) {
@@ -31,6 +32,7 @@ export function graphDisplayRows(
   const visibleCommitRows = new Map<string, number>()
   commits.forEach((commit, index) => {
     const graph = layout[index]
+    if (graph === undefined) throw new RangeError(COMMIT_GRAPH_INVALID_LAYOUT)
     const attached = worktreesByHead.get(commit.sha) ?? []
     const commitMatches = matches([commit.sha, commit.summary, commit.author.name,
       ...(refsBySha.get(commit.sha) ?? []).map((branch) => branch.name)])

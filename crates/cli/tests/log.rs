@@ -158,7 +158,12 @@ async fn cursor_pagination_produces_disjoint_pages_covering_the_full_history() {
     let mut cursor = None;
     let mut pages = 0u32;
     loop {
-        let request = GraphPageRequest { seed_filter: None, cursor: cursor.clone(), limit: 1 };
+        let request = GraphPageRequest {
+            pinned_sha: None,
+            seed_filter: None,
+            cursor: cursor.clone(),
+            limit: 1,
+        };
         let result = target.read(ReadOperation::GraphPage { request }).await.unwrap();
         let ReadResult::GraphPage(page) = result else {
             unreachable!("expected a graph page result");

@@ -68,7 +68,12 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
         },
         ReadOperation::WorkingFile { path: "sample.txt".into() },
         ReadOperation::GraphPage {
-            request: GraphPageRequest { seed_filter: None, cursor: None, limit: 20 },
+            request: GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: None,
+                limit: 20,
+            },
         },
     ];
     let operation_count = operations.len();

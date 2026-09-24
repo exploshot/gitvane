@@ -138,7 +138,7 @@ async fn graph_session_checkpoint_refuses_inside_capture_before_page_publication
         ReadServices { graph_cache: None, graph_pages: Some(pages.clone()), history_index: None };
     let scheduler = GitScheduler::default();
     let operation = ReadOperation::GraphPage {
-        request: GraphPageRequest { seed_filter: None, cursor: None, limit: 10 },
+        request: GraphPageRequest { pinned_sha: None, seed_filter: None, cursor: None, limit: 10 },
     };
     let baseline = execute_admitted_read(
         ReadAuthority::new(scope.clone(), admission.clone(), HistoryOwner::in_process()),

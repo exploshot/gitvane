@@ -4,7 +4,7 @@ use redb::{TableDefinition, TableHandle};
 use sha2::{Digest, Sha256};
 use shared_types::{RepositoryIdentity, RepositoryIdentityError};
 
-pub const SCHEMA_VERSION: u32 = 13;
+pub const SCHEMA_VERSION: u32 = 14;
 
 pub const SCHEMA_VERSION_KEY: &str = "schema_version";
 
@@ -184,8 +184,6 @@ pub fn durable_table_registry() -> [&'static str; 15] {
     ]
 }
 
-// Optional derived caches have independent layout versions.
-// Durable schema stays compatible.
 pub const COMMIT_INDEX_ROWS: TableDefinition<(&[u8], u64), &[u8]> =
     TableDefinition::new("commit_index_v2");
 pub const COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
@@ -199,6 +197,13 @@ pub const OLD_COMMIT_INDEX_META: TableDefinition<&[u8], &[u8]> =
 
 pub const COMMIT_INDEX_POSITIONS: TableDefinition<(&[u8], &str), u64> =
     TableDefinition::new("commit_index_positions_v2");
+
+pub const COMMIT_INDEX_LAYOUT: TableDefinition<(&[u8], u64), &[u8]> =
+    TableDefinition::new("commit_index_layout_v1");
+pub const COMMIT_INDEX_PIN_LAYOUT: TableDefinition<(&[u8], &[u8]), &[u8]> =
+    TableDefinition::new("commit_index_pin_layout_v1");
+pub const COMMIT_INDEX_PIN_COVERAGE: TableDefinition<(&[u8], &[u8]), u64> =
+    TableDefinition::new("commit_index_pin_coverage_v1");
 
 pub const TRACKER_CONNECTIONS_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("tracker_connections_v1");

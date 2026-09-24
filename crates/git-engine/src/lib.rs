@@ -15,8 +15,10 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
+mod graph_layout;
 mod graph_pages;
 mod history_edit;
+mod incremental_graph_layout;
 mod local_check_worktree;
 mod local_pull_request;
 mod local_pull_request_merge;
@@ -83,8 +85,10 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::get_diff_file_stats;
+pub use graph_layout::layout_commits;
 pub use graph_pages::{GraphPageLimits, GraphPageSession, GraphPageStore};
 pub use history_edit::{apply_history_edit, preview_drop_commit};
+pub use incremental_graph_layout::IncrementalGraphLayout;
 pub use local_check_worktree::{
     create_local_check_worktree, LocalCheckWorktree, LOCAL_CHECK_WORKTREE_ROOT_PREFIX,
 };
@@ -172,7 +176,8 @@ mod history_stream;
 #[cfg(unix)]
 mod history_topology;
 pub use history_stream::{
-    capture_commit_history_snapshot, stream_commit_history, stream_commit_history_with_progress,
+    capture_commit_history_snapshot, stream_commit_history, stream_commit_history_with_membership,
+    stream_commit_history_with_membership_ready, stream_commit_history_with_progress,
     stream_first_parent_history, CommitHistorySnapshot,
 };
 

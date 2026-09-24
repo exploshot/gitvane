@@ -177,6 +177,11 @@ struct Metadata {
     expected_parents: Option<Oid>,
 }
 
+fn contains_metadata(metadata: &HashMap<Oid, Metadata>, sha: &str) -> Result<bool, Error> {
+    let oid = Oid::from_str(sha).map_err(|error| git_err(OPERATION, error))?;
+    Ok(metadata.contains_key(&oid))
+}
+
 pub fn stream_commit_history<C, E>(
     snapshot: &CommitHistorySnapshot,
     batch_size: usize,
@@ -193,14 +198,75 @@ where
 pub fn stream_commit_history_with_progress<C, P, E>(
     snapshot: &CommitHistorySnapshot,
     batch_size: usize,
-    mut checkpoint: C,
-    mut population_ready: P,
+    checkpoint: C,
+    population_ready: P,
     mut emit: E,
 ) -> Result<u64, Error>
 where
     C: FnMut() -> Result<(), Error>,
     P: FnMut(u64) -> Result<(), Error>,
     E: FnMut(u64, &[CommitNode]) -> Result<(), Error>,
+{
+    stream_commit_history_with_membership(
+        snapshot,
+        batch_size,
+        checkpoint,
+        population_ready,
+        |start, nodes, _| emit(start, nodes),
+    )
+}
+
+pub fn stream_commit_history_with_membership<C, P, E>(
+    snapshot: &CommitHistorySnapshot,
+    batch_size: usize,
+    checkpoint: C,
+    population_ready: P,
+    emit: E,
+) -> Result<u64, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    P: FnMut(u64) -> Result<(), Error>,
+    E: FnMut(u64, &[CommitNode], &dyn Fn(&str) -> Result<bool, Error>) -> Result<(), Error>,
+{
+    stream_commit_history_inner(snapshot, batch_size, checkpoint, population_ready, None, emit)
+}
+
+pub fn stream_commit_history_with_membership_ready<C, P, M, E>(
+    snapshot: &CommitHistorySnapshot,
+    batch_size: usize,
+    checkpoint: C,
+    population_ready: P,
+    mut membership_ready: M,
+    emit: E,
+) -> Result<u64, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    P: FnMut(u64) -> Result<(), Error>,
+    M: FnMut(HashSet<String>) -> Result<(), Error>,
+    E: FnMut(u64, &[CommitNode], &dyn Fn(&str) -> Result<bool, Error>) -> Result<(), Error>,
+{
+    stream_commit_history_inner(
+        snapshot,
+        batch_size,
+        checkpoint,
+        population_ready,
+        Some(&mut membership_ready),
+        emit,
+    )
+}
+
+fn stream_commit_history_inner<C, P, E>(
+    snapshot: &CommitHistorySnapshot,
+    batch_size: usize,
+    mut checkpoint: C,
+    mut population_ready: P,
+    mut membership_ready: Option<&mut dyn FnMut(HashSet<String>) -> Result<(), Error>>,
+    mut emit: E,
+) -> Result<u64, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    P: FnMut(u64) -> Result<(), Error>,
+    E: FnMut(u64, &[CommitNode], &dyn Fn(&str) -> Result<bool, Error>) -> Result<(), Error>,
 {
     if batch_size == 0 || batch_size > MAX_BATCH_NODES {
         return Err(invalid(INVALID_BATCH));
@@ -275,6 +341,9 @@ where
         };
     let population = metadata.len();
     checkpoint()?;
+    if let Some(ready) = membership_ready.as_mut() {
+        ready(metadata.keys().map(Oid::to_string).collect())?;
+    }
     population_ready(population as u64)?;
     let mut ready = BinaryHeap::new();
     for (oid, entry) in &metadata {
@@ -318,7 +387,8 @@ where
             && (batch.len() == batch_size || batch_bytes + encoded_size > MAX_BATCH_BYTES)
         {
             checkpoint()?;
-            emit(emitted, &batch)?;
+            let contains = |sha: &str| contains_metadata(&metadata, sha);
+            emit(emitted, &batch, &contains)?;
             emitted =
                 emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(INVALID_ORDER))?;
             batch.clear();
@@ -340,7 +410,8 @@ where
     }
     checkpoint()?;
     if !batch.is_empty() {
-        emit(emitted, &batch)?;
+        let contains = |sha: &str| contains_metadata(&metadata, sha);
+        emit(emitted, &batch, &contains)?;
         emitted = emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(INVALID_ORDER))?;
     }
     if emitted != population as u64 {

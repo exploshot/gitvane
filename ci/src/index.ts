@@ -76,6 +76,8 @@ const DAEMON_RELEASE_CACHE = 'rust-1.98-release'
 const DAEMON_LINT_CACHE = 'rust-1.98-clippy'
 const REMOTE_LIVE_PACKAGE = 'providers-remote'
 const REMOTE_LIVE_COMPILER_ARTIFACT = 'compiler-artifact'
+const E2E_FIXTURE_PACKAGE = 'git-engine'
+const E2E_FIXTURE_BINARY = 'e2e_fixtures'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_POPULATION_HEADERS = 'headers'
 const LANE_POPULATION_GATED = 'gated'
@@ -186,6 +188,14 @@ export class Ci {
     const bundle = builder.withExec(['install', '-D', executablePath, bundlePath])
     await bundle.sync()
     return bundle.file(bundlePath)
+  }
+
+  @func()
+  async e2eFixtureBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<File> {
+    const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', E2E_FIXTURE_PACKAGE, '--bin', E2E_FIXTURE_BINARY])
+      .withExec(['install', '-D', `target/debug/${E2E_FIXTURE_BINARY}`, `/e2e-output/${E2E_FIXTURE_BINARY}`])
+    return builder.file(`/e2e-output/${E2E_FIXTURE_BINARY}`)
   }
 
   @func()

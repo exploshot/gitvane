@@ -426,6 +426,21 @@ remote-live-testbin: gate-lock-acquire
 	chmod +x "$$temporary"; \
 	mv "$$temporary" "$$target"
 
+.PHONY: build-e2e-fixtures
+build-e2e-fixtures: gate-lock-acquire
+	@set -eu; \
+	temporary=; \
+	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
+		if [ -n "$$temporary" ]; then rm -f "$$temporary"; fi; \
+		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	mkdir -p dist/e2e; \
+	temporary=$$(mktemp dist/e2e/.fixture.XXXXXX); \
+	$(DAGGER_RUN) e2e-fixture-bin --source=. export --path="$$temporary"; \
+	test -s "$$temporary"; \
+	chmod +x "$$temporary"; \
+	mv "$$temporary" dist/e2e/e2e_fixtures
+
 .PHONY: remote-vm-up remote-vm-down remote-vm-status
 remote-vm-up:
 	tools/remote-vm/vm up

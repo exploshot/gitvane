@@ -90,6 +90,25 @@ fn worktree_wip_diff_unions_commits_staged_unstaged_and_untracked_with_one_final
 }
 
 #[test]
+fn staged_change_restored_in_workdir_is_omitted() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    write_file(directory.path(), OVERLAP, "base\n");
+    stage(&repo, &[OVERLAP]);
+    let base = commit_all(&repo, "base", None);
+    write_file(directory.path(), OVERLAP, "staged\n");
+    stage(&repo, &[OVERLAP]);
+    write_file(directory.path(), OVERLAP, "base\n");
+    let tree = repo.find_commit(base).unwrap().tree().unwrap();
+    let staged = repo.diff_tree_to_index(Some(&tree), None, None).unwrap();
+    assert!(staged.deltas().count() > 0);
+
+    let path = directory.path().to_str().unwrap();
+    let files = git_engine::get_worktree_wip_diff(path, "HEAD").unwrap();
+    assert!(files.is_empty());
+}
+
+#[test]
 fn unrelated_history_has_a_typed_refusal() {
     let directory = tempfile::tempdir().unwrap();
     let repo = Repository::init(directory.path()).unwrap();

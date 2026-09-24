@@ -5,9 +5,10 @@ use reqwest::{
     Url,
 };
 use shared_errors::{Error, Result};
+use shared_types::provider::ProviderOAuthGrant;
 
 use crate::{
-    contract::identity::{AccountScope, ProviderKind},
+    contract::identity::{AccountScope, Deployment, ProviderKind},
     transport::origin::InstanceOrigin,
 };
 
@@ -231,9 +232,45 @@ fn credential_error(scope: &AccountScope, detail: &str) -> Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthenticationMethod {
     PersonalAccessToken,
-    OAuthAccessToken,
+    OAuthDeviceCode,
+    OAuthAuthorizationCodePkce,
 }
 
-pub fn supported_authentication_methods() -> &'static [AuthenticationMethod] {
-    &[AuthenticationMethod::PersonalAccessToken, AuthenticationMethod::OAuthAccessToken]
+struct AuthenticationPolicy {
+    methods: &'static [AuthenticationMethod],
+    grant: ProviderOAuthGrant,
+}
+
+pub fn supported_authentication_methods(
+    kind: ProviderKind,
+    deployment: Deployment,
+) -> &'static [AuthenticationMethod] {
+    authentication_policy(kind, deployment).methods
+}
+
+pub fn cloud_oauth_grant(kind: ProviderKind) -> ProviderOAuthGrant {
+    authentication_policy(kind, Deployment::Cloud).grant
+}
+
+fn authentication_policy(kind: ProviderKind, deployment: Deployment) -> AuthenticationPolicy {
+    match (kind, deployment) {
+        (ProviderKind::GitHub, Deployment::Cloud) => AuthenticationPolicy {
+            methods: &[
+                AuthenticationMethod::PersonalAccessToken,
+                AuthenticationMethod::OAuthDeviceCode,
+            ],
+            grant: ProviderOAuthGrant::DeviceCode,
+        },
+        (ProviderKind::GitLab, Deployment::Cloud) => AuthenticationPolicy {
+            methods: &[
+                AuthenticationMethod::PersonalAccessToken,
+                AuthenticationMethod::OAuthAuthorizationCodePkce,
+            ],
+            grant: ProviderOAuthGrant::AuthorizationCodePkce,
+        },
+        (_, Deployment::SelfHosted) => AuthenticationPolicy {
+            methods: &[AuthenticationMethod::PersonalAccessToken],
+            grant: ProviderOAuthGrant::None,
+        },
+    }
 }

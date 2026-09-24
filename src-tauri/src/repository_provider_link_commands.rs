@@ -16,7 +16,8 @@ use tauri::State;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
-    admitted_worktree_for_common_directory, run_repository_identity_operation, GitOperationKind,
+    admitted_worktree_for_common_directory, run_persistence_write,
+    run_repository_identity_operation, GitOperationKind,
 };
 use crate::provider_commands::ProviderService;
 use gitvane_core::repository_provider_links::{
@@ -52,7 +53,7 @@ pub async fn resolve_repository_provider_link(
         },
     )
     .await?;
-    resolve_forward_link(store.inner(), discovery).await.map_err(IpcError::from)
+    run_persistence_write(resolve_forward_link(store.inner(), discovery)).await
 }
 
 #[tauri::command]

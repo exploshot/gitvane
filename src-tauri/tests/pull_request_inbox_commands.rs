@@ -10,13 +10,13 @@ use gitvane_core::inbox_filters::{
     list_saved_pr_inbox_filters_impl, reorder_saved_pr_inbox_filters_impl,
     set_pr_inbox_last_used_filter_impl, upsert_saved_pr_inbox_filter_impl,
 };
+use gitvane_core::pull_request_teams::TeamMembershipSource;
 use ngg::provider_commands::ProviderService;
 use ngg::pull_request_inbox_commands::{
     list_pull_request_inbox_with, poll_pull_request_inbox_with, sweep_pull_request_inbox_with,
     InboxAccount, InboxAccountId, PrInboxChangeSink, PullRequestInboxGate, PullRequestInboxSource,
     ReconnectAccount, MIN_PR_INBOX_POLL_SECONDS,
 };
-use ngg::pull_request_teams::TeamMembershipSource;
 use providers::contract::{
     auth::{ApiCredentialStore, ApiToken},
     capability::CapabilityOutcome,

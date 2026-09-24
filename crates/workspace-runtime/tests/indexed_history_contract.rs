@@ -367,9 +367,10 @@ fn remote_range_rejects_forged_parent_rows_and_unrelated_edges() {
         .expect("range case");
     let ReadResult::CommitRange(mut range) = result else { panic!("range result") };
     assert!(range.nodes.len() >= 2);
-    range.nodes[0].parents.push(range.nodes[1].sha.clone());
+    let parent_sha = range.nodes[1].sha.clone();
+    range.nodes[0].parents.push(parent_sha.clone());
     range.layout[0].edges.push(shared_types::GraphLayoutEdge {
-        parent_sha: range.nodes[1].sha.clone(),
+        parent_sha,
         parent_lane: 0,
         parent_row: 99,
     });

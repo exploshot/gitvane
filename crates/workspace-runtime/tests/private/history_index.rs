@@ -750,7 +750,7 @@ async fn retired_worker_blocks_stop_until_joined(shutdown: bool) {
         stopping.recv_timeout(Duration::from_secs(10)).expect("evicted worker stopping");
         let retiring_count =
             service.retiring.lock().expect("retiring entries").values().sum::<usize>();
-        let shutdown_unlocked = service.shutdown_lock.try_lock().map(|guard| drop(guard)).is_ok();
+        let shutdown_unlocked = service.shutdown_lock.try_lock().map(drop).is_ok();
         let (read_finished, read_result) = std::sync::mpsc::channel();
         let read_admission = admission.clone();
         let read_service = &service;
@@ -892,11 +892,11 @@ async fn unpinned_replacement_waits_for_retired_pin_before_reindexing() {
 async fn settled(service: &FixtureService) {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
-        let entries = service.entries.lock().expect("entries");
-        assert!(!entries.is_empty());
-        let finished =
-            entries.values().all(|entry| entry.worker.as_ref().is_none_or(JoinHandle::is_finished));
-        drop(entries);
+        let finished = {
+            let entries = service.entries.lock().expect("entries");
+            assert!(!entries.is_empty());
+            entries.values().all(|entry| entry.worker.as_ref().is_none_or(JoinHandle::is_finished))
+        };
         if finished {
             return;
         }

@@ -59,12 +59,7 @@ describe('useLocalCloneStore startClone', () => {
   })
 
   it('applies a buffered event through the reference read back from the reactive container, so a watcher observes it', async () => {
-    commands.startLocalClone.mockResolvedValue({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
     const store = useLocalCloneStore()
-    store.applyProgressEvent(event({
-      update: { kind: 'finished', value: { type: 'failed', failure: 'destinationConflict', detail: 'buffered before start resolved' } },
-    }))
-
     const observed: string[] = []
     const scope = effectScope()
     scope.run(() => {
@@ -73,7 +68,14 @@ describe('useLocalCloneStore startClone', () => {
     await nextTick()
     expect(observed).toEqual(['absent'])
 
-    await store.startClone(DRAFT)
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startLocalClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const startPromise = store.startClone(DRAFT)
+    store.applyProgressEvent(event({
+      update: { kind: 'finished', value: { type: 'failed', failure: 'destinationConflict', detail: 'buffered before start resolved' } },
+    }))
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    await startPromise
     await nextTick()
 
     expect(observed.at(-1)).toBe('failed')
@@ -167,10 +169,23 @@ describe('useLocalCloneStore applyProgressEvent', () => {
     expect(job?.completedUnits).toBe(6)
   })
 
-  it('buffers an event for an unknown job without creating one', async () => {
+  it('drops an unknown job event when no start is in flight', () => {
     const store = useLocalCloneStore()
     store.applyProgressEvent(event({ jobId: 'no-such-job-exists-x' }))
     expect(store.jobFor('no-such-job-exists-x')).toBeNull()
+    expect(store.pendingEvents).toEqual({})
+  })
+
+  it('clears unmatched buffered events when a start settles', async () => {
+    let resolveStart: (value: { status: 'ok'; data: { jobId: string; destination: string } }) => void = () => {}
+    commands.startLocalClone.mockImplementation(() => new Promise(resolve => { resolveStart = resolve }))
+    const store = useLocalCloneStore()
+    const startPromise = store.startClone(DRAFT)
+    store.applyProgressEvent(event({ jobId: 'different-job' }))
+    expect(Object.keys(store.pendingEvents)).toHaveLength(1)
+    resolveStart({ status: 'ok', data: { jobId: JOB, destination: DRAFT.destination } })
+    await startPromise
+    expect(store.pendingEvents).toEqual({})
   })
 
   it('drops every event after the job reaches a terminal update', async () => {

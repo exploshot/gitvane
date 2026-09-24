@@ -3,6 +3,8 @@ import { clearReviewMark, listReviewMarks, setReviewMark } from '@/api/reviewMar
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
 import type { ReviewAnalysis, ReviewAnalysisScope, ReviewMarkSet, ReviewNodeId, ReviewStack, WorkspaceReview } from '@/types/generated/bindings'
 
+import { errorMessage } from '@/utils/ipcError'
+
 export type ReviewMarkStatus = 'unreviewed' | 'reviewed' | 'olderHead'
 
 const EMPTY_MARKS: ReviewMarkSet = { current: [], olderHead: [] }
@@ -50,7 +52,7 @@ export const useReviewMarksStore = defineStore('reviewMarks', {
         const marks = await listReviewMarks(review, scope)
         if (this.generation === generation) this.marks = marks
       } catch (reason: unknown) {
-        if (this.generation === generation) this.error = reason instanceof Error ? reason.message : REVIEW_DETAIL_PANE_COPY.markFailed
+        if (this.generation === generation) this.error = errorMessage(reason, REVIEW_DETAIL_PANE_COPY.markFailed)
       } finally {
         if (this.generation === generation) this.pending = false
       }
@@ -75,7 +77,7 @@ export const useReviewMarksStore = defineStore('reviewMarks', {
           : await setReviewMark(request)
         if (this.generation === generation) this.marks = marks
       } catch (reason: unknown) {
-        if (this.generation === generation) this.error = reason instanceof Error ? reason.message : REVIEW_DETAIL_PANE_COPY.markFailed
+        if (this.generation === generation) this.error = errorMessage(reason, REVIEW_DETAIL_PANE_COPY.markFailed)
       } finally {
         if (this.generation === generation) this.pending = false
       }

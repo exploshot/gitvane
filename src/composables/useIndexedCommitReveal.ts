@@ -1,5 +1,6 @@
 import { onScopeDispose, watch, type Ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { commands } from '@/types/generated/bindings'
 import { INDEX_RECOVERY_MS } from '@/composables/useIndexedHistory'
 import { INDEX_COPY } from '@/constants/indexedHistory'
@@ -51,7 +52,7 @@ export function useIndexedCommitReveal(
         reveal(index)
       } catch (reason: unknown) {
         if (owned !== generation) return
-        report(reason instanceof Error ? reason.message : INDEX_COPY.indexUnavailable)
+        report(errorMessage(reason, INDEX_COPY.indexUnavailable))
         timer = setTimeout(() => { timer = null; run(locate) }, INDEX_RECOVERY_MS)
       }
     }

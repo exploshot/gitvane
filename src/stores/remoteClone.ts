@@ -1,15 +1,12 @@
 import { defineStore } from 'pinia'
 
+import { applyCloneUpdate, buildCloneRequest, TERMINAL_STATUSES } from '@/stores/cloneShared'
+import { toIpcError } from '@/utils/ipcError'
 import { CLONE_REMOTE_CONNECT_RETURN_INTENT } from '@/constants/clone'
-import {
-  REMOTE_CLONE_DEFAULT_CREDENTIAL_MODE, REMOTE_CLONE_DEFAULT_DEPTH_MODE, REMOTE_CLONE_SCHEMA_VERSION,
-} from '@/constants/remoteClone'
 import { commands } from '@/types/generated/bindings'
-import type { CloneFailure, CloneProgressFrame, CloneStage, IpcError, RemoteCloneRequest } from '@/types/generated/bindings'
+import type { CloneFailure, CloneProgressFrame, CloneStage, IpcError } from '@/types/generated/bindings'
 
 export type CloneJobStatus = 'starting' | 'running' | 'cancelling' | 'succeeded' | 'cancelled' | 'failed'
-
-const TERMINAL_STATUSES: readonly CloneJobStatus[] = ['succeeded', 'cancelled', 'failed']
 
 // see NGG-335: the shape GcCloneProgress.vue renders, shared by the remote
 // (session/incarnation-scoped) and local (single-host) clone job records.
@@ -45,16 +42,6 @@ interface RemoteCloneState {
   remoteConnectReturnIntent: string | null
 }
 
-function buildRequest(draft: CloneDraft): RemoteCloneRequest {
-  return {
-    schemaVersion: REMOTE_CLONE_SCHEMA_VERSION,
-    url: draft.url,
-    destination: draft.destination,
-    credentialMode: REMOTE_CLONE_DEFAULT_CREDENTIAL_MODE,
-    depthMode: REMOTE_CLONE_DEFAULT_DEPTH_MODE,
-  }
-}
-
 export const useRemoteCloneStore = defineStore('remoteClone', {
   state: (): RemoteCloneState => ({ jobs: {}, starting: false, cancelling: {}, startError: null, remoteConnectReturnIntent: null }),
   getters: {
@@ -76,7 +63,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       if (this.starting) return null
       this.starting = true
       try {
-        const result = await commands.startRemoteClone(sessionId, incarnation, buildRequest(draft))
+        const result = await commands.startRemoteClone(sessionId, incarnation, buildCloneRequest(draft))
         if (result.status === 'error') {
           this.startError = result.error
           return null
@@ -89,7 +76,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
         }
         return jobId
       } catch (reason: unknown) {
-        this.startError = { code: 'ipc', message: reason instanceof Error ? reason.message : String(reason) }
+        this.startError = toIpcError(reason, String(reason))
         return null
       } finally {
         this.starting = false
@@ -117,25 +104,7 @@ export const useRemoteCloneStore = defineStore('remoteClone', {
       const sequence = Number(frame.sequence)
       if (!Number.isSafeInteger(sequence) || sequence <= job.lastSequence) return
       job.lastSequence = sequence
-      if (frame.update.kind === 'progress') {
-        job.status = 'running'
-        job.stage = frame.update.value.stage
-        job.completedUnits = frame.update.value.completedUnits
-        job.totalUnits = frame.update.value.totalUnits
-        return
-      }
-      const completion = frame.update.value
-      if (completion.type === 'succeeded') {
-        job.status = 'succeeded'
-        job.headOid = completion.headOid
-        job.destination = completion.destination
-      } else if (completion.type === 'cancelled') {
-        job.status = 'cancelled'
-      } else {
-        job.status = 'failed'
-        job.failure = completion.failure
-        job.failureDetail = completion.detail
-      }
+      applyCloneUpdate(job, frame.update)
     },
   },
 })

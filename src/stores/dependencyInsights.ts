@@ -10,6 +10,8 @@ import type {
   DependencyInsight, DependencyInsightReport, IpcDependencyInsightsRefusal, SyncAdvisoryCorpusRequest,
 } from '@/types/generated/bindings'
 
+import { errorMessage } from '@/utils/ipcError'
+
 export type DependencyViewStatus = keyof typeof DEPENDENCY_STATUS_COPY
 export interface DependencySelection {
   target: api.DependencyRepositoryTarget
@@ -48,7 +50,7 @@ function failed<T>(reason: unknown): DependencyLoad<T> {
   if (refusal === 'privateSourceNotTransmittable' || refusal === 'ecosystemDisabled') status = 'unsupported'
   if (refusal === 'advisoryRecordInvalid' || refusal === 'releasePayloadInvalid'
     || reason instanceof api.DependencyInsightsApiError && reason.ipcError.code === 'validation') status = 'invalid'
-  return { status, data: null, refusal, message: reason instanceof Error ? reason.message : DEPENDENCY_DETAIL_COPY.failed }
+  return { status, data: null, refusal, message: errorMessage(reason, DEPENDENCY_DETAIL_COPY.failed) }
 }
 export function sameDependencyIdentity(left: DependencyIdentity, right: DependencyIdentity): boolean {
   return left.ecosystem === right.ecosystem && left.name === right.name && left.aliasOf === right.aliasOf

@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
+import { errorMessage } from '@/utils/ipcError'
 import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/types/generated/bindings'
@@ -63,11 +64,6 @@ function generateRecordId(): string {
   return crypto.randomUUID().replace(/-/g, '')
 }
 
-function message(error: unknown): string {
-  return error instanceof Error ? error.message : REVIEW_DRAFT_COPY.saveFailed
-}
-
-
 async function resolveLocalRepositoryId(context: WorkspaceReview): Promise<{ id: string | null, error: string | null, repoPath: string | null }> {
   try {
     const resolution = await commands.resolveReviewTabRepository(
@@ -80,7 +76,7 @@ async function resolveLocalRepositoryId(context: WorkspaceReview): Promise<{ id:
     }
     return { id: resolution.data.localRepositoryId, error: null, repoPath: resolution.data.repoPath }
   } catch (err) {
-    return { id: null, error: message(err), repoPath: null }
+    return { id: null, error: errorMessage(err, REVIEW_DRAFT_COPY.saveFailed), repoPath: null }
   }
 }
 
@@ -310,7 +306,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         if (result.status === 'error') { record.error = result.error.message; return false }
         void this.saveDraftNow(id)
         return result.data
-      } catch (error) { record.error = message(error); return false }
+      } catch (error) { record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
     },
     async saveDraftNow(id: string): Promise<boolean> {
       const timer = this.timers[id]
@@ -333,7 +329,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       } catch (error) {
         if (record.saveGeneration !== generation) return true
         record.syncState = 'error'
-        record.error = message(error)
+        record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
         return false
       }
     },
@@ -347,7 +343,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         record.draft = null
         record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced'
         return true
-      } catch (error) { record.error = message(error); return false }
+      } catch (error) { record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
     },
     async submitDraft(id: string, verdict: ReviewDraftVerdictDto, body: string): Promise<boolean> {
       const record = this.records[id]
@@ -394,7 +390,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         }
         return result.data.confirmed
       } catch (error) {
-        record.submitError = message(error)
+        record.submitError = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed)
         record.receipt = { confirmed: false, receiptId: null, detail: REVIEW_DRAFT_COPY.submitUncertain }
         return false
       } finally { record.submitting = false }
@@ -412,7 +408,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         record.receipt = null
         record.submitError = null
         return true
-      } catch (error) { record.error = message(error); return false }
+      } catch (error) { record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
     },
     async confirmSubmission(id: string): Promise<boolean> {
       const record = this.records[id]
@@ -426,7 +422,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
         record.submitError = null
         record.syncState = record.localRepositoryId === null ? 'unavailable' : 'unsynced'
         return true
-      } catch (error) { record.error = message(error); return false }
+      } catch (error) { record.error = errorMessage(error, REVIEW_DRAFT_COPY.saveFailed); return false }
     },
   },
 })

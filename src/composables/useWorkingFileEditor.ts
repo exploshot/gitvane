@@ -1,6 +1,8 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
+import { errorMessage, toIpcError } from '@/utils/ipcError'
+import { isRecord } from '@/composables/validation'
 import { SOURCE_EDIT, SOURCE_EDIT_COPY, SOURCE_UNAVAILABLE_COPY } from '@/constants/sourceEdit'
 import {
   canOpenDraft, discardDraft, draftKey, readDraft, releaseDraft, workingFileDraftCount, writeDraft,
@@ -24,10 +26,6 @@ export type SaveWorkingFile = (
   content: string,
   version: WorkingFileVersion,
 ) => Promise<IpcError | null>
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 export function isWorkingFileVersion(value: unknown): value is WorkingFileVersion {
   return isRecord(value) && typeof value.blobOid === 'string' && OID_PATTERN.test(value.blobOid)
@@ -165,7 +163,7 @@ export function useWorkingFileEditor(
     } catch (reason: unknown) {
       if (request !== generation) return
       phase.value = 'unavailable'
-      error.value = reason instanceof Error ? reason.message : SOURCE_EDIT_COPY.failed
+      error.value = errorMessage(reason, SOURCE_EDIT_COPY.failed)
     }
   }
 
@@ -211,7 +209,7 @@ export function useWorkingFileEditor(
       failure = await save(file, text, current)
       saved = failure === null
     } catch (reason: unknown) {
-      failure = { code: 'ipc', message: reason instanceof Error ? reason.message : SOURCE_EDIT_COPY.failed }
+      failure = toIpcError(reason, SOURCE_EDIT_COPY.failed)
     }
     if (request !== generation) return
     if (saved) {

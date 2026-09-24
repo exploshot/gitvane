@@ -1,6 +1,6 @@
+import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { commands, PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
 import type {
-  IpcError,
   NormalizedPullRequest,
   PrInboxAccountState,
   PrInboxAccountStatus,
@@ -17,7 +17,6 @@ import type {
   PrTeamMembershipUnavailableReason,
   PrQueryState,
   PrReviewDecision,
-  Result,
   SavedPrInboxFilterDto,
   SavedPrInboxFilterInput,
   SavedPrInboxFilterPage,
@@ -39,14 +38,7 @@ export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
 
 // see NGG-329: single seam for inbox IPC; provider-sourced rows are
 // validated here before any store or component reads them.
-export class PullRequestInboxApiError extends Error {
-  readonly ipcError: IpcError
-
-  constructor(ipcError: IpcError) {
-    super(ipcError.message)
-    this.ipcError = ipcError
-  }
-}
+export class PullRequestInboxApiError extends IpcApiError {}
 
 const PULL_REQUEST_STATES = { open: true, merged: true, closed: true, locked: true } as const satisfies Record<PrQueryState, true>
 const REVIEW_DECISIONS = { approved: true, changesRequested: true, reviewRequired: true } as const satisfies Record<PrReviewDecision, true>
@@ -186,45 +178,40 @@ function isLastUsed(value: unknown): value is PrInboxLastUsedFilter {
     && optionalText(value.savedFilterId) && integer(value.updatedAt)
 }
 
-function unwrap<T>(result: Result<T, IpcError>): T {
-  if (result.status === 'error') throw new PullRequestInboxApiError(result.error)
-  return result.data
-}
-
 function validated<T>(value: unknown, guard: (candidate: unknown) => candidate is T): T {
   if (!guard(value)) throw new PullRequestInboxApiError({ code: 'validation', message: PR_INBOX_COPY.invalidPayload })
   return value
 }
 
 export async function sweepPullRequestInbox(): Promise<PrInboxSyncSummary> {
-  return validated(unwrap(await commands.sweepPullRequestInbox()), isSyncSummary)
+  return validated(unwrapIpc(await commands.sweepPullRequestInbox(), PullRequestInboxApiError), isSyncSummary)
 }
 
 export async function pollPullRequestInbox(): Promise<PrInboxPollOutcome> {
-  return validated(unwrap(await commands.pollPullRequestInbox()), isPollOutcome)
+  return validated(unwrapIpc(await commands.pollPullRequestInbox(), PullRequestInboxApiError), isPollOutcome)
 }
 
 export async function listPullRequestInbox(request: PrInboxListRequest): Promise<PrInboxPage> {
-  return validated(unwrap(await commands.listPullRequestInbox(request)), isPrInboxPage)
+  return validated(unwrapIpc(await commands.listPullRequestInbox(request), PullRequestInboxApiError), isPrInboxPage)
 }
 
 export async function listSavedPrInboxFilters(): Promise<SavedPrInboxFilterPage> {
-  return validated(unwrap(await commands.listSavedPrInboxFilters()), isSavedFilterPage)
+  return validated(unwrapIpc(await commands.listSavedPrInboxFilters(), PullRequestInboxApiError), isSavedFilterPage)
 }
 
 export async function upsertSavedPrInboxFilter(filter: SavedPrInboxFilterInput): Promise<SavedPrInboxFilterDto> {
-  return validated(unwrap(await commands.upsertSavedPrInboxFilter(filter)), isSavedFilter)
+  return validated(unwrapIpc(await commands.upsertSavedPrInboxFilter(filter), PullRequestInboxApiError), isSavedFilter)
 }
 
 export async function deleteSavedPrInboxFilter(filterId: string): Promise<void> {
-  unwrap(await commands.deleteSavedPrInboxFilter(filterId))
+  unwrapIpc(await commands.deleteSavedPrInboxFilter(filterId), PullRequestInboxApiError)
 }
 
 export async function getPrInboxLastUsedFilter(): Promise<PrInboxLastUsedFilter | null> {
-  const value = unwrap(await commands.getPrInboxLastUsedFilter())
+  const value = unwrapIpc(await commands.getPrInboxLastUsedFilter(), PullRequestInboxApiError)
   return value === null ? null : validated(value, isLastUsed)
 }
 
 export async function setPrInboxLastUsedFilter(lastUsed: PrInboxLastUsedFilter): Promise<PrInboxLastUsedFilter> {
-  return validated(unwrap(await commands.setPrInboxLastUsedFilter(lastUsed)), isLastUsed)
+  return validated(unwrapIpc(await commands.setPrInboxLastUsedFilter(lastUsed), PullRequestInboxApiError), isLastUsed)
 }

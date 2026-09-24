@@ -62,7 +62,7 @@ describe('branch checkout store action', () => {
     expect(commands.checkoutBranch).toHaveBeenCalledTimes(1)
     expect(commands.checkoutBranch).toHaveBeenCalledWith(repoPath, { target: topic.fullName })
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
-    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, null)
     expect(commands.listBranches).toHaveBeenCalledTimes(1)
     expect(commands.listBranches).toHaveBeenCalledWith(repoPath)
     expect(commands.getRepositoryStatus).toHaveBeenCalledTimes(1)
@@ -222,7 +222,7 @@ describe('branch checkout store action', () => {
     expect(store.selectedSha).toBe(childCommit.sha)
     expect(store.selectedPath).toBe('new-file.ts')
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
-    expect(commands.getCommitGraph).toHaveBeenCalledWith('/new-repo', null)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith('/new-repo', null, null)
   })
 
   it('does not report success when a newer load of the same repository supersedes its reload', async () => {

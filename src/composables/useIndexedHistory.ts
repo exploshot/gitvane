@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch, type Ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
 import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/constants/indexedHistory'
 import { isCommitNodeArray } from '@/stores/repository'
@@ -122,7 +123,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       layoutPending.value = range.layoutPending || (pinnedSha.value !== null && indexedCount.value > requestedIndexCount)
       rangeError.value = null
     } catch (reason: unknown) {
-      if (owned === generation) { layoutPending.value = false; rangeError.value = reason instanceof Error ? reason.message : INDEX_COPY.rangeUnavailable }
+      if (owned === generation) { layoutPending.value = false; rangeError.value = errorMessage(reason, INDEX_COPY.rangeUnavailable) }
     } finally {
       if (owned === generation) {
         busy = false
@@ -183,7 +184,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       schedule()
       if (!value.isComplete) timer = setTimeout(() => { timer = null; void status(owned) }, INDEX_POLL_MS)
     } catch (reason: unknown) {
-      if (owned === generation) { statusError.value = reason instanceof Error ? reason.message : INDEX_COPY.indexUnavailable; retryStatus(owned) }
+      if (owned === generation) { statusError.value = errorMessage(reason, INDEX_COPY.indexUnavailable); retryStatus(owned) }
     }
   }
   function reset(retryFailed: boolean): void {

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, toRef } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { graphPinFor, toggleGraphPin } from '@/composables/graphPin'
 import { graphSeedFilterFor, toggleHiddenGraphRef, toggleSoloGraphRef } from '@/composables/graphSeedFilter'
 import { GRAPH_SEED_FILTER } from '@/constants/graphSeedFilter'
@@ -174,7 +175,7 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'view-changes') remoteReview.openReview('files')
   else if (action === 'review') {
     try { await remoteReview.openBrowser() }
-    catch (reason: unknown) { error.value = reason instanceof Error ? reason.message : branchCopy.failed }
+    catch (reason: unknown) { error.value = errorMessage(reason, branchCopy.failed) }
   }
   else if (action === 'delete-remote') actions.requestRemoteDelete()
   else if (action === 'open-worktree' && props.worktrees[0] !== undefined) emit('inspectWorktree', props.worktrees[0].row.worktree.path)

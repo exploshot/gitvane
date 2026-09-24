@@ -1,3 +1,4 @@
+import { isRecord as record } from '@/composables/validation'
 import type { RemoteRepositoryEvent } from '@/types/generated/bindings'
 
 export const REMOTE_EVENT_NAME = 'remote-repository-event'
@@ -10,9 +11,6 @@ const IDENTIFIER = /^[A-Za-z0-9_-]{16,128}$/
 const DECIMAL = /^[1-9][0-9]{0,19}$/
 export function isRemoteRepository(path: string | null): boolean {
   return path !== null && /^remote:\/\//i.test(path)
-}
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 function keys(value: Record<string, unknown>, expected: string[]): boolean {
   return Object.keys(value).length === expected.length && expected.every(key => Object.hasOwn(value, key))

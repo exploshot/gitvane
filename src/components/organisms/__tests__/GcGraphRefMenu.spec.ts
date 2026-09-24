@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import { childCommit, FIXTURE_NOW_MS, makeBranch, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { GRAPH_REF_MENU_GEOMETRY, GRAPH_REF_MENU_OVERSCAN_ROWS } from '@/constants/graphRefMenu'
+import { GRAPH_WORKSPACE_COPY } from '@/constants/graphWorkspace'
 
 enableAutoUnmount(afterEach)
 const current = { ...makeBranch('current', childCommit.sha), isHead: true }
@@ -25,6 +26,26 @@ beforeEach(() => { setActivePinia(createPinia()); vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
 
 describe('graph ref menu interaction', () => {
+  it('expands a collapsed ref stack on hover without changing the commit row height', async () => {
+    const refs = [current, occupied, available]
+    expect(refs.length).toBeGreaterThan(1)
+    const wrapper = panel(refs)
+    const height = (wrapper.element as HTMLElement).style.height
+    const trigger = wrapper.get(triggerSelector)
+    expect(wrapper.findAll('[data-ref-column] button').length).toBe(1)
+    expect(wrapper.get('[data-ref-column]').text()).toContain(GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - 1))
+    expect(menu()).toBeNull()
+
+    await trigger.trigger('mouseenter')
+    await vi.advanceTimersByTimeAsync(GRAPH_REF_MENU_GEOMETRY.openDelayMs)
+
+    const expanded = [...document.querySelectorAll<HTMLElement>('[data-ref-full-name]')]
+    expect(expanded.length).toBe(refs.length)
+    expect(expanded.map(entry => entry.textContent)).toEqual(refs.map(ref => ref.fullName))
+    expect((wrapper.element as HTMLElement).style.height).toBe(height)
+    expect(wrapper.emitted('select')).toBeUndefined()
+  })
+
   it('keeps zero refs empty, a single ref accessible and all real multiple refs discoverable', async () => {
     const empty = panel([])
     expect(empty.find(triggerSelector).exists()).toBe(false)

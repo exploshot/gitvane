@@ -1,10 +1,9 @@
-use std::fmt::Display;
-
 use bincode::Options;
 use redb::{Database, TableHandle};
 use shared_errors::Error;
 use shared_types::CommitNode;
 
+use crate::error::store_err;
 use crate::schema::COMMIT_GRAPH_CACHE_TABLE;
 
 const CACHE_VALUE_ENCODING_VERSION: u8 = 1;
@@ -17,7 +16,9 @@ pub fn put_commit_graph(
 ) -> Result<(), Error> {
     let repository = crate::schema::cache_repository_prefix(cache_key)?;
     let encoded = encode_commit_graph(nodes)?;
-    let write_txn = database.begin_write().map_err(cache_err("begin_write"))?;
+    let write_txn = database
+        .begin_write()
+        .map_err(store_err("begin_write", COMMIT_GRAPH_CACHE_TABLE.name()))?;
     crate::cache_retention::put(
         &write_txn,
         crate::cache_retention::GRAPH_CACHE_KIND,
@@ -25,7 +26,7 @@ pub fn put_commit_graph(
         cache_key,
         &encoded,
     )?;
-    write_txn.commit().map_err(cache_err("commit"))?;
+    write_txn.commit().map_err(store_err("commit", COMMIT_GRAPH_CACHE_TABLE.name()))?;
     Ok(())
 }
 
@@ -33,9 +34,12 @@ pub fn get_commit_graph(
     database: &Database,
     cache_key: &[u8],
 ) -> Result<Option<Vec<CommitNode>>, Error> {
-    let read_txn = database.begin_read().map_err(cache_err("begin_read"))?;
-    let table = read_txn.open_table(COMMIT_GRAPH_CACHE_TABLE).map_err(cache_err("open_table"))?;
-    match table.get(cache_key).map_err(cache_err("get"))? {
+    let read_txn =
+        database.begin_read().map_err(store_err("begin_read", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    let table = read_txn
+        .open_table(COMMIT_GRAPH_CACHE_TABLE)
+        .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+    match table.get(cache_key).map_err(store_err("get", COMMIT_GRAPH_CACHE_TABLE.name()))? {
         None => Ok(None),
         Some(guard) => decode_commit_graph(guard.value()).map(Some),
     }
@@ -81,12 +85,4 @@ fn decode_commit_graph(bytes: &[u8]) -> Result<Vec<CommitNode>, Error> {
             table: COMMIT_GRAPH_CACHE_TABLE.name().to_string(),
             detail: err.to_string(),
         })
-}
-
-fn cache_err<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
-    move |err| Error::Store {
-        operation,
-        table: COMMIT_GRAPH_CACHE_TABLE.name().to_string(),
-        detail: err.to_string(),
-    }
 }

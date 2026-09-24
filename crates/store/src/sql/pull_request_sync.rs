@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::{failure_columns, DbNewPullRequestSyncState, DbPullRequestSyncState};
+use crate::sql::db_models::{failure_columns, DbPullRequestSyncState};
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::MAX_PULL_REQUEST_PAGE_SIZE;
 use crate::sql::records::{
@@ -260,7 +260,7 @@ pub(crate) fn begin(
             })?;
     } else {
         diesel::insert_into(sync_dsl::pull_request_sync_state)
-            .values(DbNewPullRequestSyncState::from_record(&new_state))
+            .values(DbPullRequestSyncState::from_record(&new_state))
             .execute(conn)
             .map_err(|error| {
                 map_backend_error(BEGIN_REFRESH_OPERATION, PULL_REQUEST_SYNC_STATE_TABLE, error)

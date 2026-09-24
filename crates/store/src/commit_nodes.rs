@@ -1,5 +1,3 @@
-use std::fmt::Display;
-
 use bincode::Options;
 use redb::{Database, ReadableTable, TableHandle};
 use sha2::{Digest, Sha256};
@@ -146,10 +144,6 @@ fn decode(bytes: &[u8]) -> Result<CommitNode, Error> {
         .map_err(node_error("decode"))
 }
 
-fn node_error<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
-    move |error| Error::Store {
-        operation,
-        table: COMMIT_NODE_CACHE_TABLE.name().to_string(),
-        detail: error.to_string(),
-    }
+fn node_error<E: std::fmt::Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
+    crate::error::store_err(operation, COMMIT_NODE_CACHE_TABLE.name())
 }

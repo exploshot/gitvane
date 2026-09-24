@@ -8,6 +8,7 @@ use crate::sql_support::{created_table_names, open_in, scratch, user_table_names
 
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
+const PROVIDER_REPOSITORY_CASE_VERSION: &str = "00000000000033";
 const LOCAL_CHECKS_TABLES: [&str; 2] = ["local_check_definitions", "local_check_runs"];
 const LOCAL_CHECKS_INDEX: &str = "local_check_runs_latest";
 const UP_SQL: &str = include_str!("../migrations/00000000000031_local_checks/up.sql");
@@ -45,6 +46,9 @@ fn local_checks_migration_drops_only_its_own_tables() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    let reverted_case =
+        connection.revert_last_migration(MIGRATIONS).expect("revert provider repository case");
+    assert_eq!(reverted_case.to_string(), PROVIDER_REPOSITORY_CASE_VERSION);
     let reverted_dispatch =
         connection.revert_last_migration(MIGRATIONS).expect("revert dispatch states");
     assert_eq!(reverted_dispatch.to_string(), STEP_DISPATCH_VERSION);
@@ -79,6 +83,9 @@ fn local_checks_migration_drops_only_its_own_tables() {
     let reapplied_dispatch =
         connection.run_next_migration(MIGRATIONS).expect("re-apply dispatch states");
     assert_eq!(reapplied_dispatch.to_string(), STEP_DISPATCH_VERSION);
+    let reapplied_case =
+        connection.run_next_migration(MIGRATIONS).expect("re-apply provider repository case");
+    assert_eq!(reapplied_case.to_string(), PROVIDER_REPOSITORY_CASE_VERSION);
     assert_eq!(user_table_names(&mut connection).len(), before_revert.len());
     for table in LOCAL_CHECKS_TABLES {
         assert_eq!(row_count(&mut connection, table), 0);

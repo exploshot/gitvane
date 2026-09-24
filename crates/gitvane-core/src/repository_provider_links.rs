@@ -257,6 +257,8 @@ pub async fn resolve_forward_link(
 
     let mut unconnected_hosts: Vec<String> = Vec::new();
     let mut candidates: Vec<(store::RecordId, LinkedProviderRepository)> = Vec::new();
+    let mut cached_matches: Vec<(store::ProviderRepositoryRecord, LinkedProviderRepository)> =
+        Vec::new();
     for identity in &identities {
         let lookup_host = store::ProviderHost::parse(&identity.host)?;
         let accounts = store.find_provider_accounts_by_host(lookup_host).await?;
@@ -266,6 +268,14 @@ pub async fn resolve_forward_link(
             }
             continue;
         }
+        let account_ids: Vec<store::RecordId> =
+            accounts.iter().map(|account| account.id.clone()).collect();
+        let cached = store
+            .find_provider_repositories_by_accounts_and_full_path(
+                account_ids,
+                identity.full_path.clone(),
+            )
+            .await?;
         for account in accounts {
             let linked = LinkedProviderRepository {
                 provider_account_id: account.id.as_str().to_string(),
@@ -279,6 +289,17 @@ pub async fn resolve_forward_link(
                 candidates.push((account.id.clone(), linked));
             }
         }
+        for record in cached {
+            if cached_matches.iter().any(|(existing, _)| existing.id == record.id) {
+                continue;
+            }
+            let linked = LinkedProviderRepository {
+                provider_account_id: record.provider_account_id.as_str().to_string(),
+                host: identity.host.clone(),
+                full_path: record.full_path.clone(),
+            };
+            cached_matches.push((record, linked));
+        }
     }
 
     if candidates.is_empty() {
@@ -291,17 +312,6 @@ pub async fn resolve_forward_link(
 
     // see NGG-344: the cache check is mandatory on every path, single
     // candidate included, so an unverified folding never resolves silently.
-    let mut cached_matches: Vec<(store::ProviderRepositoryRecord, LinkedProviderRepository)> =
-        Vec::new();
-    for (account_id, linked) in &candidates {
-        let cached = store
-            .find_provider_repository_by_full_path(account_id.clone(), linked.full_path.clone())
-            .await?;
-        if let Some(record) = cached {
-            cached_matches.push((record, linked.clone()));
-        }
-    }
-
     let resolution = if cached_matches.len() == 1 {
         let (provider_repository, linked) = cached_matches.remove(0);
         persist_forward_link(store, canonical_git_dir, display_name, provider_repository, linked)
@@ -339,18 +349,14 @@ pub async fn resolve_reverse_link(
         return Ok(ReverseRepositoryLinkResolution::UnconnectedHost { host: reported_host });
     }
 
+    let account_ids: Vec<store::RecordId> =
+        accounts.iter().map(|account| account.id.clone()).collect();
+    let linked = store
+        .find_linked_repositories_by_accounts_and_full_path(account_ids, full_path.clone())
+        .await?;
     let mut resolved: Vec<(LinkedProviderRepository, String)> = Vec::new();
-    for account in &accounts {
-        let matching = store
-            .find_provider_repository_by_full_path(account.id.clone(), full_path.clone())
-            .await?;
-        let Some(provider_repository) = matching else { continue };
-        let link = store
-            .find_repository_provider_link_by_provider_repository(provider_repository.id.clone())
-            .await?;
-        let Some(link) = link else { continue };
+    for (provider_repository, link, repository) in linked {
         let local_repository_id = link.local_repository_id.clone();
-        let repository = store.find_repository(link.local_repository_id).await?;
         let Some(repository) = repository else {
             return Err(Error::Store {
                 operation: REVERSE_LINK_OPERATION,
@@ -360,9 +366,9 @@ pub async fn resolve_reverse_link(
         };
         resolved.push((
             LinkedProviderRepository {
-                provider_account_id: account.id.as_str().to_string(),
+                provider_account_id: provider_repository.provider_account_id.as_str().to_string(),
                 host: reported_host.clone(),
-                full_path: full_path.clone(),
+                full_path: provider_repository.full_path.clone(),
             },
             repository.canonical_git_dir.as_str().to_string(),
         ));

@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use diesel::prelude::*;
 use shared_errors::{Error, Result, SavedPrViewRejection};
 use shared_types::{
@@ -81,6 +83,8 @@ const UPSERT_LOCAL_PULL_REQUEST_PROJECTION_OPERATION: &str =
     "store_upsert_local_pull_request_projection";
 const DELETE_LOCAL_PULL_REQUEST_PROJECTION_OPERATION: &str =
     "store_delete_local_pull_request_projection";
+const AMBIGUOUS_PROVIDER_REPOSITORY_PATH: &str =
+    "provider repository path matches multiple rows in one account";
 
 pub fn upsert_local_pull_request_projection(
     connection: &mut SqliteConnection,
@@ -398,6 +402,52 @@ pub fn find_provider_repository_by_full_path(
         provider_account_id,
         full_path,
     )
+}
+
+pub fn find_provider_repositories_by_accounts_and_full_path(
+    connection: &mut SqliteConnection,
+    provider_account_ids: &[RecordId],
+    full_path: &str,
+) -> Result<Vec<ProviderRepositoryRecord>> {
+    ProviderRepositoryRepository::find_by_accounts_and_full_path(
+        connection,
+        provider_account_ids,
+        full_path,
+    )
+}
+
+pub fn find_linked_repositories_by_accounts_and_full_path(
+    connection: &mut SqliteConnection,
+    provider_account_ids: &[RecordId],
+    full_path: &str,
+) -> Result<Vec<(ProviderRepositoryRecord, RepositoryProviderLinkRecord, Option<RepositoryRecord>)>>
+{
+    let provider_repositories = find_provider_repositories_by_accounts_and_full_path(
+        connection,
+        provider_account_ids,
+        full_path,
+    )?;
+    let mut matched_accounts = HashSet::new();
+    for provider_repository in &provider_repositories {
+        if !matched_accounts.insert(&provider_repository.provider_account_id) {
+            return Err(Error::Validation {
+                reason: AMBIGUOUS_PROVIDER_REPOSITORY_PATH.to_string(),
+            });
+        }
+    }
+    let mut linked = Vec::new();
+    for provider_repository in provider_repositories {
+        let Some(link) = find_repository_provider_link_by_provider_repository(
+            connection,
+            &provider_repository.id,
+        )?
+        else {
+            continue;
+        };
+        let local_repository = find_repository(connection, &link.local_repository_id)?;
+        linked.push((provider_repository, link, local_repository));
+    }
+    Ok(linked)
 }
 
 pub fn find_provider_repository_by_remote_id(

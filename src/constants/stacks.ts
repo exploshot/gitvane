@@ -397,6 +397,7 @@ export const STACK_COPY = {
   importPreviewUnimportable: (count: number) => `${count} branch${count === 1 ? '' : 'es'} cannot be imported`,
   importPreviewBindingHints: (count: number) => `${count} pull request binding${count === 1 ? '' : 's'} detected`,
   importPreviewBindingHint: (branch: string, changeRequestNumber: number) => `${branch} → #${changeRequestNumber}`,
+  importUnverifiedBindingHints: (count: number) => `${count} pull request hint${count === 1 ? '' : 's'} could not be verified and remain unbound.`,
   importPreviewMembershipChoice: 'This branch is already in a GitVane stack. Choose which membership to keep.',
   importPreviewFrozen: (count: number) => `${count} branch${count === 1 ? '' : 'es'} frozen by the foreign tool`,
   importConfirm: 'Import',

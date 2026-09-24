@@ -136,6 +136,7 @@ interface StackRepoState {
   importError: IpcError | null
   showHandoffNotice: boolean
   handoffTool: ForeignStackTool | null
+  unverifiedImportHintCount: number
 }
 
 function initialRepoState(): StackRepoState {
@@ -157,7 +158,7 @@ function initialRepoState(): StackRepoState {
     upstreamMergeReparentBusy: false, upstreamMergeReparentError: null, upstreamMergeReparentedEdge: null,
     importDetection: { kind: 'none' }, importDismissed: false, dismissedImportDigest: null,
     importReoffered: false, importBusy: false, importError: null,
-    showHandoffNotice: false, handoffTool: null,
+    showHandoffNotice: false, handoffTool: null, unverifiedImportHintCount: 0,
   }
 }
 
@@ -923,6 +924,7 @@ export const useStacksStore = defineStore('stacks', {
         }
         state.showHandoffNotice = true
         state.handoffTool = tool
+        state.unverifiedImportHintCount = result.data.unverifiedBindingHints.length
         state.importDetection = { kind: 'none' }
         state.importReoffered = false
         await this.load(repoPath)

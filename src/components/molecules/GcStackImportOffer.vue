@@ -74,7 +74,12 @@ function dismissHandoff(): void {
 
 <template>
   <div v-if="state?.showHandoffNotice === true" role="status" data-ui="stacks.import-handoff" class="flex items-center gap-gc-8 border-b border-bd bg-passed px-gc-12 py-gc-8">
-    <p class="min-w-0 flex-1 text-gc-12_5 text-tx">{{ STACK_COPY.importHandoff(state.handoffTool !== null ? FOREIGN_STACK_TOOL_LABELS[state.handoffTool] : '') }}</p>
+    <div class="min-w-0 flex-1 text-gc-12_5 text-tx">
+      <p>{{ STACK_COPY.importHandoff(state.handoffTool !== null ? FOREIGN_STACK_TOOL_LABELS[state.handoffTool] : '') }}</p>
+      <p v-if="state.unverifiedImportHintCount > 0" data-stack-import-unverified-hints>
+        {{ STACK_COPY.importUnverifiedBindingHints(state.unverifiedImportHintCount) }}
+      </p>
+    </div>
     <GcButton data-stack-dismiss-handoff @click="dismissHandoff">{{ STACK_COPY.importOfferDismiss }}</GcButton>
   </div>
 

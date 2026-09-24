@@ -1230,6 +1230,7 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
             tool,
             preview.clone(),
             vec![stale],
+            Vec::new(),
         )
         .await
         .unwrap_err();
@@ -1253,6 +1254,7 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
             tool,
             preview.clone(),
             vec![keep_existing],
+            Vec::new(),
         )
         .await
         .unwrap();

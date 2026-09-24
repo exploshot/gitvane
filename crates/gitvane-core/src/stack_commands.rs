@@ -14,6 +14,8 @@ use shared_types::{
     StackReconciliation, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
 };
 
+use crate::stack_import_binding::{bind_import_hints, StackImportProviderObservation};
+
 pub struct StackServices {
     pub stack_import_record_for: fn(&Stack) -> Option<store::StackImportRecord>,
     pub stack_to_stored: fn(&Stack, i64, i64) -> shared_errors::Result<store::StackRecord>,
@@ -786,6 +788,7 @@ pub fn confirm_stack_import_impl(
     tool: ForeignStackTool,
     preview: StackImportPreview,
     choices: Vec<StackMembershipChoice>,
+    observations: Vec<StackImportProviderObservation>,
 ) -> shared_errors::Result<StackImportOutcome> {
     let StackExecutionScope { services, store, canonical } = scope;
     let workspace = restack_workspace(&canonical)?;
@@ -796,13 +799,18 @@ pub fn confirm_stack_import_impl(
         repository_identity: &workspace.repository_identity,
     };
     let imported_at = now_unix_ms()?;
-    let plan = git_engine::confirm_foreign_stack_import(
+    let mut plan = git_engine::confirm_foreign_stack_import(
         &request,
         &existing_stacks,
         &preview,
         &choices,
         imported_at,
     )?;
+    let unverified_binding_hints =
+        bind_import_hints(&mut plan, &preview.binding_hints, &observations);
+    for stack in &plan.imported_stacks {
+        validated_stack(&workspace.repo_path, stack)?;
+    }
     let application = stack_import_application(
         services,
         &store,
@@ -818,6 +826,7 @@ pub fn confirm_stack_import_impl(
         imported_stacks: plan.imported_stacks,
         rewritten_stacks: plan.rewritten_existing_stacks,
         removed_stack_ids: plan.emptied_existing_stack_ids,
+        unverified_binding_hints,
     })
 }
 

@@ -2,6 +2,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gitvane_core::stack_commands::{StackExecutionScope, StackServices};
+use gitvane_core::stack_import_binding::{
+    import_provider_observations, validate_import_preview_hints, ImportProviderFuture,
+    StackImportProviderAccount, StackImportProviderObservation, StackImportProviderRepository,
+    StackImportProviderSource,
+};
+use providers::contract::dto::ChangeRequest;
+use providers::contract::identity::{RepositoryIdentity, RepositoryLocator};
 use shared_errors::Error;
 use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
@@ -26,6 +33,53 @@ use crate::stack_convert::{
 use crate::stack_journal::SqlStackOperationJournal;
 
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
+impl StackImportProviderSource for ProviderService {
+    fn accounts(&self) -> ImportProviderFuture<'_, Vec<StackImportProviderAccount>> {
+        Box::pin(async move {
+            let listing = ProviderService::accounts(self).await?;
+            let mut accounts = Vec::new();
+            for account in listing.accounts {
+                let connection = self.connection(&account.connection_id).await?;
+                accounts.push(StackImportProviderAccount {
+                    connection_id: account.connection_id,
+                    provider: account.kind,
+                    account_id: account.provider_account_id,
+                    host: connection.adapter.scope().instance().web_origin().host().to_string(),
+                });
+            }
+            Ok(accounts)
+        })
+    }
+
+    fn repository<'a>(
+        &'a self,
+        connection_id: &'a str,
+        locator: &'a RepositoryLocator,
+    ) -> ImportProviderFuture<'a, StackImportProviderRepository> {
+        Box::pin(async move {
+            let connection = self.connection(connection_id).await?;
+            let summary = connection.adapter.repository(locator).await?;
+            let identity = RepositoryIdentity::new(
+                connection.adapter.scope().clone(),
+                summary.remote_id.clone(),
+                locator.clone(),
+            );
+            Ok(StackImportProviderRepository { identity, summary })
+        })
+    }
+
+    fn request<'a>(
+        &'a self,
+        connection_id: &'a str,
+        identity: &'a RepositoryIdentity,
+        number: u64,
+    ) -> ImportProviderFuture<'a, ChangeRequest> {
+        Box::pin(async move {
+            let connection = self.connection(connection_id).await?;
+            connection.adapter.request(identity, number).await
+        })
+    }
+}
 
 fn stack_store(window: &tauri::Window) -> Result<Arc<store::SqlStore>, IpcError> {
     window
@@ -419,6 +473,7 @@ pub async fn confirm_stack_import_impl(
     tool: ForeignStackTool,
     preview: StackImportPreview,
     choices: Vec<StackMembershipChoice>,
+    observations: Vec<StackImportProviderObservation>,
 ) -> Result<StackImportOutcome, IpcError> {
     dispatch::run_repository_stack_mutation(
         None,
@@ -430,6 +485,7 @@ pub async fn confirm_stack_import_impl(
                 tool,
                 preview,
                 choices,
+                observations,
             )
         },
     )
@@ -887,8 +943,26 @@ pub async fn confirm_stack_import(
     preview: StackImportPreview,
     choices: Vec<StackMembershipChoice>,
     store: State<'_, Arc<store::SqlStore>>,
+    provider: State<'_, Arc<ProviderService>>,
 ) -> Result<StackImportOutcome, IpcError> {
-    confirm_stack_import_impl(store.inner().clone(), repo_path, tool, preview, choices).await
+    validate_import_preview_hints(tool, &preview)?;
+    let target = repo_path.clone();
+    let remotes =
+        dispatch::run_repository_operation(repo_path.clone(), GitOperationKind::Read, move || {
+            git_engine::list_remotes(&target)
+        })
+        .await?;
+    let observations =
+        import_provider_observations(provider.inner().as_ref(), &remotes, tool, &preview).await?;
+    confirm_stack_import_impl(
+        store.inner().clone(),
+        repo_path,
+        tool,
+        preview,
+        choices,
+        observations,
+    )
+    .await
 }
 
 #[tauri::command]

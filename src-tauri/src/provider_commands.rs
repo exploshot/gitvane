@@ -199,7 +199,7 @@ impl Adapter {
             Self::GitLab(adapter) => adapter.save_credential(credentials),
         }
     }
-    async fn repository(
+    pub(crate) async fn repository(
         &self,
         locator: &identity::RepositoryLocator,
     ) -> Result<domain::RepositorySummary, Error> {

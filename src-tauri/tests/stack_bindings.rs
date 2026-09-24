@@ -189,8 +189,14 @@ fn stack_contract_exports_camel_case_dag_types_once() {
                 "importedStacks: Stack[]",
                 "rewrittenStacks: Stack[]",
                 "removedStackIds: StackId[]",
+                "unverifiedBindingHints: StackImportBindingHint[]",
             ],
-            &["imported_stacks", "rewritten_stacks", "removed_stack_ids"],
+            &[
+                "imported_stacks",
+                "rewritten_stacks",
+                "removed_stack_ids",
+                "unverified_binding_hints",
+            ],
         ),
         (
             "Stack",

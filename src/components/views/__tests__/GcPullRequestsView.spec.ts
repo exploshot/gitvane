@@ -83,4 +83,14 @@ describe('GcPullRequestsView', () => {
     await rows.at(0)?.trigger('click')
     expect(useShellStore().activeView).toBe('review')
   })
+
+  it('gives the inbox a single native scroll owner instead of a second one on the content wrapper', async () => {
+    const wrapper = mount(GcPullRequestsView)
+    await flushPromises()
+    const content = wrapper.get('[data-ui="provider.content"]')
+    expect(content.attributes('style')).toContain('overflow: hidden')
+    const scrollers = wrapper.findAll('.overflow-y-auto')
+    expect(scrollers).toHaveLength(1)
+    expect(scrollers.at(0)?.attributes('data-ui')).toBe('pr-inbox.scroll')
+  })
 })

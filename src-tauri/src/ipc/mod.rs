@@ -1826,12 +1826,13 @@ async fn recover_repository_operation_count(
         gitvane_core::stack_commands::list_recoverable_stack_operation_candidates_impl(
             &crate::stack_commands::STACK_SERVICES,
             sql_store,
-            identity_path.clone(),
+            identity_path,
         )
         .await?;
+    let working_directory = std::path::PathBuf::from(&canonical_path);
     let recoverable = run_repository_operation(canonical_path, GitOperationKind::Read, move || {
         gitvane_core::stack_commands::filter_recoverable_stack_operations_impl(
-            &identity_path,
+            &working_directory,
             candidates,
         )
     })

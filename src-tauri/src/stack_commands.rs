@@ -338,13 +338,14 @@ pub async fn list_recoverable_stack_operations_impl(
         gitvane_core::stack_commands::list_recoverable_stack_operation_candidates_impl(
             &STACK_SERVICES,
             store,
-            identity_path.clone(),
+            identity_path,
         )
         .await
         .map_err(stack_read_error)?;
+    let working_directory = PathBuf::from(&dispatch_path);
     dispatch::run_repository_operation(dispatch_path, GitOperationKind::Read, move || {
         gitvane_core::stack_commands::filter_recoverable_stack_operations_impl(
-            &identity_path,
+            &working_directory,
             candidates,
         )
     })

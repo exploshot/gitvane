@@ -1179,19 +1179,18 @@ pub async fn list_recoverable_stack_operation_candidates_impl(
 }
 
 pub fn filter_recoverable_stack_operations_impl(
-    identity_path: &Path,
+    working_directory: &Path,
     candidates: Vec<StackRecoveryCandidate>,
 ) -> shared_errors::Result<Vec<StackOperation>> {
-    let repo_path = path_to_utf8_owned(identity_path)?;
-    let worktree_root = identity_path.join(STACK_RESTACK_WORKTREE_DIR_NAME);
+    let workspace = restack_workspace(working_directory)?;
     let mut operations = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let operation = candidate.operation;
         if matches!(&operation.state, StackOperationState::Aborted)
             && (operation.kind != StackOperationKind::Restack
                 || !git_engine::has_abort_residue(
-                    &repo_path,
-                    &worktree_root,
+                    &workspace.repo_path,
+                    &workspace.worktree_root,
                     &operation.id,
                     &candidate.branch_names,
                 )?)

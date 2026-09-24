@@ -396,6 +396,23 @@ fn remove_worktree_with_branch_refuses_a_locked_worktree() {
 }
 
 #[test]
+fn listing_survives_a_locked_worktree_with_a_deleted_directory() {
+    let fixture = build_fixture("locked-deleted-listing");
+    let worktree_path = add_feature_worktree(&fixture);
+    git_engine::set_worktree_lock(
+        repo_path(&fixture),
+        &lock_request(&worktree_path, true, Some(LOCK_REASON)),
+    )
+    .expect("worktree must lock");
+    std::fs::remove_dir_all(&worktree_path).expect("linked directory must be removable");
+
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("listing must succeed");
+
+    assert_population(listed.len(), EXPECTED_PRIMARY_WORKTREE_COUNT, "available worktrees");
+    assert!(listed.iter().all(|worktree| worktree.path != worktree_path));
+}
+
+#[test]
 fn remove_worktree_with_branch_refuses_an_unmerged_branch() {
     let fixture = build_fixture("remove-unmerged");
     let worktree_path = add_feature_worktree(&fixture);

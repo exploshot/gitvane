@@ -73,6 +73,18 @@ fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
             .map_err(|err| git_err(LIST_OPERATION, err))?
             .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
+        let locked = matches!(
+            worktree.is_locked().map_err(|err| git_err(LIST_OPERATION, err))?,
+            WorktreeLockStatus::Locked(_)
+        );
+        let missing = match std::fs::symlink_metadata(worktree.path()) {
+            Ok(_) => false,
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
+            Err(err) => return Err(worktree_err(LIST_OPERATION, &err.to_string())),
+        };
+        if locked && missing {
+            continue;
+        }
         push_worktree_record(&mut linked, repo, &worktree)?;
     }
     linked.sort_by(|left, right| worktree_sort_key(left).cmp(&worktree_sort_key(right)));

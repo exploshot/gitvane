@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import type { Pinia } from 'pinia'
@@ -857,6 +859,9 @@ describe('GcStackPanel', () => {
   })
 
   it('offers abort for a running operation that has no pause to continue', async () => {
+    const source = readFileSync(resolve(process.cwd(), 'crates/git-engine/src/stack_restack/mod.rs'), 'utf8')
+    const abortBody = source.split('pub fn abort_restack')[1]?.split('pub trait StackOperationsInFlight')[0]
+    expect(abortBody).toContain('delete_abort_refs(&session.repository, &session.operation.id, &originals)?')
     const stack = diamondStackFixture()
     const running = stackOperationFixture({ state: { kind: 'running' } })
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))

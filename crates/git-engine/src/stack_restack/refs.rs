@@ -16,6 +16,9 @@ pub const STACK_RESTACK_PICK_REF_PREFIX: &str = "refs/ngg/stack-pick/";
 pub const STACK_RESTACK_BASE_REF_PREFIX: &str = "refs/ngg/stack-base/";
 pub const STACK_RESTACK_SECONDARY_REF_PREFIX: &str = "refs/ngg/stack-secondary/";
 pub const STACK_RESTACK_RESTORE_REF_PREFIX: &str = "refs/ngg/stack-restore/";
+const STACK_REPAUSE_PICK_REF_PREFIX: &str = "refs/ngg/stack-repause-pick/";
+const STACK_REPAUSE_BASE_REF_PREFIX: &str = "refs/ngg/stack-repause-base/";
+const STACK_REPAUSE_SECONDARY_REF_PREFIX: &str = "refs/ngg/stack-repause-secondary/";
 pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
@@ -155,6 +158,33 @@ pub(super) fn delete_backups(
     transaction.commit().map_err(|err| git_err(OPERATION, err))
 }
 
+pub(super) fn delete_abort_refs(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    originals: &[(String, Oid)],
+) -> Result<(), Error> {
+    let mut names: Vec<String> = originals
+        .iter()
+        .map(|(branch_name, _)| checked_ref_name(backup_ref(operation_id, branch_name)))
+        .collect::<Result<_, _>>()?;
+    names.extend(
+        refs_under(repository, &restore_scope(operation_id))?.into_iter().map(|(name, _)| name),
+    );
+    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    for name in &names {
+        transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
+    }
+    for (branch_name, original) in originals {
+        require_tip(repository, branch_name, *original)?;
+    }
+    for name in &names {
+        if ref_tip(repository, name)?.is_some() {
+            transaction.remove(name).map_err(|err| git_err(OPERATION, err))?;
+        }
+    }
+    transaction.commit().map_err(|err| git_err(OPERATION, err))
+}
+
 pub(super) fn move_branches(repository: &Repository, moves: &[BranchMove]) -> Result<(), Error> {
     if moves.is_empty() {
         return Ok(());
@@ -212,6 +242,81 @@ pub(super) fn write_pause_site(
     transaction.commit().map_err(|err| git_err(OPERATION, err))
 }
 
+fn repause_ref(prefix: &str, operation_id: &StackOperationId, branch_name: &str) -> String {
+    format!("{prefix}{}/{branch_name}", operation_id.as_str())
+}
+
+pub(super) fn repause_intent(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    branch_name: &str,
+) -> Result<Option<(Oid, Oid, Option<Oid>)>, Error> {
+    let pick = ref_tip(
+        repository,
+        &repause_ref(STACK_REPAUSE_PICK_REF_PREFIX, operation_id, branch_name),
+    )?;
+    let base = ref_tip(
+        repository,
+        &repause_ref(STACK_REPAUSE_BASE_REF_PREFIX, operation_id, branch_name),
+    )?;
+    let secondary = ref_tip(
+        repository,
+        &repause_ref(STACK_REPAUSE_SECONDARY_REF_PREFIX, operation_id, branch_name),
+    )?;
+    match (pick, base) {
+        (Some(pick), Some(base)) => Ok(Some((pick, base, secondary))),
+        (None, None) if secondary.is_none() => Ok(None),
+        _ => Err(Error::Validation { reason: PAUSE_INTENT_INCOMPLETE.to_string() }),
+    }
+}
+
+const PAUSE_INTENT_INCOMPLETE: &str = "re-pause intent has incomplete refs";
+
+pub(super) fn write_repause_intent(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    branch_name: &str,
+    picked: Oid,
+    base: Oid,
+    secondary_tip: Option<Oid>,
+) -> Result<(), Error> {
+    let mut targets = vec![
+        (repause_ref(STACK_REPAUSE_PICK_REF_PREFIX, operation_id, branch_name), picked),
+        (repause_ref(STACK_REPAUSE_BASE_REF_PREFIX, operation_id, branch_name), base),
+    ];
+    if let Some(secondary) = secondary_tip {
+        targets.push((
+            repause_ref(STACK_REPAUSE_SECONDARY_REF_PREFIX, operation_id, branch_name),
+            secondary,
+        ));
+    }
+    let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
+    for (name, _) in &targets {
+        transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
+    }
+    for (name, target) in &targets {
+        transaction
+            .set_target(name, *target, None, REFLOG_MESSAGE)
+            .map_err(|err| git_err(OPERATION, err))?;
+    }
+    transaction.commit().map_err(|err| git_err(OPERATION, err))
+}
+
+pub(super) fn delete_repause_intent(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    branch_name: &str,
+) -> Result<(), Error> {
+    for prefix in [
+        STACK_REPAUSE_PICK_REF_PREFIX,
+        STACK_REPAUSE_BASE_REF_PREFIX,
+        STACK_REPAUSE_SECONDARY_REF_PREFIX,
+    ] {
+        delete_ref(repository, &repause_ref(prefix, operation_id, branch_name))?;
+    }
+    Ok(())
+}
+
 pub(super) fn delete_ref(repository: &Repository, ref_name: &str) -> Result<(), Error> {
     match repository.find_reference(ref_name) {
         Ok(mut reference) => reference.delete().map_err(|err| git_err(OPERATION, err)),
@@ -241,6 +346,9 @@ pub(super) fn checked_out_branches(
 
 pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
     for checkout in checkouts {
+        if checkout.prunable {
+            continue;
+        }
         let repository =
             Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
         let mut options = StatusOptions::new();
@@ -259,6 +367,9 @@ pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<
 
 pub(super) fn refresh_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
     for checkout in checkouts {
+        if checkout.prunable {
+            continue;
+        }
         let repository =
             Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
         force_checkout_head(&repository)?;
@@ -341,8 +452,19 @@ pub(crate) fn stale_checkouts_refreshable(
     };
     let caller_path = canonical_workdir(caller_workdir)?;
     for checkout in stale {
-        if refreshable_checkout(&caller_path, checkout)?.is_none() {
+        let Some((repository, _)) = refreshable_checkout(&caller_path, checkout)? else {
             return Ok(false);
+        };
+        match refuse_untracked_target_collisions(
+            &repository,
+            &checkout.branch_name,
+            &checkout.worktree_path,
+        ) {
+            Ok(()) => {}
+            Err(Error::Stack {
+                reason: StackRejection::StackCheckoutRefreshUntrackedCollision { .. },
+            }) => return Ok(false),
+            Err(error) => return Err(error),
         }
     }
     Ok(true)

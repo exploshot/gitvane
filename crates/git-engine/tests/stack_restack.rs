@@ -2314,6 +2314,34 @@ fn abort_restores_every_ref_and_removes_backups_and_pause_worktrees() {
 }
 
 #[test]
+fn abort_keeps_restore_and_backup_refs_when_cleanup_cannot_lock_every_ref() {
+    let scenario = conflicted_tree_scenario("restack-abort-locked-backup");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let originals: Vec<_> = scenario.originals.iter().cloned().collect();
+    assert!(originals.len() >= 2);
+    for (branch_name, original) in &originals {
+        scenario.repo().reference(&restore_name(branch_name), *original, true, REF_LOG).unwrap();
+    }
+    let backups = restack_backups(scenario.repo());
+    assert!(!backups.is_empty());
+    let locked = backups.last().unwrap();
+    let lock_path = scenario.repo().path().join(format!("{locked}.lock"));
+    std::fs::create_dir_all(lock_path.parent().unwrap()).unwrap();
+    std::fs::write(&lock_path, b"held").unwrap();
+
+    let refused = run_abort(&scenario, &operation, &mut journal);
+
+    assert!(refused.is_err());
+    assert_eq!(restack_backups(scenario.repo()), backups);
+    assert_eq!(restore_points(scenario.repo()).len(), originals.len());
+    std::fs::remove_file(&lock_path).unwrap();
+    let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    assert_no_restack_residue(&scenario, &[]);
+}
+
+#[test]
 fn a_failed_journal_append_keeps_the_pause_and_refs_so_continue_can_retry() {
     let scenario = conflicted_tree_scenario("restack-append-fault");
     let mut journal = RecordingJournal::default();
@@ -2707,6 +2735,55 @@ fn continue_re_pauses_on_a_later_commit_of_a_multi_commit_branch() {
     assert_eq!(file_at(repo, first, TRACKED_FILE), RESOLVED_CONTENT);
     assert_eq!(file_at(repo, b, TRACKED_FILE), SECOND_CONTENT);
     assert_eq!(parent_of(repo, tip(repo, BRANCH_D)), b);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn continue_recovers_a_repause_after_head_moves_before_pause_refs_change() {
+    let scenario = scenario("restack-repause-head-interruption", &TREE_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        let first = branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
+        let b = branch_file_commit(repo, BRANCH_B, first, TRACKED_FILE, SECOND_CONTENT);
+        branch_commit(repo, BRANCH_C, a);
+        branch_commit(repo, BRANCH_D, b);
+    });
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let old_base = scenario
+        .repo()
+        .refname_to_id(&format!("{STACK_RESTACK_BASE_REF_PREFIX}{OPERATION_ID}/{BRANCH_B}"))
+        .unwrap();
+    let old_pick = scenario
+        .repo()
+        .refname_to_id(&format!("{STACK_RESTACK_PICK_REF_PREFIX}{OPERATION_ID}/{BRANCH_B}"))
+        .unwrap();
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    let repaused = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+    let new_base = scenario
+        .repo()
+        .refname_to_id(&format!("{STACK_RESTACK_BASE_REF_PREFIX}{OPERATION_ID}/{BRANCH_B}"))
+        .unwrap();
+    let new_pick = scenario
+        .repo()
+        .refname_to_id(&format!("{STACK_RESTACK_PICK_REF_PREFIX}{OPERATION_ID}/{BRANCH_B}"))
+        .unwrap();
+    assert_ne!(old_base, new_base);
+    for (prefix, target) in [
+        (STACK_RESTACK_BASE_REF_PREFIX, old_base),
+        (STACK_RESTACK_PICK_REF_PREFIX, old_pick),
+        ("refs/ngg/stack-repause-base/", new_base),
+        ("refs/ngg/stack-repause-pick/", new_pick),
+    ] {
+        scenario
+            .repo()
+            .reference(&format!("{prefix}{OPERATION_ID}/{BRANCH_B}"), target, true, REF_LOG)
+            .unwrap();
+    }
+    resolve_pause(&repaused, BRANCH_B, SECOND_CONTENT);
+
+    let completed = run_continue(&scenario, &repaused, BRANCH_B, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
@@ -4901,6 +4978,37 @@ fn listing_restore_points_skips_a_prunable_worktree_whose_directory_is_gone() {
     worktree.prune(Some(&mut git2::WorktreePruneOptions::new())).unwrap();
 }
 
+#[test]
+fn restack_moves_a_branch_with_a_deleted_unpruned_checkout() {
+    let scenario = linear_scenario("restack-deleted-checkout");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    drop(linked);
+    std::fs::remove_dir_all(scenario.fixture.root().join(LINKED_WORKTREE)).unwrap();
+    let mut journal = RecordingJournal::default();
+
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert_ne!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
+    let worktree = scenario.repo().find_worktree(LINKED_WORKTREE_NAME).unwrap();
+    worktree.prune(Some(&mut git2::WorktreePruneOptions::new())).unwrap();
+}
+
+#[test]
+fn restore_moves_a_branch_with_a_deleted_unpruned_checkout() {
+    let (scenario, operation, _) = completed_linear_restack("restore-deleted-checkout");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    drop(linked);
+    std::fs::remove_dir_all(scenario.fixture.root().join(LINKED_WORKTREE)).unwrap();
+
+    let restored = restore(&scenario, &scenario.validated, &operation).unwrap();
+
+    assert!(!restored.restored_refs.is_empty());
+    assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
+    let worktree = scenario.repo().find_worktree(LINKED_WORKTREE_NAME).unwrap();
+    worktree.prune(Some(&mut git2::WorktreePruneOptions::new())).unwrap();
+}
+
 // see NGG-430: a restore that moved every branch back still leaves a stale
 // checkout to refresh, so the listing must not call it already applied.
 #[test]
@@ -5433,6 +5541,7 @@ fn refresh_refuses_the_callers_linked_checkout_through_a_canonical_alias() {
     let content_before = std::fs::read(&tracked).unwrap();
     let index_path = linked.index().unwrap().path().unwrap().to_path_buf();
     let index_before = std::fs::read(&index_path).unwrap();
+
     let tip_before = tip(scenario.repo(), BRANCH_C);
 
     let refused = refresh_stack_restore_checkouts(
@@ -5527,6 +5636,23 @@ fn refresh_refuses_recreated_untracked_content_at_a_removed_restore_path() {
     std::fs::write(&recreated, RECREATED_CONTENT).unwrap();
     let index_path = linked.index().unwrap().path().unwrap().to_path_buf();
     let index_before = std::fs::read(&index_path).unwrap();
+
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!points.is_empty());
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    assert_eq!(
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &scenario.validated,
+            &InFlight(Vec::new()),
+        )
+        .unwrap(),
+        StackRestorePointStatus::Refused {
+            reason: StackRestorePointRefusal::CheckoutStaleUnrefreshable,
+        },
+    );
 
     let restore_refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
     assert!(matches!(

@@ -19,7 +19,7 @@ use shared_types::{
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{rejected, ValidatedStack};
 
-use pause::{materialize, pause_path, resolve, Resolution};
+use pause::{materialize, pause_path, recover_site, resolve, Resolution};
 use refs::{
     backup_ref, base_ref, branch_ref, branch_tip, checked_out_branches, delete_abort_refs,
     delete_backups, delete_repause_intent, delete_restore_scope, move_branches, pick_ref, ref_tip,
@@ -31,7 +31,7 @@ use refs::{
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 use replay::{
     drive, drive_seeded, restack_lines, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine,
-    Seed, Stop,
+    SecondaryParent, Seed, Stop,
 };
 use synthetic_anchor::Anchors;
 
@@ -54,6 +54,8 @@ const PREVIEW_SCRATCH_ODB_PRIORITY: i32 = 1_000;
 const PAUSE_WITHOUT_STOP: &str = "restack pause has no matching stop in the replayed outcomes";
 const STOP_WITHOUT_PAUSE: &str = "restack outcomes stop at a node that no pause owns";
 const COMPLETION_EMPTY_PLAN: &str = "restack completion has no stack nodes";
+const PAUSE_UNRECOVERABLE: &str =
+    "an interrupted restack owes a node that no durable pause site accounts for";
 
 pub trait StackRestackCancellation {
     fn cancellation_requested(&self) -> Result<bool, Error>;
@@ -124,6 +126,7 @@ struct Session<'a, J: StackOperationJournal + ?Sized> {
     lines: Vec<RestackLine>,
     operation: StackOperation,
     journal: &'a mut J,
+    pauses: Vec<StackPause>,
 }
 
 pub fn preview_restack(
@@ -216,7 +219,8 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
         updated_at_unix_ms: context.now_unix_ms,
     };
     journal.begin(&operation)?;
-    let mut session = Session { context, repository, validated, lines, operation, journal };
+    let mut session =
+        Session { context, repository, validated, lines, operation, journal, pauses: Vec::new() };
     session.transition(StackOperationState::Running)?;
     if let Err(error) = write_backups(&session.repository, operation_id, &backups) {
         return session.fail(error);
@@ -593,14 +597,70 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             }
         }
         let lines = restack_lines(&repository, validated, &originals)?;
-        Ok(Self { context, repository, validated, lines, operation: operation.clone(), journal })
+        let mut session = Self {
+            context,
+            repository,
+            validated,
+            lines,
+            operation: operation.clone(),
+            journal,
+            pauses: Vec::new(),
+        };
+        session.pauses = match (&operation.state, resumption) {
+            (StackOperationState::Paused { pauses }, _) => pauses.clone(),
+            (StackOperationState::Running, Resumption::Advance) => session.recovered_pauses()?,
+            _ => Vec::new(),
+        };
+        Ok(session)
     }
 
     fn pauses(&self) -> &[StackPause] {
-        match &self.operation.state {
-            StackOperationState::Paused { pauses } => pauses.as_slice(),
-            _ => &[],
+        self.pauses.as_slice()
+    }
+
+    // see NGG-500: a crash after journaling Running but before re-journaling
+    // Paused loses the pause list; the durable pause sites rebuild it.
+    fn recovered_pauses(&self) -> Result<Vec<StackPause>, Error> {
+        let mut pauses = Vec::new();
+        let mut owed = BTreeSet::new();
+        for line in &self.lines {
+            let Some(site) = recover_site(
+                &self.repository,
+                self.context.worktree_root,
+                &self.operation.id,
+                line,
+            )?
+            else {
+                continue;
+            };
+            let blocked_descendants = descendants(&self.lines, &line.branch_name);
+            owed.insert(line.branch_name.clone());
+            owed.extend(blocked_descendants.iter().cloned());
+            pauses.push(StackPause {
+                branch_name: line.branch_name.clone(),
+                worktree_path: pause_path(
+                    self.context.worktree_root,
+                    &self.operation.id,
+                    &line.branch_name,
+                )?,
+                conflicted_paths: site.conflicted_paths,
+                diverged_paths: site.cause.diverged_paths(),
+                blocked_descendants,
+                reason: site.cause.pause_reason(),
+            });
         }
+        if pauses.is_empty() {
+            return Ok(pauses);
+        }
+        for line in &self.lines {
+            if owed.contains(&line.branch_name) || self.settled_tip(line)?.is_some() {
+                continue;
+            }
+            if ref_tip(&self.repository, &self.backup_of(line))?.is_some() {
+                return Err(Error::Validation { reason: PAUSE_UNRECOVERABLE.to_string() });
+            }
+        }
+        Ok(pauses)
     }
 
     fn paused_node(&self, branch_name: &str) -> Result<PausedNode, Error> {
@@ -1218,6 +1278,24 @@ fn drive_seeded_from_trunk<'l>(
     let mut anchors =
         Anchors::open(repo_path, trunk_branch, trunk_tip, synthetic_anchor_max_commits)?;
     drive_seeded(repository, &mut anchors, trunk_branch, trunk_tip, lines, seeds)
+}
+
+fn descendants(lines: &[RestackLine], branch_name: &str) -> Vec<String> {
+    let mut reached = BTreeSet::from([branch_name.to_string()]);
+    let mut found = Vec::new();
+    for line in lines {
+        let secondary = match &line.secondary_parent {
+            Some(SecondaryParent::StackNode { parent_branch, .. }) => Some(parent_branch.as_str()),
+            Some(SecondaryParent::External { .. }) | None => None,
+        };
+        let descends = std::iter::once(line.parent_branch.as_str())
+            .chain(secondary)
+            .any(|parent| reached.contains(parent));
+        if descends && reached.insert(line.branch_name.clone()) {
+            found.push(line.branch_name.clone());
+        }
+    }
+    found
 }
 
 fn stop_of<'s>(stops: &'s [Stop], branch_name: &str) -> Result<&'s Stop, Error> {

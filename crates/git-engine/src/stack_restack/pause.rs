@@ -28,6 +28,7 @@ const PAUSE_NAME_PREFIX: &str = "ngg-restack-";
 const PAUSE_NAME_DIGEST_BYTES: usize = 12;
 const PAUSE_NAME_FIELD_SEPARATOR: &[u8] = b"\0";
 const PAUSE_SITE_OCCUPIED: &str = "restack pause worktree path is already occupied";
+const PAUSE_SITE_INCOMPLETE: &str = "restack pause site has a pick ref but no base ref";
 const PICK_OUTSIDE_LINE: &str = "paused commit is not part of the branch being restacked";
 const NEXT_COMMIT: usize = 1;
 const PAUSE_PATH_NOT_UTF8: &str = "restack pause worktree path is not valid UTF-8";
@@ -67,6 +68,11 @@ impl PauseSite {
 pub(super) struct Materialized {
     pub worktree_path: String,
     pub conflicted_paths: Vec<String>,
+}
+
+pub(super) struct RecoveredSite {
+    pub conflicted_paths: Vec<String>,
+    pub cause: HaltCause,
 }
 
 pub(super) enum Resolution {
@@ -228,6 +234,31 @@ pub(super) fn resolve(
             Ok(Resolution::Paused { conflicted_paths, cause: halt.cause })
         }
     }
+}
+
+// see NGG-500: a pause site outlives a lost Paused journal write; its refs
+// and worktree index rebuild the pause that write would have recorded.
+pub(super) fn recover_site(
+    repository: &Repository,
+    worktree_root: &Path,
+    operation_id: &StackOperationId,
+    line: &RestackLine,
+) -> Result<Option<RecoveredSite>, Error> {
+    let Some(picked) = ref_tip(repository, &pick_ref(operation_id, &line.branch_name))? else {
+        return Ok(None);
+    };
+    let base = ref_tip(repository, &base_ref(operation_id, &line.branch_name))?
+        .ok_or_else(|| Error::Validation { reason: PAUSE_SITE_INCOMPLETE.to_string() })?;
+    let secondary_tip = ref_tip(repository, &secondary_ref(operation_id, &line.branch_name))?;
+    let site = PauseSite::new(worktree_root, operation_id, &line.branch_name);
+    let worktree = repository.find_worktree(&site.name).map_err(|err| git_err(OPERATION, err))?;
+    let isolated =
+        Repository::open_from_worktree(&worktree).map_err(|err| git_err(OPERATION, err))?;
+    let index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
+    Ok(Some(RecoveredSite {
+        conflicted_paths: conflicted_paths(&index)?,
+        cause: halt_cause(repository, line, picked, base, secondary_tip)?,
+    }))
 }
 
 // see NGG-500: an armed intent whose base HEAD already reached means a halt

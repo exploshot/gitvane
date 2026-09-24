@@ -1,4 +1,5 @@
 pub mod commands;
+pub mod data_dir;
 pub mod reply;
 pub mod target;
 pub mod views;

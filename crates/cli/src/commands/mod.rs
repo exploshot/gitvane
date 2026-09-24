@@ -9,6 +9,7 @@ pub mod rebase;
 pub mod remote;
 pub mod reset;
 pub mod schema;
+pub mod stack;
 pub mod stage;
 pub mod stash;
 pub mod status;
@@ -53,6 +54,7 @@ const PULL_ABOUT: &str = "Pull the current branch's configured upstream";
 const PUSH_ABOUT: &str = "Push a branch to a remote, or delete one there";
 const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
 const REMOTE_VALUE: &str = "REMOTE";
+const STACK_ABOUT: &str = "Inspect and manage stacked branches";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
@@ -201,6 +203,11 @@ pub enum Command {
         #[command(subcommand)]
         command: lease::LeaseCommand,
     },
+    #[command(about = STACK_ABOUT)]
+    Stack {
+        #[command(subcommand)]
+        command: stack::StackCommand,
+    },
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -247,5 +254,6 @@ async fn dispatch(
                 .await
         }
         Command::Lease { command } => lease::run(command, target, global).await,
+        Command::Stack { command } => stack::run(command, target).await,
     }
 }

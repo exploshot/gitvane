@@ -9,6 +9,7 @@ mod rebase;
 mod remote;
 mod reset;
 mod revert;
+pub mod stack;
 mod stage;
 mod stash;
 mod status;

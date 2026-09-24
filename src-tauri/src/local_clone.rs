@@ -172,7 +172,7 @@ fn grant_cloned_repository(
         .map_err(|_| Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })?;
     let canonical_text = canonical
         .to_str()
-        .ok_or_else(|| Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })?;
+        .ok_or(Error::RemoteClone { reason: RemoteCloneRefusal::InvalidDestination })?;
     let identity = crate::ipc::dispatch::repository_identity_from_directory(&canonical)?;
     store::record_authorized_repository(
         sql_store,

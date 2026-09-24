@@ -1,6 +1,6 @@
 mod common;
 
-use std::{fs, path::Path};
+use std::{fs, path::Path, process::Command};
 
 use common::{
     bare_remote::{BareRemoteFixture, MAIN_REF, ORIGIN},
@@ -25,6 +25,9 @@ const GATE_LOG: &str = ".gate.log";
 const GATE_SHA: &str = ".gate.sha";
 const HOOK_INPUT: &str = "hook-input";
 const HOOK_ARGS: &str = "hook-args";
+const TRACKED_HOOK: &str = ".claude/hooks/git/pre-push";
+const TRUSTED_SCRIPT: &str = "#!/usr/bin/env python3\nraise SystemExit(0)\n";
+const PYTHON_PROBE_ENV: &str = "NGG_PYTHON_PROBE";
 
 struct NoCredentials;
 
@@ -62,6 +65,17 @@ fn fixture_with_topic(remote_branch: bool, file: &str) -> BareRemoteFixture {
 fn use_repository_hook(fixture: &BareRemoteFixture) {
     let hooks = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../.claude/hooks/git");
     fixture.local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+}
+
+fn track_hook(fixture: &BareRemoteFixture, script: &str) {
+    let root = fixture.local.workdir().unwrap();
+    write_file(root, TRACKED_HOOK, script);
+    let parent = fixture.local.head().unwrap().target().unwrap();
+    let mut index = fixture.local.index().unwrap();
+    index.add_path(Path::new(TRACKED_HOOK)).unwrap();
+    index.write().unwrap();
+    drop(index);
+    commit_all(&fixture.local, COMMIT_MESSAGE, Some(parent));
 }
 
 fn gate(fixture: &BareRemoteFixture, verdict: &str, sha: &str) {
@@ -110,6 +124,73 @@ fn relative_core_hooks_path_is_resolved_from_the_worktree() {
     let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
     refused(&fixture, TOPIC, false);
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
+}
+
+#[test]
+fn substituted_hooks_path_is_refused_against_the_head_blob() {
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    track_hook(&fixture, TRUSTED_SCRIPT);
+    install_pre_push_hook(&fixture.local, TRUSTED_SCRIPT);
+    let root = fixture.local.workdir().unwrap();
+    let replacement = root.join("substituted-hooks");
+    fs::create_dir_all(&replacement).unwrap();
+    let installed = install_pre_push_hook(&fixture.local, "#!/bin/sh\nexit 0\n");
+    fs::rename(installed, replacement.join("pre-push")).unwrap();
+    fixture
+        .local
+        .config()
+        .unwrap()
+        .set_str("core.hooksPath", replacement.to_str().unwrap())
+        .unwrap();
+    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
+    refused(&fixture, TOPIC, false);
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn python_on_path_cannot_run_the_tracked_hook() {
+    use std::os::unix::fs::PermissionsExt;
+
+    if std::env::var_os(PYTHON_PROBE_ENV).is_none() {
+        let status = Command::new(std::env::current_exe().unwrap())
+            .arg("--exact")
+            .arg("python_on_path_cannot_run_the_tracked_hook")
+            .env(PYTHON_PROBE_ENV, "1")
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    track_hook(&fixture, TRUSTED_SCRIPT);
+    install_pre_push_hook(&fixture.local, TRUSTED_SCRIPT);
+    let root = fixture.local.workdir().unwrap();
+    let bin = root.join("substituted-bin");
+    fs::create_dir_all(&bin).unwrap();
+    let marker = root.join("substituted-python-ran");
+    let fake_python = bin.join("python3");
+    fs::write(&fake_python, format!("#!/bin/sh\ntouch '{}'\nexit 0\n", marker.display())).unwrap();
+    fs::set_permissions(&fake_python, fs::Permissions::from_mode(0o755)).unwrap();
+    let original_path = std::env::var_os("PATH").unwrap();
+    let mut altered_path = bin.into_os_string();
+    altered_path.push(":");
+    altered_path.push(&original_path);
+    std::env::set_var("PATH", altered_path);
+    let before = fixture.remote.refname_to_id(TOPIC_REF).unwrap();
+    let result = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials);
+    std::env::set_var("PATH", original_path);
+    assert!(!marker.exists());
+    match result {
+        Ok(_) => assert_eq!(
+            fixture.remote.refname_to_id(TOPIC_REF).unwrap(),
+            fixture.local.refname_to_id(TOPIC_REF).unwrap()
+        ),
+        Err(error) => {
+            assert!(matches!(error, Error::Validation { reason } if reason.contains("pre-push")));
+            assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), before);
+        }
+    }
 }
 
 #[test]

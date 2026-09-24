@@ -1,21 +1,27 @@
 use std::{
     fs,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
-use git2::{ErrorCode, Oid, Repository};
+use git2::{ErrorCode, ObjectType, Oid, Repository};
 use shared_errors::Error;
 
 use crate::repository::git_err;
 
 const CONFIG_KEY: &str = "core.hooksPath";
 const HOOK_NAME: &str = "pre-push";
+const TRACKED_HOOK_PATH: &str = ".claude/hooks/git/pre-push";
+const NIX_PYTHON_ENV: &str = "GITVANE_PYTHON";
+const NIX_STORE: &str = "/nix/store";
+const PYTHON_SCRIPT_ARG: &str = "-c";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const OP_CONFIG: &str = "read_pre_push_hook_config";
 const UNAVAILABLE: &str = "configured pre-push hook is missing or not executable";
 const FAILED: &str = "configured pre-push hook refused or could not run";
+const ALTERED: &str = "configured pre-push hook differs from the tracked hook at HEAD";
+const PYTHON_UNAVAILABLE: &str = "pre-push Nix-store Python interpreter is missing or invalid";
 const DELETE_REF: &str = "(delete)";
 const ABSENT_OBJECT_DIGIT: &str = "0";
 const FIELD_SEPARATOR: &str = " ";
@@ -41,11 +47,28 @@ pub(crate) fn run(
     if !metadata.is_file() || !executable(&metadata) {
         return Err(Error::Validation { reason: UNAVAILABLE.to_owned() });
     }
+    let tracked_hook = tracked_hook(repo)?;
+    if let Some(source) = tracked_hook.as_deref() {
+        let installed =
+            fs::read(&hook).map_err(|_| Error::Validation { reason: UNAVAILABLE.to_owned() })?;
+        if installed != source {
+            return Err(Error::Validation { reason: ALTERED.to_owned() });
+        }
+    }
     let directory = match repo.workdir() {
         Some(path) => path,
         None => repo.path(),
     };
-    let mut command = Command::new(&hook);
+    let mut command = match tracked_hook {
+        Some(source) => {
+            let script = String::from_utf8(source)
+                .map_err(|_| Error::Validation { reason: ALTERED.to_owned() })?;
+            let mut command = Command::new(nix_python()?);
+            command.arg(PYTHON_SCRIPT_ARG).arg(script);
+            command
+        }
+        None => Command::new(&hook),
+    };
     command
         .arg(remote_name)
         .arg(remote_url)
@@ -96,6 +119,34 @@ pub(crate) fn run(
         return Err(Error::Validation { reason: FAILED.to_owned() });
     }
     Ok(())
+}
+
+fn tracked_hook(repo: &Repository) -> Result<Option<Vec<u8>>, Error> {
+    let tree = repo
+        .head()
+        .and_then(|head| head.peel_to_tree())
+        .map_err(|error| git_err(OP_CONFIG, error))?;
+    let entry = match tree.get_path(Path::new(TRACKED_HOOK_PATH)) {
+        Ok(entry) => entry,
+        Err(error) if error.code() == ErrorCode::NotFound => return Ok(None),
+        Err(error) => return Err(git_err(OP_CONFIG, error)),
+    };
+    if entry.kind() != Some(ObjectType::Blob) {
+        return Err(Error::Validation { reason: ALTERED.to_owned() });
+    }
+    let blob = repo.find_blob(entry.id()).map_err(|error| git_err(OP_CONFIG, error))?;
+    Ok(Some(blob.content().to_vec()))
+}
+
+fn nix_python() -> Result<PathBuf, Error> {
+    let configured = std::env::var_os(NIX_PYTHON_ENV)
+        .ok_or_else(|| Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() })?;
+    let resolved = fs::canonicalize(configured)
+        .map_err(|_| Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() })?;
+    if !resolved.starts_with(NIX_STORE) || !resolved.is_file() {
+        return Err(Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() });
+    }
+    Ok(resolved)
 }
 
 fn hook_path(repo: &Repository) -> Result<PathBuf, Error> {

@@ -121,6 +121,7 @@
             ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
             shellHook = ''
+              export GITVANE_PYTHON="${pkgs.python3}/bin/python3"
               export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:$PWD/tools/shims:${nodeRuntime}/bin:${pnpmCli}/bin:$PATH:$HOME/.local/bin"
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
               export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"

@@ -125,6 +125,7 @@ async applyStash(repoPath: string, request: StashApplyRequest) : Promise<Result<
 async popStash(repoPath: string, request: StashPopRequest) : Promise<Result<StashListing, IpcError>> {
 async dropStash(repoPath: string, request: StashDropRequest) : Promise<Result<StashListing, IpcError>> {
 async getDiff(repoPath: string, target: DiffTarget) : Promise<Result<DiffFile[], IpcError>> {
+async getWorktreeWipDiff(repoPath: string, targetRef: string) : Promise<Result<DiffFile[], IpcError>> {
 async listDiffFiles(repoPath: string, target: DiffTarget) : Promise<Result<DiffFileSummary[], IpcError>> {
 async getDiffFile(repoPath: string, target: DiffTarget, path: string) : Promise<Result<DiffFile, IpcError>> {
 async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {

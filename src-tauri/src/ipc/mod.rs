@@ -201,6 +201,27 @@ pub async fn get_diff(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn get_worktree_wip_diff(
+    repo_path: String,
+    target_ref: String,
+    window: tauri::Window,
+    remote: State<'_, RemoteConnectionService>,
+    windows: State<'_, RemoteWindowRegistry>,
+) -> Result<Vec<DiffFile>, IpcError> {
+    run_repository_read(
+        route(&window, &remote, &windows),
+        repo_path,
+        ReadOperation::WorktreeWipDiff { target_ref },
+        ReadServices::default(),
+        None,
+    )
+    .await?
+    .into_diff()
+    .map_err(IpcError::from)
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn list_diff_files(
     repo_path: String,
     target: DiffTarget,

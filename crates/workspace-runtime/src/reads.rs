@@ -61,6 +61,7 @@ pub enum ReadOperation {
     Status {},
     ChangeToken {},
     Diff { target: DiffTarget },
+    WorktreeWipDiff { target_ref: String },
     DiffFiles { target: DiffTarget },
     DiffStats { target: DiffTarget, paths: Vec<String> },
     DiffFile { target: DiffTarget, path: String },
@@ -136,6 +137,7 @@ impl ReadOperation {
             Self::Status { .. } => "get_repository_status",
             Self::ChangeToken { .. } => "get_repository_change_token",
             Self::Diff { .. } => "get_diff",
+            Self::WorktreeWipDiff { .. } => "get_worktree_wip_diff",
             Self::DiffFiles { .. } => "list_diff_files",
             Self::DiffStats { .. } => "get_diff_file_stats",
             Self::DiffFile { .. } => "get_diff_file",
@@ -169,6 +171,7 @@ impl ReadOperation {
             Self::Status { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
             Self::Diff { .. } => GitOperationKind::HeavyRead,
+            Self::WorktreeWipDiff { .. } => GitOperationKind::HeavyRead,
             Self::DiffFiles { .. } => GitOperationKind::HeavyRead,
             Self::DiffStats { .. } => GitOperationKind::Read,
             Self::DiffFile { .. } => GitOperationKind::HeavyRead,
@@ -311,6 +314,7 @@ impl ReadResult {
                 | (Self::Status(_), ReadOperation::Status { .. })
                 | (Self::ChangeToken(_), ReadOperation::ChangeToken { .. })
                 | (Self::Diff(_), ReadOperation::Diff { .. })
+                | (Self::Diff(_), ReadOperation::WorktreeWipDiff { .. })
                 | (Self::DiffFiles(_), ReadOperation::DiffFiles { .. })
                 | (Self::DiffStats(_), ReadOperation::DiffStats { .. })
                 | (Self::DiffFile(_), ReadOperation::DiffFile { .. })
@@ -643,6 +647,9 @@ fn dispatch_read(
         ReadOperation::Diff { target } => {
             Ok(ReadResult::Diff(git_engine::get_diff_with_checkpoint(path, &target, checkpoint)?))
         }
+        ReadOperation::WorktreeWipDiff { target_ref } => Ok(ReadResult::Diff(
+            git_engine::get_worktree_wip_diff_with_checkpoint(path, &target_ref, checkpoint)?,
+        )),
         ReadOperation::DiffFiles { target } => {
             Ok(ReadResult::DiffFiles(git_engine::list_diff_files(path, &target)?))
         }

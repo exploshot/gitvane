@@ -125,6 +125,7 @@ define_error_codes! {
     shared_errors::Error::Repo { .. } => Repo, ERROR_CODE_REPO = "repo",
     shared_errors::Error::Git { .. } => Git, ERROR_CODE_GIT = "git",
     shared_errors::Error::Diff { .. } => Diff, ERROR_CODE_DIFF = "diff",
+    shared_errors::Error::WorktreeWipUnrelatedHistories => Diff, ERROR_CODE_WORKTREE_WIP_UNRELATED_HISTORIES = "worktree_wip_unrelated_histories",
     shared_errors::Error::Staging { .. } => Staging, ERROR_CODE_STAGING = "staging",
     shared_errors::Error::Rebase { .. } => Rebase, ERROR_CODE_REBASE = "rebase",
     shared_errors::Error::RebasePlanEmpty => Unknown, ERROR_CODE_REBASE_PLAN_EMPTY = "rebase_plan_empty",

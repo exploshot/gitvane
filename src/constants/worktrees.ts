@@ -42,4 +42,12 @@ export const WORKTREE_COPY = {
   branchSurvives: (path: string, branch: string) => `${path} was removed, but ${branch} still exists. Delete the branch separately.`,
   unsupportedOperation: 'This confirmation does not belong to a worktree action.',
   dismiss: 'Dismiss',
+  compareWip: 'Compare WIP with ref',
+  compareHeading: 'Compare worktree WIP',
+  compareTarget: 'Target branch, tag, or SHA',
+  compareFile: 'Changed file',
+  compareLoad: 'Compare',
+  compareEmpty: 'No WIP changes since the common ancestor.',
+  compareLoading: 'Loading comparison…',
+  compareClose: 'Close comparison',
 } as const

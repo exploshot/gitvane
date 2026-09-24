@@ -115,21 +115,10 @@ struct PinWorker {
     handle: JoinHandle<Result<()>>,
 }
 
-struct StartGate(std::sync::mpsc::Sender<()>);
-
-impl StartGate {
-    fn when_retiring(has_retirees: bool) -> Option<(Self, std::sync::mpsc::Receiver<()>)> {
-        has_retirees.then(|| {
-            let (sender, receiver) = std::sync::mpsc::channel();
-            (Self(sender), receiver)
-        })
-    }
-}
-
-impl Drop for StartGate {
-    fn drop(&mut self) {
-        let _ = self.0.send(());
-    }
+fn start_gate_when_retiring(
+    has_retirees: bool,
+) -> Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)> {
+    has_retirees.then(std::sync::mpsc::channel)
 }
 
 type LiveKey = (String, String);
@@ -669,7 +658,7 @@ impl HistoryIndexService {
         let initial_status = live_status(status.clone(), &total);
         let cancel = Arc::new(AtomicBool::new(false));
         let failure = Arc::new(Mutex::new(None));
-        let (start_gate, worker_gate) = StartGate::when_retiring(has_retirees).unzip();
+        let (start_gate, worker_gate) = start_gate_when_retiring(has_retirees).unzip();
         let mut entry = Entry {
             canonical_repo,
             authority: admission.clone(),
@@ -702,7 +691,7 @@ impl HistoryIndexService {
                 .name("history-index".into())
                 .spawn(move || {
                     if let Some(worker_gate) = worker_gate {
-                        if worker_gate.recv().is_err() || cancel.load(Ordering::Acquire) {
+                        if worker_gate.recv().is_ok() || cancel.load(Ordering::Acquire) {
                             return;
                         }
                     }

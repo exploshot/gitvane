@@ -1,0 +1,108 @@
+use crate::reply::{result_mismatch, Failure, Output};
+use crate::target::Target;
+use crate::views;
+use shared_errors::Error;
+use shared_types::DiffTarget;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const COMMAND: &str = "diff";
+const RANGE_SEPARATOR: &str = "..";
+const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
+const NAME_ONLY_WITH_PATHS: &str = "--name-only does not accept an explicit path filter";
+const MULTIPLE_PATHS_UNSUPPORTED: &str =
+    "an explicit path filter accepts at most one path outside --stat";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffRange {
+    pub old: String,
+    pub new: String,
+}
+
+pub fn parse_range(value: &str) -> Result<DiffRange, Error> {
+    let (old, new) = value
+        .split_once(RANGE_SEPARATOR)
+        .ok_or_else(|| Error::Validation { reason: MALFORMED_RANGE.to_owned() })?;
+    Ok(DiffRange { old: crate::parse_text(old)?, new: crate::parse_text(new)? })
+}
+
+pub async fn run(
+    target: &Target,
+    staged: bool,
+    commit: Option<String>,
+    range: Option<DiffRange>,
+    stat: bool,
+    name_only: bool,
+    paths: Vec<String>,
+) -> Result<Output, Failure> {
+    let diff_target = target_selector(staged, commit, range);
+    if stat {
+        return stats(target, diff_target, paths).await;
+    }
+    if name_only {
+        if !paths.is_empty() {
+            return Err(Error::Validation { reason: NAME_ONLY_WITH_PATHS.to_owned() }.into());
+        }
+        return files(target, diff_target).await;
+    }
+    let mut requested = paths.into_iter();
+    match (requested.next(), requested.next()) {
+        (None, _) => full(target, diff_target).await,
+        (Some(path), None) => single_file(target, diff_target, path).await,
+        (Some(_), Some(_)) => {
+            Err(Error::Validation { reason: MULTIPLE_PATHS_UNSUPPORTED.to_owned() }.into())
+        }
+    }
+}
+
+fn target_selector(staged: bool, commit: Option<String>, range: Option<DiffRange>) -> DiffTarget {
+    if staged {
+        return DiffTarget::IndexToHead;
+    }
+    if let Some(sha) = commit {
+        return DiffTarget::TreeToWorkdir { sha };
+    }
+    if let Some(range) = range {
+        return DiffTarget::TreeToTree { old_sha: range.old, new_sha: range.new };
+    }
+    DiffTarget::WorkdirToIndex
+}
+
+async fn full(target: &Target, diff_target: DiffTarget) -> Result<Output, Failure> {
+    let result = target.read(ReadOperation::Diff { target: diff_target }).await?;
+    let ReadResult::Diff(files) = &result else {
+        return Err(result_mismatch(COMMAND));
+    };
+    Output::new(COMMAND, &result, views::diff_patch(files))
+}
+
+async fn single_file(
+    target: &Target,
+    diff_target: DiffTarget,
+    path: String,
+) -> Result<Output, Failure> {
+    let result = target.read(ReadOperation::DiffFile { target: diff_target, path }).await?;
+    let ReadResult::DiffFile(file) = &result else {
+        return Err(result_mismatch(COMMAND));
+    };
+    Output::new(COMMAND, &result, views::diff_patch(std::slice::from_ref(file)))
+}
+
+async fn files(target: &Target, diff_target: DiffTarget) -> Result<Output, Failure> {
+    let result = target.read(ReadOperation::DiffFiles { target: diff_target }).await?;
+    let ReadResult::DiffFiles(files) = &result else {
+        return Err(result_mismatch(COMMAND));
+    };
+    Output::new(COMMAND, &result, views::diff_names(files))
+}
+
+async fn stats(
+    target: &Target,
+    diff_target: DiffTarget,
+    paths: Vec<String>,
+) -> Result<Output, Failure> {
+    let result = target.read(ReadOperation::DiffStats { target: diff_target, paths }).await?;
+    let ReadResult::DiffStats(stats) = &result else {
+        return Err(result_mismatch(COMMAND));
+    };
+    Output::new(COMMAND, &result, views::diff_stats(stats))
+}

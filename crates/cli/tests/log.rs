@@ -1,0 +1,178 @@
+mod common;
+
+use common::{assert_failure, assert_success, gv_in, json_in, AUTHOR, EMAIL, TRACKED};
+use gitvane_cli::{GlobalArgs, Target};
+use shared_types::GraphPageRequest;
+use std::collections::BTreeSet;
+use std::path::Path;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+fn append_commit(
+    repo: &git2::Repository,
+    directory: &Path,
+    contents: &str,
+    message: &str,
+) -> git2::Oid {
+    std::fs::write(directory.join(TRACKED), contents).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+}
+
+#[test]
+fn log_lists_every_commit_with_short_sha_and_summary() {
+    let fixture = common::repository();
+    let second = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let third = append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    let expected_population = 3;
+    let expected_shas: BTreeSet<String> =
+        [fixture.head.to_string(), second.to_string(), third.to_string()].into_iter().collect();
+    assert_eq!(expected_shas.len(), expected_population);
+
+    let (exit, reply) = json_in(&fixture.path, ["log"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "graphPage");
+    let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), expected_population);
+    assert_eq!(reply["result"]["data"]["hasMore"], false);
+    let actual_shas: BTreeSet<String> =
+        nodes.iter().map(|node| node["sha"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(actual_shas, expected_shas);
+
+    let human = gv_in(&fixture.path, ["log"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert_eq!(text.lines().count(), expected_population);
+    assert!(text.contains("third"));
+    assert!(text.contains("second"));
+    assert!(text.contains("fixture"));
+}
+
+#[test]
+fn log_decorates_the_head_commit_with_the_current_branch() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let human = gv_in(&fixture.path, ["log"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains(&format!("HEAD -> {branch}")), "{text}");
+}
+
+#[test]
+fn log_decorates_a_tag_pointing_at_a_commit() {
+    let fixture = common::repository();
+    let commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.tag_lightweight("v1", commit.as_object(), false).unwrap();
+    let human = gv_in(&fixture.path, ["log"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.contains("tag: v1"), "{text}");
+}
+
+#[test]
+fn a_zero_limit_is_rejected_as_invalid_input() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "0"]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn a_non_numeric_limit_is_rejected_as_invalid_input() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["log", "--limit", "many"]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn a_limit_above_the_page_bound_is_rejected_as_invalid_input() {
+    let fixture = common::repository();
+    let bound = git_engine::GraphPageLimits::default().max_page_nodes;
+    let (exit, reply) = json_in(&fixture.path, ["log", "--limit", &(bound + 1).to_string()]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn more_than_one_positive_ref_filter_is_rejected_as_invalid_input() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let full = format!("refs/heads/{branch}");
+    let (exit, reply) = json_in(&fixture.path, ["log", &full, &full]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn a_positive_ref_mixed_with_a_hidden_ref_is_rejected_as_invalid_input() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let full = format!("refs/heads/{branch}");
+    let hidden = format!("^{full}");
+    let (exit, reply) = json_in(&fixture.path, ["log", &full, &hidden]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn an_empty_hidden_ref_is_rejected_as_invalid_input() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["log", "^"]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn a_solo_positive_ref_filter_limits_the_page_to_its_ancestry() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let full = format!("refs/heads/{branch}");
+    let (exit, reply) = json_in(&fixture.path, ["log", &full]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "log", "graphPage");
+    let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["sha"], fixture.head.to_string());
+}
+
+#[tokio::test]
+async fn cursor_pagination_produces_disjoint_pages_covering_the_full_history() {
+    let fixture = common::repository();
+    let second = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    let third = append_commit(&fixture.repo, &fixture.path, "three\n", "third");
+    let expected_shas: BTreeSet<String> =
+        [fixture.head.to_string(), second.to_string(), third.to_string()].into_iter().collect();
+    let expected_population = expected_shas.len();
+    assert_eq!(expected_population, 3);
+
+    let global =
+        GlobalArgs { repo: Some(fixture.path.clone()), json: false, remote: None, grant: None };
+    let target = Target::open(&global).await.unwrap();
+
+    let mut seen = BTreeSet::new();
+    let mut cursor = None;
+    let mut pages = 0u32;
+    loop {
+        let request = GraphPageRequest { seed_filter: None, cursor: cursor.clone(), limit: 1 };
+        let result = target.read(ReadOperation::GraphPage { request }).await.unwrap();
+        let ReadResult::GraphPage(page) = result else {
+            unreachable!("expected a graph page result");
+        };
+        pages += 1;
+        for node in &page.nodes {
+            assert!(seen.insert(node.sha.clone()), "duplicate sha across pages: {}", node.sha);
+        }
+        match (page.has_more, page.next_cursor.clone()) {
+            (true, Some(next)) => cursor = Some(next),
+            _ => break,
+        }
+    }
+    assert_eq!(pages as usize, expected_population, "one page per commit at limit=1");
+    assert_eq!(seen, expected_shas);
+    target.close().await.unwrap();
+}

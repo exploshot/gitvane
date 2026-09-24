@@ -3,6 +3,7 @@ mod common;
 use common::{assert_failure, assert_success, json_in};
 
 const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
+const TREE_REVISION: &str = "HEAD^{tree}";
 
 #[test]
 fn tag_create_without_target_or_message_makes_a_lightweight_tag_at_head() {
@@ -63,4 +64,15 @@ fn tag_create_refuses_an_unknown_revision_before_creating_a_tag() {
     assert_failure(&reply, "validation", "invalid_input");
     assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
     assert!(fixture.repo.find_reference("refs/tags/missing").is_err());
+}
+
+#[test]
+fn tag_create_refuses_a_revision_that_is_not_a_commit() {
+    let fixture = common::repository();
+    let (exit, reply) =
+        json_in(&fixture.path, ["tag", "create", "tree", "--target", TREE_REVISION]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains(TREE_REVISION));
+    assert!(fixture.repo.find_reference("refs/tags/tree").is_err());
 }

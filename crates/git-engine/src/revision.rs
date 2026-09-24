@@ -30,7 +30,7 @@ pub fn resolve_revision(repo_path: &str, revision: &str) -> Result<String, Error
         _ => git_err(RESOLVE_REVISION, error),
     })?;
     let commit = object.peel_to_commit().map_err(|error| match error.code() {
-        ErrorCode::Peel | ErrorCode::NotFound => {
+        ErrorCode::Peel | ErrorCode::NotFound | ErrorCode::InvalidSpec => {
             Error::Validation { reason: format!("{NON_COMMIT_REVISION}: {revision}") }
         }
         _ => git_err(RESOLVE_REVISION, error),

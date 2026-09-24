@@ -13,6 +13,7 @@ use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry};
 
 use crate::conflicts::{conflicted_index_paths, ConflictPathsError, NON_UTF8_CONFLICT_PATH};
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::submodules::gitmodules::sanitized_url;
 
@@ -39,7 +40,6 @@ const PATHSPEC_NEGATION: char = '!';
 const MAX_OBJECT_ID_HEX_LEN: usize = 40;
 const REF_UNSAFE_CHARS: [char; 6] = [':', '*', '?', '^', '~', '['];
 const REFS_PREFIX: &str = "refs/";
-const BRANCH_REF_PREFIX: &str = "refs/heads/";
 const GITMODULES_FILE: &str = ".gitmodules";
 const GITMODULES_PATH_KEY: &str = "path";
 
@@ -420,7 +420,7 @@ fn validated_git_ref(
         }
         return Ok(git_ref.to_string());
     }
-    let qualified_for_validation = format!("{BRANCH_REF_PREFIX}{git_ref}");
+    let qualified_for_validation = format!("{LOCAL_BRANCH_REF_PREFIX}{git_ref}");
     if !Reference::is_valid_name(&qualified_for_validation) {
         return Err(refused(operation, prefix, SubtreeMutationRefusal::RefInvalid));
     }

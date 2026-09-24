@@ -141,6 +141,31 @@ pub(crate) fn validated_oid(value: &str) -> Result<Oid, Error> {
     })
 }
 
+#[derive(Debug)]
+pub(crate) enum CanonicalOidFailure {
+    Invalid(Error),
+    NonCanonical,
+}
+
+pub(crate) fn parsed_canonical_oid(value: &str) -> Result<Oid, CanonicalOidFailure> {
+    let oid = validated_oid(value).map_err(CanonicalOidFailure::Invalid)?;
+    if oid.is_zero() || oid.to_string() != value {
+        return Err(CanonicalOidFailure::NonCanonical);
+    }
+    Ok(oid)
+}
+
+pub(crate) fn canonical_oid(value: &str, reason: &'static str) -> Result<Oid, Error> {
+    parsed_canonical_oid(value).map_err(|failure| match failure {
+        CanonicalOidFailure::Invalid(error) => error,
+        CanonicalOidFailure::NonCanonical => Error::Validation { reason: reason.to_string() },
+    })
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/validation.rs"]
+mod tests;
+
 pub(crate) fn nearest_existing_ancestor(path: &Path) -> Result<PathBuf, Error> {
     let mut candidate = path.to_path_buf();
     loop {

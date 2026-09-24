@@ -8,6 +8,7 @@ use shared_types::{
 use crate::{
     branch_hygiene::{classify_local_branch, BranchHygieneLimits},
     checkout::delete_branch,
+    remotes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     validation::local_branch_name_is_valid,
     worktrees::{get_worktree_state, list_worktrees, remove_worktree},
@@ -17,7 +18,6 @@ use crate::{
 pub use crate::branch_hygiene::BRANCH_REMOVAL_BACKUP_REF_PREFIX;
 pub const BRANCH_REMOVAL_BACKUP_RETENTION_PER_BRANCH: usize = 3;
 
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const REMOVE_OPERATION: &str = "remove_branch_and_worktree";
 const UNDO_OPERATION: &str = "undo_branch_removal";
 const REFLOG_MESSAGE: &str = "gitvane: branch removal backup";

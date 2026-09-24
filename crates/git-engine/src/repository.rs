@@ -1,4 +1,4 @@
-use git2::Repository;
+use git2::{ErrorCode, Repository};
 use shared_errors::Error;
 
 use crate::validation::canonical_input_path;
@@ -26,6 +26,22 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
 pub(crate) fn git_err(operation: &'static str, err: git2::Error) -> Error {
     Error::Git { operation, detail: err.message().to_string() }
 }
+
+pub(crate) fn observed_ref_target(
+    repository: &Repository,
+    name: &str,
+    operation: &'static str,
+) -> Result<Option<String>, Error> {
+    match repository.find_reference(name) {
+        Ok(reference) => Ok(reference.target().map(|oid| oid.to_string())),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(operation, error)),
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/unit/repository.rs"]
+mod tests;
 
 pub fn repository_identity(repo_path: &str) -> Result<std::path::PathBuf, Error> {
     const OPERATION: &str = "repository_identity";

@@ -15,6 +15,7 @@ use super::{
     ForeignStackDetection, FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES,
     FOREIGN_STACK_MAX_STACKS,
 };
+use crate::remotes::REMOTE_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
 use crate::validation::nearest_existing_ancestor;
 
@@ -79,7 +80,6 @@ const HEADS_SHAPE: [ColumnShape; 7] = [
     ColumnShape("archived", INTEGER_TYPE, true, 0),
     ColumnShape("review_id", TEXT_TYPE, false, 0),
 ];
-const REMOTE_REF_PREFIX: &str = "refs/remotes/";
 const USER_VERSION_QUERY: &str = "PRAGMA user_version";
 const MIGRATION_PRESENT_QUERY: &str =
     "SELECT COUNT(*) FROM __diesel_schema_migrations WHERE version = ?1";
@@ -270,7 +270,7 @@ fn default_target_from_config(git: &Repository) -> Result<Option<DefaultTarget>,
     if !git2::Reference::is_valid_name(&target_ref) {
         return Err(Error::Validation { reason: REMOTE_REF_INVALID_REASON.to_string() });
     }
-    let Some(remainder) = target_ref.strip_prefix(REMOTE_REF_PREFIX) else {
+    let Some(remainder) = target_ref.strip_prefix(REMOTE_BRANCH_REF_PREFIX) else {
         return Err(Error::Validation { reason: REMOTE_REF_INVALID_REASON.to_string() });
     };
     let Some((_remote, branch)) = remainder.split_once('/') else {
@@ -301,7 +301,8 @@ fn default_target(connection: &Connection) -> Result<DefaultTarget, Error> {
     let branch = bounded_text(branch)?;
     let fallback_ref = match remote {
         Some(remote) => {
-            let fallback_ref = format!("{REMOTE_REF_PREFIX}{}/{branch}", bounded_text(remote)?);
+            let fallback_ref =
+                format!("{REMOTE_BRANCH_REF_PREFIX}{}/{branch}", bounded_text(remote)?);
             if !git2::Reference::is_valid_name(&fallback_ref) {
                 return Err(Error::Validation { reason: REMOTE_REF_INVALID_REASON.to_string() });
             }

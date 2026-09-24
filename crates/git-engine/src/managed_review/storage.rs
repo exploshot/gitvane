@@ -55,7 +55,12 @@ fn activity_file(directory: &OwnedFd) -> Result<OwnedFd> {
         FILE_MODE,
     )
     .map_err(storage)?;
-    let info = fstat(&fd).map_err(storage)?;
+    require_owned_empty_single_link_file(&fd)?;
+    Ok(fd)
+}
+
+fn require_owned_empty_single_link_file(fd: &OwnedFd) -> Result<()> {
+    let info = fstat(fd).map_err(storage)?;
     if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
         || info.st_nlink != 1
         || info.st_size != 0
@@ -63,8 +68,12 @@ fn activity_file(directory: &OwnedFd) -> Result<OwnedFd> {
     {
         return Err(refused(Rejection::UnsafeDirectory));
     }
-    Ok(fd)
+    Ok(())
 }
+
+#[cfg(test)]
+#[path = "../../tests/unit/managed_review_storage.rs"]
+mod tests;
 
 pub(super) fn activity_lease(directory: &OwnedFd) -> Result<OwnedFd> {
     let fd = activity_file(directory)?;
@@ -103,14 +112,7 @@ pub(super) fn mark_analysis(directory: &OwnedFd) -> Result<()> {
         FILE_MODE,
     )
     .map_err(storage)?;
-    let info = fstat(&fd).map_err(storage)?;
-    if FileType::from_raw_mode(info.st_mode) != FileType::RegularFile
-        || info.st_nlink != 1
-        || info.st_size != 0
-        || info.st_uid != rustix::process::geteuid().as_raw()
-    {
-        return Err(refused(Rejection::UnsafeDirectory));
-    }
+    require_owned_empty_single_link_file(&fd)?;
     File::from(fd).set_modified(SystemTime::now()).map_err(storage)
 }
 

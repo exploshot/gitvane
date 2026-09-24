@@ -7,8 +7,8 @@ use shared_types::{AnchorResolution, DiffLineOrigin, DiffSide, HeadTransition, R
 
 use crate::{
     remote_guard::sanitized_rejected_ref_name,
-    repository::{git_err, open_repository},
-    validation::validated_oid,
+    repository::{git_err, observed_ref_target, open_repository},
+    validation::{canonical_oid, parsed_canonical_oid},
 };
 
 pub const LOCAL_PULL_REQUEST_REF_PREFIX: &str = "refs/local-prs/";
@@ -44,6 +44,8 @@ const OBJECT_HEAD: &str = "head commit";
 const ORPHAN_FILE_REMOVED: &str = "FileRemoved";
 const ORPHAN_TARGET_CONTENT_CHANGED: &str = "TargetContentChanged";
 const ORPHAN_AMBIGUOUS_MATCH: &str = "AmbiguousMatch";
+const NON_CANONICAL_REVISION_OID: &str = "local pull request revision oid is not canonical";
+const OBSERVE_REF_OPERATION: &str = "observe_local_pull_request_ref";
 
 const _: () = assert!(PREVIOUS_SCHEMA_VERSION < SCHEMA_VERSION);
 const _: () = assert!(
@@ -346,7 +348,11 @@ pub fn create_local_pull_request(
         Ok(_) => Ok(CreateLocalPullRequestOutcome::Created(record(&manifest, metadata_oid)?)),
         Err(error) if error.code() == ErrorCode::Exists => Ok(
             CreateLocalPullRequestOutcome::Refused(LocalPullRequestCreateRefusal::AlreadyExists {
-                observed_revision_oid: observed_ref_oid(&repository, &ref_name)?,
+                observed_revision_oid: observed_ref_target(
+                    &repository,
+                    &ref_name,
+                    OBSERVE_REF_OPERATION,
+                )?,
             }),
         ),
         Err(error) if error.code() == ErrorCode::Locked => {
@@ -464,7 +470,7 @@ fn advance_local_pull_request_head_with_rendezvous<F>(
 where
     F: FnOnce() -> Result<(), Error>,
 {
-    let expected = canonical_expected_oid(&request.expected_revision_oid)?;
+    let expected = canonical_oid(&request.expected_revision_oid, NON_CANONICAL_REVISION_OID)?;
     let repository = open_repository(repo_path)?;
     let name = ref_name(&request.id);
     let observed = match repository.find_reference(&name) {
@@ -559,7 +565,11 @@ where
         Err(error) if error.code() == ErrorCode::Modified => Ok(
             AdvanceLocalPullRequestHeadOutcome::Refused(LocalPullRequestAdvanceRefusal::Changed {
                 expected_revision_oid: expected.to_string(),
-                observed_revision_oid: observed_ref_oid(&repository, &name)?,
+                observed_revision_oid: observed_ref_target(
+                    &repository,
+                    &name,
+                    OBSERVE_REF_OPERATION,
+                )?,
             }),
         ),
         Err(error) if error.code() == ErrorCode::Locked => {
@@ -698,7 +708,7 @@ pub fn list_local_review_threads(
     id: &LocalPullRequestId,
     expected_revision_oid: &str,
 ) -> Result<ListLocalReviewThreadsOutcome, Error> {
-    let expected = canonical_expected_oid(expected_revision_oid)?;
+    let expected = canonical_oid(expected_revision_oid, NON_CANONICAL_REVISION_OID)?;
     let repository = open_repository(repo_path)?;
     let name = ref_name(id);
     let observed = match repository.find_reference(&name) {
@@ -757,7 +767,7 @@ fn thread_mutation_context(
     id: &LocalPullRequestId,
     expected_revision_oid: &str,
 ) -> Result<Result<ThreadMutationContext, LocalReviewThreadRefusal>, Error> {
-    let expected = canonical_expected_oid(expected_revision_oid)?;
+    let expected = canonical_oid(expected_revision_oid, NON_CANONICAL_REVISION_OID)?;
     let repository = open_repository(repo_path)?;
     let name = ref_name(id);
     let observed = match repository.find_reference(&name) {
@@ -828,7 +838,11 @@ fn write_thread_mutation(
         Err(error) if error.code() == ErrorCode::Modified => {
             Ok(LocalReviewThreadMutationOutcome::Refused(LocalReviewThreadRefusal::Changed {
                 expected_revision_oid: context.expected.to_string(),
-                observed_revision_oid: observed_ref_oid(&context.repository, &context.name)?,
+                observed_revision_oid: observed_ref_target(
+                    &context.repository,
+                    &context.name,
+                    OBSERVE_REF_OPERATION,
+                )?,
             }))
         }
         Err(error) if error.code() == ErrorCode::Locked => {
@@ -1101,16 +1115,6 @@ fn ref_name(id: &LocalPullRequestId) -> String {
     format!("{LOCAL_PULL_REQUEST_REF_PREFIX}{}", id.as_str())
 }
 
-fn canonical_expected_oid(value: &str) -> Result<Oid, Error> {
-    let oid = validated_oid(value)?;
-    if oid.is_zero() || oid.to_string() != value {
-        return Err(Error::Validation {
-            reason: "local pull request revision oid is not canonical".to_string(),
-        });
-    }
-    Ok(oid)
-}
-
 fn resolve_input_commit<'repo>(
     repository: &'repo Repository,
     input: &str,
@@ -1224,14 +1228,6 @@ fn unique_oids(candidates: &[Oid]) -> Vec<Oid> {
         }
     }
     unique
-}
-
-fn observed_ref_oid(repository: &Repository, name: &str) -> Result<Option<String>, Error> {
-    match repository.find_reference(name) {
-        Ok(reference) => Ok(reference.target().map(|oid| oid.to_string())),
-        Err(error) if error.code() == ErrorCode::NotFound => Ok(None),
-        Err(error) => Err(git_err("observe_local_pull_request_ref", error)),
-    }
 }
 
 fn corrupt_list(cause: LocalPullRequestCorruption) -> ListLocalPullRequestsOutcome {
@@ -1544,12 +1540,8 @@ fn require_comparison_commit(
 }
 
 fn canonical_manifest_oid(value: &str) -> Result<Oid, ReadFailure> {
-    let oid = Oid::from_str(value)
-        .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))?;
-    if oid.is_zero() || oid.to_string() != value {
-        return Err(ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest));
-    }
-    Ok(oid)
+    parsed_canonical_oid(value)
+        .map_err(|_| ReadFailure::Corrupt(LocalPullRequestCorruption::InvalidManifest))
 }
 
 fn record(manifest: &Manifest, oid: Oid) -> Result<LocalPullRequest, Error> {
@@ -1611,7 +1603,7 @@ pub(crate) fn mark_local_pull_request_merged(
         Some(revision) => revision,
         None => return Ok(MarkLocalPullRequestMergedOutcome::RevisionExhausted),
     };
-    let expected = canonical_expected_oid(&current.revision_oid)?;
+    let expected = canonical_oid(&current.revision_oid, NON_CANONICAL_REVISION_OID)?;
     let current_metadata = match read_metadata_revision(repository, expected, &current.id, true) {
         Ok(metadata) => metadata,
         Err(ReadFailure::Unexpected(error)) => return Err(error),
@@ -1630,8 +1622,8 @@ pub(crate) fn mark_local_pull_request_merged(
         threads: current_metadata.manifest.threads,
         merge_oid: Some(merge_oid.to_string()),
     };
-    let base_oid = canonical_expected_oid(&current.base_oid)?;
-    let head_oid = canonical_expected_oid(&current.head_oid)?;
+    let base_oid = canonical_oid(&current.base_oid, NON_CANONICAL_REVISION_OID)?;
+    let head_oid = canonical_oid(&current.head_oid, NON_CANONICAL_REVISION_OID)?;
     let parents = unique_oids(&[expected, base_oid, head_oid]);
     let metadata_oid = write_metadata_commit(repository, &manifest, &parents)?;
     let name = ref_name(&current.id);

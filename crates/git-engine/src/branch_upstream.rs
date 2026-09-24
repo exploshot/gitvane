@@ -2,11 +2,11 @@ use git2::{BranchType, Direction, ErrorCode, Reference};
 use shared_errors::{BranchUpstreamRejection as Rejection, Error};
 use shared_types::BranchUpstreamRequest;
 
+use crate::remotes::REMOTE_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
 
 const OPERATION: &str = "set_branch_upstream";
-const REMOTE_PREFIX: &str = "refs/remotes/";
 
 pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> Result<(), Error> {
     let refused = |reason| Error::BranchUpstreamRefused {
@@ -23,7 +23,7 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
     }
     let short_target = request
         .upstream_ref
-        .strip_prefix(REMOTE_PREFIX)
+        .strip_prefix(REMOTE_BRANCH_REF_PREFIX)
         .filter(|name| !name.is_empty())
         .ok_or_else(|| refused(Rejection::InvalidTarget))?;
     if !Reference::is_valid_name(&request.upstream_ref) {

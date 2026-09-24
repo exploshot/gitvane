@@ -1894,6 +1894,7 @@ dependencies = [
  "git2",
  "libc",
  "openssl",
+ "proc-macro2",
  "redb",
  "rusqlite",
  "rustix",

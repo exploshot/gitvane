@@ -6,6 +6,7 @@ use git2::{ErrorCode, ObjectType, Oid, Repository, Status, StatusOptions};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackRefreshedCheckout};
 
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
 use crate::validation::canonical_input_path;
@@ -25,7 +26,6 @@ pub const STACK_RESTACK_CARRY_REF_PREFIX: &str = "refs/ngg/stack-carry/";
 pub const STACK_RESTACK_CANCELLED_REF_PREFIX: &str = "refs/ngg/stack-cancelled/";
 pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const OPERATION: &str = "stack_restack_refs";
 const REFLOG_MESSAGE: &str = "gitvane: stack restack";
 const OPERATION_ID_INVALID: &str =

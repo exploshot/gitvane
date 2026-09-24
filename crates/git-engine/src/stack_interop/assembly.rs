@@ -11,6 +11,7 @@ use shared_types::{
 };
 
 use super::{tool_label, ForeignBranch, ForeignFork, ForeignRead, ForeignStack, StackImportPlan};
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
 use crate::stack_graph::{rejected, validate_stack, validate_stack_membership, CommitAncestry};
 use crate::stack_repository::StackRepository;
@@ -18,7 +19,6 @@ use crate::validation::is_canonical_oid_hex;
 use crate::validation::local_branch_name_is_valid;
 
 const OPERATION: &str = "stack_interop";
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const IMPORTED_STACK_ID_PREFIX: &str = "imported-";
 const FIELD_SEPARATOR: [u8; 1] = [0];
 const DIGEST_ENCODING_REASON: &str = "foreign stack state could not be encoded for its digest";

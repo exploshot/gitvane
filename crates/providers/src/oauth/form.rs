@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use reqwest::{
     header::{HeaderValue, ACCEPT, CONTENT_TYPE, USER_AGENT},
-    Method, Request, Url,
+    Method, Request, StatusCode, Url,
 };
 use serde_json::Value;
 use shared_errors::{Error, Result};
@@ -84,6 +84,13 @@ pub async fn post_form(
         return Err(Error::Provider {
             provider: provider.to_owned(),
             detail: OVERSIZED_RESPONSE.to_owned(),
+        });
+    }
+    if response.status == StatusCode::TOO_MANY_REQUESTS {
+        return Err(Error::ProviderResponse {
+            provider: provider.to_owned(),
+            status_code: response.status.as_u16(),
+            detail: UNAVAILABLE_RESPONSE.to_owned(),
         });
     }
     if response.status.is_server_error() {

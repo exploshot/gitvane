@@ -20,7 +20,7 @@ and is compiled into every GitVane build as
 `providers::oauth::config::GITHUB_REGISTERED_CLIENT_ID`
 (`crates/providers/src/oauth/config.rs`).
 
-**GitLab.com is registered (NGG-200, marc, 2026-09-09).** Public PKCE application
+**GitLab.com is registered (NGG-57, marc, 2026-09-10).** Public PKCE application
 (the Confidential checkbox is cleared, so there is no client secret); redirect URI
 exactly `dev.gitvane.app://oauth/gitlab`; scopes `api read_api`. The Application
 ID is a public OAuth client identifier, not a secret, and is compiled into every
@@ -206,19 +206,18 @@ handling; cancellation publication; credential rotation; persistence failures;
 restoration and disconnect through the keychain flow; frontend status and
 cancellation races.
 
-**Live-accepted (still pending, NGG-200/57/59):** none of the following has been
-exercised against the real GitHub OAuth App yet:
+**Live evidence (prior builds):** NGG-200 records a real GitHub device grant,
+browser consent, keychain write, restart restoration, and account-scoped
+disconnect on 2026-09-09 at e431b66. NGG-57 records a real GitLab browser PKCE
+grant, native macOS callback, repository/MR reads, and restart restoration on
+2026-09-12 at cb1a99f and 735a1e9. These runs used development builds; they do
+not establish Linux callback registration or release bundle acceptance.
 
-- Device sign-in through GitHub's real device endpoints with marc completing
-  browser consent.
-- Connected-account persistence and restoration across a real app restart.
-- Token refresh against GitHub's real token endpoint once an issued access token
-  actually expires.
-- Disconnect against GitHub's real state (fixture coverage proves the local
-  keychain/store contract only).
-
-Registration facts and the client ID itself are recorded above; fixture tests do
-not prove any of the four live steps.
+**Still unverified live:** refresh after a provider-issued token expires, a
+GitLab disconnect cycle, installed macOS/Linux bundle smoke from the actual
+Sign in button, and an exact-SHA green gate for the final NGG-200 change.
+The device-polling fixture covers HTTP 429 backoff and retry within one attempt;
+it does not claim a live rate-limit event.
 
 Official references:
 

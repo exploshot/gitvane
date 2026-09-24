@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use shared_errors::{Error, Result};
 use shared_types::HistoryIndexStatus;
 use workspace_runtime::history_index::{HistoryIndexService, HistoryOwner};
-use workspace_runtime::jobs::GitScheduler;
+use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
 use workspace_runtime::reads::{
     execute_admitted_read, execute_read, ReadAuthority, ReadOperation, ReadServices,
 };
@@ -294,6 +294,7 @@ async fn non_head_pin_rows_arrive_during_indexing_and_pin_change_keeps_the_histo
     };
     let pins = [pin(5), pin(6)];
     assert_eq!(pins.len(), 2);
+    let common = fixture.admission().common().to_path_buf();
     let mut early = Vec::new();
     for selected in &pins {
         let operation = || ReadOperation::CommitRange {
@@ -309,6 +310,16 @@ async fn non_head_pin_rows_arrive_during_indexing_and_pin_change_keeps_the_histo
             .into_commit_range()
             .expect("pending payload");
         assert!(first.layout_pending || first.layout.len() == 8);
+        let heavy = tokio::time::timeout(
+            Duration::from_secs(2),
+            fixture
+                .scheduler
+                .run(GitOperationKind::HeavyRead, Some(common.clone()), None, |_| Ok(1_u32)),
+        )
+        .await
+        .expect("pin worker must leave heavy reads available")
+        .expect("heavy read");
+        assert_eq!(heavy, 1);
         let range = loop {
             let range = fixture
                 .read(operation())
@@ -597,6 +608,98 @@ async fn a_second_session_owner_cannot_reach_another_owners_indexed_worker() {
         foreign.iter().all(Result::is_err),
         "a copied snapshot token must not read another owner's index"
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_owners_pin_maintenance_preserves_the_other_owners_layout() {
+    let fixture = Fixture::build();
+    let started = fixture
+        .owned_read(
+            OWNER_A,
+            ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+        )
+        .await
+        .expect("owner A start")
+        .into_commit_index_status()
+        .expect("status");
+    owned_completed(&fixture, OWNER_A, &started.snapshot).await;
+    let deadline = Instant::now() + SETTLE;
+    let second = loop {
+        match fixture
+            .owned_read(
+                OWNER_B,
+                ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
+            )
+            .await
+        {
+            Ok(result) => break result.into_commit_index_status().expect("status"),
+            Err(error) => {
+                assert!(Instant::now() < deadline, "owner B did not start: {error}");
+                tokio::time::sleep(POLL).await;
+            }
+        }
+    };
+    assert_eq!(second.snapshot, started.snapshot);
+    owned_completed(&fixture, OWNER_B, &started.snapshot).await;
+    let full = fixture
+        .owned_read(
+            OWNER_A,
+            ReadOperation::CommitRange {
+                snapshot: started.snapshot.clone(),
+                start: 0,
+                count: COMMITS as u32,
+                pinned_sha: None,
+            },
+        )
+        .await
+        .expect("full")
+        .into_commit_range()
+        .expect("range");
+    assert_eq!(full.nodes.len(), COMMITS);
+    let pins = [full.nodes[3].sha.clone(), full.nodes[4].sha.clone()];
+    assert_eq!(pins.len(), 2);
+    for (owner, pin) in [(OWNER_A, &pins[0]), (OWNER_B, &pins[1])] {
+        let deadline = Instant::now() + SETTLE;
+        loop {
+            let range = fixture
+                .owned_read(
+                    owner,
+                    ReadOperation::CommitRange {
+                        snapshot: started.snapshot.clone(),
+                        start: 0,
+                        count: COMMITS as u32,
+                        pinned_sha: Some((*pin).clone()),
+                    },
+                )
+                .await
+                .expect("pinned")
+                .into_commit_range()
+                .expect("range");
+            if !range.layout_pending {
+                assert_eq!(range.layout.len(), COMMITS);
+                break;
+            }
+            assert!(Instant::now() < deadline, "pinned layout did not finish");
+            tokio::time::sleep(POLL).await;
+        }
+    }
+    let retained = fixture
+        .owned_read(
+            OWNER_A,
+            ReadOperation::CommitRange {
+                snapshot: started.snapshot,
+                start: 0,
+                count: COMMITS as u32,
+                pinned_sha: Some(pins[0].clone()),
+            },
+        )
+        .await
+        .expect("retained pin")
+        .into_commit_range()
+        .expect("range");
+    assert_eq!(retained.layout.len(), COMMITS);
+    assert!(!retained.layout_pending);
+    assert_eq!(retained.layout, git_engine::layout_commits(&full.nodes, Some(&pins[0])));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

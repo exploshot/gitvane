@@ -10,6 +10,31 @@ pub struct IncrementalGraphLayout {
     next_row: usize,
 }
 
+trait LayoutInput {
+    fn sha(&self) -> &str;
+    fn parents(&self) -> &[String];
+}
+
+impl LayoutInput for CommitNode {
+    fn sha(&self) -> &str {
+        &self.sha
+    }
+
+    fn parents(&self) -> &[String] {
+        &self.parents
+    }
+}
+
+impl LayoutInput for (String, Vec<String>) {
+    fn sha(&self) -> &str {
+        &self.0
+    }
+
+    fn parents(&self) -> &[String] {
+        &self.1
+    }
+}
+
 impl IncrementalGraphLayout {
     pub fn with_pin(pin: Option<&str>) -> Self {
         Self {
@@ -28,6 +53,24 @@ impl IncrementalGraphLayout {
         nodes: &[CommitNode],
         contains: &dyn Fn(&str) -> Result<bool>,
     ) -> Result<(Vec<GraphLayoutRow>, Vec<(u64, GraphLayoutEdge)>)> {
+        self.push_inputs(start, nodes, contains)
+    }
+
+    pub fn push_compact_batch(
+        &mut self,
+        start: u64,
+        nodes: &[(String, Vec<String>)],
+        contains: &dyn Fn(&str) -> Result<bool>,
+    ) -> Result<(Vec<GraphLayoutRow>, Vec<(u64, GraphLayoutEdge)>)> {
+        self.push_inputs(start, nodes, contains)
+    }
+
+    fn push_inputs<N: LayoutInput>(
+        &mut self,
+        start: u64,
+        nodes: &[N],
+        contains: &dyn Fn(&str) -> Result<bool>,
+    ) -> Result<(Vec<GraphLayoutRow>, Vec<(u64, GraphLayoutEdge)>)> {
         let first = usize::try_from(start).map_err(|_| invalid("history layout row overflows"))?;
         if first != self.next_row {
             return Err(invalid("history layout batch is out of order"));
@@ -35,11 +78,12 @@ impl IncrementalGraphLayout {
         let mut rows = Vec::with_capacity(nodes.len());
         let mut resolved = Vec::new();
         for node in nodes {
+            let sha = node.sha();
             let row = self.next_row;
             let available = self
                 .lanes
                 .iter()
-                .position(|occupant| occupant.as_deref() == Some(node.sha.as_str()))
+                .position(|occupant| occupant.as_deref() == Some(sha))
                 .or_else(|| self.lanes.iter().position(Option::is_none));
             let lane = match available {
                 Some(lane) => lane,
@@ -49,23 +93,23 @@ impl IncrementalGraphLayout {
                 }
             };
             for occupant in &mut self.lanes {
-                if occupant.as_deref() == Some(node.sha.as_str()) {
+                if occupant.as_deref() == Some(sha) {
                     *occupant = None;
                 }
             }
-            if let Some(children) = self.pending.remove(node.sha.as_str()) {
+            if let Some(children) = self.pending.remove(sha) {
                 for child in children {
                     resolved.push((
                         child as u64,
                         GraphLayoutEdge {
-                            parent_sha: node.sha.clone(),
+                            parent_sha: sha.to_owned(),
                             parent_lane: lane,
                             parent_row: row,
                         },
                     ));
                 }
             }
-            for (index, parent) in node.parents.iter().enumerate() {
+            for (index, parent) in node.parents().iter().enumerate() {
                 if !contains(parent)? {
                     continue;
                 }
@@ -80,7 +124,7 @@ impl IncrementalGraphLayout {
                     }
                 }
             }
-            rows.push(GraphLayoutRow { sha: node.sha.clone(), row, lane, edges: Vec::new() });
+            rows.push(GraphLayoutRow { sha: sha.to_owned(), row, lane, edges: Vec::new() });
             self.next_row = self
                 .next_row
                 .checked_add(1)

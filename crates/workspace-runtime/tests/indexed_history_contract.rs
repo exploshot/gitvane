@@ -286,6 +286,23 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
             pinned_sha: Some(node(1).sha),
         })
         .expect("pending is a valid range state");
+    let provisional = ReadResult::CommitRange(CommitRange {
+        snapshot: "snapshot".into(),
+        start: 0,
+        nodes: vec![node(1), node(2)],
+        layout: git_engine::layout_commits(&[node(1), node(2)], None),
+        indexed_count: 2,
+        is_complete: false,
+        layout_pending: true,
+    });
+    provisional
+        .validate_indexed_history(&ReadOperation::CommitRange {
+            snapshot: "snapshot".into(),
+            start: 0,
+            count: 2,
+            pinned_sha: Some(node(1).sha),
+        })
+        .expect("covered rows can still have provisional edges");
     let partial = ReadResult::CommitIndexStatus(HistoryIndexStatus {
         snapshot: "snapshot".into(),
         indexed_count: 1,

@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fmt::Display;
 
 use bincode::Options;
@@ -36,6 +37,8 @@ const MAX_REPOSITORY_BYTES: usize = 16_384;
 const PIN_KEY_BYTES: usize = 64;
 const PIN_ROW_KEY_BYTES: usize = PIN_KEY_BYTES + 8;
 const PIN_EVICTION_BATCH: usize = 256;
+const POSITION_RANGE_END: &str = "\u{10ffff}";
+const POSITION_COVERAGE_SENTINEL: u64 = 1;
 
 fn failure(error: impl Display) -> Error {
     Error::Store {
@@ -79,6 +82,18 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8], limit: u64) -> Result<T,
         .with_fixint_encoding()
         .with_limit(limit)
         .reject_trailing_bytes()
+        .deserialize(bytes)
+        .map_err(failure)
+}
+
+fn decode_layout_input(bytes: &[u8]) -> Result<(String, Vec<String>), Error> {
+    if bytes.len() as u64 > MAX_NODE_BYTES {
+        return Err(failure("commit index record exceeds decode budget"));
+    }
+    bincode::DefaultOptions::new()
+        .with_fixint_encoding()
+        .with_limit(MAX_NODE_BYTES)
+        .allow_trailing_bytes()
         .deserialize(bytes)
         .map_err(failure)
 }
@@ -546,6 +561,86 @@ pub fn get_pinned_layout_coverage(
     read_pin_coverage(&read, &key, &pin)
 }
 
+pub fn get_commit_index_membership(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+) -> Result<HashSet<String>, Error> {
+    let key = key(repo_id)?;
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = read.open_table(META).map_err(failure)?;
+    let status: CommitIndexStatus = decode(
+        metadata
+            .get(key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit index has not begun"))?
+            .value(),
+        MAX_METADATA_BYTES,
+    )?;
+    require_snapshot(&status, snapshot)?;
+    if !status.is_complete {
+        return Err(failure("commit index membership is incomplete"));
+    }
+    let positions = read.open_table(POSITIONS).map_err(failure)?;
+    let members = positions
+        .range((key.as_slice(), "")..=(key.as_slice(), POSITION_RANGE_END))
+        .map_err(failure)?
+        .map(|record| {
+            let (position_key, _) = record.map_err(failure)?;
+            Ok(position_key.value().1.to_owned())
+        })
+        .collect::<Result<HashSet<_>, Error>>()?;
+    let expected = status
+        .indexed_count
+        .checked_add(POSITION_COVERAGE_SENTINEL)
+        .ok_or_else(|| failure("commit index membership count overflow"))?;
+    if members.len() as u64 != expected || !members.contains("") {
+        return Err(failure("commit index membership is missing rows"));
+    }
+    Ok(members.into_iter().filter(|sha| !sha.is_empty()).collect())
+}
+
+pub fn get_commit_layout_inputs(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    start: u64,
+    count: u32,
+) -> Result<Vec<(String, Vec<String>)>, Error> {
+    if count == 0 || count > COMMIT_INDEX_MAX_RANGE {
+        return Err(failure("commit layout input range is invalid"));
+    }
+    let key = key(repo_id)?;
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = read.open_table(META).map_err(failure)?;
+    let status: CommitIndexStatus = decode(
+        metadata
+            .get(key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit index has not begun"))?
+            .value(),
+        MAX_METADATA_BYTES,
+    )?;
+    require_snapshot(&status, snapshot)?;
+    if start >= status.indexed_count {
+        return Ok(Vec::new());
+    }
+    let end = start
+        .checked_add(u64::from(count))
+        .ok_or_else(|| failure("commit layout input ordinal overflow"))?
+        .min(status.indexed_count);
+    let rows = read.open_table(ROWS).map_err(failure)?;
+    let mut inputs = Vec::with_capacity((end - start) as usize);
+    for ordinal in start..end {
+        let row = rows
+            .get((key.as_slice(), ordinal))
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit layout input row is missing"))?;
+        inputs.push(decode_layout_input(row.value())?);
+    }
+    Ok(inputs)
+}
+
 pub fn evict_pinned_layouts_except(
     db: &Database,
     repo_id: &str,
@@ -553,9 +648,23 @@ pub fn evict_pinned_layouts_except(
     current_pin: &str,
     preferred_pin: Option<&str>,
 ) -> Result<(), Error> {
+    let mut protected = vec![(snapshot.to_owned(), current_pin.to_owned())];
+    if let Some(pin) = preferred_pin {
+        protected.push((snapshot.to_owned(), pin.to_owned()));
+    }
+    evict_pinned_layouts_except_many(db, repo_id, &protected)
+}
+
+pub fn evict_pinned_layouts_except_many(
+    db: &Database,
+    repo_id: &str,
+    protected_pins: &[(String, String)],
+) -> Result<(), Error> {
     let key = key(repo_id)?;
-    let current = pin_key(snapshot, current_pin)?;
-    let preferred = preferred_pin.map(|pin| pin_key(snapshot, pin)).transpose()?;
+    let protected = protected_pins
+        .iter()
+        .map(|(snapshot, pin)| pin_key(snapshot, pin))
+        .collect::<Result<Vec<_>, _>>()?;
     let empty: [u8; 0] = [];
     let max_pin = [u8::MAX; PIN_KEY_BYTES];
     let read = db.begin_read().map_err(failure)?;
@@ -570,8 +679,7 @@ pub fn evict_pinned_layouts_except(
         .filter_map(|record| match record {
             Ok((coverage_key, _)) => {
                 let bytes = coverage_key.value().1;
-                let keep = bytes == current.as_slice()
-                    || preferred.as_ref().is_some_and(|pin| bytes == pin.as_slice());
+                let keep = protected.iter().any(|pin| bytes == pin.as_slice());
                 (!keep).then(|| <[u8; PIN_KEY_BYTES]>::try_from(bytes).map_err(failure))
             }
             Err(error) => Some(Err(failure(error))),
@@ -758,7 +866,8 @@ pub fn get_commit_range_with_pin(
     }
     let coverage = get_pinned_layout_coverage(db, repo_id, snapshot, pin)?;
     let available = coverage.saturating_sub(start) as usize;
-    range.layout_pending = available < range.nodes.len();
+    range.layout_pending =
+        available < range.nodes.len() || !range.is_complete || coverage < range.indexed_count;
     range.nodes.truncate(available);
     range.layout.truncate(available);
     if range.nodes.is_empty() {

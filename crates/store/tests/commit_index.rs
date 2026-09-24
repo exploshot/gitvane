@@ -48,6 +48,7 @@ fn pending_pinned_ranges_and_pin_eviction_preserve_the_current_layout() {
     assert_eq!(nodes.len(), 4);
     begin_commit_index(&db, "repo", "snapshot").expect("begin");
     append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("append");
+    finish_commit_index(&db, "repo", "snapshot").expect("finish");
     let pins = [&nodes[0].sha, &nodes[1].sha, &nodes[2].sha];
     assert_eq!(pins.len(), 3);
     let pending = store::get_commit_range_with_pin(&db, "repo", "snapshot", 0, 2, pins[0])
@@ -114,6 +115,83 @@ fn pending_pinned_ranges_and_pin_eviction_preserve_the_current_layout() {
         .expect("budgets");
     let bytes_after = budgets.get(&digest[..]).expect("used").expect("entry").value();
     assert!(bytes_after < bytes_before);
+}
+
+#[test]
+fn covered_pinned_rows_remain_pending_until_later_parent_edges_are_resolved() {
+    let db = store::open_in_memory().expect("store");
+    let mut nodes: Vec<_> = (0..3).map(node).collect();
+    assert_eq!(nodes.len(), 3);
+    let parent_sha = nodes[2].sha.clone();
+    nodes[0].parents.push(parent_sha);
+    begin_commit_index(&db, "repo", "snapshot").expect("begin");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("append");
+    finish_commit_index(&db, "repo", "snapshot").expect("finish");
+    let pin = nodes[1].sha.as_str();
+    let layouts: Vec<_> = nodes
+        .iter()
+        .enumerate()
+        .map(|(row, node)| shared_types::GraphLayoutRow {
+            sha: node.sha.clone(),
+            row,
+            lane: 0,
+            edges: Vec::new(),
+        })
+        .collect();
+    assert_eq!(layouts.len(), nodes.len());
+    store::append_pinned_layout(&db, "repo", "snapshot", pin, 0, &layouts[..2], &[])
+        .expect("first batch");
+    let early =
+        store::get_commit_range_with_pin(&db, "repo", "snapshot", 0, 2, pin).expect("early range");
+    assert_eq!(early.nodes.len(), 2);
+    assert!(early.layout[0].edges.is_empty());
+    assert!(early.layout_pending);
+    let edge = shared_types::GraphLayoutEdge {
+        parent_sha: nodes[2].sha.clone(),
+        parent_lane: 0,
+        parent_row: 2,
+    };
+    store::append_pinned_layout(
+        &db,
+        "repo",
+        "snapshot",
+        pin,
+        2,
+        &layouts[2..],
+        &[(0, edge.clone())],
+    )
+    .expect("parent batch");
+    let final_range =
+        store::get_commit_range_with_pin(&db, "repo", "snapshot", 0, 2, pin).expect("final range");
+    assert_eq!(final_range.nodes.len(), 2);
+    assert!(!final_range.layout_pending);
+    assert_eq!(final_range.layout[0].edges.len(), 1);
+    assert_eq!(final_range.layout[0].edges[0].parent_sha, edge.parent_sha);
+}
+
+#[test]
+fn completed_membership_reads_sha_keys_without_decoding_commit_bodies() {
+    let db = store::open_in_memory().expect("store");
+    let mut nodes: Vec<_> = (0..3).map(node).collect();
+    assert_eq!(nodes.len(), 3);
+    let parent_sha = nodes[2].sha.clone();
+    nodes[0].parents.push(parent_sha);
+    for node in &mut nodes {
+        node.body = Some("x".repeat(1024));
+    }
+    begin_commit_index(&db, "repo", "snapshot").expect("begin");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("append");
+    assert!(store::get_commit_index_membership(&db, "repo", "snapshot").is_err());
+    finish_commit_index(&db, "repo", "snapshot").expect("finish");
+    let membership =
+        store::get_commit_index_membership(&db, "repo", "snapshot").expect("membership");
+    assert_eq!(membership.len(), nodes.len());
+    assert!(nodes.iter().all(|node| membership.contains(&node.sha)));
+    let inputs = store::get_commit_layout_inputs(&db, "repo", "snapshot", 0, nodes.len() as u32)
+        .expect("compact layout inputs");
+    assert_eq!(inputs.len(), nodes.len());
+    assert_eq!(inputs[0].0, nodes[0].sha);
+    assert_eq!(inputs[0].1, nodes[0].parents);
 }
 
 #[test]

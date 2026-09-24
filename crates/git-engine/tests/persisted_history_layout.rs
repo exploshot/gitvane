@@ -60,6 +60,8 @@ fn persist(db: &store::StoreHandle, nodes: &[CommitNode], pin: Option<&str>) -> 
                 .expect("pinned before pin row");
                 assert_eq!(pinned_early.layout.len(), INDEX_CHUNK);
                 assert_eq!(pinned_early.layout[0].lane, 1);
+                assert!(pinned_early.layout_pending);
+                assert!(pinned_early.layout[INDEX_CHUNK - 1].edges.is_empty());
                 early_lanes = Some(pinned_early.layout.iter().map(|row| row.lane).collect());
             }
         }
@@ -114,6 +116,17 @@ fn pinned_three_row_merge_keeps_shared_parent_on_lane_zero() {
     }
     let expected = layout_commits(&nodes, Some(pin));
     assert_eq!(actual, expected);
+    let compact =
+        nodes.iter().map(|node| (node.sha.clone(), node.parents.clone())).collect::<Vec<_>>();
+    assert_eq!(compact.len(), nodes.len());
+    let mut compact_layout = IncrementalGraphLayout::with_pin(Some(pin));
+    let (mut compact_rows, compact_edges) = compact_layout
+        .push_compact_batch(0, &compact, &|sha| Ok(shas.contains(sha)))
+        .expect("compact layout");
+    for (child, edge) in compact_edges {
+        compact_rows[child as usize].edges.push(edge);
+    }
+    assert_eq!(compact_rows, expected);
     assert_eq!(actual.iter().map(|row| row.lane).collect::<Vec<_>>(), vec![1, 0, 0]);
 }
 
@@ -148,9 +161,12 @@ fn persisted_pinned_chunks_equal_full_branchy_reference_before_pin_row_is_indexe
         .expect("first pinned chunk");
     let second = store::get_commit_range_with_pin(&db, "repo", "snapshot", 8, 8, &pin)
         .expect("second pinned chunk");
+    assert!(!first.layout_pending);
+    assert!(!second.layout_pending);
     let actual = first.layout.into_iter().chain(second.layout).collect::<Vec<_>>();
     assert_eq!(actual.len(), nodes.len());
     assert_eq!(early_lanes.len(), INDEX_CHUNK);
     assert_eq!(early_lanes, actual[..INDEX_CHUNK].iter().map(|row| row.lane).collect::<Vec<_>>());
     assert_eq!(actual, expected);
+    assert_eq!(actual[INDEX_CHUNK - 1].edges.len(), 1);
 }

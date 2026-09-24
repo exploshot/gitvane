@@ -68,6 +68,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
 
   function missingRange(): { first: number; count: number } | null {
     const visibleEnd = Math.min(indexedCount.value, desired.first + desired.count)
+    if (layoutPending.value && visibleEnd > desired.first) {
+      return { first: desired.first, count: visibleEnd - desired.first }
+    }
     const intervals: [number, number][] = [
       [desired.first, visibleEnd],
       [Math.max(0, desired.first - INDEX_PREFETCH), Math.min(desired.first, indexedCount.value)],
@@ -105,8 +108,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
         || range.layout.some((row, offset) => row.sha !== range.nodes[offset]?.sha || !Number.isSafeInteger(row.lane) || row.lane < 0 || !Array.isArray(row.edges))) {
         rangeError.value = INDEX_COPY.invalidRange; return
       }
-      const next = new Map(nodes.value)
-      const nextLayout = new Map(layout.value)
+      const settled = layoutPending.value && !range.layoutPending
+      const next = settled ? new Map<number, CommitNode>() : new Map(nodes.value)
+      const nextLayout = settled ? new Map<number, GraphLayoutRow>() : new Map(layout.value)
       range.nodes.forEach((node, offset) => next.set(first + offset, node))
       range.layout.forEach((row, offset) => nextLayout.set(first + offset, row))
       pruneIndexCache(next, desired.first, desired.count)

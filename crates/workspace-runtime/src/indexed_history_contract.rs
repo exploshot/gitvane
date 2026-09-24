@@ -102,8 +102,7 @@ impl ReadResult {
                 value.snapshot == *snapshot
                     && value.start == *start
                     && value.nodes.len() as u64 <= expected
-                    && (!value.layout_pending
-                        || (pinned_sha.is_some() && (value.nodes.len() as u64) < expected))
+                    && (!value.layout_pending || pinned_sha.is_some())
                     && (expected == 0 || value.layout_pending || !value.nodes.is_empty())
                     && value
                         .nodes

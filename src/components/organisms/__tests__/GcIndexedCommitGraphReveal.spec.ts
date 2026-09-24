@@ -32,7 +32,7 @@ it.each([256, 5000])('automatically reveals an old branch beyond a %i-node provi
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
   commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: OLD_POSITION })
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, indexedCount: TOTAL, isComplete: true,
+    snapshot, start, layoutPending: false, indexedCount: TOTAL, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
@@ -80,7 +80,7 @@ it('shows the known full track before ingestion and hydrates a scrubbed skeleton
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'growing', indexedCount, totalCount: TOTAL, isComplete: false } })
   commands.getCommitIndexProgress.mockImplementation(async () => ({ status: 'ok', data: { snapshot: 'growing', indexedCount, totalCount: TOTAL, isComplete: false } }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    snapshot, start, indexedCount: start + count, isComplete: false, layoutPending: false, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   const wrapper = mount(GcIndexedCommitGraph, {
@@ -124,7 +124,7 @@ it('lays out only provisional viewport rows while the durable index status is pe
   let resolveStatus: (value: unknown) => void = () => { throw new Error('status request did not start') }
   commands.getCommitIndexStatus.mockReturnValue(new Promise(resolve => { resolveStatus = resolve }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    snapshot, start, indexedCount: start + count, isComplete: false, layoutPending: false, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   const wrapper = mount(GcIndexedCommitGraph, {
@@ -164,7 +164,7 @@ it('reveals an offscreen provisional SHA with worktree offsets and hands off to 
   commands.getCommitIndexStatus.mockReturnValue(new Promise(resolve => { resolveStatus = resolve }))
   commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => ({ status: 'ok', data: Number.parseInt(sha, 16) }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    snapshot, start, indexedCount: start + count, isComplete: false, layoutPending: false, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   const worktrees = [
@@ -230,7 +230,7 @@ it('retains the revealed old tag across diff-pane resize and anchors later delib
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'large-complete', indexedCount: population, totalCount: population, isComplete: true } })
   commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => ({ status: 'ok', data: Number.parseInt(sha, 16) }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, indexedCount: population, isComplete: true,
+    snapshot, start, layoutPending: false, indexedCount: population, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
@@ -395,7 +395,7 @@ it.each([false, true])('preserves scrolled/focused commit identity across catalo
   let resolveRange: (() => void) | null = null
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => {
     const result = { status: 'ok' as const, data: {
-      snapshot, start, indexedCount: commitCount, isComplete: true,
+      snapshot, start, layoutPending: false, indexedCount: commitCount, isComplete: true,
       nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
     } }
@@ -483,7 +483,7 @@ it('re-reveals the same worktree path after a snapshot relocates its group to a 
   let resolveStatus: (value: unknown) => void = () => { throw new Error('status did not start') }
   commands.getCommitIndexStatus.mockReturnValue(new Promise(resolve => { resolveStatus = resolve }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    snapshot, start, indexedCount: start + count, isComplete: false, layoutPending: false, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   const worktree = { path: '/worker', headOid: commitAt(0).sha, branchName: 'topic', changeCount: 1, isCurrent: false }
@@ -555,7 +555,7 @@ it('emits bounded railWidth of 144px with 18 WIP rows and aligns message boundar
 it.each([false, true])('preserves million-row delayed WIP anchor and respects intervening focus movement: %s', async moveFocus => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million-delayed', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, indexedCount: TOTAL, isComplete: true,
+    snapshot, start, layoutPending: false, indexedCount: TOTAL, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
@@ -647,7 +647,7 @@ it('resolves a late WIP HEAD through its indexed position without scanning the f
   commands.getCommitIndexStatus.mockImplementation(() => new Promise(resolve => { resolveStatus = resolve }))
   commands.getCommitPosition.mockResolvedValue({ status: 'ok', data: headPosition })
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, indexedCount: sourceCount, isComplete: true,
+    snapshot, start, layoutPending: false, indexedCount: sourceCount, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
@@ -689,7 +689,7 @@ it('resolves a late WIP HEAD through its indexed position without scanning the f
 it('preserves manually scrolled anchor against reveal theft when an unrelated late group inserts above, then re-reveals for a new explicit target object', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'live', indexedCount: 50, totalCount: 50, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, indexedCount: 50, isComplete: true,
+    snapshot, start, layoutPending: false, indexedCount: 50, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
     layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))

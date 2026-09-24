@@ -449,12 +449,43 @@ async fn github_create_stack_readback_transport_failure_is_uncertain_without_ret
         response(github_repository(scope.instance())),
         response(github_stack(1, "main", vec![stack_pull_ref(7)])),
         response(github_repository(scope.instance())),
-        transport_failure(),
+        Err(TransportFault::with_error(
+            ConnectionFailure::Protocol,
+            Error::Provider {
+                provider: "GitHub".to_owned(),
+                detail: format!("{SECRET}: <html>Not Found</html>"),
+            },
+        )),
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.create_stack(&identity(&scope), &[7]).await.unwrap();
-    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
+    assert!(matches!(
+        outcome,
+        WriteOutcome::Uncertain { detail } if detail.contains("provider transport failed")
+            && !detail.contains(SECRET)
+            && !detail.contains("<html>")
+    ));
     transport.assert_exhausted(6);
+}
+
+#[tokio::test]
+async fn github_create_stack_readback_repository_error_has_sanitized_detail() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7)])),
+        response_with(StatusCode::NOT_FOUND, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.create_stack(&identity(&scope), &[7]).await.unwrap();
+    assert!(matches!(
+        outcome,
+        WriteOutcome::Uncertain { detail } if detail.contains("HTTP 404")
+            && !detail.contains(SECRET)
+    ));
+    transport.assert_exhausted(5);
 }
 
 #[tokio::test]
@@ -492,6 +523,26 @@ async fn github_add_to_stack_readback_missing_member_is_post_send_without_retry(
 }
 
 #[tokio::test]
+async fn github_add_to_stack_readback_repository_error_has_sanitized_detail() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_pull(scope.instance(), "main", true)),
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7), stack_pull_ref(8)])),
+        response_with(StatusCode::NOT_FOUND, &[]),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.add_to_stack(&identity(&scope), 1, 8).await.unwrap();
+    assert!(matches!(
+        outcome,
+        WriteOutcome::Uncertain { detail } if detail.contains("HTTP 404")
+            && !detail.contains(SECRET)
+    ));
+    transport.assert_exhausted(5);
+}
+
+#[tokio::test]
 async fn github_unstack_confirms_after_readback_without_the_member() {
     let scope = account_scope(ProviderKind::GitHub);
     let transport = ScriptedTransport::new(vec![
@@ -506,7 +557,7 @@ async fn github_unstack_confirms_after_readback_without_the_member() {
     transport.assert_exhausted(4);
 }
 
-async fn assert_github_unstack_confirms_after_missing_stack_readback(body: &[u8]) {
+async fn github_unstack_after_missing_stack_readback(body: &[u8]) -> WriteOutcome<ProviderStack> {
     let scope = account_scope(ProviderKind::GitHub);
     let transport = ScriptedTransport::new(vec![
         response(github_repository(scope.instance())),
@@ -520,25 +571,31 @@ async fn assert_github_unstack_confirms_after_missing_stack_readback(body: &[u8]
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
+    transport.assert_exhausted(4);
+    outcome
+}
+
+#[tokio::test]
+async fn github_unstack_confirms_after_documented_json_404_readback() {
+    let outcome = github_unstack_after_missing_stack_readback(
+        include_str!("fixtures/github/stacks/missing.json").as_bytes(),
+    )
+    .await;
     let WriteOutcome::Confirmed(stack) = outcome else {
         panic!("expected a confirmed unstack, got {outcome:?}");
     };
     assert_eq!(stack.number, 1);
     assert!(stack.pull_requests.is_empty());
-    transport.assert_exhausted(4);
 }
 
 #[tokio::test]
-async fn github_unstack_confirms_after_documented_json_404_readback() {
-    assert_github_unstack_confirms_after_missing_stack_readback(
-        include_str!("fixtures/github/stacks/missing.json").as_bytes(),
-    )
-    .await;
-}
-
-#[tokio::test]
-async fn github_unstack_confirms_after_non_json_404_readback() {
-    assert_github_unstack_confirms_after_missing_stack_readback(b"<html>Not Found</html>").await;
+async fn github_unstack_is_uncertain_after_non_json_404_readback() {
+    let outcome = github_unstack_after_missing_stack_readback(b"<html>Not Found</html>").await;
+    assert!(matches!(
+        outcome,
+        WriteOutcome::Uncertain { detail } if detail.contains("HTTP 404")
+            && !detail.contains("<html>")
+    ));
 }
 
 #[tokio::test]
@@ -555,7 +612,11 @@ async fn github_unstack_repository_missing_after_post_is_uncertain() {
     ]);
     let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
     let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
-    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
+    assert!(matches!(
+        outcome,
+        WriteOutcome::Uncertain { detail } if detail.contains("HTTP 404")
+            && !detail.contains(SECRET)
+    ));
     transport.assert_exhausted(3);
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests[2].method(), Method::GET);

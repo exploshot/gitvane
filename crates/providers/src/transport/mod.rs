@@ -757,6 +757,13 @@ impl ApiClient {
         let request = self.signed_request(&Method::GET, &url, None, &HeaderMap::new()).await?;
         let response = self.transport.send(request).await.map_err(|fault| fault.error)?;
         self.observe_delivery(&response)?;
+        if response.status == StatusCode::NOT_FOUND && missing_native_stack(&response)? {
+            return Err(Error::ProviderResponse {
+                provider: self.scope().instance().kind().label().to_string(),
+                status_code: response.status.as_u16(),
+                detail: MISSING_NATIVE_STACK.to_string(),
+            });
+        }
         self.check_status(&response)?;
         decode_response(&response)
     }
@@ -1284,7 +1291,7 @@ fn status_error(provider: &str, response: &HttpResponse) -> Result<()> {
 
 const GITHUB_STACK_GET_DOCUMENTATION_URL: &str =
     "https://docs.github.com/rest/pulls/stacks#get-a-pull-request-stack";
-const MISSING_NATIVE_STACK: &str = "the requested native stack does not exist";
+pub(crate) const MISSING_NATIVE_STACK: &str = "the requested native stack does not exist";
 
 fn missing_native_stack(response: &HttpResponse) -> Result<bool> {
     if response.body.is_empty() {

@@ -27,6 +27,7 @@ const MAX_PENDING: usize = 16;
 const SSH_BINARY_NAME: &str = "ssh";
 const SSH_SEARCH_PATH_UNSET: &str = "PATH is not set; cannot locate the ssh binary";
 const SSH_BINARY_MISSING: &str = "no executable ssh binary found on PATH";
+const AUTHORITY_REFUSED: &str = "remote window authority refused";
 const EXECUTABLE_PERMISSION_BITS: u32 = 0o111;
 type PublicationFuture = Pin<Box<dyn Future<Output = ConnectResult<RemotePublication>> + Send>>;
 pub(super) type Connector =
@@ -258,6 +259,10 @@ impl RemoteConnectionService {
         Ok(())
     }
 
+    fn authorize(&self, window: &RegisteredRemoteWindow) -> shared_errors::Result<()> {
+        self.authority(window).map_err(|_| super::transport(AUTHORITY_REFUSED))
+    }
+
     pub async fn connect(
         &self,
         window: &RegisteredRemoteWindow,
@@ -329,7 +334,7 @@ impl RemoteConnectionService {
         endpoint: &str,
         operation: RepositoryOperation,
     ) -> shared_errors::Result<shared_types::remote_protocol::RpcResponse<RepositoryResult>> {
-        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.authorize(window)?;
         self.0.registry.request(&window.0.owner, endpoint, operation).await
     }
 
@@ -342,7 +347,7 @@ impl RemoteConnectionService {
         shared_types::remote_protocol::RpcResponse<RepositoryResult>,
         super::workers::RemoteWorkerOrigin,
     )> {
-        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.authorize(window)?;
         self.0.registry.request_bound(&window.0.owner, endpoint, operation).await
     }
 
@@ -351,7 +356,7 @@ impl RemoteConnectionService {
         window: &RegisteredRemoteWindow,
         send: super::workers::SendOutput,
     ) -> shared_errors::Result<super::workers::RemoteWorkerSubscription> {
-        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.authorize(window)?;
         window.0.owner.subscribe_output(send)
     }
 
@@ -361,7 +366,7 @@ impl RemoteConnectionService {
         subscription: u64,
         delivered: u64,
     ) -> shared_errors::Result<()> {
-        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.authorize(window)?;
         window.0.owner.acknowledge_output(subscription, delivered)
     }
 
@@ -372,7 +377,7 @@ impl RemoteConnectionService {
         incarnation: &str,
         operation: RepositoryOperation,
     ) -> shared_errors::Result<shared_types::remote_protocol::RpcResponse<RepositoryResult>> {
-        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.authorize(window)?;
         self.0.registry.request_host(&window.0.owner, session_id, incarnation, operation).await
     }
 
@@ -383,7 +388,7 @@ impl RemoteConnectionService {
         job: JobId,
         operation: RepositoryOperation,
     ) -> shared_errors::Result<shared_types::remote_protocol::RpcResponse<RepositoryResult>> {
-        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.authorize(window)?;
         self.0.registry.request_job(&window.0.owner, endpoint, job, operation).await
     }
 
@@ -394,7 +399,7 @@ impl RemoteConnectionService {
         job: Option<JobId>,
         operation: TransportOperation,
     ) -> shared_errors::Result<super::TransportReply> {
-        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.authorize(window)?;
         self.0.registry.request_transport(&window.0.owner, endpoint, job, operation).await
     }
 
@@ -430,7 +435,7 @@ impl RemoteConnectionService {
         let Some(window) = window else {
             return Ok(None);
         };
-        self.authority(window).map_err(|_| super::transport("remote window authority refused"))?;
+        self.authorize(window)?;
         Ok(Some(&window.0.owner))
     }
 

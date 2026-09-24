@@ -36,7 +36,7 @@ use crate::ipc::dispatch::managed_review::{
     missing_review_commits, CredentialSource, RemoteEntry, ReviewCommitFetch,
 };
 use crate::ipc::dispatch::{run_repository_operation, GitOperationKind};
-use crate::provider_commands::ProviderService;
+use crate::provider_commands::{ProviderService, PROVIDER_ACCOUNT_NOT_CONNECTED};
 use crate::pull_request_inbox_commands::{
     account_statuses, every_bucket_filter, provider_account_ids, PR_INBOX_BUCKETS,
 };
@@ -147,7 +147,7 @@ async fn resolve_review_target(
         .map_err(IpcError::from)?;
     let account = find_account(store, identity).await.map_err(IpcError::from)?;
     if account.id != registered_account_id {
-        return Err(IpcError::from(invalid("Provider account is not connected")));
+        return Err(IpcError::from(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED)));
     }
     provider
         .require_connection_registered_account(&review.connection_id, &account.id)

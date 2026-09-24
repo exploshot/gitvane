@@ -75,6 +75,8 @@ const NETWORK_APPLIED_FIXTURE: &str = "stack-network-applied";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const NETWORK_MISMATCH_FIXTURE: &str = "stack-network-mismatch";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+const NETWORK_ABSENT_FIXTURE: &str = "stack-network-absent";
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const NETWORK_REFUSED_FIXTURE: &str = "stack-network-refused";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const NETWORK_APPLIED_RACE_FIXTURE: &str = "stack-network-applied-race";
@@ -643,9 +645,11 @@ fn advance_from_other_clone(fixture: &BareRemoteFixture, branch: &str) -> Oid {
     advanced
 }
 
-fn rejected_tip(outcome: SubmissionLeasePushOutcome) -> StackSubmissionRemoteTip {
+fn rejected_tips(outcome: SubmissionLeasePushOutcome) -> (Option<Oid>, Option<Oid>) {
     match outcome {
-        SubmissionLeasePushOutcome::Rejected { observed_remote_tip } => observed_remote_tip,
+        SubmissionLeasePushOutcome::Rejected { expected_remote_oid, observed_remote_oid } => {
+            (expected_remote_oid, observed_remote_oid)
+        }
         other => panic!("expected rejected lease, got {other:?}"),
     }
 }
@@ -693,10 +697,26 @@ fn network_lease_push_reports_the_observed_oid_after_a_remote_advance() {
     let foreign = advance_from_other_clone(&fixture, BRANCH_A);
     let restacked = restack(&fixture, BRANCH_A);
     assert_eq!(
-        rejected_tip(push(&fixture, BRANCH_A, restacked, at(previous)).unwrap()),
-        at(foreign)
+        rejected_tips(push(&fixture, BRANCH_A, restacked, at(previous)).unwrap()),
+        (Some(previous), Some(foreign))
     );
     assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), foreign);
+}
+
+#[test]
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn network_lease_push_refuses_an_absent_remote_ref_with_optional_tips() {
+    let fixture = BareRemoteFixture::new(NETWORK_ABSENT_FIXTURE);
+    let _server = SmartHttpServer::start(&fixture);
+    let base = main_tip(&fixture.local);
+    let local = commit_branch(&fixture.local, BRANCH_A, base, PUBLISHED_MESSAGE);
+    let before = reference_targets(&fixture.remote);
+    assert!(!before.is_empty());
+    assert_eq!(
+        rejected_tips(push(&fixture, BRANCH_A, local, at(base)).unwrap()),
+        (Some(base), None)
+    );
+    assert_eq!(reference_targets(&fixture.remote), before);
 }
 
 #[test]
@@ -749,8 +769,8 @@ fn network_refusal_after_a_different_remote_advance_reports_the_observed_oid() {
         Some(RemoteRace { branch_ref: branch_ref(BRANCH_A), observed_oid: foreign }),
     );
     assert_eq!(
-        rejected_tip(push(&fixture, BRANCH_A, local_oid, at(previous)).unwrap()),
-        at(foreign)
+        rejected_tips(push(&fixture, BRANCH_A, local_oid, at(previous)).unwrap()),
+        (Some(previous), Some(foreign))
     );
     assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), foreign);
 }
@@ -777,8 +797,8 @@ fn remote_advanced_by_another_clone_rejects_with_expected_and_observed_oids() {
     let foreign = advance_from_other_clone(&fixture, BRANCH_A);
     let restacked = restack(&fixture, BRANCH_A);
     assert_eq!(
-        rejected_tip(push(&fixture, BRANCH_A, restacked, at(previous)).unwrap()),
-        at(foreign)
+        rejected_tips(push(&fixture, BRANCH_A, restacked, at(previous)).unwrap()),
+        (Some(previous), Some(foreign))
     );
     assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), foreign);
 }
@@ -789,8 +809,8 @@ fn expecting_a_tip_the_remote_does_not_have_rejects_with_the_remote_observed_abs
     let base = main_tip(&fixture.local);
     let local = commit_branch(&fixture.local, BRANCH_A, base, PUBLISHED_MESSAGE);
     assert_eq!(
-        rejected_tip(push(&fixture, BRANCH_A, local, at(base)).unwrap()),
-        StackSubmissionRemoteTip::Absent
+        rejected_tips(push(&fixture, BRANCH_A, local, at(base)).unwrap()),
+        (Some(base), None)
     );
     assert!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).is_err());
 }
@@ -801,10 +821,10 @@ fn create_only_lease_rejects_when_the_remote_branch_already_exists() {
     let existing = publish(&fixture, &[BRANCH_A])[0];
     let restacked = restack(&fixture, BRANCH_A);
     assert_eq!(
-        rejected_tip(
+        rejected_tips(
             push(&fixture, BRANCH_A, restacked, StackSubmissionRemoteTip::Absent).unwrap()
         ),
-        at(existing)
+        (None, Some(existing))
     );
     assert_eq!(fixture.remote.refname_to_id(&branch_ref(BRANCH_A)).unwrap(), existing);
 }

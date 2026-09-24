@@ -67,6 +67,7 @@ impl ReadOperation {
             | Self::Status { .. }
             | Self::ChangeToken { .. }
             | Self::Diff { .. }
+            | Self::WorktreeWipDiff { .. }
             | Self::DiffFiles { .. }
             | Self::DiffStats { .. }
             | Self::DiffFile { .. }

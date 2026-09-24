@@ -84,6 +84,7 @@ define_error_codes! {
     Error::Repo { .. } => "repo", Internal,
     Error::Git { .. } => "git", Internal,
     Error::Diff { .. } => "diff", Internal,
+    Error::WorktreeWipUnrelatedHistories => "worktree_wip_unrelated_histories", InvalidInput,
     Error::Staging { .. } => "staging", Internal,
     Error::Rebase { .. } => "rebase", Internal,
     Error::RebasePlanEmpty => "rebase_plan_empty", InvalidInput,

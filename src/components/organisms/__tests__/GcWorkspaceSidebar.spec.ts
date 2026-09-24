@@ -8,6 +8,7 @@ import { subtreeEntry } from '@/composables/__tests__/submoduleFixtures'
 import { useWorkspaceStore } from '@/stores/workspace'
 import GcSubtreeSidebarGroup from '@/components/molecules/GcSubtreeSidebarGroup.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
+import { diffFile } from '@/components/molecules/__tests__/diffFixtures'
 import { CONTEXT_MENU_COPY } from '@/constants/contextMenu'
 import { EXPLORER_COPY, EXPLORER_LIST_OVERSCAN_ROWS, EXPLORER_REF_ROW_HEIGHT_PX, HOST_SPECS_BYTES_PER_GIBIBYTE } from '@/constants/explorer'
 import { REPOSITORY_COPY } from '@/constants/copy'
@@ -21,6 +22,7 @@ const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(),
   setWorktreeLock: vi.fn(), removeWorktreeWithBranch: vi.fn(), previewDestructiveOperation: vi.fn(),
   remoteHostSpecs: vi.fn(),
+  getWorktreeWipDiff: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
@@ -107,6 +109,7 @@ beforeEach(() => {
   commands.removeWorktreeWithBranch.mockResolvedValue({ status: 'ok', data: { worktree: worktrees[1], isCurrent: false, status: linkedStatus } })
   commands.previewDestructiveOperation.mockImplementation((_repoPath: string, operation: DestructiveOperation) =>
     Promise.resolve({ status: 'ok', data: consequenceFor(operation) }))
+  commands.getWorktreeWipDiff.mockResolvedValue({ status: 'ok', data: [] })
   localStorage.clear()
 })
 
@@ -587,6 +590,22 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     return match
   }
 
+  it('compares a selected worktree WIP with a ref and renders the returned diff', async () => {
+    const { wrapper } = await mountLoaded()
+    const files = [{ ...diffFile, oldPath: 'overlap.txt', newPath: 'overlap.txt' }]
+    expect(files.length).toBeGreaterThan(0)
+    commands.getWorktreeWipDiff.mockResolvedValue({ status: 'ok', data: files })
+    const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
+    await menuEntry(entries, WORKTREE_COPY.compareWip).trigger('click')
+    const comparison = () => wrapper.get(ui('worktree-wip-comparison'))
+    await comparison().get('input[list="worktree-wip-refs"]').setValue(ROOT_BRANCH)
+    await comparison().get('form').trigger('submit')
+    await flushPromises()
+    expect(commands.getWorktreeWipDiff).toHaveBeenCalledWith(LINKED_PATH, ROOT_BRANCH)
+    expect(comparison().text()).toContain('overlap.txt')
+    expect(comparison().find('article').exists()).toBe(true)
+  })
+
   async function mountLoaded(records: readonly Worktree[] = worktrees) {
     seedWorktrees(records)
     const mounted = mountSidebar(true)
@@ -600,6 +619,7 @@ describe('GcWorkspaceSidebar worktree actions', () => {
     const entries = await openWorktreeMenu(wrapper, LINKED_PATH)
     expect(entries.map((entry) => entry.text())).toEqual([
       menuLabels.openThisWorktree, menuLabels.openWorktreeInNewTab,
+      WORKTREE_COPY.compareWip,
       WORKTREE_COPY.remove, menuLabels.removeWorktreeAndBranch, menuLabels.lockWorktree,
     ])
     for (const entry of entries) expect(entry.attributes('disabled')).toBeUndefined()

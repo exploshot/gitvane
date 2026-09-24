@@ -33,7 +33,7 @@ const OP_LIST_REMOTE_HEADS: &str = "list_remote_heads";
 pub enum SubmissionLeasePushOutcome {
     Pushed,
     AlreadyApplied,
-    Rejected { observed_remote_tip: StackSubmissionRemoteTip },
+    Rejected { expected_remote_oid: Option<Oid>, observed_remote_oid: Option<Oid> },
 }
 
 pub fn observe_remote_branch_tips(
@@ -180,7 +180,8 @@ fn lease_push_over_network(
         AdvertisedPush::AlreadyApplied => Ok(SubmissionLeasePushOutcome::AlreadyApplied),
         AdvertisedPush::LeaseMismatch { observed_oid } => {
             Ok(SubmissionLeasePushOutcome::Rejected {
-                observed_remote_tip: remote_tip(observed_oid),
+                expected_remote_oid: expected_oid,
+                observed_remote_oid: observed_oid,
             })
         }
         AdvertisedPush::Refused { rejections, observed_oid } => {
@@ -189,7 +190,8 @@ fn lease_push_over_network(
             }
             if observed_oid != expected_oid {
                 return Ok(SubmissionLeasePushOutcome::Rejected {
-                    observed_remote_tip: remote_tip(observed_oid),
+                    expected_remote_oid: expected_oid,
+                    observed_remote_oid: observed_oid,
                 });
             }
             Err(Error::PushRejected { remote_name: remote_name.to_string(), rejections }
@@ -222,7 +224,8 @@ fn lease_push_to_filesystem(
         }
         PushDecision::LeaseMismatch => {
             return Ok(SubmissionLeasePushOutcome::Rejected {
-                observed_remote_tip: remote_tip(observed_oid),
+                expected_remote_oid: expected_oid,
+                observed_remote_oid: observed_oid,
             });
         }
         PushDecision::Push => {}

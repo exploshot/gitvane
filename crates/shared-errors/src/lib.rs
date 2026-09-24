@@ -117,6 +117,9 @@ pub enum Error {
     #[error("diff parse failed: {detail}")]
     Diff { detail: String },
 
+    #[error("worktree WIP and target revision have unrelated histories")]
+    WorktreeWipUnrelatedHistories,
+
     #[error("staging operation '{operation}' failed: {detail}")]
     Staging { operation: &'static str, detail: String },
 

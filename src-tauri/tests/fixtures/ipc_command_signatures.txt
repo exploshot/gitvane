@@ -11,9 +11,7 @@ async openIssueTrackerIssue(repoPath: string, connectionId: string, issueId: str
 async connectProvider(request: ProviderConnectRequest) : Promise<Result<ProviderAccountView, IpcError>> {
 async listProviderAccounts() : Promise<Result<ProviderAccountListing, IpcError>> {
 async disconnectProvider(connectionId: string) : Promise<Result<null, IpcError>> {
-async listProviderRepositories(connectionId: string, cursor: string | null) : Promise<Result<ProviderRepositoryPage, IpcError>> {
 async mapProviderRepository(connectionId: string, fullPath: string) : Promise<Result<ProviderRepository, IpcError>> {
-async listProviderChangeRequests(repository: ProviderRepository, cursor: string | null) : Promise<Result<ProviderChangeRequestPage, IpcError>> {
 async getProviderReview(repository: ProviderRepository, number: number) : Promise<Result<ProviderReviewDetail, IpcError>> {
 async loadProviderReviewPage(repository: ProviderRepository, number: number, expectedHead: string, section: ProviderReviewSection, cursor: string) : Promise<Result<ProviderReviewPage, IpcError>> {
 async submitProviderReview(request: ProviderReviewSubmit) : Promise<Result<ProviderReviewReceipt, IpcError>> {
@@ -125,6 +123,7 @@ async applyStash(repoPath: string, request: StashApplyRequest) : Promise<Result<
 async popStash(repoPath: string, request: StashPopRequest) : Promise<Result<StashListing, IpcError>> {
 async dropStash(repoPath: string, request: StashDropRequest) : Promise<Result<StashListing, IpcError>> {
 async getDiff(repoPath: string, target: DiffTarget) : Promise<Result<DiffFile[], IpcError>> {
+async getWorktreeWipDiff(repoPath: string, targetRef: string) : Promise<Result<DiffFile[], IpcError>> {
 async listDiffFiles(repoPath: string, target: DiffTarget) : Promise<Result<DiffFileSummary[], IpcError>> {
 async getDiffFile(repoPath: string, target: DiffTarget, path: string) : Promise<Result<DiffFile, IpcError>> {
 async getDiffFileStats(repoPath: string, target: DiffTarget, paths: string[]) : Promise<Result<DiffFileStats[], IpcError>> {
@@ -176,6 +175,7 @@ async listRepositoryGrants() : Promise<Result<RepositoryGrantList, IpcError>> {
 async revokeRepositoryGrant(identity: string) : Promise<Result<boolean, IpcError>> {
 async resolveRepositoryProviderLink(repoPath: string) : Promise<Result<ForwardRepositoryLinkOutcome, IpcError>> {
 async resolveLocalRepositoryForProviderRemote(remoteUrl: string) : Promise<Result<ReverseRepositoryLinkResolution, IpcError>> {
+async resolveLocalRepositoryId(localRepositoryId: string) : Promise<Result<string, IpcError>> {
 async resolveRemoteBranchReview(request: ResolveRemoteBranchReviewRequest) : Promise<Result<ResolveRemoteBranchReviewResolution, IpcError>> {
 async resolveReviewTabRepository(connectionId: string, remoteId: string) : Promise<Result<ReviewTabRepositoryResolution, IpcError>> {
 async registerWindow() : Promise<Result<null, IpcError>> {

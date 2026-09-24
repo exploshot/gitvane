@@ -229,16 +229,6 @@ impl Adapter {
         }
     }
 
-    pub async fn repositories(
-        &self,
-        cursor: PageCursor,
-    ) -> Result<Page<domain::RepositorySummary>, Error> {
-        match self {
-            Self::GitHub(adapter) => adapter.repositories(cursor).await,
-            Self::GitLab(adapter) => adapter.repositories(cursor).await,
-        }
-    }
-
     pub async fn requests(
         &self,
         repository: &identity::RepositoryIdentity,

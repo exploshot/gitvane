@@ -23,10 +23,8 @@ use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
 };
 use providers::transport::{
-    conditional::ValidatorCapture,
-    origin::InstanceOrigin,
-    pagination::{Page, PageCursor},
-    ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
+    conditional::ValidatorCapture, origin::InstanceOrigin, pagination::PageCursor, ApiClient,
+    HttpTransport, ReqwestTransport, TransportConfig,
 };
 use shared_errors::Error;
 use shared_types::provider::*;
@@ -82,26 +80,11 @@ impl ProviderCommandConnection for Connection {
         Connection::can_review(self)
     }
 
-    fn repositories(
-        &self,
-        cursor: PageCursor,
-    ) -> ProviderFuture<'_, Page<domain::RepositorySummary>> {
-        Box::pin(self.adapter.repositories(cursor))
-    }
-
     fn repository<'a>(
         &'a self,
         locator: &'a identity::RepositoryLocator,
     ) -> ProviderFuture<'a, domain::RepositorySummary> {
         Box::pin(self.adapter.repository(locator))
-    }
-
-    fn requests<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        cursor: PageCursor,
-    ) -> ProviderFuture<'a, Page<domain::ChangeRequest>> {
-        Box::pin(self.adapter.requests(repository, cursor))
     }
 
     fn request<'a>(
@@ -724,6 +707,24 @@ impl ProviderService {
     }
 
     async fn connect(&self, request: ProviderConnectRequest) -> Result<ProviderAccountView, Error> {
+        let config = TransportConfig {
+            proxy: request.proxy.clone(),
+            trusted_root_pem: request
+                .trusted_root_pem
+                .iter()
+                .map(|pem| pem.as_bytes().to_vec())
+                .collect(),
+            ..TransportConfig::default()
+        };
+        let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new(config)?);
+        self.connect_with_transport(request, transport).await
+    }
+
+    async fn connect_with_transport(
+        &self,
+        request: ProviderConnectRequest,
+        transport: Arc<dyn HttpTransport>,
+    ) -> Result<ProviderAccountView, Error> {
         let kind = match request.kind {
             ProviderKind::GitHub => identity::ProviderKind::GitHub,
             ProviderKind::GitLab => identity::ProviderKind::GitLab,
@@ -747,16 +748,6 @@ impl ProviderService {
         };
         let token = ApiToken::from_secret(request.token.into_bytes())?;
         let credential = BoundCredential::new(scope, api, scheme, token)?;
-        let config = TransportConfig {
-            proxy: request.proxy.clone(),
-            trusted_root_pem: request
-                .trusted_root_pem
-                .iter()
-                .map(|pem| pem.as_bytes().to_vec())
-                .collect(),
-            ..TransportConfig::default()
-        };
-        let transport = Arc::new(ReqwestTransport::new(config)?);
         let (client, login) = ApiClient::new(credential, transport)?.authenticate().await?;
         let adapter = Adapter::for_kind(kind, client)?;
         let version = adapter.verify_connection().await?;
@@ -833,6 +824,16 @@ impl ProviderService {
         &self,
         completion: SignInCompletion,
     ) -> Result<ProviderAccountView, Error> {
+        let transport: Arc<dyn HttpTransport> =
+            Arc::new(ReqwestTransport::new(TransportConfig::default())?);
+        self.connect_oauth_with_transport(completion, transport).await
+    }
+
+    async fn connect_oauth_with_transport(
+        &self,
+        completion: SignInCompletion,
+        transport: Arc<dyn HttpTransport>,
+    ) -> Result<ProviderAccountView, Error> {
         let kind = completion.kind;
         let api = InstanceOrigin::parse(api_origin(kind))?;
         let web = InstanceOrigin::parse(web_origin(kind))?;
@@ -844,8 +845,6 @@ impl ProviderService {
         );
         let token = completion.token.access.to_api_token()?;
         let credential = BoundCredential::new(pending, api, AuthScheme::Bearer, token)?;
-        let transport: Arc<dyn HttpTransport> =
-            Arc::new(ReqwestTransport::new(TransportConfig::default())?);
         let (client, login) =
             ApiClient::new(credential, Arc::clone(&transport))?.authenticate().await?;
         let scope = client.scope().clone();
@@ -1222,36 +1221,12 @@ pub async fn disconnect_provider(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn list_provider_repositories(
-    state: State<'_, Arc<ProviderService>>,
-    connection_id: String,
-    cursor: Option<String>,
-) -> Result<ProviderRepositoryPage, IpcError> {
-    core::list_provider_repositories_impl(&**state, connection_id, cursor)
-        .await
-        .map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
 pub async fn map_provider_repository(
     state: State<'_, Arc<ProviderService>>,
     connection_id: String,
     full_path: String,
 ) -> Result<ProviderRepository, IpcError> {
     core::map_provider_repository_impl(&**state, connection_id, full_path)
-        .await
-        .map_err(IpcError::from)
-}
-
-#[tauri::command]
-#[specta::specta]
-pub async fn list_provider_change_requests(
-    state: State<'_, Arc<ProviderService>>,
-    repository: ProviderRepository,
-    cursor: Option<String>,
-) -> Result<ProviderChangeRequestPage, IpcError> {
-    core::list_provider_change_requests_impl(&**state, repository, cursor)
         .await
         .map_err(IpcError::from)
 }

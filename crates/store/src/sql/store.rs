@@ -41,19 +41,23 @@ use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
 use crate::sql::tables::{
     DRAFT_COMMENT_TABLE, LOCAL_PULL_REQUEST_PROJECTION_TABLE, PROVIDER_ACCOUNT_TABLE,
-    PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
-    REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
-    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
-    REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
+    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
+    REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
+    REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
+    WORKTREE_TABLE,
 };
+#[cfg(feature = "test-fixtures")]
+use crate::sql::tables::{PROVIDER_REPOSITORY_TABLE, REPOSITORY_TABLE};
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
     ReviewDraftState, StoredProviderKind,
 };
 
+#[cfg(feature = "test-fixtures")]
 const UPSERT_REPOSITORY_OPERATION: &str = "store_upsert_repository";
 const UPSERT_WORKTREE_OPERATION: &str = "store_upsert_worktree";
 const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
+#[cfg(feature = "test-fixtures")]
 const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
 const UPSERT_PULL_REQUEST_OPERATION: &str = "store_upsert_pull_request";
@@ -273,6 +277,7 @@ pub fn set_review_node_expanded(
     )
 }
 
+#[cfg(feature = "test-fixtures")]
 pub fn upsert_repository(
     connection: &mut SqliteConnection,
     record: &RepositoryRecord,
@@ -371,6 +376,7 @@ pub fn find_provider_account_by_natural_key(
     )
 }
 
+#[cfg(feature = "test-fixtures")]
 pub fn upsert_provider_repository(
     connection: &mut SqliteConnection,
     record: &ProviderRepositoryRecord,

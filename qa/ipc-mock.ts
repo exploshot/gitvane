@@ -721,11 +721,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   list_provider_accounts: (): ProviderAccountListing => ({ accounts: [], unavailable: [] }),
   disconnect_provider: (): null => null,
-  list_provider_repositories: () => emptyPage<ProviderRepository>(),
   map_provider_repository: (): ProviderRepository => ({
     connectionId: '', remoteId: '', fullPath: '', webUrl: '', canWrite: false,
   }),
-  list_provider_change_requests: () => emptyPage<ProviderChangeRequest>(),
   get_provider_review: (): ProviderReviewDetail => ({
     request: providerChangeRequest(),
     files: emptyPage<ProviderChangedFile>(),
@@ -895,6 +893,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   add_subtree: (): SubtreeEntry => subtreeEntry(),
   pull_subtree: (): SubtreeEntry => subtreeEntry(),
   get_diff: (): DiffFile[] => [],
+  get_worktree_wip_diff: (): DiffFile[] => [],
   list_diff_files: (): DiffFileSummary[] => [],
   get_diff_file: (): DiffFile => ({
     context: null, contextUnavailableReason: null, oldPath: null, newPath: null,
@@ -983,8 +982,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   resolve_local_repository_for_provider_remote: (): ReverseRepositoryLinkResolution => ({
     kind: 'resolved',
-    repoPath: DEFAULT_PATH,
+    localRepositoryId: 'qa-repo-id',
   }),
+  resolve_local_repository_id: (): string => DEFAULT_PATH,
   open_change_request_in_browser: (): null => null,
   check_start_pull_request: (): null => null,
   start_pull_request_in_browser: (): null => null,

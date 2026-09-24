@@ -118,6 +118,7 @@ define_ipc_error_codes! {
     shared_errors::Error::Repo { .. } => Repo,
     shared_errors::Error::Git { .. } => Git,
     shared_errors::Error::Diff { .. } => Diff,
+    shared_errors::Error::WorktreeWipUnrelatedHistories => Diff,
     shared_errors::Error::Staging { .. } => Staging,
     shared_errors::Error::Rebase { .. } => Rebase,
     shared_errors::Error::RebasePlanEmpty => Unknown,

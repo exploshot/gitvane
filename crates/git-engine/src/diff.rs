@@ -1,4 +1,5 @@
 use std::cell::RefCell;
+use std::collections::HashSet;
 
 use git2::{Delta, Diff, DiffBinary, DiffDelta, DiffHunk as GitDiffHunk, DiffLine as GitDiffLine};
 use git2::{DiffOptions, Repository, Tree};
@@ -13,6 +14,7 @@ use crate::{
 };
 
 const TREE_TO_WORKDIR_OPERATION: &str = "diff_tree_to_workdir_with_index";
+const MAX_TARGET_REF_BYTES: usize = 4096;
 
 pub fn diff_workdir_to_index(repo_path: &str) -> Result<Vec<DiffFile>, Error> {
     selectable_diff(repo_path, false, None, &|| Ok(()))
@@ -152,9 +154,21 @@ pub(crate) fn workdir_diff<'repo>(
     sha: &str,
     path: Option<&str>,
 ) -> Result<Diff<'repo>, Error> {
+    workdir_diff_with_untracked(repo, sha, path, false)
+}
+
+fn workdir_diff_with_untracked<'repo>(
+    repo: &'repo Repository,
+    sha: &str,
+    path: Option<&str>,
+    include_untracked: bool,
+) -> Result<Diff<'repo>, Error> {
     let tree = resolve_tree(repo, sha)?;
     let mut options = DiffOptions::new();
     options.disable_pathspec_match(true);
+    if include_untracked {
+        options.include_untracked(true).recurse_untracked_dirs(true).show_untracked_content(true);
+    }
     if let Some(path) = path {
         options.pathspec(path);
     }
@@ -178,6 +192,110 @@ fn workdir_diff_files(
     crate::diff_context::attach_context(&repo, &diff, &mut files, &target)?;
     checkpoint()?;
     Ok(files)
+}
+
+pub fn get_worktree_wip_diff(
+    worktree_path: &str,
+    target_ref: &str,
+) -> Result<Vec<DiffFile>, Error> {
+    get_worktree_wip_diff_with_checkpoint(worktree_path, target_ref, &|| Ok(()))
+}
+
+pub fn get_worktree_wip_diff_with_checkpoint(
+    worktree_path: &str,
+    target_ref: &str,
+    checkpoint: &dyn Fn() -> Result<(), Error>,
+) -> Result<Vec<DiffFile>, Error> {
+    checkpoint()?;
+    if target_ref.trim().is_empty()
+        || target_ref.len() > MAX_TARGET_REF_BYTES
+        || target_ref.chars().any(char::is_control)
+    {
+        return Err(Error::Validation { reason: "target revision is invalid".to_string() });
+    }
+    let repo = open_repository(worktree_path)?;
+    let head = repo
+        .head()
+        .map_err(|err| git_err("worktree_wip_head", err))?
+        .peel_to_commit()
+        .map_err(|err| git_err("worktree_wip_head_commit", err))?;
+    let target = repo
+        .revparse_single(target_ref)
+        .map_err(|err| git_err("worktree_wip_target", err))?
+        .peel_to_commit()
+        .map_err(|err| git_err("worktree_wip_target_commit", err))?;
+    let base = match repo.merge_base(head.id(), target.id()) {
+        Ok(base) => base,
+        Err(err) if err.code() == git2::ErrorCode::NotFound => {
+            return Err(Error::WorktreeWipUnrelatedHistories);
+        }
+        Err(err) => return Err(git_err("worktree_wip_merge_base", err)),
+    };
+    checkpoint()?;
+    let diff = workdir_diff_with_untracked(&repo, &base.to_string(), None, true)?;
+    let mut files = collect_diff_files(&diff, checkpoint)?;
+    if files.is_empty() {
+        checkpoint()?;
+        return Ok(files);
+    }
+    let tree = repo
+        .find_commit(base)
+        .map_err(|err| git_err("worktree_wip_base_commit", err))?
+        .tree()
+        .map_err(|err| git_err("worktree_wip_base_tree", err))?;
+    let mut options = DiffOptions::new();
+    options
+        .disable_pathspec_match(true)
+        .ignore_filemode(false)
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .include_ignored(true)
+        .recurse_ignored_dirs(true);
+    for delta in diff.deltas() {
+        checkpoint()?;
+        let path = match delta.status() {
+            Delta::Deleted => delta.old_file().path_bytes(),
+            _ => delta.new_file().path_bytes(),
+        }
+        .ok_or_else(|| Error::Diff { detail: "WIP diff entry has no path".to_string() })?;
+        options.pathspec(path.to_vec());
+    }
+    let final_diff = repo
+        .diff_tree_to_workdir(Some(&tree), Some(&mut options))
+        .map_err(|err| git_err("worktree_wip_final_diff", err))?;
+    let mut final_paths = HashSet::new();
+    for delta in final_diff.deltas() {
+        checkpoint()?;
+        let path = match delta.status() {
+            Delta::Deleted => delta.old_file().path_bytes(),
+            _ => delta.new_file().path_bytes(),
+        }
+        .ok_or_else(|| Error::Diff { detail: "WIP final diff entry has no path".to_string() })?;
+        final_paths.insert(path.to_vec());
+    }
+    crate::diff_context::attach_context(
+        &repo,
+        &diff,
+        &mut files,
+        &DiffTarget::TreeToWorkdir { sha: base.to_string() },
+    )?;
+    let mut retained = Vec::with_capacity(files.len());
+    for (position, file) in files.into_iter().enumerate() {
+        checkpoint()?;
+        let delta = diff.get_delta(position).ok_or_else(|| Error::Diff {
+            detail: "WIP diff entry is missing its delta".to_string(),
+        })?;
+        let path = match delta.status() {
+            Delta::Deleted => delta.old_file().path_bytes(),
+            _ => delta.new_file().path_bytes(),
+        }
+        .ok_or_else(|| Error::Diff { detail: "WIP diff entry has no path".to_string() })?;
+        if final_paths.contains(path) {
+            retained.push(file);
+        }
+    }
+    checkpoint()?;
+    Ok(retained)
 }
 
 pub fn get_diff(repo_path: &str, target: &DiffTarget) -> Result<Vec<DiffFile>, Error> {

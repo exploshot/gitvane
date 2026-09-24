@@ -225,7 +225,7 @@ impl GithubAdapter {
         path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
         match self.client.get_once(&borrow_path(&path)).await {
             Ok(value) => Ok(CapabilityOutcome::Available(parse_provider_stack(&value)?)),
-            Err(Error::ProviderResponse { status_code: 404 | 422, .. }) => {
+            Err(Error::ProviderResponse { status_code: 422, .. }) => {
                 Ok(CapabilityOutcome::unavailable(Capability::NativeStacks))
             }
             Err(error) => Err(error),

@@ -16,6 +16,7 @@ import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfi
 import type { ExplorerWorktree } from '@/composables/useExplorer'
 import { localBranchNameOf } from '@/composables/useBranchTargets'
 import { useBranchActions } from '@/composables/useBranchActions'
+import { useRemoteBranchReview } from '@/composables/useRemoteBranchReview'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
 import {
   CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator,
@@ -32,6 +33,7 @@ const seedFilter = computed(() => graphSeedFilterFor(repository.repoPath))
 const { labels, unavailable } = CONTEXT_MENU_COPY
 const branchCopy = BRANCH_ACTION_COPY
 const actions = useBranchActions(toRef(props, 'branch'))
+const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
 const {
   error, notice, prompt, resetReason, revertReason, mutationReason, remoteDelete, pending,
 } = actions
@@ -51,6 +53,22 @@ function resetActions(): ContextMenuAction[] {
     actionItem(resetReason.value, RESET_ACTION_IDS.mixed, labels.resetCurrentBranchMixed),
     actionItem(resetReason.value, RESET_ACTION_IDS.hard, labels.resetCurrentBranchHard, true),
   ]
+}
+
+function remoteReviewAction(id: string, label: string): ContextMenuAction {
+  if (remoteReview.state.value === 'ready') return menuItem(id, label)
+  if (remoteReview.state.value === 'loading') {
+    return disabledItem(id, label, unavailable.reviewLoading)
+  }
+  if (remoteReview.state.value === 'unavailable') {
+    return disabledItem(id, label,
+      remoteReview.unavailable.value ?? unavailable.providerIntegration)
+  }
+  if (remoteReview.state.value === 'error') {
+    return disabledItem(id, label,
+      remoteReview.error.value ?? unavailable.providerIntegration)
+  }
+  return disabledItem(id, label, unavailable.providerIntegration)
 }
 
 function contextActions(): ContextMenuAction[] {
@@ -83,12 +101,12 @@ function contextActions(): ContextMenuAction[] {
     actionItem(mutationReason.value, 'drop', labels.dropCommit, true),
     actionItem(mutationReason.value, 'move-down', labels.moveCommitDown),
     menuSeparator('separator-review'),
-    disabledItem('pull-request', remote ? labels.pullRequestTo(props.branch.fullName) : labels.startPullRequest, unavailable.providerIntegrationNgg39),
+    disabledItem('pull-request', remote ? labels.pullRequestTo(props.branch.fullName) : labels.startPullRequest, unavailable.providerIntegration),
     disabledItem('explain', labels.explainBranchChanges, unavailable.aiReview),
     ...(remote ? [
-      disabledItem('view-changes', labels.viewPullRequestChanges, unavailable.providerIntegrationNgg39),
-      disabledItem('review', labels.openPullRequestInBrowser, unavailable.providerIntegrationNgg39),
-      disabledItem('view-pr', labels.viewPullRequestOnGitHub, unavailable.providerIntegrationNgg39),
+      remoteReviewAction('view-changes', labels.viewPullRequestChanges),
+      remoteReviewAction('review', labels.openPullRequestInBrowser),
+      remoteReviewAction('view-pr', labels.viewPullRequestOnGitHub),
     ] : []),
     actionItem(mutationReason.value, 'patch', labels.applyPatch),
     ...(remote ? [actionItem(actions.remoteDeleteReason.value, 'delete-remote', labels.deleteRef(props.branch.fullName), true)] : []),
@@ -122,6 +140,12 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'create-worktree' && worktreeBranch !== null) emit('createWorktree', worktreeBranch)
   else if (action === 'copy') await navigator.clipboard.writeText(props.branch.fullName)
   else if (action === 'copy-sha') await navigator.clipboard.writeText(props.branch.targetSha)
+  else if (action === 'view-pr') remoteReview.openReview()
+  else if (action === 'view-changes') remoteReview.openReview('files')
+  else if (action === 'review') {
+    try { await remoteReview.openBrowser() }
+    catch (reason: unknown) { error.value = reason instanceof Error ? reason.message : branchCopy.failed }
+  }
   else if (action === 'delete-remote') actions.requestRemoteDelete()
   else if (action === 'open-worktree' && props.worktrees[0] !== undefined) emit('inspectWorktree', props.worktrees[0].row.worktree.path)
   else if (action === RESET_ACTION_IDS.soft) actions.resetTo(RESET_MODE_BY_ACTION[RESET_ACTION_IDS.soft])
@@ -140,7 +164,7 @@ async function chooseContextAction(action: string): Promise<void> {
 </script>
 
 <template>
-  <GcContextMenu :actions="contextActions()" @select="chooseContextAction">
+  <GcContextMenu :actions="contextActions()" @open="remoteReview.open()" @close="remoteReview.close()" @select="chooseContextAction">
     <div data-ui="explorer-ref" :data-ref="branch.fullName" class="min-w-0 px-gc-4" :class="compact ? 'flex h-full items-center' : ''">
       <GcExplorerAction
         :label="branch.name"

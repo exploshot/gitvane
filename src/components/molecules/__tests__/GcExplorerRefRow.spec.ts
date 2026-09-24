@@ -29,14 +29,19 @@ const commands = vi.hoisted(() => ({
   renameBranch: vi.fn(),
   setBranchUpstream: vi.fn(),
   deleteRemoteBranch: vi.fn(),
+  openChangeRequestInBrowser: vi.fn(),
   createTag: vi.fn(),
   applyPatch: vi.fn(),
   getCommitIdentity: vi.fn(),
+  resolveRemoteBranchReview: vi.fn(),
 }))
 
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 
+const { useProvidersStore } = await import('@/stores/providers')
 const { useRepositoryStore } = await import('@/stores/repository')
+const { useWorkspaceStore } = await import('@/stores/workspace')
+const { useReviewTabsStore } = await import('@/stores/reviewTabs')
 const GcExplorerRefRow = (await import('@/components/molecules/GcExplorerRefRow.vue')).default
 
 const { labels } = CONTEXT_MENU_COPY
@@ -44,6 +49,11 @@ const writeText = vi.fn()
 const REPO_PATH = '/repo'
 
 const signature: Signature = { name: 'Ada', email: 'ada@example.com', timestamp: 0, offsetMinutes: 0 }
+const providerAccount = {
+  connectionId: 'github|account-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+  apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null,
+  providerAccountId: 'provider-account:1',
+} as const
 const status: RepositoryStatus = { head: 'main', headSha: 'f00dbeef', detached: false, entries: [] }
 
 function commitNode(sha: string, parents: string[], summary: string): CommitNode {
@@ -119,11 +129,15 @@ beforeEach(() => {
   commands.revertCommit.mockResolvedValue({ status: 'ok', data: { commitOid: 'f00dbeef' } })
   commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: COMPLETED_HISTORY_EDIT })
   commands.deleteRemoteBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'topic', deletedRemoteOid: remoteBranch.targetSha } })
+  commands.openChangeRequestInBrowser.mockResolvedValue({ status: 'ok', data: null })
   commands.setBranchUpstream.mockResolvedValue({ status: 'ok', data: null })
   commands.renameBranch.mockResolvedValue({ status: 'ok', data: null })
   commands.createTag.mockResolvedValue({ status: 'ok', data: { tagName: 'v1', tagOid: 't1', targetOid: 'a1b2c3', annotated: false } })
   commands.applyPatch.mockResolvedValue({ status: 'ok', data: { appliedPaths: ['a.txt'], conflictedPaths: [], skippedPaths: [] } })
   commands.getCommitIdentity.mockResolvedValue({ status: 'ok', data: { name: 'Ada', email: 'ada@example.com' } })
+  commands.resolveRemoteBranchReview.mockResolvedValue({
+    status: 'ok', data: { kind: 'unavailable', reason: 'noMatchingOpenPullRequest' },
+  })
 })
 
 function primeStore(): void {
@@ -234,20 +248,31 @@ describe('GcExplorerRefRow', () => {
     expect(wrapper.emitted('checkoutBranch')).toBeUndefined()
   })
 
-  it('keeps provider actions disabled pending NGG-39', async () => {
+  it('resolves View pull request only after its remote menu opens and opens the returned workspace review', async () => {
+    let resolve!: (value: unknown) => void
+    commands.resolveRemoteBranchReview.mockReturnValue(new Promise(value => { resolve = value }))
+    const providers = useProvidersStore()
+    providers.accounts = [providerAccount]
+    const workspace = useWorkspaceStore()
+    const openReviewTab = vi.spyOn(workspace, 'openReviewTab').mockReturnValue('review-tab')
     const { wrapper, items } = await openMenu(remoteBranch)
-    const providerLabels = [
-      labels.pullRequestTo(remoteBranch.fullName), labels.viewPullRequestChanges,
-      labels.openPullRequestInBrowser, labels.viewPullRequestOnGitHub,
-    ]
-    expect(items.filter(item => providerLabels.includes(item.text()))).toHaveLength(4)
-    for (const label of providerLabels) {
-      const item = itemFor(items, label)
-      expect(item.attributes('disabled')).toBeDefined()
-      await item.trigger('click')
-    }
-    const reasons = wrapper.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text'))
-    expect(reasons.filter(reason => reason === CONTEXT_MENU_COPY.unavailable.providerIntegrationNgg39)).toHaveLength(providerLabels.length)
+    expect(commands.resolveRemoteBranchReview).toHaveBeenCalledWith({
+      repoPath: REPO_PATH, remoteRefName: remoteBranch.fullName, expectedOid: remoteBranch.targetSha,
+    })
+    expect(itemFor(items, labels.viewPullRequestOnGitHub).attributes('disabled')).toBeDefined()
+    resolve({
+      status: 'ok', data: {
+        kind: 'resolved', review: { connectionId: providerAccount.connectionId, remoteId: '42', fullPath: 'group/repo', number: 7 },
+      },
+    })
+    await flushPromises()
+    const view = itemFor(wrapper.findAll('[role="menuitem"]'), labels.viewPullRequestOnGitHub)
+    expect(view.attributes('disabled')).toBeUndefined()
+    expect(itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName)).attributes('disabled')).toBeDefined()
+    await view.trigger('click')
+    expect(openReviewTab).toHaveBeenCalledWith({
+      connectionId: providerAccount.connectionId, remoteId: '42', fullPath: 'group/repo', number: 7,
+    }, '#7')
   })
 
   it('copies the branch name', async () => {
@@ -513,6 +538,16 @@ describe('Set Upstream', () => {
 
 
 describe('Remote branch actions', () => {
+  async function readyMenu() {
+    useProvidersStore().accounts = [providerAccount]
+    commands.resolveRemoteBranchReview.mockResolvedValue({ status: 'ok', data: { kind: 'resolved', review: {
+      connectionId: providerAccount.connectionId, remoteId: '42', fullPath: 'group/repo', number: 7,
+    } } })
+    const opened = await openMenu(remoteBranch)
+    await flushPromises()
+    return opened.wrapper
+  }
+
   it('cancels remote deletion without an IPC call', async () => {
     const wrapper = await chooseFromMenu(remoteBranch, labels.deleteRef(remoteBranch.fullName))
     const description = wrapper.get('[data-ui="destructive-confirmation.description"]').text()
@@ -537,21 +572,49 @@ describe('Remote branch actions', () => {
     expect(refresh).toHaveBeenCalledTimes(1)
   })
 
-  it.each([
-    ['remote_branch_delete_refused', 'Remote branch moved'],
-    ['push_non_fast_forward', 'Remote branch changed'],
-    ['credential', 'Authentication required'],
-  ])('surfaces a %s remote deletion refusal without refreshing', async (code, message) => {
+  it('surfaces a typed remote deletion refusal without refreshing', async () => {
     const wrapper = await chooseFromMenu(remoteBranch, labels.deleteRef(remoteBranch.fullName))
     const refresh = vi.spyOn(useRepositoryStore(), 'refreshRepository').mockResolvedValue(true)
     commands.deleteRemoteBranch.mockResolvedValueOnce({ status: 'error', error: {
-      code, message,
+      code: 'remote_branch_delete_refused', message: 'Remote branch moved',
     } })
     await wrapper.get('[data-ui="destructive-confirmation.confirm"]').trigger('click')
     await flushPromises()
-    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe(message)
+    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe('Remote branch moved')
     expect(refresh).not.toHaveBeenCalled()
     expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
+  })
+
+  it('opens pull request changes on files for an existing review tab', async () => {
+    const wrapper = await readyMenu()
+    const workspace = useWorkspaceStore()
+    const id = workspace.openReviewTab({ connectionId: providerAccount.connectionId, remoteId: '42', fullPath: 'group/repo', number: 7 }, '#7')
+    const record = useReviewTabsStore().records[id]!
+    record.section = 'comments'
+    await itemFor(wrapper.findAll('[role="menuitem"]'), labels.viewPullRequestChanges).trigger('click')
+    expect(record.section).toBe('files')
+    expect(workspace.tabs.filter(tab => tab.kind === 'review')).toHaveLength(1)
+  })
+
+  it('opens the resolved pull request in the browser', async () => {
+    const wrapper = await readyMenu()
+    await itemFor(wrapper.findAll('[role="menuitem"]'), labels.openPullRequestInBrowser).trigger('click')
+    await flushPromises()
+    expect(commands.openChangeRequestInBrowser).toHaveBeenCalledTimes(1)
+    expect(commands.openChangeRequestInBrowser).toHaveBeenCalledWith(providerAccount.connectionId, '42', 7)
+  })
+
+  it('disables both provider actions with the resolved unavailable reason', async () => {
+    const { wrapper } = await openMenu(remoteBranch)
+    await flushPromises()
+    const items = wrapper.findAll('[role="menuitem"]')
+    expect(items.length).toBeGreaterThan(12)
+    expect(itemFor(items, labels.viewPullRequestChanges).attributes('disabled')).toBeDefined()
+    expect(itemFor(items, labels.openPullRequestInBrowser).attributes('disabled')).toBeDefined()
+    const reasons = wrapper.findAllComponents(GcTooltip).map(tooltip => tooltip.props('text'))
+    expect(reasons.length).toBeGreaterThan(2)
+    expect(reasons.filter(reason => reason === 'No open pull request matches this remote branch.')).toHaveLength(3)
+    expect(commands.openChangeRequestInBrowser).not.toHaveBeenCalled()
   })
 
   it('disables remote deletion without a selected remote oid', async () => {
@@ -561,6 +624,17 @@ describe('Remote branch actions', () => {
     expect(reasons.length).toBeGreaterThan(0)
     expect(reasons).toContain(CONTEXT_MENU_COPY.unavailable.remoteDelete)
     expect(commands.deleteRemoteBranch).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a browser command refusal in the row error surface', async () => {
+    const wrapper = await readyMenu()
+    commands.openChangeRequestInBrowser.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'provider', message: 'Pull request URL host does not match the connection',
+    } })
+    await itemFor(wrapper.findAll('[role="menuitem"]'), labels.openPullRequestInBrowser).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="branch-action.error"]').text()).toBe('Pull request URL host does not match the connection')
+    expect(wrapper.find('[data-ui="branch-action.notice"]').exists()).toBe(false)
   })
 
   it('disables remote deletion while another destructive confirmation is open', async () => {

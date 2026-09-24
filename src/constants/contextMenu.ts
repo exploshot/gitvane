@@ -20,7 +20,6 @@ export const CONTEXT_MENU_COPY = {
     reviewLoading: 'Looking up the pull request.',
     branchMutation: 'Git mutation is not available from this menu yet.',
     providerIntegration: 'Provider integration is not connected yet.',
-    providerIntegrationNgg39: 'Pull request actions require NGG-39 provider integration.',
     graphAction: 'This graph action is not available from this menu yet.',
     pullFromMenu: 'Pull is available from the repository command bar, not this menu.',
     pushFromMenu: 'Push is available from the repository command bar, not this menu.',

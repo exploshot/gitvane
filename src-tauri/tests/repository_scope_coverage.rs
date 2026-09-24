@@ -1398,7 +1398,7 @@ fn path_bearing_types_from(structs: &BTreeMap<String, Vec<SharedTypeField>>) -> 
         .collect();
     loop {
         let mut grew = false;
-        for (name, fields) in &structs {
+        for (name, fields) in structs {
             if path_bearing.contains(name) {
                 continue;
             }

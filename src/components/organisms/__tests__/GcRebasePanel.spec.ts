@@ -5,6 +5,7 @@ import { nextTick } from 'vue'
 
 import GcRebasePanel from '@/components/organisms/GcRebasePanel.vue'
 import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
+import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { REBASE_ACTIONS, REBASE_COPY, REBASE_RECOVERY_UNAVAILABLE_REASONS } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
 import { useRepositoryStore } from '@/stores/repository'
@@ -13,10 +14,11 @@ import type { RebaseExecution, RebasePlan } from '@/types/generated/bindings'
 const { commands } = vi.hoisted(() => ({ commands: {
   buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(),
   executeRebasePlan: vi.fn(), continueRebasePlan: vi.fn(), listRebaseRecoveries: vi.fn(), abortRebase: vi.fn(),
+  getMergeConflicts: vi.fn(), resolveMergeConflicts: vi.fn(),
 } }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
-beforeEach(() => { vi.resetAllMocks(); commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } }) })
+beforeEach(() => { vi.resetAllMocks(); commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } }); commands.getMergeConflicts.mockResolvedValue({ status: 'ok', data: [] }) })
 
 const path = '/rebase-ui'
 const plan: RebasePlan = {
@@ -45,6 +47,18 @@ function panel(execution: RebaseExecution | null = null) {
 }
 
 describe('GcRebasePanel', () => {
+  it('opens the existing conflict resolver on the retained sequencer and keeps abort available', async () => {
+    const recovery = { plan, execution: paused, phase: 'conflict', canContinue: true, canAbort: true, detail: 'Resolve files' }
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: recovery }] } })
+    const { wrapper } = panel(paused)
+    await flushPromises()
+    const resolvers = wrapper.findAllComponents(GcConflictResolutionPanel)
+    expect(resolvers.length).toBeGreaterThan(0)
+    expect(resolvers).toHaveLength(1)
+    expect(resolvers[0]!.props('repoPath')).toBe(path)
+    expect(commands.getMergeConflicts).toHaveBeenCalledWith(path)
+    expect(wrapper.find('[data-rebase-abort]').exists()).toBe(true)
+  })
   it('shows a corrupt recovery beside a usable pause without offering actions on the corrupt entry', async () => {
     const recovery = { plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready' }
     const unavailable = { registrationPath: '/repo/.git/ngg-rebase-recoveries/corrupt.json', sequencerPath: '/corrupt-sequencer', reason: 'sessionUnreadable', detail: 'Retained session contains invalid JSON' }
@@ -181,7 +195,11 @@ describe('GcRebasePanel', () => {
   })
 
   it('renders typed continuation errors while preserving the pause across repository switches', async () => {
+    commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [{ kind: 'available', value: {
+      plan, execution: paused, phase: 'edit', canContinue: true, canAbort: true, detail: 'Ready',
+    } }] } })
     const { wrapper, store, repository } = panel(paused)
+    await flushPromises()
     commands.continueRebasePlan.mockResolvedValue({
       status: 'error', error: { code: 'rebase', message: 'Resolve retained conflicts' },
     })

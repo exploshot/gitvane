@@ -7,9 +7,11 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcStatusPill from '@/components/atoms/GcStatusPill.vue'
 import GcRebaseStep from '@/components/molecules/GcRebaseStep.vue'
 import GcRebaseRecoveryList from '@/components/molecules/GcRebaseRecoveryList.vue'
+import GcConflictResolutionPanel from '@/components/organisms/GcConflictResolutionPanel.vue'
 import { rebaseGroups } from '@/composables/useRebasePlan'
 import { REBASE_COPY, REBASE_RECOVERY_PHASES } from '@/constants/rebase'
 import { useRebaseStore } from '@/stores/rebase'
+import { useConflictStore } from '@/stores/conflict'
 import { useRepositoryStore } from '@/stores/repository'
 import { useWorkspaceStore } from '@/stores/workspace'
 
@@ -17,7 +19,11 @@ const repository = useRepositoryStore()
 const { repoPath, loadState, commitGraph } = storeToRefs(repository)
 const { activeTabId } = storeToRefs(useWorkspaceStore())
 const rebase = useRebaseStore()
+const conflict = useConflictStore()
 const session = computed(() => repoPath.value === null ? null : rebase.sessionFor(repoPath.value))
+const sequencerPath = computed(() => session.value?.recovery?.phase === 'conflict' ? session.value.execution?.pause?.sequencerPath ?? null : null)
+const conflictPending = computed(() => sequencerPath.value !== null && (conflict.repoPath !== repoPath.value
+  || conflict.loadState !== 'ready' || conflict.conflicts.length > 0))
 watch([repoPath, loadState], ([path, state]) => {
   if (path !== null && state === 'ready') void rebase.loadRecoveries(path)
 }, { immediate: true })
@@ -67,11 +73,12 @@ const rows = computed(() => {
           </dl>
           <template v-if="session.execution.pause">
             <p v-if="session.recovery?.canContinue !== false" class="text-gc-13 text-tx">{{ REBASE_COPY.instructions }}</p>
-            <GcButton v-if="session.recovery?.canContinue !== false" :disabled="session.busy || loadState !== 'ready'" variant="primary" @click="rebase.continuePlan(repoPath, activeTabId)">{{ REBASE_COPY.continue }}</GcButton>
+            <GcButton v-if="session.recovery?.canContinue !== false" :disabled="session.busy || loadState !== 'ready' || session.recoveryState !== 'ready' || session.recovery === null || conflictPending" variant="primary" @click="rebase.continuePlan(repoPath, activeTabId)">{{ REBASE_COPY.continue }}</GcButton>
             <GcButton v-if="session.recovery?.canAbort" :disabled="session.busy || session.recoveryState !== 'ready'" data-rebase-abort @click="rebase.requestAbort(repoPath)">{{ REBASE_COPY.abort }}</GcButton>
             <GcButton v-if="session.recovery?.phase === 'aborted'" :disabled="session.busy" @click="rebase.closeAbortedRecovery(repoPath)">{{ REBASE_COPY.closeRecovery }}</GcButton>
           </template>
         </div>
+        <GcConflictResolutionPanel v-if="sequencerPath !== null" :repo-path="repoPath" class="min-h-0" />
         <GcCard v-if="session.abortConfirmation" role="alertdialog" :aria-label="REBASE_COPY.abort" class="flex flex-col gap-gc-8 p-gc-12" @keydown.esc="rebase.cancelAbort(repoPath)">
           <p class="text-gc-13 text-tx">{{ REBASE_COPY.abortWarning }}</p>
           <p class="break-all font-mono text-gc-12 text-tx2">{{ session.abortConfirmation.pause.sequencerPath }}</p>

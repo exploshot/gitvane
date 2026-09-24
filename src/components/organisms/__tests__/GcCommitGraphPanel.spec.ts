@@ -1,5 +1,5 @@
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
-import { createPinia } from 'pinia'
+import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
 
@@ -11,12 +11,14 @@ import { clearGraphPins } from '@/composables/graphPin'
 import { COMMIT_ACTION_COPY, COMMIT_ACTION_IDS } from '@/constants/commitActions'
 import type { EmittedCommitAction } from '@/constants/commitActions'
 import { FIRST_MAINLINE_PARENT_INDEX, HISTORY_ACTION_COPY, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
-import type { ConsequenceBlocker, OperationConsequence, RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
+import { useRebaseStore } from '@/stores/rebase'
+import type { ConsequenceBlocker, OperationConsequence, RebasePlan, RepositoryStatus, StatusEntry } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({
   getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), listDiffFiles: vi.fn(),
   listWorktrees: vi.fn(), previewDestructiveOperation: vi.fn(), resetBranch: vi.fn(), revertCommit: vi.fn(),
   applyHistoryEdit: vi.fn(), createBranch: vi.fn(), createTag: vi.fn(), getCommitIdentity: vi.fn(),
+  buildRebasePlan: vi.fn(), parseRebasePlan: vi.fn(), executeRebasePlan: vi.fn(), listRebaseRecoveries: vi.fn(),
 }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 const navigation = vi.hoisted(() => ({ openPath: vi.fn(), openWorktree: vi.fn() }))
@@ -42,11 +44,13 @@ beforeEach(() => {
   navigation.openPath.mockResolvedValue(undefined)
   navigation.openWorktree.mockResolvedValue(null)
   commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
+  commands.listRebaseRecoveries.mockResolvedValue({ status: 'ok', data: { entries: [] } })
   localStorage.clear()
 })
 
 function mountPanel() {
   const pinia = createPinia()
+  setActivePinia(pinia)
   const store = useRepositoryStore(pinia)
   const wrapper = mount(GcCommitGraphPanel, {
     props: { now: FIXTURE_NOW_MS },
@@ -56,6 +60,33 @@ function mountPanel() {
 }
 
 describe('GcCommitGraphPanel', () => {
+  it('submits a Ctrl drag as a validated rebase plan and keeps a pause recoverable', async () => {
+    const oldest = { ...childCommit, sha: 'c'.repeat(40), parents: [rootCommit.sha], summary: 'Oldest' }
+    const middle = { ...childCommit, sha: 'd'.repeat(40), parents: [oldest.sha], summary: 'Middle' }
+    const head = { ...childCommit, sha: 'e'.repeat(40), parents: [middle.sha], summary: 'Head' }
+    const plan = { upstreamOid: rootCommit.sha, headOid: head.sha, steps: [oldest, middle, head].map(commit => ({ action: 'pick' as const, commitOid: commit.sha, message: null })) }
+    commands.buildRebasePlan.mockResolvedValue({ status: 'ok', data: plan })
+    commands.parseRebasePlan.mockImplementation(async (_repo: string, candidate: RebasePlan) => ({ status: 'ok', data: candidate }))
+    commands.executeRebasePlan.mockResolvedValue({ status: 'ok', data: {
+      sequencerHeadOid: middle.sha, appliedStepCount: 1,
+      pause: { sequencerPath: '/retained/reorder', editCommitOid: head.sha, nextStepIndex: 2 },
+    } })
+    const { store, wrapper } = mountPanel()
+    const upstream = { ...makeBranch('origin/main', rootCommit.sha, 'remoteBranch'), fullName: 'refs/remotes/origin/main' }
+    const current = { ...makeBranch('feature', head.sha), isHead: true, upstream: upstream.name, ahead: plan.steps.length }
+    store.$patch({ repoPath: REPO_PATH, commitGraph: [head, middle, oldest, rootCommit], branches: [current, upstream], loadState: 'ready' })
+    await flushPromises()
+    const graph = wrapper.getComponent({ name: INDEXED_NAME })
+    expect(plan.steps.length).toBeGreaterThan(0)
+    expect(graph.props('reorderableShas').size).toBe(plan.steps.length)
+    graph.vm.$emit('reorder', { sourceSha: oldest.sha, targetSha: head.sha, before: true })
+    await flushPromises()
+    expect(commands.parseRebasePlan).toHaveBeenCalledTimes(1)
+    const submitted = commands.parseRebasePlan.mock.calls[0]![1] as RebasePlan
+    expect(submitted.steps.map(step => step.commitOid)).toEqual([middle.sha, head.sha, oldest.sha])
+    expect(commands.executeRebasePlan).toHaveBeenCalledWith(REPO_PATH, submitted)
+    expect(useRebaseStore().sessionFor(REPO_PATH).execution?.pause?.sequencerPath).toBe('/retained/reorder')
+  })
   it('passes real WIP snapshots into the virtualized list only when ready', async () => {
     const { store, wrapper } = mountPanel()
     expect(wrapper.findComponent(GcCommitGraphHeader).exists()).toBe(true)

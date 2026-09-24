@@ -259,9 +259,8 @@ impl DaemonWatchHub {
         let authority = repository.clone();
         let admission = repository.admission();
         let native_owner = owner_id.to_owned();
-        let native_cancelled = cancelled;
         tokio::task::spawn_blocking(move || {
-            check_active(&authority, &native_cancelled)?;
+            check_active(&authority, &cancelled)?;
             scope.validate_repository_admission(&admission)?;
             native.reset_owner(&native_owner, &native_owner)?;
             let request = native

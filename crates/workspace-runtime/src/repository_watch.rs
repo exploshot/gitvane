@@ -493,6 +493,7 @@ impl RepositoryWatchService {
             repo_path,
             generation,
             subscription,
+            remote,
             &paths,
             watched_paths,
             coverage,
@@ -521,11 +522,11 @@ impl RepositoryWatchService {
         repo_path: &str,
         generation: u32,
         subscription: u32,
+        remote: bool,
         paths: &[PathBuf],
         watched_paths: HashSet<PathBuf>,
         coverage: WatchCoverage,
     ) -> Result<(Arc<AtomicBool>, JoinHandle<Result<(), Error>>), Error> {
-        let remote = matches!(self.profile, WatchProfile::Remote);
         let WatchCoverage { content_roots, expected_creation, recovery_ancestor_paths, recovery } =
             coverage;
         let stop = Arc::new(AtomicBool::new(false));

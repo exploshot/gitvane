@@ -166,6 +166,13 @@ pub async fn connect_impl(
 ) -> Result<TrackerPersistence, Error> {
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
     store::validate_tracker_connection(&canonical)?;
+    let store = Arc::clone(&service.store);
+    let connection_id = canonical.connection_id.clone();
+    let previous =
+        blocking_store(move || store::get_tracker_connection(&store, &connection_id)).await?;
+    if previous.as_ref().is_some_and(|old| old.base_url != canonical.base_url) {
+        return Err(invalid(CONNECTION_ORIGIN_CHANGED));
+    }
     let token = ApiToken::from_secret(access_token.into_bytes())?;
     let verified = issue_tracker::verify(&canonical, token).await?;
     let _edit = service.edits.lock().await;

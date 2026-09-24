@@ -1,8 +1,12 @@
+pub mod branch;
+pub mod checkout;
 pub mod diff;
 pub mod log;
 pub mod remote;
 pub mod schema;
+pub mod stash;
 pub mod status;
+pub mod tag;
 pub mod worktree;
 
 use crate::reply::{Failure, Output};
@@ -26,6 +30,10 @@ const DIFF_STAT_HELP: &str = "Show added and deleted line counts for the given p
 const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
 const DIFF_PATH_HELP: &str = "Limit the diff to this path";
 const REMOTE_ABOUT: &str = "Inspect configured remotes";
+const BRANCH_ABOUT: &str = "Inspect and manage branches";
+const CHECKOUT_ABOUT: &str = "Check out a branch or revision";
+const TAG_ABOUT: &str = "Inspect and manage tags";
+const STASH_ABOUT: &str = "Inspect and manage stashes";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
@@ -89,6 +97,26 @@ pub enum Command {
         #[command(subcommand)]
         command: remote::RemoteCommand,
     },
+    #[command(about = BRANCH_ABOUT)]
+    Branch {
+        #[command(subcommand)]
+        command: branch::BranchCommand,
+    },
+    #[command(about = CHECKOUT_ABOUT)]
+    Checkout {
+        #[arg(value_parser = crate::parse_text)]
+        revision: String,
+    },
+    #[command(about = TAG_ABOUT)]
+    Tag {
+        #[command(subcommand)]
+        command: tag::TagCommand,
+    },
+    #[command(about = STASH_ABOUT)]
+    Stash {
+        #[command(subcommand)]
+        command: stash::StashCommand,
+    },
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -113,5 +141,9 @@ async fn dispatch(command: Command, target: &Target) -> Result<Output, Failure> 
             diff::run(target, staged, commit, range, stat, name_only, paths).await
         }
         Command::Remote { command } => remote::run(command, target).await,
+        Command::Branch { command } => branch::run(command, target).await,
+        Command::Checkout { revision } => checkout::run(target, revision).await,
+        Command::Tag { command } => tag::run(command, target).await,
+        Command::Stash { command } => stash::run(command, target).await,
     }
 }

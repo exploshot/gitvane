@@ -1,0 +1,126 @@
+use crate::reply::{result_mismatch, Failure, Output};
+use crate::target::Target;
+use crate::views;
+use clap::Subcommand;
+use shared_types::{
+    BranchCreateRequest, BranchDeleteRequest, BranchRenameRequest, BranchUpstreamRequest,
+};
+use workspace_runtime::mutations::{MutationOperation, MutationResult};
+use workspace_runtime::reads::{ReadOperation, ReadResult};
+
+const LIST_ABOUT: &str = "List local branches, remote branches and tags";
+const CREATE_ABOUT: &str = "Create a branch";
+const DELETE_ABOUT: &str = "Delete a branch";
+const RENAME_ABOUT: &str = "Rename a branch";
+const UPSTREAM_ABOUT: &str = "Set a branch's upstream reference";
+
+const LIST_COMMAND: &str = "branch.list";
+const CREATE_COMMAND: &str = "branch.create";
+const DELETE_COMMAND: &str = "branch.delete";
+const RENAME_COMMAND: &str = "branch.rename";
+const UPSTREAM_COMMAND: &str = "branch.upstream";
+
+const DEFAULT_START: &str = "HEAD";
+
+#[derive(Debug, Subcommand, PartialEq, Eq)]
+pub enum BranchCommand {
+    #[command(about = LIST_ABOUT)]
+    List,
+    #[command(about = CREATE_ABOUT)]
+    Create {
+        #[arg(value_parser = crate::parse_text)]
+        name: String,
+        #[arg(long, value_parser = crate::parse_text, default_value = DEFAULT_START)]
+        start: String,
+        #[arg(long)]
+        checkout: bool,
+    },
+    #[command(about = DELETE_ABOUT)]
+    Delete {
+        #[arg(value_parser = crate::parse_text)]
+        name: String,
+    },
+    #[command(about = RENAME_ABOUT)]
+    Rename {
+        #[arg(value_parser = crate::parse_text)]
+        old_name: String,
+        #[arg(value_parser = crate::parse_text)]
+        new_name: String,
+    },
+    #[command(about = UPSTREAM_ABOUT)]
+    Upstream {
+        #[arg(value_parser = crate::parse_text)]
+        name: String,
+        #[arg(value_parser = crate::parse_text)]
+        upstream: String,
+    },
+}
+
+pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Failure> {
+    match command {
+        BranchCommand::List => list(target).await,
+        BranchCommand::Create { name, start, checkout } => {
+            create(target, name, start, checkout).await
+        }
+        BranchCommand::Delete { name } => delete(target, name).await,
+        BranchCommand::Rename { old_name, new_name } => rename(target, old_name, new_name).await,
+        BranchCommand::Upstream { name, upstream } => set_upstream(target, name, upstream).await,
+    }
+}
+
+async fn list(target: &Target) -> Result<Output, Failure> {
+    let result = target.read(ReadOperation::Branches {}).await?;
+    let ReadResult::Branches(branches) = &result else {
+        return Err(result_mismatch(LIST_COMMAND));
+    };
+    Output::new(LIST_COMMAND, &result, views::branches(branches))
+}
+
+async fn create(
+    target: &Target,
+    name: String,
+    start_point: String,
+    checkout: bool,
+) -> Result<Output, Failure> {
+    let request = BranchCreateRequest { branch_name: name.clone(), start_point };
+    let result = target.mutate(MutationOperation::CreateBranch { request }).await?;
+    let MutationResult::CreateBranch(()) = &result else {
+        return Err(result_mismatch(CREATE_COMMAND));
+    };
+    if checkout {
+        let checkout_request = shared_types::CheckoutRequest { target: name.clone() };
+        let checkout_result =
+            target.mutate(MutationOperation::Checkout { request: checkout_request }).await?;
+        let MutationResult::Checkout(_) = &checkout_result else {
+            return Err(result_mismatch(CREATE_COMMAND));
+        };
+    }
+    Output::new(CREATE_COMMAND, &result, views::branch_created(&name, checkout))
+}
+
+async fn delete(target: &Target, name: String) -> Result<Output, Failure> {
+    let request = BranchDeleteRequest { branch_name: name.clone() };
+    let result = target.mutate(MutationOperation::DeleteBranch { request }).await?;
+    let MutationResult::DeleteBranch(()) = &result else {
+        return Err(result_mismatch(DELETE_COMMAND));
+    };
+    Output::new(DELETE_COMMAND, &result, views::branch_deleted(&name))
+}
+
+async fn rename(target: &Target, old_name: String, new_name: String) -> Result<Output, Failure> {
+    let request = BranchRenameRequest { current_name: old_name, new_name: new_name.clone() };
+    let result = target.mutate(MutationOperation::RenameBranch { request }).await?;
+    let MutationResult::RenameBranch(()) = &result else {
+        return Err(result_mismatch(RENAME_COMMAND));
+    };
+    Output::new(RENAME_COMMAND, &result, views::branch_renamed(&new_name))
+}
+
+async fn set_upstream(target: &Target, name: String, upstream: String) -> Result<Output, Failure> {
+    let request = BranchUpstreamRequest { branch_name: name.clone(), upstream_ref: upstream };
+    let result = target.mutate(MutationOperation::SetBranchUpstream { request }).await?;
+    let MutationResult::SetBranchUpstream(()) = &result else {
+        return Err(result_mismatch(UPSTREAM_COMMAND));
+    };
+    Output::new(UPSTREAM_COMMAND, &result, views::branch_upstream_set(&name))
+}

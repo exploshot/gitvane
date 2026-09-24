@@ -158,7 +158,7 @@ async fn resolve_review_target(
         .await
         .map_err(IpcError::from)?
         .ok_or_else(|| IpcError::from(invalid(REVIEW_TARGET_NOT_CACHED)))?;
-    if repository.full_path != review.full_path {
+    if !repository.full_path.eq_ignore_ascii_case(&review.full_path) {
         return Err(IpcError::from(invalid(REVIEW_REPOSITORY_PATH_MISMATCH)));
     }
     let pull_request = store

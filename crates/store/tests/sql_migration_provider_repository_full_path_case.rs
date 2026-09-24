@@ -1,13 +1,18 @@
 mod sql_support;
 
+use diesel::migration::MigrationSource;
 use diesel::prelude::*;
-use store::{ProviderRepositoryRecord, RecordId};
+use diesel_migrations::MigrationHarness;
+use store::{ProviderRepositoryRecord, RecordId, MIGRATIONS};
 
 use crate::sql_support::{
-    open_in, provider_account, provider_repository, revert_through, scratch, seeded_id,
+    applied_migration_versions, open_in, provider_account, provider_repository, revert_through,
+    scratch, seeded_id,
 };
 
 const CASE_VERSION: &str = "00000000000033";
+const STEP_DISPATCH_VERSION: &str = "00000000000032";
+const MIGRATION_COUNT: usize = 33;
 const SECOND_REPOSITORY_SEED: &str = "d5";
 const SECOND_REMOTE_ID: &str = "99002";
 const MIXED_PATH: &str = "GitVane/GitVane";
@@ -138,4 +143,32 @@ fn writes_fold_case_and_reject_a_differently_cased_duplicate() {
     let refused = store::upsert_provider_repository(&mut connection, &second);
     assert!(refused.is_err(), "case-folded duplicate must be refused");
     assert_eq!(stored_paths(&mut connection), paths);
+}
+
+#[test]
+fn provider_repository_case_is_the_latest_gap_free_migration_and_reverts_cleanly() {
+    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
+        .expect("embedded migrations");
+    assert_eq!(embedded.len(), MIGRATION_COUNT);
+    let versions: Vec<String> =
+        embedded.iter().map(|migration| migration.name().version().to_string()).collect();
+    let expected_versions: Vec<String> =
+        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    assert_eq!(versions, expected_versions);
+    assert_eq!(versions[MIGRATION_COUNT - 1], CASE_VERSION);
+
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let applied = applied_migration_versions(&mut connection);
+    assert_eq!(applied.len(), MIGRATION_COUNT);
+    assert_eq!(applied.last().map(String::as_str), Some(CASE_VERSION));
+    let reverted =
+        connection.revert_last_migration(MIGRATIONS).expect("revert provider repository case");
+    assert_eq!(reverted.to_string(), CASE_VERSION);
+    let after_revert = applied_migration_versions(&mut connection);
+    assert_eq!(after_revert.len(), MIGRATION_COUNT - 1);
+    assert_eq!(after_revert.last().map(String::as_str), Some(STEP_DISPATCH_VERSION));
+    let reapplied =
+        connection.run_next_migration(MIGRATIONS).expect("re-apply provider repository case");
+    assert_eq!(reapplied.to_string(), CASE_VERSION);
 }

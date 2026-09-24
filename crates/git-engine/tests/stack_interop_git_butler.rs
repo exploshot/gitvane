@@ -16,8 +16,8 @@ use shared_types::{
 };
 use stack_interop_support::{
     assert_files_unchanged, assert_validation, branch_commit, edge_triples, file_states, git_dir,
-    main_tip, node_names, ref_snapshot, repo_path, request, stack_rejection, IMPORTED_AT_UNIX_MS,
-    PREVIEWED_AT_UNIX_MS,
+    install_capture, main_tip, node_names, ref_snapshot, repo_path, request, stack_rejection,
+    IMPORTED_AT_UNIX_MS, PREVIEWED_AT_UNIX_MS,
 };
 
 const TOOL: ForeignStackTool = ForeignStackTool::GitButler;
@@ -49,12 +49,26 @@ const TOML_HASH_QUERY: &str = "SELECT toml_last_seen_sha256 FROM vb_state";
 const CAPTURED_BRANCH_A: &str = "lane-a";
 const CAPTURED_BRANCH_B: &str = "lane-b";
 const CAPTURED_BRANCH_C2: &str = "lane-c2";
-const PARALLEL_STATE_SQL: &str =
-    include_str!("fixtures/stack_interop/git_butler/parallel_state.sql");
+const PARALLEL_DATABASE: &[u8] =
+    include_bytes!("fixtures/stack_interop/git_butler/parallel.but.sqlite");
+const PARALLEL_WAL: &[u8] =
+    include_bytes!("fixtures/stack_interop/git_butler/parallel.but.sqlite-wal");
+const PARALLEL_SHM: &[u8] =
+    include_bytes!("fixtures/stack_interop/git_butler/parallel.but.sqlite-shm");
+const PARALLEL_OPERATIONS: &[u8] =
+    include_bytes!("fixtures/stack_interop/git_butler/parallel.operations-log.toml");
+const PARALLEL_REFRESH: &[u8] =
+    include_bytes!("fixtures/stack_interop/git_butler/parallel.REFRESH");
+const PARALLEL_WRITE_LOCK: &[u8] =
+    include_bytes!("fixtures/stack_interop/git_butler/parallel.gitbutler.write-lock");
 const PARALLEL_GITCONFIG: &str =
     include_str!("fixtures/stack_interop/git_butler/parallel.gitconfig.txt");
 const PARALLEL_TOML: &str =
     include_str!("fixtures/stack_interop/git_butler/parallel_virtual_branches.toml");
+const PARALLEL_REFS: &str = include_str!("fixtures/stack_interop/git_butler/captured_refs.txt");
+const EXPECTED_PARALLEL_REFS: usize = 13;
+const EXPECTED_PARALLEL_HEADS: usize = 4;
+const EXPECTED_PARALLEL_CONFIG_KEYS: usize = 5;
 const PARALLEL_BRANCHES: [(&str, &str); 2] =
     [("capture-beta", "capture-beta-top"), ("capture-alpha", "capture-alpha-top")];
 const TARGET_REF_CONFIG_KEY: &str = "gitbutler.project.targetref";
@@ -201,6 +215,22 @@ fn write_real_corpus_database(fixture: &BareRemoteFixture, dump: &str) {
     let connection = Connection::open(&path).unwrap();
     connection.execute_batch(dump).unwrap();
     connection.close().unwrap();
+}
+
+fn write_parallel_capture(fixture: &BareRemoteFixture) {
+    let directory = git_dir(fixture).join(STORAGE_DIR);
+    std::fs::create_dir_all(&directory).unwrap();
+    for (name, bytes) in [
+        (DATABASE_FILE, PARALLEL_DATABASE),
+        ("but.sqlite-wal", PARALLEL_WAL),
+        ("but.sqlite-shm", PARALLEL_SHM),
+        ("operations-log.toml", PARALLEL_OPERATIONS),
+        ("REFRESH", PARALLEL_REFRESH),
+        ("gitbutler.write-lock", PARALLEL_WRITE_LOCK),
+        ("virtual_branches.toml", PARALLEL_TOML.as_bytes()),
+    ] {
+        std::fs::write(directory.join(name), bytes).unwrap();
+    }
 }
 
 fn captured_target_ref() -> &'static str {
@@ -631,19 +661,26 @@ fn captured_target_change_between_preview_and_confirm_is_rejected() {
 #[test]
 fn real_parallel_stacks_are_confirmed_without_changing_foreign_state() {
     let fixture = BareRemoteFixture::new("interop-butler-real-parallel");
+    let objects = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stack_interop/git_butler/parallel_objects");
+    install_capture(&fixture, &objects, PARALLEL_REFS, EXPECTED_PARALLEL_REFS);
     let main = main_tip(&fixture.local);
+    let config_entries: Vec<(&str, &str)> =
+        PARALLEL_GITCONFIG.lines().map(|line| line.split_once(' ').unwrap()).collect();
+    assert_eq!(config_entries.len(), EXPECTED_PARALLEL_CONFIG_KEYS);
+    let mut config = fixture.local.config().unwrap();
+    for (key, value) in config_entries {
+        config.set_str(key, value).unwrap();
+    }
     let target_ref = PARALLEL_GITCONFIG
-        .trim_end()
-        .strip_prefix(TARGET_REF_CONFIG_KEY)
-        .unwrap()
-        .strip_prefix(' ')
+        .lines()
+        .find_map(|line| line.strip_prefix(TARGET_REF_CONFIG_KEY)?.strip_prefix(' '))
         .unwrap();
-    fixture.local.config().unwrap().set_str(TARGET_REF_CONFIG_KEY, target_ref).unwrap();
-    fixture.local.reference(target_ref, main, true, "captured target").unwrap();
+    assert_eq!(fixture.local.refname_to_id(target_ref).unwrap(), main);
     let mut expected_edges = Vec::new();
     for (base, top) in PARALLEL_BRANCHES {
-        let base_oid = branch_commit(&fixture.local, base, main);
-        branch_commit(&fixture.local, top, base_oid);
+        let base_oid = fixture.local.refname_to_id(&format!("refs/heads/{base}")).unwrap();
+        assert!(fixture.local.refname_to_id(&format!("refs/heads/{top}")).is_ok());
         let mut edges = vec![
             (base.to_string(), MAIN_BRANCH.to_string(), main.to_string()),
             (top.to_string(), base.to_string(), base_oid.to_string()),
@@ -651,9 +688,28 @@ fn real_parallel_stacks_are_confirmed_without_changing_foreign_state() {
         edges.sort();
         expected_edges.push(edges);
     }
-    write_real_corpus_database(&fixture, PARALLEL_STATE_SQL);
+    write_parallel_capture(&fixture);
+    let connection =
+        Connection::open_with_flags(database_path(&fixture), OpenFlags::SQLITE_OPEN_READ_ONLY)
+            .unwrap();
+    let mut statement = connection.prepare("SELECT name, head_sha FROM vb_stack_heads").unwrap();
+    let heads: Vec<(String, String)> = statement
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(|row| row.unwrap())
+        .collect();
+    assert_eq!(heads.len(), EXPECTED_PARALLEL_HEADS);
+    let mut stale_heads = 0;
+    for (name, recorded) in &heads {
+        let current = fixture.local.refname_to_id(&format!("refs/heads/{name}")).unwrap();
+        if recorded != &current.to_string() {
+            stale_heads += 1;
+        }
+    }
+    assert_eq!(stale_heads, EXPECTED_PARALLEL_HEADS);
+    drop(statement);
+    drop(connection);
     let toml_path = git_dir(&fixture).join(STORAGE_DIR).join("virtual_branches.toml");
-    std::fs::write(&toml_path, PARALLEL_TOML).unwrap();
     assert_eq!(
         captured_toml_sha256(&fixture),
         format!("{:x}", Sha256::digest(PARALLEL_TOML.as_bytes()))

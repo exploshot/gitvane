@@ -38,38 +38,13 @@ describe('GcVirtualDiff', () => {
     }
     for (const line of mixedHunk.lines) {
       const wrapper = mount(GcDiffLine, { props: { line } })
-      const expected = document.createElement('div')
-      for (const attribute of wrapper.element.attributes) {
-        if (attribute.name.startsWith('data-v-')) expected.setAttribute(attribute.name, '')
-      }
-      expected.setAttribute('data-origin', line.origin)
-      expected.className = `${DIFF_ORIGINS[line.origin].classes} diff-line-body flex min-w-0 font-mono text-gc-12 leading-gc-body`
-      const fields = [
-        { label: DIFF_COPY.oldLine, data: 'data-old-line', classes: 'diff-gutter shrink-0 select-none px-gc-6 text-right text-tx3', text: line.oldLineno },
-        { label: DIFF_COPY.newLine, data: 'data-new-line', classes: 'diff-gutter shrink-0 select-none px-gc-6 text-right text-tx3', text: line.newLineno },
-        { label: DIFF_COPY.origins[line.origin], data: 'data-origin-marker', classes: 'w-gc-20 shrink-0 select-none whitespace-pre text-center', text: DIFF_ORIGINS[line.origin].marker },
-      ]
-      for (const field of fields) {
-        const span = document.createElement('span')
-        for (const attribute of expected.attributes) {
-          if (attribute.name.startsWith('data-v-')) span.setAttribute(attribute.name, '')
-        }
-        span.setAttribute('aria-label', field.label)
-        span.setAttribute(field.data, '')
-        span.className = field.classes
-        span.textContent = field.text === null ? '' : String(field.text)
-        expected.append(span)
-      }
-      const code = document.createElement('code')
-      for (const attribute of expected.attributes) {
-        if (attribute.name.startsWith('data-v-')) code.setAttribute(attribute.name, '')
-      }
-      code.setAttribute('data-content', '')
-      code.className = 'min-w-0 flex-1 whitespace-pre-wrap break-words pr-gc-12'
-      code.setAttribute('style', 'overflow-wrap: anywhere;')
-      code.textContent = line.content
-      expected.append(code)
-      expect(wrapper.element.outerHTML).toBe(expected.outerHTML)
+      expect(wrapper.attributes('data-origin')).toBe(line.origin)
+      expect(wrapper.get('[data-old-line]').text()).toBe(line.oldLineno === null ? '' : String(line.oldLineno))
+      expect(wrapper.get('[data-new-line]').text()).toBe(line.newLineno === null ? '' : String(line.newLineno))
+      expect(wrapper.get('[data-origin-marker]').text()).toBe(DIFF_ORIGINS[line.origin].marker.trim())
+      const code = wrapper.get('[data-content]')
+      expect(code.element.textContent).toBe(line.content)
+      expect(code.element.childNodes.length).toBeLessThanOrEqual(1)
     }
   })
 

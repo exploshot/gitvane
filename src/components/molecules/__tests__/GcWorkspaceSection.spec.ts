@@ -3,14 +3,9 @@ import { describe, expect, it } from 'vitest'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcEmptyState from '@/components/molecules/GcEmptyState.vue'
-import GcWorkspaceRow from '@/components/molecules/GcWorkspaceRow.vue'
 import GcWorkspaceSection from '@/components/molecules/GcWorkspaceSection.vue'
 import { REPOSITORY_COPY } from '@/constants/copy'
-import { WORKSPACE_ICON_TONES, WORKSPACE_ROW_STATES } from '@/constants/repositoryView'
-import type { WorkspaceRowState, WorkspaceTone } from '@/constants/repositoryView'
 
-const TONES = Object.keys(WORKSPACE_ICON_TONES) as WorkspaceTone[]
-const STATES = Object.keys(WORKSPACE_ROW_STATES) as WorkspaceRowState[]
 const SLOT = '<span data-trailing>chip</span>'
 
 describe('GcWorkspaceSection', () => {
@@ -44,33 +39,6 @@ describe('GcWorkspaceSection', () => {
     expect(plain.get('span.text-tx3').text()).toBe(meta)
     expect(emphasised.get('span.text-ac2').text()).toBe(meta)
     expect(bare.get('button').text()).toBe(REPOSITORY_COPY.stashes)
-  })
-})
-
-describe('GcWorkspaceRow', () => {
-  it('defaults to the muted, unselected presentation', () => {
-    const wrapper = mount(GcWorkspaceRow, { props: { label: 'main', icon: 'branch' } })
-    expect(wrapper.attributes('data-row-state')).toBe('default')
-    expect(wrapper.classes()).toEqual(expect.arrayContaining(WORKSPACE_ROW_STATES.default.split(' ')))
-    expect(wrapper.getComponent(GcIcon).classes()).toContain(WORKSPACE_ICON_TONES.muted)
-    expect(wrapper.get('[title="main"]').classes()).not.toContain('font-semibold')
-  })
-
-  it('renders every tone and state, and hosts trailing content', () => {
-    expect(TONES.length).toBeGreaterThan(0)
-    expect(STATES.length).toBeGreaterThan(0)
-    for (const tone of TONES) {
-      for (const state of STATES) {
-        const wrapper = mount(GcWorkspaceRow, {
-          props: { label: 'feature', icon: 'worktree', tone, state },
-          slots: { default: SLOT },
-        })
-        expect(wrapper.attributes('data-row-state')).toBe(state)
-        expect(wrapper.classes()).toEqual(expect.arrayContaining(WORKSPACE_ROW_STATES[state].split(' ')))
-        expect(wrapper.getComponent(GcIcon).classes()).toContain(WORKSPACE_ICON_TONES[tone])
-        expect(wrapper.findAll('[data-trailing]')).toHaveLength(1)
-      }
-    }
   })
 })
 

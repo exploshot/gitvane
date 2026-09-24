@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, toRef, watch } from 'vue'
 
-import { dependencySegments, dependencyDecorationState, dependencyTokenInteraction, DEPENDENCY_TOKEN_CLASSES, DEPENDENCY_STATUS_CLASSES, DEPENDENCY_STATUS_COPY } from '@/constants/dependencyInsights'
-import type { DecorationSpan, DependencyDecorations, DependencyTokenInteraction } from '@/constants/dependencyInsights'
+import type { DependencyDecorations, DependencyTokenInteraction } from '@/constants/dependencyInsights'
 
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
 import GcDiffLineSelector from '@/components/atoms/GcDiffLineSelector.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
+import GcDependencySegments from '@/components/atoms/GcDependencySegments.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import { DiffRowHeights } from '@/composables/diffRowHeights'
 import { useDiffViewport, visibleDiffRows } from '@/composables/useDiffViewport'
@@ -62,10 +62,6 @@ const pinnedHeader = computed<string | null>(() => {
   if (pinnedHeaderIndex === topIndex && sizes.value.offset(topIndex) >= scrollTop.value) return null
   return pinned
 })
-function interact(decoration: DecorationSpan, event: Event): void {
-  const interaction = dependencyTokenInteraction(decoration, event)
-  if (interaction !== null) emit('dependencyInteraction', interaction)
-}
 function rowTop(index: number): string { return `${sizes.value.offset(index)}px` }
 function setScroll(top: number): void {
   scrollTop.value = Math.max(0, Math.min(top, Math.max(0, contentHeight.value - height.value)))
@@ -216,8 +212,21 @@ watch(() => props.activeLine, (line) => {
           <slot name="line-actions" :hunk="row.hunk" :line="row.line" :old-index="row.oldIndex" />
         </div>
         <div v-else class="split-row" :style="{ top: rowTop(row.index) }" :data-row-index="row.index" :data-expanded-line="matchesExpandedLine(row.old) || matchesExpandedLine(row.next) ? '' : undefined" data-split-row>
-          <div :data-origin="row.old?.origin" :class="[row.old ? DIFF_ORIGINS[row.old.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.oldIndex), 'review-anchor-line': matchesAnchor(row.old), 'active-line': matchesExpandedLine(row.old) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.old" :index="row.oldIndex" :selected="lineSelection.selected(row.hunk, row.oldIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.oldLine">{{ row.old?.oldLineno }}</span><span class="origin-marker" :aria-label="row.old ? DIFF_COPY.origins[row.old.origin] : undefined">{{ row.old ? DIFF_ORIGINS[row.old.origin].marker : '' }}</span><slot v-if="row.old" name="line-affordance" :line="row.old" /><code v-if="dependencySegments(row.old, decorations) === null">{{ row.old?.content }}</code><code v-else><template v-for="(segment, index) in dependencySegments(row.old, decorations)" :key="index"><button v-if="segment.decoration" type="button" data-dependency-token :data-dependency-name="segment.decoration.identity.name" :data-dependency-state="dependencyDecorationState(segment.decoration)" :class="[DEPENDENCY_TOKEN_CLASSES, DEPENDENCY_STATUS_CLASSES[dependencyDecorationState(segment.decoration)]]" :aria-label="`${segment.decoration.identity.name}: ${DEPENDENCY_STATUS_COPY[dependencyDecorationState(segment.decoration)]}`" @mouseenter="interact(segment.decoration, $event)" @mouseleave="interact(segment.decoration, $event)" @focus="interact(segment.decoration, $event)" @blur="interact(segment.decoration, $event)" @click.stop="interact(segment.decoration, $event)" @keydown="interact(segment.decoration, $event)">{{ segment.text }}</button><template v-else>{{ segment.text }}</template></template></code></div>
-          <div :data-origin="row.next?.origin" :class="[row.next ? DIFF_ORIGINS[row.next.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, row.nextIndex), 'review-anchor-line': matchesAnchor(row.next), 'active-line': matchesExpandedLine(row.next) }]"><GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="row.next" :index="row.nextIndex" :selected="lineSelection.selected(row.hunk, row.nextIndex)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" /><span class="line-number" :aria-label="DIFF_COPY.newLine">{{ row.next?.newLineno }}</span><span class="origin-marker" :aria-label="row.next ? DIFF_COPY.origins[row.next.origin] : undefined">{{ row.next ? DIFF_ORIGINS[row.next.origin].marker : '' }}</span><slot v-if="row.next" name="line-affordance" :line="row.next" /><code v-if="dependencySegments(row.next, decorations) === null">{{ row.next?.content }}</code><code v-else><template v-for="(segment, index) in dependencySegments(row.next, decorations)" :key="index"><button v-if="segment.decoration" type="button" data-dependency-token :data-dependency-name="segment.decoration.identity.name" :data-dependency-state="dependencyDecorationState(segment.decoration)" :class="[DEPENDENCY_TOKEN_CLASSES, DEPENDENCY_STATUS_CLASSES[dependencyDecorationState(segment.decoration)]]" :aria-label="`${segment.decoration.identity.name}: ${DEPENDENCY_STATUS_COPY[dependencyDecorationState(segment.decoration)]}`" @mouseenter="interact(segment.decoration, $event)" @mouseleave="interact(segment.decoration, $event)" @focus="interact(segment.decoration, $event)" @blur="interact(segment.decoration, $event)" @click.stop="interact(segment.decoration, $event)" @keydown="interact(segment.decoration, $event)">{{ segment.text }}</button><template v-else>{{ segment.text }}</template></template></code></div>
+          <div
+            v-for="side in [
+              { line: row.old, index: row.oldIndex, number: row.old?.oldLineno, label: DIFF_COPY.oldLine },
+              { line: row.next, index: row.nextIndex, number: row.next?.newLineno, label: DIFF_COPY.newLine },
+            ]"
+            :key="side.label"
+            :data-origin="side.line?.origin"
+            :class="[side.line ? DIFF_ORIGINS[side.line.origin].classes : undefined, { 'selected-line': lineSelection.selected(row.hunk, side.index), 'review-anchor-line': matchesAnchor(side.line), 'active-line': matchesExpandedLine(side.line) }]"
+          >
+            <GcDiffLineSelector v-if="selectable && row.hunk.selection !== null" :line="side.line" :index="side.index" :selected="lineSelection.selected(row.hunk, side.index)" :disabled="preparing || selectionDisabled" @toggle="lineSelection.toggle(row.hunk, $event)" />
+            <span class="line-number" :aria-label="side.label">{{ side.number }}</span>
+            <span class="origin-marker" :aria-label="side.line ? DIFF_COPY.origins[side.line.origin] : undefined">{{ side.line ? DIFF_ORIGINS[side.line.origin].marker : '' }}</span>
+            <slot v-if="side.line" name="line-affordance" :line="side.line" />
+            <GcDependencySegments :line="side.line" :decorations="decorations" @dependency-interaction="emit('dependencyInteraction', $event)" />
+          </div>
           <div
             v-if="row.old && row.old !== row.next"
             class="split-row-actions split-row-actions--old"

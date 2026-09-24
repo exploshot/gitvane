@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use providers::contract::time::{SystemClock, TokioSleeper};
 use providers::oauth::attempt::{BrowserOpener, SignInRegistry, SignInSink};
-use providers::oauth::config::{availability, domain_kind};
+use providers::oauth::config::availability;
 use providers::transport::{HttpTransport, ReqwestTransport, TransportConfig};
 use shared_types::provider::{
     ProviderOAuthAvailability, ProviderSignInRequest, ProviderSignInStatus,
@@ -38,7 +38,7 @@ pub async fn begin_provider_sign_in_impl(
     registry: &Arc<SignInRegistry>,
     request: ProviderSignInRequest,
 ) -> shared_errors::Result<ProviderSignInStatus> {
-    registry.begin(domain_kind(request.kind), request.scope_profile).await
+    registry.begin(request.kind, request.scope_profile).await
 }
 
 pub async fn poll_provider_sign_in_impl(

@@ -158,6 +158,18 @@ fn git_and_path_dependencies_yield_unsupported_source_uncertainty() {
     assert!(insights
         .iter()
         .any(|insight| insight.identity.source == PackageSource::PrivateRegistry));
+    for (name, expected) in [
+        ("git_dep", "{ git = 'https://example.invalid/repo' }"),
+        ("local_dep", "{ path = '../local' }"),
+        ("private_dep", "'1'"),
+    ] {
+        let insight = insights
+            .iter()
+            .find(|insight| insight.identity.name == name)
+            .expect("dependency fixture entry");
+        let span = insight.declared.span.as_ref().expect("constraint span");
+        assert_eq!(&manifest[span.byte_start as usize..span.byte_end as usize], expected);
+    }
 }
 
 #[test]

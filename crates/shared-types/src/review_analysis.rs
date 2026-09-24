@@ -338,14 +338,14 @@ fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
 }
 
-fn validate_text(value: &str, maximum: usize, field: &str) -> Result<()> {
+pub fn validate_text(value: &str, maximum: usize, field: &str) -> Result<()> {
     if value.is_empty() || value.len() > maximum || value.chars().any(char::is_control) {
         return Err(invalid(format!("review analysis {field} is invalid")));
     }
     Ok(())
 }
 
-fn validate_repository_path(value: &str, field: &str) -> Result<()> {
+pub fn validate_repository_path(value: &str, field: &str) -> Result<()> {
     validate_text(value, MAX_REVIEW_PATH_BYTES, field)?;
     let bytes = value.as_bytes();
     let drive_prefixed = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
@@ -364,7 +364,7 @@ fn validate_repository_path(value: &str, field: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_id(value: &str, field: &str) -> Result<()> {
+pub fn validate_id(value: &str, field: &str) -> Result<()> {
     validate_text(value, MAX_REVIEW_ID_BYTES, field)?;
     if !value.bytes().enumerate().all(|(index, byte)| {
         byte.is_ascii_lowercase()
@@ -376,7 +376,7 @@ fn validate_id(value: &str, field: &str) -> Result<()> {
     Ok(())
 }
 
-fn validate_oid(value: &str, field: &str) -> Result<()> {
+pub fn validate_oid(value: &str, field: &str) -> Result<()> {
     if !matches!(value.len(), OID_SHA1_HEX_LEN | OID_SHA256_HEX_LEN)
         || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
     {

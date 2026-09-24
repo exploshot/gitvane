@@ -129,6 +129,7 @@ const PATH_BEARING_FIELD_SUFFIX: &str = "_path";
 // start_local_clone and start_remote_clone) is visible to this audit.
 const PATH_BEARING_FIELD_EXACT_NAMES: [&str; 4] =
     ["path", "repository_path", "worktree_path", "destination"];
+const PATH_BEARING_TUPLE_TYPE_SUFFIXES: [&str; 2] = ["Path", "Destination"];
 const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
@@ -1377,9 +1378,24 @@ fn shared_type_structs() -> BTreeMap<String, Vec<SharedTypeField>> {
 
 fn path_bearing_types() -> BTreeSet<String> {
     let structs = shared_type_structs();
+    path_bearing_types_from(&structs)
+}
+
+fn path_bearing_types_from(structs: &BTreeMap<String, Vec<SharedTypeField>>) -> BTreeSet<String> {
     let mut path_bearing: BTreeSet<String> = structs
         .iter()
-        .filter(|(_, fields)| fields.iter().any(|field| is_path_bearing_field_name(&field.name)))
+        .filter(|(name, fields)| {
+            fields.iter().any(|field| is_path_bearing_field_name(&field.name))
+                || (fields.len() == 1
+                    && fields[0].name.is_empty()
+                    && fields[0].type_name.as_deref().is_some_and(|inner| {
+                        inner == "PathBuf"
+                            || (inner == "String"
+                                && PATH_BEARING_TUPLE_TYPE_SUFFIXES
+                                    .iter()
+                                    .any(|suffix| name.ends_with(suffix)))
+                    }))
+        })
         .map(|(name, _)| name.clone())
         .collect();
     loop {
@@ -1401,6 +1417,59 @@ fn path_bearing_types() -> BTreeSet<String> {
         }
     }
     path_bearing
+}
+
+#[test]
+fn tuple_path_newtypes_are_classified_without_classifying_ids() {
+    let source: File = syn::parse_quote! {
+        struct CloneDestination(String);
+        struct CheckoutPath(PathBuf);
+        struct AccountId(String);
+        struct CloneRequest { destination: CloneDestination }
+        struct NestedRequest { request: CloneRequest }
+    };
+    let mut structs = SharedTypeStructs::default();
+    structs.visit_file(&source);
+    assert_eq!(structs.structs.len(), 5);
+    let actual = path_bearing_types_from(&structs.structs);
+    assert_eq!(actual.len(), 4);
+    assert_eq!(
+        actual,
+        ["CloneDestination", "CheckoutPath", "CloneRequest", "NestedRequest"]
+            .into_iter()
+            .map(str::to_owned)
+            .collect()
+    );
+    let live = path_bearing_types();
+    assert!(live.len() >= PATH_BEARING_TYPE_POPULATION_FLOOR);
+    assert!(live.contains("CloneDestination"));
+}
+
+#[test]
+fn repository_chokepoints_match_the_dispatch_module() {
+    let source = parse(ENDPOINT_DISPATCH_MODULE);
+    let candidates: BTreeSet<String> = source
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function)
+                if function.sig.ident.to_string().starts_with("run_")
+                    && function.sig.inputs.iter().any(|input| {
+                        matches!(
+                            input,
+                            FnArg::Typed(typed)
+                                if matches!(typed.pat.as_ref(), Pat::Ident(name)
+                                    if name.ident == REPOSITORY_PATH_PARAMETER)
+                        )
+                    }) =>
+            {
+                Some(function.sig.ident.to_string())
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(!candidates.is_empty());
+    assert_eq!(candidates, CHOKEPOINTS.iter().map(|name| (*name).to_owned()).collect());
 }
 
 fn payload_path_bearing_type(
@@ -4033,6 +4102,7 @@ fn stack_mutation_dispatch_retains_admission_and_exclusive_queue_fences() {
     assert!(checkpoints[0] < position("acquire"));
     assert!(checkpoints[1] > position("acquire"));
     assert!(checkpoints[1] < position("operation"));
+    assert!(stack_fence_propagates_and_retains_guard(&closures.0[0]));
 
     let wrappers = [
         (STACK_MUTATION_HELPER, REFUSING_PROPERTY),
@@ -4056,6 +4126,89 @@ fn stack_mutation_dispatch_retains_admission_and_exclusive_queue_fences() {
         delegating += 1;
     }
     assert_eq!(delegating, wrappers.len());
+}
+
+fn stack_fence_propagates_and_retains_guard(block: &Block) -> bool {
+    let statements = &block.stmts;
+    let calls: Vec<_> = statements
+        .iter()
+        .map(|statement| {
+            history_call_names(&Block {
+                brace_token: Default::default(),
+                stmts: vec![statement.clone()],
+            })
+        })
+        .collect();
+    let position = |name: &str| calls.iter().position(|found| found.contains(name));
+    let (Some(admission), Some(acquire), Some(operation)) =
+        (position("validate_repository_admission"), position("acquire"), position("operation"))
+    else {
+        return false;
+    };
+    let propagated = |statement: &syn::Stmt| match statement {
+        syn::Stmt::Expr(Expr::Try(_), _) => true,
+        syn::Stmt::Local(local) => {
+            local.init.as_ref().is_some_and(|init| matches!(init.expr.as_ref(), Expr::Try(_)))
+        }
+        _ => false,
+    };
+    if !propagated(&statements[admission]) || !propagated(&statements[acquire]) {
+        return false;
+    }
+    let drops: Vec<_> = statements
+        .iter()
+        .enumerate()
+        .filter_map(|(index, statement)| match statement {
+            syn::Stmt::Expr(Expr::Call(call), _)
+                if called_name(&call.func).as_deref() == Some("drop")
+                    && call.args.len() == 1
+                    && matches!(&call.args[0], Expr::Path(path) if path.path.is_ident("guard")) =>
+            {
+                Some(index)
+            }
+            _ => None,
+        })
+        .collect();
+    drops.len() == 1 && drops[0] > operation
+}
+
+#[test]
+fn stack_fence_audit_rejects_ignored_errors_and_early_guard_drop() {
+    let valid: Block = syn::parse_quote!({
+        log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
+        context.checkpoint()?;
+        let guard = MutationAdmission::acquire(gate.as_ref(), Arc::clone(&admission))?;
+        MutationGuard::checkpoint(guard.as_ref())?;
+        let outcome = operation(canonical, context);
+        drop(guard);
+        outcome
+    });
+    assert!(stack_fence_propagates_and_retains_guard(&valid));
+    let ignored_admission: Block = syn::parse_quote!({
+        log_scope_result(admission.local(), scope.validate_repository_admission(&admission));
+        context.checkpoint()?;
+        let guard = MutationAdmission::acquire(gate.as_ref(), Arc::clone(&admission))?;
+        let outcome = operation(canonical, context);
+        drop(guard);
+        outcome
+    });
+    assert!(!stack_fence_propagates_and_retains_guard(&ignored_admission));
+    let ignored_guard: Block = syn::parse_quote!({
+        log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
+        let guard = MutationAdmission::acquire(gate.as_ref(), Arc::clone(&admission));
+        let outcome = operation(canonical, context);
+        drop(guard);
+        outcome
+    });
+    assert!(!stack_fence_propagates_and_retains_guard(&ignored_guard));
+    let early_drop: Block = syn::parse_quote!({
+        log_scope_result(admission.local(), scope.validate_repository_admission(&admission))?;
+        let guard = MutationAdmission::acquire(gate.as_ref(), Arc::clone(&admission))?;
+        drop(guard);
+        let outcome = operation(canonical, context);
+        outcome
+    });
+    assert!(!stack_fence_propagates_and_retains_guard(&early_drop));
 }
 
 #[derive(Default)]

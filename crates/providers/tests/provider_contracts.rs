@@ -5,14 +5,15 @@ use std::time::Duration;
 
 use providers::contract::{
     auth::{
-        supported_authentication_methods, ApiToken, AuthScheme, AuthenticationMethod,
-        BoundCredential,
+        cloud_oauth_grant, supported_authentication_methods, ApiToken, AuthScheme,
+        AuthenticationMethod, BoundCredential,
     },
     capability::{Capability, CapabilityOutcome, ServerVersion},
     dto::*,
     identity::*,
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
+use providers::oauth::config::{availability, domain_kind, OAuthClientConfig};
 use providers::transport::backoff::{RetryStop, MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS};
 use providers::transport::diagnostics::{
     build_diagnostic_chain, classify_status, classify_transport, status_delivery,
@@ -38,6 +39,7 @@ use reqwest::{
 };
 use serde_json::{json, Value};
 use shared_errors::{DispatchPhase, Error, Result};
+use shared_types::provider::ProviderOAuthGrant;
 
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const BASE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
@@ -282,6 +284,31 @@ fn authentication_methods_are_bound_to_provider_and_deployment() {
         let actual = supported_authentication_methods(kind, deployment);
         assert!(!actual.is_empty());
         assert_eq!(actual, expected);
+    }
+}
+
+#[test]
+fn cloud_oauth_grants_follow_authentication_policy() {
+    let providers = availability().providers;
+    assert_eq!(providers.len(), 2);
+    for provider in providers {
+        let kind = domain_kind(provider.kind);
+        let (method, grant) = match kind {
+            ProviderKind::GitHub => {
+                (AuthenticationMethod::OAuthDeviceCode, ProviderOAuthGrant::DeviceCode)
+            }
+            ProviderKind::GitLab => (
+                AuthenticationMethod::OAuthAuthorizationCodePkce,
+                ProviderOAuthGrant::AuthorizationCodePkce,
+            ),
+        };
+        let methods = supported_authentication_methods(kind, Deployment::Cloud);
+        assert!(!methods.is_empty());
+        assert!(methods.contains(&method));
+        assert_eq!(provider.grant, grant);
+        assert_eq!(cloud_oauth_grant(kind), grant);
+        assert_eq!(OAuthClientConfig::new(kind, "fixture-client").unwrap().grant(), grant);
+        assert!(!supported_authentication_methods(kind, Deployment::SelfHosted).contains(&method));
     }
 }
 

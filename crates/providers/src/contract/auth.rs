@@ -5,6 +5,7 @@ use reqwest::{
     Url,
 };
 use shared_errors::{Error, Result};
+use shared_types::provider::ProviderOAuthGrant;
 
 use crate::{
     contract::identity::{AccountScope, Deployment, ProviderKind},
@@ -235,18 +236,41 @@ pub enum AuthenticationMethod {
     OAuthAuthorizationCodePkce,
 }
 
+struct AuthenticationPolicy {
+    methods: &'static [AuthenticationMethod],
+    grant: ProviderOAuthGrant,
+}
+
 pub fn supported_authentication_methods(
     kind: ProviderKind,
     deployment: Deployment,
 ) -> &'static [AuthenticationMethod] {
+    authentication_policy(kind, deployment).methods
+}
+
+pub fn cloud_oauth_grant(kind: ProviderKind) -> ProviderOAuthGrant {
+    authentication_policy(kind, Deployment::Cloud).grant
+}
+
+fn authentication_policy(kind: ProviderKind, deployment: Deployment) -> AuthenticationPolicy {
     match (kind, deployment) {
-        (ProviderKind::GitHub, Deployment::Cloud) => {
-            &[AuthenticationMethod::PersonalAccessToken, AuthenticationMethod::OAuthDeviceCode]
-        }
-        (ProviderKind::GitLab, Deployment::Cloud) => &[
-            AuthenticationMethod::PersonalAccessToken,
-            AuthenticationMethod::OAuthAuthorizationCodePkce,
-        ],
-        (_, Deployment::SelfHosted) => &[AuthenticationMethod::PersonalAccessToken],
+        (ProviderKind::GitHub, Deployment::Cloud) => AuthenticationPolicy {
+            methods: &[
+                AuthenticationMethod::PersonalAccessToken,
+                AuthenticationMethod::OAuthDeviceCode,
+            ],
+            grant: ProviderOAuthGrant::DeviceCode,
+        },
+        (ProviderKind::GitLab, Deployment::Cloud) => AuthenticationPolicy {
+            methods: &[
+                AuthenticationMethod::PersonalAccessToken,
+                AuthenticationMethod::OAuthAuthorizationCodePkce,
+            ],
+            grant: ProviderOAuthGrant::AuthorizationCodePkce,
+        },
+        (_, Deployment::SelfHosted) => AuthenticationPolicy {
+            methods: &[AuthenticationMethod::PersonalAccessToken],
+            grant: ProviderOAuthGrant::None,
+        },
     }
 }

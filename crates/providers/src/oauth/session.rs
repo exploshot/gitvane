@@ -9,7 +9,7 @@ use tokio::sync::Mutex;
 use super::config::{api_origin, web_origin, OAuthClientConfig};
 use super::grant::GrantedToken;
 use super::secret::{OAuthCredentialBinding, OAuthCredentialEnvelope, OAuthCredentialStore};
-use crate::contract::auth::{supported_authentication_methods, ApiToken, AuthenticationMethod};
+use crate::contract::auth::ApiToken;
 use crate::contract::identity::{AccountScope, Deployment, ProviderKind};
 use crate::contract::time::{seconds_as_i64, Clock};
 use crate::transport::{
@@ -300,19 +300,11 @@ impl OAuthSession {
 fn validate_parts(parts: &OAuthSessionParts) -> Result<()> {
     let instance = parts.scope.instance();
     let kind = parts.config.kind();
-    let method = match parts.grant {
-        ProviderOAuthGrant::None => return Err(invalid_session()),
-        ProviderOAuthGrant::DeviceCode => AuthenticationMethod::OAuthDeviceCode,
-        ProviderOAuthGrant::AuthorizationCodePkce => {
-            AuthenticationMethod::OAuthAuthorizationCodePkce
-        }
-    };
     if instance.kind() != kind
         || instance.deployment() != Deployment::Cloud
         || instance.origin() != &InstanceOrigin::parse(api_origin(kind))?
         || instance.web_origin() != &InstanceOrigin::parse(web_origin(kind))?
         || parts.grant != parts.config.grant()
-        || !supported_authentication_methods(kind, instance.deployment()).contains(&method)
         || parts.scopes.is_empty()
         || parts.scopes.len() > super::grant::MAX_SCOPE_COUNT
     {

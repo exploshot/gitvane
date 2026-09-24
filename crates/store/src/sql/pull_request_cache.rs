@@ -300,7 +300,7 @@ pub(crate) fn register_account_repository(
         provider_account_id: account_id.clone(),
         remote_repository_id: remote_repository_id.to_string(),
         display_name: display_name.to_string(),
-        full_path: crate::sql::records::fold_repository_full_path(full_path),
+        full_path: full_path.to_string(),
     };
     ProviderRepositoryRepository::upsert(conn, &repository)?;
     Ok(repository)

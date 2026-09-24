@@ -296,7 +296,7 @@ pub async fn resolve_forward_link(
             let linked = LinkedProviderRepository {
                 provider_account_id: record.provider_account_id.as_str().to_string(),
                 host: identity.host.clone(),
-                full_path: identity.full_path.clone(),
+                full_path: record.full_path.clone(),
             };
             cached_matches.push((record, linked));
         }
@@ -368,7 +368,7 @@ pub async fn resolve_reverse_link(
             LinkedProviderRepository {
                 provider_account_id: provider_repository.provider_account_id.as_str().to_string(),
                 host: reported_host.clone(),
-                full_path: full_path.clone(),
+                full_path: provider_repository.full_path.clone(),
             },
             repository.canonical_git_dir.as_str().to_string(),
         ));

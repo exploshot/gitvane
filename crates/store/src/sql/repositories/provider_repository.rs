@@ -1,12 +1,12 @@
+use diesel::dsl::sql;
 use diesel::prelude::*;
+use diesel::sql_types::{Bool, Text};
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::{DbNewProviderRepository, DbProviderRepository};
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::PROVIDER_REPOSITORY_LIST_LIMIT;
-use crate::sql::records::{
-    fold_repository_full_path, ProviderRepositoryListing, ProviderRepositoryRecord,
-};
+use crate::sql::records::{ProviderRepositoryListing, ProviderRepositoryRecord};
 use crate::sql::tables::PROVIDER_REPOSITORY_TABLE;
 use crate::sql::types::RecordId;
 
@@ -21,6 +21,7 @@ const KEY_OWNED_ELSEWHERE: &str =
 const FULL_PATH_OWNED_ELSEWHERE: &str =
     "provider repository full path is already recorded against another record";
 const PAGE_LIMIT_UNREPRESENTABLE: &str = "provider repository page limit is unrepresentable";
+const FULL_PATH_NOCASE_COMPARISON: &str = "provider_repository.full_path COLLATE NOCASE = ";
 
 pub(crate) struct ProviderRepositoryRepository;
 
@@ -31,10 +32,6 @@ impl ProviderRepositoryRepository {
     ) -> Result<()> {
         use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
 
-        let record = &ProviderRepositoryRecord {
-            full_path: fold_repository_full_path(&record.full_path),
-            ..record.clone()
-        };
         record.validated()?;
         let owner: Option<RecordId> = provider_repository_dsl::provider_repository
             .filter(provider_repository_dsl::provider_account_id.eq(&record.provider_account_id))
@@ -54,16 +51,15 @@ impl ProviderRepositoryRepository {
             });
         }
 
-        let full_path_owner: Option<RecordId> = provider_repository_dsl::provider_repository
+        let full_path_owners: Vec<RecordId> = provider_repository_dsl::provider_repository
             .filter(provider_repository_dsl::provider_account_id.eq(&record.provider_account_id))
-            .filter(provider_repository_dsl::full_path.eq(&record.full_path))
+            .filter(sql::<Bool>(FULL_PATH_NOCASE_COMPARISON).bind::<Text, _>(&record.full_path))
             .select(provider_repository_dsl::id)
-            .first(conn)
-            .optional()
+            .load(conn)
             .map_err(|error| {
                 map_backend_error(UPSERT_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
             })?;
-        if full_path_owner.is_some_and(|existing| existing != record.id) {
+        if full_path_owners.iter().any(|existing| existing != &record.id) {
             return Err(Error::Validation {
                 reason: format!(
                     "{FULL_PATH_OWNED_ELSEWHERE}: {}",
@@ -126,16 +122,20 @@ impl ProviderRepositoryRepository {
     ) -> Result<Option<ProviderRepositoryRecord>> {
         use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
 
-        let row: Option<DbProviderRepository> = provider_repository_dsl::provider_repository
+        let mut rows: Vec<DbProviderRepository> = provider_repository_dsl::provider_repository
             .filter(provider_repository_dsl::provider_account_id.eq(provider_account_id))
-            .filter(provider_repository_dsl::full_path.eq(fold_repository_full_path(full_path)))
+            .filter(sql::<Bool>(FULL_PATH_NOCASE_COMPARISON).bind::<Text, _>(full_path))
             .select(DbProviderRepository::as_select())
-            .first(conn)
-            .optional()
+            .limit(2)
+            .load(conn)
             .map_err(|error| {
                 map_backend_error(FIND_BY_FULL_PATH_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
             })?;
-        Ok(row.map(DbProviderRepository::into_record))
+        if rows.len() == 1 {
+            Ok(rows.pop().map(DbProviderRepository::into_record))
+        } else {
+            Ok(None)
+        }
     }
 
     pub(crate) fn find_by_accounts_and_full_path(
@@ -150,7 +150,7 @@ impl ProviderRepositoryRepository {
         }
         let rows: Vec<DbProviderRepository> = provider_repository_dsl::provider_repository
             .filter(provider_repository_dsl::provider_account_id.eq_any(provider_account_ids))
-            .filter(provider_repository_dsl::full_path.eq(fold_repository_full_path(full_path)))
+            .filter(sql::<Bool>(FULL_PATH_NOCASE_COMPARISON).bind::<Text, _>(full_path))
             .select(DbProviderRepository::as_select())
             .load(conn)
             .map_err(|error| {

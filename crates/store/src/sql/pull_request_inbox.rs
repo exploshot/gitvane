@@ -1,8 +1,9 @@
 // see NGG-329
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use diesel::dsl::count_star;
+use diesel::dsl::{count_star, sql};
 use diesel::prelude::*;
+use diesel::sql_types::{Bool, Text};
 use shared_errors::{Error, Result};
 use shared_types::{PrInboxBucket, PrInboxFilter, MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_LIST_LIMIT};
 
@@ -453,8 +454,8 @@ fn path_owned_by_other_remote(
     let owners: i64 = repository_dsl::provider_repository
         .filter(repository_dsl::provider_account_id.eq(provider_account_id))
         .filter(
-            repository_dsl::full_path
-                .eq(crate::sql::records::fold_repository_full_path(&item.repository_full_path)),
+            sql::<Bool>("provider_repository.full_path COLLATE NOCASE = ")
+                .bind::<Text, _>(&item.repository_full_path),
         )
         .filter(repository_dsl::remote_repository_id.ne(&item.repository_remote_id))
         .count()

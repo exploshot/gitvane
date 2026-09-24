@@ -51,6 +51,7 @@ const FIXTURE_EMAIL: &str = "fixture@example.invalid";
 const FIXTURE_COMMIT_MESSAGE: &str = "fixture";
 const ANCHOR_DIGEST_LEN: usize = 64;
 const MANY_ACCOUNT_COUNT: usize = 64;
+const LINK_LOOKUP_ROUND_TRIPS: u64 = 2;
 
 fn reported(reason: &str) -> String {
     Error::Validation { reason: reason.to_string() }.to_string()
@@ -278,19 +279,20 @@ async fn resolve_links_fold_repository_path_case_in_both_directions() {
         MIXED_REPO_FULL_PATH,
     )
     .await;
-    assert_eq!(registered.repository.full_path, REPO_FULL_PATH);
+    assert_eq!(registered.repository.full_path, MIXED_REPO_FULL_PATH);
 
-    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, MIXED_REPO_FULL_PATH)]);
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
     let forward = resolve_forward_link(&store, discovery).await.expect("forward resolution");
     match forward.resolution {
         ForwardRepositoryLinkResolution::Resolved { repository } => {
             assert_eq!(repository.provider_account_id, registered.account.id.as_str());
+            assert_eq!(repository.full_path, MIXED_REPO_FULL_PATH);
         }
         other => panic!("expected mixed-case path to resolve, got {other:?}"),
     }
 
     let reverse =
-        resolve_reverse_link(&store, provider_host(GITHUB_HOST), MIXED_REPO_FULL_PATH.to_string())
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
             .await
             .expect("reverse resolution");
     match reverse {
@@ -340,6 +342,37 @@ async fn resolve_forward_link_narrows_many_accounts_to_the_cached_owner() {
         }
         other => panic!("expected linked owner after many candidates, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn link_resolution_round_trips_do_not_grow_with_candidate_accounts() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    for index in 0..MANY_ACCOUNT_COUNT {
+        seed_provider_account(&store, GITHUB_HOST, &index.to_string()).await;
+    }
+    let accounts = store
+        .find_provider_accounts_by_host(provider_host(GITHUB_HOST))
+        .await
+        .expect("candidate accounts listed");
+    assert!(accounts.len() >= 2, "the probe needs multiple candidate accounts");
+    assert_eq!(accounts.len(), MANY_ACCOUNT_COUNT);
+
+    let before_forward = store.dispatched_round_trips();
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let forward = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+    let forward_round_trips = store.dispatched_round_trips() - before_forward;
+    assert!(matches!(forward.resolution, ForwardRepositoryLinkResolution::Ambiguous { .. }));
+    assert_eq!(forward_round_trips, LINK_LOOKUP_ROUND_TRIPS);
+
+    let before_reverse = store.dispatched_round_trips();
+    let reverse =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+    let reverse_round_trips = store.dispatched_round_trips() - before_reverse;
+    assert_eq!(reverse, ReverseRepositoryLinkResolution::NotLocal);
+    assert_eq!(reverse_round_trips, LINK_LOOKUP_ROUND_TRIPS);
 }
 
 // see NGG-344: M5 containment - a single candidate with no cached

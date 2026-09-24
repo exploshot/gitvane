@@ -216,13 +216,15 @@ impl GitlabAdapter {
         expected_head: &str,
         cursor: PageCursor,
     ) -> Result<Page<CheckRun>> {
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let mut path = self.repository_path(repository)?;
         path.push("pipelines".into());
         let mut query = page_query();
-        query.push(("sha", wire::commit_oid(expected_head, "expected_head")?));
-        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
-            parse_pipeline(value, expected_head)
-        })
+        query.push(("sha", expected_head.clone()));
+        map_pipeline_page(
+            self.client.page(&borrow_path(&path), &query, cursor).await?,
+            &expected_head,
+        )
     }
     pub async fn merge_request_pipelines(
         &self,
@@ -231,11 +233,13 @@ impl GitlabAdapter {
         expected_head: &str,
         cursor: PageCursor,
     ) -> Result<Page<CheckRun>> {
+        let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "pipelines".into()]);
-        map_page(self.client.page(&borrow_path(&path), &page_query(), cursor).await?, |value| {
-            parse_pipeline(value, expected_head)
-        })
+        map_pipeline_page(
+            self.client.page(&borrow_path(&path), &page_query(), cursor).await?,
+            &expected_head,
+        )
     }
 
     pub async fn jobs(
@@ -713,6 +717,17 @@ pub fn parse_pipeline(value: &Value, expected_head: &str) -> Result<CheckRun> {
         completed_at: Timestamp::optional_from_field(value, "updated_at")?,
     })
 }
+
+fn map_pipeline_page(page: Page<Value>, expected_head: &str) -> Result<Page<CheckRun>> {
+    let mut items = Vec::with_capacity(page.items.len());
+    for value in &page.items {
+        if wire::commit_oid_field(value, "sha")? == expected_head {
+            items.push(parse_pipeline(value, expected_head)?);
+        }
+    }
+    Ok(Page { items, next: page.next, rate_limit: page.rate_limit })
+}
+
 pub fn parse_job(value: &Value, expected_head: &str) -> Result<CheckRun> {
     let head_oid = wire::commit_oid_field(wire::object(value, "commit")?, "id")?;
     if head_oid != expected_head {

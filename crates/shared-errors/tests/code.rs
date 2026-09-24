@@ -1,9 +1,12 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use shared_errors::{DispatchPhase, Error, ErrorClass, ERROR_CODES};
+use shared_errors::{
+    BranchIntegrationRejection, DispatchPhase, Error, ErrorClass, PullRequestStartRejection,
+    ERROR_CODES,
+};
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 92;
+const EXPECTED_ERROR_CODE_COUNT: usize = 94;
 const EXPECTED_CLASS_COUNT: usize = 8;
 
 #[test]
@@ -60,6 +63,16 @@ fn representative_variants_carry_their_code_and_class() {
         (
             Error::CheckoutRefused { target: "topic".into() },
             "checkout_refused",
+            ErrorClass::Refused,
+        ),
+        (
+            Error::BranchIntegration { reason: BranchIntegrationRejection::InvalidPair },
+            "branch_integration",
+            ErrorClass::Refused,
+        ),
+        (
+            Error::PullRequestStart { reason: PullRequestStartRejection::DisconnectedAccount },
+            "pull_request_start",
             ErrorClass::Refused,
         ),
         (Error::HunkIdInvalid, "hunk_id_invalid", ErrorClass::InvalidInput),

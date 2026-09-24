@@ -64,6 +64,7 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    Error::BranchIntegration { .. } => "branch_integration", Refused,
     Error::Authentication { .. } => "authentication", Credential,
     Error::Transport { .. } => "transport", Transport,
     Error::Validation { .. } => "validation", InvalidInput,
@@ -139,6 +140,7 @@ define_error_codes! {
     Error::ReviewAnchor { .. } => "review_anchor", Refused,
     Error::ReviewCapture { .. } => "review_capture", Refused,
     Error::ReviewRepository { .. } => "review_repository", Refused,
+    Error::PullRequestStart { .. } => "pull_request_start", Refused,
     Error::ReviewOrderRules { .. } => "review_order_rules", Refused,
     Error::DependencyInsights { .. } => "dependency_insights", Refused,
     Error::Stack { .. } => "stack", Refused,

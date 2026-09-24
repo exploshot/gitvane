@@ -195,14 +195,22 @@ fn every_underscored_enum_field_has_an_explicit_exportable_wire_name() {
     let mut audit = EnumFields::default();
     let files = inspect_directory(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src"), &mut audit);
     assert!(files >= 10, "source inventory unexpectedly small: {files}");
-    assert!(audit.population >= 13, "enum inventory unexpectedly small: {}", audit.population);
+    assert!(audit.population >= 60, "enum inventory unexpectedly small: {}", audit.population);
     assert!(
-        audit.underscored_fields >= 19,
+        audit.underscored_fields >= 128,
         "field inventory unexpectedly small: {}",
         audit.underscored_fields
     );
-    for family in ["HistoryEdit", "DestructiveOperation", "ConsequenceBlocker", "AnchorResolution"]
-    {
+    for family in [
+        "HistoryEdit",
+        "DestructiveOperation",
+        "ConsequenceBlocker",
+        "AnchorResolution",
+        "BranchIntegrationBlockReason",
+        "BranchIntegrationOutcome",
+        "TrackerIssueOutcome",
+        "TrackerIssueListOutcome",
+    ] {
         assert!(audit.families.contains(family), "missing required family: {family}");
     }
     assert!(

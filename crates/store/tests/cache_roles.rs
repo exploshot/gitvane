@@ -100,50 +100,6 @@ fn cache_files(root: &std::path::Path) -> Vec<String> {
     files
 }
 
-fn legacy_shared_cache(path: &std::path::Path) {
-    let database = redb::Database::create(path).unwrap();
-    let write = database.begin_write().unwrap();
-    {
-        let mut meta = write.open_table(store::META_TABLE).unwrap();
-        meta.insert(store::SCHEMA_VERSION_KEY, 12).unwrap();
-    }
-    drop(write.open_table(store::COMMIT_GRAPH_CACHE_TABLE).unwrap());
-    drop(write.open_table(store::COMMIT_NODE_CACHE_TABLE).unwrap());
-    drop(write.open_table(store::CACHE_ENTRY_BYTES_TABLE).unwrap());
-    {
-        let mut totals = write.open_table(store::CACHE_TOTAL_BYTES_TABLE).unwrap();
-        totals.insert(&[][..], 0).unwrap();
-    }
-    write.commit().unwrap();
-    store::put_commit_graph(&database, &store::commit_graph_cache_key("legacy", &[]), &graph())
-        .unwrap();
-}
-
-fn legacy_shared_cache_with_identity_table(path: &std::path::Path, populated: bool) {
-    legacy_shared_cache(path);
-    let database = redb::Database::create(path).unwrap();
-    let write = database.begin_write().unwrap();
-    {
-        let mut meta = write.open_table(store::META_TABLE).unwrap();
-        meta.insert(store::SCHEMA_VERSION_KEY, 13).unwrap();
-    }
-    {
-        let mut identity = write.open_table(store::CACHE_IDENTITY_TABLE).unwrap();
-        if populated {
-            identity.insert("role", "cli").unwrap();
-            identity.insert("instance", "00000000000000000000000000000000").unwrap();
-        }
-    }
-    write.commit().unwrap();
-}
-
-fn cache_total(database: &store::StoreHandle) -> u64 {
-    let read = database.begin_read().unwrap();
-    let table = read.open_table(store::CACHE_TOTAL_BYTES_TABLE).unwrap();
-    let total = table.get(&[][..]).unwrap().unwrap().value();
-    total
-}
-
 fn child_instance() -> store::CacheInstance {
     match std::env::var(CHILD_ROLE).as_deref() {
         Ok("cli") => store::CacheInstance::cli().unwrap(),
@@ -316,156 +272,6 @@ fn cold_rebuild_matches_warm_graph_and_removes_closed_instance() {
 }
 
 #[test]
-fn shared_role_cache_is_discarded_and_new_instance_starts_with_its_own_budget() {
-    let root = tempfile::tempdir().unwrap();
-    let legacy_path = root.path().join("cache-cli.redb");
-    legacy_shared_cache(&legacy_path);
-    assert!(legacy_path.is_file());
-
-    let instance = store::CacheInstance::cli().unwrap();
-    let (database, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
-    assert_eq!(cleanup.removed_inactive, 1);
-    assert_eq!(cleanup.retained_active, 0);
-    assert_eq!(cleanup.retained_invalid, 0);
-    assert!(!legacy_path.exists());
-    assert_eq!(cache_total(&database), 0);
-    let key = store::commit_graph_cache_key("legacy", &[]);
-    assert!(store::get_commit_graph(&database, &key).unwrap().is_none());
-    store::put_commit_graph(&database, &key, &graph()).unwrap();
-    assert!(cache_total(&database) > 0);
-    let files = cache_files(root.path());
-    assert_eq!(files.len(), 1);
-    assert!(files[0].starts_with("cache-cli-"));
-    assert_eq!(
-        store::cache_aggregate_logical_budget_bytes(files.len() as u64).unwrap(),
-        store::CACHE_FILE_LOGICAL_BUDGET_BYTES
-    );
-}
-
-#[test]
-fn shared_role_cache_is_retained_while_locked_then_removed_after_close() {
-    let root = tempfile::tempdir().unwrap();
-    let legacy_path = root.path().join("cache-daemon.redb");
-    legacy_shared_cache(&legacy_path);
-    let live = redb::Database::create(&legacy_path).unwrap();
-
-    let instance = store::CacheInstance::cli().unwrap();
-    let (database, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
-    assert_eq!(cleanup.removed_inactive, 0);
-    assert_eq!(cleanup.retained_active, 1);
-    assert!(legacy_path.is_file());
-    drop(database);
-    drop(live);
-
-    let (database, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
-    assert_eq!(cleanup.removed_inactive, 1);
-    assert_eq!(cleanup.retained_active, 0);
-    assert!(!legacy_path.exists());
-    drop(database);
-}
-
-#[test]
-fn shared_role_cache_with_foreign_layout_is_retained() {
-    let root = tempfile::tempdir().unwrap();
-    let legacy_path = root.path().join("cache-cli.redb");
-    let database = store::open_or_create(&legacy_path).unwrap();
-    let write = database.begin_write().unwrap();
-    {
-        let mut table = write.open_table(store::META_TABLE).unwrap();
-        table.insert(store::SCHEMA_VERSION_KEY, 12).unwrap();
-    }
-    write.commit().unwrap();
-    drop(database);
-
-    let instance = store::CacheInstance::daemon().unwrap();
-    let (_, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
-    assert_eq!(cleanup.removed_inactive, 0);
-    assert_eq!(cleanup.retained_invalid, 1);
-    assert!(legacy_path.is_file());
-}
-
-#[test]
-fn shared_role_cache_with_empty_schema_13_identity_is_discarded() {
-    let root = tempfile::tempdir().unwrap();
-    let legacy_path = root.path().join("cache-cli.redb");
-    legacy_shared_cache_with_identity_table(&legacy_path, false);
-
-    let instance = store::CacheInstance::daemon().unwrap();
-    let (_, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
-    assert_eq!(cleanup.removed_inactive, 1);
-    assert_eq!(cleanup.retained_invalid, 0);
-    assert!(!legacy_path.exists());
-}
-
-#[test]
-fn shared_role_cache_with_populated_identity_is_retained() {
-    let root = tempfile::tempdir().unwrap();
-    let legacy_path = root.path().join("cache-cli.redb");
-    legacy_shared_cache_with_identity_table(&legacy_path, true);
-
-    let instance = store::CacheInstance::daemon().unwrap();
-    let (_, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
-    assert_eq!(cleanup.removed_inactive, 0);
-    assert_eq!(cleanup.retained_invalid, 1);
-    assert!(legacy_path.is_file());
-}
-
-#[test]
-fn interrupted_shared_role_claim_is_removed_on_next_open() {
-    let root = tempfile::tempdir().unwrap();
-    let legacy_name = "cache-daemon.redb";
-    let legacy_path = root.path().join(legacy_name);
-    legacy_shared_cache(&legacy_path);
-    let quarantine = root.path().join("cache-quarantine-legacy");
-    std::fs::create_dir(&quarantine).unwrap();
-    std::fs::rename(&legacy_path, quarantine.join(legacy_name)).unwrap();
-
-    let instance = store::CacheInstance::cli().unwrap();
-    let (_, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
-    assert_eq!(cleanup.removed_inactive, 1);
-    assert_eq!(cleanup.retained_invalid, 0);
-    assert!(!quarantine.exists());
-}
-
-#[cfg(unix)]
-#[test]
-fn shared_role_symlink_is_retained_as_invalid_without_following_it() {
-    let root = tempfile::tempdir().unwrap();
-    let foreign = tempfile::tempdir().unwrap();
-    let foreign_path = foreign.path().join("foreign.redb");
-    legacy_shared_cache(&foreign_path);
-    let before = std::fs::read(&foreign_path).unwrap();
-    let link = root.path().join("cache-cli.redb");
-    std::os::unix::fs::symlink(&foreign_path, &link).unwrap();
-
-    let instance = store::CacheInstance::daemon().unwrap();
-    let (_, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
-    assert_eq!(cleanup.removed_inactive, 0);
-    assert_eq!(cleanup.retained_invalid, 1);
-    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
-    assert_eq!(std::fs::read(foreign_path).unwrap(), before);
-}
-
-#[cfg(unix)]
-#[test]
-fn shared_role_hardlink_to_foreign_profile_is_retained() {
-    let root = tempfile::tempdir().unwrap();
-    let foreign = tempfile::tempdir().unwrap();
-    let foreign_path = foreign.path().join("foreign.redb");
-    legacy_shared_cache(&foreign_path);
-    let before = std::fs::read(&foreign_path).unwrap();
-    let link = root.path().join("cache-cli.redb");
-    std::fs::hard_link(&foreign_path, &link).unwrap();
-
-    let instance = store::CacheInstance::daemon().unwrap();
-    let (_, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
-    assert_eq!(cleanup.removed_inactive, 0);
-    assert_eq!(cleanup.retained_invalid, 1);
-    assert!(link.is_file());
-    assert_eq!(std::fs::read(foreign_path).unwrap(), before);
-}
-
-#[test]
 fn a_second_process_rebuilds_the_same_graph_with_the_full_warm_result() {
     let root = tempfile::tempdir().unwrap();
     let instance = store::CacheInstance::cli().unwrap();
@@ -508,6 +314,27 @@ fn cleanup_quarantines_foreign_cache_candidate_without_blocking_startup() {
             if location == &foreign_name
     ));
     assert_eq!(std::fs::read(foreign).unwrap(), b"foreign cache bytes");
+}
+
+#[test]
+fn cleanup_does_not_initialize_an_instance_file_before_its_owner() {
+    let root = tempfile::tempdir().unwrap();
+    let pending_name = format!("cache-cli-{}.redb", "0".repeat(32));
+    let pending = root.path().join(&pending_name);
+    std::fs::File::create(&pending).unwrap();
+
+    let instance = store::CacheInstance::daemon().unwrap();
+    let (database, cleanup) = store::open_cache_store(root.path(), &instance).unwrap();
+    assert_eq!(cleanup.removed_inactive, 0);
+    assert_eq!(cleanup.retained_invalid, 1);
+    assert!(matches!(
+        cleanup.residues.as_slice(),
+        [store::CacheCleanupResidue::Invalid { location }]
+            if location == &pending_name
+    ));
+    assert_eq!(std::fs::metadata(&pending).unwrap().len(), 0);
+    assert_eq!(cache_files(root.path()).len(), 2);
+    drop(database);
 }
 
 #[test]

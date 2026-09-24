@@ -3,7 +3,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use redb::{Database, ReadableTable, TableHandle};
+use redb::{Database, ReadableTable};
 #[cfg(unix)]
 use rustix::fs::{linkat, mkdirat, openat, renameat, unlinkat, AtFlags, Dir, Mode, OFlags};
 use shared_errors::{Error, Result};
@@ -11,12 +11,7 @@ use shared_errors::{Error, Result};
 use crate::cache_compaction::{
     compact_if_fragmented, report as report_compaction, CacheCompaction,
 };
-use crate::schema::{
-    CACHE_ENTRY_BYTES_TABLE, CACHE_IDENTITY_TABLE, CACHE_TOTAL_BYTES_TABLE,
-    COMMIT_GRAPH_CACHE_TABLE, COMMIT_INDEX_BYTES, COMMIT_INDEX_META, COMMIT_INDEX_POSITIONS,
-    COMMIT_INDEX_ROWS, COMMIT_NODE_CACHE_TABLE, META_TABLE, OLD_COMMIT_INDEX_META,
-    OLD_COMMIT_INDEX_ROWS, SCHEMA_VERSION_KEY, STORE_FILE_NAME,
-};
+use crate::schema::{CACHE_IDENTITY_TABLE, STORE_FILE_NAME};
 use crate::secure_fs::open_private_directory;
 use crate::{SqlStore, StoreHandle};
 
@@ -30,47 +25,6 @@ const CACHE_IDENTITY_OPERATION: &str = "cache_identity";
 const CACHE_PATH_SUBJECT: &str = "cache_path";
 const CACHE_ROLE_SUBJECT: &str = "cache_role";
 const QUARANTINE_PREFIX: &str = "cache-quarantine-";
-const LEGACY_SHARED_SCHEMA_VERSION: u32 = 12;
-const LEGACY_SHARED_SCHEMA_VERSION_WITH_IDENTITY: u32 = 13;
-
-#[derive(Clone, PartialEq, Eq)]
-enum CacheCandidate {
-    Instance(CacheInstance),
-    LegacyShared,
-}
-
-impl CacheCandidate {
-    fn is_inactive(&self, instance: &CacheInstance) -> bool {
-        match self {
-            Self::Instance(candidate) => candidate.role.clears_inactive() && candidate != instance,
-            Self::LegacyShared => true,
-        }
-    }
-
-    fn validate(&self, database: &Database) -> Result<()> {
-        match self {
-            Self::Instance(instance) => validate_identity(database, instance),
-            Self::LegacyShared => validate_legacy_shared_cache(database),
-        }
-    }
-
-    #[cfg(unix)]
-    fn validate_file(&self, file: &File) -> Result<()> {
-        use std::os::unix::fs::MetadataExt;
-
-        if matches!(self, Self::LegacyShared)
-            && file
-                .metadata()
-                .map_err(|error| failure("metadata", CACHE_PATH_SUBJECT, error))?
-                .nlink()
-                != 1
-        {
-            return Err(cache_error("legacy_shared_cache", "legacy cache has another hard link"));
-        }
-        Ok(())
-    }
-}
-
 static CLI_INSTANCE: OnceLock<CacheInstance> = OnceLock::new();
 static DAEMON_INSTANCE: OnceLock<CacheInstance> = OnceLock::new();
 
@@ -328,7 +282,7 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
         let Some(candidate) = parse_cache_file(&name) else {
             continue;
         };
-        if !candidate.is_inactive(instance) {
+        if !candidate.role.clears_inactive() || candidate == *instance {
             continue;
         }
         let file = match open_existing_cache_file(directory, &name) {
@@ -339,14 +293,14 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
                 continue;
             }
         };
-        if candidate.validate_file(&file).is_err() {
+        if file_length(&file)? == 0 {
             retained_invalid += 1;
             residues.push(CacheCleanupResidue::Invalid { location: name });
             continue;
         }
         let identity = file_identity_from_file(&file)?;
         let database = match crate::db::try_open_file(file) {
-            Ok(Some(database)) if candidate.validate(&database).is_ok() => database,
+            Ok(Some(database)) if validate_identity(&database, &candidate).is_ok() => database,
             Ok(Some(_)) | Err(_) => {
                 retained_invalid += 1;
                 residues.push(CacheCleanupResidue::Invalid { location: name });
@@ -389,9 +343,7 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
                 continue;
             }
         };
-        if file_identity_from_file(&claimed)? != identity
-            || candidate.validate_file(&claimed).is_err()
-        {
+        if file_identity_from_file(&claimed)? != identity {
             retained_invalid += 1;
             residues.push(CacheCleanupResidue::Invalid { location: quarantine_name });
             continue;
@@ -454,11 +406,8 @@ fn cleanup_quarantine(directory: &File, quarantine_name: &str) -> Result<Quarant
         Ok(file) => file,
         Err(_) => return Ok(QuarantineCleanup::Invalid),
     };
-    if candidate.validate_file(&file).is_err() {
-        return Ok(QuarantineCleanup::Invalid);
-    }
     match crate::db::try_open_file(file) {
-        Ok(Some(database)) if candidate.validate(&database).is_ok() => {
+        Ok(Some(database)) if validate_identity(&database, &candidate).is_ok() => {
             unlinkat(&quarantine, name, AtFlags::empty())
                 .map_err(|error| failure("remove_inactive", CACHE_PATH_SUBJECT, error))?;
             drop(database);
@@ -616,78 +565,6 @@ fn read_identity(database: &Database) -> Result<CacheInstance> {
     Ok(CacheInstance { role, identifier })
 }
 
-fn validate_legacy_shared_cache(database: &Database) -> Result<()> {
-    let read =
-        database.begin_read().map_err(|error| failure("begin_read", META_TABLE.name(), error))?;
-    let tables: Vec<String> = read
-        .list_tables()
-        .map_err(|error| failure("list_tables", META_TABLE.name(), error))?
-        .map(|table| table.name().to_owned())
-        .collect();
-    let allowed = [
-        META_TABLE.name(),
-        COMMIT_GRAPH_CACHE_TABLE.name(),
-        COMMIT_NODE_CACHE_TABLE.name(),
-        CACHE_ENTRY_BYTES_TABLE.name(),
-        CACHE_TOTAL_BYTES_TABLE.name(),
-        CACHE_IDENTITY_TABLE.name(),
-        COMMIT_INDEX_ROWS.name(),
-        COMMIT_INDEX_META.name(),
-        COMMIT_INDEX_BYTES.name(),
-        COMMIT_INDEX_POSITIONS.name(),
-        OLD_COMMIT_INDEX_ROWS.name(),
-        OLD_COMMIT_INDEX_META.name(),
-    ];
-    let required = [
-        META_TABLE.name(),
-        COMMIT_GRAPH_CACHE_TABLE.name(),
-        COMMIT_NODE_CACHE_TABLE.name(),
-        CACHE_ENTRY_BYTES_TABLE.name(),
-        CACHE_TOTAL_BYTES_TABLE.name(),
-    ];
-    if !required.iter().all(|name| tables.iter().any(|table| table.as_str() == *name))
-        || tables.iter().any(|table| !allowed.contains(&table.as_str()))
-        || read
-            .list_multimap_tables()
-            .map_err(|error| failure("list_multimap_tables", META_TABLE.name(), error))?
-            .next()
-            .is_some()
-    {
-        return Err(cache_error("legacy_shared_cache", "legacy cache layout is invalid"));
-    }
-    let meta = read
-        .open_table(META_TABLE)
-        .map_err(|error| failure("open_table", META_TABLE.name(), error))?;
-    let version = meta
-        .get(SCHEMA_VERSION_KEY)
-        .map_err(|error| failure("get", META_TABLE.name(), error))?
-        .map(|value| value.value());
-    match version {
-        Some(LEGACY_SHARED_SCHEMA_VERSION)
-            if !tables.iter().any(|table| table.as_str() == CACHE_IDENTITY_TABLE.name()) =>
-        {
-            Ok(())
-        }
-        Some(LEGACY_SHARED_SCHEMA_VERSION_WITH_IDENTITY)
-            if tables.iter().any(|table| table.as_str() == CACHE_IDENTITY_TABLE.name()) =>
-        {
-            let identity = read
-                .open_table(CACHE_IDENTITY_TABLE)
-                .map_err(|error| failure("open_table", CACHE_IDENTITY_TABLE.name(), error))?;
-            if identity
-                .iter()
-                .map_err(|error| failure("iter", CACHE_IDENTITY_TABLE.name(), error))?
-                .next()
-                .is_none()
-            {
-                return Ok(());
-            }
-            Err(cache_error("legacy_shared_cache", "shared cache identity is not empty"))
-        }
-        _ => Err(cache_error("legacy_shared_cache", "legacy cache schema version is invalid")),
-    }
-}
-
 fn canonical_parent(app_data_dir: &Path) -> Result<PathBuf> {
     let metadata = std::fs::symlink_metadata(app_data_dir)
         .map_err(|error| failure("metadata", CACHE_PATH_SUBJECT, error))?;
@@ -798,13 +675,10 @@ fn file_identity_from_file(_file: &File) -> Result<(u64, u64)> {
     Err(cache_error("file_identity", "cache adoption requires unix file identity"))
 }
 
-fn parse_cache_file(name: &str) -> Option<CacheCandidate> {
+fn parse_cache_file(name: &str) -> Option<CacheInstance> {
     let stem = name.strip_prefix(CACHE_FILE_PREFIX)?.strip_suffix(CACHE_FILE_SUFFIX)?;
     if stem == CacheRole::Gui.name() {
-        return Some(CacheCandidate::Instance(CacheInstance::gui()));
-    }
-    if stem == CacheRole::Cli.name() || stem == CacheRole::Daemon.name() {
-        return Some(CacheCandidate::LegacyShared);
+        return Some(CacheInstance::gui());
     }
     let (role, identifier) = stem.split_once('-')?;
     let role = match role {
@@ -815,7 +689,7 @@ fn parse_cache_file(name: &str) -> Option<CacheCandidate> {
     if identifier.len() != 32 || !identifier.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return None;
     }
-    Some(CacheCandidate::Instance(CacheInstance { role, identifier: identifier.to_owned() }))
+    Some(CacheInstance { role, identifier: identifier.to_owned() })
 }
 
 fn failure(error_operation: &'static str, table: &str, error: impl Display) -> Error {

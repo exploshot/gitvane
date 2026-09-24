@@ -20,6 +20,16 @@ function largeHunk(): DiffHunk {
   return { ...mixedHunk, lines: Array.from({ length: 20_000 }, (_, index) => ({ ...mixedHunk.lines[0]!, content: `line ${index + 1}\n`, oldLineno: index + 1, newLineno: index + 1 })) }
 }
 
+function withoutVueScope(element: Element): string {
+  const clone = element.cloneNode(true) as Element
+  for (const node of [clone, ...clone.querySelectorAll('*')]) {
+    for (const name of node.getAttributeNames()) {
+      if (name.startsWith('data-v-')) node.removeAttribute(name)
+    }
+  }
+  return clone.outerHTML
+}
+
 describe('GcVirtualDiff', () => {
   it('undecorated_line_text_is_identical_to_the_plain_path', async () => {
     const modes: ('unified' | 'split')[] = ['unified', 'split']
@@ -38,13 +48,29 @@ describe('GcVirtualDiff', () => {
     }
     for (const line of mixedHunk.lines) {
       const wrapper = mount(GcDiffLine, { props: { line } })
-      expect(wrapper.attributes('data-origin')).toBe(line.origin)
-      expect(wrapper.get('[data-old-line]').text()).toBe(line.oldLineno === null ? '' : String(line.oldLineno))
-      expect(wrapper.get('[data-new-line]').text()).toBe(line.newLineno === null ? '' : String(line.newLineno))
-      expect(wrapper.get('[data-origin-marker]').text()).toBe(DIFF_ORIGINS[line.origin].marker.trim())
-      const code = wrapper.get('[data-content]')
-      expect(code.element.textContent).toBe(line.content)
-      expect(code.element.childNodes.length).toBeLessThanOrEqual(1)
+      const expected = document.createElement('div')
+      expected.setAttribute('data-origin', line.origin)
+      expected.className = `${DIFF_ORIGINS[line.origin].classes} diff-line-body flex min-w-0 font-mono text-gc-12 leading-gc-body`
+      const fields = [
+        { label: DIFF_COPY.oldLine, data: 'data-old-line', classes: 'diff-gutter shrink-0 select-none px-gc-6 text-right text-tx3', text: line.oldLineno },
+        { label: DIFF_COPY.newLine, data: 'data-new-line', classes: 'diff-gutter shrink-0 select-none px-gc-6 text-right text-tx3', text: line.newLineno },
+        { label: DIFF_COPY.origins[line.origin], data: 'data-origin-marker', classes: 'w-gc-20 shrink-0 select-none whitespace-pre text-center', text: DIFF_ORIGINS[line.origin].marker },
+      ]
+      for (const field of fields) {
+        const span = document.createElement('span')
+        span.setAttribute('aria-label', field.label)
+        span.setAttribute(field.data, '')
+        span.className = field.classes
+        span.textContent = field.text === null ? '' : String(field.text)
+        expected.append(span)
+      }
+      const code = document.createElement('code')
+      code.setAttribute('data-content', '')
+      code.className = 'min-w-0 flex-1 whitespace-pre-wrap break-words pr-gc-12'
+      code.setAttribute('style', 'overflow-wrap: anywhere;')
+      code.textContent = line.content
+      expected.append(code)
+      expect(withoutVueScope(wrapper.element)).toBe(expected.outerHTML)
     }
   })
 

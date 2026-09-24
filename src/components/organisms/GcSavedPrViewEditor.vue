@@ -17,7 +17,7 @@ import {
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
-import type { SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
+import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
 
 const props = defineProps<{
   open: boolean
@@ -58,7 +58,7 @@ const previewLabel = computed<string>(() => {
     : SAVED_PR_VIEW_COPY.matches(matched.matched)
 })
 
-const debouncedPreview = useDebouncedFn((next: NonNullable<ReturnType<typeof savedPrViewDraftToQuery>>, generation: number) => {
+const debouncedPreview = useDebouncedFn((next: PrQuery, generation: number) => {
   void store.previewMatches(next).then((matched) => {
     if (generation !== previewGeneration) return
     preview.value = matched

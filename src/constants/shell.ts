@@ -1,7 +1,6 @@
 export type ShellView = 'home' | 'repository' | 'pullRequests' | 'review' | 'agents' | 'settings'
 export type IconName = 'home' | 'repository' | 'pullRequests' | 'agents' | 'search' | 'settings' | 'folder' | 'branch' | 'clone' | 'check' | 'clock' | 'failed' | 'remote' | 'tag' | 'stash' | 'worktree' | 'merge' | 'plus' | 'file' | 'warning' | 'chevron' | 'copy' | 'close' | 'spinner' | 'chevronDown' | 'chevronUp' | 'chevronLeft' | 'chevronRight' | 'chevronsLeft' | 'chevronsRight' | 'x' | 'maximize2' | 'minimize2' | 'panelRightClose' | 'panelRightOpen' | 'messageSquare' | 'messageSquarePlus' | 'zoomIn' | 'zoomOut' | 'scanSearch' | 'layers' | 'filter' | 'filePlus' | 'fileMinus' | 'fileDiff' | 'fileSymlink' | 'eye' | 'eyeOff' | 'checkCheck' | 'circleDot' | 'moreHorizontal' | 'externalLink' | 'keyboard' | 'gripVertical'
 export type StatusTone = 'running' | 'passed' | 'failed' | 'draft' | 'neutral'
-export type AgentTone = 'feature' | 'reviewer' | 'conflict'
 
 export const RECENT_REPOSITORIES_KEY = 'gitvane.recentRepositories.v1'
 export const RECENT_REPOSITORIES_LIMIT = 9
@@ -63,17 +62,6 @@ export const STATUS_TONES = {
   failed: 'bg-failed text-red',
   draft: 'bg-elev2 text-tx3',
   neutral: 'bg-elev2 text-tx2',
-} as const
-
-export const AGENT_TONES = {
-  feature: 'bg-agent-feature',
-  reviewer: 'bg-agent-reviewer',
-  conflict: 'bg-agent-conflict',
-} as const
-
-export const IDENTITY_SIZES = {
-  small: 'h-gc-24 w-gc-24 rounded-gc-7 text-gc-9',
-  large: 'h-gc-38 w-gc-38 rounded-gc-10 text-gc-13',
 } as const
 
 export const ICON_SIZES = {

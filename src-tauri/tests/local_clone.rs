@@ -348,7 +348,8 @@ fn a_successful_local_clone_is_granted_and_persisted_before_publication() {
     ensure_shim_on_path();
     let (_root, root) = canonical_tempdir();
     fs::write(root.join("mode"), "repository").unwrap();
-    fs::write(root.join("shim-executable"), std::env::current_exe().unwrap()).unwrap();
+    fs::write(root.join("shim-executable"), std::env::current_exe().unwrap().to_str().unwrap())
+        .unwrap();
     fs::write(root.join("shim-helper"), REPOSITORY_HELPER).unwrap();
     let data = root.join("data");
     fs::create_dir(&data).unwrap();

@@ -453,7 +453,7 @@ fn crash_mid_apply_keeps_recovery_refs() {
         .references()
         .unwrap()
         .map(|reference| reference.unwrap())
-        .filter_map(|reference| reference.name().map(str::to_string))
+        .map(|reference| reference.name().unwrap().to_string())
         .filter(|name| name.starts_with("refs/ngg/stack-restore/"))
         .collect();
     assert!(!restore_refs.is_empty());

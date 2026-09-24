@@ -33,7 +33,7 @@ use crate::provider_commands::{Connection, ProviderService};
 use gitvane_core::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, partial_sync_in_progress,
 };
-use crate::pull_request_teams::{refresh_viewer_teams, TeamMembershipSource};
+use gitvane_core::pull_request_teams::{refresh_viewer_teams, TeamMembershipSource};
 use gitvane_core::pull_requests::normalize_pull_request;
 
 pub const MIN_PR_INBOX_POLL_SECONDS: u32 = 60;

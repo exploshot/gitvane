@@ -1856,7 +1856,7 @@ async fn recover_repository_operation_count(
     let incomplete = sql_store.list_incomplete_stack_operations(repository_identity).await?;
     let candidates =
         gitvane_core::stack_commands::list_recoverable_stack_operation_candidates_impl(
-            &crate::stack_commands::STACK_SERVICES,
+            &gitvane_core::stack_commands::STACK_SERVICES,
             sql_store,
             identity_path,
         )

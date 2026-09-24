@@ -1,0 +1,176 @@
+mod common;
+
+use clap::CommandFactory;
+use common::{assert_failure, close_and_wait, json_in, spawn_take};
+use gitvane_cli::{
+    mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES},
+    Cli,
+};
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+
+struct Server {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+}
+
+impl Server {
+    fn start(repository: &std::path::Path) -> Self {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .arg("--repo")
+            .arg(repository)
+            .arg("mcp")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        Self { child, input, output }
+    }
+
+    fn send(&mut self, request: &Value) -> Value {
+        self.send_bytes(serde_json::to_string(request).unwrap().as_bytes())
+    }
+
+    fn send_bytes(&mut self, request: &[u8]) -> Value {
+        self.input.write_all(request).unwrap();
+        self.input.write_all(b"\n").unwrap();
+        self.input.flush().unwrap();
+        let mut line = String::new();
+        let bytes = self.output.read_line(&mut line).unwrap();
+        assert!(bytes > 0, "gv mcp closed before a JSON-RPC response");
+        serde_json::from_str(&line).unwrap()
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.child.kill().unwrap();
+        self.child.wait().unwrap();
+    }
+}
+
+fn leaf_names(command: &clap::Command, path: &mut Vec<String>, names: &mut Vec<String>) {
+    for child in command.get_subcommands() {
+        path.push(child.get_name().to_owned());
+        if child.get_subcommands().next().is_some() {
+            leaf_names(child, path, names);
+        } else {
+            names.push(path.join("."));
+        }
+        path.pop();
+    }
+}
+
+#[test]
+fn initialize_and_list_match_the_clap_tree() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let initialized = server.send(&json!({
+        "jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test", "version": "1"}}
+    }));
+    assert_eq!(initialized["jsonrpc"], "2.0");
+    assert_eq!(initialized["id"], 1);
+    assert_eq!(initialized["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(initialized["result"]["capabilities"]["tools"], json!({}));
+    let listed = server.send(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}));
+    let actual = listed["result"]["tools"].as_array().unwrap();
+    let mut tree = Vec::new();
+    leaf_names(&Cli::command(), &mut Vec::new(), &mut tree);
+    let exclusions = ["mcp", "lease.take"];
+    assert!(tree.len() > exclusions.len(), "clap tree unexpectedly has no eligible tools");
+    for excluded in exclusions {
+        assert!(tree.iter().any(|name| name == excluded), "missing exclusion {excluded}");
+    }
+    let expected: Vec<_> =
+        tree.iter().filter(|name| !exclusions.contains(&name.as_str())).collect();
+    assert_eq!(
+        actual.len(),
+        expected.len(),
+        "expected {} tools, got {}",
+        expected.len(),
+        actual.len()
+    );
+    for name in expected {
+        assert!(actual.iter().any(|tool| tool["name"] == name.as_str()), "missing tool {name}");
+    }
+    assert!(actual.iter().all(|tool| tool["inputSchema"]["additionalProperties"] == false));
+}
+
+#[test]
+fn status_uses_the_cli_envelope_and_invalid_frames_are_recoverable() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let (_, expected) = json_in(&fixture.path, ["status"]);
+    let status = server.send(&json!({
+        "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+        "params": {"name": "status", "arguments": {"argv": []}, "_meta": {"progressToken": 3}}
+    }));
+    assert_eq!(status["result"]["isError"], false);
+    assert_eq!(status["result"]["structuredContent"], expected);
+    let text: Value =
+        serde_json::from_str(status["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(text, expected);
+    let malformed = server.send_bytes(b"{bad json");
+    assert_eq!(malformed["error"]["code"], -32700);
+    let unknown = server.send(&json!({
+        "jsonrpc": "2.0", "id": 4, "method": "tools/call",
+        "params": {"name": "does.not.exist", "arguments": {"argv": []}}
+    }));
+    assert_eq!(unknown["error"]["code"], -32602);
+    let oversized = server.send_bytes(&vec![b'x'; MAX_LINE_BYTES + 1]);
+    assert_eq!(oversized["error"]["code"], -32700);
+}
+
+#[test]
+fn tool_input_validation_and_refusal_preserve_typed_codes() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let invalid = server.send(&json!({
+        "jsonrpc": "2.0", "id": 5, "method": "tools/call",
+        "params": {"name": "status", "arguments": {"argv": [42]}}
+    }));
+    assert_eq!(invalid["error"]["code"], -32602);
+    let unknown_field = server.send(&json!({
+        "jsonrpc": "2.0", "id": 6, "method": "tools/call",
+        "params": {"name": "status", "arguments": {"argv": [], "extra": true}}
+    }));
+    assert_eq!(unknown_field["error"]["code"], -32602);
+    let too_many = server.send(&json!({
+        "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+        "params": {"name": "status", "arguments": {"argv": vec!["x"; MAX_ARGUMENTS + 1]}}
+    }));
+    assert_eq!(too_many["error"]["code"], -32602);
+    let parsed_refusal = server.send(&json!({
+        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": {"name": "status", "arguments": {"argv": ["--unknown-option"]}}
+    }));
+    assert_eq!(parsed_refusal["result"]["isError"], true);
+    assert_failure(&parsed_refusal["result"]["structuredContent"], "validation", "invalid_input");
+    let other = common::repository();
+    let escaped = server.send(&json!({
+        "jsonrpc": "2.0", "id": 10, "method": "tools/call",
+        "params": {"name": "status", "arguments": {"argv": ["--repo", other.path.to_str().unwrap()]}}
+    }));
+    assert_eq!(escaped["result"]["isError"], true);
+    assert_failure(&escaped["result"]["structuredContent"], "validation", "invalid_input");
+
+    let held = spawn_take(&fixture.path, "marc", "ngg-503");
+    let (_, expected) = json_in(&fixture.path, ["fetch", "origin"]);
+    let refused = server.send(&json!({
+        "jsonrpc": "2.0", "id": 8, "method": "tools/call",
+        "params": {"name": "fetch", "arguments": {"argv": ["origin"]}}
+    }));
+    assert_eq!(refused["result"]["isError"], true);
+    let envelope = &refused["result"]["structuredContent"];
+    assert_eq!(envelope["code"], expected["code"]);
+    assert_eq!(envelope["class"], expected["class"]);
+    assert_failure(envelope, "worktree_occupied_by_agent", "busy");
+    let released = close_and_wait(held);
+    assert_eq!(released["result"]["data"]["state"], "released");
+}

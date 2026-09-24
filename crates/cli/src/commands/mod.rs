@@ -55,9 +55,13 @@ const PUSH_ABOUT: &str = "Push a branch to a remote, or delete one there";
 const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
 const REMOTE_VALUE: &str = "REMOTE";
 const STACK_ABOUT: &str = "Inspect and manage stacked branches";
+const MCP_ABOUT: &str = "Serve commands as MCP tools over stdio";
+const MCP_DISPATCH_ERROR: &str = "mcp is a stdio server, not a repository command";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = MCP_ABOUT)]
+    Mcp,
     #[command(about = SCHEMA_ABOUT)]
     Schema,
     #[command(about = STATUS_ABOUT)]
@@ -211,6 +215,11 @@ pub enum Command {
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
+    if matches!(&command, Command::Mcp) {
+        return Err(
+            shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into()
+        );
+    }
     if let Command::Schema = command {
         return schema::run();
     }
@@ -228,6 +237,9 @@ async fn dispatch(
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Mcp => {
+            Err(shared_errors::Error::Validation { reason: MCP_DISPATCH_ERROR.to_owned() }.into())
+        }
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target).await,

@@ -14,6 +14,10 @@ async fn main() -> Result<ExitCode, Error> {
         Ok(cli) => cli,
         Err(error) => return Ok(usage(&arguments, &error)?),
     };
+    if matches!(&cli.command, commands::Command::Mcp) {
+        gitvane_cli::mcp::serve(&cli.global).await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     let json = cli.global.json;
     match commands::run(cli.command, &cli.global).await {
         Ok(output) if json => {

@@ -1,0 +1,272 @@
+use crate::reply::{Failure, Reply};
+use crate::{commands, Cli, GlobalArgs};
+use clap::{CommandFactory, Parser};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use shared_errors::Error;
+use std::ffi::OsString;
+use std::io::{BufRead, Write};
+
+pub const MAX_LINE_BYTES: usize = 65_536;
+pub const MAX_ARGUMENTS: usize = 64;
+const PROTOCOL_VERSION: &str = "2025-06-18";
+const SERVER_NAME: &str = "gv";
+const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
+const IO_OPERATION: &str = "cli_mcp_stdio";
+const JSON_OPERATION: &str = "cli_mcp_json";
+const INVALID_REQUEST: i32 = -32600;
+const METHOD_NOT_FOUND: i32 = -32601;
+const INVALID_PARAMS: i32 = -32602;
+const PARSE_ERROR: i32 = -32700;
+const OVERSIZED_FRAME: &str = "MCP frame exceeds the line limit";
+const INVALID_VERSION: &str = "jsonrpc must be 2.0";
+const INVALID_ID: &str = "id must be a string, integer, or null";
+const UNKNOWN_METHOD: &str = "unknown MCP method";
+const UNKNOWN_TOOL: &str = "unknown MCP tool";
+const TOO_MANY_ARGUMENTS: &str = "too many tool arguments";
+const INVALID_COMMAND: &str = "invalid command arguments";
+const INVALID_FRAME: &str = "invalid JSON-RPC frame";
+const INVALID_TOOL_PARAMS: &str = "invalid tool parameters";
+const GLOBAL_OVERRIDE: &str = "tool arguments must not override the server's global options";
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Request {
+    jsonrpc: String,
+    method: String,
+    #[serde(default)]
+    id: Option<Value>,
+    #[serde(default)]
+    params: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolCall {
+    name: String,
+    #[serde(default)]
+    arguments: ToolArguments,
+    #[serde(default)]
+    _meta: Option<Value>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ToolArguments {
+    #[serde(default)]
+    argv: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Tool {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    description: Option<String>,
+    #[serde(rename = "inputSchema")]
+    input_schema: Value,
+}
+
+pub async fn serve(global: &GlobalArgs) -> Result<(), Error> {
+    let stdin = std::io::stdin();
+    let stdout = std::io::stdout();
+    let mut input = stdin.lock();
+    let mut output = stdout.lock();
+    let tools = tools();
+    while let Some(frame) = read_frame(&mut input)? {
+        let response = match frame {
+            Ok(bytes) => process(&bytes, global, &tools).await?,
+            Err(()) => Some(rpc_error(Value::Null, PARSE_ERROR, OVERSIZED_FRAME)),
+        };
+        if let Some(response) = response {
+            write_frame(&mut output, &response)?;
+        }
+    }
+    Ok(())
+}
+
+fn tools() -> Vec<Tool> {
+    let mut result = Vec::new();
+    collect_tools(&Cli::command(), &mut Vec::new(), &mut result);
+    result
+}
+
+fn collect_tools(command: &clap::Command, path: &mut Vec<String>, result: &mut Vec<Tool>) {
+    for child in command.get_subcommands() {
+        path.push(child.get_name().to_owned());
+        let excluded = (path.len() == 1 && path[0] == "mcp")
+            || (path.len() == 2 && path[0] == "lease" && path[1] == "take");
+        if !excluded {
+            if child.get_subcommands().next().is_some() {
+                collect_tools(child, path, result);
+            } else {
+                result.push(Tool {
+                    name: path.join("."),
+                    description: child.get_about().map(ToString::to_string),
+                    input_schema: json!({
+                        "type": "object",
+                        "properties": {
+                            "argv": {"type": "array", "items": {"type": "string"}, "maxItems": MAX_ARGUMENTS}
+                        },
+                        "additionalProperties": false
+                    }),
+                });
+            }
+        }
+        path.pop();
+    }
+}
+
+async fn process(
+    bytes: &[u8],
+    global: &GlobalArgs,
+    tools: &[Tool],
+) -> Result<Option<Value>, Error> {
+    let value: Value = match serde_json::from_slice(bytes) {
+        Ok(value) => value,
+        Err(_) => return Ok(Some(rpc_error(Value::Null, PARSE_ERROR, INVALID_FRAME))),
+    };
+    let request: Request = match serde_json::from_value(value) {
+        Ok(request) => request,
+        Err(_) => return Ok(Some(rpc_error(Value::Null, INVALID_REQUEST, INVALID_FRAME))),
+    };
+    let Some(id) = request.id else {
+        return Ok(None);
+    };
+    if request.jsonrpc != "2.0" {
+        return Ok(Some(rpc_error(id, INVALID_REQUEST, INVALID_VERSION)));
+    }
+    if !valid_id(&id) {
+        return Ok(Some(rpc_error(Value::Null, INVALID_REQUEST, INVALID_ID)));
+    }
+    let result = match request.method.as_str() {
+        "initialize" => json!({
+            "protocolVersion": PROTOCOL_VERSION,
+            "capabilities": {"tools": {}},
+            "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION}
+        }),
+        "tools/list" => json!({"tools": tools}),
+        "tools/call" => return call(id, request.params, global, tools).await.map(Some),
+        _ => return Ok(Some(rpc_error(id, METHOD_NOT_FOUND, UNKNOWN_METHOD))),
+    };
+    Ok(Some(json!({"jsonrpc": "2.0", "id": id, "result": result})))
+}
+
+fn valid_id(id: &Value) -> bool {
+    id.is_string() || id.as_i64().is_some() || id.as_u64().is_some()
+}
+
+async fn call(
+    id: Value,
+    params: Option<Value>,
+    global: &GlobalArgs,
+    tools: &[Tool],
+) -> Result<Value, Error> {
+    let call: ToolCall = match params {
+        Some(value) => match serde_json::from_value(value) {
+            Ok(call) => call,
+            Err(_) => return Ok(rpc_error(id, INVALID_PARAMS, INVALID_TOOL_PARAMS)),
+        },
+        None => return Ok(rpc_error(id, INVALID_PARAMS, INVALID_TOOL_PARAMS)),
+    };
+    if call.arguments.argv.len() > MAX_ARGUMENTS {
+        return Ok(rpc_error(id, INVALID_PARAMS, TOO_MANY_ARGUMENTS));
+    }
+    if !tools.iter().any(|tool| tool.name == call.name) {
+        return Ok(rpc_error(id, INVALID_PARAMS, UNKNOWN_TOOL));
+    }
+    let mut argv = vec![OsString::from(SERVER_NAME)];
+    if let Some(path) = &global.repo {
+        argv.push(OsString::from("--repo"));
+        argv.push(path.as_os_str().to_owned());
+    }
+    if let Some(path) = &global.remote {
+        argv.push(OsString::from("--remote"));
+        argv.push(path.as_os_str().to_owned());
+    }
+    if let Some(grant) = &global.grant {
+        argv.push(OsString::from("--grant"));
+        argv.push(OsString::from(grant));
+    }
+    argv.extend(call.name.split('.').map(OsString::from));
+    argv.extend(call.arguments.argv.into_iter().map(OsString::from));
+    let (reply, is_error) = match Cli::try_parse_from(argv) {
+        Ok(cli) if overrides_global(&cli.global, global) => {
+            let failure = Failure::Local(Error::Validation { reason: GLOBAL_OVERRIDE.to_owned() });
+            (Reply::failure(&failure), true)
+        }
+        Ok(cli) => match commands::run(cli.command, &cli.global).await {
+            Ok(output) => (Reply::success(&output), false),
+            Err(failure) => (Reply::failure(&failure), true),
+        },
+        Err(error) => {
+            let failure =
+                Failure::Local(Error::Validation { reason: format!("{INVALID_COMMAND}: {error}") });
+            (Reply::failure(&failure), true)
+        }
+    };
+    let text = reply.to_json()?;
+    let structured: Value = serde_json::from_str(&text).map_err(json_error)?;
+    Ok(json!({
+        "jsonrpc": "2.0",
+        "id": id,
+        "result": {
+            "content": [{"type": "text", "text": text}],
+            "structuredContent": structured,
+            "isError": is_error
+        }
+    }))
+}
+
+fn overrides_global(parsed: &GlobalArgs, server: &GlobalArgs) -> bool {
+    parsed.repo != server.repo || parsed.remote != server.remote || parsed.grant != server.grant
+}
+
+fn rpc_error(id: Value, code: i32, message: &str) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
+}
+
+fn read_frame(reader: &mut impl BufRead) -> Result<Option<Result<Vec<u8>, ()>>, Error> {
+    let mut frame = Vec::new();
+    let mut oversized = false;
+    loop {
+        let available = reader.fill_buf().map_err(io_error)?;
+        if available.is_empty() {
+            return if frame.is_empty() && !oversized {
+                Ok(None)
+            } else if oversized {
+                Ok(Some(Err(())))
+            } else {
+                Ok(Some(Ok(frame)))
+            };
+        }
+        let end = available.iter().position(|byte| *byte == b'\n').map(|index| index + 1);
+        let length = match end {
+            Some(length) => length,
+            None => available.len(),
+        };
+        if frame.len().saturating_add(length) > MAX_LINE_BYTES {
+            oversized = true;
+        }
+        if !oversized {
+            frame.extend_from_slice(&available[..length]);
+        }
+        reader.consume(length);
+        if end.is_some() {
+            return Ok(Some(if oversized { Err(()) } else { Ok(frame) }));
+        }
+    }
+}
+
+fn write_frame(writer: &mut impl Write, value: &Value) -> Result<(), Error> {
+    let mut frame = serde_json::to_vec(value).map_err(json_error)?;
+    frame.push(b'\n');
+    writer.write_all(&frame).and_then(|()| writer.flush()).map_err(io_error)
+}
+
+fn io_error(error: std::io::Error) -> Error {
+    Error::Repo { operation: IO_OPERATION, path: None, detail: error.to_string() }
+}
+
+fn json_error(error: serde_json::Error) -> Error {
+    Error::Repo { operation: JSON_OPERATION, path: None, detail: error.to_string() }
+}

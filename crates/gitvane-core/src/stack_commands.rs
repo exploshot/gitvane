@@ -1187,17 +1187,16 @@ pub fn filter_recoverable_stack_operations_impl(
     let mut operations = Vec::with_capacity(candidates.len());
     for candidate in candidates {
         let operation = candidate.operation;
-        if matches!(&operation.state, StackOperationState::Aborted) {
-            if operation.kind != StackOperationKind::Restack
+        if matches!(&operation.state, StackOperationState::Aborted)
+            && (operation.kind != StackOperationKind::Restack
                 || !git_engine::has_abort_residue(
                     &repo_path,
                     &worktree_root,
                     &operation.id,
                     &candidate.branch_names,
-                )?
-            {
-                continue;
-            }
+                )?)
+        {
+            continue;
         }
         operations.push(operation);
     }

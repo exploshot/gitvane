@@ -10,11 +10,11 @@ use shared_types::{
     StackProvenance, StackUnimportableItem, StackUnimportableReason, STACK_SCHEMA_VERSION,
 };
 
-use super::source::canonical_oid_text;
 use super::{tool_label, ForeignBranch, ForeignFork, ForeignRead, ForeignStack, StackImportPlan};
 use crate::repository::git_err;
 use crate::stack_graph::{rejected, validate_stack, validate_stack_membership, CommitAncestry};
 use crate::stack_repository::StackRepository;
+use crate::validation::is_canonical_oid_hex;
 use crate::validation::local_branch_name_is_valid;
 
 const OPERATION: &str = "stack_interop";
@@ -309,7 +309,7 @@ fn placed_branch(
     };
     let fork = match &branch.fork {
         ForeignFork::Recorded(recorded) => {
-            if !canonical_oid_text(recorded) {
+            if !is_canonical_oid_hex(recorded) {
                 return Ok(Err(StackUnimportableReason::ForkNotAncestor));
             }
             if !repository.is_ancestor(recorded, &tip.to_string())? {

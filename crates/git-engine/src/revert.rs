@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use git2::{build::CheckoutBuilder, Commit, Index, Repository, Status, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
@@ -8,6 +6,7 @@ use shared_types::{
 
 use crate::{
     commit_graph::commit_node,
+    conflicts::{conflict_path_utf8_detail, conflicted_index_paths, NON_UTF8_CONFLICT_PATH},
     diff::tree_diff,
     rebase::MERGE_PARENT_THRESHOLD,
     repository::{git_err, open_repository},
@@ -24,7 +23,6 @@ const DIRTY_WORKTREE: &str = "revert requires a clean index and working tree";
 const MISSING_IDENTITY: &str = "commit identity is not configured";
 const MISSING_SUMMARY: &str = "reverted commit has no summary";
 const PARENT_COUNT_OVERFLOW: &str = "commit parent count exceeds the mainline index range";
-const NON_UTF8_CONFLICT_PATH: &str = "conflicted path is not UTF-8";
 const SUBJECT_PREFIX: &str = "Revert \"";
 const SUBJECT_SUFFIX: &str = "\"";
 const BODY_PREFIX: &str = "This reverts commit ";
@@ -145,17 +143,12 @@ fn head_commit<'repo>(repo: &'repo Repository, commit_oid: &str) -> Result<Commi
 }
 
 fn conflict_paths(index: &Index) -> Result<Vec<String>, Error> {
-    let mut paths = BTreeSet::new();
-    for conflict in index.conflicts().map_err(|err| git_err(REVERT, err))? {
-        let conflict = conflict.map_err(|err| git_err(REVERT, err))?;
-        for entry in [conflict.our, conflict.their, conflict.ancestor].into_iter().flatten() {
-            let path = String::from_utf8(entry.path).map_err(|_| Error::Git {
-                operation: REVERT,
-                detail: NON_UTF8_CONFLICT_PATH.to_string(),
-            })?;
-            paths.insert(path);
+    let paths = conflicted_index_paths(index, REVERT).map_err(|error| match error {
+        Error::Git { detail, .. } if conflict_path_utf8_detail(&detail).is_some() => {
+            Error::Git { operation: REVERT, detail: NON_UTF8_CONFLICT_PATH.to_string() }
         }
-    }
+        other => other,
+    })?;
     Ok(paths.into_iter().collect())
 }
 

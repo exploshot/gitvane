@@ -10,9 +10,10 @@ use shared_types::{
     StackEdge, StackMergeDetection, StackMergeKind, StackMergePatchPairing, StackMergeProviderHint,
 };
 
+use crate::conflicts::{conflict_path_utf8_detail, conflicted_index_paths};
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{JoinSecondaryParent, ValidatedStack};
-use crate::validation::{local_branch_name_is_valid, validated_oid};
+use crate::validation::{is_canonical_oid_hex, local_branch_name_is_valid, validated_oid};
 
 pub const STACK_MERGE_DETECTION_MAX_COMMITS: usize = 20_000;
 
@@ -23,7 +24,6 @@ const NON_CANONICAL_OID_REASON: &str = "commit OID must be a full lowercase hex 
 const NON_UTF8_PATH_REASON: &str = "a changed file path is not valid UTF-8 and cannot be reported";
 const MEMPACK_BACKEND_PRIORITY: i32 = 1_000;
 const COMMIT_INFO_CACHE_CAPACITY: usize = STACK_MERGE_DETECTION_MAX_COMMITS;
-const CANONICAL_OID_LENGTH: usize = 40;
 
 pub struct StackMergeDetector {
     repository: Repository,
@@ -392,7 +392,7 @@ impl StackMergeDetector {
                 recorded_tip_oid: recorded_parent_tip_oid.to_string(),
             },
         };
-        if !is_canonical_oid_text(recorded_parent_tip_oid) {
+        if !is_canonical_oid_hex(recorded_parent_tip_oid) {
             return Err(unverifiable());
         }
         let oid = Oid::from_str(recorded_parent_tip_oid).map_err(|err| git_err(OPERATION, err))?;
@@ -870,27 +870,13 @@ fn path_strings(paths: &BTreeSet<PathBuf>) -> Result<Vec<String>, Error> {
 }
 
 fn conflicting_paths(index: &Index) -> Result<Vec<String>, Error> {
-    let conflicts = index.conflicts().map_err(|err| git_err(OPERATION, err))?;
-    let mut paths = BTreeSet::new();
-    for conflict in conflicts {
-        let conflict = conflict.map_err(|err| git_err(OPERATION, err))?;
-        for entry in [conflict.ancestor, conflict.our, conflict.their].into_iter().flatten() {
-            match String::from_utf8(entry.path) {
-                Ok(path) => {
-                    paths.insert(path);
-                }
-                Err(_) => {
-                    return Err(Error::Validation { reason: NON_UTF8_PATH_REASON.to_string() })
-                }
-            }
+    let paths = conflicted_index_paths(index, OPERATION).map_err(|error| match error {
+        Error::Git { detail, .. } if conflict_path_utf8_detail(&detail).is_some() => {
+            Error::Validation { reason: NON_UTF8_PATH_REASON.to_string() }
         }
-    }
+        other => other,
+    })?;
     Ok(paths.into_iter().collect())
-}
-
-fn is_canonical_oid_text(value: &str) -> bool {
-    value.len() == CANONICAL_OID_LENGTH
-        && value.bytes().all(|byte| byte.is_ascii_digit() || matches!(byte, b'a'..=b'f'))
 }
 
 fn subject_line(message: &str) -> &str {

@@ -14,7 +14,11 @@ use shared_types::{
 };
 use tempfile::TempDir;
 
-use crate::{repository::open_repository, validation::validated_oid};
+use crate::{
+    conflicts::{conflict_path_utf8_detail, conflicted_index_paths},
+    repository::open_repository,
+    validation::validated_oid,
+};
 
 const DETACHED_HEAD_REF: &str = "HEAD";
 const REBASE_BUILD_STEP: &str = "build_plan";
@@ -1312,33 +1316,23 @@ fn rebase_step_index(value: usize) -> Result<u32, Error> {
 }
 
 fn conflict_paths(index: &git2::Index) -> Result<Vec<String>, Error> {
-    let conflicts =
-        index.conflicts().map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
-    let mut paths = HashSet::new();
-    for conflict in conflicts {
-        let conflict = conflict.map_err(|err| rebase_git_error(REBASE_CHERRY_PICK_STEP, err))?;
-        insert_conflict_path(&mut paths, conflict.ancestor.as_ref())?;
-        insert_conflict_path(&mut paths, conflict.our.as_ref())?;
-        insert_conflict_path(&mut paths, conflict.their.as_ref())?;
-    }
-    let mut paths: Vec<_> = paths.into_iter().collect();
-    paths.sort();
+    let paths: Vec<_> = conflicted_index_paths(index, REBASE_CHERRY_PICK_STEP)
+        .map_err(|error| match error {
+            Error::Git { detail, .. } => {
+                let detail = match conflict_path_utf8_detail(&detail) {
+                    Some(invalid_utf8) => invalid_utf8.to_string(),
+                    None => detail,
+                };
+                rebase_error(REBASE_CHERRY_PICK_STEP, detail)
+            }
+            other => other,
+        })?
+        .into_iter()
+        .collect();
     if paths.is_empty() {
         return Err(rebase_error(REBASE_CHERRY_PICK_STEP, CONFLICT_PATH_DETAIL));
     }
     Ok(paths)
-}
-
-fn insert_conflict_path(
-    paths: &mut HashSet<String>,
-    entry: Option<&git2::IndexEntry>,
-) -> Result<(), Error> {
-    if let Some(entry) = entry {
-        let path = std::str::from_utf8(&entry.path)
-            .map_err(|err| rebase_error(REBASE_CHERRY_PICK_STEP, err.to_string()))?;
-        paths.insert(path.to_string());
-    }
-    Ok(())
 }
 
 fn source_branch(repository: &Repository) -> Result<String, Error> {

@@ -8,12 +8,14 @@ use shared_types::{
 };
 
 use self::platform::{read_source, write_source};
-use crate::{repository::open_repository, validation::validated_path};
+use crate::{
+    repository::open_repository,
+    validation::{is_canonical_oid_hex, validated_path},
+};
 
 const MAX_EDIT_BYTES: usize = 4 * 1024 * 1024;
 const MAX_EDIT_READ: u64 = MAX_EDIT_BYTES as u64 + 1;
 const PERMISSION_BITS: u32 = 0o7777;
-const OID_HEX_LENGTH: usize = 40;
 const GIT_DIRECTORY: &str = ".git";
 const TEMPORARY_PREFIX: &str = ".ngg-working-file-";
 const TEMPORARY_ATTEMPTS: u32 = 16;
@@ -113,19 +115,14 @@ fn scope_digest(root: &Path, relative: &Path) -> Result<String, Error> {
     digest(&bytes)
 }
 
-fn is_digest(value: &str) -> bool {
-    value.len() == OID_HEX_LENGTH
-        && value.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-}
-
 fn validate_version(version: &WorkingFileVersion, path: &str) -> Result<(), Error> {
-    if !is_digest(&version.blob_oid) {
+    if !is_canonical_oid_hex(&version.blob_oid) {
         return Err(unsupported(path, VERSION_OID_REASON));
     }
-    if !is_digest(&version.scope) {
+    if !is_canonical_oid_hex(&version.scope) {
         return Err(unsupported(path, VERSION_SCOPE_SHAPE_REASON));
     }
-    if !is_digest(&version.identity) {
+    if !is_canonical_oid_hex(&version.identity) {
         return Err(unsupported(path, VERSION_IDENTITY_SHAPE_REASON));
     }
     if version.mode & !PERMISSION_BITS != 0 {

@@ -835,12 +835,9 @@ pub(super) fn conflicted_paths(index: &Index) -> Result<Vec<String>, Error> {
     let mut paths: BTreeSet<String> = BTreeSet::new();
     for conflict in index.conflicts().map_err(|err| git_err(OPERATION, err))? {
         let conflict = conflict.map_err(|err| git_err(OPERATION, err))?;
-        let entry = conflict
-            .our
-            .or(conflict.their)
-            .or(conflict.ancestor)
+        let entry = crate::conflicts::first_conflict_side_entry(&conflict)
             .ok_or_else(|| Error::Validation { reason: CONFLICT_WITHOUT_PATH.to_string() })?;
-        let path = String::from_utf8(entry.path)
+        let path = String::from_utf8(entry.path.clone())
             .map_err(|_| Error::Validation { reason: NON_UTF8_PATH.to_string() })?;
         paths.insert(path);
     }

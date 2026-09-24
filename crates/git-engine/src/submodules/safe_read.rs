@@ -107,6 +107,11 @@ impl Resolver {
         unix::locate(&self.root, &mut self.cached, relative)
     }
 
+    #[cfg(unix)]
+    pub(super) fn locate_writable(&mut self, relative: &str) -> Located {
+        unix::locate_writable(&self.root, relative)
+    }
+
     #[cfg(not(unix))]
     pub(super) fn locate(&mut self, relative: &str) -> Located {
         if safe_components(relative).is_none() {
@@ -126,6 +131,11 @@ impl Resolver {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Located::Absent,
             Err(_) => Located::Unreadable,
         }
+    }
+
+    #[cfg(not(unix))]
+    pub(super) fn locate_writable(&mut self, _relative: &str) -> Located {
+        Located::Refused
     }
 }
 
@@ -185,6 +195,29 @@ mod unix {
             directory,
             OsStr::new(name),
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            Mode::empty(),
+        ) {
+            Ok(descriptor) => Located::Opened(std::fs::File::from(descriptor)),
+            Err(error) if error == Errno::LOOP => Located::Symlink,
+            Err(error) => classify(error),
+        }
+    }
+
+    pub(super) fn locate_writable(root: &Path, relative: &str) -> Located {
+        let Some(components) = safe_components(relative) else {
+            return Located::Refused;
+        };
+        let Some((name, parents)) = components.split_last() else {
+            return Located::Refused;
+        };
+        let directory = match open_parent(root, parents) {
+            Ok(directory) => directory,
+            Err(located) => return located,
+        };
+        match openat(
+            &directory,
+            OsStr::new(*name),
+            OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
             Mode::empty(),
         ) {
             Ok(descriptor) => Located::Opened(std::fs::File::from(descriptor)),

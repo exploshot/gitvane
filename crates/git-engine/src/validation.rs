@@ -4,6 +4,12 @@ use git2::{Branch, Oid, Repository, RepositoryState};
 use shared_errors::Error;
 
 const REF_NAME_PREFIX: &str = "refs/";
+pub(crate) const CANONICAL_OID_HEX_LEN: usize = 40;
+
+pub(crate) fn is_canonical_oid_hex(value: &str) -> bool {
+    value.len() == CANONICAL_OID_HEX_LEN
+        && value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+}
 
 pub(crate) fn local_branch_name_is_valid(name: &str) -> Result<bool, git2::Error> {
     Ok(!name.starts_with(REF_NAME_PREFIX) && Branch::name_is_valid(name)?)

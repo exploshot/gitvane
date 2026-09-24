@@ -7,9 +7,11 @@ use serde_json::Value;
 use shared_errors::Error;
 use shared_types::{ForeignStackTool, StackUnimportableItem, StackUnimportableReason};
 
+use crate::validation::is_canonical_oid_hex;
+
 use super::source::{
-    bounded_row_count, bounded_text, canonical_oid_text, database_sidecar_busy, entry_present,
-    open_database_copy, read_bounded, sqlite_err, table_columns, table_present,
+    bounded_row_count, bounded_text, database_sidecar_busy, entry_present, open_database_copy,
+    read_bounded, sqlite_err, table_columns, table_present,
 };
 use super::{
     schema_unsupported, tool_busy, ForeignBranch, ForeignFork, ForeignRead, ForeignStack,
@@ -333,7 +335,7 @@ fn checked_submitted_version(submitted_version: Option<String>) -> Result<(), Er
     })?;
     let version: SubmittedVersion = serde_json::from_value(document)
         .map_err(|_| schema_unsupported(TOOL, SUBMITTED_VERSION_FOUND))?;
-    if !canonical_oid_text(&version.head_sha) || !canonical_oid_text(&version.base_sha) {
+    if !is_canonical_oid_hex(&version.head_sha) || !is_canonical_oid_hex(&version.base_sha) {
         return Err(Error::Validation { reason: MALFORMED_SUBMITTED_VERSION_REASON.to_string() });
     }
     bounded_text(version.base_name)?;

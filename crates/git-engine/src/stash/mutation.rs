@@ -13,7 +13,10 @@ use shared_types::{
     StashSaveRequest,
 };
 
-use crate::repository::{git_err, open_repository};
+use crate::{
+    conflicts::{conflict_path_utf8_detail, conflicted_index_paths},
+    repository::{git_err, open_repository},
+};
 
 use super::locked::LockedStash;
 
@@ -100,17 +103,15 @@ fn conflicts_from_index(
     if !index.has_conflicts() {
         return Ok(BTreeSet::new());
     }
-    let mut paths = BTreeSet::new();
-    for conflict in index.conflicts().map_err(|err| git_err(operation, err))? {
-        let conflict = conflict.map_err(|err| git_err(operation, err))?;
-        for entry in [conflict.ancestor, conflict.our, conflict.their].into_iter().flatten() {
-            let path = std::str::from_utf8(&entry.path).map_err(|err| Error::Validation {
-                reason: format!("{INVALID_CONFLICT_PATH}: {err}"),
-            })?;
-            paths.insert(path.to_string());
-        }
-    }
-    Ok(paths)
+    conflicted_index_paths(&index, operation).map_err(|error| match error {
+        Error::Git { operation, detail } => match conflict_path_utf8_detail(&detail) {
+            Some(invalid_utf8) => {
+                Error::Validation { reason: format!("{INVALID_CONFLICT_PATH}: {invalid_utf8}") }
+            }
+            None => Error::Git { operation, detail },
+        },
+        other => other,
+    })
 }
 
 pub fn drop_stash(repo_path: &str, request: &StashDropRequest) -> Result<StashListing, Error> {

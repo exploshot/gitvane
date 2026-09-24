@@ -20,7 +20,6 @@ use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{rejected, ValidatedStack};
 
 use pause::{materialize, pause_path, resolve, Resolution};
-pub(crate) use refs::validate_operation_id;
 use refs::{
     backup_ref, base_ref, branch_ref, branch_tip, checked_out_branches, delete_backups, delete_ref,
     delete_restore_scope, move_branches, pick_ref, ref_tip, refresh_checkouts,
@@ -28,6 +27,7 @@ use refs::{
     restore_point, restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts,
     tip_mismatch, write_backups, write_restore_point, BranchMove,
 };
+pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 use replay::{
     drive, drive_seeded, restack_lines, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine,
     Seed, Stop,

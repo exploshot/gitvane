@@ -219,6 +219,7 @@ describe('useStackPlan type guards', () => {
     expect(isStackRestorePointList([{ ...invalidRef, status: { kind: 'refused', reason: 'stackChanged' } }])).toBe(false)
     expect(isStackRestorePointList([{ ...restorable, branches: [] }])).toBe(false)
     expect(isStackRestorePointList([{ ...restorable, status: { kind: 'refused', reason: 'checkoutStale' } }])).toBe(true)
+    expect(isStackRestorePointList([{ ...restorable, status: { kind: 'refused', reason: 'checkoutStaleUnrefreshable' } }])).toBe(true)
   })
 
   it('rejects a stack whose provenance or operation state kind is not a modelled variant', () => {

@@ -21,6 +21,7 @@ import {
   STACK_RESOLUTION_TIER_LABELS,
   STACK_RESTORE_REFUSAL_COPY,
   STACK_RESTORE_POINT_CHECKOUT_STALE,
+  STACK_RESTORE_POINT_CHECKOUT_STALE_UNREFRESHABLE,
   STACK_RESTORE_POINT_REFUSAL_COPY,
   STACK_SHORT_OID_LENGTH,
   STACK_STALE_CHECKOUT_REFUSAL,
@@ -402,6 +403,29 @@ describe('GcStackPanel', () => {
     await flushPromises()
     expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
     expect(mockCommands.refreshStackRestoreCheckouts.mock.calls[0].slice(0, 2)).toEqual([repoPath, FOREIGN_OPERATION_ID])
+  })
+
+  it('offers no refresh for a stale checkout in the main or current worktree and shows a hint instead', async () => {
+    const operation = stackOperationFixture()
+    const points = [
+      {
+        operationId: FOREIGN_OPERATION_ID, stackId: operation.stackId,
+        branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
+        writtenAtUnixMs: operation.updatedAtUnixMs,
+        status: { kind: 'refused', reason: STACK_RESTORE_POINT_CHECKOUT_STALE_UNREFRESHABLE },
+      },
+    ]
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok(points))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-stack-restore-refused]').map((entry) => entry.text()))
+      .toEqual([STACK_RESTORE_POINT_REFUSAL_COPY.checkoutStaleUnrefreshable])
+    expect(wrapper.findAll('[data-stack-restore-point-refresh]')).toHaveLength(0)
+    expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
   })
 
   it('refreshes the stale worktree straight from a restore point refused as checkout stale', async () => {

@@ -39,6 +39,7 @@ pub(super) struct BranchMove {
 pub(super) struct CheckedOutBranch {
     pub branch_name: String,
     pub worktree_path: PathBuf,
+    pub prunable: bool,
 }
 
 pub(crate) fn validate_operation_id(operation_id: &StackOperationId) -> Result<(), Error> {
@@ -230,6 +231,7 @@ pub(super) fn checked_out_branches(
             branch_names.contains(branch_name.as_str()).then(|| CheckedOutBranch {
                 branch_name,
                 worktree_path: PathBuf::from(worktree.path),
+                prunable: worktree.prunable,
             })
         })
         .collect();
@@ -275,6 +277,10 @@ pub(super) fn stale_checkouts(
         let Some(stale_oid) = stale_tips.get(checkout.branch_name.as_str()) else {
             continue;
         };
+        // see NGG-430: a prunable worktree has no directory to hold a tree.
+        if checkout.prunable {
+            continue;
+        }
         let repository =
             Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
         if !holds_tree_of(&repository, *stale_oid)? {
@@ -305,6 +311,43 @@ pub(super) fn require_no_stale_checkouts(
     }
 }
 
+fn canonical_workdir(workdir: &Path) -> Result<PathBuf, Error> {
+    canonical_input_path(
+        workdir.to_str().ok_or(Error::Validation { reason: CHECKOUT_PATH_NON_UTF8.to_string() })?,
+    )
+}
+
+fn refreshable_checkout(
+    caller_path: &Path,
+    checkout: &StackRefreshedCheckout,
+) -> Result<Option<(Repository, PathBuf)>, Error> {
+    let repository =
+        Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
+    let target_path = canonical_input_path(&checkout.worktree_path)?;
+    if !repository.is_worktree() || target_path == caller_path {
+        return Ok(None);
+    }
+    Ok(Some((repository, target_path)))
+}
+
+// see NGG-430: mirrors the refusals of refresh_stale_checkouts, so the
+// listing offers a refresh only where one can succeed.
+pub(crate) fn stale_checkouts_refreshable(
+    caller: &Repository,
+    stale: &[StackRefreshedCheckout],
+) -> Result<bool, Error> {
+    let Some(caller_workdir) = caller.workdir() else {
+        return Ok(false);
+    };
+    let caller_path = canonical_workdir(caller_workdir)?;
+    for checkout in stale {
+        if refreshable_checkout(&caller_path, checkout)?.is_none() {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 // see NGG-426: validate every checkout before discarding any working tree.
 pub(super) fn refresh_stale_checkouts(
     caller: &Repository,
@@ -313,22 +356,15 @@ pub(super) fn refresh_stale_checkouts(
     let caller_workdir = caller
         .workdir()
         .ok_or(Error::Validation { reason: CHECKOUT_WORKDIR_REQUIRED.to_string() })?;
-    let caller_path = canonical_input_path(
-        caller_workdir
-            .to_str()
-            .ok_or(Error::Validation { reason: CHECKOUT_PATH_NON_UTF8.to_string() })?,
-    )?;
+    let caller_path = canonical_workdir(caller_workdir)?;
     let mut repositories = Vec::with_capacity(stale.len());
     for checkout in stale {
-        let repository =
-            Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
-        let target_path = canonical_input_path(&checkout.worktree_path)?;
-        if !repository.is_worktree() || target_path == caller_path {
+        let Some((repository, target_path)) = refreshable_checkout(&caller_path, checkout)? else {
             return Err(rejected(StackRejection::StackCheckoutRefreshMainWorktree {
                 branch_name: checkout.branch_name.clone(),
                 worktree_path: checkout.worktree_path.clone(),
             }));
-        }
+        };
         refuse_untracked_target_collisions(
             &repository,
             &checkout.branch_name,

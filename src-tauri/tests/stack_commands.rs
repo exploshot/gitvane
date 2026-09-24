@@ -2008,6 +2008,9 @@ async fn startup_recovery_scan_counts_paused_and_crash_orphaned_operations_once_
     );
 
     let repo_path = paused_path.to_str().unwrap().to_string();
+    let operation_identity =
+        git_engine::repository_identity(&repo_path).unwrap().to_str().unwrap().to_string();
+    assert_ne!(operation_identity, paused_identity.as_str());
     advance_trunk(paused_path, "trunk moved\n", "trunk moves conflictingly");
     let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
         .await
@@ -2033,7 +2036,7 @@ async fn startup_recovery_scan_counts_paused_and_crash_orphaned_operations_once_
             .begin_stack_operation(store::StackOperationRecord {
                 id: store::RecordId::generate().unwrap(),
                 stack_id: "crash-orphaned-stack".to_string(),
-                repository_identity: paused_identity.as_str().to_string(),
+                repository_identity: operation_identity.clone(),
                 kind: store::StoredStackOperationKind::Restack,
                 state,
                 steps: Vec::new(),
@@ -2123,7 +2126,7 @@ async fn list_stack_restore_points_maps_store_and_stack_state_with_write_time() 
     assert_eq!(changed.len(), 1);
     assert_eq!(
         changed[0].status,
-        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackChanged }
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::BranchMissing }
     );
 
     let repository_identity =

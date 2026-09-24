@@ -854,6 +854,7 @@ pub enum StackRestorePointRefusal {
     BranchMissing,
     TipDiverged,
     CheckoutStale,
+    CheckoutStaleUnrefreshable,
     AlreadyApplied,
 }
 

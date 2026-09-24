@@ -2512,7 +2512,8 @@ fn a_failed_restack_can_abort_from_its_backups_but_cannot_continue() {
     assert_injected(run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap_err());
     let failed = journal.recorded().clone();
     assert!(matches!(failed.state, StackOperationState::Failed { .. }));
-    assert_eq!(restack_backups(scenario.repo()).len(), LINEAR_BRANCHES.len());
+    assert!(!scenario.validated.ordered_nodes().is_empty());
+    assert_eq!(restack_backups(scenario.repo()).len(), scenario.validated.ordered_nodes().len());
     scenario
         .repo()
         .reference(&restore_name(BRANCH_A), scenario.original(BRANCH_A), false, REF_LOG)
@@ -4859,6 +4860,122 @@ fn listing_restore_points_reports_a_stale_checkout_until_it_is_refreshed() {
     assert_eq!(inspect(), StackRestorePointStatus::Restorable);
     drop(linked);
     unlink_worktree(&scenario);
+}
+
+// see NGG-430: a linked worktree whose directory was deleted without a prune
+// holds no tree, so it neither breaks the listing nor reads as stale.
+#[test]
+fn listing_restore_points_skips_a_prunable_worktree_whose_directory_is_gone() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-list-prunable");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    revert_ref(&scenario, BRANCH_C);
+    drop(linked);
+    std::fs::remove_dir_all(scenario.fixture.root().join(LINKED_WORKTREE)).unwrap();
+    let listed = list_worktrees(scenario.repo_path()).unwrap();
+    assert!(listed.iter().any(|worktree| !worktree.prunable), "the main worktree must be listed");
+    let prunable: Vec<_> = listed.iter().filter(|worktree| worktree.prunable).collect();
+    assert_eq!(prunable.len(), ONE_RESTORE_SCOPE);
+    assert_eq!(prunable[0].branch_name.as_deref(), Some(BRANCH_C));
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!points.is_empty());
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+
+    let status = inspect_stack_restore_point(
+        scenario.repo_path(),
+        point,
+        &operation,
+        &scenario.validated,
+        &InFlight(Vec::new()),
+    )
+    .unwrap();
+
+    assert_eq!(status, StackRestorePointStatus::Restorable);
+    let refused = refresh(&scenario, &scenario.validated, &operation).unwrap_err();
+    match stack_rejection(refused) {
+        StackRejection::StackCheckoutRefreshNothingStale { operation_id } => {
+            assert_eq!(operation_id, OPERATION_ID);
+        }
+        other => panic!("expected a nothing-stale rejection: {other:?}"),
+    }
+    let worktree = scenario.repo().find_worktree(LINKED_WORKTREE_NAME).unwrap();
+    worktree.prune(Some(&mut git2::WorktreePruneOptions::new())).unwrap();
+}
+
+// see NGG-430: a restore that moved every branch back still leaves a stale
+// checkout to refresh, so the listing must not call it already applied.
+#[test]
+fn listing_restore_points_prefers_a_stale_checkout_over_already_applied() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-list-stale-applied");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    for branch_name in LINEAR_BRANCHES {
+        revert_ref(&scenario, branch_name);
+    }
+    scenario.assert_refs_at_originals();
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!points.is_empty());
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    let inspect = || {
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &scenario.validated,
+            &InFlight(Vec::new()),
+        )
+        .unwrap()
+    };
+
+    assert_eq!(
+        inspect(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::CheckoutStale },
+    );
+    let refreshed = refresh(&scenario, &scenario.validated, &operation).unwrap();
+    assert_eq!(refreshed.refreshed_checkouts.len(), ONE_RESTORE_SCOPE);
+    assert_eq!(
+        inspect(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::AlreadyApplied },
+    );
+    drop(linked);
+    unlink_worktree(&scenario);
+}
+
+// see NGG-430: the caller's own checkout cannot be refreshed, so the listing
+// names it apart and the panel shows a hint instead of the refresh action.
+#[test]
+fn listing_restore_points_marks_a_stale_main_checkout_as_unrefreshable() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-list-stale-main");
+    let repo = scenario.repo();
+    repo.set_head(&format!("{REF_PREFIX}{BRANCH_C}")).unwrap();
+    let mut builder = git2::build::CheckoutBuilder::new();
+    builder.force();
+    repo.checkout_head(Some(&mut builder)).unwrap();
+    revert_ref(&scenario, BRANCH_C);
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!points.is_empty());
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+
+    let status = inspect_stack_restore_point(
+        scenario.repo_path(),
+        point,
+        &operation,
+        &scenario.validated,
+        &InFlight(Vec::new()),
+    )
+    .unwrap();
+
+    assert_eq!(
+        status,
+        StackRestorePointStatus::Refused {
+            reason: StackRestorePointRefusal::CheckoutStaleUnrefreshable
+        },
+    );
+    let refused = refresh(&scenario, &scenario.validated, &operation).unwrap_err();
+    match stack_rejection(refused) {
+        StackRejection::StackCheckoutRefreshMainWorktree { branch_name, .. } => {
+            assert_eq!(branch_name, BRANCH_C);
+        }
+        other => panic!("expected a main checkout rejection: {other:?}"),
+    }
 }
 
 #[test]

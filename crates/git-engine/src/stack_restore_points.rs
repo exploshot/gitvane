@@ -10,7 +10,8 @@ use shared_types::{
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{validated_branch_name, ValidatedStack};
 use crate::stack_restack::{
-    require_consumable_restore_point, restore_plan, stale_restore_checkouts, validate_operation_id,
+    require_consumable_restore_point, restore_plan, stale_checkouts_refreshable,
+    stale_restore_checkouts, validate_operation_id,
 };
 use crate::StackOperationsInFlight;
 use crate::STACK_RESTACK_RESTORE_REF_PREFIX;
@@ -126,8 +127,12 @@ pub fn inspect_stack_restore_point(
     if plan.is_empty() {
         return Ok(refused(Refusal::PointMissing));
     }
-    if !stale_restore_checkouts(repo_path, &plan)?.is_empty() {
-        return Ok(refused(Refusal::CheckoutStale));
+    let stale = stale_restore_checkouts(repo_path, &plan)?;
+    if !stale.is_empty() {
+        if stale_checkouts_refreshable(&repository, &stale)? {
+            return Ok(refused(Refusal::CheckoutStale));
+        }
+        return Ok(refused(Refusal::CheckoutStaleUnrefreshable));
     }
     if plan.iter().all(|entry| entry.reverted == entry.restored) {
         return Ok(refused(Refusal::AlreadyApplied));

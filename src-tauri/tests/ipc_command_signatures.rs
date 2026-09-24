@@ -1,4 +1,4 @@
-const EXPECTED_COMMAND_COUNT: usize = 240;
+const EXPECTED_COMMAND_COUNT: usize = 241;
 const COMMAND_SIGNATURE_PREFIX: &str = "async ";
 
 #[test]

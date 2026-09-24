@@ -49,8 +49,11 @@ const TERMINAL_STATES: [StoredStackOperationStateTag; 3] = [
 ];
 
 // see NGG-374, NGG-392: startup also scans incomplete operations for abort.
-const RECOVERABLE_STATES: [StoredStackOperationStateTag; 2] =
-    [StoredStackOperationStateTag::Paused, StoredStackOperationStateTag::Failed];
+const RECOVERABLE_STATES: [StoredStackOperationStateTag; 3] = [
+    StoredStackOperationStateTag::Paused,
+    StoredStackOperationStateTag::Failed,
+    StoredStackOperationStateTag::Aborted,
+];
 
 fn is_allowed_transition(
     current: StoredStackOperationStateTag,
@@ -169,14 +172,19 @@ impl StackOperationRepository {
         conn: &mut SqliteConnection,
         repository_identity: &str,
     ) -> Result<Vec<StackOperationRecord>> {
+        use crate::sql::schema::stack::dsl as stack_dsl;
         use crate::sql::schema::stack_operation::dsl as operation_dsl;
 
         let rows: Vec<DbStackOperation> = operation_dsl::stack_operation
+            .inner_join(
+                stack_dsl::stack.on(stack_dsl::id
+                    .eq(operation_dsl::stack_id)
+                    .and(stack_dsl::repository_identity.eq(operation_dsl::repository_identity))),
+            )
             .filter(operation_dsl::repository_identity.eq(repository_identity))
             .filter(operation_dsl::state.eq_any(RECOVERABLE_STATES))
             .select(DbStackOperation::as_select())
             .order(operation_dsl::created_at.asc())
-            .limit(STACK_INCOMPLETE_OPERATION_LIST_LIMIT)
             .load(conn)
             .map_err(|error| {
                 map_backend_error(LIST_RECOVERABLE_OPERATION, STACK_OPERATION_TABLE, error)

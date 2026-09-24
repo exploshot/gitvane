@@ -30,7 +30,7 @@ const props = withDefaults(defineProps<{
   commit: CommitNode; refs: readonly BranchRef[]; selected: boolean; now: number; widths?: GraphColumnWidths
   worktreePaths?: readonly string[]; worktreeBranches?: readonly GraphRefWorktree[]; repositoryKey?: string | null
   contextKey?: string | null; activeRefSha?: string | null; pinnedRef?: string | null
-  dimmed?: boolean; highlighted?: boolean
+  dimmed?: boolean; highlighted?: boolean; reorderModifierHeld?: boolean
   refActionPending?: boolean; refActionError?: string | null
 }>(), {
   widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), worktreePaths: () => [], worktreeBranches: () => [],
@@ -249,7 +249,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 </script>
 
 <template>
-  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected"
+  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" :draggable="reorderModifierHeld"
     :actions="commitActions()" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
     @open="startPullRequest.check()" @close="startPullRequest.close()"
     class="graph-hover-row grid items-center border-b border-bd2 text-gc-12"
@@ -262,7 +262,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
         :aria-label="GRAPH_REF_MENU_COPY.trigger(entries.length)"
         class="flex min-w-0 items-center gap-gc-4 overflow-hidden rounded-gc-4 focus-visible:outline focus-visible:outline-ac"
         @click="onTriggerClick" @keydown="onTriggerKeydown" @focus="onTriggerFocus" @blur="hoverBlocked = false" @mouseenter="onTriggerEnter" @mouseleave="onTriggerLeave">
-        <span v-for="branch in refs.slice(0, GRAPH_REF_PREVIEW_LIMIT)" :key="branch.fullName" class="min-w-0 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" /></span>
+        <span v-for="branch in refs.slice(0, GRAPH_REF_PREVIEW_LIMIT)" :key="branch.fullName" class="min-w-0 overflow-hidden"><GcRefChip :label="refLabel(branch)" :tone="refTone(branch)" :branch="branch" /></span>
         <span v-if="refs.length > GRAPH_REF_PREVIEW_LIMIT" class="shrink-0 text-gc-10 text-tx2">{{ GRAPH_WORKSPACE_COPY.additionalRefs(refs.length - GRAPH_REF_PREVIEW_LIMIT) }}</span>
       </button>
     </span>

@@ -11,6 +11,7 @@ path = "src/lib.rs"
 [features]
 default = []
 test-support = []
+test-fixtures = []
 
 [dependencies]
 serde = { workspace = true }
@@ -31,6 +32,7 @@ tokio = { workspace = true, features = ["sync"] }
 rustix = { workspace = true, features = ["process"] }
 
 [dev-dependencies]
+store = { path = ".", features = ["test-fixtures"] }
 redb = { workspace = true }
 shared-errors = { workspace = true }
 shared-types = { workspace = true }

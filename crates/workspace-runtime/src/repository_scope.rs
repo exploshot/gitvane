@@ -224,6 +224,38 @@ fn scope_lock_poisoned() -> shared_errors::Error {
 }
 
 impl RepositoryScope {
+    pub fn admitted_worktree_for_common_directory(
+        &self,
+        common_directory: &Path,
+    ) -> shared_errors::Result<PathBuf> {
+        let mut entries = self.list()?;
+        entries.sort_by(|(_, left), (_, right)| left.canonical.cmp(&right.canonical));
+        let mut unreadable_grant = None;
+        for (_, entry) in entries {
+            let admission = match self.admit(&entry.canonical) {
+                Ok(admission) => admission,
+                Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+                Err(error) => {
+                    unreadable_grant.get_or_insert(error);
+                    continue;
+                }
+            };
+            if admission.common() == common_directory {
+                match self.validate_repository_admission(&admission) {
+                    Ok(()) => return Ok(admission.local().to_path_buf()),
+                    Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        match unreadable_grant {
+            Some(error) => Err(error),
+            None => Err(shared_errors::Error::RepositoryNotInSession {
+                path: Some(common_directory.to_path_buf()),
+            }),
+        }
+    }
+
     pub fn grant_repository_identity(
         &self,
         identity: RepositoryIdentity,

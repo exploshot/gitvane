@@ -23,12 +23,13 @@ use pause::{
     cached_tree, materialize, pause_path, recover_site, resolution_key, resolve, Resolution,
 };
 use refs::{
-    backup_ref, base_ref, branch_ref, branch_tip, carry_ref, checked_out_branches,
-    delete_abort_refs, delete_backups, delete_repause_intent, delete_restore_scope, move_branches,
-    pick_ref, ref_tip, refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
+    abort_ref_residue_present, backup_ref, base_ref, branch_ref, branch_tip, cancelled_ref,
+    carry_ref, checked_out_branches, delete_abort_refs, delete_backups, delete_ref,
+    delete_repause_intent, delete_restore_scope, move_branches, pick_ref, ref_tip,
+    refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
     require_no_stale_checkouts, require_present_checkouts, require_tip, restore_point,
     restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts, tip_mismatch,
-    write_backups, write_restore_point, BranchMove,
+    write_backups, write_cancelled_pause, write_restore_point, BranchMove,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 use replay::{
@@ -39,11 +40,11 @@ use synthetic_anchor::Anchors;
 
 pub use refs::{
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
-    STACK_RESTACK_CARRY_REF_PREFIX, STACK_RESTACK_PICK_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
-    STACK_RESTACK_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_CANCELLED_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
+    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use replay::STACK_RESTACK_MAX_REPLAY_COMMITS;
 
@@ -59,6 +60,7 @@ const STOP_WITHOUT_PAUSE: &str = "restack outcomes stop at a node that no pause 
 const COMPLETION_EMPTY_PLAN: &str = "restack completion has no stack nodes";
 const PAUSE_UNRECOVERABLE: &str =
     "an interrupted restack owes a node that no durable pause site accounts for";
+const CANCELLED_PAUSE_MISMATCH: &str = "cancelled restack pause points to a different branch tip";
 const STEP_ORIGIN_MISSING: &str = "restack step has no original branch update";
 
 pub trait StackRestackCancellation {
@@ -265,7 +267,7 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     if let Err(error) = session.move_refs(&moves, &checkouts) {
         return session.discard_and_fail(error, &pauses);
     }
-    let operation = session.conclude(pauses, &stops, None, |session| {
+    let operation = session.conclude(pauses, &stops, None, None, |session| {
         refresh_checkouts(&checkouts)?;
         session.mark_applied(&moves)
     })?;
@@ -388,7 +390,7 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     }
     session.transition(StackOperationState::Aborted)?;
     session.remove_pause_sites()?;
-    delete_abort_refs(&session.repository, &session.operation.id, &session.branch_names())?;
+    delete_abort_refs(&session.repository, &session.operation.id)?;
     Ok(session.operation)
 }
 
@@ -402,13 +404,36 @@ fn clear_abort_residue(
         return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
     }
     let repository = open_repository(context.repo_path)?;
-    let branch_names: Vec<String> =
-        validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect();
+    let branch_names: BTreeSet<String> = validated
+        .ordered_nodes()
+        .iter()
+        .map(|node| node.branch_name.clone())
+        .chain(operation.steps.iter().map(|step| step.branch_name.clone()))
+        .collect();
     for branch_name in &branch_names {
         pause::remove(&repository, context.worktree_root, &operation.id, branch_name)?;
     }
-    delete_abort_refs(&repository, &operation.id, &branch_names)?;
+    delete_abort_refs(&repository, &operation.id)?;
     Ok(operation.clone())
+}
+
+pub fn has_abort_residue(
+    repo_path: &str,
+    worktree_root: &Path,
+    operation_id: &StackOperationId,
+    branch_names: &[String],
+) -> Result<bool, Error> {
+    validate_operation_id(operation_id)?;
+    let repository = open_repository(repo_path)?;
+    if abort_ref_residue_present(&repository, operation_id)? {
+        return Ok(true);
+    }
+    for branch_name in branch_names {
+        if pause::residue_present(&repository, worktree_root, operation_id, branch_name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub trait StackOperationsInFlight {
@@ -716,23 +741,46 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     }
 
     // see NGG-500: a crash after journaling Running but before re-journaling
-    // Paused loses the pause list; the durable pause sites rebuild it.
+    // Paused loses the pause list; durable pause refs rebuild it.
     fn recovered_pauses(&self) -> Result<Vec<StackPause>, Error> {
         let mut pauses = Vec::new();
         let mut owed = BTreeSet::new();
-        for line in &self.lines {
-            let Some(site) = recover_site(
+        for (index, line) in self.lines.iter().enumerate() {
+            let site = recover_site(
                 &self.repository,
                 self.context.worktree_root,
                 &self.operation.id,
                 line,
-            )?
-            else {
+            )?;
+            let cancelled =
+                ref_tip(&self.repository, &cancelled_ref(&self.operation.id, &line.branch_name))?;
+            if let Some(original) = cancelled {
+                if original != line.original_tip {
+                    return Err(Error::Validation { reason: CANCELLED_PAUSE_MISMATCH.to_string() });
+                }
+            }
+            if site.is_none() && (cancelled.is_none() || self.settled_tip(line)?.is_some()) {
                 continue;
+            }
+            let blocked_descendants = if site.is_some() {
+                descendants(&self.lines, &line.branch_name)
+            } else {
+                let mut blocked = Vec::new();
+                for later in &self.lines[index + 1..] {
+                    if self.settled_tip(later)?.is_none() {
+                        blocked.push(later.branch_name.clone());
+                    }
+                }
+                blocked
             };
-            let blocked_descendants = descendants(&self.lines, &line.branch_name);
             owed.insert(line.branch_name.clone());
             owed.extend(blocked_descendants.iter().cloned());
+            let (conflicted_paths, diverged_paths, reason) = match site {
+                Some(site) => {
+                    (site.conflicted_paths, site.cause.diverged_paths(), site.cause.pause_reason())
+                }
+                None => (Vec::new(), Vec::new(), StackPauseReason::Cancelled),
+            };
             pauses.push(StackPause {
                 branch_name: line.branch_name.clone(),
                 worktree_path: pause_path(
@@ -740,10 +788,10 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                     &self.operation.id,
                     &line.branch_name,
                 )?,
-                conflicted_paths: site.conflicted_paths,
-                diverged_paths: site.cause.diverged_paths(),
+                conflicted_paths,
+                diverged_paths,
                 blocked_descendants,
-                reason: site.cause.pause_reason(),
+                reason,
             });
         }
         if pauses.is_empty() {
@@ -784,13 +832,13 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     }
 
     fn suspension_pause(&self, stop: &Stop) -> Result<StackPause, Error> {
+        let original = branch_tip(&self.repository, &stop.branch_name)?;
+        let worktree_path =
+            pause_path(self.context.worktree_root, &self.operation.id, &stop.branch_name)?;
+        write_cancelled_pause(&self.repository, &self.operation.id, &stop.branch_name, original)?;
         Ok(StackPause {
             branch_name: stop.branch_name.clone(),
-            worktree_path: pause_path(
-                self.context.worktree_root,
-                &self.operation.id,
-                &stop.branch_name,
-            )?,
+            worktree_path,
             conflicted_paths: Vec::new(),
             diverged_paths: Vec::new(),
             blocked_descendants: stop.blocked.clone(),
@@ -832,6 +880,13 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         target: Target,
     ) -> Result<StackOperation, Error> {
         let previous_pauses: Vec<StackPause> = self.pauses().to_vec();
+        let cancelled_branch = previous_pauses
+            .iter()
+            .any(|pause| {
+                pause.branch_name == target_line.branch_name
+                    && pause.reason == StackPauseReason::Cancelled
+            })
+            .then_some(target_line.branch_name.as_str());
         let blocked: BTreeSet<String> = previous_pauses
             .iter()
             .flat_map(|pause| pause.blocked_descendants.iter().cloned())
@@ -969,7 +1024,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         }
         pauses.extend(fresh);
         let repaused_branch = is_repaused.then_some(target_line.branch_name.as_str());
-        self.conclude(pauses, &stops, repaused_branch, |session| {
+        self.conclude(pauses, &stops, repaused_branch, cancelled_branch, |session| {
             refresh_checkouts(&checkouts)?;
             session.mark_applied(&moves)?;
             match &settled_site {
@@ -1095,6 +1150,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         pauses: Vec<StackPause>,
         stops: &[Stop],
         repaused_branch: Option<&str>,
+        cancelled_branch: Option<&str>,
         settle: impl FnOnce(&mut Self) -> Result<(), Error>,
     ) -> Result<StackOperation, Error> {
         let outcome = settle(&mut self).and_then(|()| self.finish(pauses, stops));
@@ -1102,6 +1158,9 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             Ok(()) => {
                 if let Some(branch_name) = repaused_branch {
                     delete_repause_intent(&self.repository, &self.operation.id, branch_name)?;
+                }
+                if let Some(branch_name) = cancelled_branch {
+                    delete_ref(&self.repository, &cancelled_ref(&self.operation.id, branch_name))?;
                 }
                 Ok(self.operation)
             }

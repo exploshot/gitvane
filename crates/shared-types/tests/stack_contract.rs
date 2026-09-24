@@ -49,7 +49,21 @@ fn imported_provenance_carries_its_single_import_record() {
     };
     assert_eq!(record.snapshot.tool, ForeignStackTool::Graphite);
     assert_eq!(record.imported_at_unix_ms, IMPORTED_AT_UNIX_MS);
-    assert_eq!(serde_json::to_value(&decoded).unwrap(), stack_with(imported_provenance(), None));
+    assert!(decoded.frozen_branches.is_empty());
+    assert_eq!(
+        serde_json::to_value(&decoded).unwrap(),
+        stack_with(imported_provenance(), Some(("frozenBranches", json!([]))))
+    );
+}
+
+#[test]
+fn stack_frozen_branches_default_for_existing_payloads_and_serialize_when_present() {
+    let mut decoded: Stack =
+        serde_json::from_value(stack_with(imported_provenance(), None)).unwrap();
+    assert!(decoded.frozen_branches.is_empty());
+    decoded.frozen_branches.push("stack/a".to_string());
+    let encoded = serde_json::to_value(&decoded).unwrap();
+    assert_eq!(encoded["frozenBranches"], json!(["stack/a"]));
 }
 
 #[test]

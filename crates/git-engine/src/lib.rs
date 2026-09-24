@@ -1,4 +1,5 @@
 mod anchor_source;
+mod branch_integration;
 mod branch_rename;
 mod branch_upstream;
 mod branches;
@@ -45,6 +46,13 @@ mod workdir_paths;
 mod working_file;
 mod worktrees;
 
+pub use branch_integration::{
+    abort_branch_integration_merge, abort_branch_integration_rebase,
+    continue_branch_integration_merge, continue_branch_integration_rebase,
+    get_branch_integration_conflicts, integrate_branches, list_branch_integration_moved_commits,
+    list_branch_integration_sessions, preview_branch_integration,
+    resolve_branch_integration_conflicts, undo_branch_integration,
+};
 pub use branch_rename::rename_branch;
 pub use branch_upstream::set_branch_upstream;
 pub use branches::list_branches;
@@ -70,7 +78,8 @@ pub use credentials::{
 };
 pub use diff::{
     diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff, get_diff_file,
-    get_diff_file_with_checkpoint, get_diff_with_checkpoint, list_diff_files,
+    get_diff_file_with_checkpoint, get_diff_with_checkpoint, get_worktree_wip_diff,
+    get_worktree_wip_diff_with_checkpoint, list_diff_files,
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::get_diff_file_stats;
@@ -204,16 +213,17 @@ pub use stack_navigation::stack_navigation_view;
 mod stack_restack;
 mod stack_restore_points;
 pub use stack_restack::{
-    abort_restack, apply_restack, continue_restack, delete_restore_points,
+    abort_restack, apply_restack, continue_restack, delete_restore_points, has_abort_residue,
     list_restore_point_operations, preview_restack, refresh_stack_restore_checkouts,
     restore_stack_backup, skip_restack_node, StackOperationJournal, StackOperationsInFlight,
     StackResolutionKey, StackRestackCancellation, StackRestackContext,
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
-    STACK_RESTACK_CARRY_REF_PREFIX, STACK_RESTACK_MAX_REPLAY_COMMITS,
-    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
-    STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_CANCELLED_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
+    STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
+    STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use stack_restore_points::{
     inspect_stack_restore_point, list_stack_restore_point_refs, StackRestorePointRefs,

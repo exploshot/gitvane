@@ -117,6 +117,7 @@ impl BrowserOpener for RecordingOpener {
 
 struct ScriptedTransport {
     replies: Mutex<VecDeque<Value>>,
+    statuses: Mutex<VecDeque<StatusCode>>,
     repeat: Option<Value>,
     requests: Mutex<Vec<(String, String)>>,
 }
@@ -125,6 +126,17 @@ impl ScriptedTransport {
     fn new(replies: Vec<Value>) -> Arc<Self> {
         Arc::new(Self {
             replies: Mutex::new(replies.into()),
+            statuses: Mutex::new(VecDeque::new()),
+            repeat: None,
+            requests: Mutex::new(Vec::new()),
+        })
+    }
+    fn with_statuses(replies: Vec<Value>, statuses: Vec<StatusCode>) -> Arc<Self> {
+        assert!(!replies.is_empty());
+        assert_eq!(replies.len(), statuses.len());
+        Arc::new(Self {
+            replies: Mutex::new(replies.into()),
+            statuses: Mutex::new(statuses.into()),
             repeat: None,
             requests: Mutex::new(Vec::new()),
         })
@@ -132,6 +144,7 @@ impl ScriptedTransport {
     fn repeating(replies: Vec<Value>, repeat: Value) -> Arc<Self> {
         Arc::new(Self {
             replies: Mutex::new(replies.into()),
+            statuses: Mutex::new(VecDeque::new()),
             repeat: Some(repeat),
             requests: Mutex::new(Vec::new()),
         })
@@ -153,6 +166,7 @@ impl HttpTransport for ScriptedTransport {
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
             .unwrap_or_default();
         self.requests.lock().expect("requests").push((url, body));
+        let status = self.statuses.lock().expect("statuses").pop_front().unwrap_or(StatusCode::OK);
         Box::pin(async move {
             let next = self.replies.lock().expect("replies").pop_front();
             let value = match next.or_else(|| self.repeat.clone()) {
@@ -165,7 +179,7 @@ impl HttpTransport for ScriptedTransport {
                 }
             };
             Ok(HttpResponse {
-                status: StatusCode::OK,
+                status,
                 headers: HeaderMap::new(),
                 body: serde_json::to_vec(&value).unwrap(),
             })
@@ -448,6 +462,47 @@ async fn slow_down_widens_the_documented_poll_interval() {
     let intervals = harness.sleeper.intervals();
     assert_eq!(intervals.len(), 3);
     assert_eq!(intervals, vec![5, 10, 10]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rate_limited_device_polling_backs_off_and_reuses_the_attempt() {
+    let clock = FakeClock::new();
+    let transport = ScriptedTransport::with_statuses(
+        vec![
+            device_authorization(900, 5),
+            Value::Null,
+            json!({ "access_token": REFRESH_TOKEN, "scope": "repo,read:user,read:org" }),
+            github_grant(),
+        ],
+        vec![
+            StatusCode::OK,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::TOO_MANY_REQUESTS,
+            StatusCode::OK,
+        ],
+    );
+    let opener = RecordingOpener::new(false);
+    let sleeper = FakeSleeper::new(&clock, false);
+    let sink = RecordingSink::new();
+    configure();
+    let registry = Arc::new(SignInRegistry::new(
+        Arc::clone(&transport) as Arc<dyn HttpTransport>,
+        Arc::clone(&opener) as Arc<dyn BrowserOpener>,
+        Arc::clone(&sleeper) as Arc<dyn Sleeper>,
+        Arc::clone(&clock) as Arc<dyn Clock>,
+        Arc::clone(&sink) as Arc<dyn SignInSink>,
+    ));
+    let started = registry.begin(ProviderKind::GitHub, ProviderScopeProfile::Full).await.unwrap();
+    let connected = settle(&registry, &started.attempt_id, terminal).await;
+    assert_eq!(connected.state, ProviderSignInState::Connected);
+    assert_eq!(connected.attempt_id, started.attempt_id);
+    assert_eq!(connected.poll_interval_seconds, Some(15));
+    assert_eq!(sleeper.intervals(), vec![5, 10, 15]);
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 4);
+    assert_eq!(sink.completions().len(), 1);
+    assert_eq!(sink.completions()[0].access, ACCESS_TOKEN);
+    assert_eq!(opener.urls(), vec![VERIFICATION_URL.to_owned()]);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

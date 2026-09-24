@@ -372,6 +372,7 @@ impl StackRepository {
                     .cloned()
                     .collect(),
                 native_chain_overrides: Vec::new(),
+                frozen_branches: Vec::new(),
             };
             match validate_stack(&candidate, self) {
                 Ok(validated) => discovery.stacks.push(validated),

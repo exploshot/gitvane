@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode="${1:?expected fast or scale}"
+root="${2:?expected fixture root}"
+binary="${GITVANE_FIXTURE_BIN:?set GITVANE_FIXTURE_BIN to the built git-engine e2e_fixtures binary}"
+
+case "$mode" in
+  fast)
+    test "$#" -eq 2
+    ;;
+  scale)
+    test "$#" -eq 3
+    test -d "$3"
+    ;;
+  *)
+    printf '%s\n' 'expected fast or scale' >&2
+    exit 2
+    ;;
+esac
+
+test -x "$binary"
+mkdir -- "$root"
+"$binary" small "$root/small"
+"$binary" medium "$root/medium"
+if test "$mode" = scale; then
+  "$binary" large "$3" "$root/large.git"
+fi

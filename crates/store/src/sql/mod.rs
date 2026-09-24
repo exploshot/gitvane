@@ -147,8 +147,10 @@ pub use store::{
     confirm_review_draft_submission, count_draft_comments,
     count_pull_requests_matching_filter_for_accounts, current_review_analysis_scope,
     delete_draft_comment, delete_local_pull_request_projection, delete_saved_pr_view,
-    discard_review_draft, fail_pull_request_refresh, find_provider_account,
-    find_provider_account_by_natural_key, find_provider_accounts_by_host, find_provider_repository,
+    discard_review_draft, fail_pull_request_refresh,
+    find_linked_repositories_by_accounts_and_full_path, find_provider_account,
+    find_provider_account_by_natural_key, find_provider_accounts_by_host,
+    find_provider_repositories_by_accounts_and_full_path, find_provider_repository,
     find_provider_repository_by_full_path, find_provider_repository_by_remote_id,
     find_pull_request, find_pull_request_by_provider_repository_and_number,
     find_pull_request_sync_state, find_repository, find_repository_by_canonical_git_dir,
@@ -167,10 +169,11 @@ pub use store::{
     replace_current_review_comparison, review_density, save_review_analysis, save_review_draft,
     seed_default_presets, seed_default_presets_once, set_review_density, set_review_node_expanded,
     snapshot_review_publication, transition_review_draft_state,
-    upsert_local_pull_request_projection, upsert_provider_account, upsert_provider_repository,
-    upsert_pull_request, upsert_repository, upsert_saved_pr_view, upsert_saved_pr_view_for_account,
-    upsert_worktree,
+    upsert_local_pull_request_projection, upsert_provider_account, upsert_pull_request,
+    upsert_saved_pr_view, upsert_saved_pr_view_for_account, upsert_worktree,
 };
+#[cfg(feature = "test-fixtures")]
+pub use store::{upsert_provider_repository, upsert_repository};
 pub use tables::{
     CONDITIONAL_REQUEST_VALIDATOR_TABLE, DRAFT_COMMENT_TABLE, LOCAL_PULL_REQUEST_PROJECTION_TABLE,
     PROVIDER_ACCOUNT_TABLE, PROVIDER_ACCOUNT_TEAM_REFRESH_TABLE, PROVIDER_ACCOUNT_TEAM_TABLE,

@@ -96,8 +96,8 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 28;
-const TYPED_READ_COMMANDS: usize = 24;
+const READ_REGISTRY_COMMANDS: usize = 29;
+const TYPED_READ_COMMANDS: usize = 25;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
@@ -134,7 +134,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 33] = [
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -170,10 +170,14 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
     // see NGG-235: repo_path names the checkout the stack is submitted from.
     "preview_stack_submission",
     "confirm_stack_submission",
+    // see NGG-366: pause and conflict paths must match a registered
+    // worktree and rebase recovery of the admitted repo_path.
+    "resolve_branch_integration_conflicts",
+    "continue_branch_integration_rebase",
+    "abort_branch_integration_rebase",
 ];
-const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 15] = [
+const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 14] = [
     "save_workspace_session",
-    "list_provider_change_requests",
     "get_provider_review",
     "load_provider_review_page",
     "submit_provider_review",
@@ -1542,6 +1546,149 @@ fn every_registered_command_resolves_to_the_module_that_defines_it() {
 }
 
 #[test]
+fn provider_link_sql_write_is_declared_after_git_read_dispatch() {
+    let universe = universe();
+    assert!(universe.registered.len() >= REGISTERED_COMMAND_FLOOR);
+    let (_, command) = universe
+        .commands
+        .get("resolve_repository_provider_link")
+        .expect("provider link command must be registered");
+    let mut command_calls = OrderedReadCalls::default();
+    command_calls.visit_block(command);
+    assert_eq!(
+        command_calls
+            .calls
+            .iter()
+            .filter(|call| *call == "run_repository_identity_operation")
+            .count(),
+        1
+    );
+    assert_eq!(
+        command_calls.calls.iter().filter(|call| *call == "run_persistence_write").count(),
+        1
+    );
+    assert_eq!(
+        command_calls.calls.iter().filter(|call| *call == "resolve_forward_link").count(),
+        1
+    );
+    let git_read = command_calls
+        .calls
+        .iter()
+        .position(|call| call == "run_repository_identity_operation")
+        .expect("git read dispatch must exist");
+    let sql_write = command_calls
+        .calls
+        .iter()
+        .position(|call| call == "run_persistence_write")
+        .expect("SQL write declaration must exist");
+    assert!(git_read < sql_write);
+
+    let core = parse("../crates/gitvane-core/src/repository_provider_links.rs");
+    let functions: BTreeMap<_, _> = core
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            syn::Item::Fn(function) => Some((function.sig.ident.to_string(), function)),
+            _ => None,
+        })
+        .collect();
+    assert!(functions.len() > 2);
+    let forward = functions.get("resolve_forward_link").expect("forward resolver must exist");
+    let writer = functions.get("persist_forward_link").expect("forward writer must exist");
+    let mut forward_calls = OrderedReadCalls::default();
+    forward_calls.visit_block(&forward.block);
+    assert_eq!(
+        forward_calls.calls.iter().filter(|call| *call == "persist_forward_link").count(),
+        1
+    );
+    let mut writer_calls = OrderedReadCalls::default();
+    writer_calls.visit_block(&writer.block);
+    assert_eq!(
+        writer_calls
+            .calls
+            .iter()
+            .filter(|call| *call == "persist_repository_provider_link")
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn provider_link_path_responses_require_repository_scope_admission() {
+    let universe = universe();
+    assert!(universe.registered.len() >= REGISTERED_COMMAND_FLOOR);
+    let source = parse("src/repository_provider_link_commands.rs");
+    let functions = free_functions(&source);
+    struct ReturnedTypes(BTreeSet<String>);
+    impl<'ast> Visit<'ast> for ReturnedTypes {
+        fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
+            if let Some(segment) = ty.path.segments.last() {
+                self.0.insert(segment.ident.to_string());
+            }
+            syn::visit::visit_type_path(self, ty);
+        }
+    }
+    let path_types = path_bearing_types();
+    assert!(path_types.len() >= PATH_BEARING_TYPE_POPULATION_FLOOR);
+    let audited: Vec<_> = functions
+        .iter()
+        .filter(|(name, _)| universe.commands.contains_key(name.as_str()))
+        .filter_map(|(name, function)| {
+            let mut returned = ReturnedTypes(BTreeSet::new());
+            returned.visit_return_type(&function.sig.output);
+            (!returned.0.is_disjoint(&path_types) || name.as_str() == "resolve_local_repository_id")
+                .then_some(name.as_str())
+        })
+        .collect();
+    assert!(!audited.is_empty(), "path-returning provider commands disappeared from the audit");
+    assert!(audited.contains(&"resolve_review_tab_repository"));
+    assert!(audited.contains(&"resolve_local_repository_id"));
+    for command in audited {
+        let implementation = format!("{command}_impl");
+        let (_, body) = &universe.commands[command];
+        assert!(history_call_names(body).contains(&implementation));
+        let implementation = functions.get(&implementation).expect("path resolver must exist");
+        assert!(
+            history_call_names(&implementation.block)
+                .contains("admitted_worktree_for_common_directory"),
+            "{command} can return a path without the admission helper"
+        );
+    }
+    let dispatch = parse(ENDPOINT_DISPATCH_MODULE);
+    let dispatch_functions = free_functions(&dispatch);
+    let wrapper = dispatch_functions
+        .get("admitted_worktree_for_common_directory")
+        .expect("admission wrapper must exist");
+    assert!(history_call_names(&wrapper.block).contains("admitted_worktree_in_scope"));
+    let scoped = dispatch_functions
+        .get("admitted_worktree_in_scope")
+        .expect("scoped admission helper must exist");
+    assert!(history_call_names(&scoped.block).contains("admitted_worktree_for_common_directory"));
+    let scope = parse("../crates/workspace-runtime/src/repository_scope.rs");
+    let admission =
+        impl_method(&scope, "RepositoryScope", "admitted_worktree_for_common_directory");
+    let calls = history_call_names(&admission.block);
+    assert!(calls.contains("admit"));
+    assert!(calls.contains("validate_repository_admission"));
+
+    let dto = parse("../crates/shared-types/src/repository_provider_link.rs");
+    let reverse = dto.items.iter().find_map(|item| match item {
+        syn::Item::Enum(item) if item.ident == "ReverseRepositoryLinkResolution" => Some(item),
+        _ => None,
+    });
+    let reverse = reverse.expect("reverse link DTO must exist");
+    assert!(reverse.variants.len() >= 2);
+    let path_fields: Vec<_> = reverse
+        .variants
+        .iter()
+        .flat_map(|variant| variant.fields.iter())
+        .filter_map(|field| field.ident.as_ref())
+        .filter(|name| is_path_bearing_field_name(&name.to_string()))
+        .collect();
+    assert!(path_fields.is_empty(), "reverse lookup exposes a path before admission");
+}
+
+#[test]
 fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let universe = universe();
     let helpers = engine_helper_names();
@@ -1660,6 +1807,32 @@ fn local_pull_request_commands_reach_their_admitted_wrappers() {
         let calls = EngineScan::of_block(block);
         assert!(calls.calls.contains("run_repository_identity_operation"));
         assert!(calls.dispatches, "{name} must retain the grant chokepoint");
+    }
+}
+
+#[test]
+fn branch_integration_commands_reach_their_admitted_wrappers() {
+    let universe = universe();
+    let expected = [
+        ("preview_branch_integration", "run_repository_identity_operation"),
+        ("list_branch_integration_sessions", "run_repository_identity_operation"),
+        ("list_branch_integration_moved_commits", "run_repository_identity_operation"),
+        ("integrate_branches", "run_repository_stack_mutation"),
+        ("get_branch_integration_conflicts", "run_repository_identity_operation"),
+        ("resolve_branch_integration_conflicts", "run_repository_stack_mutation"),
+        ("continue_branch_integration_merge", "run_repository_stack_mutation"),
+        ("abort_branch_integration_merge", "run_repository_stack_mutation"),
+        ("continue_branch_integration_rebase", "run_repository_stack_mutation"),
+        ("abort_branch_integration_rebase", "run_repository_stack_mutation"),
+        ("undo_branch_integration", "run_repository_stack_mutation"),
+    ];
+    assert!(universe.commands.len() >= REGISTERED_COMMAND_FLOOR);
+    for (name, wrapper) in expected {
+        let (_, block) =
+            universe.commands.get(name).expect("branch integration command registered");
+        let calls = EngineScan::of_block(block);
+        assert!(calls.calls.contains(wrapper), "{name} must use {wrapper}");
+        assert!(calls.dispatches, "{name} must retain the repository grant chokepoint");
     }
 }
 

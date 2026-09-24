@@ -1,4 +1,4 @@
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, StackRejection};
 use shared_types::{
     StackProjectedBase, StackProjectedChain, StackProviderBinding, StackSubmissionLayer,
     StackSubmissionRemoteTip,
@@ -25,6 +25,8 @@ const TOO_MANY_BINDINGS: &str = "stack provider binding count exceeds limit";
 const TOO_MANY_STEPS: &str = "stack operation step count exceeds limit";
 const TOO_MANY_NATIVE_CHAIN_OVERRIDES: &str = "stack native chain override count exceeds limit";
 const DUPLICATE_BRANCH: &str = "stack node branch name is duplicated";
+const UNKNOWN_FROZEN_BRANCH: &str = "stack frozen branch is not a known node";
+const DUPLICATE_FROZEN_BRANCH: &str = "stack frozen branch is duplicated";
 const UNKNOWN_EDGE_CHILD: &str = "stack edge child branch is not a known node";
 const MULTIPLE_PRIMARY_PARENTS: &str = "stack edge child has more than one primary parent";
 const NO_PRIMARY_PARENT: &str = "stack edge child has no primary parent";
@@ -77,6 +79,7 @@ pub struct StackProviderBindingDetails {
     pub provider: StoredProviderKind,
     pub account_id: String,
     pub remote_repository_id: String,
+    pub source_repository_id: Option<String>,
     pub change_request_number: i64,
     pub last_seen_head_oid: CommitOid,
     pub target_branch: String,
@@ -87,6 +90,9 @@ impl StackProviderBindingDetails {
     pub fn validated(&self) -> Result<()> {
         validate_text_field(&self.account_id)?;
         validate_text_field(&self.remote_repository_id)?;
+        if let Some(source_repository_id) = &self.source_repository_id {
+            validate_text_field(source_repository_id)?;
+        }
         validate_text_field(&self.target_branch)?;
         if self.change_request_number <= 0 {
             return Err(Error::Validation {
@@ -148,6 +154,7 @@ pub struct StackRecord {
     pub nodes: Vec<StackNodeRecord>,
     pub edges: Vec<StackEdgeRecord>,
     pub native_chain_overrides: Vec<StackNativeChainOverrideRecord>,
+    pub frozen_branches: Vec<String>,
     pub created_at_unix_ms: i64,
     pub updated_at_unix_ms: i64,
 }
@@ -225,6 +232,21 @@ impl StackRecord {
             });
         }
 
+        let mut frozen_branches = std::collections::HashSet::new();
+        for branch_name in &self.frozen_branches {
+            validate_text_field(branch_name)?;
+            if !seen_branches.contains(branch_name.as_str()) {
+                return Err(Error::Validation {
+                    reason: format!("{UNKNOWN_FROZEN_BRANCH}: {branch_name}"),
+                });
+            }
+            if !frozen_branches.insert(branch_name.as_str()) {
+                return Err(Error::Validation {
+                    reason: format!("{DUPLICATE_FROZEN_BRANCH}: {branch_name}"),
+                });
+            }
+        }
+
         let mut primary_parent_seen = std::collections::HashSet::with_capacity(self.edges.len());
         let mut children_with_edges = std::collections::HashSet::with_capacity(self.edges.len());
         for edge in &self.edges {
@@ -235,6 +257,16 @@ impl StackRecord {
             if !seen_branches.contains(edge.child_branch.as_str()) {
                 return Err(Error::Validation {
                     reason: format!("{UNKNOWN_EDGE_CHILD}: {}", edge.child_branch),
+                });
+            }
+            if edge.parent_branch != self.trunk_branch
+                && !seen_branches.contains(edge.parent_branch.as_str())
+            {
+                return Err(Error::Stack {
+                    reason: StackRejection::DanglingParent {
+                        branch_name: edge.child_branch.clone(),
+                        parent_branch: edge.parent_branch.clone(),
+                    },
                 });
             }
             children_with_edges.insert(edge.child_branch.as_str());

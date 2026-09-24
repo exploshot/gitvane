@@ -13,6 +13,8 @@ import type {
   PrInboxRow,
   PrInboxStaleReason,
   PrInboxSyncSummary,
+  PrTeamMembershipStatus,
+  PrTeamMembershipUnavailableReason,
   PrQueryState,
   PrReviewDecision,
   Result,
@@ -49,6 +51,10 @@ export class PullRequestInboxApiError extends Error {
 const PULL_REQUEST_STATES = { open: true, merged: true, closed: true, locked: true } as const satisfies Record<PrQueryState, true>
 const REVIEW_DECISIONS = { approved: true, changesRequested: true, reviewRequired: true } as const satisfies Record<PrReviewDecision, true>
 const SAVED_FILTER_ORIGINS = { preset: true, custom: true } as const satisfies Record<SavedPrViewOrigin, true>
+const TEAM_UNAVAILABLE_REASONS = {
+  unsupportedProvider: true, endpointUnavailable: true, credentialNotAuthorized: true,
+  teamLimitExceeded: true, invalidTeamResponse: true,
+} as const satisfies Record<PrTeamMembershipUnavailableReason, true>
 
 type Fields = Record<string, unknown>
 
@@ -123,7 +129,19 @@ function isStaleReason(value: unknown): value is PrInboxStaleReason {
 function isAccountStatus(value: unknown): value is PrInboxAccountStatus {
   return fields(value) && text(value.connectionId) && optionalText(value.providerAccountId)
     && (value.bucket === null || isBucket(value.bucket)) && isAccountState(value.state)
-    && optionalInteger(value.lastCompleteAt)
+    && optionalInteger(value.lastCompleteAt) && isTeamMembership(value.teamMembership)
+}
+
+function isTeamMembership(value: unknown): value is PrTeamMembershipStatus | null {
+  if (value === null) return true
+  if (!fields(value)) return false
+  switch (value.kind) {
+    case 'refreshed': return count(value.teams)
+    case 'current': return count(value.teams) && integer(value.refreshedAt)
+    case 'refreshFailed': return text(value.detail)
+    case 'unavailable': return member(TEAM_UNAVAILABLE_REASONS, value.reason)
+    default: return false
+  }
 }
 
 function isAccountStatuses(value: unknown): value is PrInboxAccountStatus[] {

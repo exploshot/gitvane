@@ -11,9 +11,9 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackPauseReason, StackResolutionTier};
 
 use super::refs::{
-    base_ref, branch_ref, carry_ref, delete_ref, delete_repause_intent, mark_repause_picked,
-    pick_ref, ref_tip, repause_intent, repause_picked, secondary_ref, write_pause_site,
-    write_repause_intent, PauseRefs,
+    base_ref, branch_ref, cancelled_ref, carry_ref, delete_ref, delete_repause_intent,
+    mark_repause_picked, pick_ref, ref_tip, repause_intent, repause_picked, secondary_ref,
+    write_pause_site, write_repause_intent, PauseRefs,
 };
 use super::replay::{
     commit_like, conflicted_paths, is_join_merge, line_commits, merge_commit_like, recovered_halt,
@@ -66,6 +66,23 @@ impl PauseSite {
             .to_str()
             .map(str::to_string)
             .ok_or_else(|| Error::Validation { reason: PAUSE_PATH_NOT_UTF8.to_string() })
+    }
+}
+
+pub(super) fn residue_present(
+    repository: &Repository,
+    worktree_root: &Path,
+    operation_id: &StackOperationId,
+    branch_name: &str,
+) -> Result<bool, Error> {
+    let site = PauseSite::new(worktree_root, operation_id, branch_name);
+    if path_occupied(&site.path)? || ref_tip(repository, &branch_ref(&site.name))?.is_some() {
+        return Ok(true);
+    }
+    match repository.find_worktree(&site.name) {
+        Ok(_) => Ok(true),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
+        Err(err) => Err(git_err(OPERATION, err)),
     }
 }
 
@@ -445,6 +462,7 @@ pub(super) fn remove(
         fs::remove_dir_all(&site.path).map_err(fs_err)?;
     }
     delete_ref(repository, &branch_ref(&site.name))?;
+    delete_ref(repository, &cancelled_ref(operation_id, branch_name))?;
     delete_ref(repository, &carry_ref(operation_id, branch_name))?;
     delete_ref(repository, &pick_ref(operation_id, branch_name))?;
     delete_ref(repository, &base_ref(operation_id, branch_name))?;

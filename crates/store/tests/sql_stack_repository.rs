@@ -21,6 +21,7 @@ fn binding() -> StackProviderBindingDetails {
         provider: StoredProviderKind::GitHub,
         account_id: "acct-1".to_string(),
         remote_repository_id: "repo-1".to_string(),
+        source_repository_id: None,
         change_request_number: 42,
         last_seen_head_oid: seeded_oid("04"),
         target_branch: "main".to_string(),
@@ -88,7 +89,9 @@ fn writing_and_loading_a_dag_round_trips_every_field() {
     let mut base = stack_node("base", "01");
     base.provider_binding = None;
     let mut left = stack_node("left", "02");
-    left.provider_binding = Some(binding());
+    let mut fork_binding = binding();
+    fork_binding.source_repository_id = Some("fork-1".to_string());
+    left.provider_binding = Some(fork_binding);
     let right = stack_node("right", "03");
 
     let mut record = stack(
@@ -98,6 +101,7 @@ fn writing_and_loading_a_dag_round_trips_every_field() {
         vec![stack_edge("left", "base", true), stack_edge("right", "base", true)],
     );
     record.native_chain_overrides = vec![stack_native_chain_override("left", "right")];
+    record.frozen_branches = vec!["left".to_string()];
 
     store::write_stack(&mut connection, &record).expect("stack written");
     let mut loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
@@ -120,6 +124,7 @@ fn writing_and_loading_a_dag_round_trips_every_field() {
     let mut expected_overrides = record.native_chain_overrides.clone();
     expected_overrides.sort_by(|a, b| a.fork_branch.cmp(&b.fork_branch));
     assert_eq!(loaded.native_chain_overrides, expected_overrides);
+    assert_eq!(loaded.frozen_branches, record.frozen_branches);
 
     assert_eq!(loaded.id, record.id);
     assert_eq!(loaded.repository_identity, record.repository_identity);
@@ -280,6 +285,46 @@ fn an_edge_referencing_an_unknown_child_branch_or_a_duplicate_branch_name_is_rej
     assert!(store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
         .expect("read after rejected writes")
         .is_none());
+}
+
+#[test]
+fn a_stack_parent_must_be_a_node_or_the_trunk() {
+    let directory = scratch();
+    let mut connection = open_in(directory.path());
+    let valid = stack(
+        STACK_ID,
+        STACK_REPOSITORY_IDENTITY,
+        vec![stack_node("feature", "01")],
+        vec![stack_edge("feature", "main", true)],
+    );
+    store::write_stack(&mut connection, &valid).expect("trunk parent accepted");
+    let before = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("stack read")
+        .expect("stack present");
+    assert!(!before.edges.is_empty());
+    assert_eq!(before, valid);
+
+    let mut invalid_primary = valid.clone();
+    invalid_primary.edges[0].parent_branch = "missing".to_string();
+    assert!(matches!(
+        store::write_stack(&mut connection, &invalid_primary),
+        Err(Error::Stack {
+            reason: StackRejection::DanglingParent { branch_name, parent_branch }
+        }) if branch_name == "feature" && parent_branch == "missing"
+    ));
+
+    let mut invalid_secondary = valid.clone();
+    invalid_secondary.edges.push(stack_edge("feature", "missing", false));
+    assert!(matches!(
+        store::write_stack(&mut connection, &invalid_secondary),
+        Err(Error::Stack {
+            reason: StackRejection::DanglingParent { branch_name, parent_branch }
+        }) if branch_name == "feature" && parent_branch == "missing"
+    ));
+    let loaded = store::load_stack(&mut connection, STACK_ID, STACK_REPOSITORY_IDENTITY)
+        .expect("stack read")
+        .expect("stack present");
+    assert_eq!(loaded, before);
 }
 
 #[test]

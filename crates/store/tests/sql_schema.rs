@@ -14,8 +14,9 @@ use store::sql_schema::{
     repository, repository_provider_link, review_analysis, review_analysis_configured_teammate,
     review_analysis_node_expansion, review_analysis_settings, review_draft, review_mark,
     review_mark_head, saved_pr_inbox_filter, saved_pr_view, saved_pr_view_preset_seed, stack,
-    stack_edge, stack_import, stack_native_chain_override, stack_node, stack_operation,
-    stack_operation_step, stack_provider_binding, stack_recorded_resolution, worktree,
+    stack_edge, stack_frozen_branch, stack_import, stack_native_chain_override, stack_node,
+    stack_operation, stack_operation_step, stack_provider_binding, stack_recorded_resolution,
+    worktree,
 };
 use store::SQL_TABLE_NAMES;
 
@@ -656,13 +657,14 @@ fn every_declared_column_survives_the_applied_migrations() {
             stack_provider_binding::provider,
             stack_provider_binding::account_id,
             stack_provider_binding::remote_repository_id,
+            stack_provider_binding::source_repository_id,
             stack_provider_binding::change_request_number,
             stack_provider_binding::last_seen_head_oid,
             stack_provider_binding::target_branch,
             stack_provider_binding::state,
         ))
         .limit(ZERO_ROWS)
-        .load::<(String, String, String, String, String, i64, String, String, String)>(
+        .load::<(String, String, String, String, String, Option<String>, i64, String, String, String)>(
             &mut connection,
         )
         .expect("stack provider binding projection");
@@ -731,6 +733,14 @@ fn every_declared_column_survives_the_applied_migrations() {
         .load::<(String, String, String)>(&mut connection)
         .expect("stack native chain override projection");
     assert!(stack_native_chain_overrides.is_empty());
+    covered += 1;
+
+    let stack_frozen_branches = stack_frozen_branch::table
+        .select((stack_frozen_branch::stack_id, stack_frozen_branch::branch_name))
+        .limit(ZERO_ROWS)
+        .load::<(String, String)>(&mut connection)
+        .expect("stack frozen branch projection");
+    assert!(stack_frozen_branches.is_empty());
     covered += 1;
 
     let advisory_corpus_pointers = advisory_corpus_pointer::table

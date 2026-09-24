@@ -41,7 +41,7 @@ fn new_journal(
     Box::new(SqlStackOperationJournal::new(store, identity))
 }
 
-static STACK_SERVICES: StackServices = StackServices {
+pub(crate) static STACK_SERVICES: StackServices = StackServices {
     stack_import_record_for,
     stack_to_stored,
     stack_with_import_to_dto,
@@ -327,19 +327,29 @@ pub async fn list_recoverable_stack_operations_impl(
     store: &store::SqlStore,
     repo_path: String,
 ) -> Result<Vec<StackOperation>, IpcError> {
+    let dispatch_path = repo_path.clone();
     let identity_path = dispatch::run_repository_identity_operation(
         repo_path,
         GitOperationKind::Read,
         move |identity_path| -> shared_errors::Result<PathBuf> { Ok(identity_path) },
     )
     .await?;
-    gitvane_core::stack_commands::list_recoverable_stack_operations_impl(
-        &STACK_SERVICES,
-        store,
-        identity_path,
-    )
+    let candidates =
+        gitvane_core::stack_commands::list_recoverable_stack_operation_candidates_impl(
+            &STACK_SERVICES,
+            store,
+            identity_path,
+        )
+        .await
+        .map_err(stack_read_error)?;
+    let working_directory = PathBuf::from(&dispatch_path);
+    dispatch::run_repository_operation(dispatch_path, GitOperationKind::Read, move || {
+        gitvane_core::stack_commands::filter_recoverable_stack_operations_impl(
+            &working_directory,
+            candidates,
+        )
+    })
     .await
-    .map_err(stack_read_error)
 }
 
 pub async fn list_stack_restore_points_impl(

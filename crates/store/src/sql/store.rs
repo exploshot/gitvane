@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use diesel::prelude::*;
 use shared_errors::{Error, Result, SavedPrViewRejection};
 use shared_types::{
@@ -39,19 +41,23 @@ use crate::sql::repositories::saved_pr_view::SavedPrViewRepository;
 use crate::sql::repositories::worktree::WorktreeRepository;
 use crate::sql::tables::{
     DRAFT_COMMENT_TABLE, LOCAL_PULL_REQUEST_PROJECTION_TABLE, PROVIDER_ACCOUNT_TABLE,
-    PROVIDER_REPOSITORY_TABLE, PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE,
-    REPOSITORY_PROVIDER_LINK_TABLE, REPOSITORY_TABLE, REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE,
-    REVIEW_ANALYSIS_NODE_EXPANSION_TABLE, REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE,
-    REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE, WORKTREE_TABLE,
+    PULL_REQUEST_SYNC_STATE_TABLE, PULL_REQUEST_TABLE, REPOSITORY_PROVIDER_LINK_TABLE,
+    REVIEW_ANALYSIS_CONFIGURED_TEAMMATE_TABLE, REVIEW_ANALYSIS_NODE_EXPANSION_TABLE,
+    REVIEW_ANALYSIS_SETTINGS_TABLE, REVIEW_ANALYSIS_TABLE, REVIEW_DRAFT_TABLE, SAVED_PR_VIEW_TABLE,
+    WORKTREE_TABLE,
 };
+#[cfg(feature = "test-fixtures")]
+use crate::sql::tables::{PROVIDER_REPOSITORY_TABLE, REPOSITORY_TABLE};
 use crate::sql::types::{
     AnchorState, CommitOid, LocalDirectoryPath, ProviderHost, PullRequestSyncFailure, RecordId,
     ReviewDraftState, StoredProviderKind,
 };
 
+#[cfg(feature = "test-fixtures")]
 const UPSERT_REPOSITORY_OPERATION: &str = "store_upsert_repository";
 const UPSERT_WORKTREE_OPERATION: &str = "store_upsert_worktree";
 const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
+#[cfg(feature = "test-fixtures")]
 const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
 const UPSERT_PULL_REQUEST_OPERATION: &str = "store_upsert_pull_request";
@@ -81,6 +87,8 @@ const UPSERT_LOCAL_PULL_REQUEST_PROJECTION_OPERATION: &str =
     "store_upsert_local_pull_request_projection";
 const DELETE_LOCAL_PULL_REQUEST_PROJECTION_OPERATION: &str =
     "store_delete_local_pull_request_projection";
+const AMBIGUOUS_PROVIDER_REPOSITORY_PATH: &str =
+    "provider repository path matches multiple rows in one account";
 
 pub fn upsert_local_pull_request_projection(
     connection: &mut SqliteConnection,
@@ -269,6 +277,7 @@ pub fn set_review_node_expanded(
     )
 }
 
+#[cfg(feature = "test-fixtures")]
 pub fn upsert_repository(
     connection: &mut SqliteConnection,
     record: &RepositoryRecord,
@@ -367,6 +376,7 @@ pub fn find_provider_account_by_natural_key(
     )
 }
 
+#[cfg(feature = "test-fixtures")]
 pub fn upsert_provider_repository(
     connection: &mut SqliteConnection,
     record: &ProviderRepositoryRecord,
@@ -398,6 +408,52 @@ pub fn find_provider_repository_by_full_path(
         provider_account_id,
         full_path,
     )
+}
+
+pub fn find_provider_repositories_by_accounts_and_full_path(
+    connection: &mut SqliteConnection,
+    provider_account_ids: &[RecordId],
+    full_path: &str,
+) -> Result<Vec<ProviderRepositoryRecord>> {
+    ProviderRepositoryRepository::find_by_accounts_and_full_path(
+        connection,
+        provider_account_ids,
+        full_path,
+    )
+}
+
+pub fn find_linked_repositories_by_accounts_and_full_path(
+    connection: &mut SqliteConnection,
+    provider_account_ids: &[RecordId],
+    full_path: &str,
+) -> Result<Vec<(ProviderRepositoryRecord, RepositoryProviderLinkRecord, Option<RepositoryRecord>)>>
+{
+    let provider_repositories = find_provider_repositories_by_accounts_and_full_path(
+        connection,
+        provider_account_ids,
+        full_path,
+    )?;
+    let mut matched_accounts = HashSet::new();
+    for provider_repository in &provider_repositories {
+        if !matched_accounts.insert(&provider_repository.provider_account_id) {
+            return Err(Error::Validation {
+                reason: AMBIGUOUS_PROVIDER_REPOSITORY_PATH.to_string(),
+            });
+        }
+    }
+    let mut linked = Vec::new();
+    for provider_repository in provider_repositories {
+        let Some(link) = find_repository_provider_link_by_provider_repository(
+            connection,
+            &provider_repository.id,
+        )?
+        else {
+            continue;
+        };
+        let local_repository = find_repository(connection, &link.local_repository_id)?;
+        linked.push((provider_repository, link, local_repository));
+    }
+    Ok(linked)
 }
 
 pub fn find_provider_repository_by_remote_id(

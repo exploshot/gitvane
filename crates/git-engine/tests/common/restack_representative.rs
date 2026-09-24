@@ -164,6 +164,7 @@ fn simple_case(fixture: BareRemoteFixture, history: History) -> Case {
             primary: true,
         }],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let ancestry = StackRepository::open(
         repo.workdir().unwrap().to_str().unwrap(),

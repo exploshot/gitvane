@@ -1,4 +1,6 @@
+mod branch_integration;
 mod branch_upstream;
+pub use branch_integration::BranchIntegrationRejection;
 pub use branch_upstream::BranchUpstreamRejection;
 pub mod account_registry;
 pub mod branch_hygiene;
@@ -82,6 +84,8 @@ pub enum DispatchPhase {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("branch integration refused: {reason}")]
+    BranchIntegration { reason: BranchIntegrationRejection },
     #[error("{source}")]
     Dispatch {
         phase: DispatchPhase,
@@ -102,6 +106,8 @@ pub enum Error {
     AccountRegistry { reason: AccountRegistryRejection },
     #[error("no gitvane daemon artifact is packaged for this build")]
     RemoteDaemonArtifactUnavailable,
+    #[error("remote watcher failed after {attempts} attempts")]
+    RemoteWatchRetriesExhausted { attempts: u32 },
     #[error("repository {operation} failed: {detail}")]
     Repo { operation: &'static str, path: Option<PathBuf>, detail: String },
 
@@ -110,6 +116,9 @@ pub enum Error {
 
     #[error("diff parse failed: {detail}")]
     Diff { detail: String },
+
+    #[error("worktree WIP and target revision have unrelated histories")]
+    WorktreeWipUnrelatedHistories,
 
     #[error("staging operation '{operation}' failed: {detail}")]
     Staging { operation: &'static str, detail: String },

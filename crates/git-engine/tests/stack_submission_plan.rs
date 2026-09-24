@@ -65,6 +65,7 @@ fn binding(number: u64) -> StackProviderBinding {
         provider: ProviderKind::GitHub,
         account_id: ACCOUNT.to_string(),
         remote_repository_id: REPOSITORY.to_string(),
+        source_repository_id: None,
         change_request_number: number,
         last_seen_head_oid: oid(number as u8),
         target_branch: MAIN.to_string(),
@@ -109,6 +110,7 @@ fn candidate(identity: &str) -> Stack {
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 

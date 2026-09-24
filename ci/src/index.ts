@@ -1,10 +1,16 @@
-import { Container, Directory, File, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
+import { Container, Directory, File, Secret, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { AUTO_SIZING, sizeGate, type EngineCapacity } from './resource-sizing.js'
 import { VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
+const E2E_SOURCE = 'tools/e2e'
+const E2E_CA_PATH = '/run/secrets/incus-ca.pem'
+const E2E_CERT_PATH = '/run/secrets/incus-client.crt'
+const E2E_KEY_PATH = '/run/secrets/incus-client.key'
+const E2E_PUBLIC_KEY_PATH = '/run/gitvane/e2e.pub'
+const E2E_INCUS_PROJECT = 'default'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
 const RUST_IMAGE = 'rust:1.98-bookworm'
 const CLI_MACOS_TARGET = 'aarch64-apple-darwin'
@@ -44,7 +50,7 @@ const HOOK_TESTS = '.claude/hooks/tests'
 const discoveryProbe = (root: string, subject: string) =>
   `import unittest; suite = unittest.defaultTestLoader.discover('${root}'); ` +
   `assert suite.countTestCases() > 0, 'no ${subject} tests discovered'`
-const CI_TEST_SOURCE = ['.claude/hooks/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
+const CI_TEST_SOURCE = ['.claude/hooks/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lanes.ts', 'ci/src/verify-lane-names.ts', 'ci/tests/**', 'tools/e2e/**', 'tools/ci/daemon_bundle.py', 'tools/ci/gate.py', 'tools/ci/lane_population.py', 'crates/daemon/tests/ssh_owned_process.rs', 'Makefile', 'eslint.config.js', 'tsconfig.json', 'vite.config.ts']
 const SOURCE_FILTER_PROBE = '/source-filter-probe'
 const SOURCE_FILTER_PATHS = ['src/control.ts', 'tools/youtrack/yt', '.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py', '.claude/hooks/session-start.sh', '.claude/briefs/control.md', '.claude/worktrees/agent-probe/src/types/generated/bindings.ts', '.claude/worktrees/agent-probe/tools/agent-queue/web/broken.test.mjs', '.claude/worktrees/agent-probe/.git']
 const SOURCE_IGNORE = ['.DS_Store', '**/.DS_Store', '.claude/worktrees', '.claude/worktrees/**', '.git', '.direnv', '**/target', '**/node_modules', '**/__pycache__', '**/.pnpm-store', '**/dist', '**/.next', '**/.vinext', '**/.wrangler', '**/*.tsbuildinfo', '.env*', '.gate.*']
@@ -76,6 +82,8 @@ const DAEMON_RELEASE_CACHE = 'rust-1.98-release'
 const DAEMON_LINT_CACHE = 'rust-1.98-clippy'
 const REMOTE_LIVE_PACKAGE = 'providers-remote'
 const REMOTE_LIVE_COMPILER_ARTIFACT = 'compiler-artifact'
+const E2E_FIXTURE_PACKAGE = 'git-engine'
+const E2E_FIXTURE_BINARY = 'e2e_fixtures'
 const LANE_POPULATION = ['python3', '/src/tools/ci/lane_population.py']
 const LANE_POPULATION_HEADERS = 'headers'
 const LANE_POPULATION_GATED = 'gated'
@@ -106,6 +114,40 @@ function remoteLiveTestExecutablePath(buildLog: string, testName: string): strin
 
 @object()
 export class Ci {
+
+  @func()
+  async e2eDockerDriver(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<string> {
+    return source.directory(E2E_SOURCE).dockerBuild()
+      .withFile('/ssh_smoke.py', source.file(`${E2E_SOURCE}/ssh_smoke.py`))
+      .withExec(['python3', '/ssh_smoke.py'])
+      .stdout()
+  }
+
+  @func()
+  async e2eIncusDriver(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    endpoint: string,
+    publicKey: File,
+    ca: Secret,
+    certificate: Secret,
+    key: Secret,
+    project: string = E2E_INCUS_PROJECT,
+  ): Promise<string> {
+    if (!/^https:\/\/[^/]+$/.test(endpoint)) throw new Error('Incus endpoint must be an HTTPS origin')
+    return dag.container().from(YOUTRACK_IMAGE)
+      .withFile('/driver.py', source.file(`${E2E_SOURCE}/drivers.py`))
+      .withMountedFile(E2E_PUBLIC_KEY_PATH, publicKey)
+      .withMountedSecret(E2E_CA_PATH, ca)
+      .withMountedSecret(E2E_CERT_PATH, certificate)
+      .withMountedSecret(E2E_KEY_PATH, key)
+      .withExec([
+        'python3', '/driver.py', 'incus', '--public-key', E2E_PUBLIC_KEY_PATH,
+        '--incus-endpoint', endpoint, '--incus-ca', E2E_CA_PATH,
+        '--incus-cert', E2E_CERT_PATH, '--incus-key', E2E_KEY_PATH,
+        '--incus-project', project,
+      ])
+      .stdout()
+  }
 
   private async engineCapacity(source: Directory, runId: string = ''): Promise<EngineCapacity> {
     const probeRunId = `${runId}-${Date.now()}-${Math.random()}`
@@ -186,6 +228,14 @@ export class Ci {
     const bundle = builder.withExec(['install', '-D', executablePath, bundlePath])
     await bundle.sync()
     return bundle.file(bundlePath)
+  }
+
+  @func()
+  async e2eFixtureBin(@argument({ ignore: SOURCE_IGNORE }) source: Directory): Promise<File> {
+    const builder = this.rustToolchainContainer(source, await this.probedCargoJobs(source))
+      .withExec([...CARGO_SNAPSHOT, 'build', '--locked', '-p', E2E_FIXTURE_PACKAGE, '--bin', E2E_FIXTURE_BINARY])
+      .withExec(['install', '-D', `target/debug/${E2E_FIXTURE_BINARY}`, `/e2e-output/${E2E_FIXTURE_BINARY}`])
+    return builder.file(`/e2e-output/${E2E_FIXTURE_BINARY}`)
   }
 
   @func()
@@ -647,6 +697,7 @@ export class Ci {
     )
       .withExec(['node', '--experimental-strip-types', '--test', 'ci/tests/verify-lanes.test.mjs', 'ci/tests/resource-sizing.test.mjs'])
       .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('ci/tests'); assert suite.countTestCases() > 0, 'no CI tests discovered'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
+      .withExec(['python3', '-c', "import unittest; suite = unittest.defaultTestLoader.discover('tools/e2e/tests'); assert suite.countTestCases() >= 8, 'missing E2E driver tests'; result = unittest.TextTestRunner(verbosity=2).run(suite); raise SystemExit(not result.wasSuccessful())"])
       .stdout()
   }
 

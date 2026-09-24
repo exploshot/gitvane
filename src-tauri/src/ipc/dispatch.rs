@@ -8,6 +8,7 @@ pub use jobs::{GitScheduler, JobContext, MutationInterruption, SchedulerLimits};
 use serde::Serialize;
 use shared_types::endpoint::{parse_repository_endpoint, REMOTE_SCHEME};
 use shared_types::{JobCancelRequest, JobId, JobProgress, RepositoryEndpoint, RepositoryIdentity};
+use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 use workspace_runtime::repository_scope::RepositoryAdmission;
@@ -62,32 +63,7 @@ fn admitted_worktree_in_scope(
     scope: &RepositoryScope,
     common_directory: &Path,
 ) -> shared_errors::Result<PathBuf> {
-    let mut entries = scope.list()?;
-    entries.sort_by(|(_, left), (_, right)| left.canonical.cmp(&right.canonical));
-    let mut unreadable_grant = None;
-    for (_, entry) in entries {
-        let admission = match scope.admit(&entry.canonical) {
-            Ok(admission) => admission,
-            Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
-            Err(error) => {
-                unreadable_grant.get_or_insert(error);
-                continue;
-            }
-        };
-        if admission.common() == common_directory {
-            match scope.validate_repository_admission(&admission) {
-                Ok(()) => return Ok(admission.local().to_path_buf()),
-                Err(shared_errors::Error::RepositoryNotInSession { .. }) => continue,
-                Err(error) => return Err(error),
-            }
-        }
-    }
-    match unreadable_grant {
-        Some(error) => Err(error),
-        None => Err(shared_errors::Error::RepositoryNotInSession {
-            path: Some(common_directory.to_path_buf()),
-        }),
-    }
+    scope.admitted_worktree_for_common_directory(common_directory)
 }
 
 fn log_scope_result<T>(path: &Path, result: shared_errors::Result<T>) -> shared_errors::Result<T> {
@@ -114,6 +90,12 @@ where
 {
     require_read_kind(kind)?;
     scheduler().run(kind, None, None, move |_| operation()).await
+}
+
+pub async fn run_persistence_write<T>(
+    operation: impl Future<Output = shared_errors::Result<T>>,
+) -> Result<T, IpcError> {
+    operation.await.map_err(IpcError::from)
 }
 
 #[derive(Serialize)]

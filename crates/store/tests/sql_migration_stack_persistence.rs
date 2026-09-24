@@ -7,9 +7,9 @@ use diesel_migrations::MigrationHarness;
 use store::{StackProviderBindingDetails, StoredProviderKind, StoredProviderRequestState};
 
 use crate::sql_support::{
-    added_names, apply_next_migration, catalog, open_before_durable, revert_after, revert_through,
-    scratch, seeded_oid, stack, stack_edge, stack_import_record, stack_node, stack_operation,
-    user_table_names, STACK_REPOSITORY_IDENTITY,
+    added_names, apply_next_migration, catalog, open_before_durable, open_in, revert_after,
+    revert_through, scratch, seed_historical_stack, seeded_oid, stack, stack_edge,
+    stack_import_record, stack_node, stack_operation, user_table_names, STACK_REPOSITORY_IDENTITY,
 };
 
 const STACK_VERSION: &str = "00000000000019";
@@ -40,6 +40,9 @@ const STACK_OPERATION_STACK_ID_INDEX: &str = "stack_operation_stack_id";
 const STACK_INSERT: &str = "INSERT INTO stack \
      (id, repository_identity, trunk_branch, schema_version, provenance, discovered_provider, \
       created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
+const HISTORICAL_OPERATION_INSERT: &str = "INSERT INTO stack_operation \
+     (id, stack_id, repository_identity, kind, state, created_at, updated_at) \
+     VALUES ($1, $2, $3, 'restack', 'completed', 0, 0)";
 const STACK_EDGE_INSERT: &str = "INSERT INTO stack_edge \
      (stack_id, child_branch, parent_branch, fork_oid, is_primary) VALUES ($1, $2, $3, $4, $5)";
 
@@ -87,6 +90,19 @@ fn insert_stack_edge_row(
 
 fn seeded_oid_hex() -> String {
     "40".repeat(20)
+}
+
+fn cascade_binding() -> StackProviderBindingDetails {
+    StackProviderBindingDetails {
+        provider: StoredProviderKind::GitHub,
+        account_id: "acct-cascade".to_string(),
+        remote_repository_id: "repo-cascade".to_string(),
+        source_repository_id: None,
+        change_request_number: 7,
+        last_seen_head_oid: seeded_oid("06"),
+        target_branch: "main".to_string(),
+        state: StoredProviderRequestState::Open,
+    }
 }
 
 #[test]
@@ -138,7 +154,7 @@ fn the_stack_table_rejects_an_empty_id_and_a_provenance_discovered_provider_mism
 #[test]
 fn the_stack_edge_table_rejects_a_self_referential_edge_and_a_second_primary_parent() {
     let directory = scratch();
-    let mut connection = open_before_durable(directory.path());
+    let mut connection = open_in(directory.path());
     let record = stack(
         "stack-edges",
         STACK_REPOSITORY_IDENTITY,
@@ -165,23 +181,11 @@ fn the_stack_edge_table_rejects_a_self_referential_edge_and_a_second_primary_par
     );
 }
 
-fn cascade_binding() -> StackProviderBindingDetails {
-    StackProviderBindingDetails {
-        provider: StoredProviderKind::GitHub,
-        account_id: "acct-cascade".to_string(),
-        remote_repository_id: "repo-cascade".to_string(),
-        change_request_number: 7,
-        last_seen_head_oid: seeded_oid("06"),
-        target_branch: "main".to_string(),
-        state: StoredProviderRequestState::Open,
-    }
-}
-
 #[test]
 fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_reverting_drops_tables(
 ) {
     let directory = scratch();
-    let mut connection = open_before_durable(directory.path());
+    let mut connection = open_in(directory.path());
     let mut feature = stack_node("feature", "02");
     feature.provider_binding = Some(cascade_binding());
     let mut record = stack(
@@ -262,13 +266,14 @@ fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_rev
             .expect("import count after delete"),
         0
     );
-    assert!(store::load_stack_with_import(
-        &mut connection,
-        "stack-cascade",
-        STACK_REPOSITORY_IDENTITY
-    )
-    .expect("load after delete")
-    .is_none());
+    assert_eq!(
+        store::sql_schema::stack::table
+            .filter(store::sql_schema::stack::id.eq("stack-cascade"))
+            .count()
+            .get_result::<i64>(&mut connection)
+            .expect("stack count after delete"),
+        0
+    );
     assert_eq!(
         store::sql_schema::stack_operation::table
             .filter(store::sql_schema::stack_operation::id.eq(&operation.id))
@@ -278,11 +283,34 @@ fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_rev
         1
     );
 
-    revert_after(&mut connection, STACK_VERSION);
-    let seeded = user_table_names(&mut connection);
+    // see NGG-394: migration 24 refuses a downgrade, so the revert of the
+    // stack tables runs on a database that predates it.
+    let historical_directory = scratch();
+    let mut historical = open_before_durable(historical_directory.path());
+    seed_historical_stack(&mut historical, "stack-cascade", STACK_REPOSITORY_IDENTITY);
+    let binding_oid = seeded_oid("06");
+    let historical_binding = diesel::sql_query(
+        "INSERT INTO stack_provider_binding (stack_id, branch_name, provider, account_id, \
+         remote_repository_id, change_request_number, last_seen_head_oid, target_branch, state) \
+         VALUES ('stack-cascade', 'feature', 'github', 'acct-cascade', 'repo-cascade', 7, ?, \
+         'main', 'open')",
+    )
+    .bind::<diesel::sql_types::Text, _>(binding_oid.as_str())
+    .execute(&mut historical)
+    .expect("historical binding written");
+    assert_eq!(historical_binding, 1);
+    let journaled = diesel::sql_query(HISTORICAL_OPERATION_INSERT)
+        .bind::<diesel::sql_types::Text, _>(operation.id.as_str())
+        .bind::<diesel::sql_types::Text, _>("stack-cascade")
+        .bind::<diesel::sql_types::Text, _>(STACK_REPOSITORY_IDENTITY)
+        .execute(&mut historical)
+        .expect("historical operation journaled");
+    assert_eq!(journaled, 1);
+    revert_after(&mut historical, STACK_VERSION);
+    let seeded = user_table_names(&mut historical);
     assert!(MIGRATION_TABLES.iter().all(|table| seeded.iter().any(|name| name == table)));
-    connection.revert_last_migration(store::MIGRATIONS).expect("revert stack migration");
-    let reverted = user_table_names(&mut connection);
+    historical.revert_last_migration(store::MIGRATIONS).expect("revert stack migration");
+    let reverted = user_table_names(&mut historical);
     assert_eq!(reverted.len() + MIGRATION_TABLES.len(), seeded.len());
     assert!(!reverted.iter().any(|name| MIGRATION_TABLES.contains(&name.as_str())));
 }

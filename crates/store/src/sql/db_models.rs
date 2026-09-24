@@ -852,6 +852,7 @@ impl DbStack {
         nodes: Vec<StackNodeRecord>,
         edges: Vec<StackEdgeRecord>,
         native_chain_overrides: Vec<StackNativeChainOverrideRecord>,
+        frozen_branches: Vec<String>,
     ) -> Result<StackRecord> {
         let provenance = provenance_from_columns(self.provenance, self.discovered_provider)?;
         let record = StackRecord {
@@ -863,6 +864,7 @@ impl DbStack {
             nodes,
             edges,
             native_chain_overrides,
+            frozen_branches,
             created_at_unix_ms: self.created_at,
             updated_at_unix_ms: self.updated_at,
         };
@@ -974,6 +976,7 @@ pub(crate) struct DbStackProviderBinding {
     pub(crate) provider: StoredProviderKind,
     pub(crate) account_id: String,
     pub(crate) remote_repository_id: String,
+    pub(crate) source_repository_id: Option<String>,
     pub(crate) change_request_number: i64,
     pub(crate) last_seen_head_oid: CommitOid,
     pub(crate) target_branch: String,
@@ -989,6 +992,7 @@ pub(crate) struct DbNewStackProviderBinding {
     pub(crate) provider: StoredProviderKind,
     pub(crate) account_id: String,
     pub(crate) remote_repository_id: String,
+    pub(crate) source_repository_id: Option<String>,
     pub(crate) change_request_number: i64,
     pub(crate) last_seen_head_oid: CommitOid,
     pub(crate) target_branch: String,
@@ -1001,6 +1005,7 @@ impl DbStackProviderBinding {
             provider: self.provider,
             account_id: self.account_id,
             remote_repository_id: self.remote_repository_id,
+            source_repository_id: self.source_repository_id,
             change_request_number: self.change_request_number,
             last_seen_head_oid: self.last_seen_head_oid,
             target_branch: self.target_branch,
@@ -1021,6 +1026,7 @@ impl DbNewStackProviderBinding {
             provider: record.provider,
             account_id: record.account_id.clone(),
             remote_repository_id: record.remote_repository_id.clone(),
+            source_repository_id: record.source_repository_id.clone(),
             change_request_number: record.change_request_number,
             last_seen_head_oid: record.last_seen_head_oid.clone(),
             target_branch: record.target_branch.clone(),

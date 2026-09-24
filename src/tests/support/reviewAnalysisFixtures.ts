@@ -83,6 +83,7 @@ export function appSettings(overrides: Partial<AppSettings> = {}): AppSettings {
     appearance: { density: 'comfortable' },
     reviewOrder: defaultReviewOrderRules(),
     dependencyInsights: defaultDependencyInsightSettings(),
+    branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true },
     ...overrides,
   }
 }

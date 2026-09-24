@@ -9,6 +9,8 @@ import { CONTEXT_MENU_COPY, conditionalItem, menuItem, menuSeparator } from '@/c
 import type { ContextMenuAction } from '@/constants/contextMenu'
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcSectionLabel from '@/components/atoms/GcSectionLabel.vue'
+import GcDiffFileHeader from '@/components/molecules/GcDiffFileHeader.vue'
+import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import GcDestructiveConfirmation from '@/components/molecules/GcDestructiveConfirmation.vue'
 import GcExplorerRefRow from '@/components/molecules/GcExplorerRefRow.vue'
 import GcVirtualRefList from '@/components/molecules/GcVirtualRefList.vue'
@@ -23,7 +25,7 @@ import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
 import { useWorktreeActions } from '@/composables/useWorktreeActions'
 import type { WorktreeRow } from '@/composables/useWorktrees'
-import { REPOSITORY_COPY } from '@/constants/copy'
+import { REPOSITORY_COPY, SHELL_COPY } from '@/constants/copy'
 import { EXPLORER_COPY } from '@/constants/explorer'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { REPOSITORY_SURFACE_COPY } from '@/constants/repositoryView'
@@ -32,9 +34,15 @@ import { SUBMODULE_COPY, SUBMODULE_ISSUE_LABELS, SUBMODULE_PRESENCE_LABELS, SUBM
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useRepositoryStore } from '@/stores/repository'
+import { BRANCH_DRAG_MARKER, BRANCH_DRAG_MIME } from '@/constants/branchIntegration'
+import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import type { StashLoadState } from '@/stores/stash'
 import { useWorkspaceStore } from '@/stores/workspace'
-import type { IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
+import { commands } from '@/types/generated/bindings'
+import type { BranchRef, DiffFile, IpcError, StashEntry, SubmoduleEntry, SubmoduleIssue, SubmoduleTruncation, SubtreeEntry } from '@/types/generated/bindings'
+import { diffFilePath } from '@/composables/useDiffStats'
+import { DIFF_COPY } from '@/constants/diff'
+import { validateDiffFiles } from '@/composables/useDiffValidation'
 
 const props = withDefaults(defineProps<{
   collapsed?: boolean
@@ -93,12 +101,72 @@ const emit = defineEmits<{
 }>()
 
 const store = useRepositoryStore()
+const integration = useBranchIntegrationStore()
 const workspace = useWorkspaceStore()
 const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const scrollElement = ref<HTMLElement | null>(null)
 let pendingScroll: { owner: string; offset: number } | null = null
-const { repoPath, repositoryName, localBranches, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
+const { repoPath, repositoryName, localBranches, remoteBranches, tags, status, worktreeLoadState, worktreeError, worktreeMutationPending, worktreeConfirmation } = storeToRefs(store)
+const comparisonPath = ref<string | null>(null)
+const comparisonTarget = ref('')
+const comparisonFiles = ref<DiffFile[]>([])
+const comparisonSelectedPath = ref<string | null>(null)
+const comparisonLoading = ref(false)
+const comparisonLoaded = ref(false)
+const comparisonError = ref<string | null>(null)
+let comparisonGeneration = 0
+const comparisonRefs = computed(() => [...localBranches.value, ...remoteBranches.value, ...tags.value])
+const comparisonSelectedFile = computed(() => comparisonFiles.value.find(file => diffFilePath(file) === comparisonSelectedPath.value) ?? null)
+
+function closeComparison(): void {
+  comparisonGeneration += 1
+  comparisonPath.value = null
+  comparisonFiles.value = []
+  comparisonSelectedPath.value = null
+  comparisonError.value = null
+  comparisonLoading.value = false
+  comparisonLoaded.value = false
+}
+
+async function loadComparison(): Promise<void> {
+  const path = comparisonPath.value
+  const target = comparisonTarget.value.trim()
+  if (path === null || target.length === 0) return
+  const generation = ++comparisonGeneration
+  comparisonLoading.value = true
+  comparisonLoaded.value = false
+  comparisonError.value = null
+  comparisonFiles.value = []
+  comparisonSelectedPath.value = null
+  try {
+    const result = await commands.getWorktreeWipDiff(path, target)
+    if (generation !== comparisonGeneration || comparisonPath.value !== path) return
+    if (result.status === 'error') comparisonError.value = result.error.message
+    else if (!await validateDiffFiles(result.data, () => generation === comparisonGeneration && comparisonPath.value === path)) {
+      if (generation === comparisonGeneration) comparisonError.value = SHELL_COPY.invalidDto
+    } else if (generation === comparisonGeneration && comparisonPath.value === path) {
+      comparisonFiles.value = result.data
+      const first = result.data[0]
+      comparisonSelectedPath.value = first === undefined ? null : diffFilePath(first)
+      comparisonLoaded.value = true
+    }
+  } catch {
+    if (generation === comparisonGeneration) comparisonError.value = WORKTREE_COPY.failed
+  } finally {
+    if (generation === comparisonGeneration) comparisonLoading.value = false
+  }
+}
+
+watch(repoPath, closeComparison)
+watch(comparisonTarget, () => {
+  comparisonGeneration += 1
+  comparisonFiles.value = []
+  comparisonSelectedPath.value = null
+  comparisonError.value = null
+  comparisonLoaded.value = false
+  comparisonLoading.value = false
+}, { flush: 'sync' })
 const actions = useWorktreeActions()
 const { pending: actionPending, actionError, notice: actionNotice, partialRemoval } = actions
 const {
@@ -109,6 +177,38 @@ const worktreeOpenFailure = ref<string | null>(null)
 const worktreeBusy = computed(() => preparingRemoval.value || worktreeLoadState.value === 'loading' || worktreeMutationPending.value
   || actionPending.value || confirmationState.value !== null)
 const { query: explorerQuery, pinned, branches, filteredTags, remotes, workingChanges, trees, treesForBranch } = useExplorer()
+function worktreeBranch(name: string | null): BranchRef | null {
+  return name === null ? null : localBranches.value.find(branch => branch.name === name) ?? null
+}
+function worktreeValid(name: string | null): boolean {
+  const branch = worktreeBranch(name)
+  return branch !== null && integration.validTarget(branch.fullName)
+}
+function worktreeReason(name: string | null): string | null {
+  const branch = worktreeBranch(name)
+  return branch === null ? null : integration.targetReason(branch.fullName)
+}
+function startWorktreeDrag(event: DragEvent, name: string | null): void {
+  const branch = worktreeBranch(name)
+  if (branch === null) { event.preventDefault(); return }
+  event.stopPropagation()
+  event.dataTransfer?.setData(BRANCH_DRAG_MIME, BRANCH_DRAG_MARKER)
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move'
+  void integration.start(branch)
+}
+function overWorktree(event: DragEvent, name: string | null): void {
+  const branch = worktreeBranch(name)
+  if (branch === null || integration.candidate(branch.fullName) === null) return
+  event.preventDefault()
+  event.stopPropagation()
+}
+function dropWorktree(event: DragEvent, name: string | null): void {
+  const branch = worktreeBranch(name)
+  if (branch === null || integration.candidate(branch.fullName) === null) return
+  event.preventDefault()
+  event.stopPropagation()
+  void integration.drop(branch.fullName)
+}
 watch(() => props.query, value => { if (value !== explorerQuery.value) explorerQuery.value = value }, { immediate: true })
 watch(explorerQuery, value => emit('update:query', value))
 const treesOpen = ref(true)
@@ -158,6 +258,7 @@ function worktreeContextActions(tree: typeof trees.value[number]): ContextMenuAc
   return [
     menuItem('inspect', menuLabels.openThisWorktree),
     menuItem('open-new-tab', menuLabels.openWorktreeInNewTab),
+    menuItem('compare-wip', WORKTREE_COPY.compareWip),
     menuSeparator('separator-remove'),
     conditionalItem(!busy && removable, 'remove', WORKTREE_COPY.remove,
       busy ? menuUnavailable.worktreeBusy : menuUnavailable.worktreeRemoval, true),
@@ -188,6 +289,11 @@ async function chooseWorktreeAction(action: string, row: WorktreeRow): Promise<v
   const branchName = row.worktree.branchName
   if (action === 'inspect') emit('inspectWorktree', path)
   else if (action === 'open-new-tab') await openWorktreeInNewTab(path)
+  else if (action === 'compare-wip') {
+    closeComparison()
+    comparisonPath.value = path
+    comparisonTarget.value = ''
+  }
   else if (action === 'remove') {
     if (worktreeBusy.value) return
     preparingRemoval.value = true
@@ -375,7 +481,13 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
             <p v-else-if="worktreeError" role="alert" class="break-words px-gc-12 py-gc-6 text-gc-11 text-red">{{ worktreeError.message }}</p>
             <p v-else-if="trees.length === 0" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ REPOSITORY_COPY.noWorktrees }}</p>
             <GcContextMenu v-for="tree in trees" :key="tree.row.worktree.path" :actions="worktreeContextActions(tree)" @select="chooseWorktreeAction($event, tree.row)">
-              <div data-ui="explorer-worktree" class="border-b border-bd px-gc-4 py-gc-5">
+              <div data-ui="explorer-worktree" class="border-b border-bd px-gc-4 py-gc-5"
+                :title="worktreeReason(tree.row.worktree.branchName) ?? undefined"
+                :draggable="worktreeBranch(tree.row.worktree.branchName) !== null"
+                :data-valid-drop="worktreeValid(tree.row.worktree.branchName)"
+                :class="worktreeValid(tree.row.worktree.branchName) ? 'ring-2 ring-teal' : ''"
+                @dragstart="startWorktreeDrag($event, tree.row.worktree.branchName)" @dragend="integration.end()"
+                @dragover="overWorktree($event, tree.row.worktree.branchName)" @drop="dropWorktree($event, tree.row.worktree.branchName)">
                 <GcExplorerAction
                   :label="tree.row.worktree.branchName ?? WORKTREE_COPY.detached"
                   :title="tree.row.worktree.path"
@@ -526,4 +638,42 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
       @confirm="store.confirmWorktreeMutation()"
     />
   </aside>
+  <Teleport to="body">
+    <div v-if="comparisonPath !== null" data-ui="worktree-wip-comparison" class="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-gc-16">
+      <section :aria-label="WORKTREE_COPY.compareHeading" class="flex h-full max-h-full w-full max-w-5xl flex-col overflow-hidden rounded-gc-8 border border-bd bg-panel text-tx">
+        <header class="flex items-center gap-gc-8 border-b border-bd p-gc-12">
+          <h2 class="text-gc-14 font-semibold">{{ WORKTREE_COPY.compareHeading }}</h2>
+          <span class="min-w-0 flex-1 truncate font-mono text-gc-11 text-tx3" :title="comparisonPath">{{ comparisonPath }}</span>
+          <button type="button" :aria-label="WORKTREE_COPY.compareClose" class="text-gc-12" @click="closeComparison">{{ WORKTREE_COPY.compareClose }}</button>
+        </header>
+        <form class="flex items-end gap-gc-8 border-b border-bd p-gc-12" @submit.prevent="loadComparison">
+          <label class="flex min-w-0 flex-1 flex-col gap-gc-4 text-gc-12">
+            {{ WORKTREE_COPY.compareTarget }}
+            <input v-model="comparisonTarget" required list="worktree-wip-refs" class="rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx">
+          </label>
+          <datalist id="worktree-wip-refs">
+            <option v-for="branch in comparisonRefs" :key="`${branch.kind}:${branch.name}`" :value="branch.name" />
+          </datalist>
+          <button type="submit" :disabled="comparisonLoading" class="rounded-gc-6 border border-bd bg-elev p-gc-6 text-gc-12">{{ WORKTREE_COPY.compareLoad }}</button>
+        </form>
+        <p v-if="comparisonLoading" role="status" class="p-gc-12 text-gc-12">{{ WORKTREE_COPY.compareLoading }}</p>
+        <p v-if="comparisonError" role="alert" class="p-gc-12 text-gc-12 text-red">{{ comparisonError }}</p>
+        <p v-if="comparisonLoaded && !comparisonLoading && !comparisonError && comparisonFiles.length === 0" class="p-gc-12 text-gc-12 text-tx3">{{ WORKTREE_COPY.compareEmpty }}</p>
+        <template v-if="comparisonFiles.length > 0">
+          <label class="flex items-center gap-gc-8 border-b border-bd p-gc-12 text-gc-12">
+            {{ WORKTREE_COPY.compareFile }}
+            <select v-model="comparisonSelectedPath" class="min-w-0 flex-1 rounded-gc-6 border border-bd bg-elev p-gc-6 font-mono text-tx">
+              <option v-for="file in comparisonFiles" :key="diffFilePath(file) ?? ''" :value="diffFilePath(file)">{{ diffFilePath(file) }}</option>
+            </select>
+          </label>
+          <article v-if="comparisonSelectedFile" class="min-h-0 flex-1 overflow-y-auto">
+            <GcDiffFileHeader :file="comparisonSelectedFile" />
+            <p v-if="comparisonSelectedFile.binary" class="p-gc-12 text-gc-12">{{ DIFF_COPY.binary }}</p>
+            <p v-else-if="comparisonSelectedFile.hunks.length === 0" class="p-gc-12 text-gc-12">{{ DIFF_COPY.noHunks }}</p>
+            <GcVirtualDiff v-else :hunks="comparisonSelectedFile.hunks" :context-key="`${comparisonPath}:${comparisonTarget}:${comparisonSelectedPath}`" bounded />
+          </article>
+        </template>
+      </section>
+    </div>
+  </Teleport>
 </template>

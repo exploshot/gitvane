@@ -76,6 +76,11 @@ const pauses = computed(() => stacks.pausesFor(operation.value))
 const selectedPause = computed(() => pauses.value.find((pause) => pause.branchName === state.value.selectedPauseBranch) ?? pauses.value[0] ?? null)
 const pausedBranches = computed(() => new Set(pauses.value.map((pause) => pause.branchName)))
 const canAbort = computed(() => operation.value !== null && STACK_ABORTABLE_OPERATION_STATES.includes(operation.value.state.kind))
+const canCleanUp = computed(() => {
+  const active = operation.value
+  return active !== null && active.state.kind === 'aborted'
+    && state.value.recoverableOperations.some((entry) => entry.id === active.id)
+})
 const restoredOperationId = computed(() => state.value.restore?.operationId ?? null)
 const canUndo = computed(() => operation.value !== null
   && STACK_UNDOABLE_OPERATION_STATES.includes(operation.value.state.kind)
@@ -361,6 +366,7 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
                   v-for="node in orderedNodes" :key="node.branchName"
                   :branch-name="node.branchName" :verdict="nodeVerdict(node.branchName)"
                   :paused="pausedBranches.has(node.branchName)"
+                  :frozen="stack.frozenBranches?.includes(node.branchName) === true"
                   :merge-base-collapse="nodeMergeBaseCollapse(node.branchName)"
                   :resolution-tier="nodeResolutionTier(node.branchName)"
                   :join="nodeJoin(node.branchName)"
@@ -453,6 +459,9 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               </template>
               <GcButton v-if="canAbort" data-stack-abort :disabled="state.operationBusy" @click="abortOperation">
                 {{ state.operationBusy ? STACK_COPY.aborting : STACK_COPY.abort }}
+              </GcButton>
+              <GcButton v-if="canCleanUp" data-stack-cleanup :disabled="state.operationBusy" @click="abortOperation">
+                {{ state.operationBusy ? STACK_COPY.cleaningUp : STACK_COPY.cleanUp }}
               </GcButton>
               <p v-if="state.operationError" role="alert" data-stack-operation-error class="text-gc-12 text-red">
                 {{ errorMessage(state.operationError) }}

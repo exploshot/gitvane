@@ -325,6 +325,17 @@ async function importPreviewPanel(preview: StackImportPreview) {
 }
 
 describe('GcStackPanel', () => {
+  it('shows frozen state beside the persisted branch', async () => {
+    const frozenBranch = 'feature/a'
+    const candidate = diamondStackFixture({ frozenBranches: [frozenBranch] })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([candidate]))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    expect(wrapper.get(`[data-stack-frozen="${frozenBranch}"]`).text()).toBe(STACK_COPY.frozenBranch)
+    expect(wrapper.findAll('[data-stack-frozen]')).toHaveLength(candidate.frozenBranches?.length ?? 0)
+  })
+
   it('lists durable restore points with refusals even when no stack is selected', async () => {
     const operation = stackOperationFixture()
     const points = [
@@ -856,7 +867,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-continue]').exists()).toBe(true)
   })
 
-  it('offers abort for a running operation that has no pause to continue', async () => {
+  it('offers abort while running and retries a failed abort', async () => {
     const stack = diamondStackFixture()
     const running = stackOperationFixture({ state: { kind: 'running' } })
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
@@ -864,7 +875,7 @@ describe('GcStackPanel', () => {
     mockCommands.applyStackRestack.mockResolvedValue(ok(running))
     mockCommands.abortStackRestack
       .mockResolvedValueOnce(ipcFailure())
-      .mockResolvedValueOnce(ok(stackOperationFixture({ id: running.id, state: { kind: 'aborted' } })))
+      .mockResolvedValue(ok(stackOperationFixture({ id: running.id, state: { kind: 'aborted' } })))
 
     const { wrapper, store } = panel()
     await flushPromises()
@@ -892,6 +903,43 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).operation?.state.kind).toBe('aborted')
     expect(wrapper.find('[data-stack-operation-error]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-abort]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-cleanup]').exists()).toBe(false)
+  })
+
+  it('offers cleanup for an aborted operation discovered after reload', async () => {
+    const stack = diamondStackFixture()
+    const aborted = stackOperationFixture({ state: { kind: 'aborted' } })
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
+    mockCommands.listRecoverableStackOperations
+      .mockResolvedValueOnce(ok([aborted]))
+      .mockResolvedValue(ok([]))
+    mockCommands.abortStackRestack
+      .mockResolvedValueOnce(ipcFailure())
+      .mockResolvedValue(ok(aborted))
+
+    const { wrapper, store } = panel()
+    await flushPromises()
+    expect(store.stateFor(repoPath).operation).toBeNull()
+    expect(store.stateFor(repoPath).recoverableOperations).toHaveLength(1)
+    await wrapper.get('[data-stack-review-recovery]').trigger('click')
+    await flushPromises()
+    await wrapper.get(`[data-stack-recovery-operation="${aborted.id}"]`).trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-stack-cleanup]').text()).toBe(STACK_COPY.cleanUp)
+
+    await wrapper.get('[data-stack-cleanup]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
+    expect(mockCommands.abortStackRestack).toHaveBeenLastCalledWith(repoPath, aborted.id, { queryKey: expect.any(String), sequence: expect.any(Number) })
+    expect(wrapper.get('[data-stack-operation-error]').text()).toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.find('[data-stack-cleanup]').exists()).toBe(true)
+
+    await wrapper.get('[data-stack-cleanup]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('[data-stack-operation-error]').exists()).toBe(false)
+    expect(wrapper.find('[data-stack-cleanup]').exists()).toBe(false)
+    expect(store.stateFor(repoPath).recoverableOperations).toHaveLength(0)
   })
 
   it('offers abort for a failed restack recovery', async () => {

@@ -1,4 +1,5 @@
 pub mod branch_hygiene_commands;
+pub mod branch_integration_commands;
 pub mod dependency_insights_commands;
 pub mod desktop_workers;
 pub mod error;
@@ -60,9 +61,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             provider_commands::connect_provider,
             provider_commands::list_provider_accounts,
             provider_commands::disconnect_provider,
-            provider_commands::list_provider_repositories,
             provider_commands::map_provider_repository,
-            provider_commands::list_provider_change_requests,
             provider_commands::get_provider_review,
             provider_commands::load_provider_review_page,
             provider_commands::submit_provider_review,
@@ -174,6 +173,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::pop_stash,
             ipc::drop_stash,
             ipc::get_diff,
+            ipc::get_worktree_wip_diff,
             ipc::list_diff_files,
             ipc::get_diff_file,
             ipc::get_diff_file_stats,
@@ -225,6 +225,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::revoke_repository_grant,
             repository_provider_link_commands::resolve_repository_provider_link,
             repository_provider_link_commands::resolve_local_repository_for_provider_remote,
+            repository_provider_link_commands::resolve_local_repository_id,
             repository_provider_link_commands::resolve_remote_branch_review,
             repository_provider_link_commands::resolve_review_tab_repository,
             remote_connections::register_window,
@@ -271,6 +272,17 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             branch_hygiene_commands::classify_branch_hygiene,
             branch_hygiene_commands::remove_branch_and_worktree,
             branch_hygiene_commands::undo_branch_removal,
+            branch_integration_commands::preview_branch_integration,
+            branch_integration_commands::list_branch_integration_sessions,
+            branch_integration_commands::list_branch_integration_moved_commits,
+            branch_integration_commands::integrate_branches,
+            branch_integration_commands::get_branch_integration_conflicts,
+            branch_integration_commands::resolve_branch_integration_conflicts,
+            branch_integration_commands::continue_branch_integration_merge,
+            branch_integration_commands::abort_branch_integration_merge,
+            branch_integration_commands::continue_branch_integration_rebase,
+            branch_integration_commands::abort_branch_integration_rebase,
+            branch_integration_commands::undo_branch_integration,
             dependency_insights_commands::analyze_dependencies,
             dependency_insights_commands::get_dependency_insight,
             dependency_insights_commands::compare_dependencies,

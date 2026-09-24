@@ -81,6 +81,7 @@ pub enum IpcErrorCode {
     SavedPrView,
     Stack,
     BranchHygiene,
+    BranchIntegration,
     LeaseSettlement,
     NotFound,
     Unknown,
@@ -109,6 +110,7 @@ macro_rules! define_error_codes {
 }
 
 define_error_codes! {
+    shared_errors::Error::BranchIntegration { .. } => BranchIntegration, ERROR_CODE_BRANCH_INTEGRATION = "branch_integration",
     shared_errors::Error::Authentication { .. } => Credential, ERROR_CODE_AUTHENTICATION = "authentication",
     shared_errors::Error::Transport { .. } => Transport, ERROR_CODE_TRANSPORT = "transport",
     shared_errors::Error::Validation { .. } => Validation, ERROR_CODE_VALIDATION = "validation",
@@ -122,9 +124,11 @@ define_error_codes! {
     shared_errors::Error::RemoteClone { .. } => RemoteClone, ERROR_CODE_REMOTE_CLONE = "remote_clone",
     shared_errors::Error::AccountRegistry { .. } => AccountRegistry, ERROR_CODE_ACCOUNT_REGISTRY = "account_registry",
     shared_errors::Error::RemoteDaemonArtifactUnavailable => RemoteDaemonArtifactUnavailable, ERROR_CODE_REMOTE_DAEMON_ARTIFACT_UNAVAILABLE = "remote_daemon_artifact_unavailable",
+    shared_errors::Error::RemoteWatchRetriesExhausted { .. } => RemoteProtocol, ERROR_CODE_REMOTE_WATCH_RETRIES_EXHAUSTED = "remote_watch_retries_exhausted",
     shared_errors::Error::Repo { .. } => Repo, ERROR_CODE_REPO = "repo",
     shared_errors::Error::Git { .. } => Git, ERROR_CODE_GIT = "git",
     shared_errors::Error::Diff { .. } => Diff, ERROR_CODE_DIFF = "diff",
+    shared_errors::Error::WorktreeWipUnrelatedHistories => Diff, ERROR_CODE_WORKTREE_WIP_UNRELATED_HISTORIES = "worktree_wip_unrelated_histories",
     shared_errors::Error::Staging { .. } => Staging, ERROR_CODE_STAGING = "staging",
     shared_errors::Error::Rebase { .. } => Rebase, ERROR_CODE_REBASE = "rebase",
     shared_errors::Error::RebasePlanEmpty => Unknown, ERROR_CODE_REBASE_PLAN_EMPTY = "rebase_plan_empty",

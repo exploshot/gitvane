@@ -29,6 +29,7 @@ const EXISTING_STACK_MISSING_REASON: &str =
 struct AssembledStack {
     nodes: Vec<StackNode>,
     edges: Vec<StackEdge>,
+    frozen_branches: Vec<String>,
 }
 
 struct AssemblyOutcome {
@@ -83,6 +84,7 @@ pub(crate) fn build_preview(
             nodes: assembled.nodes,
             edges: assembled.edges,
             native_chain_overrides: Vec::new(),
+            frozen_branches: assembled.frozen_branches,
         };
         validate_stack(&stack, repository)?;
         stacks.push(stack);
@@ -227,7 +229,8 @@ fn assemble_stack(
     let trunk_tip = trunk_tip(git, foreign)?;
     let mut listed: BTreeSet<&str> = BTreeSet::new();
     let mut accepted_tips: BTreeMap<&str, Oid> = BTreeMap::new();
-    let mut assembled = AssembledStack { nodes: Vec::new(), edges: Vec::new() };
+    let mut assembled =
+        AssembledStack { nodes: Vec::new(), edges: Vec::new(), frozen_branches: Vec::new() };
     for branch in &foreign.branches {
         let parent_listed = listed.contains(branch.parent.as_str());
         if !listed.insert(branch.name.as_str()) {
@@ -256,6 +259,9 @@ fn assemble_stack(
                     primary: true,
                 });
                 accepted_hints(branch, outcome);
+                if branch.frozen {
+                    assembled.frozen_branches.push(branch.name.clone());
+                }
             }
             Err(reason) => outcome
                 .unimportable
@@ -461,6 +467,14 @@ fn merged_stack(
 ) -> Stack {
     let mut merged = existing.clone();
     merged.provenance = imported.provenance.clone();
+    for node in &imported.nodes {
+        let choice = (node.branch_name.clone(), imported.id.clone(), imported.id.clone());
+        if merged.nodes.iter().any(|existing_node| existing_node.branch_name == node.branch_name)
+            && !keep_by_choice.contains_key(&choice)
+        {
+            sync_frozen_branch(&mut merged, imported, &node.branch_name);
+        }
+    }
     for ((branch_name, existing_id, imported_id), keep) in keep_by_choice {
         let answers_merge = existing_id == &imported.id && imported_id == &imported.id;
         if answers_merge && *keep == StackMembershipKeep::Imported {
@@ -477,6 +491,7 @@ fn replace_branch(stack: &mut Stack, imported: &Stack, branch_name: &str) {
         return;
     };
     stack.edges.retain(|edge| edge.child_branch != branch_name);
+    sync_frozen_branch(stack, imported, branch_name);
     stack.native_chain_overrides.retain(|chain_override| {
         chain_override.fork_branch != branch_name
             && chain_override.native_child_branch != branch_name
@@ -488,6 +503,13 @@ fn replace_branch(stack: &mut Stack, imported: &Stack, branch_name: &str) {
     stack
         .edges
         .extend(imported.edges.iter().filter(|edge| edge.child_branch == branch_name).cloned());
+}
+
+fn sync_frozen_branch(stack: &mut Stack, imported: &Stack, branch_name: &str) {
+    stack.frozen_branches.retain(|name| name != branch_name);
+    if imported.frozen_branches.iter().any(|name| name == branch_name) {
+        stack.frozen_branches.push(branch_name.to_string());
+    }
 }
 
 fn answered_choices(
@@ -536,10 +558,12 @@ fn same_graph(one: &Stack, two: &Stack) -> bool {
         && one.nodes == two.nodes
         && one.edges == two.edges
         && one.native_chain_overrides == two.native_chain_overrides
+        && one.frozen_branches == two.frozen_branches
 }
 
 fn remove_branch(stack: &mut Stack, branch_name: &str) {
     stack.nodes.retain(|node| node.branch_name != branch_name);
+    stack.frozen_branches.retain(|name| name != branch_name);
     let removed_parents: Vec<StackEdge> =
         stack.edges.iter().filter(|edge| edge.child_branch == branch_name).cloned().collect();
     let mut edges: Vec<StackEdge> = Vec::new();

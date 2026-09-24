@@ -69,6 +69,7 @@ impl GraphFixture {
             nodes,
             edges,
             native_chain_overrides: Vec::new(),
+            frozen_branches: Vec::new(),
         };
         Self { git, stack }
     }

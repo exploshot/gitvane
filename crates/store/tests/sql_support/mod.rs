@@ -6,6 +6,7 @@ use diesel::connection::SimpleConnection;
 use diesel::prelude::*;
 use diesel::sql_types::Text;
 use diesel::SqliteConnection;
+use diesel_migrations::MigrationHarness;
 use shared_types::stack::STACK_SCHEMA_VERSION;
 use shared_types::{PrQuery, PrQueryState};
 use store::{
@@ -31,6 +32,8 @@ pub const DRAFT_COMMENT_ID_SEED: &str = "07";
 pub const SAVED_VIEW_ID_SEED: &str = "18";
 pub const PROVIDER_ACCOUNT_LOGIN: &str = "octocat";
 pub const BASE_TIMESTAMP: i64 = 1_700_000_000;
+pub const STACK_BINDING_SOURCE_REPOSITORY_VERSION: &str = "00000000000035";
+pub const STACK_FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 
 pub fn scratch() -> TempDir {
     TempDir::new().expect("temporary directory")
@@ -38,6 +41,15 @@ pub fn scratch() -> TempDir {
 
 pub fn open_in(directory: &Path) -> SqliteConnection {
     open_migrated(&sql_database_path(directory)).expect("migrated database")
+}
+
+pub fn open_before_stack_binding_source_repository(directory: &Path) -> SqliteConnection {
+    let mut connection = open_in(directory);
+    revert_after(&mut connection, STACK_FROZEN_BRANCHES_VERSION);
+    let applied = applied_migration_versions(&mut connection);
+    assert!(!applied.is_empty());
+    assert_eq!(applied.last().map(String::as_str), Some(STACK_FROZEN_BRANCHES_VERSION));
+    connection
 }
 
 const HISTORICAL_MIGRATIONS: [(&str, &str); 22] = [
@@ -538,9 +550,45 @@ pub fn stack(
         nodes,
         edges,
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
         created_at_unix_ms: BASE_TIMESTAMP,
         updated_at_unix_ms: BASE_TIMESTAMP,
     }
+}
+
+pub fn seed_historical_stack(
+    connection: &mut SqliteConnection,
+    stack_id: &str,
+    repository_identity: &str,
+) {
+    diesel::sql_query(
+        "INSERT INTO stack (id, repository_identity, trunk_branch, schema_version, provenance, \
+         created_at, updated_at) VALUES (?, ?, 'main', 2, 'native', 1, 1)",
+    )
+    .bind::<Text, _>(stack_id)
+    .bind::<Text, _>(repository_identity)
+    .execute(connection)
+    .expect("historical stack inserted");
+    for (branch_name, oid_seed) in [("base", "01"), ("feature", "02")] {
+        let oid = seeded_oid(oid_seed);
+        diesel::sql_query(
+            "INSERT INTO stack_node (stack_id, branch_name, tip_oid) VALUES (?, ?, ?)",
+        )
+        .bind::<Text, _>(stack_id)
+        .bind::<Text, _>(branch_name)
+        .bind::<Text, _>(oid.as_str())
+        .execute(connection)
+        .expect("historical stack node inserted");
+    }
+    let fork_oid = seeded_oid("30");
+    diesel::sql_query(
+        "INSERT INTO stack_edge (stack_id, child_branch, parent_branch, fork_oid, is_primary) \
+         VALUES (?, 'feature', 'base', ?, 1)",
+    )
+    .bind::<Text, _>(stack_id)
+    .bind::<Text, _>(fork_oid.as_str())
+    .execute(connection)
+    .expect("historical stack edge inserted");
 }
 
 pub fn stack_import_record() -> StackImportRecord {

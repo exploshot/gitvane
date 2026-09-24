@@ -8,11 +8,11 @@ use crate::sql_support::{
     applied_migration_versions, created_table_names, open_in, scratch, user_table_names,
 };
 
-const RECORDED_RESOLUTION_VERSION: &str = "00000000000033";
-const STEP_DISPATCH_VERSION: &str = "00000000000032";
-const MIGRATION_COUNT: usize = 33;
+const RECORDED_RESOLUTION_VERSION: &str = "00000000000036";
+const STACK_BINDING_SOURCE_REPOSITORY_VERSION: &str = "00000000000035";
+const MIGRATION_COUNT: usize = 36;
 const RECORDED_RESOLUTION_TABLE: &str = "stack_recorded_resolution";
-const UP_SQL: &str = include_str!("../migrations/00000000000033_stack_recorded_resolution/up.sql");
+const UP_SQL: &str = include_str!("../migrations/00000000000036_stack_recorded_resolution/up.sql");
 
 #[test]
 fn stack_recorded_resolution_is_the_latest_gap_free_migration_and_drops_only_its_table() {
@@ -43,7 +43,8 @@ fn stack_recorded_resolution_is_the_latest_gap_free_migration_and_drops_only_its
     assert_eq!(after.len(), before.len() - 1);
     assert!(after.iter().all(|name| name != RECORDED_RESOLUTION_TABLE));
     let remaining = applied_migration_versions(&mut connection);
-    assert_eq!(remaining.last().map(String::as_str), Some(STEP_DISPATCH_VERSION));
+    assert_eq!(remaining.len(), applied.len() - 1);
+    assert_eq!(remaining.last().map(String::as_str), Some(STACK_BINDING_SOURCE_REPOSITORY_VERSION));
 
     let reapplied =
         connection.run_next_migration(MIGRATIONS).expect("re-apply recorded resolution");

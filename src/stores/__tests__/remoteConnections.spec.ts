@@ -122,6 +122,21 @@ describe('useRemoteConnectionsStore applyEvent', () => {
     }
   })
 
+  it('keeps a disconnected endpoint terminal when an older invalidation arrives late', async () => {
+    const store = await connected()
+    const disconnected: RemoteRepositoryEvent = {
+      schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      event: { type: 'disconnected', reason: 'transportLost' },
+    }
+    store.applyEvent(disconnected)
+    store.applyEvent({
+      schemaVersion: 1, endpoint: ENDPOINT, sessionId: 'session_a_1234567', incarnation: 'incarnation_12345',
+      event: { type: 'invalidated', epoch: '1', sequence: '1', generation: '1', kind: 'changed' },
+    })
+    store.settleSync(ENDPOINT)
+    expect(store.recordFor(ENDPOINT)?.health).toEqual({ status: 'disconnected', reason: 'transportLost' })
+  })
+
   it('ignores an event for an endpoint with no live record', async () => {
     const store = await connected()
     expect(() => store.applyEvent({

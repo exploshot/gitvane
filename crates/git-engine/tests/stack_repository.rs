@@ -132,6 +132,7 @@ fn binding(target_branch: &str, number: u64, state: ProviderRequestState) -> Sta
         provider: ProviderKind::GitHub,
         account_id: ACCOUNT_ID.to_string(),
         remote_repository_id: REMOTE_REPOSITORY_ID.to_string(),
+        source_repository_id: None,
         change_request_number: number,
         last_seen_head_oid: Oid::ZERO_SHA1.to_string(),
         target_branch: target_branch.to_string(),

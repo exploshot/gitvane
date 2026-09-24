@@ -121,12 +121,14 @@ pub use sql::{
     current_review_analysis_scope, default_presets, delete_conditional_validator,
     delete_conditional_validators_for_scope, delete_draft_comment,
     delete_local_pull_request_projection, delete_saved_pr_inbox_filter, delete_saved_pr_view,
-    discard_review_draft, fail_pull_request_refresh, find_provider_account,
+    discard_review_draft, fail_pull_request_refresh,
+    find_linked_repositories_by_accounts_and_full_path, find_provider_account,
     find_provider_account_by_natural_key, find_provider_account_team_refresh,
-    find_provider_accounts_by_host, find_provider_repository,
-    find_provider_repository_by_full_path, find_provider_repository_by_remote_id,
-    find_pull_request, find_pull_request_by_provider_repository_and_number,
-    find_pull_request_sync_state, find_repository, find_repository_by_canonical_git_dir,
+    find_provider_accounts_by_host, find_provider_repositories_by_accounts_and_full_path,
+    find_provider_repository, find_provider_repository_by_full_path,
+    find_provider_repository_by_remote_id, find_pull_request,
+    find_pull_request_by_provider_repository_and_number, find_pull_request_sync_state,
+    find_repository, find_repository_by_canonical_git_dir,
     find_repository_provider_link_by_provider_repository, find_review_draft, find_saved_pr_view,
     find_saved_pr_view_for_account, find_worktree, finish_pull_request_inbox_sweep,
     get_local_pull_request_projection, get_pr_inbox_last_used_filter, get_review_analysis,
@@ -150,12 +152,11 @@ pub use sql::{
     set_pr_inbox_last_used_filter, set_review_density, set_review_node_expanded, sidecar_path,
     snapshot_review_publication, sql_database_path, transition_review_draft_state,
     unsupported_predicate, unsupported_predicate_error, upsert_conditional_validator,
-    upsert_local_pull_request_projection, upsert_provider_account, upsert_provider_repository,
-    upsert_pull_request, upsert_repository, upsert_saved_pr_inbox_filter, upsert_saved_pr_view,
-    upsert_saved_pr_view_for_account, upsert_worktree, validate_body_field,
-    validate_local_check_definition, validate_supported, validate_text_field, AnchorState,
-    CommitOid, CredentialReference, DefaultPresetSeed, DiffSide, DraftCommentRecord,
-    HeadReconciliation, LocalDirectoryPath, LocalPullRequestProjectionRecord,
+    upsert_local_pull_request_projection, upsert_provider_account, upsert_pull_request,
+    upsert_saved_pr_inbox_filter, upsert_saved_pr_view, upsert_saved_pr_view_for_account,
+    upsert_worktree, validate_body_field, validate_local_check_definition, validate_supported,
+    validate_text_field, AnchorState, CommitOid, CredentialReference, DefaultPresetSeed, DiffSide,
+    DraftCommentRecord, HeadReconciliation, LocalDirectoryPath, LocalPullRequestProjectionRecord,
     PrInboxLastUsedFilterRecord, PresetSeedOutcome, ProviderAccountRecord,
     ProviderAccountRegistration, ProviderAccountTeamRefresh, ProviderHost,
     ProviderRepositoryListing, ProviderRepositoryRecord, PullRequestCacheCursor,
@@ -236,6 +237,8 @@ pub use sql::{
     STACK_PROVIDER_BINDING_TABLE, STACK_TABLE, SUBMISSION_STACK_STEP_ACTION_VERSION,
     TRANSITION_STACK_OPERATION, WRITE_STACK_OPERATION,
 };
+#[cfg(feature = "test-fixtures")]
+pub use sql::{upsert_provider_repository, upsert_repository};
 
 mod issue_tracker;
 pub use issue_tracker::{

@@ -23,7 +23,7 @@ const identity = { fileName: 'workspace-test.redb', schemaVersion: 7, commitGrap
 const head = 'a'.repeat(40)
 const remote = { name: 'origin', sanitizedUrl: 'https://forge.example/repo.git' }
 const appearance = { density: 'comfortable' }
-const defaults = { general: { restoreSessionOnLaunch: false }, appearance, dependencyInsights: defaultDependencyInsightSettings() }
+const defaults = { general: { restoreSessionOnLaunch: false }, appearance, dependencyInsights: defaultDependencyInsightSettings(), branchIntegration: { defaultOperation: 'fastForwardOrMerge', showChoiceMenu: true } }
 
 beforeEach(() => {
   vi.resetAllMocks()
@@ -58,6 +58,20 @@ async function panel(openRepository = false) {
 }
 
 describe('GcSettingsView', () => {
+  it('persists branch drop defaults and the choice-menu preference', async () => {
+    const { wrapper } = await panel()
+    await wrapper.get('[data-settings-section="engine"]').trigger('click')
+    await wrapper.get('[data-settings-integration-default]').setValue('rebase')
+    await flushPromises()
+    expect(commands.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      branchIntegration: { defaultOperation: 'rebase', showChoiceMenu: true },
+    }))
+    await wrapper.get('[data-settings-integration-menu]').setValue(false)
+    await flushPromises()
+    expect(commands.saveAppSettings).toHaveBeenLastCalledWith(expect.objectContaining({
+      branchIntegration: { defaultOperation: 'rebase', showChoiceMenu: false },
+    }))
+  })
   it('renders every section destination and updates the selected heading', async () => {
     expect(SETTINGS_SECTIONS.length).toBeGreaterThanOrEqual(13)
     const { wrapper } = await panel()
@@ -111,7 +125,7 @@ describe('GcSettingsView', () => {
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
     expect(commands.saveAppSettings).toHaveBeenCalledTimes(1)
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights, branchIntegration: defaults.branchIntegration })
     expect(wrapper.get('[data-settings-live-effect]').text()).toContain(SETTINGS_DETAIL_COPY.sessionEffect)
     expect(wrapper.findAll('button').some(button => /^save$/i.test(button.text()))).toBe(false)
   })
@@ -214,7 +228,7 @@ describe('GcSettingsView', () => {
     await wrapper.get('[data-settings-section="general"]').trigger('click')
     await wrapper.get('#restore-session').setValue(true)
     await flushPromises()
-    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights })
+    expect(commands.saveAppSettings).toHaveBeenCalledWith({ general: { restoreSessionOnLaunch: true }, appearance, dependencyInsights: defaults.dependencyInsights, branchIntegration: defaults.branchIntegration })
   })
 
   it('preserves session recovery retry and closes to the previous shell view', async () => {

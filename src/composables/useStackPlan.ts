@@ -68,7 +68,9 @@ export function isStack(value: unknown): value is Stack {
     typeof value.trunkBranch === 'string' && typeof value.schemaVersion === 'number' &&
     isStackProvenance(value.provenance) &&
     Array.isArray(value.nodes) && value.nodes.every(isStackNode) &&
-    Array.isArray(value.edges) && value.edges.every(isStackEdge)
+    Array.isArray(value.edges) && value.edges.every(isStackEdge) &&
+    (value.frozenBranches === undefined ||
+      (Array.isArray(value.frozenBranches) && value.frozenBranches.every((branch) => typeof branch === 'string')))
 }
 
 export function isStackList(value: unknown): value is Stack[] {

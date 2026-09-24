@@ -269,6 +269,7 @@ export const STACK_COPY = {
   provenanceNative: 'Native',
   provenanceImported: (tool: string) => `Imported from ${tool}`,
   provenanceDiscovered: (provider: string) => `Discovered from ${provider}`,
+  frozenBranch: 'Frozen',
 
   previewHeading: 'Restack preview',
   previewBefore: 'Before',
@@ -332,6 +333,8 @@ export const STACK_COPY = {
   skip: 'Skip this node',
   abort: 'Abort restack',
   aborting: 'Aborting…',
+  cleanUp: 'Clean up restack leftovers',
+  cleaningUp: 'Cleaning up…',
   operationPaused: (branch: string) => `Paused on ${branch}`,
   divergedHeading: 'Rebuilding this merge would change its content',
   divergedExplainer: 'The original merge deliberately left this content out. Restore the exclusion here before continuing, or continue to accept the rebuilt merge.',

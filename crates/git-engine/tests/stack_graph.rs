@@ -104,6 +104,7 @@ fn stack_of(id: &str, repository: &str, nodes: Vec<StackNode>, edges: Vec<StackE
         nodes,
         edges,
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 
@@ -182,6 +183,7 @@ fn binding(remote_repository_id: &str, change_request_number: u64) -> StackProvi
         provider: ProviderKind::GitHub,
         account_id: ACCOUNT_ID.to_string(),
         remote_repository_id: remote_repository_id.to_string(),
+        source_repository_id: None,
         change_request_number,
         last_seen_head_oid: oid(B_SEED),
         target_branch: TRUNK.to_string(),
@@ -1546,8 +1548,11 @@ fn provider_bindings_are_validated_as_untrusted_input() {
 
     let mut blank_account = binding(REMOTE_REPOSITORY_ONE, CHANGE_REQUEST_ONE);
     blank_account.account_id = String::new();
+    let mut blank_source = binding(REMOTE_REPOSITORY_ONE, CHANGE_REQUEST_ONE);
+    blank_source.source_repository_id = Some(" ".to_string());
     let reached: Vec<StackRejection> = [
         bound_diamond([blank_account, binding(REMOTE_REPOSITORY_ONE, CHANGE_REQUEST_TWO)]),
+        bound_diamond([blank_source, binding(REMOTE_REPOSITORY_ONE, CHANGE_REQUEST_TWO)]),
         bound_diamond([
             binding(REMOTE_REPOSITORY_ONE, CHANGE_REQUEST_ONE),
             binding(REMOTE_REPOSITORY_ONE, 0),
@@ -1560,9 +1565,11 @@ fn provider_bindings_are_validated_as_untrusted_input() {
     .iter()
     .map(rejection_of)
     .collect();
+    assert_eq!(reached.len(), 4);
     assert_eq!(
         reached,
         [
+            StackRejection::ProviderBindingIncomplete { branch_name: BRANCH_B.to_string() },
             StackRejection::ProviderBindingIncomplete { branch_name: BRANCH_B.to_string() },
             StackRejection::ProviderBindingIncomplete { branch_name: BRANCH_C.to_string() },
             StackRejection::DuplicateChangeRequest {

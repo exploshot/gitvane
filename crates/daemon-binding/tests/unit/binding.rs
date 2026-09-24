@@ -389,6 +389,66 @@ async fn closing_sessions_during_watch_initialization_drains_every_native_owner(
     assert!(binding.session_opened(&welcome("session-late-12345678")).is_err());
 }
 
+#[tokio::test(start_paused = true)]
+async fn failed_watcher_retries_with_capped_backoff_then_reports_exhaustion() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-watch-retry-12345678");
+    binding.session_opened(&welcome).unwrap();
+    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let repository =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant).unwrap();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&attempts);
+    let worker = tokio::spawn(async move {
+        run_watch_with_retry(&repository, move || {
+            observed.fetch_add(1, Ordering::AcqRel);
+            async { Err(refusal(WATCH_FAILED)) }
+        })
+        .await
+    });
+    tokio::task::yield_now().await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+    let delays_ms = [100, 200, 400, 800, 1_600, 2_000, 2_000];
+    assert_eq!(delays_ms.len(), WATCH_RETRY_MAX_ATTEMPTS as usize - 1);
+    for (index, delay_ms) in delays_ms.into_iter().enumerate() {
+        tokio::time::advance(Duration::from_millis(delay_ms - 1)).await;
+        assert_eq!(attempts.load(Ordering::Acquire), index + 1);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(attempts.load(Ordering::Acquire), index + 2);
+    }
+    assert!(matches!(
+        worker.await.unwrap(),
+        Err(Error::RemoteWatchRetriesExhausted { attempts: WATCH_RETRY_MAX_ATTEMPTS })
+    ));
+    assert_eq!(attempts.load(Ordering::Acquire), WATCH_RETRY_MAX_ATTEMPTS as usize);
+}
+
+#[tokio::test(start_paused = true)]
+async fn watcher_revocation_cancels_pending_backoff() {
+    let (root, _, _, binding) = fixture();
+    let welcome = welcome("session-watch-revoke-12345678");
+    binding.session_opened(&welcome).unwrap();
+    let grant = binding.grant_repository(&welcome.session_id, root.path()).await.unwrap();
+    let repository =
+        binding.capture_grant(&welcome.session_id, &welcome.incarnation, &grant).unwrap();
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&attempts);
+    let worker = tokio::spawn(async move {
+        run_watch_with_retry(&repository, move || {
+            observed.fetch_add(1, Ordering::AcqRel);
+            async { Ok(WatchOutcome::Restart) }
+        })
+        .await
+    });
+    tokio::task::yield_now().await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+    assert!(binding.revoke_grant(&welcome.session_id, &grant).unwrap());
+    assert!(worker.await.unwrap().is_ok());
+    tokio::time::advance(WATCH_RETRY_MAX_BACKOFF).await;
+    assert_eq!(attempts.load(Ordering::Acquire), 1);
+}
+
 fn mutation_request(
     welcome: &ServerWelcome,
     grant: RemoteGrantId,

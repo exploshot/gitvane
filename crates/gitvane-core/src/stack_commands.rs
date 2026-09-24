@@ -9,9 +9,9 @@ use shared_errors::Error;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,
     StackImportOutcome, StackImportPreview, StackMembershipChoice, StackMergeDetection,
-    StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId, StackPreview,
-    StackProviderProjection, StackReconciliation, StackRestorePoint, StackRestorePointRefusal,
-    StackRestorePointStatus,
+    StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId,
+    StackOperationKind, StackOperationState, StackPreview, StackProviderProjection,
+    StackReconciliation, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
 };
 
 pub struct StackServices {
@@ -1137,16 +1137,67 @@ pub async fn list_incomplete_stack_operations_impl(
     Ok(operations)
 }
 
-pub async fn list_recoverable_stack_operations_impl(
+pub struct StackRecoveryCandidate {
+    pub operation: StackOperation,
+    pub branch_names: Vec<String>,
+}
+
+pub async fn list_recoverable_stack_operation_candidates_impl(
     services: &StackServices,
     store: &store::SqlStore,
     identity_path: PathBuf,
-) -> shared_errors::Result<Vec<StackOperation>> {
+) -> shared_errors::Result<Vec<StackRecoveryCandidate>> {
     let repository_identity = path_to_utf8_owned(&identity_path)?;
     let records = store.list_recoverable_stack_operations(repository_identity).await?;
-    let mut operations = Vec::with_capacity(records.len());
+    let mut candidates = Vec::with_capacity(records.len());
     for record in records {
-        operations.push(stored_stack_operation_to_dto(services, record)?);
+        let operation = stored_stack_operation_to_dto(services, record)?;
+        let branch_names = if matches!(&operation.state, StackOperationState::Aborted)
+            && operation.kind == StackOperationKind::Restack
+        {
+            let stack = get_stack_impl(
+                services,
+                store,
+                identity_path.clone(),
+                operation.stack_id.as_str().to_string(),
+            )
+            .await?;
+            stack
+                .nodes
+                .iter()
+                .map(|node| node.branch_name.clone())
+                .chain(operation.steps.iter().map(|step| step.branch_name.clone()))
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .collect()
+        } else {
+            Vec::new()
+        };
+        candidates.push(StackRecoveryCandidate { operation, branch_names });
+    }
+    Ok(candidates)
+}
+
+pub fn filter_recoverable_stack_operations_impl(
+    working_directory: &Path,
+    candidates: Vec<StackRecoveryCandidate>,
+) -> shared_errors::Result<Vec<StackOperation>> {
+    let workspace = restack_workspace(working_directory)?;
+    let mut operations = Vec::with_capacity(candidates.len());
+    for candidate in candidates {
+        let operation = candidate.operation;
+        if matches!(&operation.state, StackOperationState::Aborted)
+            && (operation.kind != StackOperationKind::Restack
+                || !git_engine::has_abort_residue(
+                    &workspace.repo_path,
+                    &workspace.worktree_root,
+                    &operation.id,
+                    &candidate.branch_names,
+                )?)
+        {
+            continue;
+        }
+        operations.push(operation);
     }
     Ok(operations)
 }

@@ -1,5 +1,4 @@
 use std::future::Future;
-use std::path::Path;
 use std::pin::Pin;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,8 +11,6 @@ use shared_types::{
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, UnrecognizedRemote,
 };
 
-const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
-const UNNAMEABLE_REPOSITORY_PATH: &str = "repository path has no final component to name it";
 const CLOCK_OPERATION: &str = "repository_provider_link_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const REVERSE_LINK_OPERATION: &str = "resolve_reverse_repository_provider_link";
@@ -37,7 +34,6 @@ pub struct RemoteRepositoryIdentitySnapshot {
 #[derive(Debug, Clone, Serialize)]
 pub struct RepositoryLinkDiscovery {
     pub canonical_git_dir: String,
-    pub display_name: String,
     pub identities: Vec<RemoteRepositoryIdentitySnapshot>,
     pub failures: Vec<UnrecognizedRemote>,
 }
@@ -180,21 +176,11 @@ fn now_unix_seconds() -> shared_errors::Result<i64> {
         .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() })
 }
 
-pub fn repository_display_name(repo_path: &str) -> shared_errors::Result<String> {
-    let name = Path::new(repo_path).file_name().ok_or_else(|| Error::Validation {
-        reason: format!("{UNNAMEABLE_REPOSITORY_PATH}: {repo_path}"),
-    })?;
-    name.to_str()
-        .map(str::to_string)
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
-}
-
 // see NGG-344: the provider repository must already be cached; a git remote
 // alone cannot produce the provider's numeric remote_repository_id.
 pub async fn persist_forward_link(
     store: &store::SqlStore,
     canonical_git_dir: String,
-    display_name: String,
     provider_repository: store::ProviderRepositoryRecord,
     linked: LinkedProviderRepository,
 ) -> Result<ForwardRepositoryLinkResolution, Error> {
@@ -202,14 +188,17 @@ pub async fn persist_forward_link(
     let existing_repository =
         store.find_repository_by_canonical_git_dir(local_directory.clone()).await?;
     let repository = match existing_repository {
-        Some(record) => record,
+        Some(mut record) => {
+            record.display_name = provider_repository.display_name.clone();
+            record
+        }
         None => {
             let id = store::RecordId::generate()?;
             let last_opened_at = now_unix_seconds()?;
             store::RepositoryRecord {
                 id,
                 canonical_git_dir: local_directory,
-                display_name,
+                display_name: provider_repository.display_name.clone(),
                 last_opened_at,
                 pinned_rank: None,
             }
@@ -238,8 +227,7 @@ pub async fn resolve_forward_link(
     store: &store::SqlStore,
     discovery: RepositoryLinkDiscovery,
 ) -> Result<ForwardRepositoryLinkOutcome, Error> {
-    let RepositoryLinkDiscovery { canonical_git_dir, display_name, identities, failures } =
-        discovery;
+    let RepositoryLinkDiscovery { canonical_git_dir, identities, failures } = discovery;
     // see NGG-344: one unreadable remote reports alongside the resolution
     // instead of refusing an otherwise unambiguous link.
     if identities.is_empty() {
@@ -257,6 +245,8 @@ pub async fn resolve_forward_link(
 
     let mut unconnected_hosts: Vec<String> = Vec::new();
     let mut candidates: Vec<(store::RecordId, LinkedProviderRepository)> = Vec::new();
+    let mut cached_matches: Vec<(store::ProviderRepositoryRecord, LinkedProviderRepository)> =
+        Vec::new();
     for identity in &identities {
         let lookup_host = store::ProviderHost::parse(&identity.host)?;
         let accounts = store.find_provider_accounts_by_host(lookup_host).await?;
@@ -266,6 +256,14 @@ pub async fn resolve_forward_link(
             }
             continue;
         }
+        let account_ids: Vec<store::RecordId> =
+            accounts.iter().map(|account| account.id.clone()).collect();
+        let cached = store
+            .find_provider_repositories_by_accounts_and_full_path(
+                account_ids,
+                identity.full_path.clone(),
+            )
+            .await?;
         for account in accounts {
             let linked = LinkedProviderRepository {
                 provider_account_id: account.id.as_str().to_string(),
@@ -279,6 +277,17 @@ pub async fn resolve_forward_link(
                 candidates.push((account.id.clone(), linked));
             }
         }
+        for record in cached {
+            if cached_matches.iter().any(|(existing, _)| existing.id == record.id) {
+                continue;
+            }
+            let linked = LinkedProviderRepository {
+                provider_account_id: record.provider_account_id.as_str().to_string(),
+                host: identity.host.clone(),
+                full_path: record.full_path.clone(),
+            };
+            cached_matches.push((record, linked));
+        }
     }
 
     if candidates.is_empty() {
@@ -291,21 +300,9 @@ pub async fn resolve_forward_link(
 
     // see NGG-344: the cache check is mandatory on every path, single
     // candidate included, so an unverified folding never resolves silently.
-    let mut cached_matches: Vec<(store::ProviderRepositoryRecord, LinkedProviderRepository)> =
-        Vec::new();
-    for (account_id, linked) in &candidates {
-        let cached = store
-            .find_provider_repository_by_full_path(account_id.clone(), linked.full_path.clone())
-            .await?;
-        if let Some(record) = cached {
-            cached_matches.push((record, linked.clone()));
-        }
-    }
-
     let resolution = if cached_matches.len() == 1 {
         let (provider_repository, linked) = cached_matches.remove(0);
-        persist_forward_link(store, canonical_git_dir, display_name, provider_repository, linked)
-            .await?
+        persist_forward_link(store, canonical_git_dir, provider_repository, linked).await?
     } else if cached_matches.is_empty() && candidates.len() == 1 {
         let (_, linked) = candidates.remove(0);
         ForwardRepositoryLinkResolution::Unverified { repository: linked }
@@ -339,18 +336,14 @@ pub async fn resolve_reverse_link(
         return Ok(ReverseRepositoryLinkResolution::UnconnectedHost { host: reported_host });
     }
 
-    let mut resolved: Vec<(LinkedProviderRepository, String)> = Vec::new();
-    for account in &accounts {
-        let matching = store
-            .find_provider_repository_by_full_path(account.id.clone(), full_path.clone())
-            .await?;
-        let Some(provider_repository) = matching else { continue };
-        let link = store
-            .find_repository_provider_link_by_provider_repository(provider_repository.id.clone())
-            .await?;
-        let Some(link) = link else { continue };
+    let account_ids: Vec<store::RecordId> =
+        accounts.iter().map(|account| account.id.clone()).collect();
+    let linked = store
+        .find_linked_repositories_by_accounts_and_full_path(account_ids, full_path.clone())
+        .await?;
+    let mut resolved: Vec<(LinkedProviderRepository, store::RecordId)> = Vec::new();
+    for (provider_repository, link, repository) in linked {
         let local_repository_id = link.local_repository_id.clone();
-        let repository = store.find_repository(link.local_repository_id).await?;
         let Some(repository) = repository else {
             return Err(Error::Store {
                 operation: REVERSE_LINK_OPERATION,
@@ -360,19 +353,21 @@ pub async fn resolve_reverse_link(
         };
         resolved.push((
             LinkedProviderRepository {
-                provider_account_id: account.id.as_str().to_string(),
+                provider_account_id: provider_repository.provider_account_id.as_str().to_string(),
                 host: reported_host.clone(),
-                full_path: full_path.clone(),
+                full_path: provider_repository.full_path.clone(),
             },
-            repository.canonical_git_dir.as_str().to_string(),
+            repository.id,
         ));
     }
 
     match resolved.len() {
         0 => Ok(ReverseRepositoryLinkResolution::NotLocal),
         1 => {
-            let (_, repo_path) = resolved.remove(0);
-            Ok(ReverseRepositoryLinkResolution::Resolved { repo_path })
+            let (_, local_repository_id) = resolved.remove(0);
+            Ok(ReverseRepositoryLinkResolution::Resolved {
+                local_repository_id: local_repository_id.as_str().to_string(),
+            })
         }
         _ => Ok(ReverseRepositoryLinkResolution::Ambiguous {
             candidates: resolved.into_iter().map(|(linked, _)| linked).collect(),

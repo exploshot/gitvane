@@ -13,6 +13,10 @@ const ACCOUNT_ID: &str = "unconnected-account";
 const REMOTE_ID: &str = "42";
 const BRANCH: &str = "stack/one";
 const OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const FORK_SOURCE_ID: &str = "99";
+const BOUND_FORK_PUSH_URL: &str = "https://github.com:1/fixture/repository.git";
+const BOUND_FORK_OBSERVATION_ROUNDS: usize = 2;
+const FORK_OBSERVATION_REQUEST_COUNT: usize = 4;
 
 fn classification_action() -> StackSubmissionAction {
     StackSubmissionAction::LeasePush {
@@ -111,6 +115,7 @@ fn stack() -> Stack {
                 provider: ProviderKind::GitHub,
                 account_id: ACCOUNT_ID.to_string(),
                 remote_repository_id: REMOTE_ID.to_string(),
+                source_repository_id: None,
                 change_request_number: 1,
                 last_seen_head_oid: OID.to_string(),
                 target_branch: "main".to_string(),
@@ -119,6 +124,7 @@ fn stack() -> Stack {
         }],
         edges: Vec::new(),
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 
@@ -486,6 +492,7 @@ struct ScriptedProviderTransport {
     replies: std::sync::Mutex<std::collections::VecDeque<providers::transport::TransportResult>>,
     requests: std::sync::Mutex<Vec<(reqwest::Method, String)>>,
     probe: std::sync::Mutex<Option<JournalProbe>>,
+    push_remote_switch: std::sync::Mutex<Option<(std::path::PathBuf, std::path::PathBuf)>>,
 }
 
 struct JournalProbe {
@@ -512,6 +519,7 @@ impl ScriptedProviderTransport {
             replies: std::sync::Mutex::new(replies.into()),
             requests: std::sync::Mutex::new(Vec::new()),
             probe: std::sync::Mutex::new(None),
+            push_remote_switch: std::sync::Mutex::new(None),
         })
     }
 
@@ -522,11 +530,22 @@ impl ScriptedProviderTransport {
     fn probe(&self, probe: JournalProbe) {
         *self.probe.lock().unwrap() = Some(probe);
     }
+
+    fn switch_push_remote_on_next_request(
+        &self,
+        local: std::path::PathBuf,
+        remote: std::path::PathBuf,
+    ) {
+        *self.push_remote_switch.lock().unwrap() = Some((local, remote));
+    }
 }
 
 impl providers::transport::HttpTransport for ScriptedProviderTransport {
     fn send(&self, request: reqwest::Request) -> providers::transport::ResponseFuture<'_> {
         Box::pin(async move {
+            if let Some((local, remote)) = self.push_remote_switch.lock().unwrap().take() {
+                git(&local, &["remote", "set-url", "--push", "origin", remote.to_str().unwrap()]);
+            }
             let probe = if request.method() == reqwest::Method::PATCH {
                 self.probe.lock().unwrap().clone()
             } else {
@@ -575,6 +594,58 @@ fn repository_response() -> providers::transport::TransportResult {
 
 fn pull_response(base: &str) -> providers::transport::TransportResult {
     pull_response_for(base, OID, BRANCH)
+}
+
+fn fork_pull_response() -> providers::transport::TransportResult {
+    fork_pull_response_for(OID, BRANCH)
+}
+
+fn fork_pull_response_for(head_oid: &str, branch: &str) -> providers::transport::TransportResult {
+    provider_response(serde_json::json!({
+        "id": 1, "number": 1, "title": "fixture", "body": "fixture",
+        "state": "open", "draft": false, "user": { "login": "fixture" },
+        "head": { "repo": { "id": 99, "full_name": "fork/repository" }, "ref": branch, "sha": head_oid },
+        "base": { "repo": { "id": 42, "full_name": "fixture/repository" }, "ref": "main", "sha": OID },
+        "html_url": "https://github.com/fixture/repository/pull/1",
+        "created_at": "2026-09-20T12:00:00Z",
+        "updated_at": "2026-09-20T12:00:00Z"
+    }))
+}
+
+fn fork_observation_replies(
+    head_oid: &str,
+    branch: &str,
+) -> Vec<providers::transport::TransportResult> {
+    vec![
+        repository_response(),
+        fork_pull_response_for(head_oid, branch),
+        repository_response(),
+        provider_response(serde_json::json!([])),
+    ]
+}
+
+fn deleted_fork_pull_response() -> providers::transport::TransportResult {
+    provider_response(serde_json::json!({
+        "id": 1, "number": 1, "title": "fixture", "body": "fixture",
+        "state": "closed", "draft": false, "user": { "login": "fixture" },
+        "head": { "repo": null, "ref": BRANCH, "sha": OID },
+        "base": { "repo": { "id": 42, "full_name": "fixture/repository" }, "ref": "main", "sha": OID },
+        "html_url": "https://github.com/fixture/repository/pull/1",
+        "created_at": "2026-09-20T12:00:00Z",
+        "updated_at": "2026-09-20T12:00:00Z"
+    }))
+}
+
+fn second_fork_pull_response() -> providers::transport::TransportResult {
+    provider_response(serde_json::json!({
+        "id": 2, "number": 2, "title": "fixture", "body": "fixture",
+        "state": "open", "draft": false, "user": { "login": "fixture" },
+        "head": { "repo": { "id": 99, "full_name": "fork/repository" }, "ref": "stack/two", "sha": OID },
+        "base": { "repo": { "id": 42, "full_name": "fixture/repository" }, "ref": "main", "sha": OID },
+        "html_url": "https://github.com/fixture/repository/pull/2",
+        "created_at": "2026-09-20T12:00:00Z",
+        "updated_at": "2026-09-20T12:00:00Z"
+    }))
 }
 
 fn pull_response_for(
@@ -690,6 +761,192 @@ fn bound_remote_selection_checks_the_push_endpoint_and_ignores_bad_siblings() {
         error,
         Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
     ));
+}
+
+#[tokio::test]
+async fn observed_state_refuses_a_binding_whose_fork_origin_disagrees_with_the_provider() {
+    let transport = ScriptedProviderTransport::new(vec![
+        repository_response(),
+        pull_response("main"),
+        repository_response(),
+        provider_response(serde_json::json!([])),
+    ]);
+    let repositories = scripted_repositories(Arc::clone(&transport));
+    let mut fork_stack = stack();
+    let binding = fork_stack.nodes[0].provider_binding.as_mut().unwrap();
+    binding.source_repository_id = Some(FORK_SOURCE_ID.to_string());
+
+    let error =
+        submission_observed_and_enriched_stack(&fork_stack, &repositories).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
+    ));
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 4);
+    assert!(requests.iter().all(|(method, _)| *method == reqwest::Method::GET));
+}
+
+#[tokio::test]
+async fn observed_fork_change_request_is_read_only_until_mutation_persists_it() {
+    let transport = ScriptedProviderTransport::new(vec![
+        repository_response(),
+        fork_pull_response(),
+        repository_response(),
+        provider_response(serde_json::json!([])),
+    ]);
+    let repositories = scripted_repositories(Arc::clone(&transport));
+    let fixture_stack = stack();
+    let directory = tempfile::tempdir().unwrap();
+    let store = store::open_app_sql_store(directory.path()).unwrap();
+    store
+        .write_stack(crate::stack_convert::stack_to_stored(&fixture_stack, 1, 1).unwrap())
+        .await
+        .unwrap();
+    let (enriched, observed) =
+        submission_observed_and_enriched_stack(&fixture_stack, &repositories).await.unwrap();
+    assert_eq!(enriched.nodes.len(), 1);
+    assert_eq!(observed.change_requests.len(), 1);
+    assert_eq!(
+        enriched.nodes[0].provider_binding.as_ref().unwrap().source_repository_id.as_deref(),
+        Some(FORK_SOURCE_ID)
+    );
+    let before_confirm = store
+        .load_stack_with_import(STACK_ID.to_string(), fixture_stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(before_confirm.stack.nodes.len(), 1);
+    assert_eq!(
+        before_confirm.stack.nodes[0].provider_binding.as_ref().unwrap().source_repository_id,
+        None
+    );
+    gitvane_core::stack_submission_sources::persist_observed_sources(
+        &store,
+        &fixture_stack,
+        &enriched,
+        stack_with_import_to_dto,
+        2,
+    )
+    .await
+    .unwrap();
+    let saved = store
+        .load_stack_with_import(STACK_ID.to_string(), fixture_stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.stack.nodes.len(), 1);
+    assert_eq!(
+        saved.stack.nodes[0].provider_binding.as_ref().unwrap().source_repository_id.as_deref(),
+        Some(FORK_SOURCE_ID)
+    );
+    assert_eq!(transport.requests().len(), 4);
+}
+
+#[tokio::test]
+async fn deleted_fork_source_does_not_block_the_other_stack_nodes() {
+    let transport = ScriptedProviderTransport::new(vec![
+        repository_response(),
+        deleted_fork_pull_response(),
+        repository_response(),
+        second_fork_pull_response(),
+        repository_response(),
+        provider_response(serde_json::json!([])),
+    ]);
+    let repositories = scripted_repositories(Arc::clone(&transport));
+    let mut fixture_stack = stack();
+    let first_binding = fixture_stack.nodes[0].provider_binding.as_mut().unwrap();
+    first_binding.state = ProviderRequestState::Closed;
+    first_binding.source_repository_id = Some(FORK_SOURCE_ID.to_string());
+    let mut second = fixture_stack.nodes[0].clone();
+    second.branch_name = "stack/two".to_string();
+    let second_binding = second.provider_binding.as_mut().unwrap();
+    second_binding.change_request_number = 2;
+    second_binding.state = ProviderRequestState::Open;
+    second_binding.source_repository_id = None;
+    fixture_stack.nodes.push(second);
+
+    let (enriched, observed) =
+        submission_observed_and_enriched_stack(&fixture_stack, &repositories).await.unwrap();
+
+    assert_eq!(enriched.nodes.len(), 2);
+    assert_eq!(observed.change_requests.len(), 2);
+    assert_eq!(
+        enriched.nodes[0].provider_binding.as_ref().unwrap().source_repository_id.as_deref(),
+        Some(FORK_SOURCE_ID)
+    );
+    assert_eq!(
+        enriched.nodes[1].provider_binding.as_ref().unwrap().source_repository_id.as_deref(),
+        Some(FORK_SOURCE_ID)
+    );
+    assert_eq!(transport.requests().len(), 6);
+}
+
+#[tokio::test]
+async fn gitlab_fork_source_project_persists_on_the_stack_binding() {
+    use providers::contract::identity::{Deployment, ProviderInstance, ProviderKind as DomainKind};
+    use providers::transport::origin::InstanceOrigin;
+
+    let origin = InstanceOrigin::parse("https://gitlab.com").unwrap();
+    let instance =
+        ProviderInstance::new(DomainKind::GitLab, Deployment::Cloud, origin.clone(), origin);
+    let request = providers::gitlab::parse_change_request(
+        &serde_json::json!({
+            "id": 1, "iid": 1, "title": "fixture", "description": "fixture",
+            "state": "opened", "draft": false, "author": { "username": "fixture" },
+            "source_project_id": 99, "target_project_id": 42,
+            "source_branch": BRANCH, "target_branch": "main", "sha": OID,
+            "web_url": "https://gitlab.com/fixture/repository/-/merge_requests/1",
+            "created_at": "2026-09-20T12:00:00Z",
+            "updated_at": "2026-09-20T12:00:00Z"
+        }),
+        &instance,
+        &RemoteRepositoryId::new(REMOTE_ID).unwrap(),
+    )
+    .unwrap();
+    let mut fixture_stack = stack();
+    fixture_stack.nodes[0].provider_binding.as_mut().unwrap().provider = ProviderKind::GitLab;
+    let directory = tempfile::tempdir().unwrap();
+    let store = store::open_app_sql_store(directory.path()).unwrap();
+    store
+        .write_stack(crate::stack_convert::stack_to_stored(&fixture_stack, 1, 1).unwrap())
+        .await
+        .unwrap();
+    let mut missing_source = request.clone();
+    missing_source.source.repository_id = None;
+    let unavailable = gitvane_core::stack_submission_sources::enrich_observed_sources(
+        &fixture_stack,
+        &[(BRANCH.to_string(), missing_source)],
+    )
+    .unwrap();
+    assert_eq!(unavailable.nodes.len(), 1);
+    assert_eq!(unavailable.nodes[0].provider_binding.as_ref().unwrap().source_repository_id, None);
+    let enriched = gitvane_core::stack_submission_sources::enrich_observed_sources(
+        &fixture_stack,
+        &[(BRANCH.to_string(), request)],
+    )
+    .unwrap();
+    gitvane_core::stack_submission_sources::persist_observed_sources(
+        &store,
+        &fixture_stack,
+        &enriched,
+        stack_with_import_to_dto,
+        2,
+    )
+    .await
+    .unwrap();
+    assert_eq!(enriched.nodes.len(), 1);
+    let saved = store
+        .load_stack_with_import(STACK_ID.to_string(), fixture_stack.repository_identity)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.stack.nodes.len(), 1);
+    assert_eq!(
+        saved.stack.nodes[0].provider_binding.as_ref().unwrap().source_repository_id.as_deref(),
+        Some(FORK_SOURCE_ID)
+    );
 }
 
 #[tokio::test]
@@ -812,6 +1069,7 @@ fn fixture_stack(fixture: &BareRemoteFixture) -> Stack {
             .collect(),
         edges,
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 
@@ -836,6 +1094,134 @@ async fn prepared_fixture(
     let provider = Arc::new(ProviderService::new(Arc::clone(&store), Arc::clone(&store)).unwrap());
     let credentials: Arc<dyn CredentialSource> = Arc::new(NoNetworkCredentials);
     (fixture, store, provider, credentials, stack)
+}
+
+async fn prepared_bound_fork_fixture() -> (
+    BareRemoteFixture,
+    Arc<store::SqlStore>,
+    Arc<ProviderService>,
+    Arc<dyn CredentialSource>,
+    Stack,
+    Arc<ScriptedProviderTransport>,
+) {
+    let (fixture, store, provider, credentials, mut stack) = prepared_fixture().await;
+    let bottom = &fixture.layers[0];
+    let transport = ScriptedProviderTransport::new(
+        (0..BOUND_FORK_OBSERVATION_ROUNDS)
+            .flat_map(|_| fork_observation_replies(&bottom.tip_oid, &bottom.branch_name))
+            .collect(),
+    );
+    let repositories = scripted_repositories(Arc::clone(&transport));
+    let connection = Arc::clone(&repositories.values().next().unwrap().connection);
+    let account_id = store::RecordId::generate().unwrap();
+    store
+        .upsert_provider_account(store::ProviderAccountRecord {
+            id: account_id.clone(),
+            provider_kind: store::StoredProviderKind::GitHub,
+            deployment: store::StoredDeployment::Cloud,
+            host: store::ProviderHost::parse("github.com").unwrap(),
+            remote_account_id: "fixture-account".to_string(),
+            credential_reference: store::CredentialReference::parse("keychain:fixture").unwrap(),
+            login: Some("fixture".to_string()),
+        })
+        .await
+        .unwrap();
+    store
+        .upsert_provider_repository(store::ProviderRepositoryRecord {
+            id: store::RecordId::generate().unwrap(),
+            provider_account_id: account_id.clone(),
+            remote_repository_id: REMOTE_ID.to_string(),
+            display_name: "repository".to_string(),
+            full_path: "fixture/repository".to_string(),
+        })
+        .await
+        .unwrap();
+    stack.nodes[0].provider_binding = Some(StackProviderBinding {
+        provider: ProviderKind::GitHub,
+        account_id: account_id.as_str().to_string(),
+        remote_repository_id: REMOTE_ID.to_string(),
+        source_repository_id: None,
+        change_request_number: 1,
+        last_seen_head_oid: bottom.tip_oid.clone(),
+        target_branch: "main".to_string(),
+        state: ProviderRequestState::Open,
+    });
+    store.write_stack(crate::stack_convert::stack_to_stored(&stack, 1, 2).unwrap()).await.unwrap();
+    provider.install_test_connection(connection, account_id).await;
+    git(&fixture.local, &["remote", "set-url", "--push", "origin", BOUND_FORK_PUSH_URL]);
+    transport.switch_push_remote_on_next_request(fixture.local.clone(), fixture.remote.clone());
+    (fixture, store, provider, credentials, stack, transport)
+}
+
+#[tokio::test]
+async fn bound_fork_preview_does_not_persist_and_confirm_persists_observed_source() {
+    let (fixture, store, provider, credentials, stack, transport) =
+        prepared_bound_fork_fixture().await;
+    let repo_path = fixture.local.to_str().unwrap().to_string();
+    let before_preview = store
+        .load_stack_with_import(STACK_ID.to_string(), stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let preview = preview_stack_submission_impl(
+        &store,
+        &provider,
+        &credentials,
+        StackSubmissionPreviewRequest { repo_path: repo_path.clone(), stack_id: stack.id.clone() },
+    )
+    .await
+    .unwrap();
+    assert_eq!(transport.requests().len(), FORK_OBSERVATION_REQUEST_COUNT);
+    assert!(!fixture.layers.is_empty());
+    assert_eq!(preview.layers_bottom_to_top.len(), fixture.layers.len());
+    assert_eq!(
+        preview.layers_bottom_to_top[0]
+            .provider_binding
+            .as_ref()
+            .unwrap()
+            .source_repository_id
+            .as_deref(),
+        Some(FORK_SOURCE_ID)
+    );
+    assert_eq!(preview.planned_actions.len(), fixture.layers.len());
+    let after_preview = store
+        .load_stack_with_import(STACK_ID.to_string(), stack.repository_identity.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(after_preview, before_preview);
+    assert_eq!(after_preview.stack.nodes.len(), fixture.layers.len());
+    assert_eq!(
+        after_preview.stack.nodes[0].provider_binding.as_ref().unwrap().source_repository_id,
+        None
+    );
+    git(&fixture.local, &["remote", "set-url", "--push", "origin", BOUND_FORK_PUSH_URL]);
+    transport.switch_push_remote_on_next_request(fixture.local.clone(), fixture.remote.clone());
+    let receipt = confirm_stack_submission_impl(
+        None,
+        Arc::clone(&store),
+        provider,
+        credentials,
+        ConfirmStackSubmissionRequest { repo_path, preview },
+        job(8),
+    )
+    .await
+    .unwrap();
+    assert_eq!(receipt.outcome, StackSubmissionOutcome::Completed);
+    let saved = store
+        .load_stack_with_import(STACK_ID.to_string(), stack.repository_identity)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.stack.nodes.len(), fixture.layers.len());
+    assert_eq!(
+        saved.stack.nodes[0].provider_binding.as_ref().unwrap().source_repository_id.as_deref(),
+        Some(FORK_SOURCE_ID)
+    );
+    assert_eq!(
+        transport.requests().len(),
+        FORK_OBSERVATION_REQUEST_COUNT * BOUND_FORK_OBSERVATION_ROUNDS
+    );
 }
 
 fn job(sequence: u32) -> JobId {
@@ -919,6 +1305,7 @@ async fn successful_bound_lease_persists_the_new_provider_head() {
         provider: ProviderKind::GitHub,
         account_id: ACCOUNT_ID.to_string(),
         remote_repository_id: REMOTE_ID.to_string(),
+        source_repository_id: None,
         change_request_number: 1,
         last_seen_head_oid: OID.to_string(),
         target_branch: "main".to_string(),
@@ -1020,6 +1407,7 @@ async fn bound_submission_refuses_a_local_push_remote_before_dispatch() {
         provider: ProviderKind::GitHub,
         account_id: account_id.as_str().to_string(),
         remote_repository_id: REMOTE_ID.to_string(),
+        source_repository_id: None,
         change_request_number: 1,
         last_seen_head_oid: top.tip_oid,
         target_branch: "main".to_string(),

@@ -36,21 +36,95 @@ import { useGraphPages } from '@/composables/useGraphPages'
 import { resolveGraphRefEntry } from '@/composables/useGraphRefMenu'
 import type { GraphRefRequest } from '@/composables/useGraphRefMenu'
 import { useRepositoryNavigation } from '@/composables/useRepositoryNavigation'
+import { reorderedHistoryPlan } from '@/composables/historyReorder'
+import type { HistoryReorderDrop } from '@/composables/historyReorder'
+import { prepareHistoryReorder } from '@/composables/useHistoryReorderPlan'
+import type { HistoryReorderReady } from '@/composables/useHistoryReorderPlan'
+import { HISTORY_REORDER_COPY } from '@/constants/historyReorder'
 import { isRemoteRepository } from '@/composables/remoteRepositoryEvents'
 import { GRAPH_REF_MENU_COPY } from '@/constants/graphRefMenu'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { useToastStore } from '@/stores/toasts'
 import { useRepositoryStore } from '@/stores/repository'
+import { useRebaseStore } from '@/stores/rebase'
+import { useShellStore } from '@/stores/shell'
 
 const props = withDefaults(defineProps<{ now: number; query?: string; selectedWorktree?: string | null; revealTarget?: GraphRevealTarget | null }>(), { query: '', selectedWorktree: null, revealTarget: null })
 const emit = defineEmits<{ inspectWorktree: [path: string]; select: [sha: string] }>()
 const store = useRepositoryStore()
+const rebase = useRebaseStore()
+const shell = useShellStore()
 const remoteConnections = useRemoteConnectionsStore()
 const navigation = useRepositoryNavigation()
 const refOperationPending = ref(false)
 const refOperationError = ref<string | null>(null)
 let refScopeEpoch = 0
 const refContextKey = computed(() => JSON.stringify([store.activeTabId, store.repoPath, store.loadGeneration]))
+const reorderReady = ref<HistoryReorderReady | null>(null)
+const reorderPreflightReason = ref<string>(HISTORY_REORDER_COPY.checking)
+const reorderSubmitting = ref(false)
+let reorderEpoch = 0
+watch([refContextKey, () => store.branches, () => store.loadState], () => {
+  const epoch = ++reorderEpoch
+  reorderReady.value = null
+  reorderPreflightReason.value = HISTORY_REORDER_COPY.checking
+  const path = store.repoPath
+  if (path === null || store.loadState !== 'ready') { reorderPreflightReason.value = HISTORY_REORDER_COPY.unavailable; return }
+  void prepareHistoryReorder(path, store.currentBranch, store.remoteBranches).then(result => {
+    if (epoch !== reorderEpoch) return
+    reorderReady.value = result.ready
+    reorderPreflightReason.value = result.reason ?? ''
+  }).catch((reason: unknown) => {
+    if (epoch === reorderEpoch) reorderPreflightReason.value = reason instanceof Error ? reason.message : HISTORY_REORDER_COPY.invalid
+  })
+}, { immediate: true })
+const reorderReason = computed(() => {
+  if (reorderSubmitting.value) return HISTORY_REORDER_COPY.checking
+  const path = store.repoPath
+  if (path !== null) {
+    const session = rebase.sessionFor(path)
+    if (session.busy || session.recoveryState === 'loading' || session.execution?.pause || session.executionFailed
+      || session.recoveries.some(recovery => recovery.phase !== 'aborted')) return HISTORY_REORDER_COPY.recovery
+    if (session.plan !== null && session.execution === null) return HISTORY_REORDER_COPY.draft
+  }
+  return reorderReady.value === null ? reorderPreflightReason.value : null
+})
+const reorderableShas = computed<ReadonlySet<string>>(() => reorderReason.value === null && reorderReady.value !== null ? reorderReady.value.shas : new Set<string>())
+async function reorderCommit(drop: HistoryReorderDrop): Promise<void> {
+  const path = store.repoPath
+  const epoch = reorderEpoch
+  if (path === null || reorderReason.value !== null || reorderSubmitting.value) return
+  reorderSubmitting.value = true
+  try {
+    const checked = await prepareHistoryReorder(path, store.currentBranch, store.remoteBranches)
+    if (epoch !== reorderEpoch || store.repoPath !== path) return
+    if (checked.ready === null) { commits.error.value = checked.reason; return }
+    if (!checked.ready.shas.has(drop.sourceSha) || !checked.ready.shas.has(drop.targetSha)) { commits.error.value = HISTORY_REORDER_COPY.boundary; return }
+    const plan = reorderedHistoryPlan(checked.ready.plan, drop)
+    if (plan === null) return
+    await rebase.loadRecoveries(path)
+    if (epoch !== reorderEpoch || store.repoPath !== path) return
+    const session = rebase.sessionFor(path)
+    if (session.recoveryState !== 'ready' || session.recoveryError !== null || session.recoveries.some(recovery => recovery.phase !== 'aborted')
+      || session.busy || session.execution?.pause || session.executionFailed) { commits.error.value = HISTORY_REORDER_COPY.recovery; return }
+    if (session.plan !== null && session.execution === null) { commits.error.value = HISTORY_REORDER_COPY.draft; return }
+    session.upstreamOid = plan.upstreamOid
+    session.headOid = plan.headOid
+    session.plan = plan
+    session.execution = null
+    session.recovery = null
+    session.executionFailed = false
+    await rebase.executePlan(path, store.activeTabId)
+    if (epoch !== reorderEpoch || store.repoPath !== path) return
+    const result = rebase.sessionFor(path)
+    if (result.error !== null) commits.error.value = result.error.message
+    if (result.execution?.pause || result.error !== null) shell.navigate({ view: 'repository', surface: 'rebase' })
+  } catch (reason: unknown) {
+    if (epoch === reorderEpoch && store.repoPath === path) commits.error.value = reason instanceof Error ? reason.message : HISTORY_REORDER_COPY.failed
+  } finally {
+    reorderSubmitting.value = false
+  }
+}
 const refWorktrees = computed(() => store.worktreeRows.map(row => ({ path: row.worktree.path, branchName: row.worktree.branchName })))
 const refActionPending = computed(() => refOperationPending.value || store.branchCheckoutPending || store.loadState !== 'ready'
   || store.worktreeMutationPending || Object.values(store.stagingPending).some(Boolean))
@@ -270,11 +344,11 @@ function onSelect(sha: string): void {
       <GcCommitGraphHeader :widths="widths" :required-rail="requiredRail" :style="{ marginRight: `${scrollbarWidth}px` }" @resize="resize" />
       <GcIndexedCommitGraph v-if="repoPath !== null && !query.trim()" :repository-key="repoPath" :context-key="refContextKey" :seed-filter="seedFilter" :reveal-target="revealTarget"
         :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :widths="widths" :worktrees="worktrees" :selected-worktree="selectedWorktree"
-        :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha"
+        :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"
         @hydrate="rememberIndexedNode" @select="onSelect" @inspect-worktree="emit('inspectWorktree', $event)" @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')" @commit-action="actOnCommit" @rail-width="requiredRail = $event" @scrollbar-width="scrollbarWidth = $event" />
       <GcCommitGraphView v-else class="min-h-0 flex-1">
         <GcCommitGraphList :can-load-more="pages.more.value && pages.error.value === null && loadState === 'ready'" :loading-more="pages.busy.value" @load-more="pages.loadMore()" :commits="commitGraph" :refs-by-sha="refsBySha" :selected-sha="selectedSha" :now="now" :query="query"
-          :repository-key="repoPath" :context-key="refContextKey" :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError"
+          :repository-key="repoPath" :context-key="refContextKey" :worktree-branches="refWorktrees" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :reorderable-shas="reorderableShas" :reorder-reason="reorderReason" @reorder="reorderCommit"
           @switch-ref="actOnRef($event, 'switch')" @open-worktree="openGraphWorktree" @open-ref-worktree="actOnRef($event, 'openWorktree')"
           :pinned-ref="pinnedRef" :pinned-sha="pinnedSha" @commit-action="actOnCommit"
           :reveal-target="revealTarget" :worktrees="worktrees" :selected-worktree="selectedWorktree" :widths="widths" class="min-h-0 flex-1"

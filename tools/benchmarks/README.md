@@ -77,3 +77,23 @@ A later nixpkgs snapshot load exceeded the 45-second harness timeout. No full
 snapshot-load timing or million-commit rendering result is claimed. A sampled
 native process RSS during that run was approximately 1,038 MiB; this is neither a
 peak nor an isolated graph-memory measurement and includes the rest of the app.
+
+## Indexed history scale probe (NGG-284)
+
+Open the authorized native development app with a repository containing at least 1,000,000 indexed
+commits. Load the probe in its focused webview:
+
+```js
+await eval(await (await fetch('/tools/benchmarks/indexed_history_scale.js')).text())
+await window.gitvaneScaleBenchmark.open('/absolute/path/to/repository', 'debug')
+await window.gitvaneScaleBenchmark.seek('/absolute/path/to/repository')
+window.gitvaneScaleBenchmark.results
+```
+
+Pass the actual build profile to `open`. It waits for the durable index to finish,
+checks the runtime commit population, then measures a 90%-depth seek from scroll
+dispatch to a hydrated commit row. The seek fails above 500 ms or if the mounted
+row count exceeds the fixed-row viewport bound. Keep the native window focused
+and record the build SHA and fixture with the returned result. This Vite-loaded
+probe does not establish a release-build result, indexing time, or remote push
+delivery.

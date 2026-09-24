@@ -13,19 +13,19 @@ use common::{
 use git2::{Oid, Repository, RepositoryState, ResetType, WorktreeAddOptions};
 use git_engine::{
     abort_restack, apply_restack, continue_restack, delete_restore_points,
-    evaluate_join_merge_gate, inspect_stack_restore_point, list_restore_point_operations,
-    list_stack_restore_point_refs, list_worktrees, preview_restack,
+    evaluate_join_merge_gate, has_abort_residue, inspect_stack_restore_point,
+    list_restore_point_operations, list_stack_restore_point_refs, list_worktrees, preview_restack,
     refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
     skip_restack_node, validate_stack, StackMergeDetector, StackOperationJournal,
     StackOperationsInFlight, StackRepository, StackResolutionKey, StackRestackCancellation,
     StackRestackContext, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS,
     STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
-    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
-    STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
-    STACK_RESTACK_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_CANCELLED_REF_PREFIX,
+    STACK_RESTACK_CARRY_REF_PREFIX, STACK_RESTACK_MAX_REPLAY_COMMITS,
+    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 use shared_errors::{Error, StackRejection};
 use shared_types::{
@@ -641,6 +641,7 @@ fn conflicted_diamond_carry_scenario(name: &str) -> Scenario {
             stack_edge(BRANCH_E, BRANCH_D, d, false),
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = repo.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -1497,6 +1498,7 @@ fn anchor_fixture_in(fixture: BareRemoteFixture, layers: AnchorLayers<'_>) -> Sc
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
     let validated = validate_stack(&stack, &ancestry).unwrap();
@@ -1615,6 +1617,7 @@ fn partially_merged_anchor_fixture(
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -1717,6 +1720,7 @@ fn anchor_landing_fixture(name: &str, landing: AnchorLanding) -> Scenario {
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -1755,6 +1759,7 @@ fn ancestor_fork_conflict_fixture(name: &str) -> Scenario {
             primary: true,
         }],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -1943,6 +1948,7 @@ fn diamond_scenario(
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -1987,6 +1993,7 @@ fn external_join_scenario(name: &str, join: fn(&Repository, Oid, Oid, &str) -> O
             stack_edge(BRANCH_B, BRANCH_A, a, true),
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -2110,6 +2117,7 @@ fn joined_sibling_conflict_scenario(name: &str) -> Scenario {
             stack_edge(BRANCH_F, BRANCH_E, e, true),
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -2186,6 +2194,7 @@ fn join_merge_gate_scenario(name: &str) -> Scenario {
             },
         ],
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     };
     let path = fixture.local.workdir().unwrap().to_str().unwrap();
     let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
@@ -2976,6 +2985,16 @@ fn abort_journals_before_cleanup_and_a_retry_clears_refs_it_could_not_lock() {
     scenario.assert_refs_at_originals();
     assert_eq!(restack_backups(scenario.repo()), backups);
     assert_eq!(restore_points(scenario.repo()).len(), originals.len());
+    let branch_names: Vec<String> =
+        scenario.validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect();
+    assert!(!branch_names.is_empty());
+    assert!(has_abort_residue(
+        scenario.repo_path(),
+        &scenario.pause_root(),
+        &recorded.id,
+        &branch_names,
+    )
+    .unwrap());
     let journaled = journal.transitions.len();
     std::fs::remove_file(&lock_path).unwrap();
 
@@ -2985,6 +3004,31 @@ fn abort_journals_before_cleanup_and_a_retry_clears_refs_it_could_not_lock() {
     assert_eq!(journal.transitions.len(), journaled);
     scenario.assert_refs_at_originals();
     assert_no_restack_residue(&scenario, &[]);
+    assert!(!has_abort_residue(
+        scenario.repo_path(),
+        &scenario.pause_root(),
+        &recorded.id,
+        &branch_names,
+    )
+    .unwrap());
+    let pauses = paused(&operation);
+    assert!(!pauses.is_empty());
+    std::fs::create_dir_all(&pauses[0].worktree_path).unwrap();
+    assert!(has_abort_residue(
+        scenario.repo_path(),
+        &scenario.pause_root(),
+        &recorded.id,
+        &branch_names,
+    )
+    .unwrap());
+    run_abort(&scenario, &recorded, &mut journal).unwrap();
+    assert!(!has_abort_residue(
+        scenario.repo_path(),
+        &scenario.pause_root(),
+        &recorded.id,
+        &branch_names,
+    )
+    .unwrap());
 }
 
 // see NGG-500: a crash before the abort journal write leaves the operation
@@ -3294,6 +3338,55 @@ fn a_repause_journal_crash_leaves_the_intent_armed_for_a_refreshed_retry() {
     );
     assert_eq!(journal.recorded().state, recovered.state);
     assert_no_repause_intent(&scenario);
+}
+
+#[test]
+fn a_cancelled_pause_survives_a_lost_pause_journal_write() {
+    let scenario = scenario("restack-cancelled-journal-crash", &CARRY_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
+        let c = branch_commit(repo, BRANCH_C, a);
+        branch_commit(repo, BRANCH_D, c);
+        branch_commit(repo, BRANCH_E, a);
+    });
+    let ordered = ordered_branches(&scenario);
+    let cancelled_index = ordered.iter().position(|branch| branch == BRANCH_C).unwrap();
+    let conflict_index = ordered.iter().position(|branch| branch == BRANCH_B).unwrap();
+    assert!(cancelled_index > conflict_index);
+    let owed = ordered[cancelled_index + 1..].to_vec();
+    assert!(!owed.is_empty());
+    let mut journal = RecordingJournal::default();
+    let operation = cancelled_operation(&scenario, cancelled_index, &mut journal);
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), 2);
+    assert!(pauses.iter().any(|pause| pause.branch_name == BRANCH_B));
+    assert!(pauses.iter().any(|pause| {
+        pause.branch_name == BRANCH_C
+            && pause.reason == StackPauseReason::Cancelled
+            && pause.blocked_descendants == owed
+    }));
+    let marker = format!("{STACK_RESTACK_CANCELLED_REF_PREFIX}{OPERATION_ID}/{BRANCH_C}");
+    assert_eq!(scenario.repo().refname_to_id(&marker).unwrap(), scenario.original(BRANCH_C));
+    journal.fault = Some(Fault::RepauseCrash);
+
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_skip(&scenario, &operation, BRANCH_B, &mut journal)
+    }));
+
+    assert!(crash.is_err());
+    let unjournaled = journal.recorded().clone();
+    assert_eq!(unjournaled.state, StackOperationState::Running);
+    assert_eq!(scenario.repo().refname_to_id(&marker).unwrap(), scenario.original(BRANCH_C));
+    let settled_e_steps =
+        unjournaled.steps.iter().filter(|step| step.branch_name == BRANCH_E).count();
+    assert!(settled_e_steps > 0);
+    let completed = run_continue(&scenario, &unjournaled, BRANCH_C, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(
+        completed.steps.iter().filter(|step| step.branch_name == BRANCH_E).count(),
+        settled_e_steps
+    );
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]

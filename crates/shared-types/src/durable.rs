@@ -25,6 +25,33 @@ pub struct AppearanceSettings {
 }
 
 #[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum BranchIntegrationDefault {
+    #[default]
+    FastForwardOrMerge,
+    Merge,
+    Rebase,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", default, deny_unknown_fields)]
+pub struct BranchIntegrationSettings {
+    pub default_operation: BranchIntegrationDefault,
+    pub show_choice_menu: bool,
+}
+
+impl Default for BranchIntegrationSettings {
+    fn default() -> Self {
+        Self {
+            default_operation: BranchIntegrationDefault::FastForwardOrMerge,
+            show_choice_menu: true,
+        }
+    }
+}
+
+#[derive(
     Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
 )]
 #[serde(rename_all = "camelCase", default)]
@@ -33,6 +60,7 @@ pub struct AppSettings {
     pub appearance: AppearanceSettings,
     pub review_order: crate::review_order::ReviewOrderRules,
     pub dependency_insights: crate::dependency_insights::DependencyInsightSettings,
+    pub branch_integration: BranchIntegrationSettings,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

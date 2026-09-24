@@ -89,6 +89,7 @@ fn bound_node(
             provider,
             account_id: ACCOUNT_ID.to_string(),
             remote_repository_id: remote_repository_id.to_string(),
+            source_repository_id: None,
             change_request_number,
             last_seen_head_oid: oid(tip_seed),
             target_branch: TRUNK.to_string(),
@@ -132,6 +133,7 @@ fn stack(nodes: Vec<StackNode>, edges: Vec<StackEdge>) -> Stack {
         nodes,
         edges,
         native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
     }
 }
 
@@ -581,6 +583,44 @@ fn cross_repository_child_gets_no_base_and_is_not_a_sibling_loss() {
     assert_eq!(projection.unprojected_edges[0].reason, StackUnprojectedReason::CrossRepository);
     assert_eq!(projection.change_request_bases.len(), 2);
     assert!(projection.change_request_bases.iter().all(|base| base.branch_name != BRANCH_F));
+}
+
+#[test]
+fn known_fork_origin_projects_cross_repository_base_without_native_stack() {
+    let mut parent = open_github(BRANCH_A, A_SEED, REPO_ONE, PR_A);
+    parent.provider_binding.as_mut().expect("parent binding").source_repository_id =
+        Some(REPO_TWO.to_string());
+    let candidate = stack(
+        vec![parent, open_github(BRANCH_F, F_SEED, REPO_TWO, PR_C)],
+        vec![edge(BRANCH_A, TRUNK, TRUNK_SEED, true), edge(BRANCH_F, BRANCH_A, A_SEED, true)],
+    );
+    let projection = project(&candidate);
+
+    assert_eq!(candidate.nodes.len(), 2);
+    assert_eq!(projection.change_request_bases.len(), 2);
+    assert!(projection
+        .change_request_bases
+        .iter()
+        .any(|base| { base.branch_name == BRANCH_F && base.target_branch == BRANCH_A }));
+    assert!(projection.unprojected_edges.is_empty());
+    assert!(projection.native_chains.is_empty());
+    assert_eq!(projection.base_chains, vec![chain(&[BRANCH_A, BRANCH_F])]);
+
+    let observed = ObservedProviderState {
+        change_requests: observed_targets(&candidate, &[(BRANCH_A, TRUNK), (BRANCH_F, TRUNK)]),
+        native_stack_repositories: Vec::new(),
+    };
+    let (_, plan) = diff(&candidate, &observed);
+    let plan = plan.expect("known fork origin must project a retarget");
+    assert_eq!(plan.steps.len(), 1);
+    assert_eq!(
+        plan.steps[0],
+        StackProviderSyncStep::RetargetChangeRequestBase {
+            change_request: pull_request(REPO_TWO, PR_C),
+            branch_name: BRANCH_F.to_string(),
+            target_branch: BRANCH_A.to_string(),
+        }
+    );
 }
 
 #[test]

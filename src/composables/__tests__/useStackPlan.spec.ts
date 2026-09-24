@@ -71,6 +71,10 @@ describe('useStackPlan type guards', () => {
   })
 
   it('rejects a malformed stack payload rather than trusting it', () => {
+    const stack = diamondStackFixture()
+    expect(stack.nodes.length).toBeGreaterThan(0)
+    expect(isStack({ ...stack, frozenBranches: undefined })).toBe(true)
+    expect(isStack({ ...stack, frozenBranches: ['feature/a', 1] })).toBe(false)
     expect(isStack({ id: 'x' })).toBe(false)
     expect(isStack(null)).toBe(false)
     expect(isStackNode({ branchName: 'a' })).toBe(false)

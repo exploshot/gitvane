@@ -28,11 +28,39 @@ Reload the MCP client after registration. Start `driver_session` explicitly with
 host `127.0.0.1` and port `19323`; other destinations are rejected by the client.
 
 The two launchers share a randomly generated 256-bit token in this worktree's Git
-administrative directory (`git rev-parse --git-path gitvane-mcp.token`). It must
-be an owned regular file with mode 0600; symlinks and malformed files are rejected.
+administrative directory (`git rev-parse --git-path gitvane-mcp.token`). Each
+`dev:mcp` launch rotates it. The bridge accepts that token for the app process
+and permits concurrent MCP and headless driver connections. Start or restart
+the MCP client after each `dev:mcp` launch: the pinned server reads the token
+once at startup and exposes no per-connection token reload hook. It must be an
+owned regular file with mode 0600; symlinks and malformed files are rejected.
 The MCP server receives only its required environment, with inherited provider
 credentials removed. This does not prevent it from reading files available to
 the current OS user. Tokens are never placed in committed client configuration.
+
+## Headless driver
+
+Start `pnpm dev:mcp` in the development shell, then run
+`python3 tools/tauri-mcp/headless_driver.py plan.json` from this worktree.
+The driver uses the same authenticated loopback bridge for the whole plan and
+rejects a window from another worktree or a non-debug build. A plan is a JSON
+array of steps, for example:
+
+```json
+[
+  {"method":"snapshot","args":[]},
+  {"method":"click","args":["[data-ui=\"repo-source.remote\"]"]},
+  {"method":"invokeTyped","args":["getApplicationIdentity",[]]}
+]
+```
+
+`click` and `fill` require one matching DOM element. `invokeTyped` calls a
+generated Tauri IPC binding through the development webview. To approve a
+remote deployment, use `approveRemoteConsent` with one expected object
+containing `host`, `user`, `port`, `stagingPath`, `executableName`,
+`runtimePath`, `runsAsUserNotice` (text or `null`), and a nonempty ordered
+`artifacts` array of `target`, `version`, and `sha256`. It rejects any mismatch
+before clicking the modal's approval button. Use trusted test fixtures.
 
 ## Pinned dependencies and local patches
 

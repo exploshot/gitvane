@@ -8,10 +8,13 @@ import GcSettingsRow from '@/components/molecules/GcSettingsRow.vue'
 import GcRemoteDeploymentConsentPanel from '@/components/organisms/GcRemoteDeploymentConsentPanel.vue'
 import { useRepositoryCommands } from '@/composables/useRepositoryCommands'
 import { REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY } from '@/constants/remoteDeploymentConsent'
-import { ENGINE_FETCH_DEFAULTS, SETTINGS_ENGINE_COPY as copy } from '@/constants/settings'
+import { BRANCH_INTEGRATION_COPY, BRANCH_INTEGRATION_OPTIONS, ENGINE_FETCH_DEFAULTS, SETTINGS_ENGINE_COPY as copy } from '@/constants/settings'
 import { useRepositoryStore } from '@/stores/repository'
+import { useSettingsStore } from '@/stores/settings'
+import type { BranchIntegrationDefault } from '@/types/generated/bindings'
 
 const repository = useRepositoryStore()
+const settings = useSettingsStore()
 const actions = useRepositoryCommands()
 const { busy, pending, error, remotes, remotesLoading, fetchOutcome, pushOutcome } = actions
 const selected = ref('')
@@ -25,6 +28,14 @@ const options = computed(() => [
 ])
 const chosen = computed(() => remotes.value.some(entry => entry.name === selected.value))
 const blocked = computed(() => busy.value || remotesLoading.value || !chosen.value)
+const integrationDefault = computed({
+  get: () => settings.settings.branchIntegration.defaultOperation,
+  set: (value: BranchIntegrationDefault) => { void settings.setBranchIntegrationDefault(value) },
+})
+const showChoiceMenu = computed({
+  get: () => settings.settings.branchIntegration.showChoiceMenu,
+  set: (value: boolean) => { void settings.setBranchIntegrationChoiceMenu(value) },
+})
 
 async function load(): Promise<void> {
   if (pending.value) return
@@ -50,6 +61,14 @@ watch([() => repository.repoPath, () => repository.activeTabId, () => repository
 </script>
 
 <template>
+  <GcSettingsGroup :title="BRANCH_INTEGRATION_COPY.group">
+    <GcSettingsRow :label="BRANCH_INTEGRATION_COPY.defaultOperation">
+      <GcSettingsSelect v-model="integrationDefault" :label="BRANCH_INTEGRATION_COPY.defaultOperation" :options="BRANCH_INTEGRATION_OPTIONS" :disabled="settings.busy || !settings.loaded" data-settings-integration-default />
+    </GcSettingsRow>
+    <GcSettingsRow :label="BRANCH_INTEGRATION_COPY.choiceMenu" :description="BRANCH_INTEGRATION_COPY.choiceHint">
+      <GcSettingsCheckbox v-model="showChoiceMenu" :label="BRANCH_INTEGRATION_COPY.choiceMenu" :disabled="settings.busy || !settings.loaded" data-settings-integration-menu />
+    </GcSettingsRow>
+  </GcSettingsGroup>
   <GcSettingsGroup :title="REMOTE_DEPLOYMENT_CONSENT_GRANTS_COPY.heading">
     <GcRemoteDeploymentConsentPanel />
   </GcSettingsGroup>

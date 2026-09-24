@@ -3,10 +3,7 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use providers::contract::{capability::CapabilityOutcome, dto as domain, identity};
-use providers::transport::{
-    origin::InstanceOrigin,
-    pagination::{Page, PageCursor},
-};
+use providers::transport::{origin::InstanceOrigin, pagination::PageCursor};
 use shared_errors::Error;
 use shared_types::provider::*;
 
@@ -15,19 +12,10 @@ pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> +
 pub trait ProviderCommandConnection: Send + Sync {
     fn scope(&self) -> &identity::AccountScope;
     fn can_review(&self) -> bool;
-    fn repositories(
-        &self,
-        cursor: PageCursor,
-    ) -> ProviderFuture<'_, Page<domain::RepositorySummary>>;
     fn repository<'a>(
         &'a self,
         locator: &'a identity::RepositoryLocator,
     ) -> ProviderFuture<'a, domain::RepositorySummary>;
-    fn requests<'a>(
-        &'a self,
-        repository: &'a identity::RepositoryIdentity,
-        cursor: PageCursor,
-    ) -> ProviderFuture<'a, Page<domain::ChangeRequest>>;
     fn request<'a>(
         &'a self,
         repository: &'a identity::RepositoryIdentity,
@@ -178,23 +166,6 @@ fn job_log_dto(value: domain::JobLog) -> ProviderJobLog {
     }
 }
 
-pub async fn list_provider_repositories_impl(
-    source: &impl ProviderCommandSource,
-    connection_id: String,
-    cursor: Option<String>,
-) -> Result<ProviderRepositoryPage, Error> {
-    let connection = source.connection(&connection_id).await?;
-    let page = connection.repositories(page_cursor(cursor)?).await?;
-    Ok(ProviderRepositoryPage {
-        items: page
-            .items
-            .into_iter()
-            .map(|repository| repository_dto(&connection_id, repository))
-            .collect(),
-        next_cursor: page.next.map(|url| url.to_string()),
-    })
-}
-
 pub async fn map_provider_repository_impl(
     source: &impl ProviderCommandSource,
     connection_id: String,
@@ -203,20 +174,6 @@ pub async fn map_provider_repository_impl(
     let connection = source.connection(&connection_id).await?;
     let locator = identity::RepositoryLocator::parse(&full_path)?;
     Ok(repository_dto(&connection_id, connection.repository(&locator).await?))
-}
-
-pub async fn list_provider_change_requests_impl(
-    source: &impl ProviderCommandSource,
-    repository: ProviderRepository,
-    cursor: Option<String>,
-) -> Result<ProviderChangeRequestPage, Error> {
-    let connection = source.connection(&repository.connection_id).await?;
-    let repository = repository_identity(connection.scope(), &repository)?;
-    let page = connection.requests(&repository, page_cursor(cursor)?).await?;
-    Ok(ProviderChangeRequestPage {
-        items: page.items.into_iter().map(request_dto).collect(),
-        next_cursor: page.next.map(|url| url.to_string()),
-    })
 }
 
 pub fn validate_change_request_browser_url(

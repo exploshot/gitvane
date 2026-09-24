@@ -8,7 +8,7 @@ import { useIndexedCommitReveal } from '@/composables/useIndexedCommitReveal'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { buildIndexedRowMapping } from '@/composables/useIndexedRowMapping'
 import { useWorktreeRowGroups } from '@/composables/useWorktreeRowGroups'
-import { INDEX_COPY } from '@/constants/indexedHistory'
+import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
@@ -17,6 +17,9 @@ import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_RAIL_WIDTH_PX, renderedGraphLa
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import type { CommitActionRequest } from '@/constants/commitActions'
+import type { HistoryReorderDrop } from '@/composables/historyReorder'
+import { useHistoryReorderModifier } from '@/composables/useHistoryReorderModifier'
+import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HALF } from '@/constants/historyReorder'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { useToastStore } from '@/stores/toasts'
@@ -29,8 +32,9 @@ const props = defineProps<{
   commits: readonly CommitNode[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null
   now: number; widths: GraphColumnWidths; worktrees: readonly GraphWorktree[]; selectedWorktree: string | null
   worktreeBranches: readonly GraphRefWorktree[]; refActionPending: boolean; refActionError: string | null; pinnedRef: string | null; pinnedSha: string | null
+  reorderableShas?: ReadonlySet<string>; reorderReason?: string | null
 }>()
-const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number]; railWidth: [width: number] }>()
+const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number]; railWidth: [width: number]; reorder: [drop: HistoryReorderDrop] }>()
 const indexContext = computed(() => JSON.stringify([props.contextKey, [...props.refsBySha].map(([sha, refs]) => [sha, refs.map(ref => [ref.fullName, ref.targetSha, ref.isHead])]), props.worktrees.map(tree => [tree.path, tree.headOid])]))
 const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'))
 const toasts = useToastStore()
@@ -140,8 +144,8 @@ watch([mapping, count, viewport, () => props.repositoryKey, () => props.contextK
   }, { flush: 'sync' })
 const track = computed(() => Math.min(count.value * INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT))
 const logical = computed(() => logicalScroll(scroll.value, count.value, viewport.value))
-const first = computed(() => Math.max(0, Math.floor(logical.value / INDEX_ROW_HEIGHT) - 8))
-const visibleCount = computed(() => Math.ceil(viewport.value / INDEX_ROW_HEIGHT) + 18)
+const first = computed(() => Math.max(0, Math.floor(logical.value / INDEX_ROW_HEIGHT) - INDEX_OVERSCAN_ROWS))
+const visibleCount = computed(() => Math.ceil(viewport.value / INDEX_ROW_HEIGHT) + INDEX_VISIBLE_ROW_PADDING)
 const rows = computed(() => Array.from({ length: Math.max(0, Math.min(visibleCount.value, count.value - first.value)) }, (_, offset) => {
   const index = first.value + offset
   const top = scroll.value + index * INDEX_ROW_HEIGHT - logical.value
@@ -150,6 +154,62 @@ const rows = computed(() => Array.from({ length: Math.max(0, Math.min(visibleCou
   const node = history.indexedCount.value === 0 ? props.commits[lookup.commitIndex] : history.nodes.value.get(lookup.commitIndex)
   return { index, top, worktree: undefined as GraphWorktree | undefined, node, commitIndex: lookup.commitIndex }
 }))
+const dragSource = ref<string | null>(null)
+const dragTarget = ref<{ sha: string; top: number; before: boolean } | null>(null)
+const dragControlHeld = ref(false)
+const reorderModifierHeld = useHistoryReorderModifier()
+const dragReason = computed(() => {
+  const source = dragSource.value
+  if (source === null) return null
+  if (!dragControlHeld.value) return HISTORY_REORDER_COPY.holdControl
+  if (props.reorderReason !== null && props.reorderReason !== undefined) return props.reorderReason
+  const target = dragTarget.value
+  return !props.reorderableShas?.has(source) || target !== null && !props.reorderableShas?.has(target.sha)
+    ? HISTORY_REORDER_COPY.boundary : null
+})
+function onDragStart(event: DragEvent): void {
+  const target = event.target
+  const row = target instanceof Element ? target.closest<HTMLElement>('[data-commit-row]') : null
+  const sha = row?.dataset.commitSha
+  if (!event.ctrlKey || sha === undefined || target instanceof Element && target.closest('[data-ref-column]') !== null) {
+    onDragEnd()
+    event.preventDefault()
+    return
+  }
+  dragSource.value = sha
+  dragControlHeld.value = true
+  event.dataTransfer?.setData(HISTORY_REORDER_DRAG_DATA, sha)
+  if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = 'move'
+  window.addEventListener('dragend', onDragEnd)
+  window.addEventListener('drop', onDragEnd)
+}
+function onDragOver(event: DragEvent): void {
+  if (dragSource.value === null || container.value === null) return
+  event.preventDefault()
+  dragControlHeld.value = event.ctrlKey
+  const y = event.clientY - container.value.getBoundingClientRect().top + logical.value
+  const index = Math.floor(y / INDEX_ROW_HEIGHT)
+  const row = rows.value.find(candidate => candidate.index === index)
+  const before = y / INDEX_ROW_HEIGHT - index < HISTORY_REORDER_TOP_HALF
+  dragTarget.value = row?.node === undefined ? null : { sha: row.node.sha, top: row.top, before }
+  if (event.dataTransfer !== null) event.dataTransfer.dropEffect = dragReason.value === null && dragTarget.value !== null ? 'move' : 'none'
+}
+function onDrop(event: DragEvent): void {
+  if (dragSource.value === null) return
+  onDragOver(event)
+  event.preventDefault()
+  const target = dragTarget.value
+  if (target !== null && dragReason.value === null && target.sha !== dragSource.value) emit('reorder', { sourceSha: dragSource.value, targetSha: target.sha, before: target.before })
+  onDragEnd()
+}
+function onDragEnd(): void {
+  dragSource.value = null
+  dragTarget.value = null
+  dragControlHeld.value = false
+  window.removeEventListener('dragend', onDragEnd)
+  window.removeEventListener('drop', onDragEnd)
+}
+onBeforeUnmount(onDragEnd)
 const hoverNodes = computed(() => rows.value.slice(0, GRAPH_HOVER_NODE_LIMIT).flatMap(row => row.worktree !== undefined ? [{ sha: `worktree:${row.worktree.path}`, parents: [row.worktree.headOid] }] : row.node === undefined ? [] : [row.node]))
 const hover = useGraphHover(hoverNodes, computed(() => JSON.stringify([props.repositoryKey, props.contextKey])))
 const graphRows = computed(() => {
@@ -268,12 +328,14 @@ async function keydown(event: KeyboardEvent): Promise<void> {
 
 <template>
   <div class="flex min-h-0 flex-1 flex-col">
-    <div ref="container" data-ui="indexed-history-scroll" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" @scroll="hover.leave(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus">
+    <div ref="container" data-ui="indexed-history-scroll" class="relative min-h-0 flex-1 overflow-y-auto" tabindex="0" role="group" :aria-label="INDEX_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`" @scroll="hover.leave(); scroll = ($event.target as HTMLElement).scrollTop" @keydown="keydown" @focusin="onFocus" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
+      <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ dragReason ?? HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
       <div class="relative" :style="{ height: `${track}px` }" data-ui="indexed-history-track">
+        <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${dragTarget.top + (dragTarget.before ? 0 : INDEX_ROW_HEIGHT)}px` }" />
         <GcCommitGraphCanvas :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" class="absolute z-[1] pointer-events-none" :row-count="rows.length" :rows="visibleGraphRows" :edge-rows="graphRows" :row-offset="first" :row-height="INDEX_ROW_HEIGHT" :lane-count="laneCount" :style="{ top: `${scroll + first * INDEX_ROW_HEIGHT - logical}px`, left: `${widths.refs}px` }" />
         <template v-for="row in rows" :key="`${history.snapshot.value}:${row.index}`">
           <GcUncommittedRow :lane="worktreeLaneByPath.get(row.worktree.path) ?? 0" v-if="row.worktree !== undefined" :path="row.worktree.path" :branch-name="row.worktree.branchName" :counts="row.worktree.counts" :pending="refActionPending" :change-count="row.worktree.changeCount" :current="row.worktree.isCurrent" :selected="selectedWorktree === row.worktree.path" :widths="widths" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @hover="$event ? hover.enter(`worktree:${row.worktree.path}`) : hover.leave()" :dimmed="hover.dimmed.value.has(`worktree:${row.worktree.path}`)" :highlighted="hover.target.value === `worktree:${row.worktree.path}`" @open="emit('openWorktree', { path: row.worktree.path, repositoryKey, contextKey })" @select="emit('inspectWorktree', row.worktree.path)" />
-          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :refs="refsBySha.get(row.node.sha) ?? []" :selected="selectedWorktree === null && selectedSha === row.node.sha" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
+          <GcCommitGraphRow v-else-if="row.node !== undefined" :commit="row.node" :reorder-modifier-held="reorderModifierHeld" :data-index-commit-sha="row.node.sha" @hover="$event === null ? hover.leave() : hover.enter($event)" :dimmed="hover.dimmed.value.has(row.node.sha)" :highlighted="hover.ancestry.value?.has(row.node.sha)" :refs="refsBySha.get(row.node.sha) ?? []" :selected="selectedWorktree === null && selectedSha === row.node.sha" :now="now" :widths="widths" :repository-key="repositoryKey" :context-key="contextKey" :worktree-paths="worktrees.filter(tree => tree.headOid === row.node?.sha).map(tree => tree.path)" :worktree-branches="worktreeBranches" :ref-action-pending="refActionPending" :ref-action-error="refActionError" :active-ref-sha="activeRefSha" :pinned-ref="pinnedRef" class="absolute inset-x-0" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px` }" @select="select(row.node)" @ref-menu-open="activeRefSha = $event" @switch-ref="emit('switchRef', $event)" @open-ref-worktree="emit('openRefWorktree', $event)" @commit-action="action(row.node, $event)" />
           <div v-else class="absolute inset-x-0 border-b border-bd px-gc-14 text-gc-12 text-tx3" :data-index-row="row.index" :tabindex="focused === row.index ? 0 : -1" :style="{ top: `${row.top}px`, height: `${INDEX_ROW_HEIGHT}px` }" :aria-label="INDEX_COPY.loadingCommit">{{ INDEX_COPY.loadingCommit }} {{ row.commitIndex + 1 }}…</div>
         </template>
       </div>

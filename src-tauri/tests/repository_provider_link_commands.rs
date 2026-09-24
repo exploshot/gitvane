@@ -11,6 +11,7 @@ use ngg::ipc::dispatch::{
     grant_repository_identity, repository_identity_from_directory, GrantSource,
 };
 use ngg::pull_request_commands::account_git_host;
+use ngg::repository_provider_link_commands::resolve_local_repository_id_impl;
 use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
 use providers::oauth::config::{api_origin, web_origin};
@@ -30,6 +31,8 @@ use tempfile::TempDir;
 const GITHUB_HOST: &str = "github.com";
 const GITLAB_HOST: &str = "gitlab.com";
 const REPO_FULL_PATH: &str = "exploshot/gitvane";
+const MIXED_REPO_FULL_PATH: &str = "ExploShot/GitVane";
+const RENAMED_FULL_PATH: &str = "exploshot/renamed-gitvane";
 const OTHER_FULL_PATH: &str = "exploshot/other-repo";
 const FOLDED_FULL_PATH: &str = "gitlab/exploshot/gitvane";
 const CLONE_NAME: &str = "gitvane";
@@ -49,6 +52,8 @@ const FIXTURE_AUTHOR: &str = "fixture";
 const FIXTURE_EMAIL: &str = "fixture@example.invalid";
 const FIXTURE_COMMIT_MESSAGE: &str = "fixture";
 const ANCHOR_DIGEST_LEN: usize = 64;
+const MANY_ACCOUNT_COUNT: usize = 64;
+const LINK_LOOKUP_ROUND_TRIPS: u64 = 2;
 
 fn reported(reason: &str) -> String {
     Error::Validation { reason: reason.to_string() }.to_string()
@@ -213,14 +218,9 @@ async fn register_through_pull_request_cache(
         .expect("pull request cache registered")
 }
 
-fn discovery_at(
-    canonical_git_dir: &str,
-    display_name: &str,
-    identities: Vec<(&str, &str)>,
-) -> RepositoryLinkDiscovery {
+fn discovery_at(canonical_git_dir: &str, identities: Vec<(&str, &str)>) -> RepositoryLinkDiscovery {
     RepositoryLinkDiscovery {
         canonical_git_dir: canonical_git_dir.to_string(),
-        display_name: display_name.to_string(),
         identities: identities
             .into_iter()
             .map(|(host, full_path)| RemoteRepositoryIdentitySnapshot {
@@ -233,7 +233,7 @@ fn discovery_at(
 }
 
 fn discovery_for(clone: &LocalClone, identities: Vec<(&str, &str)>) -> RepositoryLinkDiscovery {
-    discovery_at(&clone.canonical_git_dir, &clone.display_name, identities)
+    discovery_at(&clone.canonical_git_dir, identities)
 }
 
 #[tokio::test]
@@ -262,6 +262,172 @@ async fn resolve_forward_link_matches_single_connected_account_and_persists() {
         .expect("repository lookup")
         .expect("repository row persisted by forward resolution");
     assert_eq!(persisted.canonical_git_dir.as_str(), clone.canonical_git_dir);
+}
+
+#[tokio::test]
+async fn resolve_links_fold_repository_path_case_in_both_directions() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let scope = github_cloud_scope(GITHUB_ACCOUNT_ID);
+    let registered = register_through_pull_request_cache(
+        &store,
+        &scope,
+        REPO_REMOTE_NUMBER,
+        MIXED_REPO_FULL_PATH,
+    )
+    .await;
+    assert_eq!(registered.repository.full_path, MIXED_REPO_FULL_PATH);
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let forward = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+    match forward.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.provider_account_id, registered.account.id.as_str());
+            assert_eq!(repository.full_path, MIXED_REPO_FULL_PATH);
+        }
+        other => panic!("expected mixed-case path to resolve, got {other:?}"),
+    }
+
+    let reverse =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+    match reverse {
+        ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
+            let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");
+            let repository = store
+                .find_repository(id)
+                .await
+                .expect("repository lookup")
+                .expect("stored repository");
+            assert_eq!(repository.canonical_git_dir.as_str(), clone.canonical_git_dir);
+        }
+        other => panic!("expected mixed-case reverse path to resolve, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn resolve_forward_link_narrows_many_accounts_to_the_cached_owner() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let mut cached_owner = None;
+    for index in 0..MANY_ACCOUNT_COUNT {
+        let account = seed_provider_account(&store, GITHUB_HOST, &index.to_string()).await;
+        if index + 1 == MANY_ACCOUNT_COUNT {
+            cache_provider_repository(&store, account.clone(), REPO_REMOTE_NUMBER, REPO_FULL_PATH)
+                .await;
+            cached_owner = Some(account);
+        }
+    }
+    let accounts = store
+        .find_provider_accounts_by_host(provider_host(GITHUB_HOST))
+        .await
+        .expect("provider accounts listed");
+    assert_eq!(accounts.len(), MANY_ACCOUNT_COUNT, "all candidate accounts must exist");
+    let cached_owner = cached_owner.expect("the loop must seed one cached owner");
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.provider_account_id, cached_owner.as_str());
+        }
+        other => panic!("expected cached owner after many candidates, got {other:?}"),
+    }
+
+    let reverse =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+    match reverse {
+        ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
+            let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");
+            let repository = store
+                .find_repository(id)
+                .await
+                .expect("repository lookup")
+                .expect("stored repository");
+            assert_eq!(repository.canonical_git_dir.as_str(), clone.canonical_git_dir);
+        }
+        other => panic!("expected linked owner after many candidates, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn link_resolution_round_trips_do_not_grow_with_candidate_accounts() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    for index in 0..MANY_ACCOUNT_COUNT {
+        seed_provider_account(&store, GITHUB_HOST, &index.to_string()).await;
+    }
+    let accounts = store
+        .find_provider_accounts_by_host(provider_host(GITHUB_HOST))
+        .await
+        .expect("candidate accounts listed");
+    assert!(accounts.len() >= 2, "the probe needs multiple candidate accounts");
+    assert_eq!(accounts.len(), MANY_ACCOUNT_COUNT);
+
+    let before_forward = store.dispatched_round_trips();
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let forward = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+    let forward_round_trips = store.dispatched_round_trips() - before_forward;
+    assert!(matches!(forward.resolution, ForwardRepositoryLinkResolution::Ambiguous { .. }));
+    assert_eq!(forward_round_trips, LINK_LOOKUP_ROUND_TRIPS);
+
+    let before_reverse = store.dispatched_round_trips();
+    let reverse =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+    let reverse_round_trips = store.dispatched_round_trips() - before_reverse;
+    assert_eq!(reverse, ReverseRepositoryLinkResolution::NotLocal);
+    assert_eq!(reverse_round_trips, LINK_LOOKUP_ROUND_TRIPS);
+}
+
+#[tokio::test]
+async fn provider_rename_refreshes_the_existing_local_repository_display_name() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let linked_worktree = linked_worktree_identity(&clone, LINKED_WORKTREE_NAME);
+    let scope = github_cloud_scope(GITHUB_ACCOUNT_ID);
+    let first =
+        register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, REPO_FULL_PATH)
+            .await;
+
+    let initial =
+        resolve_forward_link(&store, discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]))
+            .await
+            .expect("initial resolution");
+    assert!(matches!(initial.resolution, ForwardRepositoryLinkResolution::Resolved { .. }));
+    let local_directory = LocalDirectoryPath::parse(&clone.canonical_git_dir).expect("local path");
+    let before = store
+        .find_repository_by_canonical_git_dir(local_directory.clone())
+        .await
+        .expect("initial repository lookup")
+        .expect("initial repository row");
+    assert_eq!(before.display_name, REPO_FULL_PATH);
+
+    let renamed =
+        register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, RENAMED_FULL_PATH)
+            .await;
+    assert_eq!(renamed.repository.id, first.repository.id);
+    let refreshed = resolve_forward_link(
+        &store,
+        discovery_at(&linked_worktree, vec![(GITHUB_HOST, RENAMED_FULL_PATH)]),
+    )
+    .await
+    .expect("renamed resolution");
+    assert!(matches!(refreshed.resolution, ForwardRepositoryLinkResolution::Resolved { .. }));
+
+    let after = store
+        .find_repository_by_canonical_git_dir(local_directory)
+        .await
+        .expect("renamed repository lookup")
+        .expect("renamed repository row");
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.display_name, RENAMED_FULL_PATH);
+    let repositories = store.list_repositories().await.expect("repositories listed");
+    assert_eq!(repositories.len(), 1, "both worktrees must retain one repository row");
 }
 
 // see NGG-344: M5 containment - a single candidate with no cached
@@ -345,7 +511,6 @@ async fn resolve_forward_link_with_unparseable_remotes_reports_unrecognized_remo
 
     let discovery = RepositoryLinkDiscovery {
         canonical_git_dir: clone.canonical_git_dir.clone(),
-        display_name: clone.display_name.clone(),
         identities,
         failures,
     };
@@ -378,7 +543,6 @@ async fn resolve_forward_link_carries_each_failure_reason_verbatim() {
 
     let discovery = RepositoryLinkDiscovery {
         canonical_git_dir: clone.canonical_git_dir.clone(),
-        display_name: clone.display_name.clone(),
         identities,
         failures: failures.clone(),
     };
@@ -419,7 +583,6 @@ async fn resolve_forward_link_resolves_and_reports_when_some_remotes_fail_to_par
 
     let discovery = RepositoryLinkDiscovery {
         canonical_git_dir: clone.canonical_git_dir.clone(),
-        display_name: clone.display_name.clone(),
         identities,
         failures,
     };
@@ -646,11 +809,58 @@ async fn resolve_reverse_link_finds_known_clone() {
             .expect("reverse resolution");
 
     match outcome {
-        ReverseRepositoryLinkResolution::Resolved { repo_path } => {
-            assert_eq!(repo_path, clone.canonical_git_dir);
+        ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
+            let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");
+            let repository = store
+                .find_repository(id)
+                .await
+                .expect("repository lookup")
+                .expect("stored repository");
+            assert_eq!(repository.canonical_git_dir.as_str(), clone.canonical_git_dir);
+            let response = serde_json::to_value(ReverseRepositoryLinkResolution::Resolved {
+                local_repository_id,
+            })
+            .expect("serialized resolution");
+            assert!(response.get("repoPath").is_none());
         }
         other => panic!("expected Resolved, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn reverse_link_id_resolves_only_through_an_admitted_worktree() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    seed_known_clone(&store, &clone).await;
+    let resolution =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+    let ReverseRepositoryLinkResolution::Resolved { local_repository_id } = resolution else {
+        panic!("known clone must resolve to its opaque id");
+    };
+    assert_ne!(local_repository_id, clone.canonical_git_dir);
+
+    let denied = resolve_local_repository_id_impl(&store, local_repository_id.clone())
+        .await
+        .expect_err("a stored id alone must not disclose a path");
+    assert_eq!(denied.code, IpcErrorCode::NotFound);
+    assert!(!denied.message.contains(&clone.canonical_git_dir));
+
+    let missing = RecordId::generate().expect("missing id");
+    let unknown = resolve_local_repository_id_impl(&store, missing.as_str().to_string()).await;
+    assert!(unknown.is_err(), "an id without a repository row must fail");
+    let forged = resolve_local_repository_id_impl(&store, clone.canonical_git_dir.clone()).await;
+    assert!(forged.is_err(), "a path cannot be used as a repository id");
+
+    let admitted_worktree = clone.worktree.canonicalize().expect("worktree root");
+    let identity = repository_identity_from_directory(&admitted_worktree).expect("identity");
+    grant_repository_identity(identity, &admitted_worktree, GrantSource::UserDialog)
+        .expect("worktree grant");
+    let resolved =
+        resolve_local_repository_id_impl(&store, local_repository_id).await.expect("admitted root");
+    assert_eq!(resolved, admitted_worktree.to_str().expect("UTF-8 root"));
+    assert_ne!(resolved, clone.canonical_git_dir);
 }
 
 #[tokio::test]
@@ -731,7 +941,6 @@ async fn resolve_forward_link_matches_a_github_cloud_account_seeded_through_prod
     let full_path = identities[0].full_path.clone();
     let discovery = RepositoryLinkDiscovery {
         canonical_git_dir: clone.canonical_git_dir.clone(),
-        display_name: clone.display_name.clone(),
         identities,
         failures,
     };
@@ -814,7 +1023,6 @@ async fn resolve_links_a_provider_repository_registered_through_the_pull_request
 
     let discovery = RepositoryLinkDiscovery {
         canonical_git_dir: clone.canonical_git_dir.clone(),
-        display_name: clone.display_name.clone(),
         identities,
         failures,
     };
@@ -833,8 +1041,14 @@ async fn resolve_links_a_provider_repository_registered_through_the_pull_request
             .await
             .expect("reverse resolution");
     match reverse {
-        ReverseRepositoryLinkResolution::Resolved { repo_path } => {
-            assert_eq!(repo_path, clone.canonical_git_dir);
+        ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
+            let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");
+            let repository = store
+                .find_repository(id)
+                .await
+                .expect("repository lookup")
+                .expect("stored repository");
+            assert_eq!(repository.canonical_git_dir.as_str(), clone.canonical_git_dir);
         }
         other => panic!("expected the reverse link to resolve, got {other:?}"),
     }
@@ -897,12 +1111,10 @@ async fn two_worktrees_of_one_repository_resolve_to_one_repository_row_and_one_l
         register_through_pull_request_cache(&store, &scope, REPO_REMOTE_NUMBER, REPO_FULL_PATH)
             .await;
 
-    let worktrees =
-        [(clone.canonical_git_dir.clone(), CLONE_NAME), (linked_worktree, LINKED_WORKTREE_NAME)];
+    let worktrees = [clone.canonical_git_dir.clone(), linked_worktree];
     assert_eq!(worktrees.len(), 2, "the test must resolve both worktrees");
-    for (canonical_git_dir, display_name) in worktrees {
-        let discovery =
-            discovery_at(&canonical_git_dir, display_name, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    for canonical_git_dir in worktrees {
+        let discovery = discovery_at(&canonical_git_dir, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
         let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
         match outcome.resolution {
             ForwardRepositoryLinkResolution::Resolved { repository } => {

@@ -1,5 +1,6 @@
 mod sql_support;
 
+use diesel::migration::MigrationSource;
 use diesel::prelude::*;
 use diesel::sql_types::Text;
 use diesel_migrations::MigrationHarness;
@@ -10,12 +11,16 @@ use store::{
 };
 
 use crate::sql_support::{
-    applied_migration_versions, open_in, revert_after, scratch, stack, stack_edge, stack_node,
-    stack_operation, stack_step, stack_step_resolved, STACK_REPOSITORY_IDENTITY,
+    applied_migration_versions, open_before_stack_binding_source_repository, open_in, revert_after,
+    scratch, stack_operation, stack_step, stack_step_resolved,
+    STACK_BINDING_SOURCE_REPOSITORY_VERSION, STACK_REPOSITORY_IDENTITY,
 };
 
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
+const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
+const RECORDED_RESOLUTION_VERSION: &str = "00000000000036";
+const MIGRATION_COUNT: usize = 36;
 const STACK_ID: &str = "stack-step-dispatch";
 const STEP_STATES: [StoredStackStepState; 2] =
     [StoredStackStepState::Dispatching, StoredStackStepState::Uncertain];
@@ -24,13 +29,7 @@ type StepRow = (String, i32, String, String, String, Option<String>, i32);
 type ForeignKeyRow = (i32, i32, String, String, String, String, String, String);
 
 fn seed_stack(connection: &mut SqliteConnection) {
-    let record = stack(
-        STACK_ID,
-        STACK_REPOSITORY_IDENTITY,
-        vec![stack_node("base", "01"), stack_node("feature", "02")],
-        vec![stack_edge("feature", "base", true)],
-    );
-    store::write_stack(connection, &record).expect("stack seeded");
+    crate::sql_support::seed_historical_stack(connection, STACK_ID, STACK_REPOSITORY_IDENTITY);
 }
 
 fn step_rows(connection: &mut SqliteConnection) -> Vec<StepRow> {
@@ -149,17 +148,30 @@ fn assert_step_table_structure_matches(expected: &StepTableStructure, actual: &S
 }
 
 #[test]
-fn stack_step_dispatch_states_reverts_cleanly_to_local_checks() {
+fn stack_step_dispatch_states_precedes_the_latest_gap_free_migration_and_reverts_cleanly() {
+    let embedded = MigrationSource::<diesel::sqlite::Sqlite>::migrations(&MIGRATIONS)
+        .expect("embedded migrations");
+    assert_eq!(embedded.len(), MIGRATION_COUNT);
+    let versions: Vec<String> =
+        embedded.iter().map(|migration| migration.name().version().to_string()).collect();
+    let expected_versions: Vec<String> =
+        (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
+    assert_eq!(versions, expected_versions);
+    assert_eq!(versions[MIGRATION_COUNT - 1], RECORDED_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 2], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 3], FROZEN_BRANCHES_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 5], STEP_DISPATCH_VERSION);
+
     let directory = scratch();
     let mut connection = open_in(directory.path());
     revert_after(&mut connection, STEP_DISPATCH_VERSION);
     let applied = applied_migration_versions(&mut connection);
-    assert!(!applied.is_empty());
+    assert_eq!(applied.len(), MIGRATION_COUNT - 4);
     assert_eq!(applied.last().map(String::as_str), Some(STEP_DISPATCH_VERSION));
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert dispatch states");
     assert_eq!(reverted.to_string(), STEP_DISPATCH_VERSION);
     let after_revert = applied_migration_versions(&mut connection);
-    assert_eq!(after_revert.len(), applied.len() - 1);
+    assert_eq!(after_revert.len(), MIGRATION_COUNT - 5);
     assert_eq!(after_revert.last().map(String::as_str), Some(LOCAL_CHECKS_VERSION));
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("re-apply dispatch states");
     assert_eq!(reapplied.to_string(), STEP_DISPATCH_VERSION);
@@ -186,7 +198,7 @@ fn stack_step_dispatch_states_preserve_table_structure_and_cascade_foreign_key()
 #[test]
 fn stack_step_dispatch_states_round_trip_through_the_step_journal() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
     seed_stack(&mut connection);
     let steps = STEP_STATES
         .iter()
@@ -202,7 +214,7 @@ fn stack_step_dispatch_states_round_trip_through_the_step_journal() {
     store::begin_stack_operation(&mut connection, &operation).expect("step journal seeded");
     drop(connection);
 
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
     let loaded =
         store::find_stack_operation(&mut connection, &operation.id, STACK_REPOSITORY_IDENTITY)
             .expect("step journal read")

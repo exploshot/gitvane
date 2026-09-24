@@ -107,13 +107,6 @@ pub struct ProviderRepository {
     pub can_write: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderRepositoryPage {
-    pub items: Vec<ProviderRepository>,
-    pub next_cursor: Option<String>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum ProviderRequestState {
@@ -140,13 +133,6 @@ pub struct ProviderChangeRequest {
     pub from_fork: bool,
     pub web_url: String,
     pub updated_at: String,
-}
-
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct ProviderChangeRequestPage {
-    pub items: Vec<ProviderChangeRequest>,
-    pub next_cursor: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

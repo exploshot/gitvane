@@ -37,7 +37,7 @@ fn tag_create_with_a_message_makes_an_annotated_tag_object() {
     let repo = git2::Repository::open(&fixture.path).unwrap();
     let tag_oid = git2::Oid::from_str(data["tagOid"].as_str().unwrap()).unwrap();
     let tag = repo.find_tag(tag_oid).unwrap();
-    assert_eq!(tag.message(), Some("release notes"));
+    assert_eq!(tag.message().unwrap(), Some("release notes"));
     assert_eq!(tag.target_id(), fixture.head);
 }
 

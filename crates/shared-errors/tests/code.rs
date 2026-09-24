@@ -50,8 +50,15 @@ fn representative_variants_carry_their_code_and_class() {
         ),
         (Error::Transport { host: "h".into(), username: None }, "transport", ErrorClass::Transport),
         (Error::Git { operation: "log", detail: "x".into() }, "git", ErrorClass::Internal),
+        (
+            Error::CheckoutRefused { target: "topic".into() },
+            "checkout_refused",
+            ErrorClass::Refused,
+        ),
     ];
-    assert_eq!(cases.len(), 7);
+    let covered: HashSet<ErrorClass> = cases.iter().map(|(_, _, class)| *class).collect();
+    let every: HashSet<ErrorClass> = ErrorClass::ALL.into_iter().collect();
+    assert_eq!(covered, every);
     for (error, code, class) in cases {
         assert!(ERROR_CODES.contains(&error.code()));
         assert_eq!(error.code(), code);

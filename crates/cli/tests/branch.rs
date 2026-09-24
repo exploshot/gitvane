@@ -61,7 +61,7 @@ fn branch_create_with_checkout_switches_head_to_the_new_branch() {
     assert_eq!(exit, 0);
     assert_success(&reply, "branch.create", "createBranch");
     let repo = git2::Repository::open(&fixture.path).unwrap();
-    assert_eq!(repo.head().unwrap().shorthand(), Some("checked-out"));
+    assert_eq!(repo.head().unwrap().shorthand().unwrap(), "checked-out");
 }
 
 #[test]

@@ -479,7 +479,8 @@ where
         identity_on(scheduler(), repo_path, GitOperationKind::Read).await?;
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
     let owner = crate::desktop_workers::current()?;
-    workspace_runtime::stack_mutation::execute_guarded_stack_mutation(
+    let local = admission.local().to_path_buf();
+    let outcome = workspace_runtime::stack_mutation::execute_guarded_stack_mutation(
         &scheduler().runtime_clone(),
         repository_scope_handle(),
         Arc::new(admission),
@@ -488,8 +489,8 @@ where
         job,
         operation,
     )
-    .await
-    .map_err(IpcError::from)
+    .await;
+    log_scope_result(&local, outcome).map_err(IpcError::from)
 }
 
 pub(crate) fn local_job_known(job: &JobId) -> shared_errors::Result<bool> {

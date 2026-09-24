@@ -33,7 +33,7 @@ fn checkout_switches_head_and_rewrites_the_tracked_file() {
     assert_eq!(reply["result"]["data"]["branchName"], "topic");
 
     let repo = git2::Repository::open(&fixture.path).unwrap();
-    assert_eq!(repo.head().unwrap().shorthand(), Some("topic"));
+    assert_eq!(repo.head().unwrap().shorthand().unwrap(), "topic");
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), TOPIC_CONTENT.as_bytes());
 }
 
@@ -53,7 +53,7 @@ fn checkout_over_conflicting_dirty_changes_is_refused_and_preserves_state() {
 
     let repo = git2::Repository::open(&fixture.path).unwrap();
     assert_eq!(repo.head().unwrap().target(), head_before);
-    assert_eq!(repo.head().unwrap().shorthand(), Some(starting_branch.as_str()));
+    assert_eq!(repo.head().unwrap().shorthand().unwrap(), starting_branch);
     assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), DIRTY_CONTENT.as_bytes());
     assert_eq!(std::fs::read(repo.path().join("index")).unwrap(), index_before);
 }

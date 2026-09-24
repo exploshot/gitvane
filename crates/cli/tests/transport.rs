@@ -69,7 +69,7 @@ fn push_with_set_upstream_populates_tracking_ref_and_upstream_config() {
     assert_eq!(tracking.target(), Some(fixture.head));
     let local = repo.find_branch(&branch, git2::BranchType::Local).unwrap();
     let upstream = local.upstream().unwrap_or_else(|error| panic!("expected upstream: {error}"));
-    assert_eq!(upstream.get().name(), Some(format!("refs/remotes/origin/{branch}").as_str()));
+    assert_eq!(upstream.get().name().unwrap(), format!("refs/remotes/origin/{branch}"));
 }
 
 #[test]

@@ -1,6 +1,6 @@
 mod common;
 
-use common::{gv_in, json_in, repository, AUTHOR, EMAIL, TRACKED};
+use common::{gv_in, json_in, repository, AUTHOR, EMAIL};
 use std::ffi::OsStr;
 use std::fs;
 use std::path::Path;

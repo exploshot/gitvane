@@ -7,6 +7,9 @@ use shared_types::JobId;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+const PUBLICATION_REENTERED: &str = "stack mutation publication entered twice";
+const PUBLICATION_WITHOUT_RESULT: &str = "stack mutation publication returned no result";
+
 // see NGG-374, NGG-475: store-journalled stack mutations run under the same
 // scheduler admission and lease gate for the GUI and gv.
 pub async fn execute_guarded_stack_mutation<T, F>(
@@ -29,9 +32,20 @@ where
             context.checkpoint()?;
             let guard = gate.acquire(Arc::clone(&admission))?;
             guard.checkpoint()?;
-            let outcome = operation(admission.canonical().to_path_buf(), context);
-            drop(guard);
-            outcome
+            let canonical = admission.canonical().to_path_buf();
+            let mut pending = Some((operation, context));
+            let mut outcome = None;
+            guard.execute_with_publication(&mut |publication| {
+                publication()?;
+                let (operation, context) = pending.take().ok_or_else(|| Error::Validation {
+                    reason: PUBLICATION_REENTERED.to_owned(),
+                })?;
+                outcome = Some(operation(canonical.clone(), context));
+                Ok(())
+            })?;
+            outcome.ok_or_else(|| Error::Validation {
+                reason: PUBLICATION_WITHOUT_RESULT.to_owned(),
+            })?
         })
         .await
 }

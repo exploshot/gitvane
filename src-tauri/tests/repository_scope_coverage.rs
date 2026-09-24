@@ -4037,6 +4037,8 @@ fn stack_mutation_dispatch_retains_admission_and_exclusive_queue_fences() {
     };
     assert!(position("validate_repository_admission") < position("acquire"));
     assert!(position("acquire") < position("operation"));
+    assert_eq!(position("execute_with_publication"), position("operation"));
+    assert_eq!(position("publication"), position("operation"));
     let checkpoints: Vec<_> = statements
         .iter()
         .enumerate()

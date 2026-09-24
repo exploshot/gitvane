@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::io::ErrorKind;
 
 use git2::Reference;
 use shared_errors::{Error, StackRejection};
@@ -10,13 +9,14 @@ use shared_types::{
 
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{validated_branch_name, ValidatedStack};
-use crate::stack_restack::{require_consumable_restore_point, restore_plan, validate_operation_id};
+use crate::stack_restack::{
+    require_consumable_restore_point, restore_plan, stale_restore_checkouts, validate_operation_id,
+};
 use crate::StackOperationsInFlight;
 use crate::STACK_RESTACK_RESTORE_REF_PREFIX;
 
 const OPERATION: &str = "list_stack_restore_points";
-const INVALID_REF: &str = "stack restore ref has an invalid name";
-const PACKED_REFS_FILE: &str = "packed-refs";
+const REF_SEGMENT_SEPARATOR: u8 = b'/';
 
 pub struct StackRestorePointRefs {
     pub operation_id: String,
@@ -24,80 +24,73 @@ pub struct StackRestorePointRefs {
     pub invalid_ref: bool,
 }
 
+enum RestoreRefName<'a> {
+    Valid { operation_id: &'a str, branch_name: &'a str },
+    Invalid { operation_id: String },
+}
+
+impl RestoreRefName<'_> {
+    fn operation_id(&self) -> &str {
+        match self {
+            Self::Valid { operation_id, .. } => operation_id,
+            Self::Invalid { operation_id } => operation_id,
+        }
+    }
+}
+
 pub fn list_stack_restore_point_refs(repo_path: &str) -> Result<Vec<StackRestorePointRefs>, Error> {
     let repository = open_repository(repo_path)?;
     let glob = format!("{STACK_RESTACK_RESTORE_REF_PREFIX}*");
     let references = repository.references_glob(&glob).map_err(|err| git_err(OPERATION, err))?;
     let mut grouped: BTreeMap<String, StackRestorePointRefs> = BTreeMap::new();
-    let packed_path = repository.commondir().join(PACKED_REFS_FILE);
-    let packed = match std::fs::read_to_string(&packed_path) {
-        Ok(contents) => Some(contents),
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => {
-            return Err(Error::Repo {
-                operation: OPERATION,
-                path: Some(packed_path),
-                detail: error.to_string(),
-            })
-        }
-    };
-    if let Some(contents) = packed {
-        for line in contents.lines() {
-            let Some((_, name)) = line.split_once(' ') else {
-                continue;
-            };
-            let Some(remainder) = name.strip_prefix(STACK_RESTACK_RESTORE_REF_PREFIX) else {
-                continue;
-            };
-            let (operation_id, branch_name) = split_restore_ref(remainder);
-            if !valid_restore_ref(name, operation_id, branch_name) {
-                let group = grouped.entry(operation_id.to_string()).or_insert_with(|| {
-                    StackRestorePointRefs {
-                        operation_id: operation_id.to_string(),
-                        branches: Vec::new(),
-                        invalid_ref: false,
-                    }
+    for reference in references {
+        let reference = reference.map_err(|err| git_err(OPERATION, err))?;
+        let Some(parsed) = restore_ref_name(reference.name_bytes()) else {
+            continue;
+        };
+        let operation_id = parsed.operation_id().to_string();
+        let group = grouped.entry(operation_id.clone()).or_insert_with(|| StackRestorePointRefs {
+            operation_id,
+            branches: Vec::new(),
+            invalid_ref: false,
+        });
+        match (parsed, reference.target()) {
+            (RestoreRefName::Valid { branch_name, .. }, Some(target)) => {
+                group.branches.push(StackRestorePointBranch {
+                    branch_name: branch_name.to_string(),
+                    target_oid: target.to_string(),
                 });
+            }
+            (RestoreRefName::Valid { .. }, None) | (RestoreRefName::Invalid { .. }, _) => {
                 group.invalid_ref = true;
             }
         }
     }
-    for reference in references {
-        let reference =
-            reference.map_err(|_| Error::Validation { reason: INVALID_REF.to_string() })?;
-        let name =
-            reference.name().map_err(|_| Error::Validation { reason: INVALID_REF.to_string() })?;
-        let Some(remainder) = name.strip_prefix(STACK_RESTACK_RESTORE_REF_PREFIX) else {
-            continue;
-        };
-        let (operation_id, branch_name) = split_restore_ref(remainder);
-        let group =
-            grouped.entry(operation_id.to_string()).or_insert_with(|| StackRestorePointRefs {
-                operation_id: operation_id.to_string(),
-                branches: Vec::new(),
-                invalid_ref: false,
-            });
-        if !valid_restore_ref(name, operation_id, branch_name) {
-            group.invalid_ref = true;
-            continue;
-        }
-        let Some(target) = reference.target() else {
-            group.invalid_ref = true;
-            continue;
-        };
-        group.branches.push(StackRestorePointBranch {
-            branch_name: branch_name.to_string(),
-            target_oid: target.to_string(),
-        });
-    }
     Ok(grouped.into_values().collect())
 }
 
-fn split_restore_ref(remainder: &str) -> (&str, &str) {
-    match remainder.split_once('/') {
-        Some(parts) => parts,
-        None => (remainder, ""),
+fn restore_ref_name(name: &[u8]) -> Option<RestoreRefName<'_>> {
+    let remainder = name.strip_prefix(STACK_RESTACK_RESTORE_REF_PREFIX.as_bytes())?;
+    let invalid = || RestoreRefName::Invalid { operation_id: operation_segment_label(remainder) };
+    let Ok(full_name) = std::str::from_utf8(name) else {
+        return Some(invalid());
+    };
+    let Some((operation_id, branch_name)) = full_name
+        .strip_prefix(STACK_RESTACK_RESTORE_REF_PREFIX)
+        .and_then(|remainder| remainder.split_once(char::from(REF_SEGMENT_SEPARATOR)))
+    else {
+        return Some(invalid());
+    };
+    if !valid_restore_ref(full_name, operation_id, branch_name) {
+        return Some(invalid());
     }
+    Some(RestoreRefName::Valid { operation_id, branch_name })
+}
+
+fn operation_segment_label(remainder: &[u8]) -> String {
+    let segment: Vec<u8> =
+        remainder.iter().copied().take_while(|byte| *byte != REF_SEGMENT_SEPARATOR).collect();
+    segment.escape_ascii().to_string()
 }
 
 fn valid_restore_ref(name: &str, operation_id: &str, branch_name: &str) -> bool {
@@ -132,6 +125,9 @@ pub fn inspect_stack_restore_point(
     };
     if plan.is_empty() {
         return Ok(refused(Refusal::PointMissing));
+    }
+    if !stale_restore_checkouts(repo_path, &plan)?.is_empty() {
+        return Ok(refused(Refusal::CheckoutStale));
     }
     if plan.iter().all(|entry| entry.reverted == entry.restored) {
         return Ok(refused(Refusal::AlreadyApplied));

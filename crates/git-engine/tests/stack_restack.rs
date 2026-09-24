@@ -79,6 +79,12 @@ const FOREIGN_STACK_ID: &str = "stack-two";
 const IGNORED_OPERATIONS: usize = 2;
 const RETENTION_ATTEMPTS: usize = 5;
 const RETENTION_KEEP: usize = 2;
+const PACKED_REFS_FILE: &str = "packed-refs";
+const HOSTILE_LISTING_GROUPS: usize = 3;
+const NON_UTF8_BYTES: &[u8] = b"\xe9\xff";
+const NON_UTF8_TAG_PREFIX: &str = "refs/tags/caf";
+const NON_UTF8_OPERATION_PREFIX: &str = "restack-";
+const NON_UTF8_RESTORE_GROUPS: usize = 2;
 const DELETED_STACK_FOREIGN_OPERATION_ID: &str = "restack-op-foreign-stack";
 const DELETED_STACK_FOREIGN_BRANCH: &str = "other/kept-branch";
 const FOREIGN_SCOPE_AND_DELETED_SCOPE: usize = 2;
@@ -4631,52 +4637,97 @@ fn git_directory_snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 #[test]
 fn listing_restore_points_refuses_a_hostile_packed_ref_without_writing_any_git_file() {
     let (scenario, operation, _) = completed_linear_restack("restack-restore-hostile-ref");
-    let packed_path = scenario.repo().path().join("packed-refs");
     let hostile_name =
         format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{OPERATION_ID}/../../../../tmp/x");
     let malformed_name =
         format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{MALFORMED_RESTORE_OPERATION_ID}");
-    let line = format!(
-        "{} {hostile_name}\n{} {malformed_name}\n",
-        scenario.original(BRANCH_A),
-        scenario.original(BRANCH_A)
+    let sibling_name =
+        format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{FOREIGN_OPERATION_ID}/{BRANCH_A}");
+    let oid = scenario.original(BRANCH_A).to_string();
+    append_packed_refs(
+        &scenario,
+        &[hostile_name.as_bytes(), malformed_name.as_bytes(), sibling_name.as_bytes()],
+        &oid,
     );
+    let before = git_directory_snapshot(scenario.repo().path());
+    assert!(before.contains_key(Path::new("HEAD")));
+
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+
+    assert!(points.len() >= HOSTILE_LISTING_GROUPS);
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    assert!(point.invalid_ref);
+    assert_eq!(point.branches.len(), LINEAR_BRANCHES.len());
+    let malformed =
+        points.iter().find(|point| point.operation_id == MALFORMED_RESTORE_OPERATION_ID).unwrap();
+    assert!(malformed.invalid_ref);
+    assert!(malformed.branches.is_empty());
+    let sibling = points.iter().find(|point| point.operation_id == FOREIGN_OPERATION_ID).unwrap();
+    assert!(!sibling.invalid_ref);
+    assert_eq!(sibling.branches.len(), ONE_RESTORE_SCOPE);
+    assert_eq!(sibling.branches[0].branch_name, BRANCH_A);
+    assert_eq!(sibling.branches[0].target_oid, oid);
+    assert_eq!(
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &scenario.validated,
+            &InFlight(Vec::new())
+        )
+        .unwrap(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::InvalidRef },
+    );
+    assert_eq!(git_directory_snapshot(scenario.repo().path()), before);
+}
+
+fn append_packed_refs(scenario: &Scenario, names: &[&[u8]], oid: &str) {
+    let mut lines = Vec::new();
+    for name in names {
+        lines.extend_from_slice(oid.as_bytes());
+        lines.push(b' ');
+        lines.extend_from_slice(name);
+        lines.push(b'\n');
+    }
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(&packed_path)
+        .open(scenario.repo().path().join(PACKED_REFS_FILE))
         .unwrap()
-        .write_all(line.as_bytes())
+        .write_all(&lines)
         .unwrap();
-    let before = git_directory_snapshot(scenario.repo().path());
-    assert!(before.contains_key(Path::new("HEAD")));
-    let listed = list_stack_restore_point_refs(scenario.repo_path());
-    match listed {
-        Ok(points) => {
-            assert!(!points.is_empty());
-            let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
-            assert!(point.invalid_ref);
-            let malformed = points
-                .iter()
-                .find(|point| point.operation_id == MALFORMED_RESTORE_OPERATION_ID)
-                .unwrap();
-            assert!(malformed.invalid_ref);
-            assert_eq!(
-                inspect_stack_restore_point(
-                    scenario.repo_path(),
-                    point,
-                    &operation,
-                    &scenario.validated,
-                    &InFlight(Vec::new())
-                )
-                .unwrap(),
-                StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::InvalidRef },
-            );
-        }
-        Err(Error::Validation { .. }) => {}
-        Err(error) => panic!("unexpected listing error: {error}"),
-    }
-    assert_eq!(git_directory_snapshot(scenario.repo().path()), before);
+}
+
+// see NGG-430: a non-UTF-8 name, inside the restore namespace or anywhere
+// else in packed-refs, must not fail the whole listing.
+#[test]
+fn listing_restore_points_tolerates_non_utf8_ref_names() {
+    let (scenario, _, _) = completed_linear_restack("restack-restore-non-utf8");
+    let baseline = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!baseline.is_empty());
+    let prefix = STACK_RESTACK_RESTORE_REF_PREFIX.as_bytes();
+    let foreign_tag = [NON_UTF8_TAG_PREFIX.as_bytes(), NON_UTF8_BYTES].concat();
+    let non_utf8_branch =
+        [prefix, FOREIGN_OPERATION_ID.as_bytes(), b"/stack/", NON_UTF8_BYTES].concat();
+    let non_utf8_operation =
+        [prefix, NON_UTF8_OPERATION_PREFIX.as_bytes(), NON_UTF8_BYTES, b"/", BRANCH_A.as_bytes()]
+            .concat();
+    let oid = scenario.original(BRANCH_A).to_string();
+    append_packed_refs(&scenario, &[&foreign_tag, &non_utf8_branch, &non_utf8_operation], &oid);
+
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+
+    assert_eq!(points.len(), baseline.len() + NON_UTF8_RESTORE_GROUPS);
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    assert!(!point.invalid_ref);
+    assert_eq!(point.branches.len(), LINEAR_BRANCHES.len());
+    let foreign = points.iter().find(|point| point.operation_id == FOREIGN_OPERATION_ID).unwrap();
+    assert!(foreign.invalid_ref);
+    assert!(foreign.branches.is_empty());
+    let escaped = format!("{NON_UTF8_OPERATION_PREFIX}{}", NON_UTF8_BYTES.escape_ascii());
+    let unreadable = points.iter().find(|point| point.operation_id == escaped).unwrap();
+    assert!(unreadable.invalid_ref);
+    assert!(unreadable.branches.is_empty());
 }
 
 #[test]
@@ -4731,6 +4782,26 @@ fn listing_restore_points_classifies_mismatch_unfinished_and_missing_branch() {
         .unwrap(),
         StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::OperationMismatch },
     );
+    let mut foreign_stack = operation.clone();
+    foreign_stack.stack_id = StackId::new(FOREIGN_STACK_ID.to_string());
+    let mut foreign_kind = operation.clone();
+    foreign_kind.kind = StackOperationKind::Submit;
+    for past_the_id_check in [&foreign_stack, &foreign_kind] {
+        assert_eq!(past_the_id_check.id.as_str(), point.operation_id);
+        assert_eq!(
+            inspect_stack_restore_point(
+                scenario.repo_path(),
+                point,
+                past_the_id_check,
+                &scenario.validated,
+                &InFlight(Vec::new())
+            )
+            .unwrap(),
+            StackRestorePointStatus::Refused {
+                reason: StackRestorePointRefusal::OperationMismatch
+            },
+        );
+    }
     let mut unfinished = operation.clone();
     unfinished.state = StackOperationState::Running;
     assert_eq!(
@@ -4756,6 +4827,38 @@ fn listing_restore_points_classifies_mismatch_unfinished_and_missing_branch() {
         .unwrap(),
         StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::BranchMissing },
     );
+}
+
+// see NGG-430: a half-applied restore whose worktree still holds the
+// restacked tree lists as checkout stale, so the refresh stays reachable.
+#[test]
+fn listing_restore_points_reports_a_stale_checkout_until_it_is_refreshed() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-list-stale");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    revert_ref(&scenario, BRANCH_C);
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!points.is_empty());
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    let inspect = || {
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &scenario.validated,
+            &InFlight(Vec::new()),
+        )
+        .unwrap()
+    };
+
+    assert_eq!(
+        inspect(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::CheckoutStale },
+    );
+    let refreshed = refresh(&scenario, &scenario.validated, &operation).unwrap();
+    assert_eq!(refreshed.refreshed_checkouts.len(), ONE_RESTORE_SCOPE);
+    assert_eq!(inspect(), StackRestorePointStatus::Restorable);
+    drop(linked);
+    unlink_worktree(&scenario);
 }
 
 #[test]

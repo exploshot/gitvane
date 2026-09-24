@@ -139,6 +139,7 @@ export const STACK_RESTORE_POINT_REFUSAL_COPY = {
   pointMissing: 'A branch in this stack has no restore ref.',
   branchMissing: 'A branch in this stack no longer exists.',
   tipDiverged: 'A branch moved after this restack; restoring it would discard work.',
+  checkoutStale: 'A worktree still holds the restacked files of a branch this restore already moved back.',
   alreadyApplied: 'This restore point has already been applied.',
 } as const satisfies Record<import('@/types/generated/bindings').StackRestorePointRefusal, string>
 
@@ -232,6 +233,7 @@ export const STACK_REFUSAL_COPY: Record<IpcStackRefusal, string> = {
 } as const
 
 export const STACK_STALE_CHECKOUT_REFUSAL = 'checkedOutBranchStale' as const satisfies IpcStackRefusal
+export const STACK_RESTORE_POINT_CHECKOUT_STALE = 'checkoutStale' as const satisfies import('@/types/generated/bindings').StackRestorePointRefusal
 
 export const STACK_REFRESH_FAILURE_COPY = {
   completed: 'Refreshed:',

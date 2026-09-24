@@ -556,75 +556,92 @@ pub fn list_stack_restore_points_impl(
     let refs = git_engine::list_stack_restore_point_refs(repo_path)?;
     let mut points = Vec::with_capacity(refs.len());
     for point in refs {
-        let mut stack_id = None;
-        let mut written_at_unix_ms = None;
-        let mut status = StackRestorePointStatus::Refused {
-            reason: StackRestorePointRefusal::OperationUnavailable,
-        };
-        if point.invalid_ref {
-            status =
-                StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::InvalidRef };
+        let classified = if point.invalid_ref {
+            ClassifiedRestorePoint::refused(StackRestorePointRefusal::InvalidRef)
         } else {
-            let record = match store::RecordId::parse(&point.operation_id) {
-                Ok(record_id) => {
-                    block_on(store.find_stack_operation(record_id, repository_identity.clone()))?
+            match store::RecordId::parse(&point.operation_id) {
+                Ok(record_id) => classify_stored_restore_point(
+                    services,
+                    store,
+                    repo_path,
+                    &repository_identity,
+                    record_id,
+                    &point,
+                )?,
+                Err(Error::Validation { .. }) => {
+                    ClassifiedRestorePoint::refused(StackRestorePointRefusal::InvalidRef)
                 }
-                Err(_) => {
-                    points.push(StackRestorePoint {
-                        operation_id: shared_types::StackOperationId::new(point.operation_id),
-                        stack_id: None,
-                        branches: point.branches,
-                        written_at_unix_ms: None,
-                        status: StackRestorePointStatus::Refused {
-                            reason: StackRestorePointRefusal::InvalidRef,
-                        },
-                    });
-                    continue;
-                }
-            };
-            if let Some(record) = record {
-                written_at_unix_ms = Some(record.updated_at_unix_ms);
-                let operation = stored_stack_operation_to_dto(services, record)?;
-                stack_id = Some(operation.stack_id.clone());
-                let stored_stack = block_on(store.load_stack_with_import(
-                    operation.stack_id.as_str().to_string(),
-                    repository_identity.clone(),
-                ))?;
-                status = match stored_stack {
-                    Some(stored_stack) => {
-                        let stack = stack_with_import_to_dto(services, stored_stack)?;
-                        match validated_stack(repo_path, &stack) {
-                            Ok(validated) => git_engine::inspect_stack_restore_point(
-                                repo_path,
-                                &point,
-                                &operation,
-                                &validated,
-                                &StoredOperationsInFlight {
-                                    store,
-                                    repository_identity: &repository_identity,
-                                },
-                            )?,
-                            Err(Error::Stack { .. }) => StackRestorePointStatus::Refused {
-                                reason: StackRestorePointRefusal::StackChanged,
-                            },
-                            Err(error) => return Err(error),
-                        }
-                    }
-                    None => StackRestorePointStatus::Refused {
-                        reason: StackRestorePointRefusal::StackUnavailable,
-                    },
-                };
+                Err(error) => return Err(error),
             }
-        }
+        };
         points.push(StackRestorePoint {
-            operation_id: shared_types::StackOperationId::new(point.operation_id),
-            stack_id,
+            operation_id: StackOperationId::new(point.operation_id),
+            stack_id: classified.stack_id,
             branches: point.branches,
-            written_at_unix_ms,
-            status,
+            written_at_unix_ms: classified.written_at_unix_ms,
+            status: classified.status,
         });
     }
     Ok(points)
+}
+
+struct ClassifiedRestorePoint {
+    stack_id: Option<StackId>,
+    written_at_unix_ms: Option<i64>,
+    status: StackRestorePointStatus,
+}
+
+impl ClassifiedRestorePoint {
+    fn refused(reason: StackRestorePointRefusal) -> Self {
+        Self {
+            stack_id: None,
+            written_at_unix_ms: None,
+            status: StackRestorePointStatus::Refused { reason },
+        }
+    }
+}
+
+fn classify_stored_restore_point(
+    services: &StackServices,
+    store: &store::SqlStore,
+    repo_path: &str,
+    repository_identity: &str,
+    record_id: store::RecordId,
+    point: &git_engine::StackRestorePointRefs,
+) -> shared_errors::Result<ClassifiedRestorePoint> {
+    let Some(record) =
+        block_on(store.find_stack_operation(record_id, repository_identity.to_string()))?
+    else {
+        return Ok(ClassifiedRestorePoint::refused(StackRestorePointRefusal::OperationUnavailable));
+    };
+    let written_at_unix_ms = Some(record.updated_at_unix_ms);
+    let operation = stored_stack_operation_to_dto(services, record)?;
+    let stored_stack = block_on(store.load_stack_with_import(
+        operation.stack_id.as_str().to_string(),
+        repository_identity.to_string(),
+    ))?;
+    let status = match stored_stack {
+        Some(stored_stack) => {
+            let stack = stack_with_import_to_dto(services, stored_stack)?;
+            match validated_stack(repo_path, &stack) {
+                Ok(validated) => git_engine::inspect_stack_restore_point(
+                    repo_path,
+                    point,
+                    &operation,
+                    &validated,
+                    &StoredOperationsInFlight { store, repository_identity },
+                )?,
+                Err(Error::Stack { .. }) => StackRestorePointStatus::Refused {
+                    reason: StackRestorePointRefusal::StackChanged,
+                },
+                Err(error) => return Err(error),
+            }
+        }
+        None => {
+            StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackUnavailable }
+        }
+    };
+    Ok(ClassifiedRestorePoint { stack_id: Some(operation.stack_id), written_at_unix_ms, status })
 }
 
 pub fn restore_stack_backup_impl(

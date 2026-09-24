@@ -20,6 +20,7 @@ import {
   STACK_RESOLUTION_TIER_EXPLAINERS,
   STACK_RESOLUTION_TIER_LABELS,
   STACK_RESTORE_REFUSAL_COPY,
+  STACK_RESTORE_POINT_CHECKOUT_STALE,
   STACK_RESTORE_POINT_REFUSAL_COPY,
   STACK_SHORT_OID_LENGTH,
   STACK_STALE_CHECKOUT_REFUSAL,
@@ -401,6 +402,42 @@ describe('GcStackPanel', () => {
     await flushPromises()
     expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
     expect(mockCommands.refreshStackRestoreCheckouts.mock.calls[0].slice(0, 2)).toEqual([repoPath, FOREIGN_OPERATION_ID])
+  })
+
+  it('refreshes the stale worktree straight from a restore point refused as checkout stale', async () => {
+    const operation = stackOperationFixture()
+    const points = [
+      {
+        operationId: FOREIGN_OPERATION_ID, stackId: operation.stackId,
+        branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
+        writtenAtUnixMs: operation.updatedAtUnixMs,
+        status: { kind: 'refused', reason: STACK_RESTORE_POINT_CHECKOUT_STALE },
+      },
+      {
+        operationId: ALREADY_APPLIED_OPERATION_ID, stackId: operation.stackId,
+        branches: [{ branchName: 'feature/d', targetOid: NODE_B_SHA }],
+        writtenAtUnixMs: operation.updatedAtUnixMs,
+        status: { kind: 'refused', reason: 'alreadyApplied' },
+      },
+    ]
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok(points))
+    mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(stackCheckoutRefreshFixture(FOREIGN_OPERATION_ID, ['feature/b'])))
+    const { wrapper } = panel()
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(2)
+    expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(0)
+    expect(wrapper.findAll('[data-stack-restore-refused]').map((entry) => entry.text()))
+      .toEqual([STACK_RESTORE_POINT_REFUSAL_COPY.checkoutStale, STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied])
+    expect(wrapper.findAll('[data-stack-restore-point-refresh]')).toHaveLength(1)
+    await wrapper.get('[data-stack-restore-point-refresh]').trigger('click')
+    expect(mockCommands.refreshStackRestoreCheckouts).not.toHaveBeenCalled()
+    await wrapper.get('[data-stack-restore-point-refresh-confirm-action]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
+    expect(mockCommands.refreshStackRestoreCheckouts.mock.calls[0].slice(0, 2)).toEqual([repoPath, FOREIGN_OPERATION_ID])
+    expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
   })
 
   it('no push or provider write before confirm', async () => {

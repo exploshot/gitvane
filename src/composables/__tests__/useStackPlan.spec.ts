@@ -17,6 +17,7 @@ import {
   isStackOperation,
   isStackOperationList,
   isStackPreview,
+  isStackRestorePointList,
   isStackSyntheticAnchorVerdict,
   mergeBaseCollapseForBranch,
   mergeBaseCollapseForOperation,
@@ -200,6 +201,24 @@ describe('useStackPlan type guards', () => {
     expect(isStackBackupRestore({ ...restore, restoredRefs: [{ ...restore.restoredRefs[0], restoredOid: null }] })).toBe(false)
     expect(isStackBackupRestore({ ...restore, restoredRefs: [{ branchName: 'feature/b' }] })).toBe(false)
     expect(isStackBackupRestore({ operationId, stackId: restore.stackId })).toBe(false)
+  })
+
+  it('accepts an invalid-ref restore point with no branches and rejects any other empty point', () => {
+    const invalidRef = {
+      operationId: 'restack-op-..', stackId: null, branches: [], writtenAtUnixMs: null,
+      status: { kind: 'refused', reason: 'invalidRef' },
+    }
+    const restorable = {
+      operationId: stackOperationFixture().id, stackId: stackOperationFixture().stackId,
+      branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }], writtenAtUnixMs: null,
+      status: { kind: 'restorable' },
+    }
+    const points = [invalidRef, restorable]
+    expect(points).toHaveLength(2)
+    expect(isStackRestorePointList(points)).toBe(true)
+    expect(isStackRestorePointList([{ ...invalidRef, status: { kind: 'refused', reason: 'stackChanged' } }])).toBe(false)
+    expect(isStackRestorePointList([{ ...restorable, branches: [] }])).toBe(false)
+    expect(isStackRestorePointList([{ ...restorable, status: { kind: 'refused', reason: 'checkoutStale' } }])).toBe(true)
   })
 
   it('rejects a stack whose provenance or operation state kind is not a modelled variant', () => {

@@ -12,8 +12,8 @@ use shared_types::{
     StackAffectedRef, StackBackupRestore, StackCheckoutRefresh, StackId, StackMergeBaseCollapse,
     StackNodeMergeBaseCollapse, StackNodePreview, StackNodePreviewVerdict, StackOperation,
     StackOperationId, StackOperationKind, StackOperationState, StackOperationStep, StackPause,
-    StackPauseReason, StackPreview, StackPreviewEdge, StackResolutionTier, StackRestoredRef,
-    StackStepAction, StackStepState,
+    StackPauseReason, StackPreview, StackPreviewEdge, StackRefreshedCheckout, StackResolutionTier,
+    StackRestoredRef, StackStepAction, StackStepState,
 };
 
 use crate::repository::{git_err, open_repository};
@@ -433,9 +433,7 @@ pub fn refresh_stack_restore_checkouts(
     require_consumable_restore_point(validated, operation, in_flight)?;
     let repository = open_repository(repo_path)?;
     let plan = restore_plan(&repository, validated, operation)?;
-    let stale_tips = stale_restore_tips(&plan);
-    let checkouts = checked_out_branches(repo_path, &stale_tips.keys().copied().collect())?;
-    let stale = stale_checkouts(&checkouts, &stale_tips)?;
+    let stale = stale_restore_checkouts(repo_path, &plan)?;
     if stale.is_empty() {
         return Err(rejected(StackRejection::StackCheckoutRefreshNothingStale {
             operation_id: operation.id.as_str().to_string(),
@@ -974,6 +972,15 @@ fn stale_restore_tips(plan: &[RestoreEntry]) -> BTreeMap<&str, Oid> {
         .filter(|entry| entry.reverted == entry.restored && entry.restacked != entry.restored)
         .map(|entry| (entry.branch_name.as_str(), entry.restacked))
         .collect()
+}
+
+pub(crate) fn stale_restore_checkouts(
+    repo_path: &str,
+    plan: &[RestoreEntry],
+) -> Result<Vec<StackRefreshedCheckout>, Error> {
+    let stale_tips = stale_restore_tips(plan);
+    let checkouts = checked_out_branches(repo_path, &stale_tips.keys().copied().collect())?;
+    stale_checkouts(&checkouts, &stale_tips)
 }
 
 pub(crate) fn restore_plan(

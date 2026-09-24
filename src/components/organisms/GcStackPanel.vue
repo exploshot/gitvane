@@ -21,6 +21,7 @@ import {
   STACK_COPY,
   STACK_OPERATION_STATE_LABELS,
   STACK_OPERATION_STATE_TONES,
+  STACK_RESTORE_POINT_CHECKOUT_STALE,
   STACK_RESTORE_POINT_REFUSAL_COPY,
   STACK_SHORT_OID_LENGTH,
   STACK_UNDOABLE_OPERATION_STATES,
@@ -39,6 +40,7 @@ const showRecoveries = ref(false)
 const confirmingUndo = ref(false)
 const confirmingCheckoutRefresh = ref(false)
 const confirmingRestorePointId = ref<string | null>(null)
+const confirmingRestorePointRefreshId = ref<string | null>(null)
 
 const branchTips = computed<ReadonlyMap<string, string>>(() =>
   new Map(repository.localBranches.map((branch) => [branch.name, branch.targetSha])))
@@ -236,6 +238,14 @@ async function refreshStaleCheckout(): Promise<void> {
   await stacks.refreshStaleCheckouts(props.repoPath, state.value.restoreAttemptOperationId)
   confirmingCheckoutRefresh.value = false
 }
+
+async function refreshRestorePointCheckout(operationId: string): Promise<void> {
+  if (props.repoPath === null) return
+  const point = state.value.restorePoints.find((candidate) => candidate.operationId === operationId)
+  if (point?.status.kind !== 'refused' || point.status.reason !== STACK_RESTORE_POINT_CHECKOUT_STALE) return
+  await stacks.refreshStaleCheckouts(props.repoPath, operationId)
+  confirmingRestorePointRefreshId.value = null
+}
 </script>
 
 <template>
@@ -306,6 +316,23 @@ async function refreshStaleCheckout(): Promise<void> {
                   <GcButton data-stack-restore-cancel :disabled="mutationBusy" @click="confirmingRestorePointId = null">{{ STACK_COPY.undoCancel }}</GcButton>
                 </div>
               </div>
+              <template v-if="point.status.kind === 'refused' && point.status.reason === STACK_RESTORE_POINT_CHECKOUT_STALE">
+                <GcButton
+                  v-if="confirmingRestorePointRefreshId !== point.operationId" data-stack-restore-point-refresh :disabled="mutationBusy"
+                  @click="confirmingRestorePointRefreshId = point.operationId"
+                >{{ STACK_COPY.refreshCheckout }}</GcButton>
+                <div v-else data-stack-restore-point-refresh-confirm class="flex flex-col gap-gc-6">
+                  <p class="text-gc-12 text-tx2">{{ STACK_COPY.refreshCheckoutConfirmQuestion }}</p>
+                  <div class="flex gap-gc-8">
+                    <GcButton data-stack-restore-point-refresh-confirm-action variant="primary" :disabled="mutationBusy" @click="refreshRestorePointCheckout(point.operationId)">
+                      {{ state.checkoutRefreshBusy ? STACK_COPY.refreshingCheckout : STACK_COPY.refreshCheckoutConfirm }}
+                    </GcButton>
+                    <GcButton data-stack-restore-point-refresh-cancel :disabled="mutationBusy" @click="confirmingRestorePointRefreshId = null">
+                      {{ STACK_COPY.refreshCheckoutCancel }}
+                    </GcButton>
+                  </div>
+                </div>
+              </template>
             </div>
           </div>
           <p v-if="state.loadState === 'loading'" role="status" class="text-gc-13 text-tx2">{{ STACK_COPY.loading }}</p>

@@ -41,6 +41,7 @@ const ANCHOR_TRUNK_MESSAGE: &str = "edit after landing";
 const ANCHOR_STACK_ID: &str = "anchor-decline-ipc";
 // see NGG-453: the secondary parent of the join at BRANCH_B.
 const BRANCH_C: &str = "stack/c";
+const NON_RECORD_RESTORE_OPERATION_ID: &str = "restack-not-a-record-id";
 const JOIN_STACK_ID: &str = "ngg-453-join-stack";
 const JOIN_SECONDARY_EDGE_COUNT: usize = 1;
 const JOIN_STACK_NODE_COUNT: usize = 3;
@@ -2147,6 +2148,42 @@ async fn list_stack_restore_points_maps_store_and_stack_state_with_write_time() 
         missing_operation[0].status,
         StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::OperationUnavailable }
     );
+}
+
+// see NGG-430: a well-formed restore ref whose operation id is not a store
+// record id lists as invalidRef instead of failing the whole listing.
+#[tokio::test]
+async fn list_stack_restore_points_marks_a_non_record_operation_id_as_invalid_ref() {
+    let (directory, _store_directory, store, repo_path, _stack, operation) =
+        completed_linear_restack(140).await;
+    let foreign_ref = format!(
+        "{}{NON_RECORD_RESTORE_OPERATION_ID}/{BRANCH_A}",
+        git_engine::STACK_RESTACK_RESTORE_REF_PREFIX
+    );
+    let tip = git(directory.path(), &["rev-parse", BRANCH_A]);
+    git(directory.path(), &["update-ref", &foreign_ref, &tip]);
+
+    let listed =
+        ngg::stack_commands::list_stack_restore_points_impl(store.clone(), repo_path.clone())
+            .await
+            .unwrap();
+
+    assert_eq!(listed.len(), 2);
+    let foreign = listed
+        .iter()
+        .find(|point| point.operation_id.as_str() == NON_RECORD_RESTORE_OPERATION_ID)
+        .unwrap();
+    assert_eq!(foreign.stack_id, None);
+    assert_eq!(foreign.written_at_unix_ms, None);
+    assert_eq!(foreign.branches.len(), 1);
+    assert_eq!(foreign.branches[0].branch_name, BRANCH_A);
+    assert_eq!(foreign.branches[0].target_oid, tip);
+    assert_eq!(
+        foreign.status,
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::InvalidRef }
+    );
+    let recorded = listed.iter().find(|point| point.operation_id == operation.id).unwrap();
+    assert_eq!(recorded.status, StackRestorePointStatus::Restorable);
 }
 
 #[tokio::test]

@@ -231,9 +231,9 @@ fn parse_source<F: Fn() -> bool>(
     if root.has_error() || root.is_missing() {
         return Ok(Err(StructuralDeclineReason::MalformedSyntax));
     }
-    let nodes = match collect_nodes(root, parse_span.start)? {
-        Some(nodes) => nodes,
-        None => return Ok(Err(StructuralDeclineReason::NodeBudget)),
+    let nodes = match collect_nodes(root, parse_span.start, started, is_cancelled)? {
+        Ok(nodes) => nodes,
+        Err(reason) => return Ok(Err(reason)),
     };
     if effective_language == StructuralLanguage::Json {
         if serde_json::from_slice::<serde_json::Value>(parsed_bytes).is_err() {
@@ -260,12 +260,23 @@ fn grammar_for(language: StructuralLanguage) -> Language {
     }
 }
 
-fn collect_nodes(root: Node<'_>, offset: usize) -> Result<Option<Vec<ParsedNode>>> {
+fn collect_nodes<F: Fn() -> bool>(
+    root: Node<'_>,
+    offset: usize,
+    started: Instant,
+    is_cancelled: &F,
+) -> Result<std::result::Result<Vec<ParsedNode>, StructuralDeclineReason>> {
     let mut nodes = Vec::new();
     let mut pending = vec![(root, None, 0)];
     while let Some((node, parent, depth)) = pending.pop() {
+        if is_cancelled() {
+            return Ok(Err(StructuralDeclineReason::Cancelled));
+        }
+        if started.elapsed() >= MAX_STRUCTURAL_PARSE_DURATION {
+            return Ok(Err(StructuralDeclineReason::ParseTimeout));
+        }
         if nodes.len() >= MAX_STRUCTURAL_NODES || depth > MAX_STRUCTURAL_DEPTH {
-            return Ok(None);
+            return Ok(Err(StructuralDeclineReason::NodeBudget));
         }
         let index = nodes.len();
         nodes.push(ParsedNode {
@@ -274,7 +285,15 @@ fn collect_nodes(root: Node<'_>, offset: usize) -> Result<Option<Vec<ParsedNode>
             parent,
             named: node.is_named(),
         });
-        for child_index in (0..node.child_count()).rev() {
+        let child_count = node.child_count();
+        let child_count_usize = usize::try_from(child_count).map_err(|error| Error::Git {
+            operation: "walk_structural_tree",
+            detail: error.to_string(),
+        })?;
+        if child_count_usize > MAX_STRUCTURAL_NODES - nodes.len() - pending.len() {
+            return Ok(Err(StructuralDeclineReason::NodeBudget));
+        }
+        for child_index in (0..child_count).rev() {
             let child = node.child(child_index).ok_or_else(|| Error::Git {
                 operation: "walk_structural_tree",
                 detail: format!("missing child {child_index} in {}", node.kind()),
@@ -282,7 +301,7 @@ fn collect_nodes(root: Node<'_>, offset: usize) -> Result<Option<Vec<ParsedNode>
             pending.push((child, Some(index), depth + 1));
         }
     }
-    Ok(Some(nodes))
+    Ok(Ok(nodes))
 }
 
 fn has_duplicate_json_keys(root: Node<'_>, bytes: &[u8]) -> Result<bool> {
@@ -359,7 +378,8 @@ fn vue_script_span(source: &str) -> Option<(Range<usize>, StructuralLanguage)> {
         } else {
             return None;
         };
-        let close_start = open_end + find_vue_close_tag(&source[open_end..], close_tag)?;
+        let close_start = open_end
+            + find_vue_close_tag(&source[open_end..], close_tag, close_tag == TEMPLATE_CLOSE)?;
         if let Some(language) = script_language {
             if script.is_some() {
                 return None;
@@ -371,11 +391,11 @@ fn vue_script_span(source: &str) -> Option<(Range<usize>, StructuralLanguage)> {
     script
 }
 
-fn find_vue_close_tag(source: &str, close_tag: &str) -> Option<usize> {
+fn find_vue_close_tag(source: &str, close_tag: &str, comments_are_markup: bool) -> Option<usize> {
     let mut position = 0;
     while let Some(relative) = source[position..].find('<') {
         position += relative;
-        if source[position..].starts_with("<!--") {
+        if comments_are_markup && source[position..].starts_with("<!--") {
             let comment_end = position + "<!--".len();
             position = comment_end + source[comment_end..].find("-->")? + "-->".len();
         } else if source[position..].starts_with(close_tag) {

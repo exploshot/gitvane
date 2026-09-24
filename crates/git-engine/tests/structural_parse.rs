@@ -12,6 +12,8 @@ use serde::Deserialize;
 const CORPUS_PATH: &str = "tests/fixtures/stack_restack_source";
 const EXPECTED_CORPUS_CASES: usize = 12;
 const MIN_CORPUS_POPULATION: usize = 1;
+const WALK_CANCELLATION_ELEMENTS: usize = 4_000;
+const WALK_CANCELLATION_CHECKS: usize = 2_000;
 
 #[derive(Deserialize)]
 struct Case {
@@ -161,6 +163,18 @@ fn deterministic_input_and_node_budgets_decline() {
     };
     assert_eq!(decline.reason, StructuralDeclineReason::NodeBudget);
 
+    let element_count = (MAX_STRUCTURAL_BLOB_BYTES - "[]0".len()) / "0,".len();
+    let flat = format!("[{}0]", "0,".repeat(element_count));
+    assert!(flat.len() <= MAX_STRUCTURAL_BLOB_BYTES);
+    let StructuralParseOutcome::Declined(decline) = parsed("module.json", flat.as_bytes()) else {
+        panic!("flat near-limit array accepted");
+    };
+    assert_eq!(decline.side, Some(BlobSide::Base));
+    assert!(matches!(
+        decline.reason,
+        StructuralDeclineReason::NodeBudget | StructuralDeclineReason::ParseTimeout
+    ));
+
     let nested = format!(
         "{}0{}",
         "[".repeat(MAX_STRUCTURAL_DEPTH + 1),
@@ -170,6 +184,25 @@ fn deterministic_input_and_node_budgets_decline() {
         panic!("over-depth tree accepted");
     };
     assert_eq!(decline.reason, StructuralDeclineReason::NodeBudget);
+}
+
+#[test]
+fn traversal_observes_cancellation_after_parsing() {
+    let source = format!("[{}]", vec!["0"; WALK_CANCELLATION_ELEMENTS].join(","));
+    let checks = AtomicUsize::new(0);
+    let StructuralParseOutcome::Declined(decline) = parse_structural_triplet_with_cancel(
+        "module.json",
+        source.as_bytes(),
+        source.as_bytes(),
+        source.as_bytes(),
+        &|| checks.fetch_add(1, Ordering::Relaxed) >= WALK_CANCELLATION_CHECKS,
+    )
+    .expect("parser operation") else {
+        panic!("cancelled traversal accepted");
+    };
+    assert_eq!(decline.side, Some(BlobSide::Base));
+    assert_eq!(decline.reason, StructuralDeclineReason::Cancelled);
+    assert!(checks.load(Ordering::Relaxed) > WALK_CANCELLATION_CHECKS);
 }
 
 #[test]
@@ -204,4 +237,15 @@ fn vue_template_comment_does_not_end_the_template() {
         panic!("Vue template comment obscured the actual close tag");
     };
     assert_eq!(&triplet.base.source[triplet.base.parse_span], b"const x = 1;");
+}
+
+#[test]
+fn vue_raw_text_comment_marker_does_not_hide_closing_tags() {
+    let source =
+        b"<style>p::before { content: \"<!--\"; }</style><script>const marker = \"<!--\";</script>";
+    let StructuralParseOutcome::Parsed(triplet) = parsed("module.vue", source) else {
+        panic!("valid Vue raw text declined");
+    };
+    assert_eq!(triplet.language, StructuralLanguage::VueScript);
+    assert_eq!(&triplet.base.source[triplet.base.parse_span], b"const marker = \"<!--\";");
 }

@@ -8,6 +8,7 @@ import {
   setPrInboxLastUsedFilter,
   sweepPullRequestInbox,
   upsertSavedPrInboxFilter,
+  PR_INBOX_LIST_LIMIT,
 } from '@/api/pullRequestInbox'
 import { rankPullRequestInbox } from '@/api/reviewAnalysis'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
@@ -15,7 +16,6 @@ import {
   PR_INBOX_COPY,
   PR_INBOX_DEFAULT_BUCKET,
   PR_INBOX_FIRST_SORT_ORDER,
-  PR_INBOX_LIST_LIMIT,
   PR_INBOX_POLL,
   PR_INBOX_SERVER_STAMPED_AT,
   PR_INBOX_SORT_ORDER_STEP,

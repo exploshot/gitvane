@@ -33,6 +33,13 @@ pub mod stack_convert;
 pub mod stack_journal;
 pub mod stack_submission;
 
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+struct PrInboxBindingConstants {
+    changed_event: &'static str,
+    list_limit: u32,
+}
+
 pub fn specta_typescript_config() -> specta_typescript::Typescript {
     specta_typescript::Typescript::default().bigint(specta_typescript::BigIntExportBehavior::Number)
 }
@@ -269,6 +276,13 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             dependency_insights_commands::scan_dependencies_online,
         ])
         .events(tauri_specta::collect_events![])
+        .constant(
+            "PR_INBOX_CONSTANTS",
+            PrInboxBindingConstants {
+                changed_event: shared_types::pull_request_inbox::PR_INBOX_CHANGED_EVENT,
+                list_limit: shared_types::pull_request_inbox::PR_INBOX_LIST_LIMIT,
+            },
+        )
         .typ::<shared_types::remote_connect::RemoteRepositoryEvent>()
         .typ::<shared_types::remote_connect::RemoteConnectionCatalog>()
         .typ::<shared_types::remote_connect::RemoteConnectIntent>()

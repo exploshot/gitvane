@@ -24,7 +24,7 @@ const mockCommands = vi.hoisted(() => ({
 
 vi.mock('@/types/generated/bindings', async () => {
   const { buildIpcCommands } = await import('@/tests/harness/ipcHarness')
-  return { commands: buildIpcCommands(mockCommands) }
+  return { commands: buildIpcCommands(mockCommands), PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }
 })
 vi.mock('@/composables/usePullRequestInboxAutoRefresh', () => ({ usePullRequestInboxAutoRefresh: vi.fn() }))
 

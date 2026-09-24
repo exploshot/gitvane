@@ -18,6 +18,21 @@ const MACOS_DEPLOYMENT_TARGET = '11.0'
 const TAURI_MACOS_EXPERIMENTAL_TARGET = CLI_MACOS_TARGET
 const TAURI_MACOS_EXPERIMENTAL_OUTPUT = '/tauri-macos-experimental-output/ngg'
 const TAURI_MACOS_SOURCE_REVISION_FILE = 'source-revision.txt'
+const TAURI_MACOS_ARCHITECTURES: Record<string, string | undefined> = { 'aarch64-apple-darwin': '(arm64|aarch64)', 'x86_64-apple-darwin': 'x86_64' }
+const TAURI_MACOS_TARGET_UNSUPPORTED = 'macOS Tauri builds support only aarch64/x86_64 apple-darwin targets'
+const TAURI_LINUX_TARGETS = ['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu']
+const TAURI_LINUX_TARGET_UNSUPPORTED = 'Native Linux Tauri builds support only aarch64/x86_64 GNU targets; cross-compilation is unavailable'
+const TAURI_LINUX_BUNDLES = 'deb,appimage'
+const TAURI_CLI = '/src/node_modules/@tauri-apps/cli/tauri.js'
+const TAURI_CONFIG = 'src-tauri/tauri.conf.json'
+const TAURI_ICONS = 'src-tauri/icons'
+const TAURI_BUNDLE_OUTPUT = '/tauri-bundle'
+const TAURI_SMOKE_IMAGE = 'debian:bookworm'
+const TAURI_SMOKE_PACKAGES = ['xvfb', 'xauth', 'dbus', 'python3']
+const DESKTOP_SMOKE = 'tools/ci/desktop_smoke.py'
+const MACOS_APP_BUNDLE = 'tools/ci/macos_app_bundle.py'
+const SOURCE_REVISION_PATTERN = /^[0-9a-f]{40}$/
+const SOURCE_REVISION_INVALID = 'source revision must be a 40-character lowercase Git commit ID'
 const NODE_IMAGE = 'node:22-bookworm'
 const AGENTQ_WEB_IMAGE = 'node:24-bookworm'
 const PNPM_CACHE_PATH = '/root/.local/share/pnpm/store'
@@ -825,10 +840,58 @@ export class Ci {
 
   @func()
   async tauriBuild(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, qaMcp: boolean = false): Promise<Directory> {
-    if (!['aarch64-unknown-linux-gnu', 'x86_64-unknown-linux-gnu'].includes(target)) {
-      throw new Error('Native Linux Tauri builds support only aarch64/x86_64 GNU targets; cross-compilation is unavailable')
-    }
+    this.requireLinuxTauriTarget(target)
     const cargoJobs = await this.probedCargoJobs(source)
+    const flags = qaMcp ? ['--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json'] : []
+    const profile = qaMcp ? 'debug' : 'release'
+    const builder = this.linuxTauriBuilder(source, target, cargoJobs, profile, [], flags)
+      .withExec(['install', '-D', `/src/target/${target}/${profile}/ngg`, '/tauri-output/ngg'])
+    return dag.directory().withFile('ngg', builder.file('/tauri-output/ngg'))
+  }
+
+  @func()
+  async tauriLinuxBundle(@argument({ ignore: SOURCE_IGNORE }) source: Directory, target: string, sourceRevision: string): Promise<Directory> {
+    this.requireLinuxTauriTarget(target)
+    this.requireSourceRevision(sourceRevision)
+    const cargoJobs = await this.probedCargoJobs(source)
+    const bundles = `${CARGO_TARGET_PATH}/${target}/release/bundle`
+    const builder = this.linuxTauriBuilder(source, target, cargoJobs, 'release', [TAURI_LINUX_BUNDLES], [])
+      .withExec(['sh', '-ec', [
+        `mkdir -p ${TAURI_BUNDLE_OUTPUT}`,
+        `set -- ${bundles}/deb/*.deb; test "$#" -eq 1 && test -f "$1"; install -m 0644 "$1" ${TAURI_BUNDLE_OUTPUT}/`,
+        `set -- ${bundles}/appimage/*.AppImage; test "$#" -eq 1 && test -f "$1"; install -m 0755 "$1" ${TAURI_BUNDLE_OUTPUT}/`,
+        `cd ${TAURI_BUNDLE_OUTPUT} && sha256sum -- *.deb *.AppImage > SHA256SUMS`,
+      ].join('\n')])
+    const smoke = [
+      'dbus-run-session', '--', 'xvfb-run', '-a',
+      'python3', '/smoke/desktop_smoke.py', '--config', '/smoke/tauri.conf.json', '--',
+    ].join(' ')
+    const runtime = dag.container()
+      .from(TAURI_SMOKE_IMAGE)
+      .withDirectory('/bundle', builder.directory(TAURI_BUNDLE_OUTPUT))
+      .withFile('/smoke/desktop_smoke.py', source.file(DESKTOP_SMOKE))
+      .withFile('/smoke/tauri.conf.json', source.file(TAURI_CONFIG))
+      .withExec(['apt-get', 'update'])
+      .withExec(['sh', '-ec', `apt-get install -y --no-install-recommends ${TAURI_SMOKE_PACKAGES.join(' ')} /bundle/*.deb`])
+      .withEnvVariable('WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS', '1')
+      .withEnvVariable('WEBKIT_DISABLE_COMPOSITING_MODE', '1')
+      .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
+      .withExec(['sh', '-ec', `cd /bundle && sha256sum -c SHA256SUMS`])
+      .withExec(['sh', '-ec', `package=$(dpkg-deb -f /bundle/*.deb Package); set -- $(dpkg -L "$package" | grep -E '^/usr/bin/[^/]+$'); test "$#" -eq 1; ${smoke} "$1"`])
+      .withExec(['sh', '-ec', `${smoke} /bundle/*.AppImage`])
+    await runtime.sync()
+    return runtime.directory('/bundle').withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+  }
+
+  private requireLinuxTauriTarget(target: string): void {
+    if (!TAURI_LINUX_TARGETS.includes(target)) throw new Error(TAURI_LINUX_TARGET_UNSUPPORTED)
+  }
+
+  private requireSourceRevision(sourceRevision: string): void {
+    if (!SOURCE_REVISION_PATTERN.test(sourceRevision)) throw new Error(SOURCE_REVISION_INVALID)
+  }
+
+  private linuxTauriBuilder(source: Directory, target: string, cargoJobs: number, profile: string, bundles: string[], flags: string[]): Container {
     const frontend = this.frontendContainer(source, cargoJobs)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
       .withExec(['pnpm', 'build'])
@@ -836,20 +899,21 @@ export class Ci {
       beforeBuildCommand: '',
       runner: { cmd: '/src/tools/ci/tauri-cargo.sh', cwd: '/src' },
     } })
-    const args = ['node', '/src/node_modules/@tauri-apps/cli/tauri.js', 'build', '--no-bundle', '--target', target]
-    if (qaMcp) args.push('--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json')
-    args.push('--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml')
-    const profile = qaMcp ? 'debug' : 'release'
-    const builder = this.rustToolchainContainer(source, cargoJobs)
+    const bundling = bundles.length === 0 ? ['--no-bundle'] : ['--bundles', ...bundles]
+    const args = ['node', TAURI_CLI, 'build', ...bundling, '--target', target, ...flags,
+      '--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml']
+    return this.rustToolchainContainer(source, cargoJobs)
       .withExec(['sh', '-ec', `rustc -vV | grep -Fx 'host: ${target}' || { echo 'Requested Tauri target must match the engine native Rust host' >&2; exit 1; }`])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'file', 'xdg-utils'])
+      .withEnvVariable('APPIMAGE_EXTRACT_AND_RUN', '1')
+      .withEnvVariable('NO_STRIP', 'true')
       .withFile('/usr/local/bin/node', dag.container().from(NODE_IMAGE).file('/usr/local/bin/node'))
       .withMountedDirectory('/src/node_modules', frontend.directory('/src/node_modules'))
       .withMountedDirectory('/src/dist', frontend.directory('/src/dist'))
       .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
       .withExec(['chmod', '+x', '/src/tools/ci/tauri-cargo.sh'])
+      .withExec(['rm', '-rf', `${CARGO_TARGET_PATH}/${target}/${profile}/bundle`])
       .withExec(args)
-      .withExec(['install', '-D', `/src/target/${target}/${profile}/ngg`, '/tauri-output/ngg'])
-    return dag.directory().withFile('ngg', builder.file('/tauri-output/ngg'))
   }
 
   @func()
@@ -858,10 +922,11 @@ export class Ci {
     macosSdk: Directory,
     sourceRevision: string,
     qaMcp: boolean = false,
+    target: string = TAURI_MACOS_EXPERIMENTAL_TARGET,
   ): Promise<Directory> {
-    if (!/^[0-9a-f]{40}$/.test(sourceRevision)) {
-      throw new Error('source revision must be a 40-character lowercase Git commit ID')
-    }
+    this.requireSourceRevision(sourceRevision)
+    const architecture = TAURI_MACOS_ARCHITECTURES[target]
+    if (architecture === undefined) throw new Error(TAURI_MACOS_TARGET_UNSUPPORTED)
     const cargoJobs = await this.probedCargoJobs(source)
     const frontend = this.frontendContainer(source, cargoJobs)
       .withExec(['pnpm', 'install', '--frozen-lockfile'])
@@ -871,8 +936,8 @@ export class Ci {
       runner: { cmd: '/src/tools/ci/tauri-zigbuild.sh', cwd: '/src' },
     } })
     const args = [
-      'node', '/src/node_modules/@tauri-apps/cli/tauri.js', 'build', '--no-bundle',
-      '--target', TAURI_MACOS_EXPERIMENTAL_TARGET,
+      'node', TAURI_CLI, 'build', '--no-bundle',
+      '--target', target,
     ]
     if (qaMcp) args.push('--debug', '--features', 'mcp-bridge', '--config', 'src-tauri/tauri.mcp.conf.json')
     args.push('--config', overlay, '--', '--locked', '--manifest-path', '/src/src-tauri/Cargo.toml')
@@ -884,7 +949,7 @@ export class Ci {
       .withExec(['/opt/zig/bin/pip', 'install', `ziglang==${CLI_ZIG_VERSION}`])
       .withFile('/toolchain/rust-toolchain.toml', source.file('rust-toolchain.toml'))
       .withWorkdir('/toolchain')
-      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${TAURI_MACOS_EXPERIMENTAL_TARGET}'], check=True)`])
+      .withExec(['python3', '-c', `import subprocess, tomllib; config = tomllib.load(open('rust-toolchain.toml', 'rb'))['toolchain']; subprocess.run(['rustup', 'toolchain', 'install', config['channel'], '--profile', config['profile'], '--target', '${target}'], check=True)`])
       .withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
       .withExec(['cargo', 'install', '--locked', '--version', CLI_ZIGBUILD_VERSION, 'cargo-zigbuild'])
       .withEnvVariable('CARGO_ZIGBUILD_PYTHON_PATH', '/opt/zig/bin/python')
@@ -905,11 +970,37 @@ export class Ci {
       .withExec(['python3', '/src/tools/ci/tauri_frontend_fingerprint.py'])
       .withExec(['chmod', '+x', '/src/tools/ci/tauri-zigbuild.sh'])
       .withExec(args)
-      .withExec(['sh', '-ec', `file target/${TAURI_MACOS_EXPERIMENTAL_TARGET}/${profile}/ngg | grep -E 'Mach-O 64-bit (arm64|aarch64) executable'`])
-      .withExec(['install', '-D', `target/${TAURI_MACOS_EXPERIMENTAL_TARGET}/${profile}/ngg`, TAURI_MACOS_EXPERIMENTAL_OUTPUT])
+      .withExec(['sh', '-ec', `file target/${target}/${profile}/ngg | grep -E 'Mach-O 64-bit ${architecture} executable'`])
+      .withExec(['install', '-D', `target/${target}/${profile}/ngg`, TAURI_MACOS_EXPERIMENTAL_OUTPUT])
     return dag.directory()
       .withFile('ngg', builder.file(TAURI_MACOS_EXPERIMENTAL_OUTPUT))
       .withNewFile(TAURI_MACOS_SOURCE_REVISION_FILE, `${sourceRevision}\n`)
+  }
+
+  @func()
+  async tauriMacosBundle(
+    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
+    macosSdk: Directory,
+    target: string,
+    sourceRevision: string,
+  ): Promise<Directory> {
+    const executable = await this.tauriMacosExperimentalBuild(source, macosSdk, sourceRevision, false, target)
+    const assembler = dag.container()
+      .from(YOUTRACK_IMAGE)
+      .withFile('/app/ngg', executable.file('ngg'))
+      .withFile('/app/tauri.conf.json', source.file(TAURI_CONFIG))
+      .withDirectory('/app/icons', source.directory(TAURI_ICONS))
+      .withFile('/app/macos_app_bundle.py', source.file(MACOS_APP_BUNDLE))
+      .withExec([
+        'python3', '/app/macos_app_bundle.py',
+        '--config', '/app/tauri.conf.json',
+        '--executable', '/app/ngg',
+        '--icons', '/app/icons',
+        '--minimum-system-version', MACOS_DEPLOYMENT_TARGET,
+        '--output', TAURI_BUNDLE_OUTPUT,
+      ])
+    return assembler.directory(TAURI_BUNDLE_OUTPUT)
+      .withFile(TAURI_MACOS_SOURCE_REVISION_FILE, executable.file(TAURI_MACOS_SOURCE_REVISION_FILE))
   }
 
   @func()

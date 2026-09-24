@@ -1,0 +1,186 @@
+name: Desktop bundles
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Create a draft GitHub Release; requires a v* tag ref and the Apple signing secrets
+        type: boolean
+        default: false
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ngg-desktop-bundles-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DAGGER_VERSION: 0.21.9
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-24.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-24.04-arm
+    env:
+      _EXPERIMENTAL_DAGGER_RUNNER_HOST: docker-image://registry.dagger.io/engine:v0.21.9
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Install Dagger
+        run: curl -fsSL https://dl.dagger.io/dagger/install.sh | sudo env DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sh
+
+      - name: Build and smoke-test AppImage and deb
+        run: |
+          set -euo pipefail
+          dagger --mod ci call --progress plain tauri-linux-bundle --source=. --target="${{ matrix.target }}" --source-revision="$GITHUB_SHA" export --path=dist/bundle
+          test "$(cat dist/bundle/source-revision.txt)" = "$GITHUB_SHA"
+          (cd dist/bundle && sha256sum -c SHA256SUMS)
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: gitvane-${{ matrix.target }}
+          path: dist/bundle
+          if-no-files-found: error
+
+  macos:
+    name: macOS ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            runner: macos-15
+          - target: x86_64-apple-darwin
+            runner: macos-15-intel
+    env:
+      APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+
+      - name: Setup Tailscale
+        uses: tailscale/github-action@05c58255396c88c609919d571a8b117099c69020
+        with:
+          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
+          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
+          tags: tag:ci
+          version: 1.102.2
+          hostname: gha-ngg-bundle-${{ github.run_id }}-${{ strategy.job-index }}
+          args: --accept-dns=true
+
+      - name: Install Dagger
+        run: curl -fsSL https://dl.dagger.io/dagger/install.sh | sudo env DAGGER_VERSION="$DAGGER_VERSION" BIN_DIR=/usr/local/bin sh
+
+      - name: Cross-build the app bundle
+        env:
+          _EXPERIMENTAL_DAGGER_RUNNER_HOST: tcp://internal-host.example:1234
+        run: |
+          set -euo pipefail
+          sdk=$(xcrun --sdk macosx --show-sdk-path)
+          dagger --mod ci call --progress plain tauri-macos-bundle --source=. --macos-sdk="$sdk" --target="${{ matrix.target }}" --source-revision="$GITHUB_SHA" export --path=dist/bundle
+          test "$(cat dist/bundle/source-revision.txt)" = "$GITHUB_SHA"
+
+      - name: Import signing certificate
+        if: env.APPLE_CERTIFICATE != ''
+        env:
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          keychain="$RUNNER_TEMP/ngg-signing.keychain-db"
+          password=$(openssl rand -hex 32)
+          certificate="$RUNNER_TEMP/ngg-signing.p12"
+          printf '%s' "$APPLE_CERTIFICATE" | base64 --decode > "$certificate"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$certificate" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -f pkcs12 -T /usr/bin/codesign
+          rm -f "$certificate"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+
+      - name: Sign, smoke-test and package
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: tools/ci/macos_package.sh dist/bundle dist/package "${{ matrix.target }}"
+
+      - name: Remove signing keychain
+        if: always() && env.APPLE_CERTIFICATE != ''
+        run: security delete-keychain "$RUNNER_TEMP/ngg-signing.keychain-db"
+
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: gitvane-${{ matrix.target }}
+          path: dist/package
+          if-no-files-found: error
+
+  publish:
+    name: Draft GitHub Release
+    needs: [linux, macos]
+    if: github.ref_type == 'tag' && (github.event_name == 'push' || inputs.publish)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Require release signing secrets
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          missing=0
+          for name in APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID; do
+            if [ -z "${!name:-}" ]; then echo "::error::release secret $name is not configured"; missing=1; fi
+          done
+          exit "$missing"
+
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          pattern: gitvane-*
+          path: dist
+
+      - name: Verify artifacts
+        run: |
+          set -euo pipefail
+          expected=4
+          artifacts=(dist/gitvane-*)
+          test "${#artifacts[@]}" -eq "$expected" || { echo "::error::expected $expected artifacts, found ${#artifacts[@]}"; exit 1; }
+          for artifact in "${artifacts[@]}"; do
+            test "$(cat "$artifact/source-revision.txt")" = "$GITHUB_SHA"
+            (cd "$artifact" && sha256sum -c SHA256SUMS)
+            case "$artifact" in
+              *apple-darwin) test "$(cat "$artifact/signing.txt")" = notarized ;;
+            esac
+          done
+          mkdir dist/release
+          find dist/gitvane-* -maxdepth 1 -type f \( -name '*.deb' -o -name '*.AppImage' -o -name '*.dmg' -o -name '*.app.zip' \) -exec cp {} dist/release/ \;
+          test "$(find dist/release -type f | wc -l)" -eq 8
+          (cd dist/release && sha256sum -- * > SHA256SUMS)
+
+      - name: Create draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/release/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "GitVane $GITHUB_REF_NAME" --generate-notes

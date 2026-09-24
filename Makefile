@@ -483,3 +483,52 @@ tauri-macos-experimental-build: gate-lock-acquire
 	if [ -e "$$destination" ] || [ -L "$$destination" ]; then mv "$$destination" "$$temporary/previous"; fi; \
 	mv "$$temporary/bundle" "$$destination"; \
 	echo "Experimental macOS Tauri executable exported to $$destination/ngg"
+
+TAURI_BUNDLE_LINUX_TARGETS := aarch64-unknown-linux-gnu x86_64-unknown-linux-gnu
+TAURI_BUNDLE_MACOS_TARGETS := aarch64-apple-darwin x86_64-apple-darwin
+export TAURI_BUNDLE_TARGET
+.PHONY: tauri-bundle
+tauri-bundle: gate-lock-acquire
+	@set -eu; temporary=; destination=; \
+	cleanup() { status=$$?; trap - EXIT INT TERM HUP; \
+		preserve=0; \
+		if [ -n "$$temporary" ] && { [ -e "$$temporary/previous" ] || [ -L "$$temporary/previous" ]; }; then \
+			if [ ! -e "$$destination" ] && [ ! -L "$$destination" ]; then \
+				if ! mv "$$temporary/previous" "$$destination"; then preserve=1; status=1; fi; \
+			elif [ "$$status" -ne 0 ]; then preserve=1; fi; \
+		fi; \
+		if [ -n "$$temporary" ]; then \
+			if [ "$$preserve" -eq 1 ]; then echo "tauri-bundle: recovery artifact preserved at $$temporary/previous; restore it before retrying" >&2; \
+			else rm -rf "$$temporary" || status=1; fi; \
+		fi; \
+		$(MAKE) --no-print-directory gate-lock-release || status=1; exit "$$status"; }; \
+	trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP; \
+	target="$${TAURI_BUNDLE_TARGET:-}"; kind=; \
+	for candidate in $(TAURI_BUNDLE_LINUX_TARGETS); do if [ "$$target" = "$$candidate" ]; then kind=linux; fi; done; \
+	for candidate in $(TAURI_BUNDLE_MACOS_TARGETS); do if [ "$$target" = "$$candidate" ]; then kind=macos; fi; done; \
+	test -n "$$kind" || { echo "tauri-bundle: set TAURI_BUNDLE_TARGET to one of: $(TAURI_BUNDLE_LINUX_TARGETS) $(TAURI_BUNDLE_MACOS_TARGETS)" >&2; exit 2; }; \
+	sdk=; \
+	if [ "$$kind" = macos ]; then \
+		sdk="$${MACOS_SDK:-}"; \
+		if [ -z "$$sdk" ]; then sdk=$$(xcrun --sdk macosx --show-sdk-path); fi; \
+		test -f "$$sdk/usr/include/stdio.h" && test -f "$$sdk/usr/lib/libSystem.tbd" || { echo 'tauri-bundle: set MACOS_SDK to a complete macOS SDK directory' >&2; exit 1; }; \
+	fi; \
+	status=$$(git status --porcelain); test -z "$$status" || { echo 'tauri-bundle: source tree must be clean for commit provenance' >&2; exit 1; }; \
+	revision=$$(git rev-parse HEAD); \
+	case "$$revision" in *[!0-9a-f]*|'') echo 'tauri-bundle: HEAD must be a full lowercase commit ID' >&2; exit 1;; esac; \
+	test "$${#revision}" -eq 40 || { echo 'tauri-bundle: HEAD must be a full commit ID' >&2; exit 1; }; \
+	destination="dist/tauri-bundles/$$target"; \
+	mkdir -p dist/tauri-bundles; \
+	temporary=$$(mktemp -d dist/tauri-bundles/.export.XXXXXX); \
+	if [ "$$kind" = linux ]; then \
+		$(DAGGER_RUN) tauri-linux-bundle --source=. --target="$$target" --source-revision="$$revision" export --path="$$temporary/bundle"; \
+		set -- "$$temporary"/bundle/*.deb; test "$$#" -eq 1 && test -s "$$1"; \
+		set -- "$$temporary"/bundle/*.AppImage; test "$$#" -eq 1 && test -s "$$1"; \
+	else \
+		$(DAGGER_RUN) tauri-macos-bundle --source=. --macos-sdk="$$sdk" --target="$$target" --source-revision="$$revision" export --path="$$temporary/bundle"; \
+		set -- "$$temporary"/bundle/*.app/Contents/MacOS/*; test "$$#" -eq 1 && test -x "$$1"; \
+	fi; \
+	test "$$(cat "$$temporary/bundle/source-revision.txt")" = "$$revision"; \
+	if [ -e "$$destination" ] || [ -L "$$destination" ]; then mv "$$destination" "$$temporary/previous"; fi; \
+	mv "$$temporary/bundle" "$$destination"; \
+	echo "Tauri $$kind bundle exported to $$destination"

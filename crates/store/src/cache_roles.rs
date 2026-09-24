@@ -3,7 +3,7 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use redb::{Database, ReadableTable};
+use redb::{Database, ReadableTable, TableHandle};
 #[cfg(unix)]
 use rustix::fs::{linkat, mkdirat, openat, renameat, unlinkat, AtFlags, Dir, Mode, OFlags};
 use shared_errors::{Error, Result};

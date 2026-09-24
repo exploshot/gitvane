@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use providers::contract::auth::REDACTED;
 use providers::contract::identity::ProviderKind;
 use providers::oauth::code::{parse_callback, Callback, CallbackOutcome, MAX_CODE_BYTES};
@@ -76,7 +78,9 @@ fn availability_describes_both_providers() {
 #[test]
 fn shared_provider_kinds_identify_oauth_clients() {
     let providers = availability().providers;
-    assert!(!providers.is_empty());
+    assert_eq!(providers.len(), 2);
+    let kinds: BTreeSet<_> = providers.iter().map(|provider| provider.kind).collect();
+    assert_eq!(kinds, BTreeSet::from([ProviderKind::GitHub, ProviderKind::GitLab]));
     for provider in providers {
         assert!(!client_id_variable(provider.kind).is_empty());
     }

@@ -356,13 +356,6 @@ async fn require_current_connection_ownership(
     Ok(())
 }
 
-fn provider_kind(kind: identity::ProviderKind) -> shared_types::provider::ProviderKind {
-    match kind {
-        identity::ProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
-        identity::ProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
-    }
-}
-
 fn capture_source(source: ReviewComparisonBaseSource) -> ProviderReviewCandidateSource {
     match source {
         ReviewComparisonBaseSource::GithubPinnedCompare => {
@@ -514,7 +507,7 @@ fn captured_review(
 ) -> Result<(ProviderReviewCapture, store::ReviewComparisonCapture), Error> {
     require_captured_target(target, connection, &captured)?;
     let scope = ReviewAnalysisScope {
-        provider_kind: provider_kind(captured.identity.provider_kind),
+        provider_kind: captured.identity.provider_kind,
         provider_account_id: target.account.id.as_str().to_string(),
         provider_repository_id: target.repository.id.as_str().to_string(),
         pull_request_id: target.pull_request.id.as_str().to_string(),

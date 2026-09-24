@@ -158,7 +158,7 @@ fn collect_spans(
                 .and_then(|key| key.span())
                 .ok_or_else(|| input::manifest_error(path, MISSING_DEPENDENCY_SPAN))?;
             if let Some(child) = child {
-                let constraint = constraint_span(value, child.clone());
+                let constraint = constraint_span(value, child.clone(), path)?;
                 spans.insert(key.start, constraint);
                 let start = key.start.min(child.start);
                 range = Some(match range {
@@ -174,15 +174,15 @@ fn collect_spans(
 fn constraint_span(
     value: &toml_edit::Item,
     child: std::ops::Range<usize>,
-) -> std::ops::Range<usize> {
-    match value
-        .as_table_like()
-        .and_then(|table| table.get("version"))
-        .and_then(toml_edit::Item::span)
-    {
-        Some(span) => span,
-        None => child,
-    }
+    path: &str,
+) -> Result<std::ops::Range<usize>> {
+    let Some(table) = value.as_table_like() else {
+        return Ok(child);
+    };
+    let Some(version) = table.get("version") else {
+        return Ok(child);
+    };
+    version.span().ok_or_else(|| input::manifest_error(path, MISSING_DEPENDENCY_SPAN))
 }
 
 fn append_tables(

@@ -173,6 +173,18 @@ fn git_and_path_dependencies_yield_unsupported_source_uncertainty() {
 }
 
 #[test]
+fn unspanned_version_item_rejects_missing_dependency_span() {
+    let manifest = "[dependencies]\nbroken.version.major = '1'\n";
+    let error = analyze(manifest, None).expect_err("version table has no source span");
+    assert!(matches!(
+        error,
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ManifestParseFailed { manifest, detail }
+        } if manifest == "Cargo.toml" && detail == "dependency has no source span"
+    ));
+}
+
+#[test]
 fn missing_cargo_lock_yields_unresolved_not_manifest_range() {
     let insights = analyze(MANIFEST, None).expect("manifest without lock");
     populated(MANIFEST, &insights);

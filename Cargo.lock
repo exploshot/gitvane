@@ -1957,6 +1957,7 @@ dependencies = [
  "shared-errors",
  "shared-types",
  "store",
+ "tempfile",
  "tokio",
  "url",
  "workspace-runtime",

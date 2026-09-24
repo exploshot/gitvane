@@ -7,8 +7,8 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Component, Path, PathBuf};
 
 pub const SOCKET_NAME: &str = "gitvane.sock";
-const CONFIG_NAME: &str = "config.json";
-const TOKEN_NAME: &str = "token";
+pub(crate) const CONFIG_NAME: &str = "config.json";
+pub(crate) const TOKEN_NAME: &str = "token";
 const CONFIG_LIMIT: u64 = 32 * 1024;
 const CONFIG_VERSION: u16 = 1;
 const OWNER_DIRECTORY_MODE: u32 = 0o700;

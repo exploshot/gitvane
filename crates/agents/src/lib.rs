@@ -1,3 +1,4 @@
+mod lease_validation;
 mod leases;
 pub use leases::{
     LeaseClock, LeaseError, LeaseId, LeaseResult, LeaseService, LeaseSnapshot, LeaseStatus,

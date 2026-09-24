@@ -4,6 +4,8 @@ import { useProvidersStore } from '@/stores/providers'
 import { commands } from '@/types/generated/bindings'
 import type { ProviderRepository, ProviderReviewAction, ProviderReviewDetail, ProviderReviewReceipt, ProviderReviewSection, WorkspaceReview } from '@/types/generated/bindings'
 
+import { errorMessage } from '@/utils/ipcError'
+
 export type ReviewTabSection = 'files' | 'comments' | 'checks' | 'constellation'
 
 export interface ReviewDraft { body: string; action: ProviderReviewAction; revision: number }
@@ -30,7 +32,6 @@ export const REVIEW_TAB_COPY = {
 function repository(context: WorkspaceReview): ProviderRepository {
   return { connectionId: context.connectionId, remoteId: context.remoteId, fullPath: context.fullPath, webUrl: '', canWrite: false }
 }
-function message(error: unknown): string { return error instanceof Error ? error.message : PROVIDER_COPY.operationFailed }
 export const useReviewTabsStore = defineStore('reviewTabs', {
   state: () => ({ records: {} as Record<string, ReviewTabState>, sequence: 0 }),
   actions: {
@@ -54,7 +55,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (result.status === 'error') { record.error = result.error.message; return false }
         return true
       } catch (error) {
-        if (this.current(id, record, generation)) record.error = message(error)
+        if (this.current(id, record, generation)) record.error = errorMessage(error, PROVIDER_COPY.operationFailed)
         return false
       } finally { if (this.current(id, record, generation)) record.busy = false }
     },
@@ -97,7 +98,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (record.detail?.request.headOid !== result.data.request.headOid) record.receipt = null
         record.detail = result.data
         record.pages = 1
-      } catch (error) { if (this.current(id, record, generation)) record.error = message(error) }
+      } catch (error) { if (this.current(id, record, generation)) record.error = errorMessage(error, PROVIDER_COPY.operationFailed) }
       finally { if (this.current(id, record, generation)) record.busy = false }
     },
     setSectionError(record: ReviewTabState, section: ProviderReviewSection, value: string): void {
@@ -129,7 +130,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         record.pages++
         return true
       } catch (error) {
-        if (this.current(id, record, generation)) this.setSectionError(record, section, message(error))
+        if (this.current(id, record, generation)) this.setSectionError(record, section, errorMessage(error, PROVIDER_COPY.operationFailed))
         return false
       } finally { if (this.current(id, record, generation)) record.busy = false }
     },
@@ -173,7 +174,7 @@ export const useReviewTabsStore = defineStore('reviewTabs', {
         if (result.data.confirmed && record.drafts[head]?.revision === draft.revision) delete record.drafts[head]
       } catch (error) {
         if (!this.current(id, record, generation)) return
-        record.error = message(error)
+        record.error = errorMessage(error, PROVIDER_COPY.operationFailed)
         record.receipt = { confirmed: false, receiptId: null, detail: PROVIDER_COPY.uncertain }
       } finally { if (this.current(id, record, generation)) record.submitting = false }
     },

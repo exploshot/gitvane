@@ -1,8 +1,7 @@
+import { IpcApiError, unwrapIpc } from '@/api/ipcResult'
 import { commands } from '@/types/generated/bindings'
 import type {
-  IpcError,
   PrQuery,
-  Result,
   SavedPrViewDto,
   SavedPrViewInput,
   SavedPrViewMatchPreview,
@@ -11,45 +10,33 @@ import type {
 
 // see NGG-237: single seam for saved PR view IPC so vitest mocks this module
 // instead of the generated bindings.
-export class SavedPrViewApiError extends Error {
-  readonly ipcError: IpcError
-
-  constructor(ipcError: IpcError) {
-    super(ipcError.message)
-    this.ipcError = ipcError
-  }
-}
-
-function unwrap<T>(result: Result<T, IpcError>): T {
-  if (result.status === 'error') throw new SavedPrViewApiError(result.error)
-  return result.data
-}
+export class SavedPrViewApiError extends IpcApiError {}
 
 export async function listSavedPrViews(providerAccountId: string): Promise<SavedPrViewPage> {
-  return unwrap(await commands.listSavedPrViews(providerAccountId))
+  return unwrapIpc(await commands.listSavedPrViews(providerAccountId), SavedPrViewApiError)
 }
 
 export async function upsertSavedPrView(
   providerAccountId: string,
   view: SavedPrViewInput,
 ): Promise<SavedPrViewDto> {
-  return unwrap(await commands.upsertSavedPrView(providerAccountId, view))
+  return unwrapIpc(await commands.upsertSavedPrView(providerAccountId, view), SavedPrViewApiError)
 }
 
 export async function deleteSavedPrView(providerAccountId: string, viewId: string): Promise<void> {
-  unwrap(await commands.deleteSavedPrView(providerAccountId, viewId))
+  unwrapIpc(await commands.deleteSavedPrView(providerAccountId, viewId), SavedPrViewApiError)
 }
 
 export async function reorderSavedPrViews(
   providerAccountId: string,
   orderedIds: string[],
 ): Promise<void> {
-  unwrap(await commands.reorderSavedPrViews(providerAccountId, orderedIds))
+  unwrapIpc(await commands.reorderSavedPrViews(providerAccountId, orderedIds), SavedPrViewApiError)
 }
 
 export async function previewSavedPrViewMatches(
   providerAccountId: string,
   filter: PrQuery,
 ): Promise<SavedPrViewMatchPreview> {
-  return unwrap(await commands.previewSavedPrViewMatches(providerAccountId, filter))
+  return unwrapIpc(await commands.previewSavedPrViewMatches(providerAccountId, filter), SavedPrViewApiError)
 }

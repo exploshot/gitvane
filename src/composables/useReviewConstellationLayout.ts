@@ -194,20 +194,23 @@ function childrenByParent(nodes: readonly ReviewCanvasNodeInput[]): Map<string |
   return children
 }
 
+function parentChildEndpoints(parent: ReviewCanvasNode, child: ReviewCanvasNode) {
+  return {
+    startX: parent.x + parent.width / 2,
+    startY: parent.y + parent.height,
+    endX: child.x + child.width / 2,
+    endY: child.y - REVIEW_CANVAS_ARROW_GAP_PX,
+  }
+}
+
 function edgePath(parent: ReviewCanvasNode, child: ReviewCanvasNode): string {
-  const startX = parent.x + parent.width / 2
-  const startY = parent.y + parent.height
-  const endX = child.x + child.width / 2
-  const endY = child.y - REVIEW_CANVAS_ARROW_GAP_PX
+  const { startX, startY, endX, endY } = parentChildEndpoints(parent, child)
   const curve = Math.max(REVIEW_CANVAS_ARROW_GAP_PX, (endY - startY) * REVIEW_CANVAS_EDGE_CURVATURE)
   return `M ${startX} ${startY} C ${startX} ${startY + curve} ${endX} ${endY - curve} ${endX} ${endY}`
 }
 
 function straightEdgePath(parent: ReviewCanvasNode, child: ReviewCanvasNode): string {
-  const startX = parent.x + parent.width / 2
-  const startY = parent.y + parent.height
-  const endX = child.x + child.width / 2
-  const endY = child.y - REVIEW_CANVAS_ARROW_GAP_PX
+  const { startX, startY, endX, endY } = parentChildEndpoints(parent, child)
   return `M ${startX} ${startY} L ${endX} ${endY}`
 }
 

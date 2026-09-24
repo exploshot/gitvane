@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import { canonicalRepositoryPath } from '@/composables/useRepositoryPath'
 import { RECENT_REPOSITORIES_KEY, RECENT_REPOSITORIES_LIMIT } from '@/constants/shell'
 
@@ -24,26 +25,20 @@ function isRecentRepository(value: unknown): value is RecentRepository {
 }
 
 export function readRecentRepositories(): RecentRepository[] {
-  try {
-    const raw = globalThis.localStorage.getItem(RECENT_REPOSITORIES_KEY)
-    if (raw === null) return []
-    const parsed: unknown = JSON.parse(raw)
-    if (!Array.isArray(parsed) || !parsed.every(isRecentRepository)) return []
-    const entries: RecentRepository[] = parsed
-    const seen = new Set<string>()
-    return entries
-      .sort((left, right) => right.openedAt - left.openedAt)
-      .filter((entry) => {
-        const canonical = canonicalRepositoryPath(entry.path)
-        if (seen.has(canonical)) return false
-        seen.add(canonical)
-        return true
-      })
-      .slice(0, RECENT_REPOSITORIES_LIMIT)
-      .map(({ path, openedAt }) => ({ path, openedAt }))
-  } catch {
-    return []
-  }
+  const entries = readStoredJson(RECENT_REPOSITORIES_KEY,
+    (value): value is RecentRepository[] => Array.isArray(value) && value.every(isRecentRepository))
+  if (entries === null) return []
+  const seen = new Set<string>()
+  return entries
+    .sort((left, right) => right.openedAt - left.openedAt)
+    .filter((entry) => {
+      const canonical = canonicalRepositoryPath(entry.path)
+      if (seen.has(canonical)) return false
+      seen.add(canonical)
+      return true
+    })
+    .slice(0, RECENT_REPOSITORIES_LIMIT)
+    .map(({ path, openedAt }) => ({ path, openedAt }))
 }
 
 export const useRecentRepositories = defineStore('recentRepositories', {
@@ -57,12 +52,7 @@ export const useRecentRepositories = defineStore('recentRepositories', {
       if (!isRecentRepository(entry)) return
       this.repositories = [entry, ...this.repositories.filter((repo) => canonicalRepositoryPath(repo.path) !== entry.path)]
         .slice(0, RECENT_REPOSITORIES_LIMIT)
-      try {
-        globalThis.localStorage.setItem(RECENT_REPOSITORIES_KEY, JSON.stringify(this.repositories))
-        this.storageUnavailable = false
-      } catch {
-        this.storageUnavailable = true
-      }
+      this.storageUnavailable = !writeStoredJson(RECENT_REPOSITORIES_KEY, this.repositories)
     },
   },
 })

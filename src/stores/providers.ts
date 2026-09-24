@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { errorMessage } from '@/utils/ipcError'
 import { PROVIDER_COPY, PROVIDER_SIGN_IN_ACTIVE, PROVIDER_SIGN_IN_POLL } from '@/constants/providers'
 import { commands } from '@/types/generated/bindings'
 import type {
@@ -21,10 +22,6 @@ interface ProviderState {
   signInStarting: number | null
   signInCancelling: boolean
   verificationOpenError: string | null
-}
-
-function message(reason: unknown): string {
-  return reason instanceof Error ? reason.message : PROVIDER_COPY.operationFailed
 }
 
 function active(state: ProviderSignInState): boolean {
@@ -71,7 +68,7 @@ export const useProvidersStore = defineStore('providers', {
         this.accounts = result.data.accounts
         this.unavailable = result.data.unavailable
       } catch (reason: unknown) {
-        if (request === this.accountLoadGeneration) this.error = message(reason)
+        if (request === this.accountLoadGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
       } finally {
         if (request === this.accountLoadGeneration) this.accountsLoading = false
       }
@@ -94,7 +91,7 @@ export const useProvidersStore = defineStore('providers', {
         const result = await commands.getProviderOauthAvailability()
         if (result.status === 'error') { this.error = result.error.message; return }
         this.availability = result.data
-      } catch (reason: unknown) { this.error = message(reason) }
+      } catch (reason: unknown) { this.error = errorMessage(reason, PROVIDER_COPY.operationFailed) }
     },
     async startSignIn(kind: ProviderKind, scopeProfile: ProviderScopeProfile): Promise<void> {
       if (this.signingIn || this.connecting) return
@@ -115,7 +112,7 @@ export const useProvidersStore = defineStore('providers', {
         if (this.signInStarting === generation) this.signInStarting = null
         await this.followSignIn(generation, result.data.attemptId)
       } catch (reason: unknown) {
-        if (generation === this.signInGeneration) this.error = message(reason)
+        if (generation === this.signInGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
       } finally {
         if (this.signInStarting === generation) this.signInStarting = null
       }
@@ -142,7 +139,7 @@ export const useProvidersStore = defineStore('providers', {
           this.signIn = result.data
         }
       } catch (reason: unknown) {
-        if (generation === this.signInGeneration) this.error = message(reason)
+        if (generation === this.signInGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
       }
     },
     adoptSignedInAccount(account: ProviderAccountView): void {
@@ -162,7 +159,7 @@ export const useProvidersStore = defineStore('providers', {
         this.signInCancelling = false
         await this.followSignIn(generation, current.attemptId)
       } catch (reason: unknown) {
-        if (generation === this.signInGeneration) this.error = message(reason)
+        if (generation === this.signInGeneration) this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
       } finally {
         if (generation === this.signInGeneration) this.signInCancelling = false
       }
@@ -182,7 +179,7 @@ export const useProvidersStore = defineStore('providers', {
         const result = await commands.openProviderSignInVerification(current.attemptId)
         if (result.status === 'error') { this.verificationOpenError = result.error.message; return }
       } catch (reason: unknown) {
-        this.verificationOpenError = message(reason)
+        this.verificationOpenError = errorMessage(reason, PROVIDER_COPY.operationFailed)
       }
     },
     async disconnect(connectionId: string): Promise<void> {
@@ -198,7 +195,7 @@ export const useProvidersStore = defineStore('providers', {
         this.unavailable = this.unavailable.filter((entry) => entry.connectionId !== connectionId)
       } catch (reason: unknown) {
         await this.loadAccounts()
-        this.error = message(reason)
+        this.error = errorMessage(reason, PROVIDER_COPY.operationFailed)
       }
       finally { this.busy = false }
     },

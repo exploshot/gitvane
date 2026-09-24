@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { errorMessage } from '@/utils/ipcError'
 import { defaultDependencyInsightSettings } from '@/constants/dependencyInsights'
 import { defaultReviewOrderRules } from '@/constants/reviewOrder'
 import { DENSITY_DOCUMENT_ATTRIBUTE, FIRST_PERSIST_GENERATION, SETTINGS_COPY } from '@/constants/settings'
@@ -19,10 +20,6 @@ interface SettingsStoreState {
 }
 
 let persistChain: Promise<unknown> = Promise.resolve()
-
-function reasonText(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason)
-}
 
 function defaultSettings(): AppSettings {
   return {
@@ -78,7 +75,7 @@ export const useSettingsStore = defineStore('settings', {
         applyDensity(this.density)
         return true
       } catch (reason: unknown) {
-        this.error = `${SETTINGS_COPY.loadFailed} ${reasonText(reason)}`
+        this.error = `${SETTINGS_COPY.loadFailed} ${errorMessage(reason, String(reason))}`
         return false
       } finally {
         this.loading = false
@@ -92,7 +89,7 @@ export const useSettingsStore = defineStore('settings', {
         if (application.status === 'error') this.error = `${SETTINGS_COPY.identityFailed} ${application.error.message}`
         else this.application = application.data
       } catch (reason: unknown) {
-        this.error = `${SETTINGS_COPY.identityFailed} ${reasonText(reason)}`
+        this.error = `${SETTINGS_COPY.identityFailed} ${errorMessage(reason, String(reason))}`
       }
     },
     async writeSettings(next: AppSettings): Promise<boolean> {
@@ -110,7 +107,7 @@ export const useSettingsStore = defineStore('settings', {
         this.error = null
         return true
       } catch (reason: unknown) {
-        this.rollback(generation, previous, `${SETTINGS_COPY.saveFailed} ${reasonText(reason)}`)
+        this.rollback(generation, previous, `${SETTINGS_COPY.saveFailed} ${errorMessage(reason, String(reason))}`)
         return false
       } finally {
         this.saving = false

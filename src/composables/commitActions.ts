@@ -1,6 +1,7 @@
 import { ref } from 'vue'
 import type { Ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { COMMIT_ACTION_COPY } from '@/constants/commitActions'
 import { HISTORY_ACTION_COPY, historyEditSummary, MOVE_COMMIT_DOWN_DIRECTION } from '@/constants/historyActions'
 import { commands } from '@/types/generated/bindings'
@@ -41,7 +42,7 @@ export function useCommitActions(repoPath: Ref<string | null>, refresh: () => Pr
       return true
     } catch (reason: unknown) {
       if (attempt !== epoch) return false
-      error.value = reason instanceof Error ? reason.message : COMMIT_ACTION_COPY.failed
+      error.value = errorMessage(reason, COMMIT_ACTION_COPY.failed)
       return false
     } finally {
       if (attempt === epoch) pending.value = false

@@ -1,3 +1,4 @@
+import { isRecord as record } from '@/composables/validation'
 import { WORKER_LIMITS } from '@/constants/remoteWorkers'
 import type { RemoteWorkerLaunch, RemoteWorkerOrigin, RemoteWorkerOutputEvent, RemoteWorkerProfile } from '@/types/generated/bindings'
 
@@ -5,9 +6,6 @@ const ID = /^[A-Za-z0-9_-]{16,128}$/
 const LEASE_ID = /^[0-9a-f]{32}$/
 const PROFILE = /^[a-z0-9][a-z0-9-]{0,63}$/
 export function workerBytes(value: string): number { return new TextEncoder().encode(value).length }
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 function keys(value: Record<string, unknown>, names: string[]): boolean {
   return Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name))
 }

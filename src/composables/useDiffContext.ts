@@ -1,30 +1,22 @@
 import { computed, onScopeDispose, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 
-import { MAX_BYTE, MAX_LINE_NUMBER } from '@/constants/diff'
+import { isByteArray, isRecord as record } from '@/composables/validation'
+import { MAX_LINE_NUMBER } from '@/constants/diff'
 import { DIFF_CONTEXT, DIFF_CONTEXT_COPY } from '@/constants/diffContext'
 import type { DiffContextDirection, DiffContextGap } from '@/constants/diffContext'
 import { commands } from '@/types/generated/bindings'
 import type { DiffContext, DiffFile, DiffLine } from '@/types/generated/bindings'
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
 function lineNumber(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= MAX_LINE_NUMBER
-}
-
-function bytes(value: unknown): value is number[] {
-  return Array.isArray(value) && value.every(byte => typeof byte === 'number'
-    && Number.isInteger(byte) && byte >= 0 && byte <= MAX_BYTE)
 }
 
 export function isDiffContext(value: unknown): value is DiffContext {
   if (!record(value) || typeof value.id !== 'string' || value.id.length === 0
     || !lineNumber(value.oldLineCount) || !lineNumber(value.newLineCount)
-    || !(value.oldPathBytes === null || bytes(value.oldPathBytes))
-    || !(value.newPathBytes === null || bytes(value.newPathBytes))
+    || !(value.oldPathBytes === null || isByteArray(value.oldPathBytes))
+    || !(value.newPathBytes === null || isByteArray(value.newPathBytes))
     || value.oldPathBytes === null && value.newPathBytes === null || !record(value.target)) return false
   return value.target.kind === 'workdirToIndex' || value.target.kind === 'indexToHead'
     || value.target.kind === 'treeToTree' && typeof value.target.oldSha === 'string'

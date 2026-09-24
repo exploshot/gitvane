@@ -1,3 +1,4 @@
+import { isRecord as record } from '@/composables/validation'
 import { CLONE_FAILURES, CLONE_STAGES } from '@/constants/remoteClone'
 import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import type { CloneFailure, CloneProgressFrame, CloneStage, LocalCloneProgressEvent } from '@/types/generated/bindings'
@@ -8,10 +9,6 @@ import type { CloneFailure, CloneProgressFrame, CloneStage, LocalCloneProgressEv
 const IDENTIFIER = /^[A-Za-z0-9_-]{16,128}$/
 const SEQUENCE = /^[1-9][0-9]{0,19}$/
 const HEX_OID = /^([0-9a-f]{40}|[0-9a-f]{64})$/
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function keys(value: Record<string, unknown>, expected: string[]): boolean {
   return Object.keys(value).length === expected.length && expected.every(key => Object.hasOwn(value, key))

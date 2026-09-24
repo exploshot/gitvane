@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, shallowRef, watch, type Ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import { INDEX_RECOVERY_MS } from '@/composables/useIndexedHistory'
 import type { WorktreeRowGroup } from '@/composables/useIndexedRowMapping'
@@ -133,7 +134,7 @@ export function useWorktreeRowGroups(
       if (disposed || owned !== generation) return
       const desired = new Set(worktrees.value.map(tree => tree.headOid))
       if (!desired.has(head)) return
-      report(reason instanceof Error ? reason.message : INDEX_COPY.indexUnavailable)
+      report(errorMessage(reason, INDEX_COPY.indexUnavailable))
       const timer = setTimeout(() => {
         timers.delete(timer)
         if (disposed || owned !== generation) return

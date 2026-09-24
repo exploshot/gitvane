@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window'
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
 import type { WatchStopHandle } from 'vue'
 
+import { toIpcError } from '@/utils/ipcError'
 import { isRemoteRepository, isRemoteRepositoryEvent, REMOTE_EVENT_NAME, REMOTE_REFRESH_COPY } from '@/composables/remoteRepositoryEvents'
 
 import { useRepositoryWatch } from '@/composables/useRepositoryWatch'
@@ -31,7 +32,7 @@ function refreshError(reason: unknown): IpcError {
     && typeof reason.code === 'string' && isIpcErrorCode(reason.code) && typeof reason.message === 'string') {
     return { code: reason.code, message: reason.message }
   }
-  return { code: 'ipc', message: reason instanceof Error ? reason.message : REFRESH_COPY.failed }
+  return toIpcError(reason, REFRESH_COPY.failed)
 }
 
 interface TabController {

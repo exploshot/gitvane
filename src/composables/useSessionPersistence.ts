@@ -1,5 +1,6 @@
 import { watch } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { DEFAULT_REPOSITORY_SURFACE, REPOSITORY_SURFACES } from '@/constants/repositoryView'
 import type { RepositorySurface } from '@/constants/repositoryView'
 import {
@@ -21,10 +22,6 @@ export const SESSION_READ_MAX_ATTEMPTS = 2
 let restoreSettled = false
 let saveInFlight: Promise<boolean> | null = null
 let savePending = false
-
-function reasonText(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason)
-}
 
 function knownSurface(value: string): RepositorySurface {
   const match = REPOSITORY_SURFACES.find((surface) => surface.id === value)
@@ -62,7 +59,7 @@ async function writeSession(): Promise<boolean> {
       return false
     }
   } catch (reason: unknown) {
-    settings.reportSessionError(`${SETTINGS_COPY.sessionSaveFailed} ${reasonText(reason)}`)
+    settings.reportSessionError(`${SETTINGS_COPY.sessionSaveFailed} ${errorMessage(reason, String(reason))}`)
     return false
   }
   settings.clearSessionError()
@@ -96,7 +93,7 @@ async function readSession(): Promise<WorkspaceSession | null | undefined> {
     }
     return result.data
   } catch (reason: unknown) {
-    settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} ${reasonText(reason)}`)
+    settings.reportSessionError(`${SETTINGS_COPY.sessionLoadFailed} ${errorMessage(reason, String(reason))}`)
     return undefined
   }
 }

@@ -1,5 +1,6 @@
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
+import { isRecord as record } from '@/composables/validation'
 import { cancelSubmoduleJob, fetchSubmoduleInspection, fetchSubmodules, fetchSubtrees } from '@/composables/useRepository'
 import {
   SUBMODULE_COPY,
@@ -65,10 +66,6 @@ export interface SubmoduleCheckoutDetail {
   dirty: SubmoduleDirty
   matchesHeadPin: boolean | null
   matchesIndexPin: boolean | null
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
 }
 
 function bounded(value: unknown, limit: number): value is string {

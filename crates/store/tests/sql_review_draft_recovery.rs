@@ -55,3 +55,34 @@ async fn a_draft_found_submitting_at_store_open_is_swept_to_unconfirmed() {
         reopened.confirm_review_draft_submission(draft.id, SUBMITTING_AT + 1).await;
     assert!(confirm_attempt.is_ok());
 }
+
+#[tokio::test]
+async fn a_peer_open_leaves_a_submitting_draft_untouched() {
+    let directory = tempfile::TempDir::new().expect("temporary directory");
+    let app_data_dir = directory.path().join(APP_DATA_CHILD);
+    let head = seeded_oid(HEAD_SEED);
+
+    let sql_store = store::open_app_sql_store(&app_data_dir).expect("sql store opened");
+    seed_chain_async(&sql_store, &head).await;
+    let draft = review_draft(&head, ReviewDraftState::Drafting);
+    sql_store.save_review_draft(draft.clone(), Vec::new()).await.expect("draft written");
+    sql_store
+        .transition_review_draft_state(
+            draft.id.clone(),
+            ReviewDraftState::Drafting,
+            ReviewDraftState::Submitting,
+            SUBMITTING_AT,
+        )
+        .await
+        .expect("drafting to submitting");
+
+    let peer = store::open_peer_sql_store(&app_data_dir).expect("peer store opened");
+    let observed = peer
+        .find_review_draft(draft.id.clone())
+        .await
+        .expect("draft lookup")
+        .expect("draft present for the peer");
+    assert_eq!(observed.state, ReviewDraftState::Submitting);
+    peer.close().await.expect("peer closed");
+    sql_store.close().await.expect("store closed");
+}

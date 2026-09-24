@@ -205,9 +205,7 @@ fn restore_database(state: &mut WorkerState, source: &Path) -> Result<()> {
 }
 
 pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
-    create_private_directory(app_data_dir)?;
-    let path = sql_database_path(app_data_dir);
-    let mut connection = open_migrated(&path)?;
+    let (mut connection, path) = open_app_connection(app_data_dir)?;
     let swept_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(sql_err(RECOVER_INTERRUPTED_SUBMISSIONS_OPERATION, SQL_DATABASE_SUBJECT))?;
@@ -219,6 +217,23 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         )
     })?;
     store::recover_interrupted_review_draft_submissions(&mut connection, swept_at)?;
+    start_store(connection, path)
+}
+
+// see NGG-471: a peer process (gv) must not sweep the GUI's in-flight drafts.
+pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
+    let (connection, path) = open_app_connection(app_data_dir)?;
+    start_store(connection, path)
+}
+
+fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf)> {
+    create_private_directory(app_data_dir)?;
+    let path = sql_database_path(app_data_dir);
+    let connection = open_migrated(&path)?;
+    Ok((connection, path))
+}
+
+fn start_store(connection: SqliteConnection, path: PathBuf) -> Result<SqlStore> {
     let (sender, receiver) = mpsc::channel::<Job>(SQL_WORKER_QUEUE_CAPACITY as usize);
     spawn_worker(receiver, WorkerState { connection: Some(connection), path, closed: false })?;
     Ok(SqlStore { sender, queued: Arc::new(AtomicU32::new(0)) })

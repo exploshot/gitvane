@@ -139,7 +139,7 @@ pub use sql::{
     list_repositories, list_review_drafts_by_state, list_review_drafts_for_pull_request,
     list_worktrees, load_conditional_validators, load_review_node_expansions,
     load_saved_pr_inbox_filters, load_saved_pr_views, load_saved_pr_views_for_account,
-    load_saved_pr_views_owned_by_account, open_app_sql_store, open_migrated,
+    load_saved_pr_views_owned_by_account, open_app_sql_store, open_migrated, open_peer_sql_store,
     parse_persisted_filter, persist_repository_provider_link, preset_id, publish_review_analysis,
     put_local_check_definition, read_pull_request_cache, rebind_pull_request_cache_account,
     record_local_check_run, register_provider_account, register_pull_request_cache,

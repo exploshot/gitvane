@@ -199,5 +199,6 @@ pub use types::{
     RECORD_ID_BYTES, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
 };
 pub use worker::{
-    contain_job_panic, open_app_sql_store, SqlStore, CONNECTION_CLOSED, SQL_WORKER_QUEUE_CAPACITY,
+    contain_job_panic, open_app_sql_store, open_peer_sql_store, SqlStore, CONNECTION_CLOSED,
+    SQL_WORKER_QUEUE_CAPACITY,
 };

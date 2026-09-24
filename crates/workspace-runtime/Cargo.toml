@@ -24,5 +24,6 @@ getrandom = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true }
+redb = { workspace = true }
 tokio = { workspace = true, features = ["sync", "rt", "macros", "time"] }
 tempfile = { workspace = true }

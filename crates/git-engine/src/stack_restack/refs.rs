@@ -16,9 +16,10 @@ pub const STACK_RESTACK_PICK_REF_PREFIX: &str = "refs/ngg/stack-pick/";
 pub const STACK_RESTACK_BASE_REF_PREFIX: &str = "refs/ngg/stack-base/";
 pub const STACK_RESTACK_SECONDARY_REF_PREFIX: &str = "refs/ngg/stack-secondary/";
 pub const STACK_RESTACK_RESTORE_REF_PREFIX: &str = "refs/ngg/stack-restore/";
-const STACK_REPAUSE_PICK_REF_PREFIX: &str = "refs/ngg/stack-repause-pick/";
-const STACK_REPAUSE_BASE_REF_PREFIX: &str = "refs/ngg/stack-repause-base/";
-const STACK_REPAUSE_SECONDARY_REF_PREFIX: &str = "refs/ngg/stack-repause-secondary/";
+pub const STACK_RESTACK_REPAUSE_PICK_REF_PREFIX: &str = "refs/ngg/stack-repause-pick/";
+pub const STACK_RESTACK_REPAUSE_BASE_REF_PREFIX: &str = "refs/ngg/stack-repause-base/";
+pub const STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX: &str = "refs/ngg/stack-repause-secondary/";
+pub const STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX: &str = "refs/ngg/stack-repause-picked/";
 pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
@@ -32,6 +33,8 @@ const RESTORE_REF_MALFORMED: &str = "stack restore ref name is not a scoped bran
 const RESTORE_REF_SYMBOLIC: &str = "stack restore ref does not resolve to a commit";
 const CHECKOUT_WORKDIR_REQUIRED: &str = "checkout refresh requires a working repository";
 const CHECKOUT_PATH_NON_UTF8: &str = "checkout path is not UTF-8";
+const CHECKOUT_DIRECTORY_MISSING: &str =
+    "a locked worktree holds this branch but its directory is missing";
 
 pub(super) struct BranchMove {
     pub branch_name: String,
@@ -39,10 +42,16 @@ pub(super) struct BranchMove {
     pub target: Oid,
 }
 
+pub(super) enum CheckoutPresence {
+    Present,
+    Prunable,
+    Missing,
+}
+
 pub(super) struct CheckedOutBranch {
     pub branch_name: String,
     pub worktree_path: PathBuf,
-    pub prunable: bool,
+    pub presence: CheckoutPresence,
 }
 
 pub(crate) fn validate_operation_id(operation_id: &StackOperationId) -> Result<(), Error> {
@@ -161,11 +170,11 @@ pub(super) fn delete_backups(
 pub(super) fn delete_abort_refs(
     repository: &Repository,
     operation_id: &StackOperationId,
-    originals: &[(String, Oid)],
+    branch_names: &[String],
 ) -> Result<(), Error> {
-    let mut names: Vec<String> = originals
+    let mut names: Vec<String> = branch_names
         .iter()
-        .map(|(branch_name, _)| checked_ref_name(backup_ref(operation_id, branch_name)))
+        .map(|branch_name| checked_ref_name(backup_ref(operation_id, branch_name)))
         .collect::<Result<_, _>>()?;
     names.extend(
         refs_under(repository, &restore_scope(operation_id))?.into_iter().map(|(name, _)| name),
@@ -173,9 +182,6 @@ pub(super) fn delete_abort_refs(
     let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
     for name in &names {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
-    }
-    for (branch_name, original) in originals {
-        require_tip(repository, branch_name, *original)?;
     }
     for name in &names {
         if ref_tip(repository, name)?.is_some() {
@@ -246,28 +252,36 @@ fn repause_ref(prefix: &str, operation_id: &StackOperationId, branch_name: &str)
     format!("{prefix}{}/{branch_name}", operation_id.as_str())
 }
 
+pub(super) struct RepauseIntent {
+    pub picked: Oid,
+    pub base: Oid,
+    pub secondary_tip: Option<Oid>,
+}
+
+// see NGG-500: the base ref is written last and alone, so its presence is the
+// crash-atomic point at which a re-pause intent is armed.
 pub(super) fn repause_intent(
     repository: &Repository,
     operation_id: &StackOperationId,
     branch_name: &str,
-) -> Result<Option<(Oid, Oid, Option<Oid>)>, Error> {
-    let pick = ref_tip(
+) -> Result<Option<RepauseIntent>, Error> {
+    let Some(base) = ref_tip(
         repository,
-        &repause_ref(STACK_REPAUSE_PICK_REF_PREFIX, operation_id, branch_name),
-    )?;
-    let base = ref_tip(
+        &repause_ref(STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, operation_id, branch_name),
+    )?
+    else {
+        return Ok(None);
+    };
+    let picked = ref_tip(
         repository,
-        &repause_ref(STACK_REPAUSE_BASE_REF_PREFIX, operation_id, branch_name),
-    )?;
-    let secondary = ref_tip(
+        &repause_ref(STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, operation_id, branch_name),
+    )?
+    .ok_or_else(|| Error::Validation { reason: PAUSE_INTENT_INCOMPLETE.to_string() })?;
+    let secondary_tip = ref_tip(
         repository,
-        &repause_ref(STACK_REPAUSE_SECONDARY_REF_PREFIX, operation_id, branch_name),
+        &repause_ref(STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, operation_id, branch_name),
     )?;
-    match (pick, base) {
-        (Some(pick), Some(base)) => Ok(Some((pick, base, secondary))),
-        (None, None) if secondary.is_none() => Ok(None),
-        _ => Err(Error::Validation { reason: PAUSE_INTENT_INCOMPLETE.to_string() }),
-    }
+    Ok(Some(RepauseIntent { picked, base, secondary_tip }))
 }
 
 const PAUSE_INTENT_INCOMPLETE: &str = "re-pause intent has incomplete refs";
@@ -276,20 +290,32 @@ pub(super) fn write_repause_intent(
     repository: &Repository,
     operation_id: &StackOperationId,
     branch_name: &str,
-    picked: Oid,
-    base: Oid,
-    secondary_tip: Option<Oid>,
+    intent: &RepauseIntent,
 ) -> Result<(), Error> {
-    let mut targets = vec![
-        (repause_ref(STACK_REPAUSE_PICK_REF_PREFIX, operation_id, branch_name), picked),
-        (repause_ref(STACK_REPAUSE_BASE_REF_PREFIX, operation_id, branch_name), base),
-    ];
-    if let Some(secondary) = secondary_tip {
+    delete_repause_intent(repository, operation_id, branch_name)?;
+    let mut targets = vec![(
+        checked_ref_name(repause_ref(
+            STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
+            operation_id,
+            branch_name,
+        ))?,
+        intent.picked,
+    )];
+    if let Some(secondary) = intent.secondary_tip {
         targets.push((
-            repause_ref(STACK_REPAUSE_SECONDARY_REF_PREFIX, operation_id, branch_name),
+            checked_ref_name(repause_ref(
+                STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
+                operation_id,
+                branch_name,
+            ))?,
             secondary,
         ));
     }
+    let base_name = checked_ref_name(repause_ref(
+        STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
+        operation_id,
+        branch_name,
+    ))?;
     let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
     for (name, _) in &targets {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
@@ -299,7 +325,37 @@ pub(super) fn write_repause_intent(
             .set_target(name, *target, None, REFLOG_MESSAGE)
             .map_err(|err| git_err(OPERATION, err))?;
     }
-    transaction.commit().map_err(|err| git_err(OPERATION, err))
+    transaction.commit().map_err(|err| git_err(OPERATION, err))?;
+    repository
+        .reference(&base_name, intent.base, false, REFLOG_MESSAGE)
+        .map_err(|err| git_err(OPERATION, err))?;
+    Ok(())
+}
+
+pub(super) fn repause_picked(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    branch_name: &str,
+) -> Result<bool, Error> {
+    let marker = repause_ref(STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, operation_id, branch_name);
+    Ok(ref_tip(repository, &marker)?.is_some())
+}
+
+pub(super) fn mark_repause_picked(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    branch_name: &str,
+    picked: Oid,
+) -> Result<(), Error> {
+    let marker = checked_ref_name(repause_ref(
+        STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
+        operation_id,
+        branch_name,
+    ))?;
+    repository
+        .reference(&marker, picked, true, REFLOG_MESSAGE)
+        .map_err(|err| git_err(OPERATION, err))?;
+    Ok(())
 }
 
 pub(super) fn delete_repause_intent(
@@ -308,9 +364,10 @@ pub(super) fn delete_repause_intent(
     branch_name: &str,
 ) -> Result<(), Error> {
     for prefix in [
-        STACK_REPAUSE_PICK_REF_PREFIX,
-        STACK_REPAUSE_BASE_REF_PREFIX,
-        STACK_REPAUSE_SECONDARY_REF_PREFIX,
+        STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
+        STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
+        STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
+        STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
     ] {
         delete_ref(repository, &repause_ref(prefix, operation_id, branch_name))?;
     }
@@ -329,28 +386,60 @@ pub(super) fn checked_out_branches(
     repo_path: &str,
     branch_names: &BTreeSet<&str>,
 ) -> Result<Vec<CheckedOutBranch>, Error> {
-    let mut checkouts: Vec<CheckedOutBranch> = list_worktrees(repo_path)?
-        .into_iter()
-        .filter_map(|worktree| {
-            let branch_name = worktree.branch_name?;
-            branch_names.contains(branch_name.as_str()).then(|| CheckedOutBranch {
-                branch_name,
-                worktree_path: PathBuf::from(worktree.path),
-                prunable: worktree.prunable,
-            })
-        })
-        .collect();
+    let mut checkouts = Vec::new();
+    for worktree in list_worktrees(repo_path)? {
+        let Some(branch_name) = worktree.branch_name else {
+            continue;
+        };
+        if !branch_names.contains(branch_name.as_str()) {
+            continue;
+        }
+        let worktree_path = PathBuf::from(worktree.path);
+        let presence = if worktree.prunable {
+            CheckoutPresence::Prunable
+        } else if path_missing(&worktree_path)? {
+            CheckoutPresence::Missing
+        } else {
+            CheckoutPresence::Present
+        };
+        checkouts.push(CheckedOutBranch { branch_name, worktree_path, presence });
+    }
     checkouts.sort_by(|left, right| left.worktree_path.cmp(&right.worktree_path));
     Ok(checkouts)
 }
 
+fn path_missing(path: &Path) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(err) => Err(Error::Worktree { operation: OPERATION, detail: err.to_string() }),
+    }
+}
+
+// see NGG-501: only a prunable entry has no checkout to protect; a locked
+// worktree with a missing directory still binds its branch, so it refuses.
+fn open_checkout(checkout: &CheckedOutBranch) -> Result<Option<Repository>, Error> {
+    match checkout.presence {
+        CheckoutPresence::Prunable => Ok(None),
+        CheckoutPresence::Missing => Err(Error::Worktree {
+            operation: OPERATION,
+            detail: format!(
+                "{CHECKOUT_DIRECTORY_MISSING}: {} ({})",
+                checkout.branch_name,
+                checkout.worktree_path.display()
+            ),
+        }),
+        CheckoutPresence::Present => Repository::open(&checkout.worktree_path)
+            .map(Some)
+            .map_err(|err| git_err(OPERATION, err)),
+    }
+}
+
 pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
     for checkout in checkouts {
-        if checkout.prunable {
+        let Some(repository) = open_checkout(checkout)? else {
             continue;
-        }
-        let repository =
-            Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
+        };
         let mut options = StatusOptions::new();
         options.include_untracked(true).include_ignored(false).recurse_untracked_dirs(true);
         let statuses =
@@ -367,11 +456,9 @@ pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<
 
 pub(super) fn refresh_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
     for checkout in checkouts {
-        if checkout.prunable {
+        let Some(repository) = open_checkout(checkout)? else {
             continue;
-        }
-        let repository =
-            Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
+        };
         force_checkout_head(&repository)?;
     }
     Ok(())
@@ -388,12 +475,13 @@ pub(super) fn stale_checkouts(
         let Some(stale_oid) = stale_tips.get(checkout.branch_name.as_str()) else {
             continue;
         };
-        // see NGG-430: a prunable worktree has no directory to hold a tree.
-        if checkout.prunable {
+        // see NGG-430/NGG-501: a worktree without a directory holds no tree.
+        if !matches!(checkout.presence, CheckoutPresence::Present) {
             continue;
         }
-        let repository =
-            Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
+        let Some(repository) = open_checkout(checkout)? else {
+            continue;
+        };
         if !holds_tree_of(&repository, *stale_oid)? {
             continue;
         }

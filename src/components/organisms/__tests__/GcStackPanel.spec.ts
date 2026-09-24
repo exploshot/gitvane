@@ -1,5 +1,3 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import type { Pinia } from 'pinia'
@@ -859,15 +857,14 @@ describe('GcStackPanel', () => {
   })
 
   it('offers abort for a running operation that has no pause to continue', async () => {
-    const source = readFileSync(resolve(process.cwd(), 'crates/git-engine/src/stack_restack/mod.rs'), 'utf8')
-    const abortBody = source.split('pub fn abort_restack')[1]?.split('pub trait StackOperationsInFlight')[0]
-    expect(abortBody).toContain('delete_abort_refs(&session.repository, &session.operation.id, &originals)?')
     const stack = diamondStackFixture()
     const running = stackOperationFixture({ state: { kind: 'running' } })
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
     mockCommands.previewStackRestack.mockResolvedValue(ok(diamondPreviewAllVerdicts()))
     mockCommands.applyStackRestack.mockResolvedValue(ok(running))
-    mockCommands.abortStackRestack.mockResolvedValue(ok(stackOperationFixture({ state: { kind: 'aborted' } })))
+    mockCommands.abortStackRestack
+      .mockResolvedValueOnce(ipcFailure())
+      .mockResolvedValueOnce(ok(stackOperationFixture({ id: running.id, state: { kind: 'aborted' } })))
 
     const { wrapper, store } = panel()
     await flushPromises()
@@ -883,7 +880,17 @@ describe('GcStackPanel', () => {
     await wrapper.get('[data-stack-abort]').trigger('click')
     await flushPromises()
     expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(1)
+    expect(mockCommands.abortStackRestack).toHaveBeenLastCalledWith(repoPath, running.id, expect.any(String))
+    expect(store.stateFor(repoPath).operation?.state.kind).toBe('running')
+    expect(wrapper.get('[data-stack-operation-error]').text()).toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.find('[data-stack-abort]').exists()).toBe(true)
+
+    await wrapper.get('[data-stack-abort]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(2)
+    expect(mockCommands.abortStackRestack).toHaveBeenLastCalledWith(repoPath, running.id, expect.any(String))
     expect(store.stateFor(repoPath).operation?.state.kind).toBe('aborted')
+    expect(wrapper.find('[data-stack-operation-error]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-abort]').exists()).toBe(false)
   })
 

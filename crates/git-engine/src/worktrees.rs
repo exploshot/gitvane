@@ -73,18 +73,6 @@ fn worktree_records(repo: &Repository) -> Result<Vec<Worktree>, Error> {
             .map_err(|err| git_err(LIST_OPERATION, err))?
             .ok_or_else(|| invalid_worktree(LIST_OPERATION, MISSING_WORKTREE_NAME))?;
         let worktree = repo.find_worktree(name).map_err(|err| git_err(FIND_OPERATION, err))?;
-        let locked = matches!(
-            worktree.is_locked().map_err(|err| git_err(LIST_OPERATION, err))?,
-            WorktreeLockStatus::Locked(_)
-        );
-        let missing = match std::fs::symlink_metadata(worktree.path()) {
-            Ok(_) => false,
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => true,
-            Err(err) => return Err(worktree_err(LIST_OPERATION, &err.to_string())),
-        };
-        if locked && missing {
-            continue;
-        }
         push_worktree_record(&mut linked, repo, &worktree)?;
     }
     linked.sort_by(|left, right| worktree_sort_key(left).cmp(&worktree_sort_key(right)));
@@ -376,7 +364,7 @@ fn worktree_state(repo: &Repository, worktree: &GitWorktree) -> Result<WorktreeS
     let record = worktree_record(repo, worktree)?;
     // NGG-293: a pruned/moved worktree directory yields a typed empty
     // status instead of a raw open failure surfacing to the caller.
-    if record.prunable {
+    if record.prunable || directory_missing(worktree_path, STATE_OPERATION)? {
         return Ok(WorktreeState { worktree: record, is_current, status: unavailable_status() });
     }
     let path = path_as_string(worktree_path, STATE_OPERATION)?;
@@ -400,7 +388,9 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         WorktreeLockStatus::Locked(_) => true,
     };
     let prunable = worktree.is_prunable(None).map_err(|err| git_err(STATE_OPERATION, err))?;
-    if prunable {
+    // see NGG-501: a locked worktree whose directory is gone is not prunable,
+    // yet it still binds its branch and cannot be opened.
+    if prunable || directory_missing(worktree.path(), STATE_OPERATION)? {
         let (branch_name, head_oid) = admin_head_details(repo, worktree)?;
         return Ok(Worktree {
             path: path_as_string(worktree.path(), STATE_OPERATION)?,
@@ -523,7 +513,7 @@ fn resolve_worktree_path(
         let Some(canonical_input) = canonicalize_or_missing(input_path, operation)? else {
             let is_registered = worktree_records(repo)?
                 .iter()
-                .any(|worktree| worktree.prunable && worktree.path == input);
+                .any(|worktree| (worktree.prunable || worktree.locked) && worktree.path == input);
             if !is_registered {
                 return Err(invalid_worktree(operation, "no worktree matches the requested path"));
             }
@@ -625,6 +615,14 @@ fn canonicalize_or_missing(path: &Path, operation: &'static str) -> Result<Optio
     match path.canonicalize() {
         Ok(canonical) => Ok(Some(canonical)),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(err) => Err(worktree_err(operation, &err.to_string())),
+    }
+}
+
+fn directory_missing(path: &Path, operation: &'static str) -> Result<bool, Error> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(err) => Err(worktree_err(operation, &err.to_string())),
     }
 }

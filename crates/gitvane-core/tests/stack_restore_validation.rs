@@ -6,6 +6,8 @@ use shared_types::{
     STACK_SCHEMA_VERSION,
 };
 
+const UNRELATED_REASON: &str = "unrelated";
+
 struct UnusedAncestry;
 
 impl CommitAncestry for UnusedAncestry {
@@ -27,13 +29,17 @@ fn stack_validation_error_maps_to_stack_changed_and_other_errors_propagate() {
         native_chain_overrides: Vec::new(),
     };
     let validation = git_engine::validate_stack(&stack, &UnusedAncestry).unwrap_err();
-    assert_eq!(validation, Error::Stack { reason: StackRejection::StackIdEmpty });
+    assert!(matches!(validation, Error::Stack { reason: StackRejection::StackIdEmpty }));
     let changed = stack_restore_validation_refusal(validation).unwrap();
-    assert_eq!(
+    assert!(matches!(
         changed,
         StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackChanged }
-    );
+    ));
 
-    let other = Error::Validation { reason: "unrelated".to_string() };
-    assert_eq!(stack_restore_validation_refusal(other.clone()).unwrap_err(), other);
+    let other = Error::Validation { reason: UNRELATED_REASON.to_string() };
+    let propagated = stack_restore_validation_refusal(other).unwrap_err();
+    assert!(matches!(
+        propagated,
+        Error::Validation { ref reason } if reason == UNRELATED_REASON
+    ));
 }

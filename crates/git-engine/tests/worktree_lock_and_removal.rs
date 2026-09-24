@@ -6,7 +6,8 @@ use std::{
 use git2::{BranchType, Repository, RepositoryState, Signature, WorktreeLockStatus};
 use shared_errors::Error;
 use shared_types::{
-    ConsequenceBlocker, DestructiveOperation, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
+    CheckoutRequest, ConsequenceBlocker, DestructiveOperation, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest,
 };
 
 const FEATURE_BRANCH: &str = "feature";
@@ -28,6 +29,7 @@ const EXPECTED_BLOCKER_COUNT: usize = 1;
 const EXPECTED_DELETED_REF_COUNT: usize = 1;
 const EXPECTED_REMOVED_WORKTREE_COUNT: usize = 1;
 const MINIMUM_POPULATION: usize = 1;
+const LOCKED_MISSING_WORKTREE_COUNT: usize = 1;
 
 struct Fixture {
     path: PathBuf,
@@ -395,21 +397,59 @@ fn remove_worktree_with_branch_refuses_a_locked_worktree() {
     );
 }
 
-#[test]
-fn listing_survives_a_locked_worktree_with_a_deleted_directory() {
-    let fixture = build_fixture("locked-deleted-listing");
-    let worktree_path = add_feature_worktree(&fixture);
+fn locked_worktree_with_deleted_directory(fixture: &Fixture) -> String {
+    let worktree_path = add_feature_worktree(fixture);
     git_engine::set_worktree_lock(
-        repo_path(&fixture),
+        repo_path(fixture),
         &lock_request(&worktree_path, true, Some(LOCK_REASON)),
     )
     .expect("worktree must lock");
     std::fs::remove_dir_all(&worktree_path).expect("linked directory must be removable");
+    worktree_path
+}
+
+#[test]
+fn listing_keeps_a_locked_worktree_with_a_deleted_directory() {
+    let fixture = build_fixture("locked-deleted-listing");
+    let worktree_path = locked_worktree_with_deleted_directory(&fixture);
 
     let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("listing must succeed");
 
-    assert_population(listed.len(), EXPECTED_PRIMARY_WORKTREE_COUNT, "available worktrees");
-    assert!(listed.iter().all(|worktree| worktree.path != worktree_path));
+    assert_population(listed.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD, "listed worktrees");
+    let locked: Vec<_> = listed.iter().filter(|worktree| worktree.path == worktree_path).collect();
+    assert_population(locked.len(), LOCKED_MISSING_WORKTREE_COUNT, "locked missing worktrees");
+    assert_eq!(locked[0].branch_name.as_deref(), Some(FEATURE_BRANCH));
+    assert!(locked[0].locked, "the record must stay locked");
+    assert!(!locked[0].prunable, "a locked worktree is never prunable");
+
+    let state = git_engine::get_worktree_state(repo_path(&fixture), &worktree_path)
+        .expect("state of a locked missing worktree must resolve");
+    assert!(state.worktree.locked);
+    assert!(!state.is_current);
+    assert!(state.status.entries.is_empty());
+}
+
+#[test]
+fn checkout_refuses_a_branch_held_by_a_locked_worktree_with_a_deleted_directory() {
+    let fixture = build_fixture("locked-deleted-checkout");
+    let worktree_path = locked_worktree_with_deleted_directory(&fixture);
+    let previous_head = fixture.repo.head().expect("main HEAD must resolve").target();
+
+    let error = git_engine::checkout_branch(
+        repo_path(&fixture),
+        &CheckoutRequest { target: FEATURE_BRANCH.to_string() },
+    )
+    .expect_err("a locked worktree still owns its branch");
+
+    assert!(
+        matches!(
+            &error,
+            Error::Git { operation: "checkout_refused", detail }
+                if detail.contains(FEATURE_BRANCH) && detail.contains(&worktree_path)
+        ),
+        "unexpected checkout refusal: {error}"
+    );
+    assert_eq!(fixture.repo.head().expect("main HEAD must resolve").target(), previous_head);
 }
 
 #[test]

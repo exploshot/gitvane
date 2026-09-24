@@ -37,7 +37,9 @@ use synthetic_anchor::Anchors;
 
 pub use refs::{
     STACK_OPERATION_ID_MAX_BYTES, STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
-    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
+    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
     STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 pub use replay::STACK_RESTACK_MAX_REPLAY_COMMITS;
@@ -102,6 +104,12 @@ enum Target {
     Repaused { conflicted_paths: Vec<String>, cause: HaltCause },
     Skipped,
     Replay,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Resumption {
+    Advance,
+    Abort,
 }
 
 struct PausedNode {
@@ -250,7 +258,7 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
     if let Some(completed) = recover_completion(context, validated, operation, journal)? {
         return Ok(completed);
     }
-    let session = Session::resume(context, validated, operation, journal, false)?;
+    let session = Session::resume(context, validated, operation, journal, Resumption::Advance)?;
     let PausedNode { line, reason } = session.paused_node(branch_name)?;
     if reason == StackPauseReason::Cancelled {
         return session.advance(&line, Target::Replay);
@@ -289,7 +297,7 @@ pub fn skip_restack_node<J: StackOperationJournal + ?Sized>(
     if let Some(completed) = recover_completion(context, validated, operation, journal)? {
         return Ok(completed);
     }
-    let session = Session::resume(context, validated, operation, journal, false)?;
+    let session = Session::resume(context, validated, operation, journal, Resumption::Advance)?;
     let PausedNode { line, .. } = session.paused_node(branch_name)?;
     session.advance(&line, Target::Skipped)
 }
@@ -300,10 +308,13 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     operation: &StackOperation,
     journal: &mut J,
 ) -> Result<StackOperation, Error> {
+    if matches!(operation.state, StackOperationState::Aborted) {
+        return clear_abort_residue(context, validated, operation);
+    }
     if let Some(completed) = recover_completion(context, validated, operation, journal)? {
         return Ok(completed);
     }
-    let mut session = Session::resume(context, validated, operation, journal, true)?;
+    let mut session = Session::resume(context, validated, operation, journal, Resumption::Abort)?;
     let mut restores = Vec::new();
     let mut originals = Vec::new();
     for line in &session.lines {
@@ -326,8 +337,11 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     let checkouts = checked_out_branches(context.repo_path, &move_names(&restores))?;
     session.move_refs(&restores, &checkouts)?;
     refresh_checkouts(&checkouts)?;
-    session.remove_pause_sites()?;
-    delete_abort_refs(&session.repository, &session.operation.id, &originals)?;
+    for (branch_name, original) in &originals {
+        require_tip(&session.repository, branch_name, *original)?;
+    }
+    // see NGG-500: the journal records Aborted before any backup is deleted,
+    // so a crash during cleanup leaves residue that a retry clears.
     let applied: Vec<u32> = session
         .operation
         .steps
@@ -339,7 +353,28 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
         session.set_step_state(ordinal, StackStepState::RolledBack)?;
     }
     session.transition(StackOperationState::Aborted)?;
+    session.remove_pause_sites()?;
+    delete_abort_refs(&session.repository, &session.operation.id, &session.branch_names())?;
     Ok(session.operation)
+}
+
+fn clear_abort_residue(
+    context: StackRestackContext<'_>,
+    validated: &ValidatedStack,
+    operation: &StackOperation,
+) -> Result<StackOperation, Error> {
+    validate_operation_id(&operation.id)?;
+    if operation.stack_id != validated.stack().id || operation.kind != StackOperationKind::Restack {
+        return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
+    }
+    let repository = open_repository(context.repo_path)?;
+    let branch_names: Vec<String> =
+        validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect();
+    for branch_name in &branch_names {
+        pause::remove(&repository, context.worktree_root, &operation.id, branch_name)?;
+    }
+    delete_abort_refs(&repository, &operation.id, &branch_names)?;
+    Ok(operation.clone())
 }
 
 pub trait StackOperationsInFlight {
@@ -541,7 +576,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         validated: &'a ValidatedStack,
         operation: &StackOperation,
         journal: &'a mut J,
-        allow_failed: bool,
+        resumption: Resumption,
     ) -> Result<Self, Error> {
         validate_operation_id(&operation.id)?;
         if operation.stack_id != validated.stack().id
@@ -550,14 +585,15 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
         }
         if matches!(operation.state, StackOperationState::Completed | StackOperationState::Aborted)
-            || (!allow_failed && matches!(operation.state, StackOperationState::Failed { .. }))
+            || (resumption == Resumption::Advance
+                && matches!(operation.state, StackOperationState::Failed { .. }))
         {
             return Err(rejected(StackRejection::RestackOperationFinished {
                 operation_id: operation.id.as_str().to_string(),
             }));
         }
         let repository = open_repository(context.repo_path)?;
-        require_backups(&repository, operation)?;
+        require_backups(&repository, operation, resumption)?;
         let mut originals = recorded_tips(validated)?;
         for (branch_name, tip) in originals.iter_mut() {
             if let Some(backup) = ref_tip(&repository, &backup_ref(&operation.id, branch_name))? {
@@ -889,9 +925,12 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         write_restore_point(&self.repository, &self.operation.id, &originals)
     }
 
+    fn branch_names(&self) -> Vec<String> {
+        self.lines.iter().map(|line| line.branch_name.clone()).collect()
+    }
+
     fn delete_backups(&self) -> Result<(), Error> {
-        let names: Vec<String> = self.lines.iter().map(|line| line.branch_name.clone()).collect();
-        delete_backups(&self.repository, &self.operation.id, &names)
+        delete_backups(&self.repository, &self.operation.id, &self.branch_names())
     }
 
     fn remove_sites(&self, pauses: &[StackPause]) -> Result<(), Error> {
@@ -1071,7 +1110,11 @@ fn ref_update(step: &StackOperationStep) -> Result<RefUpdate<'_>, Error> {
     }
 }
 
-fn require_backups(repository: &Repository, operation: &StackOperation) -> Result<(), Error> {
+fn require_backups(
+    repository: &Repository,
+    operation: &StackOperation,
+    resumption: Resumption,
+) -> Result<(), Error> {
     for step in &operation.steps {
         let update = ref_update(step)?;
         let moved = match step.state {
@@ -1089,12 +1132,19 @@ fn require_backups(repository: &Repository, operation: &StackOperation) -> Resul
             continue;
         }
         let backup = backup_ref(&operation.id, &step.branch_name);
-        let observed = ref_tip(repository, &backup)?.ok_or_else(|| {
-            rejected(StackRejection::RestackBackupMissing {
+        let Some(observed) = ref_tip(repository, &backup)? else {
+            // see NGG-500: an abort that deleted backups before journaling
+            // Aborted left the branch restored; nothing remains to roll back.
+            if resumption == Resumption::Abort
+                && branch_tip(repository, &step.branch_name)?.to_string() == update.expected_oid
+            {
+                continue;
+            }
+            return Err(rejected(StackRejection::RestackBackupMissing {
                 branch_name: step.branch_name.clone(),
-                backup_ref: backup.clone(),
-            })
-        })?;
+                backup_ref: backup,
+            }));
+        };
         if observed.to_string() != update.expected_oid {
             return Err(rejected(StackRejection::RestackBackupDiverged {
                 backup_ref: backup,

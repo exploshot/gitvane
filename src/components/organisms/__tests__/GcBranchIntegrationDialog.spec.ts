@@ -58,6 +58,21 @@ beforeEach(() => {
 })
 
 describe('branch integration recovery', () => {
+  it.each([
+    { result: { status: 'error', error: { message: 'Session read failed' } }, message: 'Session read failed' },
+    { result: new Error('Session lookup failed'), message: 'Session lookup failed' },
+  ])('keeps a failed session recovery out of the result modal: $message', async ({ result, message }) => {
+    if (result instanceof Error) commands.listBranchIntegrationSessions.mockRejectedValueOnce(result)
+    else commands.listBranchIntegrationSessions.mockResolvedValueOnce(result)
+    const integration = useBranchIntegrationStore()
+    const dialog = mount(GcBranchIntegrationDialog, { attachTo: document.body, global: { plugins: [pinia] } })
+    await integration.recover('/repo')
+    expect(commands.listBranchIntegrationSessions).toHaveBeenCalledTimes(1)
+    expect(integration.recoveryError).toContain(message)
+    expect(integration.error).toBeNull()
+    expect(dialog.getComponent(GcModal).props('open')).toBe(false)
+  })
+
   it('recovers a merge request after store creation and clears it on repository switch', async () => {
     const request = {
       sourceRef: source.fullName, targetRef: main.fullName,

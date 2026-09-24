@@ -19,6 +19,8 @@ const OTHER: &str = "other.txt";
 const BASE_CONTENT: &str = "base\n";
 const FEATURE_CONTENT: &str = "feature\n";
 const MAIN_CONTENT: &str = "main\n";
+const SHARED_HISTORY_COMMITS: usize = 200_000;
+const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
 
 struct Fixture {
     directory: TempDir,
@@ -473,6 +475,67 @@ fn temporary_rebase_abort_prunes_source_worktree() {
 }
 
 #[test]
+fn interrupted_rebase_continue_cleans_session_refs_before_pruning() {
+    let fixture = Fixture::new();
+    let main = commit(
+        &fixture.repository,
+        MAIN,
+        &[fixture.base],
+        &[(FILE, MAIN_CONTENT)],
+        "main conflict",
+    );
+    checkout(&fixture.repository);
+    let request = fixture.request(MAIN, main, BranchIntegrationOperation::Rebase);
+    let outcome = git_engine::integrate_branches(fixture.path(), &request).expect("conflict");
+    let BranchIntegrationOutcome::Conflicted {
+        source_worktree_path: Some(source_path),
+        pause: Some(pause),
+        ..
+    } = outcome
+    else {
+        panic!("expected paused rebase")
+    };
+    let source_repo = Repository::open(&source_path).expect("source worktree");
+    let sequencer = Repository::open(&pause.sequencer_path).expect("sequencer");
+    let session_path = sequencer.path().join(REBASE_SESSION_FILE);
+    let mut session: serde_json::Value =
+        serde_json::from_slice(&fs::read(&session_path).expect("session file"))
+            .expect("session value");
+    session["phase"] = "Applying".into();
+    fs::write(&session_path, serde_json::to_vec(&session).expect("session bytes"))
+        .expect("interrupted session");
+    let sequencer_name = Path::new(&pause.sequencer_path)
+        .file_name()
+        .expect("sequencer name")
+        .to_str()
+        .expect("utf8 sequencer name");
+    let original_ref = format!("refs/ngg/rebase/{sequencer_name}/original");
+    let result_ref = format!("refs/ngg/rebase/{sequencer_name}/result");
+    source_repo
+        .reference(&original_ref, fixture.feature, true, "recovery original")
+        .expect("original recovery ref");
+    source_repo
+        .reference(&result_ref, fixture.feature, true, "recovery result")
+        .expect("result recovery ref");
+    let recoveries = git_engine::list_rebase_recoveries(&source_path).expect("registered recovery");
+    assert_eq!(recoveries.entries.len(), 1);
+    drop(sequencer);
+    drop(source_repo);
+
+    git_engine::continue_branch_integration_rebase(fixture.path(), &source_path, &request, pause)
+        .expect_err("interrupted pick must fail");
+    assert!(!Path::new(&source_path).exists());
+    assert!(matches!(fixture.repository.find_reference(&original_ref),
+        Err(error) if error.code() == git2::ErrorCode::NotFound));
+    assert!(matches!(fixture.repository.find_reference(&result_ref),
+        Err(error) if error.code() == git2::ErrorCode::NotFound));
+    let recoveries =
+        git_engine::list_rebase_recoveries(fixture.path()).expect("cleaned recoveries");
+    assert_eq!(recoveries.entries.len(), 0);
+    assert_eq!(tip(&fixture.repository, FEATURE), fixture.feature);
+}
+
+#[test]
 fn active_source_rebase_conflict_can_continue_without_pruning_checkout() {
     let fixture = Fixture::new();
     let main = commit(
@@ -625,6 +688,86 @@ fn merge_commit_replay_is_disabled_in_preview_and_typed_at_execution() {
         Error::BranchIntegration { reason: BranchIntegrationRejection::MergeCommitReplay }
     ));
     assert_eq!(tip(&fixture.repository, FEATURE), merged);
+}
+
+#[test]
+fn rebase_replay_counts_only_source_side_merges_after_large_shared_history() {
+    let fixture = Fixture::new();
+    let signature = Signature::now("Branch integration fixture", "integration@example.test")
+        .expect("signature");
+    let base = fixture.repository.find_commit(fixture.base).expect("base commit");
+    let tree = base.tree().expect("shared tree");
+    let mut shared = fixture.base;
+    for _ in 0..SHARED_HISTORY_COMMITS {
+        let parent = fixture.repository.find_commit(shared).expect("shared parent");
+        shared = fixture
+            .repository
+            .commit(None, &signature, &signature, "shared", &tree, &[&parent])
+            .expect("shared commit");
+    }
+    let shared_parent = fixture.repository.find_commit(shared).expect("shared parent");
+    let old_feature = fixture.repository.find_commit(fixture.feature).expect("old feature");
+    let shared_merge = fixture
+        .repository
+        .commit(
+            None,
+            &signature,
+            &signature,
+            "shared merge",
+            &tree,
+            &[&shared_parent, &old_feature],
+        )
+        .expect("shared merge");
+    let shared_merge_commit = fixture.repository.find_commit(shared_merge).expect("merge commit");
+    let source = fixture
+        .repository
+        .commit(None, &signature, &signature, "source", &tree, &[&shared_merge_commit])
+        .expect("source commit");
+    fixture.repository.reference(MAIN, shared_merge, true, "shared target").expect("target ref");
+    fixture.repository.reference(FEATURE, source, true, "source tip").expect("source ref");
+    checkout(&fixture.repository);
+    let (reachable, _) = fixture
+        .repository
+        .graph_ahead_behind(source, fixture.base)
+        .expect("shared history population");
+    assert!(reachable > SHARED_HISTORY_COMMITS);
+
+    let preview = git_engine::preview_branch_integration(fixture.path(), FEATURE).expect("preview");
+    assert!(preview.candidates.len() >= 2, "candidate population");
+    let main = preview
+        .candidates
+        .iter()
+        .find(|candidate| candidate.target_ref == MAIN)
+        .expect("main candidate");
+    assert_eq!(main.source_commit_count, 1);
+    assert_eq!(main.rebase_reason, None);
+
+    let source_commit = fixture.repository.find_commit(source).expect("source commit");
+    let source_merge = fixture
+        .repository
+        .commit(
+            None,
+            &signature,
+            &signature,
+            "source merge",
+            &tree,
+            &[&source_commit, &old_feature],
+        )
+        .expect("source merge");
+    fixture
+        .repository
+        .reference(FEATURE, source_merge, true, "source merge tip")
+        .expect("source ref");
+    let preview = git_engine::preview_branch_integration(fixture.path(), FEATURE)
+        .expect("source merge preview");
+    assert!(preview.candidates.len() >= 2, "candidate population");
+    let main = preview
+        .candidates
+        .iter()
+        .find(|candidate| candidate.target_ref == MAIN)
+        .expect("main candidate");
+    assert_eq!(main.source_commit_count, 2);
+    assert_eq!(main.rebase_reason, Some(BranchIntegrationBlockReason::MergeCommitReplay));
 }
 
 #[test]

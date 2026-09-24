@@ -729,6 +729,7 @@ watch(tab, async value => {
       </button>
     </div>
     <p v-if="branchIntegration.error && !branchIntegration.showMenu" role="alert" class="px-gc-8 text-red">{{ branchIntegration.error }}</p>
+    <p v-if="branchIntegration.recoveryError" role="alert" class="px-gc-8 text-red">{{ branchIntegration.recoveryError }}</p>
     <GcRepositorySettings
       v-if="settingsOpen"
       :submodules="submoduleEntries" :submodule-state="submoduleListState" :submodule-error="submoduleListError"

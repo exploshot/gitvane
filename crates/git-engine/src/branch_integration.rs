@@ -20,7 +20,7 @@ use crate::{
     list_worktrees,
     rebase::{
         abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
-        execute_branch_integration_rebase, list_rebase_recoveries,
+        execute_rebase_with_reflog, list_rebase_recoveries,
     },
     repository::{git_err, open_repository},
     validation::validated_oid,
@@ -255,41 +255,35 @@ pub fn list_branch_integration_moved_commits(
         .collect()
 }
 
-fn replay_merge_commits(repo: &Repository, source_oid: Oid) -> Result<(Vec<Oid>, bool), Error> {
+fn replay_merge_commits(
+    repo: &Repository,
+    source_oid: Oid,
+    target_oid: Oid,
+) -> Result<bool, Error> {
     let mut walk = repo.revwalk().map_err(|error| git_err(OPERATION, error))?;
     walk.push(source_oid).map_err(|error| git_err(OPERATION, error))?;
-    let mut merges = Vec::new();
-    for (index, oid) in walk.enumerate() {
-        if index == MAX_REBASE_COMMITS {
-            return Ok((merges, true));
-        }
+    walk.hide(target_oid).map_err(|error| git_err(OPERATION, error))?;
+    for oid in walk {
         let oid = oid.map_err(|error| git_err(OPERATION, error))?;
         let commit = repo.find_commit(oid).map_err(|error| git_err(OPERATION, error))?;
         if commit.parent_count() > 1 {
-            merges.push(oid);
+            return Ok(true);
         }
     }
-    Ok((merges, false))
+    Ok(false)
 }
 
 fn rebase_replay_reason(
     repo: &Repository,
+    source_oid: Oid,
     target_oid: Oid,
     source_commit_count: u32,
-    merges: &[Oid],
-    history_exceeded: bool,
 ) -> Result<Option<BranchIntegrationBlockReason>, Error> {
-    if source_commit_count as usize > MAX_REBASE_COMMITS || history_exceeded {
+    if source_commit_count as usize > MAX_REBASE_COMMITS {
         return Ok(Some(BranchIntegrationBlockReason::RebaseCommitLimit));
     }
-    for merge in merges {
-        if *merge != target_oid
-            && !repo
-                .graph_descendant_of(target_oid, *merge)
-                .map_err(|error| git_err(OPERATION, error))?
-        {
-            return Ok(Some(BranchIntegrationBlockReason::MergeCommitReplay));
-        }
+    if replay_merge_commits(repo, source_oid, target_oid)? {
+        return Ok(Some(BranchIntegrationBlockReason::MergeCommitReplay));
     }
     Ok(None)
 }
@@ -303,8 +297,6 @@ fn candidate(
     target_oid: Oid,
     worktrees: &[shared_types::Worktree],
     source_worktree_reason: &Option<BranchIntegrationBlockReason>,
-    replay_merges: &[Oid],
-    replay_history_exceeded: bool,
 ) -> Result<BranchIntegrationCandidate, Error> {
     if worktrees.len() > MAX_WORKTREES {
         return Err(Error::Validation { reason: WORKTREE_COUNT_EXCEEDS_BOUND.to_owned() });
@@ -346,13 +338,7 @@ fn candidate(
     } else if source_worktree_reason.is_some() {
         source_worktree_reason.clone()
     } else {
-        rebase_replay_reason(
-            repo,
-            target_oid,
-            source_commit_count,
-            replay_merges,
-            replay_history_exceeded,
-        )?
+        rebase_replay_reason(repo, source_oid, target_oid, source_commit_count)?
     };
     Ok(BranchIntegrationCandidate {
         target_ref: target_ref.to_owned(),
@@ -395,7 +381,6 @@ pub fn preview_branch_integration(
     let source_oid = tip(&repo, source_ref)?;
     let worktrees = list_worktrees(repo_path)?;
     let source_reason = source_worktree_reason(&repo_root, source_ref, &worktrees)?;
-    let (replay_merges, replay_history_exceeded) = replay_merge_commits(&repo, source_oid)?;
     let mut candidates = Vec::new();
     let refs =
         repo.branches(Some(git2::BranchType::Local)).map_err(|error| git_err(OPERATION, error))?;
@@ -418,8 +403,6 @@ pub fn preview_branch_integration(
             target_oid,
             &worktrees,
             &source_reason,
-            &replay_merges,
-            replay_history_exceeded,
         )?);
     }
     candidates.sort_by(|left, right| left.target_ref.cmp(&right.target_ref));
@@ -455,7 +438,6 @@ fn require_candidate(
     let worktrees = list_worktrees(repo_path)?;
     let repo_root = canonical_path(current_path(repo)?)?;
     let source_reason = source_worktree_reason(&repo_root, &request.source_ref, &worktrees)?;
-    let (replay_merges, replay_history_exceeded) = replay_merge_commits(repo, source_oid)?;
     let candidate = candidate(
         repo,
         &repo_root,
@@ -465,8 +447,6 @@ fn require_candidate(
         target_oid,
         &worktrees,
         &source_reason,
-        &replay_merges,
-        replay_history_exceeded,
     )?;
     if candidate.source_commit_count == 0 {
         return Err(refusal(BranchIntegrationRejection::Empty));
@@ -800,6 +780,8 @@ pub fn continue_branch_integration_rebase(
             return Err(Error::Validation { reason: REBASE_CONFLICT_NOT_REGISTERED.to_owned() });
         }
         Err(error) => {
+            abort_rebase(source_worktree_path, pause.clone())?;
+            cleanup_rebase_session(source_worktree_path, pause)?;
             let source_repo = open_repository(source_worktree_path)?;
             remove_session(&source_repo)?;
             if let Some(name) = name.as_deref() {
@@ -986,12 +968,8 @@ fn rebase(
         let source_repo = open_repository(&source_path)?;
         write_session(&source_repo, request)?;
         marked = true;
-        let execution = execute_branch_integration_rebase(
-            &source_path,
-            &request.source_ref,
-            plan,
-            REFLOG_MESSAGE,
-        )?;
+        let execution =
+            execute_rebase_with_reflog(&source_path, &request.source_ref, plan, REFLOG_MESSAGE)?;
         if let Some(pause) = execution.pause {
             let sequencer = Repository::open(&pause.sequencer_path)
                 .map_err(|error| git_err(OPERATION, error))?;

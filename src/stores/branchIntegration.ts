@@ -19,6 +19,7 @@ interface BranchIntegrationState {
   outcome: BranchIntegrationOutcome | null
   pending: boolean
   error: string | null
+  recoveryError: string | null
   generation: number
   repositoryPath: string | null
   sessions: BranchIntegrationSession[]
@@ -43,7 +44,7 @@ function defaultOperation(choice: Choice, setting: BranchIntegrationDefault): Br
 export const useBranchIntegrationStore = defineStore('branchIntegration', {
   state: (): BranchIntegrationState => ({
     dragging: null, preview: null, choice: null, showMenu: false, outcome: null,
-    pending: false, error: null, generation: 0, repositoryPath: null,
+    pending: false, error: null, recoveryError: null, generation: 0, repositoryPath: null,
     sessions: [], recoveryGeneration: 0,
     mergeRequest: null, mergeWorktreePath: null,
     rebaseRequest: null, rebaseSourceWorktreePath: null, rebasePause: null,
@@ -68,6 +69,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
     },
     async recover(repoPath: string | null): Promise<void> {
       const generation = ++this.recoveryGeneration
+      this.recoveryError = null
       if (this.repositoryPath !== repoPath) {
         this.choice = null
         this.showMenu = false
@@ -89,14 +91,14 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         const result = await commands.listBranchIntegrationSessions(repoPath)
         if (generation !== this.recoveryGeneration || useRepositoryStore().repoPath !== repoPath) return
         if (result.status === 'error') {
-          this.error = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${result.error.message}`
+          this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${result.error.message}`
           return
         }
         this.sessions = result.data
         if (result.data.length > 0) this.selectSession(0)
       } catch (reason: unknown) {
         if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
-          this.error = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+          this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${reason instanceof Error ? reason.message : String(reason)}`
         }
       }
     },

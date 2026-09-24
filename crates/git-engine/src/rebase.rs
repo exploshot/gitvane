@@ -269,16 +269,7 @@ pub(crate) fn execute_pull_rebase(
     execute_rebase_with_reflog(repo_path, branch, plan, REBASE_REFLOG)
 }
 
-pub(crate) fn execute_branch_integration_rebase(
-    repo_path: &str,
-    branch: &str,
-    plan: RebasePlan,
-    reflog_message: &str,
-) -> Result<RebaseExecution, Error> {
-    execute_rebase_with_reflog(repo_path, branch, plan, reflog_message)
-}
-
-fn execute_rebase_with_reflog(
+pub(crate) fn execute_rebase_with_reflog(
     repo_path: &str,
     branch: &str,
     plan: RebasePlan,
@@ -464,6 +455,7 @@ pub fn cleanup_rebase_session(repo_path: &str, pause: RebasePause) -> Result<(),
     let session = read_rebase_session(&repository)?;
     validate_rebase_session(&source, &repository, &pause, &session)?;
     validate_sequencer_path(&source, &pause.sequencer_path)?;
+    remove_recovery_refs(&source, &repository)?;
     drop(repository);
     fs::remove_dir_all(&path)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
@@ -1407,6 +1399,20 @@ fn recovery_ref(repository: &Repository, suffix: &str) -> Result<String, Error> 
     let name =
         directory.file_name().and_then(|name| name.to_str()).ok_or_else(invalid_sequencer_path)?;
     Ok(format!("{RECOVERY_REF_PREFIX}/{name}/{suffix}"))
+}
+
+fn remove_recovery_refs(source: &Repository, sequencer: &Repository) -> Result<(), Error> {
+    for suffix in [RECOVERY_OLD_SUFFIX, RECOVERY_NEW_SUFFIX] {
+        let name = recovery_ref(sequencer, suffix)?;
+        match source.find_reference(&name) {
+            Ok(mut reference) => {
+                reference.delete().map_err(|error| rebase_git_error(REBASE_EXECUTE_STEP, error))?
+            }
+            Err(error) if error.code() == git2::ErrorCode::NotFound => {}
+            Err(error) => return Err(rebase_git_error(REBASE_EXECUTE_STEP, error)),
+        }
+    }
+    Ok(())
 }
 
 fn persist_rebase_result(

@@ -67,6 +67,8 @@ define_error_codes! {
     Error::Authentication { .. } => "authentication", Credential,
     Error::Transport { .. } => "transport", Transport,
     Error::Validation { .. } => "validation", InvalidInput,
+    Error::HunkIdInvalid => "hunk_id_invalid", InvalidInput,
+    Error::HunkIdStale { .. } => "hunk_id_stale", Conflict,
     Error::RateLimited { .. } => "rate_limited", Transport,
     Error::ProviderResponse { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,

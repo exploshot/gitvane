@@ -211,6 +211,12 @@ pub enum Error {
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
 
+    #[error("hunk id is malformed")]
+    HunkIdInvalid,
+
+    #[error("hunk id '{id}' is stale; refresh the diff")]
+    HunkIdStale { id: String },
+
     #[error("repository endpoint '{input}' is invalid: {reason}")]
     RepositoryUriInvalid { input: String, reason: &'static str },
 

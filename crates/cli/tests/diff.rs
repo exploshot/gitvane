@@ -178,3 +178,47 @@ fn more_than_one_explicit_path_without_stat_or_name_only_is_refused() {
     assert_eq!(exit, 2);
     assert_failure(&reply, "validation", "invalid_input");
 }
+
+#[test]
+fn hunk_listing_has_stable_ids_in_text_and_json() {
+    let (fixture, changed_lines) = common::two_hunk_repository();
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--hunks"]);
+    assert_eq!(exit, 0);
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["schemaVersion"], 1);
+    assert_eq!(reply["command"], "diff");
+    assert_eq!(reply["result"]["operation"], "diffHunks");
+    let hunks = reply["result"]["data"].as_array().unwrap();
+    assert!(changed_lines > 0);
+    assert_eq!(hunks.len(), changed_lines);
+    for (index, hunk) in hunks.iter().enumerate() {
+        let id = hunk["id"].as_str().unwrap();
+        let prefix = format!("{TRACKED}:{index}:");
+        let digest = id.strip_prefix(&prefix).unwrap();
+        assert_eq!(digest.len(), 16);
+        assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase()));
+        assert_eq!(hunk["path"], TRACKED);
+        assert_eq!(hunk["index"], index);
+        assert!(hunk["header"].as_str().unwrap().starts_with("@@"));
+    }
+    let repeated = json_in(&fixture.path, ["diff", "--hunks"]).1;
+    assert_eq!(repeated["result"], reply["result"]);
+    let filtered = json_in(&fixture.path, ["diff", "--hunks", TRACKED]).1;
+    assert_eq!(filtered["result"], reply["result"]);
+    let human = gv_in(&fixture.path, ["diff", "--hunks"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    for hunk in hunks {
+        assert!(text.contains(hunk["id"].as_str().unwrap()));
+    }
+}
+
+#[test]
+fn hunk_listing_rejects_incompatible_flags() {
+    let fixture = common::repository();
+    for option in ["--stat", "--name-only"] {
+        let (exit, reply) = json_in(&fixture.path, ["diff", "--hunks", option]);
+        assert_eq!(exit, 2);
+        assert_failure(&reply, "validation", "invalid_input");
+    }
+}

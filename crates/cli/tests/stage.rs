@@ -108,3 +108,98 @@ fn unstage_prints_human_readable_text() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(stdout, format!("Unstaged {TRACKED}\n"));
 }
+
+fn hunk_ids(path: &Path, staged: bool) -> Vec<String> {
+    let arguments =
+        if staged { vec!["diff", "--staged", "--hunks"] } else { vec!["diff", "--hunks"] };
+    let (exit, reply) = json_in(path, arguments);
+    assert_eq!(exit, 0);
+    reply["result"]["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|hunk| hunk["id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+fn index_blob(repo: &git2::Repository) -> Vec<u8> {
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    let entry = index.get_path(Path::new(TRACKED), 0).unwrap();
+    repo.find_blob(entry.id).unwrap().content().to_vec()
+}
+
+#[test]
+fn stage_hunk_stages_only_one_of_two_hunks() {
+    let (fixture, changed_lines) = common::two_hunk_repository();
+    let ids = hunk_ids(&fixture.path, false);
+    assert!(changed_lines > 0);
+    assert_eq!(ids.len(), changed_lines);
+    let (exit, reply) = json_in(&fixture.path, ["stage", "--hunk", &ids[0]]);
+    assert_eq!(exit, 0);
+    assert_stage_success(&reply, "stage", &[TRACKED]);
+    let staged = hunk_ids(&fixture.path, true);
+    let unstaged = hunk_ids(&fixture.path, false);
+    assert!(!staged.is_empty());
+    assert!(!unstaged.is_empty());
+    assert_eq!(staged.len() + unstaged.len(), changed_lines);
+    let content = String::from_utf8(index_blob(&fixture.repo)).unwrap();
+    assert!(content.contains("changed 2\n"));
+    assert!(content.contains("line 25\n"));
+}
+
+#[test]
+fn stale_hunk_digest_refuses_without_changing_index() {
+    let (fixture, changed_lines) = common::two_hunk_repository();
+    let ids = hunk_ids(&fixture.path, false);
+    assert!(changed_lines > 0);
+    assert_eq!(ids.len(), changed_lines);
+    let before = index_blob(&fixture.repo);
+    let index_path = fixture.repo.path().join("index");
+    let index_before = fs::read(&index_path).unwrap();
+    let path = fixture.path.join(TRACKED);
+    let edited = fs::read_to_string(&path).unwrap().replace("changed 2\n", "edited again\n");
+    fs::write(&path, edited).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["stage", "--hunk", &ids[0]]);
+    assert_eq!(exit, 5);
+    common::assert_failure(&reply, "hunk_id_stale", "conflict");
+    assert_eq!(index_blob(&fixture.repo), before);
+    assert_eq!(fs::read(index_path).unwrap(), index_before);
+}
+
+#[test]
+fn malformed_hunk_id_is_invalid_input() {
+    let fixture = repository();
+    let before = index_blob(&fixture.repo);
+    for (id, code) in [
+        ("missing", "hunk_id_invalid"),
+        ("tracked.txt:0:XYZ", "hunk_id_invalid"),
+        ("tracked.txt:00:1234567890abcdef", "hunk_id_invalid"),
+        ("../outside:0:1234567890abcdef", "validation"),
+    ] {
+        for command in ["stage", "unstage"] {
+            let (exit, reply) = json_in(&fixture.path, [command, "--hunk", id]);
+            assert_eq!(exit, 2);
+            common::assert_failure(&reply, code, "invalid_input");
+        }
+    }
+    assert_eq!(index_blob(&fixture.repo), before);
+}
+
+#[test]
+fn unstage_hunk_reverses_stage_hunk() {
+    let (fixture, changed_lines) = common::two_hunk_repository();
+    let initial = index_blob(&fixture.repo);
+    let ids = hunk_ids(&fixture.path, false);
+    assert!(changed_lines > 0);
+    assert_eq!(ids.len(), changed_lines);
+    assert_eq!(json_in(&fixture.path, ["stage", "--hunk", &ids[0]]).0, 0);
+    let staged = hunk_ids(&fixture.path, true);
+    assert!(!staged.is_empty());
+    let (exit, reply) = json_in(&fixture.path, ["unstage", "--hunk", &staged[0]]);
+    assert_eq!(exit, 0);
+    assert_stage_success(&reply, "unstage", &[TRACKED]);
+    assert_eq!(index_blob(&fixture.repo), initial);
+    assert!(hunk_ids(&fixture.path, true).is_empty());
+    assert_eq!(hunk_ids(&fixture.path, false).len(), changed_lines);
+}

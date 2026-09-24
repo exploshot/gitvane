@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use shared_errors::{DispatchPhase, Error, ErrorClass, ERROR_CODES};
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 89;
+const EXPECTED_ERROR_CODE_COUNT: usize = 91;
 const EXPECTED_CLASS_COUNT: usize = 8;
 
 #[test]
@@ -60,6 +60,12 @@ fn representative_variants_carry_their_code_and_class() {
             Error::CheckoutRefused { target: "topic".into() },
             "checkout_refused",
             ErrorClass::Refused,
+        ),
+        (Error::HunkIdInvalid, "hunk_id_invalid", ErrorClass::InvalidInput),
+        (
+            Error::HunkIdStale { id: "a:0:1234567890abcdef".into() },
+            "hunk_id_stale",
+            ErrorClass::Conflict,
         ),
     ];
     let covered: HashSet<ErrorClass> = cases.iter().map(|(_, _, class)| *class).collect();

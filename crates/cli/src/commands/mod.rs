@@ -37,6 +37,7 @@ const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
 const DIFF_STAT_HELP: &str = "Show added and deleted line counts for the given paths (1 to 32)";
 const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
 const DIFF_PATH_HELP: &str = "Limit the diff to this path";
+const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
 const REMOTE_ABOUT: &str = "Inspect configured remotes";
 const BRANCH_ABOUT: &str = "Inspect and manage branches";
 const CHECKOUT_ABOUT: &str = "Check out a branch or revision";
@@ -114,6 +115,8 @@ pub enum Command {
         stat: bool,
         #[arg(long = "name-only", help = DIFF_NAME_ONLY_HELP)]
         name_only: bool,
+        #[arg(long, help = DIFF_HUNKS_HELP, conflicts_with_all = ["stat", "name_only"])]
+        hunks: bool,
         #[arg(value_name = "PATH", help = DIFF_PATH_HELP)]
         paths: Vec<String>,
     },
@@ -244,7 +247,10 @@ async fn dispatch(
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target).await,
         Command::Log { limit, cursor, refs } => log::run(target, limit, cursor, refs).await,
-        Command::Diff { staged, commit, range, stat, name_only, paths } => {
+        Command::Diff { staged, commit, range, hunks: true, paths, .. } => {
+            diff::hunks(target, staged, commit, range, paths).await
+        }
+        Command::Diff { staged, commit, range, stat, name_only, hunks: false, paths } => {
             diff::run(target, staged, commit, range, stat, name_only, paths).await
         }
         Command::Remote { command } => remote::run(command, target).await,

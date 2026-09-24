@@ -1,8 +1,10 @@
 use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
+use serde::Serialize;
 use shared_errors::Error;
 use shared_types::DiffTarget;
+use workspace_runtime::hunk_id::{list_hunks, HunkEntry};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "diff";
@@ -11,6 +13,13 @@ const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
 const NAME_ONLY_WITH_PATHS: &str = "--name-only does not accept an explicit path filter";
 const MULTIPLE_PATHS_UNSUPPORTED: &str =
     "an explicit path filter accepts at most one path outside --stat";
+const HUNKS_OPERATION: &str = "diffHunks";
+
+#[derive(Serialize)]
+struct HunkListing {
+    operation: &'static str,
+    data: Vec<HunkEntry>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DiffRange {
@@ -52,6 +61,35 @@ pub async fn run(
             Err(Error::Validation { reason: MULTIPLE_PATHS_UNSUPPORTED.to_owned() }.into())
         }
     }
+}
+
+pub async fn hunks(
+    target: &Target,
+    staged: bool,
+    commit: Option<String>,
+    range: Option<DiffRange>,
+    paths: Vec<String>,
+) -> Result<Output, Failure> {
+    let diff_target = target_selector(staged, commit, range);
+    let mut requested = paths.into_iter();
+    let files = match (requested.next(), requested.next()) {
+        (None, _) => match target.read(ReadOperation::Diff { target: diff_target }).await? {
+            ReadResult::Diff(files) => files,
+            _ => return Err(result_mismatch(COMMAND)),
+        },
+        (Some(path), None) => {
+            match target.read(ReadOperation::DiffFile { target: diff_target, path }).await? {
+                ReadResult::DiffFile(file) => vec![file],
+                _ => return Err(result_mismatch(COMMAND)),
+            }
+        }
+        (Some(_), Some(_)) => {
+            return Err(Error::Validation { reason: MULTIPLE_PATHS_UNSUPPORTED.to_owned() }.into());
+        }
+    };
+    let entries = list_hunks(&files)?;
+    let text = views::diff_hunks(&entries);
+    Output::new(COMMAND, &HunkListing { operation: HUNKS_OPERATION, data: entries }, text)
 }
 
 fn target_selector(staged: bool, commit: Option<String>, range: Option<DiffRange>) -> DiffTarget {

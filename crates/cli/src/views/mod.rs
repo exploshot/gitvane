@@ -1,9 +1,23 @@
+mod branch;
+mod checkout;
+mod stash;
 mod status;
+mod tag;
 mod worktrees;
 
+pub use branch::created as branch_created;
+pub use branch::deleted as branch_deleted;
+pub use branch::renamed as branch_renamed;
+pub use branch::render as branches;
+pub use branch::upstream_set as branch_upstream_set;
+pub use checkout::render as checkout;
+pub use stash::render as stashes;
+pub use stash::saved as stash_saved;
 pub use status::render as status;
+pub use tag::render as tag_created;
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::render as worktrees;
+pub use worktrees::render_state as worktree_state;
 
 const ERROR_PREFIX: &str = "error: ";
 const COLUMN_GAP: &str = "  ";

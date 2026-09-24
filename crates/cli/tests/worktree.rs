@@ -1,6 +1,6 @@
 mod common;
 
-use common::{assert_success, gv_in, json_in};
+use common::{assert_failure, assert_success, gv_in, json_in};
 use std::{collections::BTreeMap, path::Path, time::SystemTime};
 
 fn file_states(root: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> {
@@ -71,4 +71,123 @@ fn human_table_and_json_describe_the_same_repository() {
         assert!(human.contains(row["path"].as_str().unwrap()));
     }
     assert_eq!(human.lines().count(), rows.len() + 2);
+}
+
+#[test]
+fn worktree_add_creates_a_linked_worktree_with_a_derived_branch() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "add", "wt-add"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.add", "addWorktree");
+    let data = &reply["result"]["data"];
+    assert_eq!(data["isCurrent"], false);
+    assert_eq!(data["worktree"]["branchName"], "wt-add");
+    assert_eq!(data["worktree"]["headOid"], fixture.head.to_string());
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("wt-add").is_ok());
+    let branch = repo.find_branch("wt-add", git2::BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn worktree_add_with_explicit_branch_and_name_uses_them() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["worktree", "add", "wt-custom", "--branch", "custom-branch", "--name", "custom-name"],
+    );
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.add", "addWorktree");
+    assert_eq!(reply["result"]["data"]["worktree"]["branchName"], "custom-branch");
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("custom-name").is_ok());
+    assert!(repo.find_branch("custom-branch", git2::BranchType::Local).is_ok());
+}
+
+#[test]
+fn worktree_remove_deletes_the_administrative_files_and_directory() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-remove"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    assert!(Path::new(&path).exists());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.remove", "removeWorktree");
+    assert!(!Path::new(&path).exists());
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("wt-remove").is_err());
+    assert!(repo.find_branch("wt-remove", git2::BranchType::Local).is_ok());
+}
+
+#[test]
+fn worktree_remove_with_branch_also_deletes_the_created_branch() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-rb"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--with-branch"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.remove", "removeWorktreeWithBranch");
+    assert!(!Path::new(&path).exists());
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("wt-rb").is_err());
+    assert!(repo.find_branch("wt-rb", git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn worktree_prune_removes_administrative_files_for_a_missing_directory() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-prune"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    std::fs::remove_dir_all(&path).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "prune"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.prune", "pruneWorktrees");
+    let pruned = reply["result"]["data"].as_array().unwrap();
+    let expected_population = 1;
+    assert_eq!(pruned.len(), expected_population);
+    assert_eq!(pruned[0]["path"], path);
+
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_worktree("wt-prune").is_err());
+}
+
+#[test]
+fn worktree_lock_and_unlock_round_trip_through_git2_lock_state() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-lock"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+
+    let (exit, reply) =
+        json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "maintenance"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.lock", "worktreeLock");
+    assert_eq!(reply["result"]["data"]["worktree"]["locked"], true);
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let worktree = repo.find_worktree("wt-lock").unwrap();
+    assert!(matches!(worktree.is_locked().unwrap(), git2::WorktreeLockStatus::Locked(_)));
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "unlock", &path]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.unlock", "worktreeLock");
+    assert_eq!(reply["result"]["data"]["worktree"]["locked"], false);
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let worktree = repo.find_worktree("wt-lock").unwrap();
+    assert_eq!(worktree.is_locked().unwrap(), git2::WorktreeLockStatus::Unlocked);
+}
+
+#[test]
+fn worktree_remove_of_an_unregistered_path_is_a_worktree_failure() {
+    let fixture = common::repository();
+    let bogus = fixture.path.join("never-added");
+    std::fs::create_dir(&bogus).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", bogus.to_str().unwrap()]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "worktree", "internal");
 }

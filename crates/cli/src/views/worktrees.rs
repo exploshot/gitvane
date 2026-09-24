@@ -1,5 +1,5 @@
 use super::{render_table, sanitize};
-use shared_types::Worktree;
+use shared_types::{Worktree, WorktreeState};
 
 const TITLE: &str = "Worktrees";
 const HEADERS: [&str; 4] = ["BRANCH", "HEAD", "STATUS", "PATH"];
@@ -19,23 +19,28 @@ pub fn render(worktrees: &[Worktree]) -> String {
         (&left.branch_name, &left.path).cmp(&(&right.branch_name, &right.path))
     });
     ordered.insert(0, first);
-    let mut rows = Vec::new();
-    for worktree in ordered {
-        let branch = match &worktree.branch_name {
-            Some(branch) => branch.as_str(),
-            None => NO_BRANCH,
-        };
-        let head = match &worktree.head_oid {
-            Some(head) => head.as_str(),
-            None => NO_HEAD,
-        };
-        let status = match (worktree.locked, worktree.prunable) {
-            (true, true) => format!("{LOCKED}, {PRUNABLE}"),
-            (true, false) => LOCKED.to_owned(),
-            (false, true) => PRUNABLE.to_owned(),
-            (false, false) => NO_STATUS.to_owned(),
-        };
-        rows.push([sanitize(branch), sanitize(head), status, sanitize(&worktree.path)]);
-    }
+    let rows = ordered.into_iter().map(row).collect();
     render_table(TITLE, HEADERS, rows)
+}
+
+pub fn render_state(state: &WorktreeState) -> String {
+    render_table(TITLE, HEADERS, vec![row(&state.worktree)])
+}
+
+fn row(worktree: &Worktree) -> [String; 4] {
+    let branch = match &worktree.branch_name {
+        Some(branch) => branch.as_str(),
+        None => NO_BRANCH,
+    };
+    let head = match &worktree.head_oid {
+        Some(head) => head.as_str(),
+        None => NO_HEAD,
+    };
+    let status = match (worktree.locked, worktree.prunable) {
+        (true, true) => format!("{LOCKED}, {PRUNABLE}"),
+        (true, false) => LOCKED.to_owned(),
+        (false, true) => PRUNABLE.to_owned(),
+        (false, false) => NO_STATUS.to_owned(),
+    };
+    [sanitize(branch), sanitize(head), status, sanitize(&worktree.path)]
 }

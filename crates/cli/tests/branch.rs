@@ -1,0 +1,140 @@
+mod common;
+
+use common::{assert_failure, assert_success, gv_in, json_in};
+use git2::BranchType;
+
+#[test]
+fn branch_list_reports_a_population_of_local_branches() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("second", &head_commit, false).unwrap();
+    let expected_population = fixture.repo.branches(Some(BranchType::Local)).unwrap().count();
+    assert!(expected_population >= 2);
+    let (exit, reply) = json_in(&fixture.path, ["branch", "list"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.list", "branches");
+    let branches = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(branches.len(), expected_population);
+    assert!(branches.iter().any(|branch| branch["name"] == "second"));
+}
+
+#[test]
+fn branch_create_without_start_uses_head() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "create", "feature"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.create", "createBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("feature", BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn branch_create_with_start_resolves_an_existing_branch_name() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("base", &head_commit, false).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "create", "derived", "--start", "base"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.create", "createBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("derived", BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn branch_create_with_a_literal_oid_start_point_is_accepted() {
+    let fixture = common::repository();
+    let start = fixture.head.to_string();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "create", "from-oid", "--start", &start]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.create", "createBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("from-oid", BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn branch_create_with_checkout_switches_head_to_the_new_branch() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "create", "checked-out", "--checkout"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.create", "createBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert_eq!(repo.head().unwrap().shorthand(), Some("checked-out"));
+}
+
+#[test]
+fn branch_delete_removes_a_merged_non_current_branch() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("doomed", &head_commit, false).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "delete", "doomed"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.delete", "deleteBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("doomed", BranchType::Local).is_err());
+}
+
+#[test]
+fn branch_delete_refuses_the_checked_out_branch_as_a_generic_git_error() {
+    let fixture = common::repository();
+    let current = fixture.repo.head().unwrap().shorthand().unwrap().to_string();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "delete", &current]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "git", "internal");
+    assert!(reply["message"].as_str().unwrap().contains("delete"));
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch(&current, BranchType::Local).is_ok());
+}
+
+#[test]
+fn branch_delete_of_an_unknown_branch_is_a_generic_git_error_not_a_typed_not_found() {
+    let fixture = common::repository();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "delete", "does-not-exist"]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "git", "internal");
+}
+
+#[test]
+fn branch_rename_updates_the_reference_name_and_keeps_the_target() {
+    let fixture = common::repository();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("old-name", &head_commit, false).unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["branch", "rename", "old-name", "new-name"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.rename", "renameBranch");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    assert!(repo.find_branch("old-name", BranchType::Local).is_err());
+    let renamed = repo.find_branch("new-name", BranchType::Local).unwrap();
+    assert_eq!(renamed.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn branch_upstream_sets_the_local_branchs_tracking_reference() {
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://example.invalid/origin.git").unwrap();
+    fixture
+        .repo
+        .reference("refs/remotes/origin/main", fixture.head, false, "test remote branch")
+        .unwrap();
+    let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("tracked", &head_commit, false).unwrap();
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "upstream", "tracked", "refs/remotes/origin/main"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.upstream", "setBranchUpstream");
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    let branch = repo.find_branch("tracked", BranchType::Local).unwrap();
+    let upstream = branch.upstream().unwrap();
+    assert_eq!(upstream.name().unwrap(), Some("origin/main"));
+}
+
+#[test]
+fn human_table_lists_branches() {
+    let fixture = common::repository();
+    let human = gv_in(&fixture.path, ["branch", "list"]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.starts_with("Branches\nKIND"));
+}

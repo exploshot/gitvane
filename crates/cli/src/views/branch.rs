@@ -1,0 +1,67 @@
+use super::{render_table, sanitize};
+use shared_types::{BranchRef, RefKind};
+
+const TITLE: &str = "Branches";
+const HEADERS: [&str; 4] = ["KIND", "NAME", "TARGET", "UPSTREAM"];
+const EMPTY: &str = "Branches\nNo branches.\n";
+const NO_UPSTREAM: &str = "-";
+const LOCAL: &str = "local";
+const REMOTE: &str = "remote";
+const TAG: &str = "tag";
+const HEAD_MARKER: &str = "*";
+
+pub fn render(branches: &[BranchRef]) -> String {
+    if branches.is_empty() {
+        return EMPTY.to_owned();
+    }
+    let mut ordered: Vec<_> = branches.iter().collect();
+    ordered.sort_by(|left, right| {
+        (kind_rank(left.kind), &left.name).cmp(&(kind_rank(right.kind), &right.name))
+    });
+    let rows = ordered.into_iter().map(row).collect();
+    render_table(TITLE, HEADERS, rows)
+}
+
+fn row(branch: &BranchRef) -> [String; 4] {
+    let kind = match branch.kind {
+        RefKind::LocalBranch => LOCAL,
+        RefKind::RemoteBranch => REMOTE,
+        RefKind::Tag => TAG,
+    };
+    let name = match branch.is_head {
+        true => format!("{HEAD_MARKER}{}", branch.name),
+        false => branch.name.clone(),
+    };
+    let upstream = match &branch.upstream {
+        Some(upstream) => upstream.as_str(),
+        None => NO_UPSTREAM,
+    };
+    [kind.to_owned(), sanitize(&name), sanitize(&branch.target_sha), sanitize(upstream)]
+}
+
+fn kind_rank(kind: RefKind) -> u8 {
+    match kind {
+        RefKind::LocalBranch => 0,
+        RefKind::RemoteBranch => 1,
+        RefKind::Tag => 2,
+    }
+}
+
+pub fn created(name: &str, checked_out: bool) -> String {
+    match checked_out {
+        true => format!("Created and checked out branch {}\n", sanitize(name)),
+        false => format!("Created branch {}\n", sanitize(name)),
+    }
+}
+
+pub fn deleted(name: &str) -> String {
+    format!("Deleted branch {}\n", sanitize(name))
+}
+
+pub fn renamed(new_name: &str) -> String {
+    format!("Renamed branch to {}\n", sanitize(new_name))
+}
+
+pub fn upstream_set(name: &str) -> String {
+    format!("Set upstream for branch {}\n", sanitize(name))
+}

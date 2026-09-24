@@ -206,9 +206,9 @@ handling; cancellation publication; credential rotation; persistence failures;
 restoration and disconnect through the keychain flow; frontend status and
 cancellation races.
 
-**Live evidence (prior builds):** NGG-200 records a real GitHub device grant,
-browser consent, keychain write, restart restoration, and account-scoped
-disconnect on 2026-09-09 at e431b66. NGG-57 records a real GitLab browser PKCE
+**Live evidence (prior builds):** The 2026-09-09 23:19 NGG-200 comment records
+a real GitHub device grant, browser consent, keychain write, restart restoration,
+and account-scoped disconnect. NGG-57 records a real GitLab browser PKCE
 grant, native macOS callback, repository/MR reads, and restart restoration on
 2026-09-12 at cb1a99f and 735a1e9. These runs used development builds; they do
 not establish Linux callback registration or release bundle acceptance.

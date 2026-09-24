@@ -363,7 +363,7 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
     }
     session.transition(StackOperationState::Aborted)?;
     session.remove_pause_sites()?;
-    delete_abort_refs(&session.repository, &session.operation.id, &session.branch_names())?;
+    delete_abort_refs(&session.repository, &session.operation.id)?;
     Ok(session.operation)
 }
 
@@ -377,12 +377,16 @@ fn clear_abort_residue(
         return Err(Error::Validation { reason: OPERATION_STACK_MISMATCH.to_string() });
     }
     let repository = open_repository(context.repo_path)?;
-    let branch_names: Vec<String> =
-        validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect();
+    let branch_names: BTreeSet<String> = validated
+        .ordered_nodes()
+        .iter()
+        .map(|node| node.branch_name.clone())
+        .chain(operation.steps.iter().map(|step| step.branch_name.clone()))
+        .collect();
     for branch_name in &branch_names {
         pause::remove(&repository, context.worktree_root, &operation.id, branch_name)?;
     }
-    delete_abort_refs(&repository, &operation.id, &branch_names)?;
+    delete_abort_refs(&repository, &operation.id)?;
     Ok(operation.clone())
 }
 

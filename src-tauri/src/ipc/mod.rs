@@ -63,6 +63,7 @@ const REVEAL_WORKDIR_FILE_FAILED: &str =
 const WATCH_OWNER_UNAVAILABLE: &str = "repository watcher owner could not be established";
 const GRANT_RECOVERY_PREFIX: &str = "authorized repository record skipped";
 const STACK_RECOVERY_GRANT_SKIPPED_PREFIX: &str = "stack recovery grant skipped";
+const STACK_RECOVERY_REPOSITORY_FAILED_PREFIX: &str = "stack recovery repository failed";
 
 pub(crate) fn route<'a>(
     window: &'a tauri::Window,
@@ -1814,6 +1815,46 @@ pub struct StackRecoverySeed {
     pub repositories_failed: usize,
 }
 
+#[derive(Debug)]
+enum StackRecoveryRepositoryFailure {
+    Store(shared_errors::Error),
+    Probe(IpcError),
+}
+
+async fn recover_repository_operation_count(
+    sql_store: &store::SqlStore,
+    repository_identity: String,
+    identity_path: std::path::PathBuf,
+    canonical_path: String,
+) -> Result<usize, StackRecoveryRepositoryFailure> {
+    let incomplete = sql_store
+        .list_incomplete_stack_operations(repository_identity)
+        .await
+        .map_err(StackRecoveryRepositoryFailure::Store)?;
+    let candidates =
+        gitvane_core::stack_commands::list_recoverable_stack_operation_candidates_impl(
+            &crate::stack_commands::STACK_SERVICES,
+            sql_store,
+            identity_path.clone(),
+        )
+        .await
+        .map_err(StackRecoveryRepositoryFailure::Store)?;
+    let recoverable = run_repository_operation(canonical_path, GitOperationKind::Read, move || {
+        gitvane_core::stack_commands::filter_recoverable_stack_operations_impl(
+            &identity_path,
+            candidates,
+        )
+    })
+    .await
+    .map_err(StackRecoveryRepositoryFailure::Probe)?;
+    let operation_ids: std::collections::BTreeSet<&str> = incomplete
+        .iter()
+        .map(|operation| operation.id.as_str())
+        .chain(recoverable.iter().map(|operation| operation.id.as_str()))
+        .collect();
+    Ok(operation_ids.len())
+}
+
 // see NGG-374, NGG-392
 pub async fn recover_stack_operations(
     sql_store: &store::SqlStore,
@@ -1849,22 +1890,33 @@ pub async fn recover_stack_operations(
                 Err(error) => return Err(error),
             };
         seed.repositories_scanned += 1;
-        let incomplete =
-            sql_store.list_incomplete_stack_operations(repository_identity.clone()).await?;
-        let recoverable = gitvane_core::stack_commands::list_recoverable_stack_operations_impl(
-            &crate::stack_commands::STACK_SERVICES,
+        let operation_count = match recover_repository_operation_count(
             sql_store,
+            repository_identity.clone(),
             admission.common().to_path_buf(),
+            grant.canonical_path.clone(),
         )
-        .await?;
-        let operation_ids: std::collections::BTreeSet<&str> = incomplete
-            .iter()
-            .map(|operation| operation.id.as_str())
-            .chain(recoverable.iter().map(|operation| operation.id.as_str()))
-            .collect();
-        if !operation_ids.is_empty() {
+        .await
+        {
+            Ok(count) => count,
+            Err(failure) => {
+                match failure {
+                    StackRecoveryRepositoryFailure::Store(error) => {
+                        eprintln!(
+                            "{STACK_RECOVERY_REPOSITORY_FAILED_PREFIX}: {repository_identity}: {error}"
+                        );
+                    }
+                    StackRecoveryRepositoryFailure::Probe(error) => {
+                        eprintln!("{STACK_RECOVERY_REPOSITORY_FAILED_PREFIX}: {repository_identity}: {:?}: {}", error.code, error.message);
+                    }
+                }
+                seed.repositories_failed += 1;
+                continue;
+            }
+        };
+        if operation_count > 0 {
             seed.repositories_with_recoverable += 1;
-            seed.recoverable_operations += operation_ids.len();
+            seed.recoverable_operations += operation_count;
         }
     }
     Ok(seed)

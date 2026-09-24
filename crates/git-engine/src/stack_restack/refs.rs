@@ -36,6 +36,20 @@ const RESTORE_REF_MALFORMED: &str = "stack restore ref name is not a scoped bran
 const RESTORE_REF_SYMBOLIC: &str = "stack restore ref does not resolve to a commit";
 const CHECKOUT_WORKDIR_REQUIRED: &str = "checkout refresh requires a working repository";
 const CHECKOUT_PATH_NON_UTF8: &str = "checkout path is not UTF-8";
+const ABORT_RESIDUE_REF_PREFIXES: [&str; 12] = [
+    STACK_RESTACK_BACKUP_REF_PREFIX,
+    STACK_RESTACK_PICK_REF_PREFIX,
+    STACK_RESTACK_BASE_REF_PREFIX,
+    STACK_RESTACK_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_RESTORE_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
+    STACK_RESTACK_CARRY_REF_PREFIX,
+    STACK_RESTACK_CANCELLED_REF_PREFIX,
+];
 
 pub(super) struct BranchMove {
     pub branch_name: String,
@@ -192,22 +206,12 @@ pub(super) fn delete_backups(
 pub(super) fn delete_abort_refs(
     repository: &Repository,
     operation_id: &StackOperationId,
-    branch_names: &[String],
 ) -> Result<(), Error> {
-    let mut names: Vec<String> = branch_names
-        .iter()
-        .flat_map(|branch_name| {
-            [
-                backup_ref(operation_id, branch_name),
-                carry_ref(operation_id, branch_name),
-                cancelled_ref(operation_id, branch_name),
-            ]
-        })
-        .map(checked_ref_name)
-        .collect::<Result<_, _>>()?;
-    names.extend(
-        refs_under(repository, &restore_scope(operation_id))?.into_iter().map(|(name, _)| name),
-    );
+    let mut names = Vec::new();
+    for prefix in ABORT_RESIDUE_REF_PREFIXES {
+        let scope = format!("{prefix}{}/", operation_id.as_str());
+        names.extend(refs_under(repository, &scope)?.into_iter().map(|(name, _)| name));
+    }
     let mut transaction = repository.transaction().map_err(|err| git_err(OPERATION, err))?;
     for name in &names {
         transaction.lock_ref(name).map_err(|err| git_err(OPERATION, err))?;
@@ -224,20 +228,7 @@ pub(super) fn abort_ref_residue_present(
     repository: &Repository,
     operation_id: &StackOperationId,
 ) -> Result<bool, Error> {
-    for prefix in [
-        STACK_RESTACK_BACKUP_REF_PREFIX,
-        STACK_RESTACK_PICK_REF_PREFIX,
-        STACK_RESTACK_BASE_REF_PREFIX,
-        STACK_RESTACK_SECONDARY_REF_PREFIX,
-        STACK_RESTACK_RESTORE_REF_PREFIX,
-        STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
-        STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
-        STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
-        STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
-        STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
-        STACK_RESTACK_CARRY_REF_PREFIX,
-        STACK_RESTACK_CANCELLED_REF_PREFIX,
-    ] {
+    for prefix in ABORT_RESIDUE_REF_PREFIXES {
         let scope = format!("{prefix}{}/", operation_id.as_str());
         if !refs_under(repository, &scope)?.is_empty() {
             return Ok(true);

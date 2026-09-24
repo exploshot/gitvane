@@ -939,7 +939,7 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
         None,
         store.clone(),
         repo_path.clone(),
-        stack,
+        stack.clone(),
         preview,
         job(4),
         ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
@@ -1016,10 +1016,17 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
         "{}{}/{}",
         git_engine::STACK_RESTACK_BACKUP_REF_PREFIX,
         operation.id.as_str(),
-        BRANCH_A,
+        BRANCH_B,
     );
-    let tip = git(path, &["rev-parse", BRANCH_A]);
+    let tip = git(path, &["rev-parse", BRANCH_B]);
     git(path, &["update-ref", &backup_ref, &tip]);
+    assert!(stack.nodes.len() >= 2);
+    let mut trimmed = stack;
+    trimmed.nodes.retain(|node| node.branch_name != BRANCH_B);
+    trimmed.edges.retain(|edge| edge.child_branch != BRANCH_B);
+    ngg::stack_commands::update_stack_impl(store.clone(), repo_path.clone(), trimmed)
+        .await
+        .unwrap();
     let recovered =
         ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path.clone())
             .await
@@ -1039,6 +1046,10 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
         .await
         .unwrap();
     assert_eq!(cleared.len(), 0);
+    assert_eq!(
+        git2::Repository::open(path).unwrap().find_reference(&backup_ref).unwrap_err().code(),
+        git2::ErrorCode::NotFound
+    );
 }
 
 #[tokio::test]
@@ -2088,6 +2099,91 @@ async fn startup_recovery_scan_counts_paused_and_crash_orphaned_operations_once_
     assert_eq!(seed.repositories_unavailable, 1);
     assert_eq!(seed.repositories_with_recoverable, 1);
     assert_eq!(seed.recoverable_operations, 3);
+}
+
+#[tokio::test]
+async fn startup_recovery_scan_reports_a_git_probe_failure_and_continues() {
+    common::initialize_desktop_workers();
+    let store_directory = tempfile::tempdir().unwrap();
+    let sql_store = sql_store_fixture(store_directory.path()).await;
+    let broken_directory = tempfile::tempdir().unwrap();
+    let broken_path = broken_directory.path();
+    let broken_stack = build_linear_two_node_stack(broken_path);
+    enroll(broken_path);
+    let broken_identity =
+        ngg::ipc::dispatch::repository_identity_from_directory(broken_path).unwrap();
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        broken_identity.as_str(),
+        broken_path.to_str().unwrap(),
+    )
+    .unwrap();
+    ngg::stack_commands::create_stack_impl(
+        sql_store.clone(),
+        broken_path.to_str().unwrap().to_string(),
+        broken_stack.clone(),
+    )
+    .await
+    .unwrap();
+    let broken_operation_id = store::RecordId::generate().unwrap();
+    sql_store
+        .begin_stack_operation(store::StackOperationRecord {
+            id: broken_operation_id.clone(),
+            stack_id: broken_stack.id.as_str().to_string(),
+            repository_identity: broken_stack.repository_identity,
+            kind: store::StoredStackOperationKind::Restack,
+            state: store::StackOperationStateRecord::Aborted,
+            steps: Vec::new(),
+            merge_base_collapses: Vec::new(),
+            created_at_unix_ms: 0,
+            updated_at_unix_ms: 0,
+        })
+        .await
+        .unwrap();
+    let broken_ref = format!(
+        "{}{}/{}",
+        git_engine::STACK_RESTACK_BACKUP_REF_PREFIX,
+        broken_operation_id.as_str(),
+        BRANCH_A,
+    );
+    git(broken_path, &["symbolic-ref", &broken_ref, "refs/heads/main"]);
+
+    let healthy_directory = tempfile::tempdir().unwrap();
+    let healthy_path = healthy_directory.path();
+    let healthy_stack = build_linear_two_node_stack(healthy_path);
+    enroll(healthy_path);
+    let healthy_identity =
+        ngg::ipc::dispatch::repository_identity_from_directory(healthy_path).unwrap();
+    store::record_authorized_repository(
+        &sql_store,
+        store::DurableGrantee::Gui,
+        healthy_identity.as_str(),
+        healthy_path.to_str().unwrap(),
+    )
+    .unwrap();
+    let healthy_operation_id = store::RecordId::generate().unwrap();
+    sql_store
+        .begin_stack_operation(store::StackOperationRecord {
+            id: healthy_operation_id,
+            stack_id: healthy_stack.id.as_str().to_string(),
+            repository_identity: healthy_stack.repository_identity,
+            kind: store::StoredStackOperationKind::Restack,
+            state: store::StackOperationStateRecord::Planned,
+            steps: Vec::new(),
+            merge_base_collapses: Vec::new(),
+            created_at_unix_ms: 0,
+            updated_at_unix_ms: 0,
+        })
+        .await
+        .unwrap();
+
+    let seed = ngg::ipc::recover_stack_operations(&sql_store).await.unwrap();
+
+    assert_eq!(seed.repositories_scanned, 2);
+    assert_eq!(seed.repositories_failed, 1);
+    assert_eq!(seed.repositories_with_recoverable, 1);
+    assert_eq!(seed.recoverable_operations, 1);
 }
 
 // see NGG-419: restore_stack_backup had no IPC coverage, so a wrong

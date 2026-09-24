@@ -13,7 +13,7 @@ use crate::contract::{
 };
 use crate::transport::{
     pagination::{Page, PageCursor, DEFAULT_PAGE_SIZE},
-    ApiClient, GuardedPage,
+    ApiClient, GuardedPage, MISSING_NATIVE_STACK,
 };
 use crate::wire;
 
@@ -23,6 +23,33 @@ pub const MAX_OBSERVED_NATIVE_STACK_PAGES: usize = 100;
 
 pub struct GithubAdapter {
     client: ApiClient,
+}
+
+enum StackReadback {
+    Available(ProviderStack),
+    Absent,
+    Unavailable,
+}
+
+const STACK_READBACK_HTTP_PREFIX: &str = "HTTP";
+const STACK_READBACK_RATE_LIMITED: &str = "provider rate limit exceeded";
+const STACK_READBACK_INVALID_RESPONSE: &str = "invalid read-back response";
+const STACK_READBACK_TRANSPORT_FAILED: &str = "provider transport failed";
+const STACK_READBACK_FAILED: &str = "stack read-back failed";
+
+fn uncertain_stack_readback<T>(error: &Error) -> WriteOutcome<T> {
+    let cause = match error {
+        Error::ProviderResponse { status_code, .. } => {
+            format!("{STACK_READBACK_HTTP_PREFIX} {status_code}")
+        }
+        Error::RateLimited { .. } => STACK_READBACK_RATE_LIMITED.to_owned(),
+        Error::Validation { .. } => STACK_READBACK_INVALID_RESPONSE.to_owned(),
+        Error::Provider { .. } | Error::Transport { .. } => {
+            STACK_READBACK_TRANSPORT_FAILED.to_owned()
+        }
+        _ => STACK_READBACK_FAILED.to_owned(),
+    };
+    WriteOutcome::Uncertain { detail: format!("{UNCERTAIN_WRITE}: {cause}") }
 }
 
 impl GithubAdapter {
@@ -216,18 +243,25 @@ impl GithubAdapter {
         )
     }
 
-    async fn get_stack_once(
+    async fn stack_path_once(
         &self,
         repository: &RepositoryIdentity,
         stack_number: u64,
-    ) -> Result<CapabilityOutcome<ProviderStack>> {
+    ) -> Result<Vec<String>> {
         let mut path = self.repository_path_once(repository).await?;
         path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
-        match self.client.get_once(&borrow_path(&path)).await {
-            Ok(value) => Ok(CapabilityOutcome::Available(parse_provider_stack(&value)?)),
-            Err(Error::ProviderResponse { status_code: 404 | 422, .. }) => {
-                Ok(CapabilityOutcome::unavailable(Capability::NativeStacks))
+        Ok(path)
+    }
+
+    async fn get_stack_once(&self, path: &[String]) -> Result<StackReadback> {
+        match self.client.get_once(&borrow_path(path)).await {
+            Ok(value) => Ok(StackReadback::Available(parse_provider_stack(&value)?)),
+            Err(Error::ProviderResponse { status_code: 404, detail, .. })
+                if detail == MISSING_NATIVE_STACK =>
+            {
+                Ok(StackReadback::Absent)
             }
+            Err(Error::ProviderResponse { status_code: 422, .. }) => Ok(StackReadback::Unavailable),
             Err(error) => Err(error),
         }
     }
@@ -524,9 +558,16 @@ impl GithubAdapter {
             WriteOutcome::Confirmed(stack) => (stack, None),
             WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
         };
-        let verified = match self.get_stack_once(repository, written.number).await {
-            Ok(CapabilityOutcome::Available(stack)) => stack,
-            _ => return Ok(WriteOutcome::uncertain()),
+        let readback_path = match self.stack_path_once(repository, written.number).await {
+            Ok(path) => path,
+            Err(error) => return Ok(uncertain_stack_readback(&error)),
+        };
+        let verified = match self.get_stack_once(&readback_path).await {
+            Ok(StackReadback::Available(stack)) => stack,
+            Ok(StackReadback::Absent | StackReadback::Unavailable) => {
+                return Ok(WriteOutcome::uncertain());
+            }
+            Err(error) => return Ok(uncertain_stack_readback(&error)),
         };
         post_send(confirm_native_stack(
             verified,
@@ -560,9 +601,16 @@ impl GithubAdapter {
             WriteOutcome::Confirmed(stack) => (stack, None),
             WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
         };
-        let verified = match self.get_stack_once(repository, stack_number).await {
-            Ok(CapabilityOutcome::Available(stack)) => stack,
-            _ => return Ok(WriteOutcome::uncertain()),
+        let readback_path = match self.stack_path_once(repository, stack_number).await {
+            Ok(path) => path,
+            Err(error) => return Ok(uncertain_stack_readback(&error)),
+        };
+        let verified = match self.get_stack_once(&readback_path).await {
+            Ok(StackReadback::Available(stack)) => stack,
+            Ok(StackReadback::Absent | StackReadback::Unavailable) => {
+                return Ok(WriteOutcome::uncertain());
+            }
+            Err(error) => return Ok(uncertain_stack_readback(&error)),
         };
         post_send(confirm_native_stack_member_at_top(
             verified,
@@ -595,9 +643,13 @@ impl GithubAdapter {
             WriteOutcome::Confirmed(stack) => (stack, None),
             WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
         };
-        let readback = self.get_stack_once(repository, stack_number).await;
+        let readback_path = match self.stack_path_once(repository, stack_number).await {
+            Ok(path) => path,
+            Err(error) => return Ok(uncertain_stack_readback(&error)),
+        };
+        let readback = self.get_stack_once(&readback_path).await;
         match readback {
-            Ok(CapabilityOutcome::Unavailable { .. }) => {
+            Ok(StackReadback::Absent) => {
                 let mut absent = written;
                 absent.pull_requests.retain(|item| item.number != pull_request_number);
                 post_send(confirm_unstacked(
@@ -607,13 +659,14 @@ impl GithubAdapter {
                     self.scope().instance().kind().label(),
                 ))
             }
-            Ok(CapabilityOutcome::Available(verified)) => post_send(confirm_unstacked(
+            Ok(StackReadback::Available(verified)) => post_send(confirm_unstacked(
                 verified,
                 pull_request_number,
                 fault,
                 self.scope().instance().kind().label(),
             )),
-            Err(_) => Ok(WriteOutcome::uncertain()),
+            Ok(StackReadback::Unavailable) => Ok(WriteOutcome::uncertain()),
+            Err(error) => Ok(uncertain_stack_readback(&error)),
         }
     }
 

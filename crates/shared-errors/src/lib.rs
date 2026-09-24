@@ -4,6 +4,7 @@ pub mod account_registry;
 pub mod branch_hygiene;
 pub mod branch_removal;
 pub mod dependency_insights_rules;
+pub mod pull_request_start;
 pub mod remote_clone;
 pub mod remote_protocol;
 pub mod repository_configuration;
@@ -21,6 +22,7 @@ pub use account_registry::AccountRegistryRejection;
 pub use branch_hygiene::BranchHygieneRejection;
 pub use branch_removal::{BranchRemovalRejection, BranchVerdictKind};
 pub use dependency_insights_rules::DependencyInsightsRejection;
+pub use pull_request_start::PullRequestStartRejection;
 pub use remote_clone::RemoteCloneRefusal;
 pub use remote_protocol::RemoteProtocolRefusal;
 pub use repository_configuration::RepositoryConfigurationRejection;
@@ -317,6 +319,9 @@ pub enum Error {
 
     #[error("review repository rejected: {reason}")]
     ReviewRepository { reason: ReviewRepositoryRejection },
+
+    #[error("start pull request refused: {reason}")]
+    PullRequestStart { reason: PullRequestStartRejection },
 
     #[error("{table_source} rejected: {reason}")]
     ReviewOrderRules { table_source: ReviewOrderRuleSource, reason: ReviewOrderRulesRejection },

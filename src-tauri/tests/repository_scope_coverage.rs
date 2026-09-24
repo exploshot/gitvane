@@ -189,9 +189,11 @@ const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 15] = [
 ];
 const REMOTE_BRANCH_REVIEW_COMMAND: &str = "resolve_remote_branch_review";
 const REMOTE_BRANCH_REVIEW_IMPL: &str = "resolve_remote_branch_review_impl";
+const START_PULL_REQUEST_IMPL: &str = "start_pull_request_url_impl";
 const REMOTE_BRANCH_REVIEW_SNAPSHOT: &str = "snapshot_remote_branch_review";
 const REMOTE_BRANCH_REVIEW_SNAPSHOT_AT: &str = "snapshot_remote_branch_review_at";
-const RETAINED_ADMISSION_PAYLOAD_COMMANDS: [&str; 1] = [REMOTE_BRANCH_REVIEW_COMMAND];
+const RETAINED_ADMISSION_PAYLOAD_COMMANDS: [&str; 3] =
+    [REMOTE_BRANCH_REVIEW_COMMAND, "check_start_pull_request", "start_pull_request_in_browser"];
 const RETAINED_ADMISSION_PAYLOAD_COMMAND_FLOOR: usize = 1;
 // see NGG-271: paths on the remote SSH host, not the local repository the
 // grant chokepoint guards; verified against the shared trust anchor below.
@@ -1712,18 +1714,23 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             .commands
             .get(name)
             .unwrap_or_else(|| panic!("{name} is not a registered command"));
+        let implementation_name = if name == REMOTE_BRANCH_REVIEW_COMMAND {
+            REMOTE_BRANCH_REVIEW_IMPL
+        } else {
+            START_PULL_REQUEST_IMPL
+        };
         assert!(
-            history_call_names(command).contains(REMOTE_BRANCH_REVIEW_IMPL),
-            "{name} must delegate to {REMOTE_BRANCH_REVIEW_IMPL}; a payload path cannot be \
+            history_call_names(command).contains(implementation_name),
+            "{name} must delegate to {implementation_name}; a payload path cannot be \
              treated as an opaque exception"
         );
         let implementation = helpers
-            .get(REMOTE_BRANCH_REVIEW_IMPL)
-            .unwrap_or_else(|| panic!("{REMOTE_BRANCH_REVIEW_IMPL} is not defined"));
+            .get(implementation_name)
+            .unwrap_or_else(|| panic!("{implementation_name} is not defined"));
         let calls = history_call_names(&implementation.block);
         assert!(
             calls.contains(REMOTE_BRANCH_REVIEW_SNAPSHOT),
-            "{REMOTE_BRANCH_REVIEW_IMPL} must snapshot through retained repository admission"
+            "{implementation_name} must snapshot through retained repository admission"
         );
         let snapshot = helpers
             .get(REMOTE_BRANCH_REVIEW_SNAPSHOT)

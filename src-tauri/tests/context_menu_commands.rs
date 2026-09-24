@@ -65,6 +65,21 @@ const CONTEXT_MENU_COMMANDS: &[RegisteredCommand] = &[
     },
 ];
 
+const START_PULL_REQUEST_COMMANDS: &[RegisteredCommand] = &[
+    RegisteredCommand {
+        declaration: "async checkStartPullRequest(",
+        argument: "request: ResolveRemoteBranchReviewRequest",
+        result: "Promise<Result<null, IpcError>>",
+        invoke: "TAURI_INVOKE(\"check_start_pull_request\", { request })",
+    },
+    RegisteredCommand {
+        declaration: "async startPullRequestInBrowser(",
+        argument: "request: ResolveRemoteBranchReviewRequest",
+        result: "Promise<Result<null, IpcError>>",
+        invoke: "TAURI_INVOKE(\"start_pull_request_in_browser\", { request })",
+    },
+];
+
 const EXPORTED_TYPES: &[&str] = &[
     "export type ResetRequest",
     "export type RevertRequest",
@@ -106,6 +121,15 @@ fn context_menu_engine_surface_is_registered_with_typed_requests_and_outcomes() 
             commands.iter().filter(|line| line.starts_with(command.declaration)).collect();
         assert_eq!(matches.len(), 1, "not registered exactly once: {}", command.declaration);
         assert!(matches[0].contains("repoPath: string"), "missing repoPath: {}", matches[0]);
+        assert!(matches[0].contains(command.argument), "missing argument: {}", matches[0]);
+        assert!(matches[0].contains(command.result), "missing result: {}", matches[0]);
+        assert!(bindings.contains(command.invoke), "missing invocation: {}", command.invoke);
+    }
+    assert!(commands.len() >= CONTEXT_MENU_COMMANDS.len() + START_PULL_REQUEST_COMMANDS.len());
+    for command in START_PULL_REQUEST_COMMANDS {
+        let matches: Vec<_> =
+            commands.iter().filter(|line| line.starts_with(command.declaration)).collect();
+        assert_eq!(matches.len(), 1, "not registered exactly once: {}", command.declaration);
         assert!(matches[0].contains(command.argument), "missing argument: {}", matches[0]);
         assert!(matches[0].contains(command.result), "missing result: {}", matches[0]);
         assert!(bindings.contains(command.invoke), "missing invocation: {}", command.invoke);

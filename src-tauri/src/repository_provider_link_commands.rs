@@ -3,7 +3,9 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use shared_errors::Error;
+use gitvane_core::provider_commands::ProviderCommandSource;
+use providers::contract::identity;
+use shared_errors::{Error, PullRequestStartRejection};
 use shared_types::provider::ProviderRepository;
 use shared_types::{
     ForwardRepositoryLinkOutcome, RemoteBranchReviewUnavailableReason,
@@ -269,6 +271,95 @@ pub async fn resolve_remote_branch_review_impl(
         first,
     )
     .await
+}
+
+fn start_refused(reason: PullRequestStartRejection) -> IpcError {
+    IpcError::from(Error::PullRequestStart { reason })
+}
+
+pub async fn start_pull_request_url_impl(
+    store: &store::SqlStore,
+    provider: &ProviderService,
+    request: ResolveRemoteBranchReviewRequest,
+) -> Result<String, IpcError> {
+    let first =
+        snapshot_remote_branch_review(request.repo_path.clone(), request.remote_ref_name.clone())
+            .await?;
+    let RemoteBranchReviewSnapshotOutcome::Snapshot(first) = first else {
+        return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
+    };
+    if first.observed_oid != request.expected_oid {
+        return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch));
+    }
+    let remote = providers::parse_remote_repository_identity(&first.remote_url)
+        .map_err(|_| start_refused(PullRequestStartRejection::RemoteNotLinked))?;
+    if !providers::pull_request_start::supported_cloud_host(remote.host()) {
+        return Err(start_refused(PullRequestStartRejection::UnsupportedHost));
+    }
+    let target = resolve_remote_branch_review_provider_target(store, provider, &first)
+        .await?
+        .map_err(|reason| match reason {
+            RemoteBranchReviewUnavailableReason::DisconnectedAccount => {
+                start_refused(PullRequestStartRejection::DisconnectedAccount)
+            }
+            _ => start_refused(PullRequestStartRejection::RemoteNotLinked),
+        })?;
+    let connection = provider
+        .connection(&target.repository.connection_id)
+        .await
+        .map_err(|_| start_refused(PullRequestStartRejection::DisconnectedAccount))?;
+    let scope = connection.scope();
+    let locator =
+        identity::RepositoryLocator::parse(&target.repository.full_path).map_err(IpcError::from)?;
+    let detail = connection.repository(&locator).await.map_err(IpcError::from)?;
+    if detail.remote_id.as_str() != target.repository.remote_id
+        || detail.full_path != target.repository.full_path
+    {
+        return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
+    }
+    let url = providers::pull_request_start::new_change_request_url(
+        scope.instance().kind(),
+        scope.instance().deployment(),
+        scope.instance().web_origin(),
+        &detail.full_path,
+        detail.default_branch.as_deref(),
+        &first.source_branch,
+    )
+    .map_err(IpcError::from)?;
+    let url = gitvane_core::provider_commands::validate_change_request_browser_url(
+        scope.instance().web_origin(),
+        &url,
+    )
+    .map_err(IpcError::from)?;
+    provider
+        .require_connection_registered_account(
+            &target.repository.connection_id,
+            &target.provider_account_id,
+        )
+        .await
+        .map_err(|_| start_refused(PullRequestStartRejection::DisconnectedAccount))?;
+    let second =
+        snapshot_remote_branch_review(request.repo_path, first.remote_ref_name.clone()).await?;
+    let RemoteBranchReviewSnapshotOutcome::Snapshot(second) = second else {
+        return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch));
+    };
+    if second.canonical_git_dir != first.canonical_git_dir
+        || second.remote_url != first.remote_url
+        || second.source_branch != first.source_branch
+        || second.observed_oid != first.observed_oid
+    {
+        return Err(start_refused(PullRequestStartRejection::StaleRemoteBranch));
+    }
+    let current = resolve_remote_branch_review_provider_target(store, provider, &second)
+        .await?
+        .map_err(|_| start_refused(PullRequestStartRejection::RemoteNotLinked))?;
+    if current.provider_account_id != target.provider_account_id
+        || current.repository.connection_id != target.repository.connection_id
+        || current.repository.remote_id != target.repository.remote_id
+    {
+        return Err(start_refused(PullRequestStartRejection::RemoteNotLinked));
+    }
+    Ok(url)
 }
 
 #[tauri::command]

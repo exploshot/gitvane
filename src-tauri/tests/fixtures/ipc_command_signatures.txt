@@ -102,6 +102,8 @@ async fetchRemote(repoPath: string, request: FetchRequest) : Promise<Result<Fetc
 async pushBranch(repoPath: string, request: PushRequest) : Promise<Result<PushOutcome, IpcError>> {
 async deleteRemoteBranch(repoPath: string, request: DeleteRemoteBranchRequest) : Promise<Result<DeleteRemoteBranchOutcome, IpcError>> {
 async openChangeRequestInBrowser(connectionId: string, remoteId: string, number: number) : Promise<Result<null, IpcError>> {
+async checkStartPullRequest(request: ResolveRemoteBranchReviewRequest) : Promise<Result<null, IpcError>> {
+async startPullRequestInBrowser(request: ResolveRemoteBranchReviewRequest) : Promise<Result<null, IpcError>> {
 async pullBranch(repoPath: string, request: PullRequest, job: JobId) : Promise<Result<PullOutcome, IpcError>> {
 async getRepositoryStatus(repoPath: string) : Promise<Result<RepositoryStatus, IpcError>> {
 async getRepositoryChangeToken(repoPath: string) : Promise<Result<string, IpcError>> {

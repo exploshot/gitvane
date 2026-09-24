@@ -1,5 +1,9 @@
-import { mount, type VueWrapper } from '@vue/test-utils'
-import { describe, expect, it } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const commands = vi.hoisted(() => ({ checkStartPullRequest: vi.fn(), startPullRequestInBrowser: vi.fn() }))
+vi.mock('@/types/generated/bindings', () => ({ commands }))
 
 import GcContextMenu from '@/components/atoms/GcContextMenu.vue'
 import GcRefChip from '@/components/atoms/GcRefChip.vue'
@@ -14,12 +18,20 @@ import type { ContextMenuAction } from '@/constants/contextMenu'
 import { COMMIT_ACTION_IDS, EMITTED_COMMIT_ACTIONS } from '@/constants/commitActions'
 import type { CommitActionRequest } from '@/constants/commitActions'
 import { childCommit, FIXTURE_NOW_MS, makeBranch, rootCommit } from './repositoryFixtures'
+import { useRepositoryStore } from '@/stores/repository'
+import { useProvidersStore } from '@/stores/providers'
 
 const CHANGE_COUNT = 3
 const ELAPSED_HOURS = 1
 const REPOSITORY_KEY = '/tmp/next-git-gui'
 const CONTEXT_KEY = 'context-key'
 const EXPECTED_DISABLED_IDS = ['pull', 'push', 'pull-request', 'explain']
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  commands.checkStartPullRequest.mockReset().mockResolvedValue({ status: 'ok', data: null })
+  commands.startPullRequestInBrowser.mockReset().mockResolvedValue({ status: 'ok', data: null })
+})
 
 function mountRow(refs = [] as ReturnType<typeof makeBranch>[], selected = false) {
   return mount(GcCommitGraphRow, {
@@ -118,6 +130,73 @@ describe('GcCommitGraphRow', () => {
 })
 
 describe('GcCommitGraphRow context menu', () => {
+  const remote = {
+    ...makeBranch('origin/topic', childCommit.sha, 'remoteBranch'),
+    fullName: 'refs/remotes/origin/topic',
+  }
+  const account = {
+    connectionId: 'cloud-1', kind: 'gitHub', deployment: 'cloud', accountId: '1', login: 'reviewer',
+    apiOrigin: 'https://api.github.com:443', webOrigin: 'https://github.com:443', serverVersion: null,
+    providerAccountId: 'provider-account:1',
+  } as const
+  const request = { repoPath: REPOSITORY_KEY, remoteRefName: remote.fullName, expectedOid: remote.targetSha }
+
+  async function openedRemoteRow() {
+    useRepositoryStore().repoPath = REPOSITORY_KEY
+    const wrapper = mountCommitRow({ refs: [remote] })
+    await wrapper.trigger('contextmenu', { clientX: 20, clientY: 20 })
+    await flushPromises()
+    return wrapper
+  }
+
+  it.each(['gitHub', 'gitLab'] as const)('starts a %s pull request from the graph row', async kind => {
+    useProvidersStore().accounts = [{ ...account, kind }]
+    const wrapper = await openedRemoteRow()
+    const actions = commitMenuActions(wrapper)
+    expect(commandIds(actions)).toContain('pull-request')
+    expect(commands.checkStartPullRequest).toHaveBeenCalledWith(request)
+    const menu = wrapper.findAllComponents(GcContextMenu)[0]
+    expect(menu).toBeDefined()
+    menu?.vm.$emit('select', 'pull-request')
+    await flushPromises()
+    expect(commands.startPullRequestInBrowser).toHaveBeenCalledTimes(1)
+    expect(commands.startPullRequestInBrowser).toHaveBeenCalledWith(request)
+  })
+
+  it.each([
+    ['gitHub', CONTEXT_MENU_COPY.unavailable.githubEnterpriseStartPr],
+    ['gitLab', CONTEXT_MENU_COPY.unavailable.selfHostedStartPr],
+  ] as const)('disables %s self-hosted start in the graph row', async (kind, reason) => {
+    useProvidersStore().accounts = [{ ...account, kind, deployment: 'selfHosted' }]
+    commands.checkStartPullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'pull_request_start_refused', message: 'Unsupported provider host',
+      refusal: { kind: 'pullRequestStart', reason: 'unsupportedHost' },
+    } })
+    const actions = commitMenuActions(await openedRemoteRow())
+    expect(disabledReason(actions, 'pull-request')).toBe(reason)
+    expect(commands.startPullRequestInBrowser).not.toHaveBeenCalled()
+  })
+
+  it('requires a connected provider account in the graph row', async () => {
+    const actions = commitMenuActions(await openedRemoteRow())
+    expect(disabledReason(actions, 'pull-request')).toBe(CONTEXT_MENU_COPY.unavailable.connectProviderAccount)
+    expect(commands.checkStartPullRequest).not.toHaveBeenCalled()
+  })
+
+  it('surfaces a start refusal in the graph row error', async () => {
+    useProvidersStore().accounts = [account]
+    commands.startPullRequestInBrowser.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'pull_request_start_refused', message: 'Default branch disappeared',
+      refusal: { kind: 'pullRequestStart', reason: 'missingDefaultBranch' },
+    } })
+    const wrapper = await openedRemoteRow()
+    const menu = wrapper.findAllComponents(GcContextMenu)[0]
+    expect(menu).toBeDefined()
+    menu?.vm.$emit('select', 'pull-request')
+    await flushPromises()
+    expect(wrapper.get('[data-ui="start-pr.error"]').text()).toBe('Default branch disappeared')
+  })
+
   it('enables every backend-backed entry and leaves only the unimplemented ones disabled', () => {
     const wrapper = mountCommitRow({ refs: [makeBranch('main', childCommit.sha)] })
     const actions = commitMenuActions(wrapper)

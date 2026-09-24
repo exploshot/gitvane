@@ -17,6 +17,7 @@ import type { ExplorerWorktree } from '@/composables/useExplorer'
 import { localBranchNameOf } from '@/composables/useBranchTargets'
 import { useBranchActions } from '@/composables/useBranchActions'
 import { useRemoteBranchReview } from '@/composables/useRemoteBranchReview'
+import { useStartPullRequest } from '@/composables/useStartPullRequest'
 import { BRANCH_ACTION_COPY } from '@/constants/branchActions'
 import {
   CONTEXT_MENU_COPY, conditionalItem, disabledItem, menuItem, menuSeparator,
@@ -34,6 +35,7 @@ const { labels, unavailable } = CONTEXT_MENU_COPY
 const branchCopy = BRANCH_ACTION_COPY
 const actions = useBranchActions(toRef(props, 'branch'))
 const remoteReview = useRemoteBranchReview(toRef(props, 'branch'))
+const startPullRequest = useStartPullRequest(computed<BranchRef | null>(() => props.branch))
 const {
   error, notice, prompt, resetReason, revertReason, mutationReason, remoteDelete, pending,
 } = actions
@@ -62,13 +64,13 @@ function remoteReviewAction(id: string, label: string): ContextMenuAction {
   }
   if (remoteReview.state.value === 'unavailable') {
     return disabledItem(id, label,
-      remoteReview.unavailable.value ?? unavailable.providerIntegration)
+      remoteReview.unavailable.value ?? unavailable.remoteNotLinked)
   }
   if (remoteReview.state.value === 'error') {
     return disabledItem(id, label,
-      remoteReview.error.value ?? unavailable.providerIntegration)
+      remoteReview.error.value ?? unavailable.remoteNotLinked)
   }
-  return disabledItem(id, label, unavailable.providerIntegration)
+  return disabledItem(id, label, unavailable.remoteNotLinked)
 }
 
 function contextActions(): ContextMenuAction[] {
@@ -101,7 +103,9 @@ function contextActions(): ContextMenuAction[] {
     actionItem(mutationReason.value, 'drop', labels.dropCommit, true),
     actionItem(mutationReason.value, 'move-down', labels.moveCommitDown),
     menuSeparator('separator-review'),
-    disabledItem('pull-request', remote ? labels.pullRequestTo(props.branch.fullName) : labels.startPullRequest, unavailable.providerIntegration),
+    conditionalItem(startPullRequest.reason.value === null, 'pull-request',
+      remote ? labels.pullRequestTo(props.branch.fullName) : labels.startPullRequest,
+      startPullRequest.reason.value ?? unavailable.remoteNotLinked),
     disabledItem('explain', labels.explainBranchChanges, unavailable.aiReview),
     ...(remote ? [
       remoteReviewAction('view-changes', labels.viewPullRequestChanges),
@@ -141,6 +145,10 @@ async function chooseContextAction(action: string): Promise<void> {
   else if (action === 'copy') await navigator.clipboard.writeText(props.branch.fullName)
   else if (action === 'copy-sha') await navigator.clipboard.writeText(props.branch.targetSha)
   else if (action === 'view-pr') remoteReview.openReview()
+  else if (action === 'pull-request') {
+    await startPullRequest.open()
+    if (startPullRequest.error.value !== null) error.value = startPullRequest.error.value
+  }
   else if (action === 'view-changes') remoteReview.openReview('files')
   else if (action === 'review') {
     try { await remoteReview.openBrowser() }
@@ -164,7 +172,7 @@ async function chooseContextAction(action: string): Promise<void> {
 </script>
 
 <template>
-  <GcContextMenu :actions="contextActions()" @open="remoteReview.open()" @close="remoteReview.close()" @select="chooseContextAction">
+  <GcContextMenu :actions="contextActions()" @open="remoteReview.open(); startPullRequest.check()" @close="remoteReview.close(); startPullRequest.close()" @select="chooseContextAction">
     <div data-ui="explorer-ref" :data-ref="branch.fullName" class="min-w-0 px-gc-4" :class="compact ? 'flex h-full items-center' : ''">
       <GcExplorerAction
         :label="branch.name"

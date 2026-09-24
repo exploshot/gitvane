@@ -15,6 +15,7 @@ mod gitlab_sync;
 pub mod issue_tracker;
 pub mod oauth;
 mod provider_link;
+pub mod pull_request_start;
 pub mod release;
 pub mod review_capture;
 pub mod review_repository;

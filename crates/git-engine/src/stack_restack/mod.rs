@@ -325,9 +325,8 @@ pub fn abort_restack<J: StackOperationJournal + ?Sized>(
         };
         let live = branch_tip(&session.repository, &line.branch_name)?;
         if live != original {
-            if !session.recorded_new_tip(&line.branch_name, live)?
-                && session.carried_advance(line)?.is_none()
-            {
+            session.refuse_carried_advance(line)?;
+            if !session.recorded_new_tip(&line.branch_name, live)? {
                 return Err(tip_mismatch(&line.branch_name, original, live));
             }
             restores.push(BranchMove {
@@ -642,6 +641,33 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         Ok(descends.then_some((live, settled)))
     }
 
+    fn refuse_carried_advance(&self, line: &RestackLine) -> Result<(), Error> {
+        match self.carried_advance(line)? {
+            Some((live, settled)) => {
+                let new_commits = adopted_commits(&self.repository, line, live, settled)?;
+                Err(rejected(StackRejection::RestackCarriedBranchAdvanced {
+                    branch_name: line.branch_name.clone(),
+                    expected_oid: settled.to_string(),
+                    new_commits: new_commits.iter().map(Oid::to_string).collect(),
+                }))
+            }
+            None => Ok(()),
+        }
+    }
+
+    fn refuse_resetting_carried_advances(&self, moves: &[BranchMove]) -> Result<(), Error> {
+        let resets = self.lines.iter().filter(|line| {
+            moves.iter().any(|branch_move| {
+                branch_move.branch_name == line.branch_name
+                    && branch_move.target == line.original_tip
+            })
+        });
+        for line in resets {
+            self.refuse_carried_advance(line)?;
+        }
+        Ok(())
+    }
+
     fn pauses(&self) -> &[StackPause] {
         match &self.operation.state {
             StackOperationState::Paused { pauses } => pauses.as_slice(),
@@ -786,6 +812,9 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 expected,
                 target: target_line.original_tip,
             });
+        }
+        if matches!(target, Target::Skipped) {
+            self.refuse_resetting_carried_advances(&moves)?;
         }
         for branch_move in &moves {
             require_tip(&self.repository, &branch_move.branch_name, branch_move.expected)?;

@@ -6905,20 +6905,56 @@ fn skip_adopts_a_commit_made_on_a_carried_branch() {
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
-#[test]
-fn abort_restores_a_carried_branch_that_gained_a_commit() {
-    let scenario = conflicted_tree_scenario("restack-carry-adopt-abort");
-    let (operation, mut journal, user) = commit_on_carried(&scenario);
-    assert_eq!(tip(scenario.repo(), BRANCH_D), user);
-
-    let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
-
-    assert_eq!(aborted.state, StackOperationState::Aborted);
-    scenario.assert_refs_at_originals();
-    assert_no_restack_residue(&scenario, &[]);
+fn assert_carried_refusal(error: Error, carried: Oid, user: Oid) {
+    match stack_rejection(error) {
+        StackRejection::RestackCarriedBranchAdvanced { branch_name, expected_oid, new_commits } => {
+            assert_eq!(branch_name, BRANCH_D);
+            assert_eq!(expected_oid, carried.to_string());
+            assert_eq!(new_commits, vec![user.to_string()]);
+        }
+        other => panic!("expected a carried branch refusal: {other:?}"),
+    }
 }
 
-fn carried_owner_paused(name: &str) -> (Scenario, RecordingJournal, StackOperation, Oid) {
+fn assert_nothing_reset(
+    scenario: &Scenario,
+    journal: &mut RecordingJournal,
+    before: &StackOperation,
+    user: Oid,
+) {
+    assert_eq!(tip(scenario.repo(), BRANCH_D), user);
+    let recorded = journal.recorded();
+    assert_eq!(recorded.state, before.state);
+    assert_eq!(recorded.steps.len(), before.steps.len());
+}
+
+#[test]
+fn abort_refuses_to_discard_a_commit_made_on_a_carried_branch() {
+    let scenario = conflicted_tree_scenario("restack-carry-adopt-abort");
+    let (operation, mut journal, user) = commit_on_carried(&scenario);
+    let carried = parent_of(scenario.repo(), user);
+
+    let refused = run_abort(&scenario, &operation, &mut journal).unwrap_err();
+
+    assert_carried_refusal(refused, carried, user);
+    assert_nothing_reset(&scenario, &mut journal, &operation, user);
+    assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_adopted(&scenario, tip(scenario.repo(), BRANCH_B), user);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+struct CarriedOwner {
+    scenario: Scenario,
+    journal: RecordingJournal,
+    owner: StackOperation,
+    carried: Oid,
+    user: Oid,
+}
+
+fn carried_owner_paused(name: &str) -> CarriedOwner {
     let scenario = conflicted_tree_scenario(name);
     let mut journal = RecordingJournal::default();
     let operation = apply_conflicted(&scenario, &mut journal);
@@ -6937,37 +6973,43 @@ fn carried_owner_paused(name: &str) -> (Scenario, RecordingJournal, StackOperati
         file_at(scenario.repo(), tip(scenario.repo(), BRANCH_B), TRACKED_FILE),
         RESOLVED_CONTENT
     );
-    (scenario, journal, owner, user)
+    CarriedOwner { scenario, journal, owner, carried, user }
 }
 
-#[test]
-fn continue_keeps_the_adopted_commit_of_a_carried_branch_that_became_a_pause_owner() {
-    let (scenario, mut journal, owner, user) =
-        carried_owner_paused("restack-carried-owner-continue");
-    resolve_pause(&owner, BRANCH_D, HAND_MERGED_CONTENT);
+fn complete_carried_owner(fixture: &mut CarriedOwner) {
+    let CarriedOwner { scenario, journal, owner, user, .. } = fixture;
+    resolve_pause(owner, BRANCH_D, HAND_MERGED_CONTENT);
 
-    let completed = run_continue(&scenario, &owner, BRANCH_D, &mut journal).unwrap();
+    let completed = run_continue(scenario, owner, BRANCH_D, journal).unwrap();
 
     assert_eq!(completed.state, StackOperationState::Completed);
     let repo = scenario.repo();
     let d = tip(repo, BRANCH_D);
-    assert_ne!(d, user);
+    assert_ne!(d, *user);
     assert_eq!(file_at(repo, d, TRACKED_FILE), HAND_MERGED_CONTENT);
     let replayed = parent_of(repo, d);
     assert_eq!(parent_of(repo, replayed), tip(repo, BRANCH_B));
     assert_eq!(file_at(repo, replayed, &own_file(BRANCH_D)), BRANCH_D);
-    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+    assert_no_restack_residue(scenario, &[OPERATION_ID]);
 }
 
 #[test]
-fn abort_restores_a_carried_branch_that_became_a_pause_owner_after_a_commit() {
-    let (scenario, mut journal, owner, _) = carried_owner_paused("restack-carried-owner-abort");
+fn continue_keeps_the_adopted_commit_of_a_carried_branch_that_became_a_pause_owner() {
+    let mut fixture = carried_owner_paused("restack-carried-owner-continue");
 
-    let aborted = run_abort(&scenario, &owner, &mut journal).unwrap();
+    complete_carried_owner(&mut fixture);
+}
 
-    assert_eq!(aborted.state, StackOperationState::Aborted);
-    scenario.assert_refs_at_originals();
-    assert_no_restack_residue(&scenario, &[]);
+#[test]
+fn abort_refuses_to_discard_the_commit_of_a_carried_branch_that_became_a_pause_owner() {
+    let mut fixture = carried_owner_paused("restack-carried-owner-abort");
+    let CarriedOwner { scenario, journal, owner, carried, user } = &mut fixture;
+
+    let refused = run_abort(scenario, owner, journal).unwrap_err();
+
+    assert_carried_refusal(refused, *carried, *user);
+    assert_nothing_reset(scenario, journal, owner, *user);
+    complete_carried_owner(&mut fixture);
 }
 
 fn assert_skipped_owner_restores(scenario: &Scenario, skipped: &StackOperation) {
@@ -6983,12 +7025,15 @@ fn assert_skipped_owner_restores(scenario: &Scenario, skipped: &StackOperation) 
 }
 
 #[test]
-fn skip_returns_a_carried_pause_owner_with_an_adopted_commit_to_its_original() {
-    let (scenario, mut journal, owner, _) = carried_owner_paused("restack-carried-owner-skip");
+fn skip_refuses_to_discard_the_commit_of_a_carried_pause_owner() {
+    let mut fixture = carried_owner_paused("restack-carried-owner-skip");
+    let CarriedOwner { scenario, journal, owner, carried, user } = &mut fixture;
 
-    let skipped = run_skip(&scenario, &owner, BRANCH_D, &mut journal).unwrap();
+    let refused = run_skip(scenario, owner, BRANCH_D, journal).unwrap_err();
 
-    assert_skipped_owner_restores(&scenario, &skipped);
+    assert_carried_refusal(refused, *carried, *user);
+    assert_nothing_reset(scenario, journal, owner, *user);
+    complete_carried_owner(&mut fixture);
 }
 
 #[test]

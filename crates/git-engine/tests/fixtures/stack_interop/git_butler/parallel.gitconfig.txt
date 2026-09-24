@@ -1,1 +1,5 @@
 gitbutler.project.targetref refs/remotes/gb-local/main
+gitbutler.project.targetcommitid be678f998f9a728a93415a3812e0bed6042553ea
+gitbutler.project.pushremote gb-local
+gitbutler.project.portedmeta true
+remote.gb-local.url ../gb-local.git

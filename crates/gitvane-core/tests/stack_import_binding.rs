@@ -132,7 +132,7 @@ fn verified_provider_request_binds_imported_node() {
 }
 
 #[test]
-fn mismatched_or_ambiguous_requests_remain_unverified() {
+fn mismatched_requests_remain_unverified() {
     let mut wrong_number = request();
     wrong_number.number += 1;
     let mut wrong_branch = request();
@@ -157,7 +157,6 @@ fn mismatched_or_ambiguous_requests_remain_unverified() {
         vec![observation(wrong_target)],
         vec![observation(wrong_source)],
         vec![observation(wrong_repository)],
-        vec![observation(request()), observation(request())],
     ];
     assert!(cases.len() > 1);
     for observations in cases {
@@ -222,6 +221,25 @@ fn open_request_wins_over_earlier_closed_request() {
     let binding = plan.imported_stacks[0].nodes[0].provider_binding.as_ref().unwrap();
     assert_eq!(binding.change_request_number, REQUEST_NUMBER);
     assert_eq!(binding.state, shared_types::provider::ProviderRequestState::Open);
+}
+
+#[test]
+fn accounts_observing_one_request_bind_the_same_pr_deterministically() {
+    let mut preferred = observation(request());
+    preferred.account_id = "account-a".to_string();
+    let mut other = observation(request());
+    other.account_id = "account-z".to_string();
+    let orders = [vec![other.clone(), preferred.clone()], vec![preferred, other]];
+    assert!(!orders.is_empty());
+    for observations in orders {
+        assert!(!observations.is_empty());
+        let mut plan = plan();
+        let issues = bind_import_hints(&mut plan, &[hint()], &observations);
+        assert!(issues.is_empty());
+        let binding = plan.imported_stacks[0].nodes[0].provider_binding.as_ref().unwrap();
+        assert_eq!(binding.account_id, "account-a");
+        assert_eq!(binding.change_request_number, REQUEST_NUMBER);
+    }
 }
 
 #[test]

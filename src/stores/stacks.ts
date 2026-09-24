@@ -927,7 +927,7 @@ export const useStacksStore = defineStore('stacks', {
         }
         state.showHandoffNotice = true
         state.handoffTool = tool
-        state.unverifiedImportHintCount = result.data.unverifiedBindingHints.length
+        state.unverifiedImportHintCount = result.data.verificationIssues.length
         state.verificationIssues = result.data.verificationIssues
         state.importDetection = { kind: 'none' }
         state.importReoffered = false

@@ -825,8 +825,6 @@ pub fn confirm_stack_import_impl(
             }
         })
         .collect::<Vec<_>>();
-    let unverified_binding_hints =
-        verification_issues.iter().map(|issue| issue.hint.clone()).collect();
     for stack in &plan.imported_stacks {
         validated_stack(&workspace.repo_path, stack)?;
     }
@@ -845,7 +843,6 @@ pub fn confirm_stack_import_impl(
         imported_stacks: plan.imported_stacks,
         rewritten_stacks: plan.rewritten_existing_stacks,
         removed_stack_ids: plan.emptied_existing_stack_ids,
-        unverified_binding_hints,
         verification_issues,
     })
 }

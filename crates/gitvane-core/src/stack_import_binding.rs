@@ -219,9 +219,6 @@ pub fn bind_import_hints(
                 continue;
             }
             found_branches.push(node.branch_name.clone());
-            if node.provider_binding.is_some() {
-                continue;
-            }
             let parent = stack
                 .edges
                 .iter()
@@ -236,7 +233,7 @@ pub fn bind_import_hints(
             };
             let branch_name = node.branch_name.as_str();
             let tip_oid = node.tip_oid.as_str();
-            let matches: Vec<(&StackImportBindingHint, &StackImportProviderObservation)> =
+            let mut matches: Vec<(&StackImportBindingHint, &StackImportProviderObservation)> =
                 node_hints
                     .iter()
                     .copied()
@@ -262,6 +259,23 @@ pub fn bind_import_hints(
                         })
                     })
                     .collect();
+            matches.sort_by(|(_, left), (_, right)| {
+                (
+                    left.request.number,
+                    left.request.state != ChangeRequestState::Open,
+                    left.provider,
+                    left.account_id.as_str(),
+                    left.remote_repository_id.as_str(),
+                )
+                    .cmp(&(
+                        right.request.number,
+                        right.request.state != ChangeRequestState::Open,
+                        right.provider,
+                        right.account_id.as_str(),
+                        right.remote_repository_id.as_str(),
+                    ))
+            });
+            matches.dedup_by(|(_, left), (_, right)| left.request.number == right.request.number);
             let open: Vec<_> = matches
                 .iter()
                 .filter(|(_, observation)| observation.request.state == ChangeRequestState::Open)

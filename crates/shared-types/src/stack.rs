@@ -225,7 +225,6 @@ pub struct StackImportOutcome {
     pub imported_stacks: Vec<Stack>,
     pub rewritten_stacks: Vec<Stack>,
     pub removed_stack_ids: Vec<StackId>,
-    pub unverified_binding_hints: Vec<StackImportBindingHint>,
     pub verification_issues: Vec<StackImportVerificationIssue>,
 }
 

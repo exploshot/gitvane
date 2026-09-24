@@ -13,7 +13,7 @@ use shared_types::provider::{
 use tokio::sync::{oneshot, Mutex, Notify, OwnedMutexGuard};
 
 use super::code::{exchange_code, AuthorizationRequest, CallbackOutcome};
-use super::config::{wire_kind, OAuthClientConfig};
+use super::config::OAuthClientConfig;
 use super::device::{next_interval, poll_device_token, request_device_code, DevicePoll};
 use super::grant::GrantedToken;
 use super::pkce::{random_hex, ATTEMPT_ID_BYTES};
@@ -221,7 +221,7 @@ impl Attempt {
             record.expires_at.map(|deadline| seconds_as_u32(deadline.saturating_sub(now)));
         Ok(ProviderSignInStatus {
             attempt_id: self.id.as_str().to_owned(),
-            kind: wire_kind(self.kind),
+            kind: self.kind,
             state: record.state,
             verification_url: record.verification_url.clone(),
             user_code: record.user_code.clone(),

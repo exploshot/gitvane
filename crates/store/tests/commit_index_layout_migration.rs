@@ -2,6 +2,7 @@ use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, Tabl
 
 const V13: u32 = 13;
 const V14: u32 = 14;
+const GUI_CACHE_FILE: &str = "cache-gui.redb";
 const AFFECTED_TABLES: [&str; 4] = [
     "commit_index_v2",
     "commit_repo_index_meta_v2",
@@ -84,4 +85,54 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_layout_v1"))
         .expect("layout table");
     assert_eq!(rebuilt.len().expect("layout rows"), 0);
+}
+
+fn affected_tables(db: &Database) -> usize {
+    let write = db.begin_write().expect("write");
+    let count = write
+        .list_tables()
+        .expect("tables")
+        .filter(|table| AFFECTED_TABLES.contains(&table.name()))
+        .count();
+    write.commit().expect("commit");
+    count
+}
+
+fn schema_version(db: &Database) -> u32 {
+    db.begin_read()
+        .expect("read")
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .get(store::SCHEMA_VERSION_KEY)
+        .expect("version")
+        .expect("version row")
+        .value()
+}
+
+#[test]
+fn v13_gui_cache_reopened_after_adoption_is_migrated() {
+    let root = tempfile::tempdir().expect("root");
+    let sql = store::open_app_sql_store(root.path()).expect("sql");
+    drop(store::open_gui_cache_store(root.path(), &sql).expect("first launch"));
+    let path = root.path().join(GUI_CACHE_FILE);
+    let db = Database::open(&path).expect("cache");
+    let write = db.begin_write().expect("write");
+    write
+        .open_table(store::META_TABLE)
+        .expect("meta")
+        .insert(store::SCHEMA_VERSION_KEY, V13)
+        .expect("version");
+    write
+        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new(AFFECTED_TABLES[0]))
+        .expect("rows")
+        .insert((b"repo".as_slice(), 0), b"old".as_slice())
+        .expect("row");
+    write.commit().expect("commit");
+    assert_eq!(affected_tables(&db), 1);
+    assert_eq!(schema_version(&db), V13);
+    drop(db);
+
+    let db = store::open_gui_cache_store(root.path(), &sql).expect("reopen");
+    assert_eq!(schema_version(&db), V14);
+    assert_eq!(affected_tables(&db), 0);
 }

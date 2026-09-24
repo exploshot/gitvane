@@ -1,6 +1,5 @@
 use super::{render_table, sanitize};
-use shared_errors::Error;
-use workspace_runtime::reads::ReadResult;
+use shared_types::Worktree;
 
 const TITLE: &str = "Worktrees";
 const HEADERS: [&str; 4] = ["BRANCH", "HEAD", "STATUS", "PATH"];
@@ -10,14 +9,10 @@ const EMPTY: &str = "Worktrees\nNo worktrees.\n";
 const NO_STATUS: &str = "-";
 const LOCKED: &str = "locked";
 const PRUNABLE: &str = "prunable";
-const WRONG_RESULT: &str = "worktree view received a different read result";
 
-pub fn render(result: &ReadResult) -> Result<String, Error> {
-    let ReadResult::Worktrees(worktrees) = result else {
-        return Err(Error::Validation { reason: WRONG_RESULT.to_owned() });
-    };
+pub fn render(worktrees: &[Worktree]) -> String {
     let Some((first, rest)) = worktrees.split_first() else {
-        return Ok(EMPTY.to_owned());
+        return EMPTY.to_owned();
     };
     let mut ordered: Vec<_> = rest.iter().collect();
     ordered.sort_by(|left, right| {
@@ -42,5 +37,5 @@ pub fn render(result: &ReadResult) -> Result<String, Error> {
         };
         rows.push([sanitize(branch), sanitize(head), status, sanitize(&worktree.path)]);
     }
-    Ok(render_table(TITLE, HEADERS, rows))
+    render_table(TITLE, HEADERS, rows)
 }

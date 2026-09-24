@@ -1,0 +1,164 @@
+use serde::Serialize;
+use shared_errors::{Error, ErrorClass};
+use shared_types::remote_protocol::{RpcErrorResponse, RpcFailureCode};
+
+pub const SCHEMA_VERSION: u32 = 1;
+pub const EXIT_SUCCESS: u8 = 0;
+pub const EXIT_INTERNAL: u8 = 1;
+pub const EXIT_INVALID_INPUT: u8 = 2;
+pub const EXIT_NOT_FOUND: u8 = 3;
+pub const EXIT_REFUSED: u8 = 4;
+pub const EXIT_CONFLICT: u8 = 5;
+pub const EXIT_BUSY: u8 = 6;
+pub const EXIT_CREDENTIAL: u8 = 7;
+pub const EXIT_TRANSPORT: u8 = 8;
+const SERIALIZE_OPERATION: &str = "cli_json_serialize";
+const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
+
+pub fn exit_code(class: ErrorClass) -> u8 {
+    match class {
+        ErrorClass::Internal => EXIT_INTERNAL,
+        ErrorClass::InvalidInput => EXIT_INVALID_INPUT,
+        ErrorClass::NotFound => EXIT_NOT_FOUND,
+        ErrorClass::Refused => EXIT_REFUSED,
+        ErrorClass::Conflict => EXIT_CONFLICT,
+        ErrorClass::Busy => EXIT_BUSY,
+        ErrorClass::Credential => EXIT_CREDENTIAL,
+        ErrorClass::Transport => EXIT_TRANSPORT,
+    }
+}
+
+#[derive(Debug)]
+pub enum Failure {
+    Local(Error),
+    Remote { code: &'static str, class: ErrorClass, message: String },
+}
+
+impl From<Error> for Failure {
+    fn from(error: Error) -> Self {
+        Self::Local(error)
+    }
+}
+
+impl Failure {
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Local(error) => error.code(),
+            Self::Remote { code, .. } => code,
+        }
+    }
+
+    pub fn class(&self) -> ErrorClass {
+        match self {
+            Self::Local(error) => error.class(),
+            Self::Remote { class, .. } => *class,
+        }
+    }
+
+    pub fn message(&self) -> String {
+        match self {
+            Self::Local(error) => error.to_string(),
+            Self::Remote { message, .. } => message.clone(),
+        }
+    }
+
+    pub fn exit_code(&self) -> u8 {
+        exit_code(self.class())
+    }
+
+    pub fn from_rpc(failure: RpcErrorResponse) -> Self {
+        let error = failure.error;
+        if let (RpcFailureCode::WorktreeOccupiedByAgent, Some(refusal)) = (error.code, &error.data)
+        {
+            return Self::Local(Error::WorktreeOccupiedByAgent {
+                worktree_path: refusal.worktree.clone(),
+                owner: refusal.owner.clone(),
+                task_id: refusal.task_id.clone(),
+            });
+        }
+        let (code, class) = remote_code(error.code);
+        Self::Remote { code, class, message: error.message.as_str().to_owned() }
+    }
+}
+
+fn remote_code(code: RpcFailureCode) -> (&'static str, ErrorClass) {
+    match code {
+        RpcFailureCode::InvalidRequest => ("remote_invalid_request", ErrorClass::InvalidInput),
+        RpcFailureCode::MethodNotFound => ("remote_method_not_found", ErrorClass::InvalidInput),
+        RpcFailureCode::InvalidParameters => {
+            ("remote_invalid_parameters", ErrorClass::InvalidInput)
+        }
+        RpcFailureCode::ExecutionFailed => ("remote_execution_failed", ErrorClass::Internal),
+        RpcFailureCode::Unauthorized => ("remote_unauthorized", ErrorClass::Refused),
+        RpcFailureCode::OutcomeUnknown => ("remote_outcome_unknown", ErrorClass::Transport),
+        RpcFailureCode::WorktreeOccupiedByAgent => {
+            ("remote_worktree_occupied_by_agent", ErrorClass::Busy)
+        }
+        RpcFailureCode::HostCredentialUnavailable => {
+            ("remote_host_credential_unavailable", ErrorClass::Credential)
+        }
+    }
+}
+
+pub fn result_mismatch(command: &'static str) -> Failure {
+    Failure::Local(Error::Repo {
+        operation: RESULT_MISMATCH_OPERATION,
+        path: None,
+        detail: command.to_owned(),
+    })
+}
+
+#[derive(Debug)]
+pub struct Output {
+    pub command: &'static str,
+    pub result: serde_json::Value,
+    pub text: String,
+}
+
+impl Output {
+    pub fn new<T: Serialize>(
+        command: &'static str,
+        result: &T,
+        text: String,
+    ) -> Result<Self, Failure> {
+        Ok(Self { command, result: to_value(result)?, text })
+    }
+}
+
+pub fn to_value<T: Serialize>(value: &T) -> Result<serde_json::Value, Failure> {
+    serde_json::to_value(value).map_err(|error| Failure::Local(serialize_error(&error)))
+}
+
+fn serialize_error(error: &serde_json::Error) -> Error {
+    Error::Repo { operation: SERIALIZE_OPERATION, path: None, detail: error.to_string() }
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum Reply {
+    Success { schema_version: u32, command: &'static str, result: serde_json::Value },
+    Failure { schema_version: u32, code: &'static str, class: &'static str, message: String },
+}
+
+impl Reply {
+    pub fn success(output: &Output) -> Self {
+        Self::Success {
+            schema_version: SCHEMA_VERSION,
+            command: output.command,
+            result: output.result.clone(),
+        }
+    }
+
+    pub fn failure(failure: &Failure) -> Self {
+        Self::Failure {
+            schema_version: SCHEMA_VERSION,
+            code: failure.code(),
+            class: failure.class().as_str(),
+            message: failure.message(),
+        }
+    }
+
+    pub fn to_json(&self) -> Result<String, Error> {
+        serde_json::to_string(self).map_err(|error| serialize_error(&error))
+    }
+}

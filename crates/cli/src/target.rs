@@ -1,0 +1,271 @@
+use crate::reply::{result_mismatch, Failure};
+use crate::GlobalArgs;
+use agents::{LeaseService, SystemLeaseClock};
+use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
+use shared_errors::Error;
+use shared_types::remote_protocol::{
+    ClientHello, HandshakeNonce, ProtocolText, RemoteGrantId, RpcResponse, REMOTE_PROTOCOL_VERSION,
+};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tokio::net::UnixStream;
+use workspace_runtime::{
+    jobs::GitScheduler,
+    lease_gate::LeaseMutationAdmission,
+    mutations::{execute_guarded_mutation, MutationAdmission, MutationOperation, MutationResult},
+    reads::{execute_read, ReadOperation, ReadResult, ReadServices},
+    repository_operation::{RepositoryOperation, RepositoryResult},
+    repository_scope::{
+        repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
+    },
+    transport::{execute_guarded_transport, TransportOperation, TransportResult},
+};
+
+const LEASE_CAPACITY: usize = 1;
+const SOCKET_NAME: &str = "gitvane.sock";
+const TOKEN_NAME: &str = "token";
+const TOKEN_BYTES: usize = 32;
+const NONCE_BYTES: usize = 16;
+const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
+const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
+const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachable";
+const NONCE_OPERATION: &str = "cli_handshake_nonce";
+const REPOSITORY_UNREADABLE: &str = "repository directory is not accessible";
+const TOKEN_INVALID: &str = "daemon token must be exactly 32 bytes";
+const GRANT_MISSING: &str = "the daemon grants no repository with this label";
+const GRANT_AMBIGUOUS: &str = "the daemon grants several repositories with this label";
+const LOCAL_ONLY: &str = "this command runs only against a local repository";
+const MUTATION_COMMAND: &str = "mutation";
+const READ_COMMAND: &str = "read";
+const TRANSPORT_COMMAND: &str = "transport";
+
+type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
+
+pub enum Target {
+    Local(Local),
+    Remote(Remote),
+}
+
+pub struct Local {
+    scope: Arc<RepositoryScope>,
+    scheduler: GitScheduler,
+    services: ReadServices,
+    path: PathBuf,
+    gate: Arc<dyn MutationAdmission>,
+}
+
+pub struct Remote {
+    client: Client,
+    grant: RemoteGrantId,
+}
+
+impl Target {
+    pub async fn open(global: &GlobalArgs) -> Result<Self, Failure> {
+        match (&global.remote, &global.grant) {
+            (Some(runtime), Some(label)) => Ok(Self::Remote(Remote::open(runtime, label).await?)),
+            _ => Ok(Self::Local(Local::open(repository_directory(global)?)?)),
+        }
+    }
+
+    pub fn local(&self) -> Result<&Local, Failure> {
+        match self {
+            Self::Local(local) => Ok(local),
+            Self::Remote(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+        }
+    }
+
+    pub async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Failure> {
+        match self {
+            Self::Local(local) => local.read(operation).await,
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::Read(operation)).await? {
+                    RepositoryResult::Read(result) => Ok(result),
+                    _ => Err(result_mismatch(READ_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {
+        match self {
+            Self::Local(local) => local.mutate(operation).await,
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::Mutation(operation)).await? {
+                    RepositoryResult::Mutation(result) => Ok(result),
+                    _ => Err(result_mismatch(MUTATION_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub async fn transport(
+        &self,
+        operation: TransportOperation,
+    ) -> Result<TransportResult, Failure> {
+        match self {
+            Self::Local(local) => local.transport(operation).await,
+            Self::Remote(remote) => {
+                match remote.request(RepositoryOperation::Transport(operation)).await? {
+                    RepositoryResult::Transport(result) => Ok(result),
+                    _ => Err(result_mismatch(TRANSPORT_COMMAND)),
+                }
+            }
+        }
+    }
+
+    pub async fn close(self) -> Result<(), Failure> {
+        match self {
+            Self::Local(_) => Ok(()),
+            Self::Remote(remote) => Ok(remote.client.shutdown().await?),
+        }
+    }
+}
+
+fn repository_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {
+    match &global.repo {
+        Some(path) => Ok(path.clone()),
+        None => std::env::current_dir().map_err(|error| {
+            Failure::Local(Error::Repo {
+                operation: CURRENT_DIRECTORY_OPERATION,
+                path: None,
+                detail: error.to_string(),
+            })
+        }),
+    }
+}
+
+impl Local {
+    pub fn open(repository: PathBuf) -> Result<Self, Failure> {
+        let canonical = std::fs::canonicalize(&repository).map_err(|error| Error::Validation {
+            reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
+        })?;
+        let identity = repository_identity_from_directory(&canonical)?;
+        let scope = Arc::new(RepositoryScope::default());
+        scope.grant_repository_identity(identity, &canonical, GrantSource::HostConfiguration)?;
+        let leases = LeaseService::new(LEASE_CAPACITY, Arc::new(SystemLeaseClock::default()))
+            .map_err(|error| Error::Validation { reason: error.to_string() })?;
+        let gate = Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
+        let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
+        let services = ReadServices {
+            graph_cache: None,
+            graph_pages: Some(Arc::new(Mutex::new(pages))),
+            history_index: None,
+        };
+        Ok(Self { scope, scheduler: GitScheduler::default(), services, path: canonical, gate })
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    pub fn scope(&self) -> Arc<RepositoryScope> {
+        Arc::clone(&self.scope)
+    }
+
+    pub fn admission(&self) -> Result<Arc<RepositoryAdmission>, Failure> {
+        Ok(Arc::new(self.scope.admit(&self.path)?))
+    }
+
+    pub async fn read(&self, operation: ReadOperation) -> Result<ReadResult, Failure> {
+        Ok(execute_read(
+            self.scope(),
+            &self.scheduler,
+            self.services.clone(),
+            self.path.clone(),
+            operation,
+            None,
+        )
+        .await?)
+    }
+
+    pub async fn mutate(&self, operation: MutationOperation) -> Result<MutationResult, Failure> {
+        Ok(execute_guarded_mutation(
+            self.scope(),
+            &self.scheduler,
+            self.path.clone(),
+            operation,
+            None,
+            Arc::clone(&self.gate),
+        )
+        .await?)
+    }
+
+    pub async fn transport(
+        &self,
+        operation: TransportOperation,
+    ) -> Result<TransportResult, Failure> {
+        Ok(execute_guarded_transport(
+            self.scope(),
+            &self.scheduler,
+            self.path.clone(),
+            operation,
+            Arc::new(providers::OsCredentialSource),
+            None,
+            Arc::clone(&self.gate),
+        )
+        .await?)
+    }
+}
+
+impl Remote {
+    async fn open(runtime: &Path, label: &str) -> Result<Self, Failure> {
+        let secret = AuthSecret::from_bytes(read_token(&runtime.join(TOKEN_NAME))?);
+        let stream =
+            UnixStream::connect(runtime.join(SOCKET_NAME)).await.map_err(|_| daemon_error())?;
+        let client =
+            Client::connect_private_stream(stream, &secret, hello()?, TransportLimits::default())
+                .await?;
+        let mut matches = client
+            .repository_grants()
+            .repositories
+            .iter()
+            .filter(|entry| entry.label.as_str() == label)
+            .map(|entry| entry.grant_id.clone());
+        let grant = match (matches.next(), matches.next()) {
+            (Some(grant), None) => grant,
+            (None, _) => return Err(Error::Validation { reason: GRANT_MISSING.to_owned() }.into()),
+            (Some(_), Some(_)) => {
+                return Err(Error::Validation { reason: GRANT_AMBIGUOUS.to_owned() }.into())
+            }
+        };
+        Ok(Self { client, grant })
+    }
+
+    async fn request(&self, operation: RepositoryOperation) -> Result<RepositoryResult, Failure> {
+        match self.client.request(self.grant.clone(), operation).await? {
+            RpcResponse::Success(success) => Ok(success.result),
+            RpcResponse::Failure(failure) => Err(Failure::from_rpc(failure)),
+        }
+    }
+}
+
+fn read_token(path: &Path) -> Result<[u8; TOKEN_BYTES], Failure> {
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_to_end(&mut bytes))
+        .map_err(|_| daemon_error())?;
+    <[u8; TOKEN_BYTES]>::try_from(bytes.as_slice())
+        .map_err(|_| Failure::Local(Error::Validation { reason: TOKEN_INVALID.to_owned() }))
+}
+
+fn daemon_error() -> Failure {
+    Failure::Local(Error::RemoteTransport { reason: DAEMON_UNREACHABLE })
+}
+
+fn hello() -> Result<ClientHello, Failure> {
+    let mut bytes = [0; NONCE_BYTES];
+    getrandom::fill(&mut bytes).map_err(|error| {
+        Failure::Local(Error::Repo {
+            operation: NONCE_OPERATION,
+            path: None,
+            detail: error.to_string(),
+        })
+    })?;
+    let nonce: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(ClientHello {
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        client_nonce: HandshakeNonce::try_from(nonce)?,
+        client_version: ProtocolText::try_from(CLIENT_VERSION.to_owned())?,
+    })
+}

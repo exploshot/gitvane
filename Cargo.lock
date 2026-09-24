@@ -1925,11 +1925,19 @@ dependencies = [
 name = "gitvane-cli"
 version = "0.1.0"
 dependencies = [
+ "agents",
  "clap",
+ "getrandom 0.3.4",
+ "git-engine",
  "git2",
+ "gitvane-core",
+ "providers",
+ "providers-remote",
  "serde",
  "serde_json",
  "shared-errors",
+ "shared-types",
+ "store",
  "tempfile",
  "tokio",
  "unicode-width 0.2.2",

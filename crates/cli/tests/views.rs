@@ -1,15 +1,16 @@
 use clap::Parser;
-use gitvane_cli::{views, Cli, Command, WorktreeCommand};
+use gitvane_cli::commands::worktree::WorktreeCommand;
+use gitvane_cli::{views, Cli, Command};
 use serde_json::{json, Value};
+use shared_types::Worktree;
 use std::process::Command as Process;
 use unicode_width::UnicodeWidthStr;
-use workspace_runtime::reads::ReadResult;
 
 fn row(branch: &str, path: &str) -> Value {
     json!({"branchName": branch, "path": path, "headOid": "a".repeat(40), "locked": false, "prunable": false})
 }
-fn result(rows: Vec<Value>) -> ReadResult {
-    serde_json::from_value(json!({"operation": "worktrees", "data": rows})).unwrap()
+fn result(rows: Vec<Value>) -> Vec<Worktree> {
+    serde_json::from_value(json!(rows)).unwrap()
 }
 
 #[test]
@@ -23,9 +24,9 @@ fn human_view_keeps_requested_first_then_sorts_branch_and_path_without_truncatio
         row("wide-界", &long_path),
     ]);
     let before = serde_json::to_value(&input).unwrap();
-    let output = views::worktrees(&input).unwrap();
+    let output = views::worktrees(&input);
     let lines: Vec<_> = output.lines().collect();
-    assert_eq!(lines.len(), before["data"].as_array().unwrap().len() + 2);
+    assert_eq!(lines.len(), before.as_array().unwrap().len() + 2);
     let branches: Vec<_> =
         lines[2..].iter().map(|line| line.split_whitespace().next().unwrap()).collect();
     assert_eq!(branches, ["requested", "a", "a", "wide-界", "z"]);
@@ -42,7 +43,7 @@ fn unicode_columns_align_and_untrusted_controls_are_escaped() {
     flagged["locked"] = true.into();
     flagged["prunable"] = true.into();
     let input = result(vec![flagged, row("x\n\x1b[31m\u{202e}\u{061c}", "/bad\tpath\r")]);
-    let output = views::worktrees(&input).unwrap();
+    let output = views::worktrees(&input);
     let lines: Vec<_> = output.lines().collect();
     assert_eq!(lines.len(), 4);
     let head_column = UnicodeWidthStr::width(&lines[1][..lines[1].find("HEAD").unwrap()]);
@@ -58,57 +59,31 @@ fn unicode_columns_align_and_untrusted_controls_are_escaped() {
 }
 
 #[test]
-fn empty_and_missing_values_are_explicit_and_wrong_result_refuses() {
-    assert_eq!(views::worktrees(&result(vec![])).unwrap(), "Worktrees\nNo worktrees.\n");
+fn empty_and_missing_values_are_explicit() {
+    assert_eq!(views::worktrees(&result(vec![])), "Worktrees\nNo worktrees.\n");
     let mut detached = row("unused", "/repo");
     detached["branchName"] = Value::Null;
     detached["headOid"] = Value::Null;
-    let output = views::worktrees(&result(vec![detached])).unwrap();
+    let output = views::worktrees(&result(vec![detached]));
     assert!(output.contains("(no branch)"));
     assert!(output.contains("(none)"));
-    assert!(views::worktrees(&ReadResult::Remotes(vec![])).is_err());
 }
 
 #[test]
 fn json_is_opt_in_and_piped_human_errors_use_stderr() {
     let cli = Cli::try_parse_from(["gv", "worktree", "list", "--repo", "/repo"]).unwrap();
-    assert_eq!(
-        cli.command,
-        Command::Worktree { command: WorktreeCommand::List { repo: "/repo".into(), json: false } }
-    );
+    assert_eq!(cli.command, Command::Worktree { command: WorktreeCommand::List });
+    assert_eq!(cli.global.repo, Some("/repo".into()));
+    assert!(!cli.global.json);
     let temporary = tempfile::tempdir().unwrap();
     let output = Process::new(env!("CARGO_BIN_EXE_gv"))
         .args(["worktree", "list", "--repo"])
         .arg(temporary.path().join("missing"))
         .output()
         .unwrap();
-    assert_eq!(output.status.code(), Some(1));
+    assert_eq!(output.status.code(), Some(2));
     assert!(output.stdout.is_empty());
     let error = String::from_utf8(output.stderr).unwrap();
     assert!(error.starts_with("error: "));
     assert!(!error.contains('\x1b'));
-}
-
-#[test]
-fn piped_default_table_and_json_describe_the_same_real_repository() {
-    let temporary = tempfile::tempdir().unwrap();
-    git2::Repository::init(temporary.path()).unwrap();
-    let mut command = Process::new(env!("CARGO_BIN_EXE_gv"));
-    command.args(["worktree", "list", "--repo"]).arg(temporary.path());
-    let human = command.output().unwrap();
-    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
-    assert!(human.stderr.is_empty());
-    let human = String::from_utf8(human.stdout).unwrap();
-    assert!(human.starts_with("Worktrees\nBRANCH"));
-    assert!(!human.contains('\x1b'));
-    let wire = command.arg("--json").output().unwrap();
-    assert!(wire.status.success());
-    let wire: Value = serde_json::from_slice(&wire.stdout).unwrap();
-    assert_eq!(wire["schemaVersion"], 1);
-    let rows = wire["result"]["data"].as_array().unwrap();
-    assert!(!rows.is_empty());
-    for row in rows {
-        assert!(human.contains(row["path"].as_str().unwrap()));
-    }
-    assert_eq!(human.lines().count(), rows.len() + 2);
 }

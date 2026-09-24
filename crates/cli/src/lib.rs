@@ -1,114 +1,72 @@
+pub mod commands;
+pub mod reply;
+pub mod target;
 pub mod views;
 
-use clap::{Parser, Subcommand};
-use serde::Serialize;
+pub use commands::Command;
+pub use reply::{Failure, Output, Reply};
+pub use target::Target;
+
+use clap::{Args, Parser};
 use shared_errors::Error;
-use std::{path::PathBuf, sync::Arc};
-use workspace_runtime::{
-    jobs::GitScheduler,
-    reads::{execute_read, ReadOperation, ReadResult, ReadServices},
-    repository_scope::{repository_identity_from_directory, GrantSource, RepositoryScope},
-};
+use std::path::PathBuf;
 
 const ABOUT: &str = "Standalone GitVane repository operations";
-const WORKTREE_ABOUT: &str = "Inspect local worktrees";
-const LIST_ABOUT: &str = "List local worktrees without a GUI process";
-const REPO_HELP: &str = "Repository directory; authorizes this process only";
+const REPO_HELP: &str = "Repository directory; defaults to the current directory";
 const JSON_HELP: &str = "Emit a versioned JSON response";
-const EMPTY_REPOSITORY: &str = "repository directory must not be empty";
-const SCHEMA_VERSION: u32 = 1;
-const CANONICALIZE_OPERATION: &str = "cli_repository_canonicalize";
-const SERIALIZE_OPERATION: &str = "cli_json_serialize";
+const REMOTE_HELP: &str = "Private runtime directory of a running gitvane-daemon";
+const GRANT_HELP: &str = "Label of the daemon repository grant to target";
+const EMPTY_ARGUMENT: &str = "argument must not be empty";
 
 #[derive(Debug, Parser, PartialEq, Eq)]
 #[command(name = "gv", version, about = ABOUT, color = clap::ColorChoice::Never)]
 pub struct Cli {
+    #[command(flatten)]
+    pub global: GlobalArgs,
     #[command(subcommand)]
     pub command: Command,
 }
 
-#[derive(Debug, Subcommand, PartialEq, Eq)]
-pub enum Command {
-    #[command(about = WORKTREE_ABOUT)]
-    Worktree {
-        #[command(subcommand)]
-        command: WorktreeCommand,
-    },
+#[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
+pub struct GlobalArgs {
+    #[arg(
+        long,
+        global = true,
+        value_name = "DIRECTORY",
+        help = REPO_HELP,
+        value_parser = parse_path,
+        conflicts_with = "remote"
+    )]
+    pub repo: Option<PathBuf>,
+    #[arg(long, global = true, help = JSON_HELP)]
+    pub json: bool,
+    #[arg(
+        long,
+        global = true,
+        value_name = "RUNTIME_DIR",
+        help = REMOTE_HELP,
+        value_parser = parse_path,
+        requires = "grant"
+    )]
+    pub remote: Option<PathBuf>,
+    #[arg(
+        long,
+        global = true,
+        value_name = "LABEL",
+        help = GRANT_HELP,
+        value_parser = parse_text,
+        requires = "remote"
+    )]
+    pub grant: Option<String>,
 }
 
-#[derive(Debug, Subcommand, PartialEq, Eq)]
-pub enum WorktreeCommand {
-    #[command(about = LIST_ABOUT)]
-    List {
-        #[arg(long, value_name = "DIRECTORY", help = REPO_HELP, value_parser = parse_repository)]
-        repo: PathBuf,
-        #[arg(long, help = JSON_HELP)]
-        json: bool,
-    },
+pub fn parse_path(value: &str) -> Result<PathBuf, Error> {
+    Ok(PathBuf::from(parse_text(value)?))
 }
 
-fn parse_repository(value: &str) -> Result<PathBuf, Error> {
+pub fn parse_text(value: &str) -> Result<String, Error> {
     if value.is_empty() {
-        return Err(Error::Validation { reason: EMPTY_REPOSITORY.to_owned() });
+        return Err(Error::Validation { reason: EMPTY_ARGUMENT.to_owned() });
     }
-    Ok(PathBuf::from(value))
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum RefusalCode {
-    InvalidArguments,
-    RepositoryReadFailed,
-}
-
-#[derive(Debug, Serialize)]
-#[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
-pub enum Reply {
-    Success { schema_version: u32, result: Box<ReadResult> },
-    Failure { schema_version: u32, code: RefusalCode, message: String },
-}
-
-impl Reply {
-    pub fn succeeded(&self) -> bool {
-        matches!(self, Self::Success { .. })
-    }
-
-    pub fn to_json(&self) -> Result<String, Error> {
-        serde_json::to_string(self).map_err(|error| Error::Repo {
-            operation: SERIALIZE_OPERATION,
-            path: None,
-            detail: error.to_string(),
-        })
-    }
-}
-
-pub async fn worktree_list(repository: PathBuf) -> Result<ReadResult, Error> {
-    let canonical = std::fs::canonicalize(&repository).map_err(|error| Error::Repo {
-        operation: CANONICALIZE_OPERATION,
-        path: Some(repository),
-        detail: error.to_string(),
-    })?;
-    let identity = repository_identity_from_directory(&canonical)?;
-    let scope = Arc::new(RepositoryScope::default());
-    scope.grant_repository_identity(identity, &canonical, GrantSource::HostConfiguration)?;
-    execute_read(
-        scope,
-        &GitScheduler::default(),
-        ReadServices::default(),
-        canonical,
-        ReadOperation::Worktrees {},
-        None,
-    )
-    .await
-}
-
-pub async fn execute(repository: PathBuf) -> Reply {
-    match worktree_list(repository).await {
-        Ok(result) => Reply::Success { schema_version: SCHEMA_VERSION, result: Box::new(result) },
-        Err(error) => refusal(RefusalCode::RepositoryReadFailed, error),
-    }
-}
-
-pub fn refusal(code: RefusalCode, error: Error) -> Reply {
-    Reply::Failure { schema_version: SCHEMA_VERSION, code, message: error.to_string() }
+    Ok(value.to_owned())
 }

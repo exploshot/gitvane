@@ -1,5 +1,7 @@
+mod status;
 mod worktrees;
 
+pub use status::render as status;
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::render as worktrees;
 
@@ -29,7 +31,7 @@ pub fn error(message: &str) -> String {
     format!("{ERROR_PREFIX}{}\n", sanitize(message))
 }
 
-fn render_table<const C: usize>(
+pub fn render_table<const C: usize>(
     title: &str,
     headers: [&str; C],
     mut rows: Vec<[String; C]>,

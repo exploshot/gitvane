@@ -20,8 +20,8 @@ use crate::ipc::dispatch::{
 };
 use crate::provider_commands::ProviderService;
 use gitvane_core::repository_provider_links::{
-    partition_remote_identities, repository_display_name, resolve_forward_link,
-    resolve_reverse_link, resolve_review_tab_repository_impl as resolve_review_tab_store,
+    partition_remote_identities, resolve_forward_link, resolve_reverse_link,
+    resolve_review_tab_repository_impl as resolve_review_tab_store,
     RemoteBranchReviewProviderTarget, RemoteBranchReviewSnapshot,
     RemoteBranchReviewSnapshotOutcome, RemoteBranchReviewSource, RepositoryLinkDiscovery,
 };
@@ -45,10 +45,9 @@ pub async fn resolve_repository_provider_link(
                     return Err(Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
                 }
             };
-            let display_name = repository_display_name(&target)?;
             let remotes = git_engine::list_remotes(&target)?;
             let (identities, failures) = partition_remote_identities(&remotes);
-            Ok(RepositoryLinkDiscovery { canonical_git_dir, display_name, identities, failures })
+            Ok(RepositoryLinkDiscovery { canonical_git_dir, identities, failures })
         },
     )
     .await?;

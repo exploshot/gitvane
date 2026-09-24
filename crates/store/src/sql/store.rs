@@ -51,9 +51,11 @@ use crate::sql::types::{
     ReviewDraftState, StoredProviderKind,
 };
 
+#[cfg(feature = "test-fixtures")]
 const UPSERT_REPOSITORY_OPERATION: &str = "store_upsert_repository";
 const UPSERT_WORKTREE_OPERATION: &str = "store_upsert_worktree";
 const UPSERT_PROVIDER_ACCOUNT_OPERATION: &str = "store_upsert_provider_account";
+#[cfg(feature = "test-fixtures")]
 const UPSERT_PROVIDER_REPOSITORY_OPERATION: &str = "store_upsert_provider_repository";
 const PERSIST_REPOSITORY_PROVIDER_LINK_OPERATION: &str = "store_persist_repository_provider_link";
 const UPSERT_PULL_REQUEST_OPERATION: &str = "store_upsert_pull_request";
@@ -273,6 +275,7 @@ pub fn set_review_node_expanded(
     )
 }
 
+#[cfg(feature = "test-fixtures")]
 pub fn upsert_repository(
     connection: &mut SqliteConnection,
     record: &RepositoryRecord,
@@ -371,6 +374,7 @@ pub fn find_provider_account_by_natural_key(
     )
 }
 
+#[cfg(feature = "test-fixtures")]
 pub fn upsert_provider_repository(
     connection: &mut SqliteConnection,
     record: &ProviderRepositoryRecord,

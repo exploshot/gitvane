@@ -50,7 +50,7 @@ providers-remote = { workspace = true }
 gtk = { workspace = true }
 
 [dev-dependencies]
-store = { workspace = true, features = ["test-support"] }
+store = { workspace = true, features = ["test-support", "test-fixtures"] }
 tempfile = { workspace = true }
 sha2 = { workspace = true }
 syn = { workspace = true }

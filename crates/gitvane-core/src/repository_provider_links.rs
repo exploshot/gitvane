@@ -1,5 +1,4 @@
 use std::future::Future;
-use std::path::Path;
 use std::pin::Pin;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -12,8 +11,6 @@ use shared_types::{
     ResolveRemoteBranchReviewResolution, ReverseRepositoryLinkResolution, UnrecognizedRemote,
 };
 
-const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
-const UNNAMEABLE_REPOSITORY_PATH: &str = "repository path has no final component to name it";
 const CLOCK_OPERATION: &str = "repository_provider_link_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const REVERSE_LINK_OPERATION: &str = "resolve_reverse_repository_provider_link";
@@ -37,7 +34,6 @@ pub struct RemoteRepositoryIdentitySnapshot {
 #[derive(Debug, Clone, Serialize)]
 pub struct RepositoryLinkDiscovery {
     pub canonical_git_dir: String,
-    pub display_name: String,
     pub identities: Vec<RemoteRepositoryIdentitySnapshot>,
     pub failures: Vec<UnrecognizedRemote>,
 }
@@ -180,21 +176,11 @@ fn now_unix_seconds() -> shared_errors::Result<i64> {
         .map_err(|_| Error::Validation { reason: UNREPRESENTABLE_TIMESTAMP.to_string() })
 }
 
-pub fn repository_display_name(repo_path: &str) -> shared_errors::Result<String> {
-    let name = Path::new(repo_path).file_name().ok_or_else(|| Error::Validation {
-        reason: format!("{UNNAMEABLE_REPOSITORY_PATH}: {repo_path}"),
-    })?;
-    name.to_str()
-        .map(str::to_string)
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
-}
-
 // see NGG-344: the provider repository must already be cached; a git remote
 // alone cannot produce the provider's numeric remote_repository_id.
 pub async fn persist_forward_link(
     store: &store::SqlStore,
     canonical_git_dir: String,
-    display_name: String,
     provider_repository: store::ProviderRepositoryRecord,
     linked: LinkedProviderRepository,
 ) -> Result<ForwardRepositoryLinkResolution, Error> {
@@ -202,14 +188,17 @@ pub async fn persist_forward_link(
     let existing_repository =
         store.find_repository_by_canonical_git_dir(local_directory.clone()).await?;
     let repository = match existing_repository {
-        Some(record) => record,
+        Some(mut record) => {
+            record.display_name = provider_repository.display_name.clone();
+            record
+        }
         None => {
             let id = store::RecordId::generate()?;
             let last_opened_at = now_unix_seconds()?;
             store::RepositoryRecord {
                 id,
                 canonical_git_dir: local_directory,
-                display_name,
+                display_name: provider_repository.display_name.clone(),
                 last_opened_at,
                 pinned_rank: None,
             }
@@ -238,8 +227,7 @@ pub async fn resolve_forward_link(
     store: &store::SqlStore,
     discovery: RepositoryLinkDiscovery,
 ) -> Result<ForwardRepositoryLinkOutcome, Error> {
-    let RepositoryLinkDiscovery { canonical_git_dir, display_name, identities, failures } =
-        discovery;
+    let RepositoryLinkDiscovery { canonical_git_dir, identities, failures } = discovery;
     // see NGG-344: one unreadable remote reports alongside the resolution
     // instead of refusing an otherwise unambiguous link.
     if identities.is_empty() {
@@ -314,8 +302,7 @@ pub async fn resolve_forward_link(
     // candidate included, so an unverified folding never resolves silently.
     let resolution = if cached_matches.len() == 1 {
         let (provider_repository, linked) = cached_matches.remove(0);
-        persist_forward_link(store, canonical_git_dir, display_name, provider_repository, linked)
-            .await?
+        persist_forward_link(store, canonical_git_dir, provider_repository, linked).await?
     } else if cached_matches.is_empty() && candidates.len() == 1 {
         let (_, linked) = candidates.remove(0);
         ForwardRepositoryLinkResolution::Unverified { repository: linked }

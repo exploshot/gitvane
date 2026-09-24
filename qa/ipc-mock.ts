@@ -797,7 +797,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     snapshot: HEAD_SHA, indexedCount: commits.length, isComplete: true, totalCount: commits.length,
   }),
   get_commit_range: (): CommitRange => ({
-    snapshot: HEAD_SHA, start: 0, nodes: commits, layout: graphLayout, indexedCount: commits.length, isComplete: true,
+    snapshot: HEAD_SHA, start: 0, nodes: commits, layout: graphLayout, indexedCount: commits.length, isComplete: true, layoutPending: false,
   }),
   get_commit_position: (): null => null,
   get_commit_graph_page: (): GraphPage => ({

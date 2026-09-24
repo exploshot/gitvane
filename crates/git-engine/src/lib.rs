@@ -167,7 +167,8 @@ mod history_stream;
 mod history_topology;
 pub use history_stream::{
     capture_commit_history_snapshot, stream_commit_history, stream_commit_history_with_membership,
-    stream_commit_history_with_progress, stream_first_parent_history, CommitHistorySnapshot,
+    stream_commit_history_with_membership_ready, stream_commit_history_with_progress,
+    stream_first_parent_history, CommitHistorySnapshot,
 };
 
 mod watch_snapshot;

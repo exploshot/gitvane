@@ -87,6 +87,7 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
                 layout: git_engine::layout_commits(&[node(1), node(2)], None),
                 indexed_count: 2,
                 is_complete: true,
+                layout_pending: false,
             }),
         ),
         (
@@ -248,6 +249,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
                 layout: vec![],
                 indexed_count: 2,
                 is_complete: true,
+                layout_pending: false,
             }),
         ),
         (
@@ -259,6 +261,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
                 layout: vec![],
                 indexed_count: 2,
                 is_complete: true,
+                layout_pending: false,
             }),
         ),
     ];
@@ -266,6 +269,23 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
         bad.iter().map(|(request, result)| result.validate_indexed_history(request)).collect();
     assert_eq!(observed.len(), 4);
     assert!(observed.iter().all(Result::is_err));
+    let pending = ReadResult::CommitRange(CommitRange {
+        snapshot: "snapshot".into(),
+        start: 0,
+        nodes: vec![],
+        layout: vec![],
+        indexed_count: 2,
+        is_complete: false,
+        layout_pending: true,
+    });
+    pending
+        .validate_indexed_history(&ReadOperation::CommitRange {
+            snapshot: "snapshot".into(),
+            start: 0,
+            count: 2,
+            pinned_sha: Some(node(1).sha),
+        })
+        .expect("pending is a valid range state");
     let partial = ReadResult::CommitIndexStatus(HistoryIndexStatus {
         snapshot: "snapshot".into(),
         indexed_count: 1,
@@ -281,6 +301,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
         layout: vec![],
         indexed_count: 2,
         is_complete: false,
+        layout_pending: false,
     });
     empty
         .validate_indexed_history(&ReadOperation::CommitRange {
@@ -310,6 +331,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
             layout: vec![],
             indexed_count: 2,
             is_complete: true,
+            layout_pending: false,
         }),
     });
     assert!(matches!(

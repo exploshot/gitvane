@@ -219,8 +219,48 @@ where
 pub fn stream_commit_history_with_membership<C, P, E>(
     snapshot: &CommitHistorySnapshot,
     batch_size: usize,
+    checkpoint: C,
+    population_ready: P,
+    emit: E,
+) -> Result<u64, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    P: FnMut(u64) -> Result<(), Error>,
+    E: FnMut(u64, &[CommitNode], &dyn Fn(&str) -> Result<bool, Error>) -> Result<(), Error>,
+{
+    stream_commit_history_inner(snapshot, batch_size, checkpoint, population_ready, None, emit)
+}
+
+pub fn stream_commit_history_with_membership_ready<C, P, M, E>(
+    snapshot: &CommitHistorySnapshot,
+    batch_size: usize,
+    checkpoint: C,
+    population_ready: P,
+    mut membership_ready: M,
+    emit: E,
+) -> Result<u64, Error>
+where
+    C: FnMut() -> Result<(), Error>,
+    P: FnMut(u64) -> Result<(), Error>,
+    M: FnMut(HashSet<String>) -> Result<(), Error>,
+    E: FnMut(u64, &[CommitNode], &dyn Fn(&str) -> Result<bool, Error>) -> Result<(), Error>,
+{
+    stream_commit_history_inner(
+        snapshot,
+        batch_size,
+        checkpoint,
+        population_ready,
+        Some(&mut membership_ready),
+        emit,
+    )
+}
+
+fn stream_commit_history_inner<C, P, E>(
+    snapshot: &CommitHistorySnapshot,
+    batch_size: usize,
     mut checkpoint: C,
     mut population_ready: P,
+    mut membership_ready: Option<&mut dyn FnMut(HashSet<String>) -> Result<(), Error>>,
     mut emit: E,
 ) -> Result<u64, Error>
 where
@@ -301,6 +341,9 @@ where
         };
     let population = metadata.len();
     checkpoint()?;
+    if let Some(ready) = membership_ready.as_mut() {
+        ready(metadata.keys().map(Oid::to_string).collect())?;
+    }
     population_ready(population as u64)?;
     let mut ready = BinaryHeap::new();
     for (oid, entry) in &metadata {

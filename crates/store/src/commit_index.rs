@@ -35,6 +35,7 @@ const MAX_SNAPSHOT_BYTES: usize = 1_024;
 const MAX_REPOSITORY_BYTES: usize = 16_384;
 const PIN_KEY_BYTES: usize = 64;
 const PIN_ROW_KEY_BYTES: usize = PIN_KEY_BYTES + 8;
+const PIN_EVICTION_BATCH: usize = 256;
 
 fn failure(error: impl Display) -> Error {
     Error::Store {
@@ -545,6 +546,88 @@ pub fn get_pinned_layout_coverage(
     read_pin_coverage(&read, &key, &pin)
 }
 
+pub fn evict_pinned_layouts_except(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    current_pin: &str,
+    preferred_pin: Option<&str>,
+) -> Result<(), Error> {
+    let key = key(repo_id)?;
+    let current = pin_key(snapshot, current_pin)?;
+    let preferred = preferred_pin.map(|pin| pin_key(snapshot, pin)).transpose()?;
+    let empty: [u8; 0] = [];
+    let max_pin = [u8::MAX; PIN_KEY_BYTES];
+    let read = db.begin_read().map_err(failure)?;
+    let coverage = match read.open_table(PIN_COVERAGE) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(()),
+        Err(error) => return Err(failure(error)),
+    };
+    let stale = coverage
+        .range((key.as_slice(), empty.as_slice())..=(key.as_slice(), max_pin.as_slice()))
+        .map_err(failure)?
+        .filter_map(|record| match record {
+            Ok((coverage_key, _)) => {
+                let bytes = coverage_key.value().1;
+                let keep = bytes == current.as_slice()
+                    || preferred.as_ref().is_some_and(|pin| bytes == pin.as_slice());
+                (!keep).then(|| <[u8; PIN_KEY_BYTES]>::try_from(bytes).map_err(failure))
+            }
+            Err(error) => Some(Err(failure(error))),
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(coverage);
+    drop(read);
+    for stale_pin in stale {
+        loop {
+            let write = db.begin_write().map_err(failure)?;
+            let done;
+            {
+                let mut layouts = write.open_table(PIN_LAYOUT).map_err(failure)?;
+                let first = pin_row_key(&stale_pin, 0);
+                let last = pin_row_key(&stale_pin, u64::MAX);
+                let rows = layouts
+                    .range((key.as_slice(), first.as_slice())..=(key.as_slice(), last.as_slice()))
+                    .map_err(failure)?
+                    .take(PIN_EVICTION_BATCH)
+                    .map(|record| {
+                        record.map(|(row_key, _)| row_key.value().1.to_owned()).map_err(failure)
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                done = rows.len() < PIN_EVICTION_BATCH;
+                let mut removed_bytes = 0_u64;
+                for row in rows {
+                    let value = layouts
+                        .remove((key.as_slice(), row.as_slice()))
+                        .map_err(failure)?
+                        .ok_or_else(|| failure("pinned layout eviction row disappeared"))?;
+                    removed_bytes += value.value().len() as u64;
+                }
+                if done {
+                    let mut coverage = write.open_table(PIN_COVERAGE).map_err(failure)?;
+                    coverage.remove((key.as_slice(), stale_pin.as_slice())).map_err(failure)?;
+                }
+                let mut budgets = write.open_table(BYTES).map_err(failure)?;
+                let used = budgets
+                    .get(key.as_slice())
+                    .map_err(failure)?
+                    .ok_or_else(|| failure("commit index byte accounting missing"))?
+                    .value();
+                let remaining = used
+                    .checked_sub(removed_bytes)
+                    .ok_or_else(|| failure("commit index byte accounting underflow"))?;
+                budgets.insert(key.as_slice(), remaining).map_err(failure)?;
+            }
+            write.commit().map_err(failure)?;
+            if done {
+                break;
+            }
+        }
+    }
+    Ok(())
+}
+
 pub fn get_commit_index_status(
     db: &Database,
     repo_id: &str,
@@ -596,6 +679,7 @@ pub fn get_commit_range(
         layout: Vec::new(),
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
+        layout_pending: false,
     };
     let mut json_bytes = serde_json::to_vec(&envelope).map_err(failure)?.len();
     let mut limited = false;
@@ -654,6 +738,7 @@ pub fn get_commit_range(
         layout,
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
+        layout_pending: false,
     })
 }
 
@@ -666,8 +751,16 @@ pub fn get_commit_range_with_pin(
     pin: &str,
 ) -> Result<CommitRange, Error> {
     let key = key(repo_id)?;
-    let pin = pin_key(snapshot, pin)?;
+    let pin_key_bytes = pin_key(snapshot, pin)?;
     let mut range = get_commit_range(db, repo_id, snapshot, start, count)?;
+    if range.nodes.is_empty() {
+        return Ok(range);
+    }
+    let coverage = get_pinned_layout_coverage(db, repo_id, snapshot, pin)?;
+    let available = coverage.saturating_sub(start) as usize;
+    range.layout_pending = available < range.nodes.len();
+    range.nodes.truncate(available);
+    range.layout.truncate(available);
     if range.nodes.is_empty() {
         return Ok(range);
     }
@@ -685,14 +778,17 @@ pub fn get_commit_range_with_pin(
         MAX_METADATA_BYTES,
     )?;
     require_snapshot(&status, snapshot)?;
-    if end > read_pin_coverage(&read, &key, &pin)? {
-        return Err(failure("pinned layout is pending"));
+    if end > read_pin_coverage(&read, &key, &pin_key_bytes)? {
+        range.nodes.clear();
+        range.layout.clear();
+        range.layout_pending = true;
+        return Ok(range);
     }
     let layouts = read.open_table(PIN_LAYOUT).map_err(failure)?;
     let mut pinned = Vec::with_capacity(range.nodes.len());
     for (offset, node) in range.nodes.iter().enumerate() {
         let ordinal = start + offset as u64;
-        let row_key = pin_row_key(&pin, ordinal);
+        let row_key = pin_row_key(&pin_key_bytes, ordinal);
         let row: GraphLayoutRow = decode(
             layouts
                 .get((key.as_slice(), row_key.as_slice()))

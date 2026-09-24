@@ -12,6 +12,7 @@ export const INDEX_PREFETCH = 500
 export const INDEX_RANGE_LIMIT = 1024
 export const INDEX_RECOVERY_MS = 30_000
 export const INDEX_POLL_MS = 300
+export const INDEX_LAYOUT_POLL_MS = 100
 export const INDEX_TRACK_LIMIT = 4_000_000
 export const INDEX_ROW_HEIGHT = COMMIT_ROW_HEIGHT_PX
 
@@ -54,6 +55,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
   const snapshot = ref<string | null>(null)
   const statusError = ref<string | null>(null)
   const rangeError = ref<string | null>(null)
+  const layoutPending = ref(false)
   const error = computed(() => rangeError.value ?? statusError.value)
   let statusFailures = 0
   let generation = 0
@@ -96,9 +98,9 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     try {
       const result = await commands.getCommitRange(repo, token, first, count, pinnedSha.value)
       if (disposed || owned !== generation || token !== snapshot.value) return
-      if (result.status === 'error') { rangeError.value = result.error.message; return }
+      if (result.status === 'error') { layoutPending.value = false; rangeError.value = result.error.message; return }
       const range = result.data
-      if (range.snapshot !== token || range.start !== first || range.nodes.length === 0 || range.nodes.length > count || !isCommitNodeArray(range.nodes)
+      if (range.snapshot !== token || range.start !== first || (range.nodes.length === 0 && !range.layoutPending) || range.nodes.length > count || !isCommitNodeArray(range.nodes)
         || !Array.isArray(range.layout) || range.layout.length !== range.nodes.length
         || range.layout.some((row, offset) => row.sha !== range.nodes[offset]?.sha || !Number.isSafeInteger(row.lane) || row.lane < 0 || !Array.isArray(row.edges))) {
         rangeError.value = INDEX_COPY.invalidRange; return
@@ -111,16 +113,18 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       for (const key of nextLayout.keys()) if (!next.has(key)) nextLayout.delete(key)
       nodes.value = next
       layout.value = nextLayout
-      progressed = true
+      progressed = range.nodes.length > 0
+      layoutPending.value = range.layoutPending
       rangeError.value = null
     } catch (reason: unknown) {
-      if (owned === generation) rangeError.value = reason instanceof Error ? reason.message : INDEX_COPY.rangeUnavailable
+      if (owned === generation) { layoutPending.value = false; rangeError.value = reason instanceof Error ? reason.message : INDEX_COPY.rangeUnavailable }
     } finally {
       if (owned === generation) {
         busy = false
         if (rangeError.value !== null && rangeTimer === null) rangeTimer = setTimeout(() => { rangeTimer = null; schedule() }, INDEX_RECOVERY_MS)
+        else if (layoutPending.value && rangeTimer === null) rangeTimer = setTimeout(() => { rangeTimer = null; schedule() }, INDEX_LAYOUT_POLL_MS)
         if (token !== snapshot.value || desired.first !== viewportFirst || desired.count !== viewportCount
-          || (progressed && missingRange() !== null)) schedule()
+          || (progressed && !layoutPending.value && missingRange() !== null)) schedule()
       }
     }
   }
@@ -162,6 +166,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       statusError.value = null
       if (snapshot.value !== value.snapshot || (value.isComplete && !isComplete.value)) {
         nodes.value = new Map(); layout.value = new Map()
+        layoutPending.value = false
       }
       snapshot.value = value.snapshot
       totalCount.value = value.totalCount
@@ -184,7 +189,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
     timer = null; frame = null; busy = false
-    nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusFailures = 0
+    nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; layoutPending.value = false; statusFailures = 0
     desired = { first: 0, count: 60 }
     void status(generation, retryFailed)
   }
@@ -199,5 +204,5 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
   })
-  return { nodes, layout, indexedCount, totalCount, isComplete, snapshot, error, request, restart, retry }
+  return { nodes, layout, indexedCount, totalCount, isComplete, snapshot, error, layoutPending, request, restart, retry }
 }

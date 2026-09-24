@@ -1,7 +1,10 @@
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::{Duration, Instant};
 
 use shared_errors::{Error, Result};
@@ -25,6 +28,8 @@ const SCOPE_A: &str = "session-aaaaaaaaaaaa:";
 const LARGE_MESSAGE_BYTES: usize = 900 * 1024;
 const LARGE_HISTORY_NODES: usize = 150;
 const OLD_LAYOUT_CAP_BYTES: usize = 128 * 1024 * 1024;
+const PAUSED_INDEX_BATCH: usize = 256;
+const PAUSED_HISTORY_COMMITS: usize = PAUSED_INDEX_BATCH + 1;
 
 fn git(path: &Path, arguments: &[&str]) {
     let output = Command::new("git").arg("-C").arg(path).args(arguments).output().unwrap();
@@ -52,6 +57,9 @@ struct Fixture {
     scheduler: GitScheduler,
     services: ReadServices,
     events: Arc<Mutex<Vec<String>>>,
+    pause_requested: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
+    resume: Arc<AtomicBool>,
 }
 
 impl Fixture {
@@ -75,6 +83,12 @@ impl Fixture {
         let scheduler = GitScheduler::default();
         let events = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&events);
+        let pause_requested = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(false));
+        let resume = Arc::new(AtomicBool::new(false));
+        let callback_pause = Arc::clone(&pause_requested);
+        let callback_paused = Arc::clone(&paused);
+        let callback_resume = Arc::clone(&resume);
         let history = Arc::new(HistoryIndexService::new(
             Arc::new(store::open_in_memory().unwrap()),
             Arc::clone(&scope),
@@ -82,12 +96,31 @@ impl Fixture {
             tokio::runtime::Handle::current(),
             Arc::new(move |progress: workspace_runtime::history_index::IndexProgress| {
                 sink.lock().unwrap().push(progress.snapshot);
+                if callback_pause.load(Ordering::Acquire)
+                    && progress.indexed_count == PAUSED_INDEX_BATCH as u64
+                    && !progress.is_complete
+                {
+                    callback_paused.store(true, Ordering::Release);
+                    while !callback_resume.load(Ordering::Acquire) {
+                        std::thread::sleep(POLL);
+                    }
+                }
                 Ok(())
             }),
         ));
         let services =
             ReadServices { graph_cache: None, graph_pages: None, history_index: Some(history) };
-        Self { _root: root, path, scope, scheduler, services, events }
+        Self {
+            _root: root,
+            path,
+            scope,
+            scheduler,
+            services,
+            events,
+            pause_requested,
+            paused,
+            resume,
+        }
     }
 
     async fn read(&self, operation: ReadOperation) -> Result<workspace_runtime::reads::ReadResult> {
@@ -128,6 +161,14 @@ impl Fixture {
 
     fn history(&self) -> Arc<HistoryIndexService> {
         Arc::clone(self.services.history_index.as_ref().unwrap())
+    }
+}
+
+struct ResumeOnDrop(Arc<AtomicBool>);
+
+impl Drop for ResumeOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
     }
 }
 
@@ -186,16 +227,27 @@ async fn pin_change_relayouts_before_serving_any_chunk() {
         count,
         pinned_sha: Some(pin.clone()),
     };
-    assert!(fixture.read(operation(0, 6)).await.is_err());
+    let requested = fixture
+        .read(operation(0, 6))
+        .await
+        .expect("pending is a range result")
+        .into_commit_range()
+        .expect("pending range");
+    assert!(requested.layout_pending || requested.layout.len() == 6);
     let deadline = Instant::now() + SETTLE;
     let first = loop {
-        match fixture.read(operation(0, 6)).await {
-            Ok(result) => break result.into_commit_range().expect("first pinned chunk"),
-            Err(_) => {
-                assert!(Instant::now() < deadline, "pinned layout never completed");
-                tokio::time::sleep(POLL).await;
-            }
+        let range = fixture
+            .read(operation(0, 6))
+            .await
+            .expect("pinned range")
+            .into_commit_range()
+            .expect("first pinned chunk");
+        if range.layout.len() == 6 {
+            break range;
         }
+        assert!(range.layout_pending);
+        assert!(Instant::now() < deadline, "pinned layout never completed");
+        tokio::time::sleep(POLL).await;
     };
     let second = fixture
         .read(operation(6, 6))
@@ -207,6 +259,104 @@ async fn pin_change_relayouts_before_serving_any_chunk() {
     let expected = git_engine::layout_commits(&initial.nodes, Some(&pin));
     assert_eq!(expected.len(), COMMITS);
     assert_eq!(first.layout.into_iter().chain(second.layout).collect::<Vec<_>>(), expected);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn non_head_pin_rows_arrive_during_indexing_and_pin_change_keeps_the_history_walk() {
+    let fixture = Fixture::build();
+    for index in COMMITS..PAUSED_HISTORY_COMMITS {
+        git(&fixture.path, &["commit", "--allow-empty", "-m", &format!("commit {index}")]);
+    }
+    let release = ResumeOnDrop(Arc::clone(&fixture.resume));
+    fixture.pause_requested.store(true, Ordering::Release);
+    let started = fixture
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await
+        .expect("start")
+        .into_commit_index_status()
+        .expect("status");
+    let deadline = Instant::now() + SETTLE;
+    while !fixture.paused.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "first index batch did not arrive");
+        tokio::time::sleep(POLL).await;
+    }
+    let events_before = fixture.events.lock().expect("events").len();
+    assert!(events_before >= 2);
+    let pin = |steps: usize| {
+        let output = Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .args(["rev-parse", &format!("HEAD~{steps}")])
+            .output()
+            .expect("pin query");
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).expect("pin text").trim().to_owned()
+    };
+    let pins = [pin(5), pin(6)];
+    assert_eq!(pins.len(), 2);
+    let mut early = Vec::new();
+    for selected in &pins {
+        let operation = || ReadOperation::CommitRange {
+            snapshot: started.snapshot.clone(),
+            start: 0,
+            count: 8,
+            pinned_sha: Some(selected.clone()),
+        };
+        let first = fixture
+            .read(operation())
+            .await
+            .expect("pending read")
+            .into_commit_range()
+            .expect("pending payload");
+        assert!(first.layout_pending || first.layout.len() == 8);
+        let range = loop {
+            let range = fixture
+                .read(operation())
+                .await
+                .expect("progressive read")
+                .into_commit_range()
+                .expect("range payload");
+            if range.layout.len() == 8 {
+                break range;
+            }
+            assert!(range.layout_pending);
+            assert!(Instant::now() < deadline, "pin layout did not reach the first rows");
+            tokio::time::sleep(POLL).await;
+        };
+        assert_eq!(range.nodes.len(), 8);
+        early.push(range.layout);
+        let status = fixture
+            .read(ReadOperation::CommitIndexProgress { snapshot: started.snapshot.clone() })
+            .await
+            .expect("progress")
+            .into_commit_index_progress()
+            .expect("status");
+        assert_eq!(status.indexed_count, PAUSED_INDEX_BATCH as u64);
+        assert!(!status.is_complete);
+    }
+    assert_eq!(early.len(), pins.len());
+    assert_ne!(early[0], early[1]);
+    assert_eq!(fixture.events.lock().expect("events").len(), events_before);
+    release.0.store(true, Ordering::Release);
+    let completed = local_completed(&fixture, &started.snapshot).await;
+    assert_eq!(completed.indexed_count, PAUSED_HISTORY_COMMITS as u64);
+    let full = fixture
+        .read(ReadOperation::CommitRange {
+            snapshot: started.snapshot,
+            start: 0,
+            count: PAUSED_HISTORY_COMMITS as u32,
+            pinned_sha: None,
+        })
+        .await
+        .expect("full history")
+        .into_commit_range()
+        .expect("range");
+    assert_eq!(full.nodes.len(), PAUSED_HISTORY_COMMITS);
+    for (selected, observed) in pins.iter().zip(early) {
+        let expected = git_engine::layout_commits(&full.nodes, Some(selected));
+        assert_eq!(expected.len(), PAUSED_HISTORY_COMMITS);
+        assert_eq!(observed, expected[..8]);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -96,13 +96,15 @@ impl ReadResult {
             }
             (
                 Self::CommitRange(value),
-                ReadOperation::CommitRange { snapshot, start, count, .. },
+                ReadOperation::CommitRange { snapshot, start, count, pinned_sha },
             ) => {
                 let expected = value.indexed_count.saturating_sub(*start).min(u64::from(*count));
                 value.snapshot == *snapshot
                     && value.start == *start
                     && value.nodes.len() as u64 <= expected
-                    && (expected == 0) == value.nodes.is_empty()
+                    && (!value.layout_pending
+                        || (pinned_sha.is_some() && (value.nodes.len() as u64) < expected))
+                    && (expected == 0 || value.layout_pending || !value.nodes.is_empty())
                     && value
                         .nodes
                         .iter()

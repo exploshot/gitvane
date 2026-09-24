@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { computed, effectScope, nextTick, ref } from 'vue'
 
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
-import { INDEX_CACHE_LIMIT, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory, useIndexedScrollAnchor } from '@/composables/useIndexedHistory'
+import { INDEX_CACHE_LIMIT, INDEX_LAYOUT_POLL_MS, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT, logicalScroll, physicalScroll, pruneIndexCache, useIndexedHistory, useIndexedScrollAnchor } from '@/composables/useIndexedHistory'
 import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn() }))
@@ -34,6 +34,24 @@ it('evicts distant cached rows and preserves the visible prefetch neighborhood',
 })
 
 describe('indexed requests', () => {
+  it('shows pending layout as loading and promptly polls without an error', async () => {
+    commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'pending', indexedCount: 1, totalCount: 1, isComplete: true } })
+    commands.getCommitRange.mockResolvedValueOnce({ status: 'ok', data: { snapshot: 'pending', start: 0, indexedCount: 1, isComplete: true, nodes: [], layout: [], layoutPending: true } })
+      .mockResolvedValue({ status: 'ok', data: { snapshot: 'pending', start: 0, indexedCount: 1, isComplete: true, nodes: [childCommit], layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }], layoutPending: false } })
+    const scope = effectScope()
+    const history = scope.run(() => useIndexedHistory(ref('/repo'), ref('tab'), ref<GraphSeedFilter | null>(null), ref(childCommit.sha)))!
+    await vi.advanceTimersByTimeAsync(32)
+    expect(commands.getCommitRange).toHaveBeenCalledTimes(1)
+    expect(history.layoutPending.value).toBe(true)
+    expect(history.error.value).toBeNull()
+    expect(history.nodes.value.size).toBe(0)
+    await vi.advanceTimersByTimeAsync(INDEX_LAYOUT_POLL_MS + 32)
+    expect(commands.getCommitRange).toHaveBeenCalledTimes(2)
+    expect(history.layoutPending.value).toBe(false)
+    expect(history.nodes.value.size).toBe(1)
+    expect(history.error.value).toBeNull()
+    scope.stop()
+  })
   it('coalesces a full-track scrub and prioritizes visible rows before bounded prefetch', async () => {
     commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'one', indexedCount: 1_000_000, totalCount: null, isComplete: true } })
     commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: { snapshot, start, indexedCount: 1_000_000, isComplete: true, nodes: Array.from({ length: count }, () => childCommit), layout: Array.from({ length: count }, (_, row) => ({ sha: childCommit.sha, row, lane: 0, edges: [] })) } }))

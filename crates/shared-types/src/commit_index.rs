@@ -17,6 +17,7 @@ pub struct CommitRange {
     pub layout: Vec<GraphLayoutRow>,
     pub indexed_count: u64,
     pub is_complete: bool,
+    pub layout_pending: bool,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

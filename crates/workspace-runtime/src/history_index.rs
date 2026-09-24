@@ -1,9 +1,10 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, AtomicU64, Ordering},
     Arc, Mutex,
 };
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
@@ -13,6 +14,7 @@ use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndex
 const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
 const MAX_PIN_WORKERS: usize = 1;
+const PIN_COVERAGE_POLL: Duration = Duration::from_millis(25);
 const MAX_ENTRIES: usize = 16;
 const BATCH_SIZE: usize = 256;
 const GRANT_CHECK_INTERVAL: usize = 1_024;
@@ -72,6 +74,7 @@ impl HistoryAdmission {
 }
 async fn run_history_operation<F>(
     scheduler: &GitScheduler,
+    kind: GitOperationKind,
     admission: HistoryAdmission,
     operation: F,
 ) -> Result<()>
@@ -79,18 +82,13 @@ where
     F: FnOnce(&HistoryAdmission, &JobContext) -> Result<()> + Send + 'static,
 {
     scheduler
-        .run(
-            GitOperationKind::BackgroundRead,
-            Some(admission.admission.common().to_path_buf()),
-            None,
-            move |context| {
-                context.checkpoint()?;
-                admission.checkpoint()?;
-                operation(&admission, &context)?;
-                admission.checkpoint()?;
-                context.checkpoint()
-            },
-        )
+        .run(kind, Some(admission.admission.common().to_path_buf()), None, move |context| {
+            context.checkpoint()?;
+            admission.checkpoint()?;
+            operation(&admission, &context)?;
+            admission.checkpoint()?;
+            context.checkpoint()
+        })
         .await
 }
 
@@ -104,9 +102,16 @@ struct Entry {
     worker: Option<JoinHandle<()>>,
     total: Arc<AtomicU64>,
     failure: Arc<Mutex<Option<String>>>,
-    history: Arc<git_engine::CommitHistorySnapshot>,
+    membership: Arc<Mutex<Option<Arc<HashSet<String>>>>>,
     preferred_pin: Option<String>,
-    pin_workers: HashMap<String, JoinHandle<Result<()>>>,
+    requested_pin: Option<String>,
+    pin_failure: Option<(String, String)>,
+    pin_workers: HashMap<String, PinWorker>,
+}
+
+struct PinWorker {
+    cancel: Arc<AtomicBool>,
+    handle: JoinHandle<Result<()>>,
 }
 
 type LiveKey = (String, String);
@@ -159,17 +164,17 @@ fn owned_entry<'entries>(
 }
 
 fn join_pin_workers(entry: &mut Entry) -> Result<()> {
-    let mut panicked = false;
     for (_, worker) in entry.pin_workers.drain() {
-        if worker.join().is_err() {
-            panicked = true;
+        let finished = worker.handle.is_finished();
+        worker.cancel.store(true, Ordering::Release);
+        match worker.handle.join() {
+            Ok(Ok(())) => {}
+            Ok(Err(_)) if !finished => {}
+            Ok(Err(error)) => return Err(error),
+            Err(_) => return Err(invalid("pinned layout worker panicked")),
         }
     }
-    if panicked {
-        Err(invalid("pinned layout worker panicked"))
-    } else {
-        Ok(())
-    }
+    Ok(())
 }
 
 fn reclaim_history_tail(
@@ -195,11 +200,73 @@ fn reclaim_history_tail(
 
 struct PinLayoutJob {
     db: Arc<store::StoreHandle>,
-    history: Arc<git_engine::CommitHistorySnapshot>,
+    membership: Arc<Mutex<Option<Arc<HashSet<String>>>>>,
     key: String,
     token: String,
     pin: String,
     cancel: Arc<AtomicBool>,
+    pin_cancel: Arc<AtomicBool>,
+}
+
+fn pin_checkpoint(
+    job: &PinLayoutJob,
+    admission: &HistoryAdmission,
+    context: &JobContext,
+) -> Result<()> {
+    context.checkpoint()?;
+    admission.checkpoint()?;
+    if job.cancel.load(Ordering::Acquire) || job.pin_cancel.load(Ordering::Acquire) {
+        return Err(invalid(INDEX_STOPPED));
+    }
+    Ok(())
+}
+
+fn pin_membership(
+    job: &PinLayoutJob,
+    admission: &HistoryAdmission,
+    context: &JobContext,
+) -> Result<Arc<HashSet<String>>> {
+    loop {
+        pin_checkpoint(job, admission, context)?;
+        let ready = {
+            let membership =
+                job.membership.lock().map_err(|_| invalid("history membership lock poisoned"))?;
+            membership.as_ref().map(Arc::clone)
+        };
+        if let Some(members) = ready {
+            return Ok(members);
+        }
+        let status = store::get_commit_index_status(&job.db, &job.key)?
+            .ok_or_else(|| invalid("history metadata disappeared during pinned layout"))?;
+        if status.snapshot != job.token {
+            return Err(invalid("history changed during pinned layout"));
+        }
+        if status.is_complete {
+            let mut members = HashSet::new();
+            let mut start = 0;
+            while start < status.indexed_count {
+                pin_checkpoint(job, admission, context)?;
+                let range = store::get_commit_range(
+                    &job.db,
+                    &job.key,
+                    &job.token,
+                    start,
+                    BATCH_SIZE as u32,
+                )?;
+                if range.nodes.is_empty() {
+                    return Err(invalid("indexed membership row is missing"));
+                }
+                start += range.nodes.len() as u64;
+                members.extend(range.nodes.into_iter().map(|node| node.sha));
+            }
+            let members = Arc::new(members);
+            let mut slot =
+                job.membership.lock().map_err(|_| invalid("history membership lock poisoned"))?;
+            *slot = Some(Arc::clone(&members));
+            return Ok(members);
+        }
+        std::thread::sleep(PIN_COVERAGE_POLL);
+    }
 }
 
 fn reindex_pin(
@@ -207,62 +274,55 @@ fn reindex_pin(
     admission: &HistoryAdmission,
     context: &JobContext,
 ) -> Result<()> {
+    let members = pin_membership(job, admission, context)?;
     let resumed = store::get_pinned_layout_coverage(&job.db, &job.key, &job.token, &job.pin)?;
-    let mut layout: Option<git_engine::IncrementalGraphLayout> = None;
-    let count = git_engine::stream_commit_history_with_membership(
-        &job.history,
-        BATCH_SIZE,
-        || {
-            context.checkpoint()?;
-            admission.checkpoint()?;
-            if job.cancel.load(Ordering::Acquire) {
-                return Err(invalid(INDEX_STOPPED));
+    let mut layout = git_engine::IncrementalGraphLayout::with_pin(
+        members.contains(&job.pin).then_some(job.pin.as_str()),
+    );
+    let mut start = 0;
+    loop {
+        pin_checkpoint(job, admission, context)?;
+        let status = store::get_commit_index_status(&job.db, &job.key)?
+            .ok_or_else(|| invalid("history metadata disappeared during pinned layout"))?;
+        if status.snapshot != job.token {
+            return Err(invalid("history changed during pinned layout"));
+        }
+        if start >= status.indexed_count {
+            if status.is_complete {
+                break;
             }
-            Ok(())
-        },
-        |_| Ok(()),
-        |start, nodes, contains| {
-            context.checkpoint()?;
-            admission.checkpoint()?;
-            if job.cancel.load(Ordering::Acquire) {
-                return Err(invalid(INDEX_STOPPED));
-            }
-            if layout.is_none() {
-                layout = Some(git_engine::IncrementalGraphLayout::with_pin(
-                    contains(&job.pin)?.then_some(job.pin.as_str()),
-                ));
-            }
-            let current =
-                layout.as_mut().ok_or_else(|| invalid("pinned layout state is missing"))?;
-            let (rows, edges) = current.push_batch(start, nodes, contains)?;
-            let end = start
-                .checked_add(nodes.len() as u64)
-                .ok_or_else(|| invalid("pinned layout ordinal overflow"))?;
-            if end > resumed {
-                let offset = resumed.saturating_sub(start) as usize;
-                let edges = edges
-                    .into_iter()
-                    .filter(|(_, edge)| edge.parent_row as u64 >= resumed)
-                    .collect::<Vec<_>>();
-                store::append_pinned_layout(
-                    &job.db,
-                    &job.key,
-                    &job.token,
-                    &job.pin,
-                    start.max(resumed),
-                    &rows[offset..],
-                    &edges,
-                )?;
-            }
-            Ok(())
-        },
-    )?;
-    let status = store::get_commit_index_status(&job.db, &job.key)?
-        .ok_or_else(|| invalid("history metadata disappeared during pinned layout"))?;
-    if status.snapshot != job.token || status.indexed_count != count || !status.is_complete {
-        return Err(invalid("history changed during pinned layout"));
+            std::thread::sleep(PIN_COVERAGE_POLL);
+            continue;
+        }
+        let count = (status.indexed_count - start).min(BATCH_SIZE as u64) as u32;
+        let range = store::get_commit_range(&job.db, &job.key, &job.token, start, count)?;
+        if range.nodes.is_empty() {
+            return Err(invalid("indexed layout replay row is missing"));
+        }
+        let (rows, edges) =
+            layout.push_batch(start, &range.nodes, &|sha| Ok(members.contains(sha)))?;
+        let end = start
+            .checked_add(range.nodes.len() as u64)
+            .ok_or_else(|| invalid("pinned layout ordinal overflow"))?;
+        if end > resumed {
+            let offset = resumed.saturating_sub(start) as usize;
+            let edges = edges
+                .into_iter()
+                .filter(|(_, edge)| edge.parent_row as u64 >= resumed)
+                .collect::<Vec<_>>();
+            store::append_pinned_layout(
+                &job.db,
+                &job.key,
+                &job.token,
+                &job.pin,
+                start.max(resumed),
+                &rows[offset..],
+                &edges,
+            )?;
+        }
+        start = end;
     }
-    if store::get_pinned_layout_coverage(&job.db, &job.key, &job.token, &job.pin)? != count {
+    if store::get_pinned_layout_coverage(&job.db, &job.key, &job.token, &job.pin)? != start {
         return Err(invalid("pinned layout is incomplete"));
     }
     Ok(())
@@ -426,7 +486,15 @@ impl HistoryIndexService {
                 CommitIndexStatus { snapshot: token.clone(), indexed_count: 0, is_complete: false }
             }
         };
+        if let Some(pin) = preferred_pin.as_deref().filter(|_| status.indexed_count > 0) {
+            let active_pin = entries
+                .values()
+                .find(|entry| entry.store_key == store_key && entry.snapshot == token)
+                .and_then(|entry| entry.requested_pin.as_deref());
+            store::evict_pinned_layouts_except(&self.db, &store_key, &token, pin, active_pin)?;
+        }
         let total = Arc::new(AtomicU64::new(UNKNOWN_TOTAL));
+        let membership = Arc::new(Mutex::new(None));
         let initial_status = live_status(status.clone(), &total);
         let cancel = Arc::new(AtomicBool::new(false));
         let failure = Arc::new(Mutex::new(None));
@@ -440,8 +508,10 @@ impl HistoryIndexService {
             worker: None,
             total: Arc::clone(&total),
             failure: Arc::clone(&failure),
-            history: Arc::clone(&snapshot),
+            membership: Arc::clone(&membership),
             preferred_pin: preferred_pin.clone(),
+            requested_pin: preferred_pin.clone(),
+            pin_failure: None,
             pin_workers: HashMap::new(),
         };
         {
@@ -450,6 +520,7 @@ impl HistoryIndexService {
             let db = Arc::clone(&self.db);
             let progress = Arc::clone(&self.progress);
             let event_repo = entry.repo.clone();
+            let worker_membership = Arc::clone(&membership);
             let worker_key = store_key;
             let worker = std::thread::Builder::new()
                 .name("history-index".into())
@@ -500,109 +571,118 @@ impl HistoryIndexService {
                         let mut pinned_layout = preferred_pin
                             .as_deref()
                             .map(|pin| git_engine::IncrementalGraphLayout::with_pin(Some(pin)));
-                        let streamed_count = git_engine::stream_commit_history_with_membership(
-                            &snapshot,
-                            BATCH_SIZE,
-                            || {
-                                context.checkpoint()?;
-                                if cancel.load(Ordering::Acquire) {
-                                    return Err(invalid(INDEX_STOPPED));
-                                }
-                                if checkpoints
-                                    .fetch_add(1, Ordering::Relaxed)
-                                    .is_multiple_of(GRANT_CHECK_INTERVAL)
-                                {
-                                    admission.checkpoint()?;
-                                }
-                                Ok(())
-                            },
-                            |population| {
-                                admission.checkpoint()?;
-                                context.checkpoint()?;
-                                if cancel.load(Ordering::Acquire) {
-                                    return Err(invalid(INDEX_STOPPED));
-                                }
-                                total.store(population, Ordering::Release);
-                                progress(IndexProgress {
-                                    repo_path: event_repo.clone(),
-                                    snapshot: token.clone(),
-                                    indexed_count: resumed,
-                                    is_complete: false,
-                                    total_count: Some(population),
-                                })?;
-                                Ok(())
-                            },
-                            |start, nodes, contains| {
-                                admission.checkpoint()?;
-                                context.checkpoint()?;
-                                if cancel.load(Ordering::Acquire) {
-                                    return Err(invalid(INDEX_STOPPED));
-                                }
-                                let end = start
-                                    .checked_add(nodes.len() as u64)
-                                    .ok_or_else(|| invalid("history index ordinal overflow"))?;
-                                let (rows, resolved) = layout.push_batch(start, nodes, contains)?;
-                                let pinned = match pinned_layout.as_mut() {
-                                    Some(pinned) => {
-                                        Some(pinned.push_batch(start, nodes, contains)?)
+                        let streamed_count =
+                            git_engine::stream_commit_history_with_membership_ready(
+                                &snapshot,
+                                BATCH_SIZE,
+                                || {
+                                    context.checkpoint()?;
+                                    if cancel.load(Ordering::Acquire) {
+                                        return Err(invalid(INDEX_STOPPED));
                                     }
-                                    None => None,
-                                };
-                                let indexed = if end > resumed {
-                                    let offset = resumed.saturating_sub(start) as usize;
-                                    let base_edges = resolved
-                                        .into_iter()
-                                        .filter(|(_, edge)| edge.parent_row as u64 >= resumed)
-                                        .collect::<Vec<_>>();
-                                    Some(store::append_indexed_commits(
-                                        &db,
-                                        &worker_key,
-                                        &token,
-                                        start.max(resumed),
-                                        &nodes[offset..],
-                                        &rows[offset..],
-                                        &base_edges,
-                                    )?)
-                                } else {
-                                    None
-                                };
-                                if let (Some(pin), Some((pin_rows, pin_edges))) =
-                                    (preferred_pin.as_deref(), pinned)
-                                {
-                                    if end > preferred_coverage {
-                                        let offset =
-                                            preferred_coverage.saturating_sub(start) as usize;
-                                        let edges = pin_edges
+                                    if checkpoints
+                                        .fetch_add(1, Ordering::Relaxed)
+                                        .is_multiple_of(GRANT_CHECK_INTERVAL)
+                                    {
+                                        admission.checkpoint()?;
+                                    }
+                                    Ok(())
+                                },
+                                |population| {
+                                    admission.checkpoint()?;
+                                    context.checkpoint()?;
+                                    if cancel.load(Ordering::Acquire) {
+                                        return Err(invalid(INDEX_STOPPED));
+                                    }
+                                    total.store(population, Ordering::Release);
+                                    progress(IndexProgress {
+                                        repo_path: event_repo.clone(),
+                                        snapshot: token.clone(),
+                                        indexed_count: resumed,
+                                        is_complete: false,
+                                        total_count: Some(population),
+                                    })?;
+                                    Ok(())
+                                },
+                                |members| {
+                                    let mut slot = worker_membership
+                                        .lock()
+                                        .map_err(|_| invalid("history membership lock poisoned"))?;
+                                    *slot = Some(Arc::new(members));
+                                    Ok(())
+                                },
+                                |start, nodes, contains| {
+                                    admission.checkpoint()?;
+                                    context.checkpoint()?;
+                                    if cancel.load(Ordering::Acquire) {
+                                        return Err(invalid(INDEX_STOPPED));
+                                    }
+                                    let end = start
+                                        .checked_add(nodes.len() as u64)
+                                        .ok_or_else(|| invalid("history index ordinal overflow"))?;
+                                    let (rows, resolved) =
+                                        layout.push_batch(start, nodes, contains)?;
+                                    let pinned = match pinned_layout.as_mut() {
+                                        Some(pinned) => {
+                                            Some(pinned.push_batch(start, nodes, contains)?)
+                                        }
+                                        None => None,
+                                    };
+                                    let indexed = if end > resumed {
+                                        let offset = resumed.saturating_sub(start) as usize;
+                                        let base_edges = resolved
                                             .into_iter()
-                                            .filter(|(_, edge)| {
-                                                edge.parent_row as u64 >= preferred_coverage
-                                            })
+                                            .filter(|(_, edge)| edge.parent_row as u64 >= resumed)
                                             .collect::<Vec<_>>();
-                                        store::append_pinned_layout(
+                                        Some(store::append_indexed_commits(
                                             &db,
                                             &worker_key,
                                             &token,
-                                            pin,
-                                            start.max(preferred_coverage),
-                                            &pin_rows[offset..],
-                                            &edges,
-                                        )?;
+                                            start.max(resumed),
+                                            &nodes[offset..],
+                                            &rows[offset..],
+                                            &base_edges,
+                                        )?)
+                                    } else {
+                                        None
+                                    };
+                                    if let (Some(pin), Some((pin_rows, pin_edges))) =
+                                        (preferred_pin.as_deref(), pinned)
+                                    {
+                                        if end > preferred_coverage {
+                                            let offset =
+                                                preferred_coverage.saturating_sub(start) as usize;
+                                            let edges = pin_edges
+                                                .into_iter()
+                                                .filter(|(_, edge)| {
+                                                    edge.parent_row as u64 >= preferred_coverage
+                                                })
+                                                .collect::<Vec<_>>();
+                                            store::append_pinned_layout(
+                                                &db,
+                                                &worker_key,
+                                                &token,
+                                                pin,
+                                                start.max(preferred_coverage),
+                                                &pin_rows[offset..],
+                                                &edges,
+                                            )?;
+                                        }
                                     }
-                                }
-                                if let Some(status) = indexed {
-                                    progress(IndexProgress {
-                                        repo_path: event_repo.clone(),
-                                        snapshot: status.snapshot,
-                                        indexed_count: status.indexed_count,
-                                        is_complete: status.is_complete,
-                                        total_count: Some(total.load(Ordering::Acquire)),
-                                    })?;
-                                }
-                                admission.checkpoint()?;
-                                context.checkpoint()?;
-                                Ok(())
-                            },
-                        )?;
+                                    if let Some(status) = indexed {
+                                        progress(IndexProgress {
+                                            repo_path: event_repo.clone(),
+                                            snapshot: status.snapshot,
+                                            indexed_count: status.indexed_count,
+                                            is_complete: status.is_complete,
+                                            total_count: Some(total.load(Ordering::Acquire)),
+                                        })?;
+                                    }
+                                    admission.checkpoint()?;
+                                    context.checkpoint()?;
+                                    Ok(())
+                                },
+                            )?;
                         context.checkpoint()?;
                         admission.checkpoint()?;
                         if cancel.load(Ordering::Acquire) {
@@ -642,7 +722,12 @@ impl HistoryIndexService {
                         Ok(())
                     };
                     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        runtime.block_on(run_history_operation(&scheduler, admission, work))
+                        runtime.block_on(run_history_operation(
+                            &scheduler,
+                            GitOperationKind::BackgroundRead,
+                            admission,
+                            work,
+                        ))
                     }));
                     let error = match outcome {
                         Ok(Ok(())) => None,
@@ -719,6 +804,13 @@ impl HistoryIndexService {
             self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         self.validate(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
+        let shared_pin_worker = pinned_sha.is_some_and(|pin| {
+            entries.values().any(|other| {
+                other.canonical_repo == canonical_repo
+                    && other.snapshot == snapshot
+                    && other.pin_workers.get(pin).is_some_and(|worker| !worker.handle.is_finished())
+            })
+        });
         let entry = entries
             .values_mut()
             .find(|entry| {
@@ -736,43 +828,83 @@ impl HistoryIndexService {
         if entry.cancel.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));
         }
+        if let Some(pin) = pinned_sha.filter(|pin| entry.requested_pin.as_deref() != Some(*pin)) {
+            for worker in entry.pin_workers.values() {
+                worker.cancel.store(true, Ordering::Release);
+            }
+            for (_, worker) in entry.pin_workers.drain() {
+                match worker.handle.join() {
+                    Ok(Ok(())) | Ok(Err(_)) => {}
+                    Err(_) => return Err(invalid("pinned layout worker panicked")),
+                }
+            }
+            store::evict_pinned_layouts_except(
+                &self.db,
+                &entry.store_key,
+                snapshot,
+                pin,
+                entry.preferred_pin.as_deref(),
+            )?;
+            entry.requested_pin = Some(pin.to_owned());
+            entry.pin_failure = None;
+        }
         let range = match pinned_sha {
             None => store::get_commit_range(&self.db, &entry.store_key, snapshot, start, count)?,
             Some(pin) => {
+                if let Some((_, message)) =
+                    entry.pin_failure.as_ref().filter(|(failed_pin, _)| failed_pin.as_str() == pin)
+                {
+                    return Err(invalid(message.clone()));
+                }
                 let status = store::get_commit_index_status(&self.db, &entry.store_key)?
                     .ok_or_else(|| invalid("history snapshot metadata missing"))?;
                 if status.snapshot != snapshot {
                     return Err(invalid("history snapshot expired; reload history"));
                 }
-                let covered =
+                let mut covered =
                     store::get_pinned_layout_coverage(&self.db, &entry.store_key, snapshot, pin)?;
-                if status.is_complete && covered < status.indexed_count {
-                    if let Some(worker) = entry.pin_workers.get(pin) {
-                        if worker.is_finished() {
-                            let worker = entry
-                                .pin_workers
-                                .remove(pin)
-                                .ok_or_else(|| invalid("pinned layout worker disappeared"))?;
-                            worker
-                                .join()
-                                .map_err(|_| invalid("pinned layout worker panicked"))??;
+                if entry.pin_workers.get(pin).is_some_and(|worker| worker.handle.is_finished()) {
+                    let worker = entry
+                        .pin_workers
+                        .remove(pin)
+                        .ok_or_else(|| invalid("pinned layout worker disappeared"))?;
+                    match worker.handle.join() {
+                        Ok(Ok(())) => {}
+                        Ok(Err(error)) => {
+                            let message = error.to_string();
+                            entry.pin_failure = Some((pin.to_owned(), message.clone()));
+                            return Err(invalid(message));
                         }
-                    } else if entry.preferred_pin.as_deref() != Some(pin) {
+                        Err(_) => return Err(invalid("pinned layout worker panicked")),
+                    }
+                    covered = store::get_pinned_layout_coverage(
+                        &self.db,
+                        &entry.store_key,
+                        snapshot,
+                        pin,
+                    )?;
+                }
+                if covered < status.indexed_count {
+                    let head_running = entry.preferred_pin.as_deref() == Some(pin)
+                        && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished());
+                    if !head_running && !shared_pin_worker && !entry.pin_workers.contains_key(pin) {
                         let active = entry
                             .pin_workers
                             .values()
-                            .filter(|worker| !worker.is_finished())
+                            .filter(|worker| !worker.handle.is_finished())
                             .count();
                         if active >= MAX_PIN_WORKERS {
-                            return Err(invalid("pinned layout workers are busy; retry shortly"));
+                            return Err(invalid("pinned layout worker capacity exceeded"));
                         }
+                        let pin_cancel = Arc::new(AtomicBool::new(false));
                         let job = PinLayoutJob {
                             db: Arc::clone(&self.db),
-                            history: Arc::clone(&entry.history),
+                            membership: Arc::clone(&entry.membership),
                             key: entry.store_key.clone(),
                             token: entry.snapshot.clone(),
                             pin: pin.to_owned(),
                             cancel: Arc::clone(&entry.cancel),
+                            pin_cancel: Arc::clone(&pin_cancel),
                         };
                         let scheduler = self.scheduler.clone();
                         let runtime = self.runtime.clone();
@@ -782,14 +914,17 @@ impl HistoryIndexService {
                             .spawn(move || {
                                 runtime.block_on(run_history_operation(
                                     &scheduler,
+                                    GitOperationKind::HeavyRead,
                                     authority,
                                     move |admission, context| reindex_pin(&job, admission, context),
                                 ))
                             })
                             .map_err(|error| invalid(error.to_string()))?;
-                        entry.pin_workers.insert(pin.to_owned(), worker);
+                        entry.pin_workers.insert(
+                            pin.to_owned(),
+                            PinWorker { cancel: pin_cancel, handle: worker },
+                        );
                     }
-                    return Err(invalid("pinned layout is pending"));
                 }
                 store::get_commit_range_with_pin(
                     &self.db,
@@ -887,11 +1022,11 @@ impl HistoryIndexService {
         for mut entry in stopped {
             if let Some(worker) = entry.worker.take() {
                 if worker.join().is_err() {
-                    failures.push("history worker panicked during owner shutdown");
+                    failures.push("history worker panicked during owner shutdown".to_owned());
                 }
             }
-            if join_pin_workers(&mut entry).is_err() {
-                failures.push("pinned layout worker panicked during owner shutdown");
+            if let Err(error) = join_pin_workers(&mut entry) {
+                failures.push(error.to_string());
             }
         }
         if failures.is_empty() {
@@ -909,7 +1044,7 @@ impl HistoryIndexService {
         let entries = match self.entries.lock() {
             Ok(mut entries) => std::mem::take(&mut *entries),
             Err(poisoned) => {
-                failures.push("history index lock poisoned");
+                failures.push("history index lock poisoned".to_owned());
                 std::mem::take(&mut *poisoned.into_inner())
             }
         };
@@ -919,11 +1054,11 @@ impl HistoryIndexService {
         for (_, mut entry) in entries {
             if let Some(worker) = entry.worker.take() {
                 if worker.join().is_err() {
-                    failures.push("history worker panicked during shutdown");
+                    failures.push("history worker panicked during shutdown".to_owned());
                 }
             }
-            if join_pin_workers(&mut entry).is_err() {
-                failures.push("pinned layout worker panicked during shutdown");
+            if let Err(error) = join_pin_workers(&mut entry) {
+                failures.push(error.to_string());
             }
         }
         if failures.is_empty() {

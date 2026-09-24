@@ -39,6 +39,84 @@ fn node(index: usize) -> CommitNode {
 }
 
 #[test]
+fn pending_pinned_ranges_and_pin_eviction_preserve_the_current_layout() {
+    use redb::{ReadableTableMetadata, TableDefinition};
+    use sha2::Digest;
+    let directory = tempfile::tempdir().expect("directory");
+    let db = redb::Database::create(directory.path().join("index.redb")).expect("db");
+    let nodes: Vec<_> = (0..4).map(node).collect();
+    assert_eq!(nodes.len(), 4);
+    begin_commit_index(&db, "repo", "snapshot").expect("begin");
+    append_indexed_commits(&db, "repo", "snapshot", 0, &nodes).expect("append");
+    let pins = [&nodes[0].sha, &nodes[1].sha, &nodes[2].sha];
+    assert_eq!(pins.len(), 3);
+    let pending = store::get_commit_range_with_pin(&db, "repo", "snapshot", 0, 2, pins[0])
+        .expect("pending range");
+    assert!(pending.indexed_count > 0);
+    assert!(pending.layout_pending);
+    assert!(pending.nodes.is_empty());
+    for pin in pins {
+        let layouts = nodes
+            .iter()
+            .enumerate()
+            .map(|(row, node)| shared_types::GraphLayoutRow {
+                sha: node.sha.clone(),
+                row,
+                lane: 0,
+                edges: Vec::new(),
+            })
+            .collect::<Vec<_>>();
+        if pin == pins[0] {
+            store::append_pinned_layout(&db, "repo", "snapshot", pin, 0, &layouts[..2], &[])
+                .expect("first pinned batch");
+            let partial = store::get_commit_range_with_pin(&db, "repo", "snapshot", 0, 4, pin)
+                .expect("partial pinned range");
+            assert_eq!(partial.nodes.len(), 2);
+            assert!(partial.layout_pending);
+            store::append_pinned_layout(&db, "repo", "snapshot", pin, 2, &layouts[2..], &[])
+                .expect("second pinned batch");
+        } else {
+            store::append_pinned_layout(&db, "repo", "snapshot", pin, 0, &layouts, &[])
+                .expect("pinned layout");
+        }
+    }
+    let digest = sha2::Sha256::digest(b"repo");
+    let bytes_before = {
+        let read = db.begin_read().expect("read before eviction");
+        let budgets = read
+            .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v2"))
+            .expect("budgets");
+        let used = budgets.get(&digest[..]).expect("used").expect("entry").value();
+        used
+    };
+    store::evict_pinned_layouts_except(&db, "repo", "snapshot", pins[2], Some(pins[0]))
+        .expect("evict old pin");
+    assert_eq!(
+        store::get_pinned_layout_coverage(&db, "repo", "snapshot", pins[1]).expect("old coverage"),
+        0
+    );
+    assert_eq!(
+        store::get_pinned_layout_coverage(&db, "repo", "snapshot", pins[2])
+            .expect("current coverage"),
+        nodes.len() as u64
+    );
+    let current = store::get_commit_range_with_pin(&db, "repo", "snapshot", 0, 2, pins[2])
+        .expect("current range");
+    assert_eq!(current.nodes.len(), 2);
+    assert!(!current.layout_pending);
+    let read = db.begin_read().expect("read");
+    let layouts = read
+        .open_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new("commit_index_pin_layout_v1"))
+        .expect("layouts");
+    assert_eq!(layouts.len().expect("layout count"), (nodes.len() * 2) as u64);
+    let budgets = read
+        .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v2"))
+        .expect("budgets");
+    let bytes_after = budgets.get(&digest[..]).expect("used").expect("entry").value();
+    assert!(bytes_after < bytes_before);
+}
+
+#[test]
 fn ranges_are_nonempty_ordered_and_repository_isolated() {
     let directory = tempfile::tempdir().expect("directory");
     let db = redb::Database::create(directory.path().join("index.redb")).expect("db");

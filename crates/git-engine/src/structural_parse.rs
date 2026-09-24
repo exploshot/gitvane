@@ -14,6 +14,7 @@ const MAX_STRUCTURAL_PARSE_DURATION: Duration = Duration::from_secs(2);
 const SCRIPT_OPEN: &str = "<script";
 const SCRIPT_CLOSE: &str = "</script>";
 const TEMPLATE_OPEN: &str = "<template>";
+const TEMPLATE_OPEN_PREFIX: &str = "<template";
 const TEMPLATE_CLOSE: &str = "</template>";
 const STYLE_OPEN: &str = "<style>";
 const STYLE_CLOSE: &str = "</style>";
@@ -407,15 +408,48 @@ fn vue_script_span(source: &str) -> Option<(Range<usize>, StructuralLanguage)> {
 
 fn find_vue_close_tag(source: &str, close_tag: &str, comments_are_markup: bool) -> Option<usize> {
     let mut position = 0;
+    let mut nested_templates = 0;
     while let Some(relative) = source[position..].find('<') {
         position += relative;
         if comments_are_markup && source[position..].starts_with("<!--") {
             let comment_end = position + "<!--".len();
             position = comment_end + source[comment_end..].find("-->")? + "-->".len();
         } else if source[position..].starts_with(close_tag) {
-            return Some(position);
+            if nested_templates == 0 {
+                return Some(position);
+            }
+            nested_templates -= 1;
+            position += close_tag.len();
+        } else if comments_are_markup
+            && source[position..].starts_with(TEMPLATE_OPEN_PREFIX)
+            && source
+                .as_bytes()
+                .get(position + TEMPLATE_OPEN_PREFIX.len())
+                .is_some_and(|byte| byte.is_ascii_whitespace() || matches!(*byte, b'>' | b'/'))
+        {
+            let (open_end, self_closing) = find_vue_template_open_end(&source[position..])?;
+            if !self_closing {
+                nested_templates += 1;
+            }
+            position += open_end;
         } else {
             position += 1;
+        }
+    }
+    None
+}
+
+fn find_vue_template_open_end(source: &str) -> Option<(usize, bool)> {
+    let mut quote = None;
+    for (index, byte) in source.bytes().enumerate().skip(TEMPLATE_OPEN_PREFIX.len()) {
+        match quote {
+            Some(delimiter) if byte == delimiter => quote = None,
+            Some(_) => {}
+            None => match byte {
+                b'\'' | b'"' => quote = Some(byte),
+                b'>' => return Some((index + 1, source[..index].trim_end().ends_with('/'))),
+                _ => {}
+            },
         }
     }
     None

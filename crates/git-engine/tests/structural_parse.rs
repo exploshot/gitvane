@@ -240,6 +240,34 @@ fn vue_template_comment_does_not_end_the_template() {
 }
 
 #[test]
+fn vue_template_with_two_nested_template_levels_parses() {
+    let source = br#"<template><div><template v-if="a > b"><template v-for="x in xs"><span>{{ x }}</span></template></template><template data="a > b" /><template-card /></div></template><script>const x = 1;</script>"#;
+    let StructuralParseOutcome::Parsed(triplet) = parsed("module.vue", source) else {
+        panic!("nested Vue templates declined");
+    };
+    assert_eq!(&triplet.base.source[triplet.base.parse_span], b"const x = 1;");
+}
+
+#[test]
+fn vue_nested_template_comment_does_not_close_the_template() {
+    let source = b"<template><template v-if=\"ok\"><!-- </template> --><span>ok</span></template></template><script>const x = 1;</script>";
+    let StructuralParseOutcome::Parsed(triplet) = parsed("module.vue", source) else {
+        panic!("nested Vue template comment obscured the actual close tag");
+    };
+    assert_eq!(&triplet.base.source[triplet.base.parse_span], b"const x = 1;");
+}
+
+#[test]
+fn vue_unbalanced_nested_template_declines() {
+    let source =
+        b"<template><template v-if=\"ok\"><span>ok</span></template><script>const x = 1;</script>";
+    let StructuralParseOutcome::Declined(decline) = parsed("module.vue", source) else {
+        panic!("unbalanced nested Vue template accepted");
+    };
+    assert_eq!(decline.reason, StructuralDeclineReason::VueBoundary);
+}
+
+#[test]
 fn vue_raw_text_comment_marker_does_not_hide_closing_tags() {
     let source =
         b"<style>p::before { content: \"<!--\"; }</style><script>const marker = \"<!--\";</script>";

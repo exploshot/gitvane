@@ -11,9 +11,17 @@ pub enum BranchIntegrationOperation {
 pub enum BranchIntegrationBlockReason {
     InvalidPair,
     Empty,
-    CheckedOutElsewhere { branch_ref: String, path: String },
-    DirtyTarget { path: String },
-    DirtySource { path: String },
+    CheckedOutElsewhere {
+        #[serde(rename = "branchRef")]
+        branch_ref: String,
+        path: String,
+    },
+    DirtyTarget {
+        path: String,
+    },
+    DirtySource {
+        path: String,
+    },
     MergeCommitReplay,
     RebaseCommitLimit,
 }
@@ -63,23 +71,34 @@ pub struct BranchIntegrationSession {
 pub enum BranchIntegrationOutcome {
     Applied {
         operation: BranchIntegrationOperation,
+        #[serde(rename = "branchRef")]
         branch_ref: String,
+        #[serde(rename = "previousOid")]
         previous_oid: String,
+        #[serde(rename = "resultOid")]
         result_oid: String,
+        #[serde(rename = "movedCommits")]
         moved_commits: u32,
+        #[serde(rename = "movedCommitIds")]
         moved_commit_ids: Vec<String>,
+        #[serde(rename = "undoRef")]
         undo_ref: String,
     },
     Conflicted {
         operation: BranchIntegrationOperation,
+        #[serde(rename = "worktreePath")]
         worktree_path: String,
+        #[serde(rename = "sourceWorktreePath")]
         source_worktree_path: Option<String>,
         pause: Option<crate::RebasePause>,
         paths: Vec<String>,
     },
     Undone {
+        #[serde(rename = "branchRef")]
         branch_ref: String,
+        #[serde(rename = "previousOid")]
         previous_oid: String,
+        #[serde(rename = "resultOid")]
         result_oid: String,
     },
 }

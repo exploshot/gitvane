@@ -8,8 +8,8 @@ use store::{StackProviderBindingDetails, StoredProviderKind, StoredProviderReque
 
 use crate::sql_support::{
     added_names, apply_next_migration, catalog, open_before_durable, open_in, revert_after,
-    revert_through, scratch, seeded_oid, stack, stack_edge, stack_import_record, stack_node,
-    stack_operation, user_table_names, STACK_REPOSITORY_IDENTITY,
+    revert_through, scratch, seed_historical_stack, seeded_oid, stack, stack_edge,
+    stack_import_record, stack_node, stack_operation, user_table_names, STACK_REPOSITORY_IDENTITY,
 };
 
 const STACK_VERSION: &str = "00000000000019";
@@ -40,6 +40,9 @@ const STACK_OPERATION_STACK_ID_INDEX: &str = "stack_operation_stack_id";
 const STACK_INSERT: &str = "INSERT INTO stack \
      (id, repository_identity, trunk_branch, schema_version, provenance, discovered_provider, \
       created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)";
+const HISTORICAL_OPERATION_INSERT: &str = "INSERT INTO stack_operation \
+     (id, stack_id, repository_identity, kind, state, created_at, updated_at) \
+     VALUES ($1, $2, $3, 'restack', 'completed', 0, 0)";
 const STACK_EDGE_INSERT: &str = "INSERT INTO stack_edge \
      (stack_id, child_branch, parent_branch, fork_oid, is_primary) VALUES ($1, $2, $3, $4, $5)";
 
@@ -278,11 +281,23 @@ fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_rev
         1
     );
 
-    revert_after(&mut connection, STACK_VERSION);
-    let seeded = user_table_names(&mut connection);
+    // see NGG-394: migration 24 refuses a downgrade, so the revert of the
+    // stack tables runs on a database that predates it.
+    let historical_directory = scratch();
+    let mut historical = open_before_durable(historical_directory.path());
+    seed_historical_stack(&mut historical, "stack-cascade", STACK_REPOSITORY_IDENTITY);
+    let journaled = diesel::sql_query(HISTORICAL_OPERATION_INSERT)
+        .bind::<diesel::sql_types::Text, _>(operation.id.as_str())
+        .bind::<diesel::sql_types::Text, _>("stack-cascade")
+        .bind::<diesel::sql_types::Text, _>(STACK_REPOSITORY_IDENTITY)
+        .execute(&mut historical)
+        .expect("historical operation journaled");
+    assert_eq!(journaled, 1);
+    revert_after(&mut historical, STACK_VERSION);
+    let seeded = user_table_names(&mut historical);
     assert!(MIGRATION_TABLES.iter().all(|table| seeded.iter().any(|name| name == table)));
-    connection.revert_last_migration(store::MIGRATIONS).expect("revert stack migration");
-    let reverted = user_table_names(&mut connection);
+    historical.revert_last_migration(store::MIGRATIONS).expect("revert stack migration");
+    let reverted = user_table_names(&mut historical);
     assert_eq!(reverted.len() + MIGRATION_TABLES.len(), seeded.len());
     assert!(!reverted.iter().any(|name| MIGRATION_TABLES.contains(&name.as_str())));
 }

@@ -134,7 +134,7 @@ const VEC_TYPE_NAME: &str = "Vec";
 const OPTION_TYPE_NAME: &str = "Option";
 const PATH_BEARING_TYPE_POPULATION_FLOOR: usize = 2;
 const PAYLOAD_CARRYING_COMMAND_POPULATION_FLOOR: usize = 1;
-const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
+const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 33] = [
     "analyze_dependencies",
     "compare_dependencies",
     "get_dependency_insight",
@@ -170,6 +170,11 @@ const SCOPED_TARGET_PAYLOAD_COMMANDS: [&str; 30] = [
     // see NGG-235: repo_path names the checkout the stack is submitted from.
     "preview_stack_submission",
     "confirm_stack_submission",
+    // see NGG-366: pause and conflict paths must match a registered
+    // worktree and rebase recovery of the admitted repo_path.
+    "resolve_branch_integration_conflicts",
+    "continue_branch_integration_rebase",
+    "abort_branch_integration_rebase",
 ];
 const PERSISTED_OPAQUE_PAYLOAD_COMMANDS: [&str; 15] = [
     "save_workspace_session",

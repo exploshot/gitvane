@@ -1851,7 +1851,12 @@ pub async fn recover_stack_operations(
         seed.repositories_scanned += 1;
         let incomplete =
             sql_store.list_incomplete_stack_operations(repository_identity.clone()).await?;
-        let recoverable = sql_store.list_recoverable_stack_operations(repository_identity).await?;
+        let recoverable = gitvane_core::stack_commands::list_recoverable_stack_operations_impl(
+            &crate::stack_commands::STACK_SERVICES,
+            sql_store,
+            admission.common().to_path_buf(),
+        )
+        .await?;
         let operation_ids: std::collections::BTreeSet<&str> = incomplete
             .iter()
             .chain(recoverable.iter())

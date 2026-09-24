@@ -220,6 +220,32 @@ pub(super) fn delete_abort_refs(
     transaction.commit().map_err(|err| git_err(OPERATION, err))
 }
 
+pub(super) fn abort_ref_residue_present(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+) -> Result<bool, Error> {
+    for prefix in [
+        STACK_RESTACK_BACKUP_REF_PREFIX,
+        STACK_RESTACK_PICK_REF_PREFIX,
+        STACK_RESTACK_BASE_REF_PREFIX,
+        STACK_RESTACK_SECONDARY_REF_PREFIX,
+        STACK_RESTACK_RESTORE_REF_PREFIX,
+        STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
+        STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
+        STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
+        STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
+        STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
+        STACK_RESTACK_CARRY_REF_PREFIX,
+        STACK_RESTACK_CANCELLED_REF_PREFIX,
+    ] {
+        let scope = format!("{prefix}{}/", operation_id.as_str());
+        if !refs_under(repository, &scope)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn move_branches(repository: &Repository, moves: &[BranchMove]) -> Result<(), Error> {
     if moves.is_empty() {
         return Ok(());

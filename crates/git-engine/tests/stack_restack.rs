@@ -12,8 +12,8 @@ use common::{
 use git2::{Oid, Repository, RepositoryState, ResetType, WorktreeAddOptions};
 use git_engine::{
     abort_restack, apply_restack, continue_restack, delete_restore_points,
-    evaluate_join_merge_gate, inspect_stack_restore_point, list_restore_point_operations,
-    list_stack_restore_point_refs, list_worktrees, preview_restack,
+    evaluate_join_merge_gate, has_abort_residue, inspect_stack_restore_point,
+    list_restore_point_operations, list_stack_restore_point_refs, list_worktrees, preview_restack,
     refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
     skip_restack_node, validate_stack, StackMergeDetector, StackOperationJournal,
     StackOperationsInFlight, StackRepository, StackRestackCancellation, StackRestackContext,
@@ -2727,6 +2727,16 @@ fn abort_journals_before_cleanup_and_a_retry_clears_refs_it_could_not_lock() {
     scenario.assert_refs_at_originals();
     assert_eq!(restack_backups(scenario.repo()), backups);
     assert_eq!(restore_points(scenario.repo()).len(), originals.len());
+    let branch_names: Vec<String> =
+        scenario.validated.ordered_nodes().iter().map(|node| node.branch_name.clone()).collect();
+    assert!(!branch_names.is_empty());
+    assert!(has_abort_residue(
+        scenario.repo_path(),
+        &scenario.pause_root(),
+        &recorded.id,
+        &branch_names,
+    )
+    .unwrap());
     let journaled = journal.transitions.len();
     std::fs::remove_file(&lock_path).unwrap();
 
@@ -2736,6 +2746,31 @@ fn abort_journals_before_cleanup_and_a_retry_clears_refs_it_could_not_lock() {
     assert_eq!(journal.transitions.len(), journaled);
     scenario.assert_refs_at_originals();
     assert_no_restack_residue(&scenario, &[]);
+    assert!(!has_abort_residue(
+        scenario.repo_path(),
+        &scenario.pause_root(),
+        &recorded.id,
+        &branch_names,
+    )
+    .unwrap());
+    let pauses = paused(&operation);
+    assert!(!pauses.is_empty());
+    std::fs::create_dir_all(&pauses[0].worktree_path).unwrap();
+    assert!(has_abort_residue(
+        scenario.repo_path(),
+        &scenario.pause_root(),
+        &recorded.id,
+        &branch_names,
+    )
+    .unwrap());
+    run_abort(&scenario, &recorded, &mut journal).unwrap();
+    assert!(!has_abort_residue(
+        scenario.repo_path(),
+        &scenario.pause_root(),
+        &recorded.id,
+        &branch_names,
+    )
+    .unwrap());
 }
 
 // see NGG-500: a crash before the abort journal write leaves the operation
@@ -3084,8 +3119,15 @@ fn a_cancelled_pause_survives_a_lost_pause_journal_write() {
     let unjournaled = journal.recorded().clone();
     assert_eq!(unjournaled.state, StackOperationState::Running);
     assert_eq!(scenario.repo().refname_to_id(&marker).unwrap(), scenario.original(BRANCH_C));
+    let settled_e_steps =
+        unjournaled.steps.iter().filter(|step| step.branch_name == BRANCH_E).count();
+    assert!(settled_e_steps > 0);
     let completed = run_continue(&scenario, &unjournaled, BRANCH_C, &mut journal).unwrap();
     assert_eq!(completed.state, StackOperationState::Completed);
+    assert_eq!(
+        completed.steps.iter().filter(|step| step.branch_name == BRANCH_E).count(),
+        settled_e_steps
+    );
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 

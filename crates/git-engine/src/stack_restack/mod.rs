@@ -21,12 +21,13 @@ use crate::stack_graph::{rejected, ValidatedStack};
 
 use pause::{materialize, pause_path, recover_site, resolve, Resolution};
 use refs::{
-    backup_ref, base_ref, branch_ref, branch_tip, cancelled_ref, carry_ref, checked_out_branches,
-    delete_abort_refs, delete_backups, delete_ref, delete_repause_intent, delete_restore_scope,
-    move_branches, pick_ref, ref_tip, refresh_checkouts, refresh_stale_checkouts,
-    require_clean_checkouts, require_no_stale_checkouts, require_present_checkouts, require_tip,
-    restore_point, restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts,
-    tip_mismatch, write_backups, write_cancelled_pause, write_restore_point, BranchMove,
+    abort_ref_residue_present, backup_ref, base_ref, branch_ref, branch_tip, cancelled_ref,
+    carry_ref, checked_out_branches, delete_abort_refs, delete_backups, delete_ref,
+    delete_repause_intent, delete_restore_scope, move_branches, pick_ref, ref_tip,
+    refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
+    require_no_stale_checkouts, require_present_checkouts, require_tip, restore_point,
+    restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts, tip_mismatch,
+    write_backups, write_cancelled_pause, write_restore_point, BranchMove,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 use replay::{
@@ -385,6 +386,25 @@ fn clear_abort_residue(
     Ok(operation.clone())
 }
 
+pub fn has_abort_residue(
+    repo_path: &str,
+    worktree_root: &Path,
+    operation_id: &StackOperationId,
+    branch_names: &[String],
+) -> Result<bool, Error> {
+    validate_operation_id(operation_id)?;
+    let repository = open_repository(repo_path)?;
+    if abort_ref_residue_present(&repository, operation_id)? {
+        return Ok(true);
+    }
+    for branch_name in branch_names {
+        if pause::residue_present(&repository, worktree_root, operation_id, branch_name)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub trait StackOperationsInFlight {
     fn in_flight_operation(&self, stack_id: &StackId) -> Result<Option<StackOperationId>, Error>;
 }
@@ -714,7 +734,13 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             let blocked_descendants = if site.is_some() {
                 descendants(&self.lines, &line.branch_name)
             } else {
-                self.lines[index + 1..].iter().map(|line| line.branch_name.clone()).collect()
+                let mut blocked = Vec::new();
+                for later in &self.lines[index + 1..] {
+                    if self.settled_tip(later)?.is_none() {
+                        blocked.push(later.branch_name.clone());
+                    }
+                }
+                blocked
             };
             owed.insert(line.branch_name.clone());
             owed.extend(blocked_descendants.iter().cloned());

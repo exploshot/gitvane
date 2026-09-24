@@ -41,7 +41,7 @@ fn new_journal(
     Box::new(SqlStackOperationJournal::new(store, identity))
 }
 
-static STACK_SERVICES: StackServices = StackServices {
+pub(crate) static STACK_SERVICES: StackServices = StackServices {
     stack_import_record_for,
     stack_to_stored,
     stack_with_import_to_dto,

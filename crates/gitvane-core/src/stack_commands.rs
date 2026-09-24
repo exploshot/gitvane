@@ -9,9 +9,9 @@ use shared_errors::Error;
 use shared_types::{
     ForeignStackTool, JobId, Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId,
     StackImportOutcome, StackImportPreview, StackMembershipChoice, StackMergeDetection,
-    StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId, StackPreview,
-    StackProviderProjection, StackReconciliation, StackRestorePoint, StackRestorePointRefusal,
-    StackRestorePointStatus,
+    StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId,
+    StackOperationKind, StackOperationState, StackPreview, StackProviderProjection,
+    StackReconciliation, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
 };
 
 pub struct StackServices {
@@ -1146,7 +1146,32 @@ pub async fn list_recoverable_stack_operations_impl(
     let records = store.list_recoverable_stack_operations(repository_identity).await?;
     let mut operations = Vec::with_capacity(records.len());
     for record in records {
-        operations.push(stored_stack_operation_to_dto(services, record)?);
+        let operation = stored_stack_operation_to_dto(services, record)?;
+        if matches!(&operation.state, StackOperationState::Aborted) {
+            if operation.kind != StackOperationKind::Restack {
+                continue;
+            }
+            let stack = get_stack_impl(
+                services,
+                store,
+                identity_path.clone(),
+                operation.stack_id.as_str().to_string(),
+            )
+            .await?;
+            let branch_names: Vec<String> =
+                stack.nodes.iter().map(|node| node.branch_name.clone()).collect();
+            let repo_path = path_to_utf8_owned(&identity_path)?;
+            let worktree_root = identity_path.join(STACK_RESTACK_WORKTREE_DIR_NAME);
+            if !git_engine::has_abort_residue(
+                &repo_path,
+                &worktree_root,
+                &operation.id,
+                &branch_names,
+            )? {
+                continue;
+            }
+        }
+        operations.push(operation);
     }
     Ok(operations)
 }

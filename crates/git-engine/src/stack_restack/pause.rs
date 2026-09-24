@@ -65,6 +65,23 @@ impl PauseSite {
     }
 }
 
+pub(super) fn residue_present(
+    repository: &Repository,
+    worktree_root: &Path,
+    operation_id: &StackOperationId,
+    branch_name: &str,
+) -> Result<bool, Error> {
+    let site = PauseSite::new(worktree_root, operation_id, branch_name);
+    if path_occupied(&site.path)? || ref_tip(repository, &branch_ref(&site.name))?.is_some() {
+        return Ok(true);
+    }
+    match repository.find_worktree(&site.name) {
+        Ok(_) => Ok(true),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
+        Err(err) => Err(git_err(OPERATION, err)),
+    }
+}
+
 pub(super) struct Materialized {
     pub worktree_path: String,
     pub conflicted_paths: Vec<String>,

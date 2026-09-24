@@ -1000,13 +1000,45 @@ async fn failed_stack_operations_are_recoverable_but_not_incomplete() {
     let aborted = ngg::stack_commands::abort_stack_restack_impl(
         None,
         store.clone(),
-        repo_path,
+        repo_path.clone(),
         operation.id.as_str().to_string(),
         job(5),
     )
     .await
     .unwrap();
     assert_eq!(aborted.state, StackOperationState::Aborted);
+    let clean =
+        ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path.clone())
+            .await
+            .unwrap();
+    assert_eq!(clean.len(), 0);
+    let backup_ref = format!(
+        "{}{}/{}",
+        git_engine::STACK_RESTACK_BACKUP_REF_PREFIX,
+        operation.id.as_str(),
+        BRANCH_A,
+    );
+    let tip = git(path, &["rev-parse", BRANCH_A]);
+    git(path, &["update-ref", &backup_ref, &tip]);
+    let recovered =
+        ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path.clone())
+            .await
+            .unwrap();
+    assert_eq!(recovered.len(), 1);
+    assert_eq!(recovered[0].id, aborted.id);
+    ngg::stack_commands::abort_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        aborted.id.as_str().to_string(),
+        job(6),
+    )
+    .await
+    .unwrap();
+    let cleared = ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path)
+        .await
+        .unwrap();
+    assert_eq!(cleared.len(), 0);
 }
 
 #[tokio::test]
@@ -2029,9 +2061,11 @@ async fn startup_recovery_scan_counts_paused_and_crash_orphaned_operations_once_
     .unwrap();
     assert!(matches!(operation.state, StackOperationState::Paused { .. }));
 
-    for state in
-        [store::StackOperationStateRecord::Planned, store::StackOperationStateRecord::Running]
-    {
+    for state in [
+        store::StackOperationStateRecord::Planned,
+        store::StackOperationStateRecord::Running,
+        store::StackOperationStateRecord::Aborted,
+    ] {
         sql_store
             .begin_stack_operation(store::StackOperationRecord {
                 id: store::RecordId::generate().unwrap(),

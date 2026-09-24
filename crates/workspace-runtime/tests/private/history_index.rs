@@ -9,9 +9,15 @@ const SHUTDOWN_ADVANCE_WAIT: Duration = Duration::from_secs(2);
 const JOIN_PENDING_PROBE: Duration = Duration::from_millis(200);
 
 #[test]
-fn start_gate_exists_only_for_retirement() {
+fn start_gate_releases_only_on_sender_drop() {
     assert!(start_gate_when_retiring(false).is_none());
-    assert!(start_gate_when_retiring(true).is_some());
+    let (start, worker): (
+        std::sync::mpsc::Sender<std::convert::Infallible>,
+        std::sync::mpsc::Receiver<std::convert::Infallible>,
+    ) = start_gate_when_retiring(true).expect("retirement gate");
+    assert!(matches!(worker.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+    drop(start);
+    assert!(matches!(worker.recv(), Err(std::sync::mpsc::RecvError)));
 }
 
 #[tokio::test(flavor = "multi_thread")]

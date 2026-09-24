@@ -117,7 +117,10 @@ struct PinWorker {
 
 fn start_gate_when_retiring(
     has_retirees: bool,
-) -> Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)> {
+) -> Option<(
+    std::sync::mpsc::Sender<std::convert::Infallible>,
+    std::sync::mpsc::Receiver<std::convert::Infallible>,
+)> {
     has_retirees.then(std::sync::mpsc::channel)
 }
 
@@ -691,7 +694,11 @@ impl HistoryIndexService {
                 .name("history-index".into())
                 .spawn(move || {
                     if let Some(worker_gate) = worker_gate {
-                        if worker_gate.recv().is_ok() || cancel.load(Ordering::Acquire) {
+                        match worker_gate.recv() {
+                            Ok(never) => match never {},
+                            Err(std::sync::mpsc::RecvError) => {}
+                        }
+                        if cancel.load(Ordering::Acquire) {
                             return;
                         }
                     }

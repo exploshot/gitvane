@@ -1,11 +1,14 @@
 use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
+use clap::Args;
+use providers::token_credentials::EnvFileCredentialSource;
 use shared_errors::Error;
 use shared_types::{
     BranchUpstreamRequest, DeleteRemoteBranchRequest, FetchRequest, PullPolicy, PullRequest,
     PushRequest,
 };
+use std::path::PathBuf;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::transport::{TransportOperation, TransportResult};
 
@@ -19,6 +22,54 @@ const REMOTE_TRACKING_PREFIX: &str = "refs/remotes/";
 const ALL_BRANCHES_SOURCE: &str = "refs/heads/*";
 const ALL_BRANCHES_DESTINATION_SUFFIX: &str = "/*";
 const DELETE_REQUIRES_OID: &str = "push --delete requires --expected-remote-oid";
+const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
+
+#[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
+pub struct TokenArgs {
+    #[arg(long, value_name = "VAR", value_parser = crate::parse_text, conflicts_with = "token_file")]
+    pub token_env: Option<String>,
+    #[arg(long, value_name = "PATH", value_parser = crate::parse_path, conflicts_with = "token_env")]
+    pub token_file: Option<PathBuf>,
+}
+
+impl TokenArgs {
+    pub fn selected(&self) -> bool {
+        self.token_env.is_some() || self.token_file.is_some()
+    }
+
+    pub fn source(
+        &self,
+        remote: git_engine::RemoteIdentity,
+        intent: git_engine::RemoteIntent,
+    ) -> Result<Option<EnvFileCredentialSource>, Failure> {
+        match (&self.token_env, &self.token_file) {
+            (Some(name), None) => {
+                Ok(Some(EnvFileCredentialSource::from_env(remote, intent, name)?))
+            }
+            (None, Some(path)) => {
+                Ok(Some(EnvFileCredentialSource::from_file(remote, intent, path)?))
+            }
+            (None, None) => Ok(None),
+            (Some(_), Some(_)) => {
+                Err(Error::Validation { reason: TOKEN_FLAGS_CONFLICT.to_owned() }.into())
+            }
+        }
+    }
+
+    pub fn provider_token(
+        &self,
+        profile: &shared_types::provider::ProviderProfile,
+    ) -> Result<Option<providers::contract::auth::ApiToken>, Failure> {
+        if !self.selected() {
+            return Ok(None);
+        }
+        let remote = git_engine::RemoteIdentity::parse(&profile.account.web_origin)?;
+        match self.source(remote.clone(), git_engine::RemoteIntent::Fetch)? {
+            Some(source) => Ok(Some(source.provider_token_for(&remote)?)),
+            None => Ok(None),
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum PullPolicyArg {
@@ -35,22 +86,31 @@ impl From<PullPolicyArg> for PullPolicy {
     }
 }
 
-pub async fn fetch(target: &Target, remote: String, prune: bool) -> Result<Output, Failure> {
+pub async fn fetch(
+    target: &Target,
+    remote: String,
+    prune: bool,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
     let refspec = format!(
         "+{ALL_BRANCHES_SOURCE}:{REMOTE_TRACKING_PREFIX}{remote}{ALL_BRANCHES_DESTINATION_SUFFIX}"
     );
     let request =
         FetchRequest { remote_name: remote, refspecs: vec![refspec], prune, download_tags: false };
-    let result = target.transport(TransportOperation::Fetch { request }).await?;
+    let result = target.transport(TransportOperation::Fetch { request }, token).await?;
     let TransportResult::Fetch(outcome) = &result else {
         return Err(result_mismatch(FETCH_COMMAND));
     };
     Output::new(FETCH_COMMAND, &result, views::fetch(outcome))
 }
 
-pub async fn pull(target: &Target, policy: PullPolicyArg) -> Result<Output, Failure> {
+pub async fn pull(
+    target: &Target,
+    policy: PullPolicyArg,
+    token: &TokenArgs,
+) -> Result<Output, Failure> {
     let request = PullRequest { policy: policy.into() };
-    let result = target.transport(TransportOperation::Pull { request }).await?;
+    let result = target.transport(TransportOperation::Pull { request }, token).await?;
     let TransportResult::Pull(outcome) = &result else {
         return Err(result_mismatch(PULL_COMMAND));
     };
@@ -64,12 +124,13 @@ pub async fn push(
     set_upstream: bool,
     delete: bool,
     expected_remote_oid: Option<String>,
+    token: &TokenArgs,
 ) -> Result<Output, Failure> {
     match (delete, expected_remote_oid) {
         (true, Some(expected_remote_oid)) => {
-            delete_remote_branch(target, remote, branch, expected_remote_oid).await
+            delete_remote_branch(target, remote, branch, expected_remote_oid, token).await
         }
-        (false, _) => publish(target, remote, branch, set_upstream).await,
+        (false, _) => publish(target, remote, branch, set_upstream, token).await,
         (true, None) => Err(Error::Validation { reason: DELETE_REQUIRES_OID.to_owned() }.into()),
     }
 }
@@ -79,15 +140,16 @@ async fn publish(
     remote: String,
     branch: String,
     set_upstream: bool,
+    token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let request =
         PushRequest { remote_name: remote.clone(), branch_name: branch.clone(), force: false };
-    let result = target.transport(TransportOperation::Push { request }).await?;
+    let result = target.transport(TransportOperation::Push { request }, token).await?;
     let TransportResult::Push(outcome) = &result else {
         return Err(result_mismatch(PUSH_COMMAND));
     };
     if set_upstream {
-        set_branch_upstream_after_push(target, &remote, &branch).await?;
+        set_branch_upstream_after_push(target, &remote, &branch, token).await?;
     }
     Output::new(PUSH_COMMAND, &result, views::push(outcome))
 }
@@ -96,18 +158,22 @@ async fn set_branch_upstream_after_push(
     target: &Target,
     remote: &str,
     branch: &str,
+    token: &TokenArgs,
 ) -> Result<(), Failure> {
     let tracking_ref = format!("{REMOTE_TRACKING_PREFIX}{remote}/{branch}");
     let refspec = format!("+{LOCAL_BRANCH_PREFIX}{branch}:{tracking_ref}");
     target
-        .transport(TransportOperation::Fetch {
-            request: FetchRequest {
-                remote_name: remote.to_owned(),
-                refspecs: vec![refspec],
-                prune: false,
-                download_tags: false,
+        .transport(
+            TransportOperation::Fetch {
+                request: FetchRequest {
+                    remote_name: remote.to_owned(),
+                    refspecs: vec![refspec],
+                    prune: false,
+                    download_tags: false,
+                },
             },
-        })
+            token,
+        )
         .await?;
     let result = target
         .mutate(MutationOperation::SetBranchUpstream {
@@ -128,10 +194,12 @@ async fn delete_remote_branch(
     remote: String,
     branch: String,
     expected_remote_oid: String,
+    token: &TokenArgs,
 ) -> Result<Output, Failure> {
     let request =
         DeleteRemoteBranchRequest { remote_name: remote, branch_name: branch, expected_remote_oid };
-    let result = target.transport(TransportOperation::DeleteRemoteBranch { request }).await?;
+    let result =
+        target.transport(TransportOperation::DeleteRemoteBranch { request }, token).await?;
     let TransportResult::DeleteRemoteBranch(outcome) = &result else {
         return Err(result_mismatch(PUSH_DELETE_COMMAND));
     };

@@ -208,6 +208,9 @@ pub enum Error {
     #[error("credential for '{host}' is missing")]
     MissingCredential { host: String, username: Option<String> },
 
+    #[error("credential file refused: {reason}")]
+    CredentialFile { reason: &'static str },
+
     #[error("validation rejected input: {reason}")]
     Validation { reason: String },
 

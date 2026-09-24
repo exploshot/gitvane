@@ -1,0 +1,817 @@
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
+
+use providers::contract::{
+    auth::{ApiCredentialStore, ApiToken, AuthScheme, BoundCredential},
+    capability::{Capability, CapabilityOutcome, CapabilitySet, ServerVersion},
+    credential_owner::CredentialOwner,
+    dto as domain, identity,
+    inbox::{PullRequestInboxCursor, PullRequestInboxPage},
+    sync::{PullRequestSyncCursor, PullRequestSyncPage},
+    time::Clock,
+};
+use providers::github::GithubAdapter;
+use providers::gitlab::GitlabAdapter;
+use providers::oauth::config::OAuthClientConfig;
+use providers::oauth::secret::OAuthCredentialStore;
+use providers::oauth::session::{OAuthMetadataSink, OAuthSession, OAuthSessionParts};
+use providers::review_capture::ReviewCaptureOutcome;
+use providers::review_repository::{ReviewRepositoryCredentialSource, ReviewRepositoryIdentity};
+use providers::transport::{
+    conditional::{InboxSignalPoll, ValidatorCapture},
+    pagination::{Page, PageCursor},
+    refresh::{RefreshLimiter, MAX_REFRESH_CONCURRENCY, MIN_REFRESH_INTERVAL_SECONDS},
+    ApiClient, HttpTransport, ReqwestTransport, TransportConfig,
+};
+use shared_errors::Error;
+use shared_types::provider::{
+    ProviderAccount, ProviderChangedFile, ProviderCheck, ProviderCheckPage, ProviderCommentPage,
+    ProviderFilePage, ProviderKind, ProviderProfile, ProviderRepository, ProviderReviewComment,
+    ProviderReviewReceipt, ProviderTokenKind,
+};
+use shared_types::pull_request_inbox::PrInboxBucket;
+use shared_types::pull_request_ipc::PrSyncSummary;
+use shared_types::ViewerTeamsOutcome;
+
+use crate::provider_commands::{profile_scope, repository_identity};
+use crate::pull_request_sync::{self, PullRequestPageSource};
+use crate::pull_request_teams::{refresh_viewer_teams, TeamMembershipSource};
+use crate::pull_requests::sync_pull_requests_impl;
+use crate::review_drafts::ConnectedAccountIdentity;
+
+const GITHUB_REVIEW_SCOPE: &str = "repo";
+const GITLAB_REVIEW_SCOPE: &str = "api";
+const READ_ONLY_OAUTH: &str = "This account is connected with read-only OAuth permissions.";
+const GITLAB_INLINE_UNSUPPORTED: &str = "GitLab review submission does not support inline comments yet; remove this draft's comments or approve/comment without them";
+const GITLAB_APPROVAL_BODY_UNSUPPORTED: &str =
+    "GitLab approvals do not include comments. Send the comment separately.";
+const GITLAB_CHANGES_UNSUPPORTED: &str =
+    "This GitLab adapter does not support request-changes reviews.";
+const GITLAB_VERDICT_UNSUPPORTED: &str =
+    "This GitLab adapter does not support that review verdict.";
+const GITHUB_APPROVALS_UNSUPPORTED: &str = "GitHub approvals are not a separate capability";
+const FORK_SOURCE_UNAVAILABLE: &str = "Pull request source repository is unavailable";
+const FORK_SOURCE_PATH_UNAVAILABLE: &str = "Pull request source repository path is unavailable";
+const CONFIRMED_REVIEW_DETAIL: &str = "The provider confirmed the review";
+
+fn invalid(reason: &str) -> Error {
+    Error::Validation { reason: reason.to_string() }
+}
+
+pub enum Adapter {
+    GitHub(GithubAdapter),
+    GitLab(GitlabAdapter),
+}
+
+impl Adapter {
+    pub fn for_kind(kind: identity::ProviderKind, client: ApiClient) -> Result<Self, Error> {
+        Ok(match kind {
+            identity::ProviderKind::GitHub => Self::GitHub(GithubAdapter::new(client)?),
+            identity::ProviderKind::GitLab => Self::GitLab(GitlabAdapter::new(client)?),
+        })
+    }
+
+    pub async fn verify_connection(&self) -> Result<ServerVersion, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.verify_connection().await,
+            Self::GitLab(adapter) => adapter.verify_connection().await,
+        }
+    }
+
+    pub async fn retarget_change_request_base(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        expected_head: &str,
+        target_branch: &str,
+    ) -> Result<domain::WriteOutcome<domain::ChangeRequest>, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                adapter.retarget_base(repository, number, expected_head, target_branch).await
+            }
+            Self::GitLab(adapter) => {
+                adapter
+                    .retarget_target_branch(repository, number, expected_head, target_branch)
+                    .await
+            }
+        }
+    }
+
+    pub async fn list_all_native_stacks(
+        &self,
+        repository: &identity::RepositoryIdentity,
+    ) -> Result<CapabilityOutcome<Vec<domain::ProviderStack>>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.list_all_stacks(repository).await,
+            Self::GitLab(_) => Ok(CapabilityOutcome::unavailable(Capability::NativeStacks)),
+        }
+    }
+
+    pub async fn create_native_stack(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        numbers: &[u64],
+    ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.create_stack(repository, numbers).await,
+            Self::GitLab(_) => Err(gitlab_unsupported()),
+        }
+    }
+
+    pub async fn add_to_native_stack(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        stack_number: u64,
+        number: u64,
+    ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.add_to_stack(repository, stack_number, number).await,
+            Self::GitLab(_) => Err(gitlab_unsupported()),
+        }
+    }
+
+    pub async fn unstack_pull_request(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        stack_number: u64,
+        number: u64,
+    ) -> Result<domain::WriteOutcome<domain::ProviderStack>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.unstack(repository, stack_number, number).await,
+            Self::GitLab(_) => Err(gitlab_unsupported()),
+        }
+    }
+
+    pub fn scope(&self) -> &identity::AccountScope {
+        match self {
+            Self::GitHub(adapter) => adapter.scope(),
+            Self::GitLab(adapter) => adapter.scope(),
+        }
+    }
+
+    pub fn capabilities(&self) -> CapabilitySet {
+        match self {
+            Self::GitHub(adapter) => adapter.capabilities(),
+            Self::GitLab(adapter) => adapter.capabilities(),
+        }
+    }
+
+    pub async fn sync_pull_requests(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        cursor: PullRequestSyncCursor,
+    ) -> Result<CapabilityOutcome<PullRequestSyncPage>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.sync_pull_requests(repository, cursor).await,
+            Self::GitLab(adapter) => adapter.sync_pull_requests(repository, cursor).await,
+        }
+    }
+
+    pub async fn list_pull_request_inbox_page(
+        &self,
+        bucket: PrInboxBucket,
+        cursor: PullRequestInboxCursor,
+    ) -> Result<CapabilityOutcome<PullRequestInboxPage>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
+            Self::GitLab(adapter) => adapter.list_pull_request_inbox_page(bucket, cursor).await,
+        }
+    }
+
+    pub async fn capture_review_inventory(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<ReviewCaptureOutcome, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.capture_review_inventory(repository, number).await,
+            Self::GitLab(adapter) => adapter.capture_review_inventory(repository, number).await,
+        }
+    }
+
+    pub async fn viewer_teams(&self) -> Result<ViewerTeamsOutcome, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.viewer_teams().await,
+            Self::GitLab(adapter) => adapter.viewer_teams().await,
+        }
+    }
+
+    pub async fn poll_inbox_signal(&self) -> Result<InboxSignalPoll, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.poll_inbox_signal().await,
+            Self::GitLab(adapter) => adapter.poll_inbox_signal().await,
+        }
+    }
+
+    pub fn commit_inbox_signal(&self, pending: &[ValidatorCapture]) -> Result<(), Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.commit_inbox_signal(pending),
+            Self::GitLab(adapter) => adapter.commit_inbox_signal(pending),
+        }
+    }
+
+    pub fn save(&self, credentials: &dyn ApiCredentialStore) -> Result<(), Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.save_credential(credentials),
+            Self::GitLab(adapter) => adapter.save_credential(credentials),
+        }
+    }
+
+    pub async fn repository(
+        &self,
+        locator: &identity::RepositoryLocator,
+    ) -> Result<domain::RepositorySummary, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.repository(locator).await,
+            Self::GitLab(adapter) => adapter.repository(locator).await,
+        }
+    }
+
+    pub async fn repositories(
+        &self,
+        cursor: PageCursor,
+    ) -> Result<Page<domain::RepositorySummary>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.repositories(cursor).await,
+            Self::GitLab(adapter) => adapter.repositories(cursor).await,
+        }
+    }
+
+    pub async fn requests(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        cursor: PageCursor,
+    ) -> Result<Page<domain::ChangeRequest>, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.list_change_requests(repository, cursor).await,
+            Self::GitLab(adapter) => adapter.list_change_requests(repository, cursor).await,
+        }
+    }
+
+    pub async fn request(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<domain::ChangeRequest, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.change_request(repository, number).await,
+            Self::GitLab(adapter) => adapter.change_request(repository, number).await,
+        }
+    }
+
+    pub async fn files(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<ProviderFilePage, Error> {
+        let page = match self {
+            Self::GitHub(adapter) => adapter.changed_files(repository, number, cursor).await?,
+            Self::GitLab(adapter) => adapter.changed_files(repository, number, cursor).await?,
+        };
+        Ok(ProviderFilePage {
+            items: page.items.into_iter().map(file_dto).collect(),
+            next_cursor: page.next.map(|url| url.to_string()),
+        })
+    }
+
+    pub async fn comments(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+        cursor: PageCursor,
+    ) -> Result<ProviderCommentPage, Error> {
+        match self {
+            Self::GitHub(adapter) => {
+                let page = adapter.review_comments(repository, number, cursor).await?;
+                Ok(ProviderCommentPage {
+                    items: page
+                        .items
+                        .into_iter()
+                        .map(|comment| comment_dto(comment, None, None))
+                        .collect(),
+                    next_cursor: page.next.map(|url| url.to_string()),
+                })
+            }
+            Self::GitLab(adapter) => {
+                let page = adapter.discussions(repository, number, cursor).await?;
+                let mut items = Vec::new();
+                for thread in page.items {
+                    for comment in thread.comments {
+                        items.push(comment_dto(
+                            comment,
+                            Some(thread.id.clone()),
+                            Some(thread.resolved),
+                        ));
+                    }
+                }
+                Ok(ProviderCommentPage { items, next_cursor: page.next.map(|url| url.to_string()) })
+            }
+        }
+    }
+
+    pub async fn checks(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        request: &domain::ChangeRequest,
+        cursor: PageCursor,
+        statuses: bool,
+    ) -> Result<ProviderCheckPage, Error> {
+        let page = match self {
+            Self::GitHub(adapter) => {
+                let source = source_repository(self.scope(), repository, request)?;
+                if statuses {
+                    adapter.commit_statuses(&source, &request.head_oid, cursor).await?
+                } else {
+                    adapter.check_runs(&source, &request.head_oid, cursor).await?
+                }
+            }
+            Self::GitLab(adapter) => {
+                if statuses {
+                    adapter.commit_statuses(repository, &request.head_oid, cursor).await?
+                } else {
+                    adapter
+                        .merge_request_pipelines(
+                            repository,
+                            request.number,
+                            &request.head_oid,
+                            cursor,
+                        )
+                        .await?
+                }
+            }
+        };
+        Ok(ProviderCheckPage {
+            items: page.items.into_iter().map(check_dto).collect(),
+            next_cursor: page.next.map(|url| url.to_string()),
+        })
+    }
+
+    pub async fn approvals(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        number: u64,
+    ) -> Result<CapabilityOutcome<()>, Error> {
+        match self {
+            Self::GitLab(adapter) => match adapter.approvals(repository, number).await? {
+                CapabilityOutcome::Available(_) => Ok(CapabilityOutcome::Available(())),
+                CapabilityOutcome::Unavailable { capability, detail } => {
+                    Ok(CapabilityOutcome::Unavailable { capability, detail })
+                }
+            },
+            Self::GitHub(_) => Err(invalid(GITHUB_APPROVALS_UNSUPPORTED)),
+        }
+    }
+
+    pub async fn review_repository_credentials(
+        &self,
+        identity: &ReviewRepositoryIdentity,
+        login: &str,
+    ) -> Result<ReviewRepositoryCredentialSource, Error> {
+        match self {
+            Self::GitHub(adapter) => adapter.review_repository_credentials(identity, login).await,
+            Self::GitLab(adapter) => adapter.review_repository_credentials(identity, login).await,
+        }
+    }
+
+    pub async fn job_log(
+        &self,
+        repository: &identity::RepositoryIdentity,
+        check_id: &str,
+        search_query: Option<&str>,
+    ) -> Result<domain::JobLog, Error> {
+        let outcome = match self {
+            Self::GitHub(adapter) => adapter.job_log(repository, check_id, search_query).await?,
+            Self::GitLab(adapter) => adapter.job_log(repository, check_id, search_query).await?,
+        };
+        outcome.into_available()
+    }
+}
+
+fn gitlab_unsupported() -> Error {
+    Error::Provider {
+        provider: identity::ProviderKind::GitLab.label().to_string(),
+        detail: providers::contract::capability::UNSUPPORTED_CAPABILITY.to_string(),
+    }
+    .with_dispatch_phase(shared_errors::DispatchPhase::PreSend)
+}
+
+fn source_repository(
+    scope: &identity::AccountScope,
+    repository: &identity::RepositoryIdentity,
+    request: &domain::ChangeRequest,
+) -> Result<identity::RepositoryIdentity, Error> {
+    if !request.from_fork {
+        return Ok(repository.clone());
+    }
+    let remote_id =
+        request.source.repository_id.clone().ok_or_else(|| invalid(FORK_SOURCE_UNAVAILABLE))?;
+    let path =
+        request.source.full_path.as_deref().ok_or_else(|| invalid(FORK_SOURCE_PATH_UNAVAILABLE))?;
+    Ok(identity::RepositoryIdentity::new(
+        scope.clone(),
+        remote_id,
+        identity::RepositoryLocator::parse(path)?,
+    ))
+}
+
+fn file_dto(value: domain::ChangedFile) -> ProviderChangedFile {
+    ProviderChangedFile {
+        path: value.path,
+        previous_path: value.previous_path,
+        kind: format!("{:?}", value.kind).to_ascii_lowercase(),
+        additions: value.additions,
+        deletions: value.deletions,
+        binary: value.binary,
+        patch: value.patch,
+    }
+}
+
+fn comment_dto(
+    value: domain::ReviewComment,
+    thread_id: Option<String>,
+    resolved: Option<bool>,
+) -> ProviderReviewComment {
+    let (path, line, head_oid) = match value.anchor {
+        Some(anchor) => (Some(anchor.path), anchor.line, anchor.commit_oid),
+        None => (None, None, None),
+    };
+    ProviderReviewComment {
+        id: value.id,
+        author: value.author,
+        body: value.body,
+        created_at: value.created_at.as_str().into(),
+        path,
+        line,
+        head_oid,
+        thread_id,
+        resolved,
+    }
+}
+
+fn check_dto(value: domain::CheckRun) -> ProviderCheck {
+    ProviderCheck {
+        id: value.id,
+        name: value.name,
+        status: format!("{:?}", value.status).to_ascii_lowercase(),
+        conclusion: value
+            .conclusion
+            .map(|conclusion| format!("{conclusion:?}").to_ascii_lowercase()),
+        head_oid: value.head_oid,
+        web_url: value.web_url,
+    }
+}
+
+pub struct SessionDependencies {
+    pub oauth_credentials: Arc<dyn OAuthCredentialStore>,
+    pub metadata: Arc<dyn OAuthMetadataSink>,
+    pub clock: Arc<dyn Clock>,
+    pub refresh_limiter: Arc<RefreshLimiter>,
+}
+
+pub fn oauth_refresh_limiter(clock: Arc<dyn Clock>) -> Result<Arc<RefreshLimiter>, Error> {
+    Ok(Arc::new(RefreshLimiter::new(
+        MAX_REFRESH_CONCURRENCY,
+        std::time::Duration::from_secs(MIN_REFRESH_INTERVAL_SECONDS),
+        clock,
+    )?))
+}
+
+pub enum AdapterCredential<'a> {
+    Stored { credentials: &'a dyn ApiCredentialStore, sessions: &'a SessionDependencies },
+    Token(ApiToken),
+}
+
+pub struct RestoredAdapter {
+    pub adapter: Adapter,
+    pub session: Option<Arc<OAuthSession>>,
+}
+
+pub fn restore_adapter(
+    profile: &ProviderProfile,
+    credential: AdapterCredential<'_>,
+) -> Result<RestoredAdapter, Error> {
+    let scope = profile_scope(profile)?;
+    let scheme = match (profile.account.kind, profile.token_kind) {
+        (ProviderKind::GitLab, ProviderTokenKind::PersonalAccess) => AuthScheme::GitLabPrivateToken,
+        _ => AuthScheme::Bearer,
+    };
+    let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new(TransportConfig {
+        proxy: profile.proxy.clone(),
+        trusted_root_pem: profile
+            .trusted_root_pem
+            .iter()
+            .map(|pem| pem.as_bytes().to_vec())
+            .collect(),
+        ..TransportConfig::default()
+    })?);
+    let bind = |token: ApiToken| {
+        BoundCredential::new(scope.clone(), scope.instance().origin().clone(), scheme, token)
+    };
+    let (client, session) = match (credential, &profile.oauth) {
+        (AdapterCredential::Token(token), _) => (ApiClient::new(bind(token)?, transport)?, None),
+        (AdapterCredential::Stored { credentials, .. }, None) => {
+            (ApiClient::new(bind(credentials.load(&scope)?)?, transport)?, None)
+        }
+        (AdapterCredential::Stored { sessions, .. }, Some(record)) => {
+            let (session, token) = OAuthSession::restore(OAuthSessionParts {
+                scope: scope.clone(),
+                config: OAuthClientConfig::new(scope.instance().kind(), &record.client_id)?,
+                grant: record.grant,
+                scopes: record.scopes.clone(),
+                credentials: Arc::clone(&sessions.oauth_credentials),
+                metadata: Arc::clone(&sessions.metadata),
+                transport: Arc::clone(&transport),
+                clock: Arc::clone(&sessions.clock),
+                refresh_limiter: Arc::clone(&sessions.refresh_limiter),
+            })?;
+            let session = Arc::new(session);
+            let client =
+                ApiClient::new(bind(token)?, transport)?.with_session(Arc::clone(&session))?;
+            (client, Some(session))
+        }
+    };
+    Ok(RestoredAdapter { adapter: Adapter::for_kind(scope.instance().kind(), client)?, session })
+}
+
+// see NGG-505: an OAuth profile needs a supplied token so a headless caller
+// never rotates the refresh token the GUI session holds.
+pub fn headless_token(
+    profile: &ProviderProfile,
+    supplied: Option<ApiToken>,
+    credentials: &dyn ApiCredentialStore,
+) -> Result<ApiToken, Error> {
+    let scope = profile_scope(profile)?;
+    let missing = || Error::MissingCredential {
+        host: scope.instance().web_origin().host().to_owned(),
+        username: None,
+    };
+    match (supplied, &profile.oauth) {
+        (Some(token), _) => Ok(token),
+        (None, Some(_)) => Err(missing()),
+        (None, None) => credentials.load(&scope).map_err(|_| missing()),
+    }
+}
+
+pub fn review_permitted(kind: identity::ProviderKind, granted: Option<&[String]>) -> bool {
+    let required = match kind {
+        identity::ProviderKind::GitHub => GITHUB_REVIEW_SCOPE,
+        identity::ProviderKind::GitLab => GITLAB_REVIEW_SCOPE,
+    };
+    match granted {
+        None => true,
+        Some(scopes) => scopes.iter().any(|scope| scope == required),
+    }
+}
+
+pub struct ReviewSubmission {
+    pub number: u64,
+    pub expected_head: String,
+    pub verdict: domain::ReviewVerdict,
+    pub body: String,
+    pub comments: Vec<domain::DraftComment>,
+}
+
+pub async fn submit_review(
+    adapter: &Adapter,
+    can_review: bool,
+    repository: &ProviderRepository,
+    submission: ReviewSubmission,
+) -> Result<ProviderReviewReceipt, Error> {
+    let ReviewSubmission { number, expected_head, verdict, body, comments } = submission;
+    if !can_review {
+        return Err(invalid(READ_ONLY_OAUTH));
+    }
+    if matches!(adapter, Adapter::GitLab(_)) && !comments.is_empty() {
+        return Err(invalid(GITLAB_INLINE_UNSUPPORTED));
+    }
+    let repository = repository_identity(adapter.scope(), repository)?;
+    match adapter {
+        Adapter::GitHub(adapter) => Ok(receipt(
+            adapter
+                .submit_review(
+                    &repository,
+                    number,
+                    &expected_head,
+                    domain::ReviewDraft {
+                        body,
+                        verdict,
+                        commit_oid: Some(expected_head.clone()),
+                        comments,
+                    },
+                )
+                .await?,
+            |review| review.id,
+        )),
+        Adapter::GitLab(adapter) => match verdict {
+            domain::ReviewVerdict::Commented => Ok(receipt(
+                adapter.submit_comment(&repository, number, &expected_head, &body).await?,
+                |comment| comment.id,
+            )),
+            domain::ReviewVerdict::Approved => {
+                if !body.trim().is_empty() {
+                    return Err(invalid(GITLAB_APPROVAL_BODY_UNSUPPORTED));
+                }
+                Ok(receipt(adapter.approve(&repository, number, &expected_head).await?, |_| {
+                    number.to_string()
+                }))
+            }
+            domain::ReviewVerdict::ChangesRequested => Err(invalid(GITLAB_CHANGES_UNSUPPORTED)),
+            domain::ReviewVerdict::Pending | domain::ReviewVerdict::Dismissed => {
+                Err(invalid(GITLAB_VERDICT_UNSUPPORTED))
+            }
+        },
+    }
+}
+
+fn receipt<T>(
+    outcome: domain::WriteOutcome<T>,
+    id: impl FnOnce(T) -> String,
+) -> ProviderReviewReceipt {
+    match outcome {
+        domain::WriteOutcome::Confirmed(value) => ProviderReviewReceipt {
+            confirmed: true,
+            receipt_id: Some(id(value)),
+            detail: format!("{CONFIRMED_REVIEW_DETAIL}."),
+        },
+        domain::WriteOutcome::ConfirmedWithFault { value, fault } => ProviderReviewReceipt {
+            confirmed: true,
+            receipt_id: Some(id(value)),
+            detail: format!("{CONFIRMED_REVIEW_DETAIL}; {fault}"),
+        },
+        domain::WriteOutcome::Uncertain { detail } => {
+            ProviderReviewReceipt { confirmed: false, receipt_id: None, detail }
+        }
+    }
+}
+
+// see NGG-339: a saved reviewer filter needs the login, and an absent one stays
+// absent rather than becoming a placeholder that could never match.
+pub fn connected_login(account: &ProviderAccount) -> Option<String> {
+    let login = account.login.trim();
+    if login.is_empty() {
+        return None;
+    }
+    Some(login.to_string())
+}
+
+// see NGG-344: the account row is keyed by the git remote host, never the
+// API origin host, so a clone of github.com resolves to its account.
+pub fn account_git_host(scope: &identity::AccountScope) -> Result<store::ProviderHost, Error> {
+    store::ProviderHost::parse(scope.instance().web_origin().host())
+}
+
+pub fn stored_provider_kind(kind: identity::ProviderKind) -> store::StoredProviderKind {
+    match kind {
+        identity::ProviderKind::GitHub => store::StoredProviderKind::GitHub,
+        identity::ProviderKind::GitLab => store::StoredProviderKind::GitLab,
+    }
+}
+
+// NGG-345: the identity a connected account's own credential is bound to.
+pub fn scope_identity(scope: &identity::AccountScope) -> Result<ConnectedAccountIdentity, Error> {
+    let deployment = match scope.instance().deployment() {
+        identity::Deployment::Cloud => store::StoredDeployment::Cloud,
+        identity::Deployment::SelfHosted => store::StoredDeployment::SelfHosted,
+    };
+    Ok(ConnectedAccountIdentity {
+        provider_kind: stored_provider_kind(scope.instance().kind()),
+        deployment,
+        host: account_git_host(scope)?,
+        remote_account_id: scope.account().as_str().to_string(),
+    })
+}
+
+pub fn account_registration(
+    scope: &identity::AccountScope,
+    account: &ProviderAccount,
+) -> Result<store::ProviderAccountRegistration, Error> {
+    let identity = scope_identity(scope)?;
+    let credential_reference = CredentialOwner::for_api(scope).reference()?;
+    Ok(store::ProviderAccountRegistration {
+        provider_kind: identity.provider_kind,
+        deployment: identity.deployment,
+        host: identity.host,
+        remote_account_id: identity.remote_account_id,
+        credential_reference: store::CredentialReference::parse(&credential_reference)?,
+        login: connected_login(account),
+    })
+}
+
+pub struct AdapterPageSource<'a> {
+    adapter: &'a Adapter,
+    identity: identity::RepositoryIdentity,
+}
+
+impl<'a> AdapterPageSource<'a> {
+    pub fn new(adapter: &'a Adapter, identity: identity::RepositoryIdentity) -> Self {
+        Self { adapter, identity }
+    }
+}
+
+impl PullRequestPageSource for AdapterPageSource<'_> {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {
+        match checkpoint {
+            Some(cursor) => {
+                PullRequestSyncCursor::next(self.adapter.scope(), self.identity.remote_id(), cursor)
+            }
+            None => {
+                Ok(PullRequestSyncCursor::first(self.adapter.scope(), self.identity.remote_id()))
+            }
+        }
+    }
+
+    fn fetch_page(
+        &self,
+        cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
+        Box::pin(async move {
+            self.adapter.sync_pull_requests(&self.identity, cursor).await?.into_available()
+        })
+    }
+}
+
+impl TeamMembershipSource for AdapterPageSource<'_> {
+    fn viewer_teams(
+        &self,
+    ) -> Pin<Box<dyn Future<Output = Result<ViewerTeamsOutcome, Error>> + Send + '_>> {
+        Box::pin(self.adapter.viewer_teams())
+    }
+}
+
+struct CountingPageSource<'a, S: PullRequestPageSource> {
+    inner: &'a S,
+    pages_walked: AtomicUsize,
+}
+
+impl<S: PullRequestPageSource> PullRequestPageSource for CountingPageSource<'_, S> {
+    fn cursor(&self, checkpoint: Option<&str>) -> Result<PullRequestSyncCursor, Error> {
+        self.inner.cursor(checkpoint)
+    }
+
+    fn fetch_page(
+        &self,
+        cursor: PullRequestSyncCursor,
+    ) -> Pin<Box<dyn Future<Output = Result<PullRequestSyncPage, Error>> + Send + '_>> {
+        self.pages_walked.fetch_add(1, Ordering::SeqCst);
+        self.inner.fetch_page(cursor)
+    }
+}
+
+pub async fn resolve_sync_scope(
+    store: &store::SqlStore,
+    adapter: &Adapter,
+    account: &ProviderAccount,
+    repository: &ProviderRepository,
+) -> Result<store::PullRequestSyncScope, Error> {
+    let registration = account_registration(adapter.scope(), account)?;
+    let registered = store
+        .register_pull_request_cache(store::PullRequestCacheRegistration {
+            provider_kind: registration.provider_kind,
+            deployment: registration.deployment,
+            host: registration.host,
+            remote_account_id: registration.remote_account_id,
+            credential_reference: registration.credential_reference,
+            login: registration.login,
+            remote_repository_id: repository.remote_id.clone(),
+            display_name: repository.full_path.clone(),
+            full_path: repository.full_path.clone(),
+        })
+        .await?;
+    Ok(store::PullRequestSyncScope {
+        provider_account_id: registered.account.id,
+        provider_repository_id: registered.repository.id,
+    })
+}
+
+pub async fn sync_pull_requests_with_source<S: PullRequestPageSource, T: TeamMembershipSource>(
+    store: &store::SqlStore,
+    scope: &store::PullRequestSyncScope,
+    source: &S,
+    teams: &T,
+    clock: &dyn Clock,
+) -> Result<PrSyncSummary, Error> {
+    let team_membership = refresh_viewer_teams(store, scope, teams, clock.unix_seconds()?).await?;
+    let counting = CountingPageSource { inner: source, pages_walked: AtomicUsize::new(0) };
+    let state = pull_request_sync::sync_pull_requests(store, scope, &counting, clock).await?;
+    let pages_walked = counting.pages_walked.load(Ordering::SeqCst);
+    Ok(sync_pull_requests_impl(scope, &state, pages_walked, team_membership))
+}
+
+pub async fn sync_pull_requests_for_adapter(
+    store: &store::SqlStore,
+    adapter: &Adapter,
+    account: &ProviderAccount,
+    repository: &ProviderRepository,
+    clock: &dyn Clock,
+) -> Result<PrSyncSummary, Error> {
+    let identity = repository_identity(adapter.scope(), repository)?;
+    if !adapter.capabilities().supports(Capability::ChangeRequestSync) {
+        return Ok(PrSyncSummary::Unsupported);
+    }
+    let scope = resolve_sync_scope(store, adapter, account, repository).await?;
+    let source = AdapterPageSource::new(adapter, identity);
+    sync_pull_requests_with_source(store, &scope, &source, &source, clock).await
+}

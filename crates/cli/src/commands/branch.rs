@@ -13,6 +13,10 @@ const CREATE_ABOUT: &str = "Create a branch";
 const DELETE_ABOUT: &str = "Delete a branch";
 const RENAME_ABOUT: &str = "Rename a branch";
 const UPSTREAM_ABOUT: &str = "Set a branch's upstream reference";
+const HYGIENE_ABOUT: &str = "Classify local branches against a base reference";
+const HYGIENE_COMMAND: &str = "branch.hygiene";
+const DEFAULT_HYGIENE_BASE: &str = "HEAD";
+const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
 const LIST_COMMAND: &str = "branch.list";
 const CREATE_COMMAND: &str = "branch.create";
@@ -24,6 +28,11 @@ const DEFAULT_START: &str = "HEAD";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum BranchCommand {
+    #[command(about = HYGIENE_ABOUT)]
+    Hygiene {
+        #[arg(long, value_parser = crate::parse_text, default_value = DEFAULT_HYGIENE_BASE)]
+        base: String,
+    },
     #[command(about = LIST_ABOUT)]
     List,
     #[command(about = CREATE_ABOUT)]
@@ -58,6 +67,14 @@ pub enum BranchCommand {
 
 pub async fn run(command: BranchCommand, target: &Target) -> Result<Output, Failure> {
     match command {
+        BranchCommand::Hygiene { base } => {
+            let local = target.local()?;
+            let path = local.path().to_str().ok_or_else(|| shared_errors::Error::Validation {
+                reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+            })?;
+            let report = gitvane_core::branch_hygiene::classify_branch_hygiene_impl(path, &base)?;
+            Output::new(HYGIENE_COMMAND, &report, format!("{} branches", report.entries.len()))
+        }
         BranchCommand::List => list(target).await,
         BranchCommand::Create { name, start, checkout } => {
             create(target, name, start, checkout).await

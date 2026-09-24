@@ -4,15 +4,15 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use gitvane_core::pull_requests::list_cached_pull_requests_for_scope;
-use ngg::pull_request_commands::sync_pull_requests_with_source;
-use ngg::pull_request_sync::{
+use gitvane_core::provider_adapter::sync_pull_requests_with_source;
+use gitvane_core::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, map_pull_request_state, map_reviewer_kind,
     map_reviewer_state, partial_sync_in_progress, sync_pull_requests, PullRequestPageSource,
     MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE,
     PROVIDER_RESPONSE_FAILURE_CODE, UNCLASSIFIED_FAILURE_MESSAGE,
 };
-use ngg::pull_request_teams::TeamMembershipSource;
+use gitvane_core::pull_request_teams::TeamMembershipSource;
+use gitvane_core::pull_requests::list_cached_pull_requests_for_scope;
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{

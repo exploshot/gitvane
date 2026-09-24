@@ -4,17 +4,20 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use gitvane_core::provider_adapter::{
+    sync_pull_requests_for_adapter, sync_pull_requests_with_source, Adapter,
+};
+use gitvane_core::provider_commands::repository_identity;
+use gitvane_core::pull_request_sync::PullRequestPageSource;
+use gitvane_core::pull_request_teams::{
+    TeamMembershipSource, VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS,
+};
 use gitvane_core::pull_requests::{
     get_pull_request_details_impl, list_cached_pull_requests_for_scope, process_cache_snapshot,
 };
 use ngg::error::IpcErrorCode;
-use ngg::provider_commands::{repository_identity, Adapter, Connection};
-use ngg::pull_request_commands::{
-    list_cached_pull_requests_for_connection, sync_pull_requests_for_connection,
-    sync_pull_requests_with_source,
-};
-use ngg::pull_request_sync::PullRequestPageSource;
-use ngg::pull_request_teams::{TeamMembershipSource, VIEWER_TEAMS_REFRESH_INTERVAL_SECONDS};
+use ngg::provider_commands::Connection;
+use ngg::pull_request_commands::list_cached_pull_requests_for_connection;
 use providers::contract::{
     auth::{ApiToken, AuthScheme, BoundCredential},
     identity::{
@@ -401,20 +404,17 @@ async fn an_unavailable_capability_reports_unsupported_not_a_zero_count_success(
     let client = ApiClient::new(credential, Arc::new(FixtureTransport)).unwrap();
     let adapter = GithubAdapter::new(client).unwrap();
 
-    let connection = Arc::new(Connection::new(
-        ProviderAccount {
-            connection_id: provider_scope.id(),
-            kind: DtoProviderKind::GitHub,
-            deployment: ProviderDeployment::SelfHosted,
-            account_id: "12345".to_string(),
-            login: "reviewer".to_string(),
-            api_origin: "https://ghes.example.com".to_string(),
-            web_origin: "https://ghes.example.com".to_string(),
-            server_version: None,
-        },
-        Adapter::GitHub(adapter),
-        true,
-    ));
+    let account = ProviderAccount {
+        connection_id: provider_scope.id(),
+        kind: DtoProviderKind::GitHub,
+        deployment: ProviderDeployment::SelfHosted,
+        account_id: "12345".to_string(),
+        login: "reviewer".to_string(),
+        api_origin: "https://ghes.example.com".to_string(),
+        web_origin: "https://ghes.example.com".to_string(),
+        server_version: None,
+    };
+    let adapter = Adapter::GitHub(adapter);
 
     let repository = ProviderRepository {
         connection_id: provider_scope.id(),
@@ -424,8 +424,9 @@ async fn an_unavailable_capability_reports_unsupported_not_a_zero_count_success(
         can_write: true,
     };
 
-    let summary =
-        sync_pull_requests_for_connection(&store, connection, repository, &clock).await.unwrap();
+    let summary = sync_pull_requests_for_adapter(&store, &adapter, &account, &repository, &clock)
+        .await
+        .unwrap();
     assert_eq!(summary, PrSyncSummary::Unsupported);
 
     let sync_state = store.find_pull_request_sync_state(scope.clone()).await.unwrap();
@@ -666,9 +667,12 @@ async fn a_partial_refresh_inside_the_stall_bound_reports_refresh_in_progress() 
     store.ingest_pull_request_page(page).await.unwrap();
 
     let inside_bound =
-        LAST_PAGE_AT + (ngg::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS / 2);
+        LAST_PAGE_AT + (gitvane_core::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS / 2);
     assert!(inside_bound > LAST_PAGE_AT);
-    assert!(inside_bound < LAST_PAGE_AT + ngg::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS);
+    assert!(
+        inside_bound
+            < LAST_PAGE_AT + gitvane_core::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS
+    );
 
     let clock = TestClock::new(inside_bound);
     let res =
@@ -712,7 +716,7 @@ async fn a_partial_refresh_exactly_at_the_stall_bound_reports_refresh_in_progres
     };
     store.ingest_pull_request_page(page).await.unwrap();
 
-    let at_bound = LAST_PAGE_AT + ngg::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS;
+    let at_bound = LAST_PAGE_AT + gitvane_core::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS;
     let clock = TestClock::new(at_bound);
     let res =
         list_cached_pull_requests_for_scope(&store, scope, None, 0, 10, &clock).await.unwrap();
@@ -758,7 +762,8 @@ async fn a_partial_refresh_past_the_stall_bound_reports_stalled_not_in_progress(
     let state_before = store.find_pull_request_sync_state(scope.clone()).await.unwrap().unwrap();
     assert_eq!(state_before.next_cursor.as_deref(), Some("next_checkpoint_2"));
 
-    let past_bound = LAST_PAGE_AT + ngg::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS + 1;
+    let past_bound =
+        LAST_PAGE_AT + gitvane_core::pull_request_sync::PARTIAL_SYNC_STALL_BOUND_SECONDS + 1;
     let clock = TestClock::new(past_bound);
     let res = list_cached_pull_requests_for_scope(&store, scope.clone(), None, 0, 10, &clock)
         .await
@@ -1106,7 +1111,7 @@ fn a_repository_belonging_to_another_account_is_refused() {
         can_write: true,
     };
 
-    let result = repository_identity(&adapter, &foreign_repository);
+    let result = repository_identity(adapter.scope(), &foreign_repository);
     assert!(result.is_err());
     match result.unwrap_err() {
         Error::Validation { reason } => {

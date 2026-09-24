@@ -16,11 +16,7 @@ pub async fn classify_branch_hygiene(
         repo_path,
         GitOperationKind::Read,
         move |_identity_path| -> shared_errors::Result<BranchHygieneReport> {
-            git_engine::classify_local_branches(
-                &target,
-                &base_ref,
-                git_engine::BranchHygieneLimits::standard(),
-            )
+            gitvane_core::branch_hygiene::classify_branch_hygiene_impl(&target, &base_ref)
         },
     )
     .await

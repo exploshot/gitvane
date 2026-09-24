@@ -1,6 +1,9 @@
 mod common;
 
+use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, json_in};
+use gitvane_cli::{commands::Command, Cli};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 fn init_bare_remote(root: &Path, name: &str) -> PathBuf {
@@ -152,4 +155,66 @@ fn fetch_from_a_missing_filesystem_remote_is_refused_as_invalid_input() {
     let (exit, reply) = json_in(&fixture.path, ["fetch", "origin"]);
     assert_eq!(exit, 2, "{reply}");
     assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn transport_token_flags_parse_and_conflict() {
+    let token_commands: BTreeSet<String> = Cli::command()
+        .get_subcommands()
+        .filter(|command| command.get_arguments().any(|argument| argument.get_id() == "token_env"))
+        .map(|command| command.get_name().to_owned())
+        .collect();
+    assert_eq!(token_commands, BTreeSet::from(["fetch", "pull", "push"].map(str::to_owned)));
+    let parsed = Cli::try_parse_from(["gv", "fetch", "origin", "--token-env", "GV_TOKEN"]).unwrap();
+    assert!(
+        matches!(parsed.command, Command::Fetch { token, .. } if token.token_env.as_deref() == Some("GV_TOKEN"))
+    );
+    assert!(Cli::try_parse_from(["gv", "push", "origin", "main", "--token-env"]).is_err());
+    let parsed =
+        Cli::try_parse_from(["gv", "pull", "--policy", "rebase", "--token-file", "/tmp/token"])
+            .unwrap();
+    assert!(matches!(parsed.command, Command::Pull { token, .. } if token.token_file.is_some()));
+    let parsed =
+        Cli::try_parse_from(["gv", "push", "origin", "main", "--token-env", "GV_TOKEN"]).unwrap();
+    assert!(matches!(parsed.command, Command::Push { token, .. } if token.token_env.is_some()));
+    assert!(Cli::try_parse_from([
+        "gv",
+        "fetch",
+        "origin",
+        "--token-env",
+        "GV_TOKEN",
+        "--token-file",
+        "/tmp/token"
+    ])
+    .is_err());
+}
+
+#[cfg(unix)]
+#[test]
+fn insecure_token_file_refusal_redacts_json_and_stderr() {
+    use std::os::unix::fs::{symlink, PermissionsExt};
+
+    const SECRET: &str = "credential-canary-never-print-505";
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://git.example.test/repo.git").unwrap();
+    let token = fixture.temp.path().join("token");
+    std::fs::write(&token, SECRET).unwrap();
+    std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let path = token.to_str().unwrap();
+    let (exit, reply) = json_in(&fixture.path, ["fetch", "origin", "--token-file", path]);
+    assert_eq!(exit, 4, "{reply}");
+    assert_failure(&reply, "credential_file", "refused");
+    assert!(!reply.to_string().contains(SECRET));
+    let output = common::gv_in(&fixture.path, ["fetch", "origin", "--token-file", path]);
+    assert_eq!(output.status.code(), Some(4));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains(SECRET));
+    assert!(!String::from_utf8_lossy(&output.stdout).contains(SECRET));
+    std::fs::set_permissions(&token, std::fs::Permissions::from_mode(0o600)).unwrap();
+    let link = fixture.temp.path().join("token-link");
+    symlink(&token, &link).unwrap();
+    let (symlink_exit, symlink_reply) =
+        json_in(&fixture.path, ["fetch", "origin", "--token-file", link.to_str().unwrap()]);
+    assert_eq!(symlink_exit, 4, "{symlink_reply}");
+    assert_failure(&symlink_reply, "credential_file", "refused");
+    assert!(!symlink_reply.to_string().contains(SECRET));
 }

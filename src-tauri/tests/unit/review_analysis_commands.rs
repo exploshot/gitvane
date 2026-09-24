@@ -46,7 +46,8 @@ use crate::error::refusal::{
     IpcRefusal, IpcReviewCaptureRefusal, IpcReviewOrderRuleSource, IpcReviewOrderRulesRefusal,
 };
 use crate::error::{IpcError, IpcErrorCode};
-use crate::provider_commands::{Adapter, Connection};
+use crate::provider_commands::Connection;
+use gitvane_core::provider_adapter::Adapter;
 
 const ACCOUNT_ID: &str = "fixture-account";
 const REMOTE_REPOSITORY_ID: &str = "42";

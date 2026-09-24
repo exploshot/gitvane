@@ -19,6 +19,7 @@ pub mod release;
 pub mod review_capture;
 pub mod review_repository;
 pub mod stack_markers;
+pub mod token_credentials;
 pub mod transport;
 mod wire;
 pub mod youtrack;

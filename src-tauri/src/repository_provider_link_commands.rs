@@ -18,10 +18,10 @@ use crate::ipc::dispatch::{
 };
 use crate::provider_commands::ProviderService;
 use gitvane_core::repository_provider_links::{
-    partition_remote_identities, repository_display_name, resolve_forward_link,
-    resolve_reverse_link, resolve_review_tab_repository_impl as resolve_review_tab_store,
+    resolve_forward_link, resolve_reverse_link,
+    resolve_review_tab_repository_impl as resolve_review_tab_store,
     RemoteBranchReviewProviderTarget, RemoteBranchReviewSnapshot,
-    RemoteBranchReviewSnapshotOutcome, RemoteBranchReviewSource, RepositoryLinkDiscovery,
+    RemoteBranchReviewSnapshotOutcome, RemoteBranchReviewSource,
 };
 
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
@@ -36,17 +36,11 @@ pub async fn resolve_repository_provider_link(
     let discovery = run_repository_identity_operation(
         repo_path,
         GitOperationKind::Read,
-        move |repository_identity| -> shared_errors::Result<RepositoryLinkDiscovery> {
-            let canonical_git_dir = match repository_identity.to_str() {
-                Some(text) => text.to_string(),
-                None => {
-                    return Err(Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
-                }
-            };
-            let display_name = repository_display_name(&target)?;
-            let remotes = git_engine::list_remotes(&target)?;
-            let (identities, failures) = partition_remote_identities(&remotes);
-            Ok(RepositoryLinkDiscovery { canonical_git_dir, display_name, identities, failures })
+        move |repository_identity| {
+            gitvane_core::repository_provider_links::repository_link_discovery(
+                Path::new(&target),
+                &repository_identity,
+            )
         },
     )
     .await?;

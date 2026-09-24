@@ -1,12 +1,15 @@
 import { defineStore } from 'pinia'
 import { REVIEW_REPOSITORY_NOT_FOUND, REVIEW_REPOSITORY_UNAVAILABLE } from '@/constants/reviewRepository'
 
-import { REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
+import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY, REVIEW_DRAFT_SAVE_DELAY_MS } from '@/constants/reviewDrafts'
+import { resolveDiffSide, resolveLineNumber } from '@/composables/useAnchorContext'
+import { parseProviderPatch } from '@/composables/useProviderPatch'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import { commands } from '@/types/generated/bindings'
 import type {
   DiffSide,
   DraftCommentDto,
+  ProviderChangedFile,
   ProviderRepository,
   ReviewDraftDto,
   ReviewDraftVerdictDto,
@@ -57,6 +60,19 @@ export interface ReviewSessionDraft {
   baseOid: string
   headOid: string
   comments: ReviewSessionComment[]
+}
+
+interface ComposerDraft {
+  baseOid: string
+  headOid: string
+  path: string
+  side: DiffSide
+  line: number
+  body: string
+}
+
+function composerKey(baseOid: string, headOid: string, path: string, side: DiffSide, line: number): string {
+  return JSON.stringify([baseOid, headOid, path, side, line])
 }
 
 function generateRecordId(): string {
@@ -129,21 +145,25 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
   state: () => ({
     records: {} as Record<string, ReviewDraftTabState>,
     timers: {} as Record<string, ReturnType<typeof setTimeout> | undefined>,
-    composerBodies: {} as Record<string, Record<string, string>>,
+    composerBodies: {} as Record<string, Record<string, ComposerDraft>>,
   }),
   actions: {
     composerBody(id: string, baseOid: string, headOid: string, path: string, side: DiffSide, line: number): string {
-      return this.composerBodies[id]?.[JSON.stringify([baseOid, headOid, path, side, line])] ?? ''
+      return this.composerBodies[id]?.[composerKey(baseOid, headOid, path, side, line)]?.body ?? ''
     },
     setComposerBody(id: string, baseOid: string, headOid: string, path: string, side: DiffSide, line: number, body: string): void {
       if (this.records[id] === undefined) return
-      const key = JSON.stringify([baseOid, headOid, path, side, line])
+      const key = composerKey(baseOid, headOid, path, side, line)
       if (body.length === 0) {
         delete this.composerBodies[id]?.[key]
         return
       }
       const bodies = this.composerBodies[id] ?? {}
-      bodies[key] = body
+      if (bodies[key] === undefined && Object.keys(bodies).length >= MAX_REVIEW_COMPOSER_BODIES_PER_PR) {
+        const oldestKey = Object.keys(bodies)[0]
+        if (oldestKey !== undefined) delete bodies[oldestKey]
+      }
+      bodies[key] = { baseOid, headOid, path, side, line, body }
       this.composerBodies[id] = bodies
     },
     // see NGG-341/NGG-232: durable persistence needs both a resolved local
@@ -218,11 +238,39 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       const record = this.records[id]
       return (record?.draft?.comments.length ?? 0) + (record?.sessionDraft?.comments.length ?? 0)
     },
-    syncSessionIdentity(id: string, baseOid: string, headOid: string): void {
+    syncSessionIdentity(id: string, baseOid: string, headOid: string, files?: readonly ProviderChangedFile[]): void {
       const record = this.records[id]
-      if (record?.sessionDraft === null || record?.sessionDraft === undefined) return
-      if (record.sessionDraft.baseOid === baseOid && record.sessionDraft.headOid === headOid) return
-      record.sessionDraft = null
+      if (record === undefined) return
+      if (record.sessionDraft !== null && record.sessionDraft !== undefined
+        && (record.sessionDraft.baseOid !== baseOid || record.sessionDraft.headOid !== headOid)) record.sessionDraft = null
+      if (files === undefined) return
+      const stored = Object.values(this.composerBodies[id] ?? {})
+      if (stored.length === 0) return
+      const wantedPaths = new Set(stored.map((draft) => draft.path))
+      const wantedAnchors = new Set(stored.map((draft) => composerKey(baseOid, headOid, draft.path, draft.side, draft.line)))
+      const validAnchors = new Set<string>()
+      const unavailablePatches = new Set<string>()
+      for (const file of files) {
+        if (!wantedPaths.has(file.path)) continue
+        if (file.patch === null) { unavailablePatches.add(file.path); continue }
+        for (const hunk of parseProviderPatch(file.patch)) {
+          for (const line of hunk.lines) {
+            const lineNumber = resolveLineNumber(line)
+            if (lineNumber === null) continue
+            const key = composerKey(baseOid, headOid, file.path, resolveDiffSide(line), lineNumber)
+            if (wantedAnchors.has(key)) validAnchors.add(key)
+          }
+        }
+      }
+      const retained: Record<string, ComposerDraft> = {}
+      for (const draft of stored) {
+        const key = composerKey(baseOid, headOid, draft.path, draft.side, draft.line)
+        if (!validAnchors.has(key) && !unavailablePatches.has(draft.path)) continue
+        if (retained[key] === undefined || (draft.baseOid === baseOid && draft.headOid === headOid)) {
+          retained[key] = { ...draft, baseOid, headOid }
+        }
+      }
+      this.composerBodies[id] = retained
     },
     upsertSessionComment(id: string, baseOid: string, headOid: string, input: NewDraftCommentInput): ReviewSessionComment | null {
       const record = this.records[id]

@@ -1,6 +1,7 @@
 import type { ReviewDraftVerdictDto } from '@/types/generated/bindings'
 
 export const REVIEW_DRAFT_SAVE_DELAY_MS = 800
+export const MAX_REVIEW_COMPOSER_BODIES_PER_PR = 128
 
 export const REVIEW_DRAFT_COPY = {
   pending: 'Pending',

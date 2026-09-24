@@ -117,9 +117,10 @@ struct PinWorker {
 
 struct StartGate(Arc<AtomicBool>);
 
-struct StartHooks<Status, PrepareWorker> {
-    status_lookup: Status,
-    prepare_worker: PrepareWorker,
+impl StartGate {
+    fn when_retiring(has_retirees: bool) -> Option<Self> {
+        has_retirees.then(|| Self(Arc::new(AtomicBool::new(false))))
+    }
 }
 
 impl Drop for StartGate {
@@ -202,6 +203,11 @@ fn join_pin_workers(entry: &mut Entry) -> Result<()> {
     } else {
         Err(invalid(failures.join("; ")))
     }
+}
+
+fn cancel_and_join_unregistered_worker(cancel: &AtomicBool, worker: JoinHandle<()>) -> Result<()> {
+    cancel.store(true, Ordering::Release);
+    worker.join().map_err(|_| invalid("replacement history worker panicked while cancelling"))
 }
 
 fn reap_retired_pin_workers(entry: &mut Entry) -> Vec<String> {
@@ -559,29 +565,6 @@ impl HistoryIndexService {
         admission: HistoryAdmission,
         retry_failed: bool,
     ) -> Result<HistoryIndexStatus> {
-        self.start_snapshot_with(
-            repo,
-            filter,
-            snapshot,
-            admission,
-            retry_failed,
-            StartHooks { status_lookup: store::get_commit_index_status, prepare_worker: || Ok(()) },
-        )
-    }
-
-    fn start_snapshot_with<Status, PrepareWorker>(
-        &self,
-        repo: String,
-        filter: Option<GraphSeedFilter>,
-        snapshot: git_engine::CommitHistorySnapshot,
-        admission: HistoryAdmission,
-        retry_failed: bool,
-        hooks: StartHooks<Status, PrepareWorker>,
-    ) -> Result<HistoryIndexStatus>
-    where
-        Status: FnOnce(&store::StoreHandle, &str) -> Result<Option<CommitIndexStatus>>,
-        PrepareWorker: FnOnce() -> Result<()>,
-    {
         let shutdown =
             self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
         if self.stopped.load(Ordering::Acquire) {
@@ -671,7 +654,8 @@ impl HistoryIndexService {
         } else {
             None
         };
-        let status = match (hooks.status_lookup)(&self.db, &store_key)? {
+        let has_retirees = entries.contains_key(&live) || victim.is_some();
+        let status = match store::get_commit_index_status(&self.db, &store_key)? {
             Some(status) if status.snapshot == token => status,
             _ => {
                 CommitIndexStatus { snapshot: token.clone(), indexed_count: 0, is_complete: false }
@@ -682,7 +666,7 @@ impl HistoryIndexService {
         let initial_status = live_status(status.clone(), &total);
         let cancel = Arc::new(AtomicBool::new(false));
         let failure = Arc::new(Mutex::new(None));
-        let start_gate = StartGate(Arc::new(AtomicBool::new(false)));
+        let start_gate = StartGate::when_retiring(has_retirees);
         let mut entry = Entry {
             canonical_repo,
             authority: admission.clone(),
@@ -710,17 +694,18 @@ impl HistoryIndexService {
             let worker_membership = Arc::clone(&membership);
             let worker_entries = Arc::clone(&self.entries);
             let worker_guard = Arc::clone(&pin_guard);
-            let worker_gate = Arc::clone(&start_gate.0);
+            let worker_gate = start_gate.as_ref().map(|gate| Arc::clone(&gate.0));
             let worker_key = store_key;
-            (hooks.prepare_worker)()?;
             let worker = std::thread::Builder::new()
                 .name("history-index".into())
                 .spawn(move || {
-                    while !worker_gate.load(Ordering::Acquire) {
-                        if cancel.load(Ordering::Acquire) {
-                            return;
+                    if let Some(worker_gate) = worker_gate {
+                        while !worker_gate.load(Ordering::Acquire) {
+                            if cancel.load(Ordering::Acquire) {
+                                return;
+                            }
+                            std::thread::sleep(PIN_COVERAGE_POLL);
                         }
-                        std::thread::sleep(PIN_COVERAGE_POLL);
                     }
                     let checkpoints = std::sync::atomic::AtomicUsize::new(0);
                     let worker_cancel = Arc::clone(&cancel);
@@ -991,11 +976,22 @@ impl HistoryIndexService {
                 .map_err(|error| invalid(error.to_string()))?;
             entry.worker = Some(worker);
         }
-        let to_retire =
-            entries.get(&live).into_iter().chain(victim.as_ref().and_then(|key| entries.get(key)));
-        if let Err(error) = self.register_retiring_entries(to_retire) {
-            entry.cancel.store(true, Ordering::Release);
-            return Err(error);
+        if has_retirees {
+            let to_retire = entries
+                .get(&live)
+                .into_iter()
+                .chain(victim.as_ref().and_then(|key| entries.get(key)));
+            if let Err(error) = self.register_retiring_entries(to_retire) {
+                let worker = entry
+                    .worker
+                    .take()
+                    .ok_or_else(|| invalid("replacement history worker is missing"))?;
+                if let Err(join_error) = cancel_and_join_unregistered_worker(&entry.cancel, worker)
+                {
+                    return Err(invalid(format!("{error}; {join_error}")));
+                }
+                return Err(error);
+            }
         }
         let mut retired = Vec::new();
         if let Some(old) = entries.remove(&live) {

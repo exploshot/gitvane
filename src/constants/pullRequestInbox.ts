@@ -1,7 +1,8 @@
 import type { PrInboxBucket, PrInboxProviderFailure, PrInboxStaleReason } from '@/types/generated/bindings'
+import { PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
 
-export const PR_INBOX_LIST_LIMIT = 1000
-export const PR_INBOX_CHANGED_EVENT = 'pr-inbox-changed'
+export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
+export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
 export const PR_INBOX_ROW_HEIGHT_PX = 56
 export const PR_INBOX_OVERSCAN_ROWS = 6
 export const PR_INBOX_FILTER_TEXT_MAX_LENGTH = 256

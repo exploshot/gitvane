@@ -1,4 +1,4 @@
-import { commands } from '@/types/generated/bindings'
+import { commands, PR_INBOX_CONSTANTS } from '@/types/generated/bindings'
 import type {
   IpcError,
   NormalizedPullRequest,
@@ -31,6 +31,9 @@ import {
   PR_INBOX_HTTP_STATUS_MIN,
   PR_INBOX_STALE_REASON_COPY,
 } from '@/constants/pullRequestInbox'
+
+export const PR_INBOX_CHANGED_EVENT = PR_INBOX_CONSTANTS.changedEvent
+export const PR_INBOX_LIST_LIMIT = PR_INBOX_CONSTANTS.listLimit
 
 // see NGG-329: single seam for inbox IPC; provider-sourced rows are
 // validated here before any store or component reads them.

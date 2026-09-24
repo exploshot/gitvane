@@ -2,8 +2,8 @@ import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { onBeforeUnmount, onMounted, watch } from 'vue'
 
-import { isPrInboxChangedEvent, pollPullRequestInbox } from '@/api/pullRequestInbox'
-import { PR_INBOX_CHANGED_EVENT, PR_INBOX_COPY, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
+import { isPrInboxChangedEvent, pollPullRequestInbox, PR_INBOX_CHANGED_EVENT } from '@/api/pullRequestInbox'
+import { PR_INBOX_COPY, PR_INBOX_POLL } from '@/constants/pullRequestInbox'
 import { usePullRequestInboxStore } from '@/stores/pullRequestInbox'
 
 function pollDelayMs(nextPollAfterSeconds: number): number {

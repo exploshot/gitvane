@@ -1966,10 +1966,12 @@ name = "gitvane-daemon"
 version = "0.1.0"
 dependencies = [
  "agents",
+ "clap",
  "daemon-binding",
  "getrandom 0.3.4",
  "git-engine",
  "git2",
+ "gitvane-cli",
  "providers-remote",
  "redb",
  "rustix",

@@ -4460,7 +4460,19 @@ fn stack_fence_propagates_and_retains_guard(block: &Block) -> bool {
             _ => None,
         })
         .collect();
-    drops.len() == 1 && drops[0] > operation
+    let consumed = statements.iter().position(|statement| match statement {
+        syn::Stmt::Expr(Expr::Try(attempt), _) => matches!(
+            attempt.expr.as_ref(),
+            Expr::MethodCall(call)
+                if call.method == "execute_with_publication"
+                    && matches!(call.receiver.as_ref(), Expr::Path(path) if path.path.is_ident("guard"))
+        ),
+        _ => false,
+    });
+    match consumed {
+        Some(consumed) => drops.is_empty() && consumed == operation,
+        None => drops.len() == 1 && drops[0] > operation,
+    }
 }
 
 #[test]
@@ -4500,6 +4512,35 @@ fn stack_fence_audit_rejects_ignored_errors_and_early_guard_drop() {
         outcome
     });
     assert!(!stack_fence_propagates_and_retains_guard(&early_drop));
+    let consumed: Block = syn::parse_quote!({
+        scope.validate_repository_admission(&admission)?;
+        let guard = gate.acquire(Arc::clone(&admission))?;
+        guard.execute_with_publication(&mut |publication| {
+            publication()?;
+            outcome = Some(operation(canonical.clone(), context)?);
+            Ok(())
+        })?;
+        outcome
+    });
+    assert!(stack_fence_propagates_and_retains_guard(&consumed));
+    let consumed_ignored: Block = syn::parse_quote!({
+        scope.validate_repository_admission(&admission)?;
+        let guard = gate.acquire(Arc::clone(&admission))?;
+        let _ = guard.execute_with_publication(&mut |publication| {
+            outcome = Some(operation(canonical.clone(), context)?);
+            Ok(())
+        });
+        outcome
+    });
+    assert!(!stack_fence_propagates_and_retains_guard(&consumed_ignored));
+    let consumed_after_operation: Block = syn::parse_quote!({
+        scope.validate_repository_admission(&admission)?;
+        let guard = gate.acquire(Arc::clone(&admission))?;
+        let outcome = operation(canonical, context);
+        guard.execute_with_publication(&mut |publication| publication())?;
+        outcome
+    });
+    assert!(!stack_fence_propagates_and_retains_guard(&consumed_after_operation));
 }
 
 #[derive(Default)]

@@ -43,10 +43,8 @@ where
                 outcome = Some(operation(canonical.clone(), context)?);
                 Ok(())
             })?;
-            let result = outcome
-                .ok_or_else(|| Error::Validation { reason: PUBLICATION_WITHOUT_RESULT.to_owned() });
-            drop(guard);
-            result
+            outcome
+                .ok_or_else(|| Error::Validation { reason: PUBLICATION_WITHOUT_RESULT.to_owned() })
         })
         .await
 }

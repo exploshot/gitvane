@@ -8,7 +8,7 @@ import { useIndexedCommitReveal } from '@/composables/useIndexedCommitReveal'
 import type { GraphRevealTarget } from '@/composables/useGraphDisplayRows'
 import { buildIndexedRowMapping } from '@/composables/useIndexedRowMapping'
 import { useWorktreeRowGroups } from '@/composables/useWorktreeRowGroups'
-import { INDEX_COPY } from '@/constants/indexedHistory'
+import { INDEX_COPY, INDEX_OVERSCAN_ROWS, INDEX_VISIBLE_ROW_PADDING } from '@/constants/indexedHistory'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
@@ -144,8 +144,8 @@ watch([mapping, count, viewport, () => props.repositoryKey, () => props.contextK
   }, { flush: 'sync' })
 const track = computed(() => Math.min(count.value * INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT))
 const logical = computed(() => logicalScroll(scroll.value, count.value, viewport.value))
-const first = computed(() => Math.max(0, Math.floor(logical.value / INDEX_ROW_HEIGHT) - 8))
-const visibleCount = computed(() => Math.ceil(viewport.value / INDEX_ROW_HEIGHT) + 18)
+const first = computed(() => Math.max(0, Math.floor(logical.value / INDEX_ROW_HEIGHT) - INDEX_OVERSCAN_ROWS))
+const visibleCount = computed(() => Math.ceil(viewport.value / INDEX_ROW_HEIGHT) + INDEX_VISIBLE_ROW_PADDING)
 const rows = computed(() => Array.from({ length: Math.max(0, Math.min(visibleCount.value, count.value - first.value)) }, (_, offset) => {
   const index = first.value + offset
   const top = scroll.value + index * INDEX_ROW_HEIGHT - logical.value

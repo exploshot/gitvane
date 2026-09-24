@@ -1,6 +1,4 @@
 use super::*;
-use redb::TableDefinition;
-use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicUsize;
@@ -9,14 +7,36 @@ use std::time::{Duration, Instant};
 const RETIREMENT_WAIT: Duration = Duration::from_secs(10);
 const SHUTDOWN_ADVANCE_WAIT: Duration = Duration::from_secs(2);
 const JOIN_PENDING_PROBE: Duration = Duration::from_millis(200);
-const INDEX_META_TABLE: TableDefinition<&[u8], &[u8]> =
-    TableDefinition::new("commit_repo_index_meta_v2");
-const INVALID_STATUS_BYTES: &[u8] = &[0xff];
+const GATE_TEST_KEY: &str = "start-gate-lock-order";
 
 #[test]
 fn start_gate_exists_only_for_retirement() {
     assert!(StartGate::when_retiring(false).is_none());
     assert!(StartGate::when_retiring(true).is_some());
+}
+
+#[tokio::test]
+async fn start_gate_wakes_worker_while_start_locks_are_held() {
+    let service = FixtureService::with_progress(
+        Arc::new(store::open_in_memory().expect("store")),
+        Arc::new(|_| {}),
+    );
+    let shutdown = service.shutdown_lock.lock().expect("shutdown lock");
+    let pin_guard = service.pin_guard(GATE_TEST_KEY).expect("pin guard");
+    let pin_lock = pin_guard.lock().expect("pin lock");
+    let entries = service.entries.lock().expect("entries lock");
+    let (gate, worker_gate) = StartGate::when_retiring(true).expect("retirement gate");
+    let (observed, released) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        worker_gate.recv_timeout(RETIREMENT_WAIT).expect("gate release");
+        observed.send(()).expect("release observed");
+    });
+    drop(gate);
+    released.recv_timeout(RETIREMENT_WAIT).expect("worker passed gate while locks held");
+    drop(entries);
+    drop(pin_lock);
+    drop(shutdown);
+    worker.join().expect("worker joined");
 }
 
 #[test]
@@ -492,13 +512,7 @@ async fn corrupt_status_keeps_retired_workers_registered() {
         assert_eq!(entry.pin_workers.len(), 1);
         entry.store_key.clone()
     };
-    let metadata_key: [u8; 32] = Sha256::digest(store_key.as_bytes()).into();
-    let write = db.begin_write().expect("metadata transaction");
-    {
-        let mut metadata = write.open_table(INDEX_META_TABLE).expect("metadata table");
-        metadata.insert(metadata_key.as_slice(), INVALID_STATUS_BYTES).expect("corrupt status");
-    }
-    write.commit().expect("commit corrupt status");
+    store::corrupt_commit_index_status_for_test(&db, &store_key).expect("corrupt status");
     let replacement = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
         .expect("replacement snapshot");
     let error = service.start(repo, None, replacement, admission, true).expect_err("bad status");

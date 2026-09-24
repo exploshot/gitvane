@@ -535,6 +535,7 @@ fn recover_completion<J: StackOperationJournal + ?Sized>(
             || ref_tip(&repository, &pick_ref(&operation.id, &node.branch_name))?.is_some()
             || ref_tip(&repository, &base_ref(&operation.id, &node.branch_name))?.is_some()
             || ref_tip(&repository, &secondary_ref(&operation.id, &node.branch_name))?.is_some()
+            || ref_tip(&repository, &carry_ref(&operation.id, &node.branch_name))?.is_some()
             || pause::path_occupied(Path::new(&pause_path(
                 context.worktree_root,
                 &operation.id,
@@ -620,8 +621,10 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     }
 
     fn carried_advance(&self, line: &RestackLine) -> Result<Option<(Oid, Oid)>, Error> {
-        let carried =
-            self.pauses().iter().any(|pause| pause.blocked_descendants.contains(&line.branch_name));
+        let carried = self.pauses().iter().any(|pause| {
+            pause.branch_name == line.branch_name
+                || pause.blocked_descendants.contains(&line.branch_name)
+        });
         if !carried {
             return Ok(None);
         }
@@ -771,6 +774,19 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 }
             }
         }
+        let skip_restore = if matches!(target, Target::Skipped) {
+            Some(self.expected_tip(target_line)?)
+                .filter(|expected| *expected != target_line.original_tip)
+        } else {
+            None
+        };
+        if let Some(expected) = skip_restore {
+            moves.push(BranchMove {
+                branch_name: target_line.branch_name.clone(),
+                expected,
+                target: target_line.original_tip,
+            });
+        }
         for branch_move in &moves {
             require_tip(&self.repository, &branch_move.branch_name, branch_move.expected)?;
         }
@@ -806,6 +822,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             }
             Target::Replay => None,
             Target::Resolved { .. } => Some(target_line.branch_name.clone()),
+            Target::Skipped if skip_restore.is_some() => Some(target_line.branch_name.clone()),
             Target::Skipped => {
                 let skipped = BranchMove {
                     branch_name: target_line.branch_name.clone(),

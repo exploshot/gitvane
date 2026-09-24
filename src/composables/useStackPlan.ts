@@ -313,13 +313,16 @@ export function isProvisionalBranch(preview: StackPreview, branchName: string): 
   return STACK_PROVISIONAL_VERDICTS.has(verdictForBranch(preview, branchName))
 }
 
+function movingRefs(preview: StackPreview): StackPreview['affectedRefs'] {
+  return preview.affectedRefs.filter((ref) => ref.proposedOid !== null && ref.proposedOid !== ref.currentOid)
+}
+
 function settledMovingRefs(preview: StackPreview): StackPreview['affectedRefs'] {
-  return preview.affectedRefs.filter((ref) => ref.proposedOid !== null && ref.proposedOid !== ref.currentOid &&
-    !isProvisionalBranch(preview, stackRefToBranchName(ref.refName)))
+  return movingRefs(preview).filter((ref) => !isProvisionalBranch(preview, stackRefToBranchName(ref.refName)))
 }
 
 export function stackPreviewMovingRefCount(preview: StackPreview): number {
-  return settledMovingRefs(preview).length
+  return movingRefs(preview).length
 }
 
 export function stackPreviewHasConflicts(preview: StackPreview): boolean {

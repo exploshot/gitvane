@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use git2::{Commit, Index, IndexEntry, Oid, Repository, Sort};
+use git2::{Commit, Index, IndexConflict, IndexEntry, Oid, Repository, Sort};
 use shared_errors::{Error, StackRejection};
 use shared_types::{StackEdge, StackPauseReason, StackResolutionTier};
 
@@ -31,6 +31,10 @@ const CONFLICT_END: &str = ">>>>>>> theirs\n";
 const REGULAR_FILE_MODE: u32 = 0o100644;
 const EXECUTABLE_FILE_MODE: u32 = 0o100755;
 const INDEX_STAGE_MASK: u16 = 0x3000;
+const NUL: char = '\0';
+const LINE_END: char = '\n';
+const LINE_END_TEXT: &str = "\n";
+const NO_SEPARATOR: &str = "";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SecondaryParent {
@@ -566,43 +570,23 @@ fn carry_conflict(
     if paths.is_empty() {
         return Ok(None);
     }
-    let mut markers: Vec<(String, IndexEntry, Vec<u8>)> = Vec::with_capacity(paths.len());
+    let mut markers: Vec<Marker> = Vec::with_capacity(paths.len());
     for conflict in index.conflicts().map_err(|err| git_err(OPERATION, err))? {
         let conflict = conflict.map_err(|err| git_err(OPERATION, err))?;
-        let (Some(ours), Some(theirs)) = (conflict.our, conflict.their) else {
-            return Ok(None);
-        };
-        if ours.path != theirs.path
-            || !matches!(ours.mode, REGULAR_FILE_MODE | EXECUTABLE_FILE_MODE)
-            || ours.mode != theirs.mode
-        {
-            return Ok(None);
+        match classify_conflict(repository, conflict)? {
+            ConflictCarry::Marked(marker) => markers.push(marker),
+            ConflictCarry::MissingSide
+            | ConflictCarry::ModeMismatch
+            | ConflictCarry::NonUtf8Text
+            | ConflictCarry::NulText => return Ok(None),
         }
-        let ours_blob = repository.find_blob(ours.id).map_err(|err| git_err(OPERATION, err))?;
-        let theirs_blob = repository.find_blob(theirs.id).map_err(|err| git_err(OPERATION, err))?;
-        let (Ok(ours_text), Ok(theirs_text)) =
-            (std::str::from_utf8(ours_blob.content()), std::str::from_utf8(theirs_blob.content()))
-        else {
-            return Ok(None);
-        };
-        if ours_text.contains('\0') || theirs_text.contains('\0') {
-            return Ok(None);
-        }
-        let ours_separator = if ours_text.ends_with('\n') { "" } else { "\n" };
-        let theirs_separator = if theirs_text.ends_with('\n') { "" } else { "\n" };
-        let marker = format!(
-            "{CONFLICT_START}{ours_text}{ours_separator}{CONFLICT_MIDDLE}{theirs_text}{theirs_separator}{CONFLICT_END}"
-        );
-        let path = String::from_utf8(ours.path.clone())
-            .map_err(|_| Error::Validation { reason: NON_UTF8_PATH.to_string() })?;
-        markers.push((path, ours, marker.into_bytes()));
     }
-    for (path, mut entry, marker) in markers {
+    for Marker { path, mut entry, content } in markers {
         index
             .conflict_remove(std::path::Path::new(&path))
             .map_err(|err| git_err(OPERATION, err))?;
-        entry.id = repository.blob(&marker).map_err(|err| git_err(OPERATION, err))?;
-        entry.file_size = u32::try_from(marker.len())
+        entry.id = repository.blob(&content).map_err(|err| git_err(OPERATION, err))?;
+        entry.file_size = u32::try_from(content.len())
             .map_err(|_| Error::Validation { reason: CONFLICT_MARKER_TOO_LARGE.to_string() })?;
         entry.flags &= !INDEX_STAGE_MASK;
         index.add(&entry).map_err(|err| git_err(OPERATION, err))?;
@@ -620,6 +604,57 @@ fn carry_conflict(
         return Ok(None);
     };
     Ok(Some(Carry { tip, paths, owner: line.branch_name.clone() }))
+}
+
+struct Marker {
+    path: String,
+    entry: IndexEntry,
+    content: Vec<u8>,
+}
+
+enum ConflictCarry {
+    Marked(Marker),
+    MissingSide,
+    ModeMismatch,
+    NonUtf8Text,
+    NulText,
+}
+
+fn classify_conflict(
+    repository: &Repository,
+    conflict: IndexConflict,
+) -> Result<ConflictCarry, Error> {
+    let (Some(ours), Some(theirs)) = (conflict.our, conflict.their) else {
+        return Ok(ConflictCarry::MissingSide);
+    };
+    if ours.path != theirs.path
+        || !matches!(ours.mode, REGULAR_FILE_MODE | EXECUTABLE_FILE_MODE)
+        || ours.mode != theirs.mode
+    {
+        return Ok(ConflictCarry::ModeMismatch);
+    }
+    let ours_blob = repository.find_blob(ours.id).map_err(|err| git_err(OPERATION, err))?;
+    let theirs_blob = repository.find_blob(theirs.id).map_err(|err| git_err(OPERATION, err))?;
+    let ours_text = match std::str::from_utf8(ours_blob.content()) {
+        Ok(text) => text,
+        Err(_) => return Ok(ConflictCarry::NonUtf8Text),
+    };
+    let theirs_text = match std::str::from_utf8(theirs_blob.content()) {
+        Ok(text) => text,
+        Err(_) => return Ok(ConflictCarry::NonUtf8Text),
+    };
+    if ours_text.contains(NUL) || theirs_text.contains(NUL) {
+        return Ok(ConflictCarry::NulText);
+    }
+    let ours_separator = if ours_text.ends_with(LINE_END) { NO_SEPARATOR } else { LINE_END_TEXT };
+    let theirs_separator =
+        if theirs_text.ends_with(LINE_END) { NO_SEPARATOR } else { LINE_END_TEXT };
+    let content = format!(
+        "{CONFLICT_START}{ours_text}{ours_separator}{CONFLICT_MIDDLE}{theirs_text}{theirs_separator}{CONFLICT_END}"
+    );
+    let path = String::from_utf8(ours.path.clone())
+        .map_err(|_| Error::Validation { reason: NON_UTF8_PATH.to_string() })?;
+    Ok(ConflictCarry::Marked(Marker { path, entry: ours, content: content.into_bytes() }))
 }
 
 fn replay_independent(
@@ -717,23 +752,42 @@ fn join(
 
 // see NGG-500: a re-pause recovered after a crash rebuilds the cause the
 // interrupted replay found, so the journal records the same pause reason.
-pub(super) fn halt_cause(
+pub(super) struct RecoveredHalt {
+    pub cause: HaltCause,
+    pub conflicted_paths: Vec<String>,
+}
+
+// see NGG-407: recomputed from the recorded pick and base, never from the
+// pause index, which the user may already have staged.
+pub(super) fn recovered_halt(
     repository: &Repository,
     line: &RestackLine,
     picked: Oid,
     base: Oid,
     secondary_tip: Option<Oid>,
-) -> Result<HaltCause, Error> {
+) -> Result<RecoveredHalt, Error> {
     let picked_commit = repository.find_commit(picked).map_err(|err| git_err(OPERATION, err))?;
+    let base_commit = repository.find_commit(base).map_err(|err| git_err(OPERATION, err))?;
     if !is_join_merge(line, &picked_commit) {
-        return Ok(HaltCause::Conflict);
+        let index = repository
+            .cherrypick_commit(&picked_commit, &base_commit, NON_MERGE_MAINLINE, None)
+            .map_err(|err| git_err(OPERATION, err))?;
+        return Ok(RecoveredHalt {
+            cause: HaltCause::Conflict,
+            conflicted_paths: conflicted_paths(&index)?,
+        });
     }
     let joined = secondary_tip.ok_or_else(missing_line)?;
-    let base_commit = repository.find_commit(base).map_err(|err| git_err(OPERATION, err))?;
     let secondary_commit = repository.find_commit(joined).map_err(|err| git_err(OPERATION, err))?;
     match join(repository, &picked_commit, &base_commit, &secondary_commit)? {
-        Join::Conflicted(_) => Ok(HaltCause::Conflict),
-        Join::Diverged(diverged_paths) => Ok(HaltCause::JoinTreeDiverged { diverged_paths }),
+        Join::Conflicted(index) => Ok(RecoveredHalt {
+            cause: HaltCause::Conflict,
+            conflicted_paths: conflicted_paths(&index)?,
+        }),
+        Join::Diverged(diverged_paths) => Ok(RecoveredHalt {
+            cause: HaltCause::JoinTreeDiverged { diverged_paths },
+            conflicted_paths: Vec::new(),
+        }),
         Join::Merged(_) => Err(Error::Validation { reason: HALT_WITHOUT_CAUSE.to_string() }),
     }
 }

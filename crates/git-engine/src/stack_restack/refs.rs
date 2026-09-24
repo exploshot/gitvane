@@ -178,7 +178,10 @@ pub(super) fn delete_abort_refs(
 ) -> Result<(), Error> {
     let mut names: Vec<String> = branch_names
         .iter()
-        .map(|branch_name| checked_ref_name(backup_ref(operation_id, branch_name)))
+        .flat_map(|branch_name| {
+            [backup_ref(operation_id, branch_name), carry_ref(operation_id, branch_name)]
+        })
+        .map(checked_ref_name)
         .collect::<Result<_, _>>()?;
     names.extend(
         refs_under(repository, &restore_scope(operation_id))?.into_iter().map(|(name, _)| name),

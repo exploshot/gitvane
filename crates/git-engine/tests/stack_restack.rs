@@ -110,6 +110,13 @@ const BLOCKED_BY_SUSPENSION: usize = 1;
 const CARRY_THEN_REPAIR_EXTRA_STEPS: usize = 1;
 const ONE_UNRESOLVED_AFTER_EDGE: usize = 1;
 const ONE_CARRIED_BRANCH: usize = 1;
+const ONE_PENDING_CARRY_REPAIR: usize = 1;
+const JOIN_PARENT_COUNT: usize = 2;
+const FIRST_PARENT_INDEX: usize = 0;
+const SECOND_PARENT_INDEX: usize = 1;
+const USER_TRACKED_CONTENT: &str = "user edit on the carried branch\n";
+const HAND_MERGED_CONTENT: &str = "merged by hand on the carried branch\n";
+const RESOLUTION_CLAIMED_CONTENT: &str = "claimed by the resolution of b\n";
 const USER_FILE: &str = "user-follow-up.txt";
 const USER_CONTENT: &str = "committed on the carried branch\n";
 const TREE_BRANCHES: [&str; 4] = [BRANCH_A, BRANCH_B, BRANCH_C, BRANCH_D];
@@ -1056,7 +1063,7 @@ fn picked_repause_recovers(name: &str, rewind: fn(&RepauseSites) -> (Oid, Oid)) 
     let pauses = paused(&recovered);
     assert_eq!(pauses.len(), ONE_PAUSE);
     assert_eq!(pauses[0].branch_name, BRANCH_B);
-    assert!(pauses[0].conflicted_paths.is_empty());
+    assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
     assert_site_at(&scenario, &sites);
     assert_eq!(tip(scenario.repo(), BRANCH_B), scenario.original(BRANCH_B));
 
@@ -2499,9 +2506,9 @@ fn conflicted_diamond_carries_its_independent_arm_and_waits_to_rebuild_the_join(
     assert_eq!(completed.state, StackOperationState::Completed);
     assert_eq!(file_at(repo, tip(repo, BRANCH_C), TRACKED_FILE), RESOLVED_CONTENT);
     let join = repo.find_commit(tip(repo, BRANCH_E)).unwrap();
-    assert_eq!(join.parent_count(), 2);
-    assert_eq!(join.parent_id(0).unwrap(), tip(repo, BRANCH_C));
-    assert_eq!(join.parent_id(1).unwrap(), tip(repo, BRANCH_D));
+    assert_eq!(join.parent_count(), JOIN_PARENT_COUNT);
+    assert_eq!(join.parent_id(FIRST_PARENT_INDEX).unwrap(), tip(repo, BRANCH_C));
+    assert_eq!(join.parent_id(SECOND_PARENT_INDEX).unwrap(), tip(repo, BRANCH_D));
     assert_eq!(file_at(repo, join.id(), TRACKED_FILE), RESOLVED_CONTENT);
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
@@ -6737,6 +6744,7 @@ fn an_interrupted_repause_recovers_its_carry_from_the_intent() {
     let recovered = run_continue(&scenario, &repaused, BRANCH_B, &mut journal).unwrap();
 
     assert_eq!(paused(&recovered).len(), ONE_PAUSE);
+    assert_eq!(paused(&recovered)[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
     assert_site_at(&scenario, &sites);
     assert_eq!(carry_site_tip(&scenario), Some(carry));
     assert_eq!(tip(scenario.repo(), BRANCH_D), carried);
@@ -6784,7 +6792,7 @@ fn failed_carry_repair(name: &str) -> (Scenario, RecordingJournal, StackOperatio
         .iter()
         .filter(|step| step.branch_name == BRANCH_D && step.state == StackStepState::Pending)
         .collect();
-    assert_eq!(pending.len(), ONE_CARRIED_BRANCH);
+    assert_eq!(pending.len(), ONE_PENDING_CARRY_REPAIR);
     match &pending[0].action {
         StackStepAction::RefUpdate { expected_oid, .. } => {
             assert_eq!(*expected_oid, carried.to_string())
@@ -6906,6 +6914,124 @@ fn abort_restores_a_carried_branch_that_gained_a_commit() {
     let aborted = run_abort(&scenario, &operation, &mut journal).unwrap();
 
     assert_eq!(aborted.state, StackOperationState::Aborted);
+    scenario.assert_refs_at_originals();
+    assert_no_restack_residue(&scenario, &[]);
+}
+
+fn carried_owner_paused(name: &str) -> (Scenario, RecordingJournal, StackOperation, Oid) {
+    let scenario = conflicted_tree_scenario(name);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let carried = assert_carried(&scenario, BRANCH_D, carry_site_tip(&scenario).unwrap());
+    let user =
+        branch_file_commit(scenario.repo(), BRANCH_D, carried, TRACKED_FILE, USER_TRACKED_CONTENT);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+
+    let owner = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+
+    let pauses = paused(&owner);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    assert_eq!(pauses[0].branch_name, BRANCH_D);
+    assert_eq!(pauses[0].conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    assert_eq!(
+        file_at(scenario.repo(), tip(scenario.repo(), BRANCH_B), TRACKED_FILE),
+        RESOLVED_CONTENT
+    );
+    (scenario, journal, owner, user)
+}
+
+#[test]
+fn continue_keeps_the_adopted_commit_of_a_carried_branch_that_became_a_pause_owner() {
+    let (scenario, mut journal, owner, user) =
+        carried_owner_paused("restack-carried-owner-continue");
+    resolve_pause(&owner, BRANCH_D, HAND_MERGED_CONTENT);
+
+    let completed = run_continue(&scenario, &owner, BRANCH_D, &mut journal).unwrap();
+
+    assert_eq!(completed.state, StackOperationState::Completed);
+    let repo = scenario.repo();
+    let d = tip(repo, BRANCH_D);
+    assert_ne!(d, user);
+    assert_eq!(file_at(repo, d, TRACKED_FILE), HAND_MERGED_CONTENT);
+    let replayed = parent_of(repo, d);
+    assert_eq!(parent_of(repo, replayed), tip(repo, BRANCH_B));
+    assert_eq!(file_at(repo, replayed, &own_file(BRANCH_D)), BRANCH_D);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn abort_restores_a_carried_branch_that_became_a_pause_owner_after_a_commit() {
+    let (scenario, mut journal, owner, _) = carried_owner_paused("restack-carried-owner-abort");
+
+    let aborted = run_abort(&scenario, &owner, &mut journal).unwrap();
+
+    assert_eq!(aborted.state, StackOperationState::Aborted);
+    scenario.assert_refs_at_originals();
+    assert_no_restack_residue(&scenario, &[]);
+}
+
+fn assert_skipped_owner_restores(scenario: &Scenario, skipped: &StackOperation) {
+    assert_eq!(skipped.state, StackOperationState::Completed);
+    let repo = scenario.repo();
+    assert_eq!(tip(repo, BRANCH_D), scenario.original(BRANCH_D));
+    assert_eq!(file_at(repo, tip(repo, BRANCH_B), TRACKED_FILE), RESOLVED_CONTENT);
+
+    restore(scenario, &scenario.validated, skipped).unwrap();
+
+    scenario.assert_refs_at_originals();
+    assert_no_restack_residue(scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn skip_returns_a_carried_pause_owner_with_an_adopted_commit_to_its_original() {
+    let (scenario, mut journal, owner, _) = carried_owner_paused("restack-carried-owner-skip");
+
+    let skipped = run_skip(&scenario, &owner, BRANCH_D, &mut journal).unwrap();
+
+    assert_skipped_owner_restores(&scenario, &skipped);
+}
+
+#[test]
+fn skip_returns_a_carried_pause_owner_from_the_carry_tip_to_its_original() {
+    let scenario = conflicted_tree_scenario("restack-carried-owner-skip-carry");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    let carried = assert_carried(&scenario, BRANCH_D, carry_site_tip(&scenario).unwrap());
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    resolve_pause_file(&operation, BRANCH_B, &own_file(BRANCH_D), RESOLUTION_CLAIMED_CONTENT);
+    let owner = run_continue(&scenario, &operation, BRANCH_B, &mut journal).unwrap();
+    let pauses = paused(&owner);
+    assert_eq!(pauses.len(), ONE_PAUSE);
+    assert_eq!(pauses[0].branch_name, BRANCH_D);
+    assert_eq!(tip(scenario.repo(), BRANCH_D), carried);
+
+    let skipped = run_skip(&scenario, &owner, BRANCH_D, &mut journal).unwrap();
+
+    assert_skipped_owner_restores(&scenario, &skipped);
+}
+
+#[test]
+fn abort_interrupted_after_the_carry_ref_leaves_residue_that_a_retry_clears() {
+    let scenario = conflicted_tree_scenario("restack-carry-abort-interrupted");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    assert!(carry_site_tip(&scenario).is_some());
+    let pick_ref = site_ref(STACK_RESTACK_PICK_REF_PREFIX);
+    let lock_path = scenario.repo().path().join(format!("{pick_ref}.lock"));
+    std::fs::write(&lock_path, HELD_LOCK).unwrap();
+
+    assert!(run_abort(&scenario, &operation, &mut journal).is_err());
+
+    std::fs::remove_file(&lock_path).unwrap();
+    let recorded = journal.recorded().clone();
+    assert_eq!(recorded.state, StackOperationState::Aborted);
+    assert_eq!(carry_site_tip(&scenario), None);
+    assert!(site_tip(&scenario, STACK_RESTACK_PICK_REF_PREFIX).is_some());
+    scenario.assert_refs_at_originals();
+
+    let cleared = run_abort(&scenario, &recorded, &mut journal).unwrap();
+
+    assert_eq!(cleared.state, StackOperationState::Aborted);
     scenario.assert_refs_at_originals();
     assert_no_restack_residue(&scenario, &[]);
 }

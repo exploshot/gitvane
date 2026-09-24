@@ -423,10 +423,12 @@ describe('carried provisional tips', () => {
     expect(steps.retargetBranches.some((entry) => entry.branchName === CARRIED_BRANCH)).toBe(false)
   })
 
-  it('leaves a carried provisional move out of the moving ref count', () => {
+  it('counts a carried provisional move because apply moves that ref', () => {
     const preview = carriedPreview()
-    expect(stackPreviewMovingRefCount(preview)).toBe(stackPreviewMovingRefCount(diamondPreviewAllVerdicts()))
-    expect(stackPreviewMovingRefCount(preview)).toBeGreaterThan(0)
+    const carried = preview.affectedRefs.filter((ref) => ref.proposedOid === CARRIED_TIP_SHA)
+    expect(carried).toHaveLength(1)
+    expect(stackPreviewMovingRefCount(preview))
+      .toBe(stackPreviewMovingRefCount(diamondPreviewAllVerdicts()) + carried.length)
   })
 })
 

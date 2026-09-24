@@ -16,8 +16,8 @@ use super::refs::{
     write_repause_intent, PauseRefs,
 };
 use super::replay::{
-    commit_like, conflicted_paths, halt_cause, is_join_merge, line_commits, merge_commit_like,
-    replay_commits, Halt, HaltCause, Replay, ReplayContext, RestackLine,
+    commit_like, conflicted_paths, is_join_merge, line_commits, merge_commit_like, recovered_halt,
+    replay_commits, Halt, HaltCause, RecoveredHalt, Replay, ReplayContext, RestackLine,
 };
 use super::synthetic_anchor::Anchors;
 use crate::repository::git_err;
@@ -233,11 +233,9 @@ fn recover_repause(
         repick(repository, isolated, operation_id, line, intent)?;
     }
     settle_repause(repository, operation_id, line, intent)?;
-    let index = isolated.index().map_err(|err| git_err(OPERATION, err))?;
-    Ok(Resolution::Paused {
-        conflicted_paths: conflicted_paths(&index)?,
-        cause: halt_cause(repository, line, intent.picked, intent.base, intent.secondary_tip)?,
-    })
+    let RecoveredHalt { cause, conflicted_paths } =
+        recovered_halt(repository, line, intent.picked, intent.base, intent.secondary_tip)?;
+    Ok(Resolution::Paused { conflicted_paths, cause })
 }
 
 fn repick(
@@ -296,10 +294,10 @@ pub(super) fn remove(
         fs::remove_dir_all(&site.path).map_err(fs_err)?;
     }
     delete_ref(repository, &branch_ref(&site.name))?;
+    delete_ref(repository, &carry_ref(operation_id, branch_name))?;
     delete_ref(repository, &pick_ref(operation_id, branch_name))?;
     delete_ref(repository, &base_ref(operation_id, branch_name))?;
     delete_ref(repository, &secondary_ref(operation_id, branch_name))?;
-    delete_ref(repository, &carry_ref(operation_id, branch_name))?;
     delete_repause_intent(repository, operation_id, branch_name)
 }
 

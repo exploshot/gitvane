@@ -12,10 +12,10 @@ providers-remote = { path = "../providers/remote" }
 shared-types = { workspace = true }
 shared-errors = { workspace = true }
 serde = { workspace = true }
-tokio = { workspace = true, features = ["sync", "rt"] }
+tokio = { workspace = true, features = ["sync", "rt", "time"] }
 getrandom = { workspace = true }
 
 [dev-dependencies]
 git2 = { workspace = true }
 tempfile = { workspace = true }
-tokio = { workspace = true, features = ["time"] }
+tokio = { workspace = true, features = ["test-util"] }

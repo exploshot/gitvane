@@ -122,6 +122,7 @@ define_error_codes! {
     shared_errors::Error::RemoteClone { .. } => RemoteClone, ERROR_CODE_REMOTE_CLONE = "remote_clone",
     shared_errors::Error::AccountRegistry { .. } => AccountRegistry, ERROR_CODE_ACCOUNT_REGISTRY = "account_registry",
     shared_errors::Error::RemoteDaemonArtifactUnavailable => RemoteDaemonArtifactUnavailable, ERROR_CODE_REMOTE_DAEMON_ARTIFACT_UNAVAILABLE = "remote_daemon_artifact_unavailable",
+    shared_errors::Error::RemoteWatchRetriesExhausted { .. } => RemoteProtocol, ERROR_CODE_REMOTE_WATCH_RETRIES_EXHAUSTED = "remote_watch_retries_exhausted",
     shared_errors::Error::Repo { .. } => Repo, ERROR_CODE_REPO = "repo",
     shared_errors::Error::Git { .. } => Git, ERROR_CODE_GIT = "git",
     shared_errors::Error::Diff { .. } => Diff, ERROR_CODE_DIFF = "diff",

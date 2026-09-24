@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "baselineCommit": "0e0ad06a05c4c637873f2446c41f91f88319dd3e",
+  "baselineCommit": "2d0c0cdbfdafae814b55657d3f827a1e99895849",
   "commandCount": 241,
   "commands": [
     "list_issue_tracker_connections",
@@ -16,9 +16,7 @@
     "connect_provider",
     "list_provider_accounts",
     "disconnect_provider",
-    "list_provider_repositories",
     "map_provider_repository",
-    "list_provider_change_requests",
     "get_provider_review",
     "load_provider_review_page",
     "submit_provider_review",
@@ -130,6 +128,7 @@
     "pop_stash",
     "drop_stash",
     "get_diff",
+    "get_worktree_wip_diff",
     "list_diff_files",
     "get_diff_file",
     "get_diff_file_stats",
@@ -181,6 +180,7 @@
     "revoke_repository_grant",
     "resolve_repository_provider_link",
     "resolve_local_repository_for_provider_remote",
+    "resolve_local_repository_id",
     "resolve_remote_branch_review",
     "resolve_review_tab_repository",
     "register_window",
@@ -245,6 +245,6 @@
     "sync_advisory_corpus",
     "scan_dependencies_online"
   ],
-  "byteLength": 170409,
-  "sha256": "8ff8f7d34596125cd4e3100f3a8b7cfa8a2582251aef3c9c137a74d9015e77cf"
+  "byteLength": 170138,
+  "sha256": "ac6996028869dfb4d8ce995c7325c9c0b835a43a0c0e78f100bbf21537886093"
 }

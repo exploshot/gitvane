@@ -1,58 +1,6 @@
 mod common;
 
-use common::{assert_failure, assert_success, json_in};
-use serde_json::Value;
-use std::io::{BufRead, BufReader};
-use std::path::Path;
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
-
-struct Held {
-    child: Child,
-    stdin: ChildStdin,
-    stdout: BufReader<ChildStdout>,
-    reply: Value,
-}
-
-fn read_reply(stdout: &mut BufReader<ChildStdout>) -> Value {
-    let mut line = String::new();
-    stdout
-        .read_line(&mut line)
-        .unwrap_or_else(|error| panic!("read gv lease take stdout: {error}"));
-    serde_json::from_str(line.trim_end())
-        .unwrap_or_else(|error| panic!("parse gv lease take stdout {line:?}: {error}"))
-}
-
-fn spawn_take(repository: &Path, owner: &str, task: &str) -> Held {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .arg("--repo")
-        .arg(repository)
-        .arg("--json")
-        .args(["lease", "take", "--owner", owner, "--task", task])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .unwrap_or_else(|error| panic!("spawn gv lease take: {error}"));
-    let stdin = child.stdin.take().unwrap_or_else(|| panic!("gv lease take: no stdin"));
-    let mut stdout =
-        BufReader::new(child.stdout.take().unwrap_or_else(|| panic!("gv lease take: no stdout")));
-    let reply = read_reply(&mut stdout);
-    Held { child, stdin, stdout, reply }
-}
-
-fn close_and_wait(held: Held) -> Value {
-    let Held { mut child, stdin, mut stdout, .. } = held;
-    drop(stdin);
-    let released = read_reply(&mut stdout);
-    let mut trailing = String::new();
-    let trailing_bytes = stdout
-        .read_line(&mut trailing)
-        .unwrap_or_else(|error| panic!("read gv lease take trailing stdout: {error}"));
-    assert_eq!(trailing_bytes, 0, "unexpected trailing stdout {trailing:?}");
-    let status = child.wait().unwrap_or_else(|error| panic!("wait gv lease take: {error}"));
-    assert!(status.success(), "{status:?}");
-    released
-}
+use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};
 
 #[test]
 fn take_holds_a_lease_that_list_reports_until_stdin_closes() {

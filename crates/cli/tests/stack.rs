@@ -1,12 +1,18 @@
 mod common;
 
-use clap::Parser;
-use common::{assert_failure, assert_success};
+use clap::{CommandFactory, Parser};
+use common::{assert_failure, assert_success, close_and_wait, spawn_take};
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
 
 const NATIVE_PROVENANCE: &str = "{\"kind\":\"native\"}";
+const STACK_SUBCOMMAND: &str = "stack";
+const STACK_READS: [&str; 4] = ["list", "show", "preview", "restore-points"];
+const LEASE_OWNER: &str = "marc";
+const LEASE_TASK: &str = "ngg-476";
+const UNKNOWN_OPERATION: &str = "op-unknown";
+const BUSY_EXIT: i32 = 6;
 
 fn json_data(data_dir: &Path, repository: &Path, arguments: &[&str]) -> (i32, Value) {
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
@@ -40,6 +46,7 @@ struct StackedFixture {
     stack_id: String,
     trunk_branch: String,
     node_branch: String,
+    payload: String,
 }
 
 fn advance_trunk(fixture: &common::Fixture, trunk_branch: &str) -> git2::Oid {
@@ -111,7 +118,7 @@ fn stacked_fixture() -> StackedFixture {
     assert_success(&reply, "stack.create", "create");
     assert_eq!(reply["result"]["data"]["id"], stack_id);
 
-    StackedFixture { fixture, data_dir, stack_id, trunk_branch, node_branch }
+    StackedFixture { fixture, data_dir, stack_id, trunk_branch, node_branch, payload }
 }
 
 #[test]
@@ -246,21 +253,30 @@ fn remote_targeting_is_rejected_before_touching_the_local_repository() {
 
 #[test]
 fn clap_rejects_missing_and_empty_stack_arguments() {
-    let invalid = [
-        vec!["gv", "stack"],
-        vec!["gv", "stack", "show"],
+    let command = gitvane_cli::Cli::command();
+    let stack = command.find_subcommand(STACK_SUBCOMMAND).unwrap();
+    let names: Vec<&str> = stack.get_subcommands().map(|sub| sub.get_name()).collect();
+    let bare: Vec<Vec<&str>> = stack
+        .get_subcommands()
+        .filter(|sub| sub.get_arguments().any(|argument| argument.is_required_set()))
+        .map(|sub| vec!["gv", STACK_SUBCOMMAND, sub.get_name()])
+        .collect();
+    assert_eq!(bare.len() + 1, names.len(), "only list takes no argument: {names:?}");
+    let mut invalid = vec![vec!["gv", STACK_SUBCOMMAND]];
+    invalid.extend(bare);
+    invalid.extend([
         vec!["gv", "stack", "show", ""],
-        vec!["gv", "stack", "create"],
         vec!["gv", "stack", "create", "--payload", ""],
         vec!["gv", "stack", "delete", ""],
         vec!["gv", "stack", "continue", "op-1"],
         vec!["gv", "stack", "continue", "", "branch"],
-        vec!["gv", "stack", "restore-points"],
-    ];
-    assert_eq!(invalid.len(), 9);
-    for arguments in invalid {
-        assert!(gitvane_cli::Cli::try_parse_from(arguments.clone()).is_err(), "{arguments:?}");
-    }
+    ]);
+    let accepted: Vec<&Vec<&str>> = invalid
+        .iter()
+        .filter(|arguments| gitvane_cli::Cli::try_parse_from(arguments.iter().copied()).is_ok())
+        .collect();
+    assert!(invalid.len() > names.len(), "{} invalid shapes", invalid.len());
+    assert!(accepted.is_empty(), "{accepted:?}");
 }
 
 #[test]
@@ -359,4 +375,58 @@ fn human_readable_output_matches_the_table_view() {
     let expected_title = format!("Stack {} (trunk {})", stacked.stack_id, stacked.trunk_branch);
     assert!(text.starts_with(&expected_title), "{text}");
     assert!(text.contains(&stacked.node_branch));
+}
+
+#[test]
+fn every_stack_mutation_is_refused_as_busy_under_a_held_lease() {
+    let stacked = stacked_fixture();
+    let stack_id = stacked.stack_id.as_str();
+    let node = stacked.node_branch.as_str();
+    let mutations: Vec<Vec<&str>> = vec![
+        vec!["create", "--payload", stacked.payload.as_str()],
+        vec!["delete", stack_id],
+        vec!["restack", stack_id],
+        vec!["continue", UNKNOWN_OPERATION, node],
+        vec!["skip", UNKNOWN_OPERATION, node],
+        vec!["abort", UNKNOWN_OPERATION],
+        vec!["restore", UNKNOWN_OPERATION],
+    ];
+    let command = gitvane_cli::Cli::command();
+    let stack = command.find_subcommand(STACK_SUBCOMMAND).unwrap();
+    let mut expected: Vec<&str> = stack
+        .get_subcommands()
+        .map(|sub| sub.get_name())
+        .filter(|name| !STACK_READS.contains(name))
+        .collect();
+    expected.sort_unstable();
+    let mut covered: Vec<&str> = mutations.iter().map(|arguments| arguments[0]).collect();
+    covered.sort_unstable();
+    assert!(!expected.is_empty());
+    assert_eq!(covered, expected);
+
+    let held = spawn_take(&stacked.fixture.path, LEASE_OWNER, LEASE_TASK);
+    assert_success(&held.reply, "lease.take", "lease");
+    let mut refused = 0;
+    for arguments in &mutations {
+        let mut full = vec![STACK_SUBCOMMAND];
+        full.extend(arguments.iter().copied());
+        let (exit, reply) = json_data(stacked.data_dir.path(), &stacked.fixture.path, &full);
+        assert_eq!(exit, BUSY_EXIT, "{arguments:?}: {reply}");
+        assert_failure(&reply, "worktree_occupied_by_agent", "busy");
+        refused += 1;
+    }
+    assert_eq!(refused, mutations.len());
+    let (exit, listed) =
+        json_data(stacked.data_dir.path(), &stacked.fixture.path, &[STACK_SUBCOMMAND, "list"]);
+    assert_eq!(exit, 0, "{listed}");
+    assert_eq!(listed["result"]["data"].as_array().unwrap().len(), 1);
+    assert_success(&close_and_wait(held), "lease.release", "lease");
+
+    let (exit, deleted) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &[STACK_SUBCOMMAND, "delete", stack_id],
+    );
+    assert_eq!(exit, 0, "{deleted}");
+    assert_success(&deleted, "stack.delete", "delete");
 }

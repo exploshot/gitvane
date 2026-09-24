@@ -3,13 +3,14 @@ use crate::reply::{Failure, Output};
 use crate::target::Local;
 use crate::views;
 use clap::Subcommand;
-use gitvane_core::stack_commands::{self, StackExecutionScope, StackJobContext, STACK_SERVICES};
+use gitvane_core::stack_commands::{self, StackExecutionScope, STACK_SERVICES};
 use shared_errors::Error;
 use shared_types::{
     JobId, Stack, StackBackupRestore, StackOperation, StackPreview, StackRestorePoint,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
+use workspace_runtime::jobs::MutationInterruption;
 
 const LIST_ABOUT: &str = "List stacks in the repository";
 const SHOW_ABOUT: &str = "Show a stack and its branches";
@@ -117,18 +118,6 @@ enum StackResult {
     Restore(StackBackupRestore),
 }
 
-struct NoCancellationContext;
-
-impl StackJobContext for NoCancellationContext {
-    fn cancellation_requested(&self) -> shared_errors::Result<bool> {
-        Ok(false)
-    }
-
-    fn complete_safe_point_cancellation(&self) -> shared_errors::Result<()> {
-        Ok(())
-    }
-}
-
 pub async fn run(command: StackCommand, target: &crate::target::Target) -> Result<Output, Failure> {
     let local = target.local()?;
     match command {
@@ -204,20 +193,19 @@ async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
     let stack: Stack = serde_json::from_str(&payload)
         .map_err(|error| Error::Validation { reason: format!("{INVALID_STACK_JSON}: {error}") })?;
     let repo_path = repo_path_string(local)?;
-    let canonical = local.path().to_path_buf();
     let store = open_store().await?;
-    let created = blocking(move || {
-        let job_context = NoCancellationContext;
-        stack_commands::create_stack_impl(
-            &STACK_SERVICES,
-            store,
-            repo_path,
-            stack,
-            canonical,
-            &job_context,
-        )
-    })
-    .await?;
+    let created = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            stack_commands::create_stack_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                stack,
+                canonical,
+                &job_context,
+            )
+        })
+        .await?;
     let text = views::stack::create(&created);
     let result = StackResult::Create(created);
     Output::new(CREATE_COMMAND, &result, text)
@@ -225,21 +213,20 @@ async fn create(local: &Local, payload: String) -> Result<Output, Failure> {
 
 async fn delete(local: &Local, stack_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let canonical = local.path().to_path_buf();
     let store = open_store().await?;
     let deleted_id = stack_id.clone();
-    blocking(move || {
-        let job_context = NoCancellationContext;
-        stack_commands::delete_stack_impl(
-            &STACK_SERVICES,
-            store,
-            repo_path,
-            stack_id,
-            canonical,
-            &job_context,
-        )
-    })
-    .await?;
+    local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            stack_commands::delete_stack_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                stack_id,
+                canonical,
+                &job_context,
+            )
+        })
+        .await?;
     let text = views::stack::delete(&deleted_id);
     let result = StackResult::Delete(());
     Output::new(DELETE_COMMAND, &result, text)
@@ -276,21 +263,23 @@ async fn restack(local: &Local, stack_id: String) -> Result<Output, Failure> {
         )
     })
     .await?;
-    let canonical = local.path().to_path_buf();
     let job = stack_job_id();
-    let operation = blocking(move || {
-        let job_context = NoCancellationContext;
-        let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
-        stack_commands::apply_stack_restack_impl(
-            scope,
-            stack,
-            preview,
-            job,
-            stack_commands::NODE_BOUNDARY_CANCELLATION,
-            &job_context,
+    let operation = local
+        .stack_mutation(
+            MutationInterruption::ResumableAtSafePoint,
+            move |canonical, job_context| {
+                let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
+                stack_commands::apply_stack_restack_impl(
+                    scope,
+                    stack,
+                    preview,
+                    job,
+                    stack_commands::NODE_BOUNDARY_CANCELLATION,
+                    &job_context,
+                )
+            },
         )
-    })
-    .await?;
+        .await?;
     let text = views::stack::operation(&operation);
     let result = StackResult::Restack(operation);
     Output::new(RESTACK_COMMAND, &result, text)
@@ -301,42 +290,40 @@ async fn continue_restack(
     operation_id: String,
     branch_name: String,
 ) -> Result<Output, Failure> {
-    let canonical = local.path().to_path_buf();
     let store = open_store().await?;
     let job = stack_job_id();
-    let operation = blocking(move || {
-        let job_context = NoCancellationContext;
-        let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
-        stack_commands::continue_stack_restack_impl(
-            scope,
-            operation_id,
-            branch_name,
-            job,
-            &job_context,
-        )
-    })
-    .await?;
+    let operation = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
+            stack_commands::continue_stack_restack_impl(
+                scope,
+                operation_id,
+                branch_name,
+                job,
+                &job_context,
+            )
+        })
+        .await?;
     let text = views::stack::operation(&operation);
     let result = StackResult::Continue(operation);
     Output::new(CONTINUE_COMMAND, &result, text)
 }
 
 async fn skip(local: &Local, operation_id: String, branch_name: String) -> Result<Output, Failure> {
-    let canonical = local.path().to_path_buf();
     let store = open_store().await?;
     let job = stack_job_id();
-    let operation = blocking(move || {
-        let job_context = NoCancellationContext;
-        let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
-        stack_commands::skip_stack_restack_node_impl(
-            scope,
-            operation_id,
-            branch_name,
-            job,
-            &job_context,
-        )
-    })
-    .await?;
+    let operation = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            let scope = StackExecutionScope { services: &STACK_SERVICES, store, canonical };
+            stack_commands::skip_stack_restack_node_impl(
+                scope,
+                operation_id,
+                branch_name,
+                job,
+                &job_context,
+            )
+        })
+        .await?;
     let text = views::stack::operation(&operation);
     let result = StackResult::Skip(operation);
     Output::new(SKIP_COMMAND, &result, text)
@@ -344,22 +331,21 @@ async fn skip(local: &Local, operation_id: String, branch_name: String) -> Resul
 
 async fn abort(local: &Local, operation_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let canonical = local.path().to_path_buf();
     let store = open_store().await?;
     let job = stack_job_id();
-    let operation = blocking(move || {
-        let job_context = NoCancellationContext;
-        stack_commands::abort_stack_restack_impl(
-            &STACK_SERVICES,
-            store,
-            repo_path,
-            operation_id,
-            job,
-            canonical,
-            &job_context,
-        )
-    })
-    .await?;
+    let operation = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            stack_commands::abort_stack_restack_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                operation_id,
+                job,
+                canonical,
+                &job_context,
+            )
+        })
+        .await?;
     let text = views::stack::operation(&operation);
     let result = StackResult::Abort(operation);
     Output::new(ABORT_COMMAND, &result, text)
@@ -383,22 +369,21 @@ async fn restore_points(local: &Local, stack_id: String) -> Result<Output, Failu
 
 async fn restore(local: &Local, operation_id: String) -> Result<Output, Failure> {
     let repo_path = repo_path_string(local)?;
-    let canonical = local.path().to_path_buf();
     let store = open_store().await?;
     let job = stack_job_id();
-    let restored = blocking(move || {
-        let job_context = NoCancellationContext;
-        stack_commands::restore_stack_backup_impl(
-            &STACK_SERVICES,
-            store,
-            repo_path,
-            operation_id,
-            job,
-            canonical,
-            &job_context,
-        )
-    })
-    .await?;
+    let restored = local
+        .stack_mutation(MutationInterruption::Unsupported, move |canonical, job_context| {
+            stack_commands::restore_stack_backup_impl(
+                &STACK_SERVICES,
+                store,
+                repo_path,
+                operation_id,
+                job,
+                canonical,
+                &job_context,
+            )
+        })
+        .await?;
     let text = views::stack::restore(&restored);
     let result = StackResult::Restore(restored);
     Output::new(RESTORE_COMMAND, &result, text)

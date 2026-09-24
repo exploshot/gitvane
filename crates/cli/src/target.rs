@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixStream;
 use workspace_runtime::{
-    jobs::GitScheduler,
+    jobs::{GitScheduler, JobContext, MutationInterruption},
     lease_gate::LeaseMutationAdmission,
     mutations::{execute_guarded_mutation, MutationAdmission, MutationOperation, MutationResult},
     reads::{execute_read, ReadOperation, ReadResult, ReadServices},
@@ -19,6 +19,7 @@ use workspace_runtime::{
     repository_scope::{
         repository_identity_from_directory, GrantSource, RepositoryAdmission, RepositoryScope,
     },
+    stack_mutation::execute_guarded_stack_mutation,
     transport::{execute_guarded_transport, TransportOperation, TransportResult},
 };
 
@@ -187,6 +188,27 @@ impl Local {
             operation,
             None,
             Arc::clone(&self.gate),
+        )
+        .await?)
+    }
+
+    pub async fn stack_mutation<T, F>(
+        &self,
+        interruption: MutationInterruption,
+        operation: F,
+    ) -> Result<T, Failure>
+    where
+        T: serde::Serialize + Send + 'static,
+        F: FnOnce(PathBuf, JobContext) -> shared_errors::Result<T> + Send + 'static,
+    {
+        Ok(execute_guarded_stack_mutation(
+            &self.scheduler,
+            self.scope(),
+            self.admission()?,
+            Arc::clone(&self.gate),
+            interruption,
+            None,
+            operation,
         )
         .await?)
     }

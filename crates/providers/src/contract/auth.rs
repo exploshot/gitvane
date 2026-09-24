@@ -7,7 +7,7 @@ use reqwest::{
 use shared_errors::{Error, Result};
 
 use crate::{
-    contract::identity::{AccountScope, ProviderKind},
+    contract::identity::{AccountScope, Deployment, ProviderKind},
     transport::origin::InstanceOrigin,
 };
 
@@ -231,9 +231,22 @@ fn credential_error(scope: &AccountScope, detail: &str) -> Error {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthenticationMethod {
     PersonalAccessToken,
-    OAuthAccessToken,
+    OAuthDeviceCode,
+    OAuthAuthorizationCodePkce,
 }
 
-pub fn supported_authentication_methods() -> &'static [AuthenticationMethod] {
-    &[AuthenticationMethod::PersonalAccessToken, AuthenticationMethod::OAuthAccessToken]
+pub fn supported_authentication_methods(
+    kind: ProviderKind,
+    deployment: Deployment,
+) -> &'static [AuthenticationMethod] {
+    match (kind, deployment) {
+        (ProviderKind::GitHub, Deployment::Cloud) => {
+            &[AuthenticationMethod::PersonalAccessToken, AuthenticationMethod::OAuthDeviceCode]
+        }
+        (ProviderKind::GitLab, Deployment::Cloud) => &[
+            AuthenticationMethod::PersonalAccessToken,
+            AuthenticationMethod::OAuthAuthorizationCodePkce,
+        ],
+        (_, Deployment::SelfHosted) => &[AuthenticationMethod::PersonalAccessToken],
+    }
 }

@@ -25,21 +25,22 @@ struct GraphResult<'a> {
 
 pub async fn run(target: &Target) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::CommitGraph { seed_filter: None }).await?;
-    let ReadResult::CommitGraph(commits) = &result else {
+    let ReadResult::CommitGraph(commits) = result else {
         return Err(result_mismatch(COMMAND));
     };
     let refs = target.read(ReadOperation::Branches {}).await?;
     let ReadResult::Branches(branches) = &refs else {
         return Err(result_mismatch(COMMAND));
     };
-    let layout = workspace_runtime::graph_layout::commit_graph(commits.clone(), None).layout;
-    let nodes = commits
+    let graph = workspace_runtime::graph_layout::commit_graph(commits, None);
+    let nodes = graph
+        .nodes
         .iter()
-        .zip(&layout)
+        .zip(&graph.layout)
         .map(|(commit, row)| graph_node(commit, row, branches))
         .collect();
     let json = GraphResult { nodes };
-    Output::new(COMMAND, &json, views::graph(commits, &layout, branches))
+    Output::new(COMMAND, &json, views::graph(&graph.nodes, &graph.layout, branches))
 }
 
 fn graph_node<'a>(

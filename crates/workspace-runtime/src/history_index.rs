@@ -107,7 +107,7 @@ struct Entry {
     authority: HistoryAdmission,
     repo: String,
     snapshot: String,
-    history_snapshot: git_engine::CommitHistorySnapshot,
+    history_snapshot: Arc<git_engine::CommitHistorySnapshot>,
     store_key: String,
     cancel: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
@@ -417,7 +417,7 @@ impl HistoryIndexService {
             authority: admission.clone(),
             repo,
             snapshot: token.clone(),
-            history_snapshot: snapshot.clone(),
+            history_snapshot: Arc::new(snapshot.clone()),
             store_key: store_key.clone(),
             cancel: Arc::clone(&cancel),
             worker: None,
@@ -641,26 +641,43 @@ impl HistoryIndexService {
                 return Err(invalid("pinned commit is not an object id"));
             }
         }
-        let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
-        self.validate(admission)?;
-        let canonical_repo = admission.repository_key().to_path_buf();
-        let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
-        entry.authority.checkpoint()?;
-        if let Some(message) =
-            entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
-        {
-            return Err(invalid(message.clone()));
-        }
-        if entry.cancel.load(Ordering::Acquire) {
-            return Err(invalid(INDEX_STOPPED));
-        }
-        entry.authority.checkpoint()?;
-        let mut range =
-            store::get_commit_range(&self.db, &entry.store_key, snapshot, start, count)?;
+        let (mut range, store_key, history_snapshot, authority, cancel) = {
+            let entries =
+                self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
+            self.validate(admission)?;
+            let canonical_repo = admission.repository_key().to_path_buf();
+            let entry = owned_entry(&entries, admission, &canonical_repo, snapshot)?;
+            entry.authority.checkpoint()?;
+            if let Some(message) =
+                entry.failure.lock().map_err(|_| invalid("history failure lock poisoned"))?.as_ref()
+            {
+                return Err(invalid(message.clone()));
+            }
+            if entry.cancel.load(Ordering::Acquire) {
+                return Err(invalid(INDEX_STOPPED));
+            }
+            entry.authority.checkpoint()?;
+            let range =
+                store::get_commit_range(&self.db, &entry.store_key, snapshot, start, count)?;
+            (
+                range,
+                entry.store_key.clone(),
+                Arc::clone(&entry.history_snapshot),
+                entry.authority.clone(),
+                Arc::clone(&entry.cancel),
+            )
+        };
+        let live = || -> Result<()> {
+            if cancel.load(Ordering::Acquire) {
+                return Err(invalid(INDEX_STOPPED));
+            }
+            self.validate(admission)?;
+            authority.checkpoint()
+        };
         if !range.nodes.is_empty() {
             let key = (
                 admission.owner.key().to_owned(),
-                entry.store_key.clone(),
+                store_key,
                 snapshot.to_owned(),
                 pinned_sha.map(str::to_owned),
             );
@@ -668,10 +685,7 @@ impl HistoryIndexService {
                 .layouts
                 .lock()
                 .map_err(|_| invalid("history layout lock poisoned"))?
-                .get_or_capture(key, &entry.history_snapshot, pinned_sha, || {
-                    self.validate(admission)?;
-                    entry.authority.checkpoint()
-                })?;
+                .get_or_capture(key, &history_snapshot, pinned_sha, &live)?;
             let end = usize::try_from(start)
                 .ok()
                 .and_then(|first| first.checked_add(range.nodes.len()))
@@ -686,8 +700,7 @@ impl HistoryIndexService {
                 return Err(invalid("history layout differs from indexed snapshot"));
             }
         }
-        self.validate(admission)?;
-        entry.authority.checkpoint()?;
+        live()?;
         Ok(range)
     }
 

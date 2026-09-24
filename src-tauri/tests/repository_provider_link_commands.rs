@@ -293,8 +293,14 @@ async fn resolve_links_fold_repository_path_case_in_both_directions() {
             .await
             .expect("reverse resolution");
     match reverse {
-        ReverseRepositoryLinkResolution::Resolved { repo_path } => {
-            assert_eq!(repo_path, clone.canonical_git_dir);
+        ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
+            let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");
+            let repository = store
+                .find_repository(id)
+                .await
+                .expect("repository lookup")
+                .expect("stored repository");
+            assert_eq!(repository.canonical_git_dir.as_str(), clone.canonical_git_dir);
         }
         other => panic!("expected mixed-case reverse path to resolve, got {other:?}"),
     }
@@ -334,8 +340,14 @@ async fn resolve_forward_link_narrows_many_accounts_to_the_cached_owner() {
             .await
             .expect("reverse resolution");
     match reverse {
-        ReverseRepositoryLinkResolution::Resolved { repo_path } => {
-            assert_eq!(repo_path, clone.canonical_git_dir);
+        ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
+            let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");
+            let repository = store
+                .find_repository(id)
+                .await
+                .expect("repository lookup")
+                .expect("stored repository");
+            assert_eq!(repository.canonical_git_dir.as_str(), clone.canonical_git_dir);
         }
         other => panic!("expected linked owner after many candidates, got {other:?}"),
     }

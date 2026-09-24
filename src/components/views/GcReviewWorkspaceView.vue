@@ -251,6 +251,11 @@ watch(() => localTab.value?.id, () => {
 watch(() => [tab.value?.id, record.value?.section, record.value?.detail?.files.nextCursor] as const, ([id, section, cursor]) => {
   if (id !== undefined && section === 'files' && cursor !== null && cursor !== undefined) void reviews.autoPageFiles(id)
 }, { immediate: true })
+watch(() => [providerTab.value?.id, record.value?.detail, record.value?.detail?.files.nextCursor] as const, ([id, detail]) => {
+  if (id === undefined || detail === null || detail === undefined
+    || detail.request.baseOid === null || detail.files.nextCursor !== null) return
+  drafts.syncSessionIdentity(id, detail.request.baseOid, detail.request.headOid, detail.files.items)
+}, { immediate: true })
 watch([
   () => providerTab.value?.review.connectionId,
   () => providerTab.value?.review.remoteId,

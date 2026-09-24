@@ -41,6 +41,9 @@ export interface ReviewLineComments {
   lineHasExpandedContent: (path: string, line: DiffLine) => boolean
   openComposer: (path: string, line: DiffLine, trigger: Element | null, focusComposer: () => void) => void
   closeComposer: () => void
+  discardComposer: () => void
+  composerBody: (path: string, line: DiffLine) => string
+  setComposerBody: (path: string, line: DiffLine, body: string) => void
   openReply: (line: DiffLine) => void
   closeReply: () => void
   saveLineComment: (path: string, line: DiffLine, body: string) => Promise<void>
@@ -147,6 +150,28 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
   function activeComposerMatches(path: string, line: DiffLine): boolean {
     return commentingLine.value !== null && commentingPath.value === path && lineKey(commentingLine.value) === lineKey(line)
   }
+  function composerAnchor(path: string, line: DiffLine): { id: string; baseOid: string; headOid: string; path: string; side: ReturnType<typeof resolveDiffSide>; lineNumber: number } | null {
+    const id = input.reviewTabId()
+    const baseOid = input.baseOid()
+    const headOid = input.headOid()
+    const lineNumber = resolveLineNumber(line)
+    if (id === null || baseOid === null || headOid === null || lineNumber === null) return null
+    return { id, baseOid, headOid, path, side: resolveDiffSide(line), lineNumber }
+  }
+  function composerBody(path: string, line: DiffLine): string {
+    const anchor = composerAnchor(path, line)
+    return anchor === null ? '' : drafts.composerBody(anchor.id, anchor.baseOid, anchor.headOid, anchor.path, anchor.side, anchor.lineNumber)
+  }
+  function setComposerBody(path: string, line: DiffLine, body: string): void {
+    const anchor = composerAnchor(path, line)
+    if (anchor !== null) drafts.setComposerBody(anchor.id, anchor.baseOid, anchor.headOid, anchor.path, anchor.side, anchor.lineNumber, body)
+  }
+  function discardComposer(): void {
+    const line = commentingLine.value
+    const path = commentingPath.value
+    if (line !== null && path !== null) setComposerBody(path, line, '')
+    closeComposer()
+  }
   function lineHasExpandedContent(path: string, line: DiffLine): boolean {
     return commentsFor(path, line).length > 0
       || publishedThreadFor(path, line).length > 0
@@ -207,6 +232,7 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
         return
       }
       actionError.value = null
+      if (activeComposerMatches(path, line)) setComposerBody(path, line, '')
       closeComposer()
       closeReply()
       return
@@ -239,6 +265,7 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
       return
     }
     actionError.value = null
+    if (activeComposerMatches(path, line)) setComposerBody(path, line, '')
     closeComposer()
     closeReply()
   }
@@ -288,6 +315,9 @@ export function useReviewLineComments(input: ReviewLineCommentsInput): ReviewLin
     lineHasExpandedContent,
     openComposer,
     closeComposer,
+    discardComposer,
+    composerBody,
+    setComposerBody,
     openReply,
     closeReply,
     saveLineComment,

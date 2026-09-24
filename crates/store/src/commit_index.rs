@@ -59,6 +59,22 @@ fn key(repo_id: &str) -> Result<[u8; 32], Error> {
     Ok(Sha256::digest(repo_id.as_bytes()).into())
 }
 
+#[cfg(feature = "test-support")]
+pub fn corrupt_commit_index_status_for_test(db: &Database, repo_id: &str) -> Result<(), Error> {
+    const INVALID_STATUS_BYTES: &[u8] = &[0xff];
+    let repository_key = key(repo_id)?;
+    let write = db.begin_write().map_err(failure)?;
+    {
+        let mut metadata = write.open_table(META).map_err(failure)?;
+        metadata
+            .get(repository_key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit index status fixture is missing"))?;
+        metadata.insert(repository_key.as_slice(), INVALID_STATUS_BYTES).map_err(failure)?;
+    }
+    write.commit().map_err(failure)
+}
+
 fn validate_snapshot(snapshot: &str) -> Result<(), Error> {
     if snapshot.is_empty() || snapshot.len() > MAX_SNAPSHOT_BYTES {
         return Err(failure("invalid commit snapshot length"));

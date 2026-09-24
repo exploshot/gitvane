@@ -1,6 +1,4 @@
 use super::*;
-use redb::TableDefinition;
-use sha2::{Digest, Sha256};
 use std::path::Path;
 use std::process::Command;
 use std::sync::atomic::AtomicUsize;
@@ -9,14 +7,107 @@ use std::time::{Duration, Instant};
 const RETIREMENT_WAIT: Duration = Duration::from_secs(10);
 const SHUTDOWN_ADVANCE_WAIT: Duration = Duration::from_secs(2);
 const JOIN_PENDING_PROBE: Duration = Duration::from_millis(200);
-const INDEX_META_TABLE: TableDefinition<&[u8], &[u8]> =
-    TableDefinition::new("commit_repo_index_meta_v2");
-const INVALID_STATUS_BYTES: &[u8] = &[0xff];
 
 #[test]
-fn start_gate_exists_only_for_retirement() {
-    assert!(StartGate::when_retiring(false).is_none());
-    assert!(StartGate::when_retiring(true).is_some());
+fn start_gate_releases_only_on_sender_drop() {
+    assert!(start_gate_when_retiring(false).is_none());
+    let (start, worker): (
+        std::sync::mpsc::Sender<std::convert::Infallible>,
+        std::sync::mpsc::Receiver<std::convert::Infallible>,
+    ) = start_gate_when_retiring(true).expect("retirement gate");
+    assert!(matches!(worker.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+    drop(start);
+    assert!(matches!(worker.recv(), Err(std::sync::mpsc::RecvError)));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn retiring_start_releases_replacement_worker_after_join() {
+    let root = tempfile::tempdir().expect("repo directory");
+    let path = root.path().canonicalize().expect("canonical repo");
+    git(&path, &["init", "-b", "main"]);
+    git(&path, &["config", "user.name", "Fixture"]);
+    git(&path, &["config", "user.email", "fixture@example.test"]);
+    git(&path, &["commit", "--allow-empty", "-m", "one"]);
+    dispatch::grant_repository_identity(
+        dispatch::repository_identity_from_directory(&path).expect("identity"),
+        &path,
+        dispatch::GrantSource::UserDialog,
+    )
+    .expect("grant");
+    let repo = path.to_str().expect("repo path").to_owned();
+    let target = Arc::new(Mutex::new(None::<String>));
+    let (progress, observed) = std::sync::mpsc::channel();
+    let progress_target = Arc::clone(&target);
+    let service = FixtureService::with_progress(
+        Arc::new(store::open_in_memory().expect("store")),
+        Arc::new(move |value| {
+            if progress_target.lock().expect("progress target").as_deref()
+                == Some(value.snapshot.as_str())
+            {
+                progress.send(value.snapshot).expect("replacement progress");
+            }
+        }),
+    );
+    let admission = dispatch::admit_history(repo.clone()).await.expect("admission");
+    let initial =
+        git_engine::capture_commit_history_snapshot(&repo, None, || Ok(())).expect("snapshot");
+    service.start(repo.clone(), None, initial, admission.clone(), false).expect("initial start");
+    settled(&service).await;
+    let (stopping, stopped) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel();
+    {
+        let mut entries = service.entries.lock().expect("entries");
+        assert_eq!(entries.len(), 1);
+        let entry = entries.values_mut().next().expect("entry");
+        entry.cancel.store(true, Ordering::Release);
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let handle = std::thread::spawn(move || -> Result<()> {
+            while !worker_cancel.load(Ordering::Acquire) {
+                std::thread::yield_now();
+            }
+            stopping.send(()).expect("retired worker stopping");
+            released.recv_timeout(RETIREMENT_WAIT).expect("retired worker release");
+            Ok(())
+        });
+        entry.pin_workers.insert("pin".to_owned(), PinWorker { cancel, handle });
+        assert_eq!(entry.pin_workers.len(), 1);
+    }
+    git(&path, &["commit", "--allow-empty", "-m", "two"]);
+    let replacement = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
+        .expect("replacement snapshot");
+    let replacement_token = replacement.identity().to_owned();
+    *target.lock().expect("progress target") = Some(replacement_token.clone());
+    std::thread::scope(|threads| {
+        let (finished, result) = std::sync::mpsc::channel();
+        threads.spawn(|| {
+            finished
+                .send(service.start(repo, None, replacement, admission, true))
+                .expect("replacement start result");
+        });
+        let stopped_worker = stopped.recv_timeout(RETIREMENT_WAIT);
+        let pending_replacement = service.entries.try_lock().map(|entries| {
+            entries.len() == 1
+                && entries.values().any(|entry| {
+                    entry.snapshot == replacement_token
+                        && entry.worker.as_ref().is_some_and(|worker| !worker.is_finished())
+                })
+        });
+        let progress_blocked = matches!(
+            observed.recv_timeout(JOIN_PENDING_PROBE),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+        );
+        release.send(()).expect("release retired worker");
+        result.recv_timeout(RETIREMENT_WAIT).expect("replacement start").expect("start succeeds");
+        stopped_worker.expect("retired worker joined");
+        assert!(pending_replacement.expect("start released entries lock"));
+        assert!(progress_blocked, "replacement worker ran before retirement completed");
+    });
+    assert_eq!(
+        observed.recv_timeout(RETIREMENT_WAIT).expect("replacement worker released"),
+        replacement_token
+    );
+    service.shutdown();
 }
 
 #[test]
@@ -492,13 +583,7 @@ async fn corrupt_status_keeps_retired_workers_registered() {
         assert_eq!(entry.pin_workers.len(), 1);
         entry.store_key.clone()
     };
-    let metadata_key: [u8; 32] = Sha256::digest(store_key.as_bytes()).into();
-    let write = db.begin_write().expect("metadata transaction");
-    {
-        let mut metadata = write.open_table(INDEX_META_TABLE).expect("metadata table");
-        metadata.insert(metadata_key.as_slice(), INVALID_STATUS_BYTES).expect("corrupt status");
-    }
-    write.commit().expect("commit corrupt status");
+    store::corrupt_commit_index_status_for_test(&db, &store_key).expect("corrupt status");
     let replacement = git_engine::capture_commit_history_snapshot(&repo, None, || Ok(()))
         .expect("replacement snapshot");
     let error = service.start(repo, None, replacement, admission, true).expect_err("bad status");

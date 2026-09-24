@@ -115,18 +115,13 @@ struct PinWorker {
     handle: JoinHandle<Result<()>>,
 }
 
-struct StartGate(Arc<AtomicBool>);
-
-impl StartGate {
-    fn when_retiring(has_retirees: bool) -> Option<Self> {
-        has_retirees.then(|| Self(Arc::new(AtomicBool::new(false))))
-    }
-}
-
-impl Drop for StartGate {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Release);
-    }
+fn start_gate_when_retiring(
+    has_retirees: bool,
+) -> Option<(
+    std::sync::mpsc::Sender<std::convert::Infallible>,
+    std::sync::mpsc::Receiver<std::convert::Infallible>,
+)> {
+    has_retirees.then(std::sync::mpsc::channel)
 }
 
 type LiveKey = (String, String);
@@ -666,7 +661,7 @@ impl HistoryIndexService {
         let initial_status = live_status(status.clone(), &total);
         let cancel = Arc::new(AtomicBool::new(false));
         let failure = Arc::new(Mutex::new(None));
-        let start_gate = StartGate::when_retiring(has_retirees);
+        let (start_gate, worker_gate) = start_gate_when_retiring(has_retirees).unzip();
         let mut entry = Entry {
             canonical_repo,
             authority: admission.clone(),
@@ -685,7 +680,7 @@ impl HistoryIndexService {
             retired_pin_workers: Vec::new(),
             pin_guard: Arc::clone(&pin_guard),
         };
-        {
+        let worker = {
             let scheduler = self.scheduler.clone();
             let runtime = self.runtime.clone();
             let db = Arc::clone(&self.db);
@@ -694,17 +689,17 @@ impl HistoryIndexService {
             let worker_membership = Arc::clone(&membership);
             let worker_entries = Arc::clone(&self.entries);
             let worker_guard = Arc::clone(&pin_guard);
-            let worker_gate = start_gate.as_ref().map(|gate| Arc::clone(&gate.0));
             let worker_key = store_key;
-            let worker = std::thread::Builder::new()
+            std::thread::Builder::new()
                 .name("history-index".into())
                 .spawn(move || {
                     if let Some(worker_gate) = worker_gate {
-                        while !worker_gate.load(Ordering::Acquire) {
-                            if cancel.load(Ordering::Acquire) {
-                                return;
-                            }
-                            std::thread::sleep(PIN_COVERAGE_POLL);
+                        match worker_gate.recv() {
+                            Ok(never) => match never {},
+                            Err(std::sync::mpsc::RecvError) => {}
+                        }
+                        if cancel.load(Ordering::Acquire) {
+                            return;
                         }
                     }
                     let checkpoints = std::sync::atomic::AtomicUsize::new(0);
@@ -973,19 +968,16 @@ impl HistoryIndexService {
                         }
                     }
                 })
-                .map_err(|error| invalid(error.to_string()))?;
-            entry.worker = Some(worker);
-        }
+                .map_err(|error| invalid(error.to_string()))?
+        };
         if has_retirees {
             let to_retire = entries
                 .get(&live)
                 .into_iter()
                 .chain(victim.as_ref().and_then(|key| entries.get(key)));
             if let Err(error) = self.register_retiring_entries(to_retire) {
-                let worker = entry
-                    .worker
-                    .take()
-                    .ok_or_else(|| invalid("replacement history worker is missing"))?;
+                entry.cancel.store(true, Ordering::Release);
+                drop(start_gate);
                 if let Err(join_error) = cancel_and_join_unregistered_worker(&entry.cancel, worker)
                 {
                     return Err(invalid(format!("{error}; {join_error}")));
@@ -993,6 +985,7 @@ impl HistoryIndexService {
                 return Err(error);
             }
         }
+        entry.worker = Some(worker);
         let mut retired = Vec::new();
         if let Some(old) = entries.remove(&live) {
             old.cancel.store(true, Ordering::Release);

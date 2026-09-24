@@ -1,5 +1,7 @@
 pub mod advisory;
 mod commit_index;
+#[cfg(feature = "test-support")]
+pub use commit_index::corrupt_commit_index_status_for_test;
 pub use commit_index::{
     append_indexed_commits, append_pinned_layout, begin_commit_index,
     begin_commit_index_with_checkpoint, cleanup_commit_index_batch, commit_index_identity,

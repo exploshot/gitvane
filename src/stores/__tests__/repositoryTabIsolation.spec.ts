@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -86,7 +87,7 @@ function gatedRefresh(plans: Record<string, RefreshPlan>) {
     if (plan === undefined) return { status: 'error', error: { code: 'repo', message: repoPath } }
     return { status: 'ok', data: pick(plan) }
   }
-  commands.getCommitGraph.mockImplementation(gated((plan) => plan.graph))
+  commands.getCommitGraph.mockImplementation(gated((plan) => graphData(plan.graph)))
   commands.listBranches.mockImplementation(gated((plan) => plan.branches))
   commands.getRepositoryStatus.mockImplementation(gated((plan) => plan.status))
   commands.listWorktrees.mockImplementation(gated((plan) => plan.worktrees))

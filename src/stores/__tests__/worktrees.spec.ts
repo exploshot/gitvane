@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -33,7 +34,7 @@ beforeEach(() => {
   commands.removeWorktree.mockResolvedValue({ status: 'ok', data: state(linked) })
   commands.pruneWorktrees.mockResolvedValue({ status: 'ok', data: [stale] })
   commands.listAgentWorktreeLeases.mockResolvedValue({ status: 'ok', data: [] })
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [] })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
   localStorage.clear()

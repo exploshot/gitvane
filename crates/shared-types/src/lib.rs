@@ -265,6 +265,30 @@ pub struct CommitNode {
     pub body: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphLayoutEdge {
+    pub parent_sha: String,
+    pub parent_lane: usize,
+    pub parent_row: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GraphLayoutRow {
+    pub sha: String,
+    pub row: usize,
+    pub lane: usize,
+    pub edges: Vec<GraphLayoutEdge>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitGraph {
+    pub nodes: Vec<CommitNode>,
+    pub layout: Vec<GraphLayoutRow>,
+}
+
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RefKind {
@@ -710,6 +734,8 @@ pub struct GraphSeedFilter {
 pub struct GraphPageRequest {
     #[serde(default)]
     pub seed_filter: Option<GraphSeedFilter>,
+    #[serde(default)]
+    pub pinned_sha: Option<String>,
     pub cursor: Option<GraphCursor>,
     pub limit: u32,
 }
@@ -726,6 +752,7 @@ pub enum GraphTruncation {
 pub struct GraphPage {
     pub snapshot_id: String,
     pub nodes: Vec<CommitNode>,
+    pub layout: Vec<GraphLayoutRow>,
     pub next_cursor: Option<GraphCursor>,
     pub has_more: bool,
     pub truncation: Option<GraphTruncation>,

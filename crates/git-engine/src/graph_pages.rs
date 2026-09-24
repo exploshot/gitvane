@@ -3,10 +3,11 @@ use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use git2::Repository;
+use git2::{Oid, Repository};
 use shared_errors::Error;
 use shared_types::{
-    CommitNode, GraphCursor, GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation,
+    CommitNode, GraphCursor, GraphLayoutRow, GraphPage, GraphPageRequest, GraphSeedFilter,
+    GraphTruncation,
 };
 
 use crate::commit_graph::{commit_node, order_commit_window, CommitFrontier};
@@ -78,8 +79,11 @@ impl GraphPageLimits {
 
 pub struct GraphPageSession {
     snapshot: CommitGraphRefSnapshot,
+    pinned_sha: Option<String>,
     nodes: Vec<CommitNode>,
     node_bytes: Vec<usize>,
+    layout: Vec<GraphLayoutRow>,
+    layout_bytes: Vec<usize>,
     resident_bytes: usize,
     truncation: Option<GraphTruncation>,
     limits: GraphPageLimits,
@@ -96,10 +100,24 @@ impl GraphPageSession {
     where
         F: FnMut() -> Result<(), Error>,
     {
+        Self::capture_for_page_pinned(repo_path, limits, page_limit, seed_filter, None, checkpoint)
+    }
+
+    pub fn capture_for_page_pinned<F>(
+        repo_path: &str,
+        limits: GraphPageLimits,
+        page_limit: u32,
+        seed_filter: Option<&GraphSeedFilter>,
+        pinned_sha: Option<&str>,
+        checkpoint: F,
+    ) -> Result<Self, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
         if page_limit == 0 || page_limit > limits.max_page_nodes {
             return Err(invalid("graph page limit is outside the allowed range"));
         }
-        Self::capture_filtered(repo_path, limits, seed_filter, checkpoint)
+        Self::capture_filtered_pinned(repo_path, limits, seed_filter, pinned_sha, checkpoint)
     }
 
     pub fn capture<F>(
@@ -117,12 +135,28 @@ impl GraphPageSession {
         repo_path: &str,
         limits: GraphPageLimits,
         seed_filter: Option<&GraphSeedFilter>,
+        checkpoint: F,
+    ) -> Result<Self, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        Self::capture_filtered_pinned(repo_path, limits, seed_filter, None, checkpoint)
+    }
+
+    fn capture_filtered_pinned<F>(
+        repo_path: &str,
+        limits: GraphPageLimits,
+        seed_filter: Option<&GraphSeedFilter>,
+        pinned_sha: Option<&str>,
         mut checkpoint: F,
     ) -> Result<Self, Error>
     where
         F: FnMut() -> Result<(), Error>,
     {
         limits.validate()?;
+        if let Some(sha) = pinned_sha {
+            Oid::from_str(sha).map_err(|_| invalid("pinned commit is not an object id"))?;
+        }
         checkpoint()?;
         let snapshot = capture_commit_graph_refs_filtered(repo_path, seed_filter)?;
         if snapshot.tips().len() > MAX_SEED_TIPS {
@@ -177,10 +211,39 @@ impl GraphPageSession {
             nodes.push(node);
         }
         checkpoint()?;
-        let nodes = order_commit_window(nodes)?;
+        let mut nodes = order_commit_window(nodes)?;
         checkpoint()?;
+        let mut layout = crate::layout_commits(&nodes, pinned_sha);
+        let mut layout_bytes = layout.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
+        while resident_bytes + layout_bytes.iter().sum::<usize>() > limits.max_session_bytes {
+            let excess =
+                resident_bytes + layout_bytes.iter().sum::<usize>() - limits.max_session_bytes;
+            let average = (resident_bytes + layout_bytes.iter().sum::<usize>()) / nodes.len();
+            let remove = (excess / average).max(1).min(nodes.len());
+            let keep = nodes.len() - remove;
+            for removed in nodes.drain(keep..) {
+                resident_bytes -= encoded_size(&removed)?
+                    + std::mem::size_of::<CommitNode>()
+                    + removed.parents.len() * std::mem::size_of::<String>()
+                    + std::mem::size_of::<usize>();
+            }
+            truncation = Some(GraphTruncation::ResponseSizeBudgetExhausted);
+            layout = crate::layout_commits(&nodes, pinned_sha);
+            layout_bytes = layout.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
+        }
+        resident_bytes += layout_bytes.iter().sum::<usize>();
         let node_bytes = nodes.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { snapshot, nodes, node_bytes, resident_bytes, truncation, limits })
+        Ok(Self {
+            snapshot,
+            pinned_sha: pinned_sha.map(str::to_owned),
+            nodes,
+            node_bytes,
+            layout,
+            layout_bytes,
+            resident_bytes,
+            truncation,
+            limits,
+        })
     }
 
     pub fn snapshot(&self) -> &CommitGraphRefSnapshot {
@@ -271,6 +334,9 @@ impl GraphPageStore {
         if retained.session.snapshot.seed_filter() != request.seed_filter.as_ref() {
             return Err(rejected(cursor, "graph cursor belongs to another seed filter"));
         }
+        if retained.session.pinned_sha != request.pinned_sha {
+            return Err(rejected(cursor, "graph cursor belongs to another pinned commit"));
+        }
         let repo = open_repository(repo_path)?;
         let canonical = repo
             .path()
@@ -323,7 +389,11 @@ impl GraphPageStore {
                 .node_bytes
                 .get(end)
                 .ok_or_else(|| invalid("graph size index is inconsistent"))?
-                + 1;
+                + session
+                    .layout_bytes
+                    .get(end)
+                    .ok_or_else(|| invalid("graph layout size index is inconsistent"))?
+                + 2;
             if bytes + size > self.limits.max_response_bytes {
                 break;
             }
@@ -346,6 +416,7 @@ impl GraphPageStore {
         let page = GraphPage {
             snapshot_id: id.to_string(),
             nodes: session.nodes[start..end].to_vec(),
+            layout: session.layout[start..end].to_vec(),
             next_cursor,
             has_more,
             truncation,

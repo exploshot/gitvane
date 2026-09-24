@@ -62,7 +62,12 @@ fn collect_pages(
         page = store
             .page(
                 fixture.path(),
-                &GraphPageRequest { seed_filter: None, cursor: Some(cursor), limit },
+                &GraphPageRequest {
+                    pinned_sha: None,
+                    seed_filter: None,
+                    cursor: Some(cursor),
+                    limit,
+                },
             )
             .unwrap();
     }
@@ -127,14 +132,24 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
     let limits = GraphPageLimits { max_sessions: 1, ..GraphPageLimits::default() };
     let mut store = GraphPageStore::new(limits.clone()).unwrap();
     let cursor = store.insert(fixture.session(limits.clone()), 1).unwrap().next_cursor.unwrap();
-    let request = GraphPageRequest { seed_filter: None, cursor: Some(cursor.clone()), limit: 1 };
+    let request = GraphPageRequest {
+        pinned_sha: None,
+        seed_filter: None,
+        cursor: Some(cursor.clone()),
+        limit: 1,
+    };
     assert!(matches!(store.page(other.path(), &request), Err(Error::GraphCursorRejected { .. })));
     let mut tampered = cursor.clone();
     tampered.position = "0000000000000002-0000000000000000".to_string();
     assert!(matches!(
         store.page(
             fixture.path(),
-            &GraphPageRequest { seed_filter: None, cursor: Some(tampered), limit: 1 }
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: Some(tampered),
+                limit: 1
+            }
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
@@ -143,14 +158,24 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
     assert!(matches!(
         store.page(
             fixture.path(),
-            &GraphPageRequest { seed_filter: None, cursor: Some(malformed), limit: 1 }
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: Some(malformed),
+                limit: 1
+            }
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
     assert!(store
         .page(
             fixture.path(),
-            &GraphPageRequest { seed_filter: None, cursor: Some(cursor), limit: 0 }
+            &GraphPageRequest {
+                pinned_sha: None,
+                seed_filter: None,
+                cursor: Some(cursor),
+                limit: 0
+            }
         )
         .is_err());
     store.insert(fixture.session(limits), 1).unwrap();
@@ -159,7 +184,10 @@ fn cursors_reject_tampering_repository_mismatch_expiry_and_eviction() {
     let mut expired = GraphPageStore::new(expired_limits.clone()).unwrap();
     let cursor = expired.insert(fixture.session(expired_limits), 1).unwrap().next_cursor;
     assert!(matches!(
-        expired.page(fixture.path(), &GraphPageRequest { seed_filter: None, cursor, limit: 1 }),
+        expired.page(
+            fixture.path(),
+            &GraphPageRequest { pinned_sha: None, seed_filter: None, cursor, limit: 1 }
+        ),
         Err(Error::GraphCursorRejected { .. })
     ));
 }
@@ -188,7 +216,12 @@ fn node_and_response_budgets_are_explicit_and_never_skip_a_retained_node() {
         page = store
             .page(
                 fixture.path(),
-                &GraphPageRequest { seed_filter: None, cursor: Some(cursor), limit: 5 },
+                &GraphPageRequest {
+                    pinned_sha: None,
+                    seed_filter: None,
+                    cursor: Some(cursor),
+                    limit: 5,
+                },
             )
             .unwrap();
     }
@@ -206,6 +239,42 @@ fn oversized_node_reports_truncation_without_fabricating_a_commit() {
     assert!(page.nodes.is_empty());
     assert!(!page.has_more);
     assert!(matches!(page.truncation, Some(GraphTruncation::ResponseSizeBudgetExhausted)));
+}
+
+#[test]
+fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(3);
+    assert!(!commits.is_empty());
+    let pinned = commits[0].to_string();
+    let limits = GraphPageLimits::default();
+    let session = GraphPageSession::capture_for_page_pinned(
+        fixture.path(),
+        limits.clone(),
+        1,
+        None,
+        Some(&pinned),
+        || Ok(()),
+    )
+    .unwrap();
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let first = store.insert(session, 1).unwrap();
+    assert!(!first.nodes.is_empty());
+    assert_eq!(first.layout.len(), first.nodes.len());
+    let cursor = first.next_cursor.unwrap();
+    let wrong = GraphPageRequest {
+        pinned_sha: None,
+        seed_filter: None,
+        cursor: Some(cursor.clone()),
+        limit: 1,
+    };
+    assert!(store.page(fixture.path(), &wrong).is_err());
+    let next = store
+        .page(fixture.path(), &GraphPageRequest { pinned_sha: Some(pinned), ..wrong })
+        .unwrap();
+    assert!(!next.nodes.is_empty());
+    assert_eq!(next.layout.len(), next.nodes.len());
+    assert_eq!(next.layout[0].row, first.nodes.len());
 }
 
 #[test]
@@ -341,14 +410,24 @@ fn solo_filter_is_retained_across_pages_and_other_filter_cursors_are_rejected() 
     assert!(matches!(
         pages.page(
             fixture.path(),
-            &GraphPageRequest { cursor: Some(cursor.clone()), seed_filter: None, limit: 3 }
+            &GraphPageRequest {
+                pinned_sha: None,
+                cursor: Some(cursor.clone()),
+                seed_filter: None,
+                limit: 3
+            }
         ),
         Err(Error::GraphCursorRejected { .. })
     ));
     let rest = pages
         .page(
             fixture.path(),
-            &GraphPageRequest { cursor: Some(cursor), seed_filter: Some(filter), limit: 3 },
+            &GraphPageRequest {
+                pinned_sha: None,
+                cursor: Some(cursor),
+                seed_filter: Some(filter),
+                limit: 3,
+            },
         )
         .unwrap();
     assert_eq!(rest.nodes.len() + first.nodes.len(), chain.len());

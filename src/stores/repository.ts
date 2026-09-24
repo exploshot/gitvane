@@ -31,7 +31,7 @@ import { diffFilePath } from '@/composables/useDiffStats'
 import { remoteNameOf } from '@/composables/useRefTone'
 import { repositoryPathSegment } from '@/composables/useRepositoryPath'
 import { FIRST_PARENT_INDEX } from '@/constants/repositoryView'
-import type { AgentWorktreeLease, BranchRef, CommitNode, DiffFile, DiffFileSummary, DiffTarget, IpcError, RemoteEntry, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
+import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, GraphLayoutRow, IpcError, RemoteEntry, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
 
@@ -105,6 +105,7 @@ export interface RepositoryTabState {
   loadChangeToken: string | null
   error: IpcError | null
   commitGraph: CommitNode[]
+  commitGraphLayout: GraphLayoutRow[]
   indexedCommits: CommitNode[]
   branches: BranchRef[]
   remoteEntries: RemoteEntry[]
@@ -176,6 +177,7 @@ function initialTabState(): RepositoryTabState {
     loadChangeToken: null,
     error: null,
     commitGraph: [],
+    commitGraphLayout: [],
     indexedCommits: [],
     branches: [],
     remoteEntries: [],
@@ -233,6 +235,7 @@ function snapshotTabState(source: RepositoryTabState): RepositoryTabState {
     loadChangeToken: source.loadChangeToken,
     error: source.error,
     commitGraph: source.commitGraph,
+    commitGraphLayout: source.commitGraphLayout,
     indexedCommits: source.indexedCommits,
     branches: source.branches,
     remoteEntries: source.remoteEntries,
@@ -334,13 +337,24 @@ function isRefreshStatus(value: unknown): value is RepositoryStatus {
       && typeof entry.worktreeStatus === 'string' && Object.hasOwn(REPOSITORY_STATUS_COPY.statuses, entry.worktreeStatus))
 }
 
-function isRefreshGraph(value: unknown): value is CommitNode[] {
+function isRefreshGraph(value: unknown): value is CommitGraph {
   const signature = (item: unknown) => isRecord(item) && typeof item.name === 'string' && typeof item.email === 'string'
     && typeof item.timestamp === 'number' && Number.isFinite(item.timestamp)
     && typeof item.offsetMinutes === 'number' && Number.isFinite(item.offsetMinutes)
-  return isCommitNodeArray(value) && value.every(commit => commit.parents.every(parent => typeof parent === 'string')
+  return isRecord(value) && isCommitNodeArray(value.nodes) && isGraphLayout(value.layout, value.nodes)
+    && value.layout.every((row, index) => row.row === index)
+    && value.nodes.every(commit => commit.parents.every(parent => typeof parent === 'string')
     && signature(commit.author) && signature(commit.committer) && typeof commit.summary === 'string'
     && (commit.body === null || typeof commit.body === 'string'))
+}
+
+export function isGraphLayout(value: unknown, nodes: readonly CommitNode[], rowOffset = 0): value is GraphLayoutRow[] {
+  return Array.isArray(value) && value.length === nodes.length && value.every((row, index) =>
+    isRecord(row) && row.sha === nodes[index]?.sha && typeof row.row === 'number' && Number.isSafeInteger(row.row) && row.row >= rowOffset
+    && typeof row.lane === 'number' && Number.isSafeInteger(row.lane) && row.lane >= 0
+    && Array.isArray(row.edges) && row.edges.every((edge: unknown) => isRecord(edge)
+      && typeof edge.parentSha === 'string' && typeof edge.parentRow === 'number' && Number.isSafeInteger(edge.parentRow) && edge.parentRow >= 0
+      && typeof edge.parentLane === 'number' && Number.isSafeInteger(edge.parentLane) && edge.parentLane >= 0))
 }
 
 function isRefreshBranches(value: unknown): value is BranchRef[] {
@@ -626,14 +640,15 @@ export const useRepositoryStore = defineStore('repository', {
           }))
           const settled = current()
           if (settled === null) return false
-          const sameGraph = settled.state.commitGraph.length === graph.data.length
-            && settled.state.commitGraph.every((commit, index) => commit.sha === graph.data[index]!.sha)
+          const sameGraph = settled.state.commitGraph.length === graph.data.nodes.length
+            && settled.state.commitGraph.every((commit, index) => commit.sha === graph.data.nodes[index]!.sha)
           const sameBranches = sameMetadata(settled.state.branches, branches.data)
           const sameStatus = sameMetadata(settled.state.status, status.data)
           const sameWorktrees = sameMetadata(settled.state.worktreeRows, rows)
           const selectedCommit = selectedCommitOf(settled.state)
           if (selectedCommit !== undefined) this.rememberIndexedCommit(selectedCommit, scope)
-          if (!sameGraph) settled.state.commitGraph = graph.data
+          if (!sameGraph) settled.state.commitGraph = graph.data.nodes
+          settled.state.commitGraphLayout = graph.data.layout
           if (!sameBranches) settled.state.branches = branches.data
           if (!sameStatus) settled.state.status = status.data
           if (!sameWorktrees) settled.state.worktreeRows = rows
@@ -1485,6 +1500,7 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.loadChangeToken = null
       tab.state.error = null
       tab.state.commitGraph = []
+      tab.state.commitGraphLayout = []
       tab.state.indexedCommits = []
       tab.state.branches = []
       tab.state.remoteEntries = []
@@ -1534,10 +1550,11 @@ export const useRepositoryStore = defineStore('repository', {
         const live = current()
         if (live === null) return
         if (result.status === 'error') { fail(result.error); return }
-        if (!isCommitNodeArray(result.data)) {
+        if (!isRefreshGraph(result.data)) {
           fail({ code: 'validation', message: SHELL_COPY.invalidDto }); return
         }
-        live.state.commitGraph = result.data
+        live.state.commitGraph = result.data.nodes
+        live.state.commitGraphLayout = result.data.layout
         live.state.loadChangeToken = changeToken
         if (live.state.error === null) live.state.loadState = 'ready'
       }).catch((reason: unknown) => fail(rejectedIpcError(reason)))

@@ -5,7 +5,7 @@ import { INDEX_COPY, INDEX_RETRY_MULTIPLIER, INDEX_STATUS_RETRIES } from '@/cons
 import { isCommitNodeArray } from '@/stores/repository'
 import { useHistoryProgressStore } from '@/stores/historyProgress'
 import { commands } from '@/types/generated/bindings'
-import type { CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
+import type { CommitNode, GraphLayoutRow, GraphSeedFilter } from '@/types/generated/bindings'
 
 export const INDEX_CACHE_LIMIT = 5000
 export const INDEX_PREFETCH = 500
@@ -42,11 +42,12 @@ export function pruneIndexCache(cache: Map<number, CommitNode>, center: number, 
   for (const key of farthest.slice(0, cache.size - INDEX_CACHE_LIMIT)) cache.delete(key)
 }
 
-export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>, filter: Ref<GraphSeedFilter | null>) {
+export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>, filter: Ref<GraphSeedFilter | null>, pinnedSha: Ref<string | null> = ref(null)) {
   const progress = useHistoryProgressStore()
   const progressOwner = Symbol('history-index')
   let progressPath: string | null = null
   const nodes = shallowRef(new Map<number, CommitNode>())
+  const layout = shallowRef(new Map<number, GraphLayoutRow>())
   const indexedCount = ref(0)
   const totalCount = ref<number | null>(null)
   const isComplete = ref(false)
@@ -93,17 +94,23 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     const repo = path.value
     busy = true
     try {
-      const result = await commands.getCommitRange(repo, token, first, count)
+      const result = await commands.getCommitRange(repo, token, first, count, pinnedSha.value)
       if (disposed || owned !== generation || token !== snapshot.value) return
       if (result.status === 'error') { rangeError.value = result.error.message; return }
       const range = result.data
-      if (range.snapshot !== token || range.start !== first || range.nodes.length === 0 || range.nodes.length > count || !isCommitNodeArray(range.nodes)) {
+      if (range.snapshot !== token || range.start !== first || range.nodes.length === 0 || range.nodes.length > count || !isCommitNodeArray(range.nodes)
+        || !Array.isArray(range.layout) || range.layout.length !== range.nodes.length
+        || range.layout.some((row, offset) => row.sha !== range.nodes[offset]?.sha || !Number.isSafeInteger(row.lane) || row.lane < 0 || !Array.isArray(row.edges))) {
         rangeError.value = INDEX_COPY.invalidRange; return
       }
       const next = new Map(nodes.value)
+      const nextLayout = new Map(layout.value)
       range.nodes.forEach((node, offset) => next.set(first + offset, node))
+      range.layout.forEach((row, offset) => nextLayout.set(first + offset, row))
       pruneIndexCache(next, desired.first, desired.count)
+      for (const key of nextLayout.keys()) if (!next.has(key)) nextLayout.delete(key)
       nodes.value = next
+      layout.value = nextLayout
       progressed = true
       rangeError.value = null
     } catch (reason: unknown) {
@@ -153,7 +160,7 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
       }
       statusFailures = 0
       statusError.value = null
-      if (snapshot.value !== value.snapshot) nodes.value = new Map()
+      if (snapshot.value !== value.snapshot) { nodes.value = new Map(); layout.value = new Map() }
       snapshot.value = value.snapshot
       totalCount.value = value.totalCount
       indexedCount.value = value.indexedCount
@@ -175,13 +182,13 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
     timer = null; frame = null; busy = false
-    nodes.value = new Map(); snapshot.value = null; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusFailures = 0
+    nodes.value = new Map(); layout.value = new Map(); snapshot.value = null; indexedCount.value = 0; totalCount.value = null; isComplete.value = false; statusError.value = null; rangeError.value = null; statusFailures = 0
     desired = { first: 0, count: 60 }
     void status(generation, retryFailed)
   }
   function restart(): void { reset(false) }
   function retry(): void { reset(true) }
-  watch([path, context, () => JSON.stringify(filter.value)], restart, { immediate: true })
+  watch([path, context, () => JSON.stringify(filter.value), pinnedSha], restart, { immediate: true })
   onScopeDispose(() => {
     disposed = true; generation += 1
     if (progressPath !== null) progress.release(progressPath, progressOwner)
@@ -190,5 +197,5 @@ export function useIndexedHistory(path: Ref<string | null>, context: Ref<string>
     if (timer !== null) clearTimeout(timer)
     if (frame !== null) cancelAnimationFrame(frame)
   })
-  return { nodes, indexedCount, totalCount, isComplete, snapshot, error, request, restart, retry }
+  return { nodes, layout, indexedCount, totalCount, isComplete, snapshot, error, request, restart, retry }
 }

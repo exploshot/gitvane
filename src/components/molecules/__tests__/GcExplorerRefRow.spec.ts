@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
 import type { DOMWrapper, VueWrapper } from '@vue/test-utils'
@@ -119,7 +120,7 @@ beforeEach(() => {
   writeText.mockReset().mockResolvedValue(undefined)
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
   Object.values(commands).forEach((command) => command.mockReset())
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: GRAPH })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData(GRAPH) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [headBranch, localBranch] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: status })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [] })

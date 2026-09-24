@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -133,7 +134,7 @@ describe('rebase completion targets the tab that started it, not whichever tab i
     session.upstreamOid = 'base'
     session.headOid = 'head'
     session.plan = PLAN
-    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit, rootCommit] })
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     const gate = gatedExecution()
 
     const pending = rebase.executePlan(FIRST_REPO, first)

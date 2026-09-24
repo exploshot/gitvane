@@ -17,21 +17,21 @@ import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, renderedGraphLaneCount } from '@/constants/graph'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import type { GraphColumnWidths } from '@/constants/graphWorkspace'
-import type { BranchRef, CommitNode } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
-  commits: readonly CommitNode[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null; now: number
+  commits: readonly CommitNode[]; layout: readonly GraphLayoutRow[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null; now: number
   repositoryKey?: string | null; contextKey?: string | null; worktreeBranches?: readonly GraphRefWorktree[]; refActionPending?: boolean; refActionError?: string | null
   suppressRevealNotice?: boolean; revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
-  pinnedRef?: string | null; pinnedSha?: string | null; canLoadMore?: boolean; loadingMore?: boolean
-}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, suppressRevealNotice: false, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false })
+  pinnedRef?: string | null; canLoadMore?: boolean; loadingMore?: boolean
+}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, suppressRevealNotice: false, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, canLoadMore: false, loadingMore: false })
 const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number]; loadMore: [] }>()
 const containerRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
 let pendingReveal = false
 const revealUnavailable = ref(false)
-const displayRows = computed(() => graphDisplayRows(props.commits, props.refsBySha, props.worktrees, props.query, props.pinnedSha))
+const displayRows = computed(() => graphDisplayRows(props.commits, props.refsBySha, props.worktrees, props.layout, props.query))
 const worktreePathsByHead = computed(() => {
   const byHead = new Map<string, string[]>()
   for (const worktree of props.worktrees) {

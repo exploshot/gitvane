@@ -21,6 +21,7 @@ import type {
   CloneCancelOutcome,
   CloneStartOutcome,
   CommitNode,
+  CommitGraph,
   CommitOutcome,
   CommitRange,
   DependencyAnalysisScope,
@@ -38,6 +39,7 @@ import type {
   FetchOutcome,
   ForwardRepositoryLinkOutcome,
   GraphPage,
+  GraphLayoutRow,
   HistoryIndexStatus,
   IpcError,
   InboxRanking,
@@ -340,6 +342,10 @@ const commits: CommitNode[] = [
   { sha: ROOT_SHA, parents: [], author: signature, committer: signature,
     summary: 'Initialize repository', body: null },
 ]
+const graphLayout: GraphLayoutRow[] = commits.map((node, row) => ({
+  sha: node.sha, row, lane: 0,
+  edges: node.parents.map(parentSha => ({ parentSha, parentLane: 0, parentRow: commits.findIndex(parent => parent.sha === parentSha) })),
+}))
 const branches: BranchRef[] = [
   { name: MAIN_BRANCH, fullName: 'refs/heads/main', kind: 'localBranch',
     targetSha: HEAD_SHA, isHead: true, upstream: 'origin/main', ahead: 1, behind: 0 },
@@ -783,7 +789,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   open_provider_sign_in_verification: (): null => null,
   get_feedback_kinds: (): FeedbackKind[] => [],
   submit_feedback: (): FeedbackReceipt => ({ issueId: '' }),
-  get_commit_graph: () => commits,
+  get_commit_graph: (): CommitGraph => ({ nodes: commits, layout: graphLayout }),
   get_commit_index_status: (): HistoryIndexStatus => ({
     snapshot: HEAD_SHA, indexedCount: commits.length, isComplete: true, totalCount: commits.length,
   }),
@@ -791,11 +797,11 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     snapshot: HEAD_SHA, indexedCount: commits.length, isComplete: true, totalCount: commits.length,
   }),
   get_commit_range: (): CommitRange => ({
-    snapshot: HEAD_SHA, start: 0, nodes: commits, indexedCount: commits.length, isComplete: true,
+    snapshot: HEAD_SHA, start: 0, nodes: commits, layout: graphLayout, indexedCount: commits.length, isComplete: true,
   }),
   get_commit_position: (): null => null,
   get_commit_graph_page: (): GraphPage => ({
-    snapshotId: HEAD_SHA, nodes: commits, nextCursor: null, hasMore: false, truncation: null,
+    snapshotId: HEAD_SHA, nodes: commits, layout: graphLayout, nextCursor: null, hasMore: false, truncation: null,
   }),
   get_job_progress: (): JobProgress => ({
     job: { queryKey: '', sequence: 0 }, phase: { kind: 'succeeded' }, completedUnits: 0, totalUnits: null,

@@ -1,4 +1,3 @@
-import * as graphLayout from '@/composables/useCommitGraphLayout'
 import { h, markRaw, nextTick } from 'vue'
 import { createPinia } from 'pinia'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
@@ -9,7 +8,7 @@ import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import { childCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
 import { INDEX_ROW_HEIGHT, logicalScroll, physicalScroll } from '@/composables/useIndexedHistory'
-import type { CommitNode } from '@/types/generated/bindings'
+import type { CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitIndexProgress: vi.fn(), getCommitRange: vi.fn(), getCommitPosition: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
@@ -21,6 +20,12 @@ const OLD_POSITION = 500_000
 function commitAt(index: number): CommitNode {
   return { ...childCommit, sha: index.toString(16).padStart(40, '0'), parents: [], summary: `Indexed commit ${index}` }
 }
+function layoutAt(index: number, row = index): GraphLayoutRow {
+  return { sha: commitAt(index).sha, row, lane: 0, edges: [] }
+}
+function layoutFor(count: number): GraphLayoutRow[] {
+  return Array.from({ length: count }, (_, index) => layoutAt(index))
+}
 
 it.each([256, 5000])('automatically reveals an old branch beyond a %i-node provisional window through its indexed position', async (seedCount) => {
   const target = commitAt(OLD_POSITION)
@@ -29,11 +34,12 @@ it.each([256, 5000])('automatically reveals an old branch beyond a %i-node provi
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, indexedCount: TOTAL, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'tab-one', seedFilter: null,
-      commits: Array.from({ length: seedCount }, (_, index) => commitAt(index)),
+      commits: Array.from({ length: seedCount }, (_, index) => commitAt(index)), layout: layoutFor(seedCount),
       refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
@@ -75,11 +81,12 @@ it('shows the known full track before ingestion and hydrates a scrubbed skeleton
   commands.getCommitIndexProgress.mockImplementation(async () => ({ status: 'ok', data: { snapshot: 'growing', indexedCount, totalCount: TOTAL, isComplete: false } }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'tab-growing', seedFilter: null,
-      commits: [commitAt(0)], refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      commits: [commitAt(0)], layout: layoutFor(1), refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
     },
@@ -118,12 +125,12 @@ it('lays out only provisional viewport rows while the durable index status is pe
   commands.getCommitIndexStatus.mockReturnValue(new Promise(resolve => { resolveStatus = resolve }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
-  const layout = vi.spyOn(graphLayout, 'computeCommitGraphLayout')
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'provisional', seedFilter: null,
-      commits: Array.from({ length: 5000 }, (_, index) => commitAt(index)),
+      commits: Array.from({ length: 5000 }, (_, index) => commitAt(index)), layout: layoutFor(5000),
       refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
@@ -140,8 +147,7 @@ it('lays out only provisional viewport rows while the durable index status is pe
   const mounted = wrapper.findAll('[data-index-row]')
   expect(mounted.length).toBeGreaterThan(0)
   expect(mounted.length).toBeLessThanOrEqual(38)
-  expect(layout.mock.calls.length).toBeGreaterThan(0)
-  expect(layout.mock.calls.every(([commits]) => commits.length <= 38)).toBe(true)
+  expect(wrapper.getComponent(GcCommitGraphCanvas).props('rows').length).toBeLessThanOrEqual(38)
   await wrapper.get('[data-index-row="0"]').trigger('click')
   expect(wrapper.emitted('select')).toEqual([[commitAt(0).sha]])
   expect(wrapper.emitted('hydrate')).toEqual([[commitAt(0)]])
@@ -150,7 +156,7 @@ it('lays out only provisional viewport rows while the durable index status is pe
   expect(commands.getCommitRange.mock.calls.length).toBeGreaterThan(0)
   expect(wrapper.get('[data-index-row="0"]').text()).toContain(commitAt(0).summary)
   expect(wrapper.findAll('[data-index-row]')).toHaveLength(mounted.length)
-  expect(layout.mock.calls.every(([commits]) => commits.length <= 38)).toBe(true)
+  expect(wrapper.getComponent(GcCommitGraphCanvas).props('rows').length).toBeLessThanOrEqual(38)
 })
 
 it('reveals an offscreen provisional SHA with worktree offsets and hands off to durable position lookup', async () => {
@@ -159,6 +165,7 @@ it('reveals an offscreen provisional SHA with worktree offsets and hands off to 
   commands.getCommitPosition.mockImplementation(async (_path: string, _snapshot: string, sha: string) => ({ status: 'ok', data: Number.parseInt(sha, 16) }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   const worktrees = [
     { path: '/repo', headOid: commitAt(0).sha, branchName: 'main', changeCount: 1, isCurrent: true },
@@ -167,7 +174,7 @@ it('reveals an offscreen provisional SHA with worktree offsets and hands off to 
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'provisional-worktrees', seedFilter: null,
-      commits: Array.from({ length: 5000 }, (_, index) => commitAt(index)),
+      commits: Array.from({ length: 5000 }, (_, index) => commitAt(index)), layout: layoutFor(5000),
       refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
@@ -225,12 +232,13 @@ it('retains the revealed old tag across diff-pane resize and anchors later delib
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, indexedCount: population, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   const worktrees = [{ path: '/repo', headOid: commitAt(0).sha, branchName: 'main', changeCount: 1, isCurrent: true }]
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'resized-tag', seedFilter: null,
-      commits: [commitAt(0)], refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      commits: [commitAt(0)], layout: layoutFor(1), refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
     },
@@ -298,7 +306,7 @@ it('inspects a focused WIP exactly once for Enter or Space and isolates its inli
   const worktrees = [{ path: '/worker', headOid: childCommit.sha, branchName: 'topic', changeCount: 1, isCurrent: false }]
   const wrapper = mount(GcIndexedCommitGraph, {
     attachTo: document.body,
-    props: { repositoryKey: '/repo', contextKey: 'keyboard', seedFilter: null, commits: [childCommit], refsBySha: new Map(), selectedSha: null, now: 0, widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null, worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null },
+    props: { repositoryKey: '/repo', contextKey: 'keyboard', seedFilter: null, commits: [childCommit], layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }], refsBySha: new Map(), selectedSha: null, now: 0, widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null, worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null },
     global: { plugins: [createPinia()] },
   })
   const row = wrapper.get<HTMLElement>('[data-uncommitted-row]')
@@ -327,7 +335,7 @@ it('bounds provisional seed reads before layout and preserves scrolled absolute 
       return Reflect.get(target, key, receiver)
     },
   }))
-  const wrapper = mount({ render: () => h(GcIndexedCommitGraph, { repositoryKey: '/repo', contextKey: 'bounded-seed', seedFilter: null, commits, refsBySha: new Map(), selectedSha: null, now: 0, widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null, worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null }) }, {
+  const wrapper = mount({ render: () => h(GcIndexedCommitGraph, { repositoryKey: '/repo', contextKey: 'bounded-seed', seedFilter: null, commits, layout: layoutFor(sourceCount), refsBySha: new Map(), selectedSha: null, now: 0, widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null, worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null }) }, {
     global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } },
   })
   expect(reads.size).toBeGreaterThan(0)
@@ -354,7 +362,7 @@ it('groups three distinct WIP HEADs before their own commit rows and keeps keybo
     attachTo: document.body,
     props: {
       repositoryKey: '/repo', contextKey: 'three-heads', seedFilter: null,
-      commits: Array.from({ length: 20 }, (_, index) => commitAt(index)),
+      commits: Array.from({ length: 20 }, (_, index) => commitAt(index)), layout: layoutFor(20),
       refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
@@ -389,6 +397,7 @@ it.each([false, true])('preserves scrolled/focused commit identity across catalo
     const result = { status: 'ok' as const, data: {
       snapshot, start, indexedCount: commitCount, isComplete: true,
       nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
     } }
     if (holdRange) return new Promise<typeof result>(resolve => { resolveRange = () => resolve(result) })
     return result
@@ -403,7 +412,7 @@ it.each([false, true])('preserves scrolled/focused commit identity across catalo
     attachTo: document.body,
     props: {
       repositoryKey: '/repo', contextKey: 'late-insertion', seedFilter: null,
-      commits: Array.from({ length: commitCount }, (_, index) => commitAt(index)),
+      commits: Array.from({ length: commitCount }, (_, index) => commitAt(index)), layout: layoutFor(commitCount),
       refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: initialWorktrees, selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
@@ -456,7 +465,7 @@ it('keeps WIP connector edges through the viewport in cold-seed mode with more W
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'cold-many-wip', seedFilter: null,
-      commits, refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      commits, layout: layoutFor(commits.length), refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
     },
@@ -475,12 +484,13 @@ it('re-reveals the same worktree path after a snapshot relocates its group to a 
   commands.getCommitIndexStatus.mockReturnValue(new Promise(resolve => { resolveStatus = resolve }))
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   const worktree = { path: '/worker', headOid: commitAt(0).sha, branchName: 'topic', changeCount: 1, isCurrent: false }
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'relocate-reveal', seedFilter: null,
-      commits: Array.from({ length: 10 }, (_, index) => commitAt(index)),
+      commits: Array.from({ length: 10 }, (_, index) => commitAt(index)), layout: layoutFor(10),
       refsBySha: new Map(), selectedSha: null, revealTarget: { kind: 'worktree', path: worktree.path }, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [worktree], selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
@@ -521,7 +531,7 @@ it('emits bounded railWidth of 144px with 18 WIP rows and aligns message boundar
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'wip-18', seedFilter: null,
-      commits, refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      commits, layout: layoutFor(commits.length), refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees, selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
     },
@@ -547,6 +557,7 @@ it.each([false, true])('preserves million-row delayed WIP anchor and respects in
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, indexedCount: TOTAL, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   let delayedPending = true
   let moveFocusOnUpdate = false
@@ -564,7 +575,7 @@ it.each([false, true])('preserves million-row delayed WIP anchor and respects in
     attachTo: document.body,
     props: {
       repositoryKey: '/repo', contextKey: 'million-delayed', seedFilter: null,
-      commits: Array.from({ length: 5000 }, (_, index) => commitAt(index)),
+      commits: Array.from({ length: 5000 }, (_, index) => commitAt(index)), layout: layoutFor(5000),
       refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [{ path: '/delayed', headOid: commitAt(250_000).sha, branchName: 'delayed', changeCount: 1, isCurrent: false }], selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
@@ -638,6 +649,7 @@ it('resolves a late WIP HEAD through its indexed position without scanning the f
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, indexedCount: sourceCount, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   const readIndices = new Set<number>()
   const commits = markRaw(new Proxy(Array.from({ length: sourceCount }, (_, index) => commitAt(index)), {
@@ -649,7 +661,7 @@ it('resolves a late WIP HEAD through its indexed position without scanning the f
   const worktree = { path: '/worker-beyond', headOid: commitAt(headPosition).sha, branchName: 'topic-6000', changeCount: 1, isCurrent: false }
   const wrapper = mount({ render: () => h(GcIndexedCommitGraph, {
     repositoryKey: '/repo', contextKey: 'cold-200k-seed', seedFilter: null,
-    commits, refsBySha: new Map(), selectedSha: null, revealTarget: { kind: 'worktree', path: worktree.path }, now: 0,
+    commits, layout: layoutFor(sourceCount), refsBySha: new Map(), selectedSha: null, revealTarget: { kind: 'worktree', path: worktree.path }, now: 0,
     widths: GRAPH_COLUMN_DEFAULTS, worktrees: [worktree], selectedWorktree: null,
     worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
   }) }, { global: { plugins: [createPinia()], stubs: { GcCommitGraphCanvas: true } } })
@@ -679,6 +691,7 @@ it('preserves manually scrolled anchor against reveal theft when an unrelated la
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
     snapshot, start, indexedCount: 50, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => commitAt(start + offset)),
+    layout: Array.from({ length: count }, (_, offset) => layoutAt(start + offset, offset)),
   } }))
   let latePending = true
   let resolveLate: (value: { status: 'ok'; data: number }) => void = () => { throw new Error('late lookup not started') }
@@ -697,7 +710,7 @@ it('preserves manually scrolled anchor against reveal theft when an unrelated la
     attachTo: document.body,
     props: {
       repositoryKey: '/repo', contextKey: 'scroll-theft', seedFilter: null,
-      commits: [commitAt(0)],
+      commits: [commitAt(0)], layout: layoutFor(1),
       refsBySha: new Map(), selectedSha: null, revealTarget: revealTarget1, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [initialWorktree, lateWorktree], selectedWorktree: initialWorktree.path,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,

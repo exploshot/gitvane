@@ -557,12 +557,13 @@ fn dispatch_read(
         }
         ReadOperation::CommitRange { snapshot, start, count } => {
             let request = ReadOperation::CommitRange { snapshot: snapshot.clone(), start, count };
-            let range = history_index(services)?.range(
+            let mut range = history_index(services)?.range(
                 &authority.history_admission()?,
                 &snapshot,
                 start,
                 count,
             )?;
+            range.layout = git_engine::layout_commits(&range.nodes, None);
             validated(ReadResult::CommitRange(range), &request)
         }
         ReadOperation::CommitPosition { snapshot, sha } => {
@@ -675,11 +676,12 @@ fn graph_page(
     checkpoint: &impl Fn() -> Result<(), Error>,
 ) -> Result<GraphPage, Error> {
     if request.cursor.is_none() {
-        let session = git_engine::GraphPageSession::capture_for_page(
+        let session = git_engine::GraphPageSession::capture_for_page_pinned(
             path,
             git_engine::GraphPageLimits::default(),
             request.limit,
             request.seed_filter.as_ref(),
+            request.pinned_sha.as_deref(),
             checkpoint,
         )?;
         let mut pages =

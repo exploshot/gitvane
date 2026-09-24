@@ -9,7 +9,7 @@ import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
 import GcUncommittedRow from '@/components/molecules/GcUncommittedRow.vue'
 import GcCommitGraphList from '@/components/organisms/GcCommitGraphList.vue'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_ROW_HEIGHT_PX, renderedGraphLaneCount } from '@/constants/graph'
-import type { BranchRef, CommitNode } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode, GraphLayoutRow } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
 
@@ -74,9 +74,20 @@ function makeBranch(name: string, targetSha: string): BranchRef {
   }
 }
 
+function fixtureLayout(commits: readonly CommitNode[]): GraphLayoutRow[] {
+  const positions = new Map(commits.map((commit, row) => [commit.sha, row]))
+  const mergeParents = commits[0]?.parents ?? []
+  const lanes = new Map(mergeParents.map((parent, index) => [parent, index]))
+  return commits.map((commit, row) => ({ sha: commit.sha, row, lane: lanes.get(commit.sha) ?? 0,
+    edges: commit.parents.flatMap(parentSha => {
+      const parentRow = positions.get(parentSha)
+      return parentRow === undefined ? [] : [{ parentSha, parentRow, parentLane: lanes.get(parentSha) ?? 0 }]
+    }) }))
+}
+
 function mountList(commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index)), refsBySha = new Map<string, BranchRef[]>(), attach = false) {
   return mount(GcCommitGraphList, {
-    props: { commits, refsBySha, selectedSha: null, now: FIXTURE_NOW_MS },
+    props: { commits, layout: fixtureLayout(commits), refsBySha, selectedSha: null, now: FIXTURE_NOW_MS },
     global: { stubs: { GcCommitGraphCanvas: true } },
     ...(attach ? { attachTo: document.body } : {}),
   })
@@ -311,11 +322,12 @@ describe('GcCommitGraphList', () => {
     wrapper.element.scrollTop = top
     await wrapper.trigger('scroll')
     expectCoverage(wrapper, top, VIEWPORT_HEIGHT_PX)
-    await wrapper.setProps({ commits: [...wrapper.props('commits'), makeCommit(FIXTURE_SIZE)] })
+    const extended = [...wrapper.props('commits'), makeCommit(FIXTURE_SIZE)]
+    await wrapper.setProps({ commits: extended, layout: fixtureLayout(extended) })
     expect(wrapper.element.scrollTop).toBe(top)
     expectCoverage(wrapper, top, VIEWPORT_HEIGHT_PX)
     const shorter = [makeCommit(0), makeCommit(1)]
-    await wrapper.setProps({ commits: shorter })
+    await wrapper.setProps({ commits: shorter, layout: fixtureLayout(shorter) })
     expect(wrapper.element.scrollTop).toBe(0)
     expect(renderedIndices(wrapper)).toHaveLength(shorter.length)
     expectCoverage(wrapper, 0, VIEWPORT_HEIGHT_PX)

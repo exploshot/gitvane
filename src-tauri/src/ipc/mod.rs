@@ -12,20 +12,20 @@ use dispatch::{
 use shared_types::{
     AccountRegistry, AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest,
     BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome,
-    CheckoutRequest, CommitIdentity, CommitNode, CommitOutcome, CommitRange, CommitRequest,
-    ConflictResolution, DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, DestructiveOperation,
-    DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine, DiffTarget,
-    FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter, HistoryEdit,
-    HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress, MergeConflict,
-    OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome, PullRequest,
-    PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan, RebaseRecovery,
-    RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration, RepositoryEndpoint,
-    RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest, StashDropRequest, StashEntry,
-    StashListing, StashPopRequest, StashSaveRequest, StoreIdentity, SubmoduleInspection,
-    SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing, SubtreePullRequest,
-    TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave, WorkingFileSaveRequest,
-    WorkspaceSession, Worktree, WorktreeLockRequest, WorktreeRemoveWithBranchRequest,
-    WorktreeState, WorktreeViewState,
+    CheckoutRequest, CommitGraph, CommitIdentity, CommitNode, CommitOutcome, CommitRange,
+    CommitRequest, ConflictResolution, DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest,
+    DestructiveOperation, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
+    DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter,
+    HistoryEdit, HistoryIndexStatus, HunkSelection, JobCancelRequest, JobId, JobProgress,
+    MergeConflict, OperationConsequence, PatchApplyOutcome, PatchApplyRequest, PullOutcome,
+    PullRequest, PushOutcome, PushRequest, RebaseExecution, RebasePause, RebasePlan,
+    RebaseRecovery, RebaseRecoveryListing, RemoteEntry, RepositoryConfiguration,
+    RepositoryEndpoint, RepositoryStatus, ResetRequest, RevertRequest, StashApplyRequest,
+    StashDropRequest, StashEntry, StashListing, StashPopRequest, StashSaveRequest, StoreIdentity,
+    SubmoduleInspection, SubmoduleListing, SubtreeAddRequest, SubtreeEntry, SubtreeListing,
+    SubtreePullRequest, TagCreateOutcome, TagCreateRequest, WorkingFileRead, WorkingFileSave,
+    WorkingFileSaveRequest, WorkspaceSession, Worktree, WorktreeLockRequest,
+    WorktreeRemoveWithBranchRequest, WorktreeState, WorktreeViewState,
 };
 use tauri::State;
 use tauri_plugin_dialog::DialogExt;
@@ -47,6 +47,7 @@ const REPOSITORY_SELECTION_NOT_A_PATH: &str =
     "the directory chooser returned a location that is not a filesystem path";
 const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+const PINNED_COMMIT_INVALID: &str = "pinned commit is not an object id";
 
 pub(crate) async fn blocking_store<T: Send + 'static>(
     work: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
@@ -81,7 +82,7 @@ pub async fn get_commit_graph(
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
-) -> Result<Vec<CommitNode>, IpcError> {
+) -> Result<CommitGraph, IpcError> {
     run_repository_read(
         route(&window, &remote, &windows),
         repo_path,
@@ -95,6 +96,7 @@ pub async fn get_commit_graph(
     )
     .await?
     .into_commit_graph()
+    .map(|nodes| CommitGraph { layout: git_engine::layout_commits(&nodes, None), nodes })
     .map_err(IpcError::from)
 }
 
@@ -2080,24 +2082,38 @@ pub async fn get_commit_range(
     snapshot: String,
     start: u64,
     count: u32,
+    pinned_sha: Option<String>,
     history: State<'_, Arc<crate::history_index::HistoryIndexService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CommitRange, IpcError> {
+    if let Some(sha) = pinned_sha.as_deref() {
+        git2::Oid::from_str(sha).map_err(|_| shared_errors::Error::Validation {
+            reason: PINNED_COMMIT_INVALID.to_owned(),
+        })?;
+    }
     if remote_routing::is_remote(&repo_path)? {
         let operation = ReadOperation::CommitRange { snapshot, start, count };
         let target = route(&window, &remote, &windows);
         return remote_routing::read(target, &repo_path, operation)
             .await?
             .into_commit_range()
+            .map(|mut range| {
+                range.layout = git_engine::layout_commits(&range.nodes, pinned_sha.as_deref());
+                range
+            })
             .map_err(IpcError::from);
     }
     let service = Arc::clone(history.inner());
     dispatch::run_history_query(
         repo_path.clone(),
         GitOperationKind::IndexedRead,
-        move |admission| service.range(&admission, &snapshot, start, count),
+        move |admission| {
+            let mut range = service.range(&admission, &snapshot, start, count)?;
+            range.layout = git_engine::layout_commits(&range.nodes, pinned_sha.as_deref());
+            Ok(range)
+        },
     )
     .await
 }

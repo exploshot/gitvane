@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -61,7 +62,7 @@ describe('a terminal remote disconnect keeps already-rendered commit graph data'
     connections.$patch({ connections: { [ENDPOINT]: connectedRecord() } })
     const seededCommits = [childCommit, rootCommit]
     expect(seededCommits.length).toBeGreaterThan(0)
-    repository.$patch({ repoPath: ENDPOINT, commitGraph: seededCommits, loadState: 'ready' })
+    repository.$patch({ repoPath: ENDPOINT, commitGraph: seededCommits, commitGraphLayout: graphData(seededCommits).layout, loadState: 'ready' })
     await wrapper.vm.$nextTick()
 
     const before = wrapper.getComponent({ name: LIST_NAME }).props('commits')

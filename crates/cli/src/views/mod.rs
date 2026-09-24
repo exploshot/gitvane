@@ -3,6 +3,7 @@ mod checkout;
 mod commit;
 mod conflicts;
 mod diff;
+mod graph;
 mod lease;
 mod log;
 mod rebase;
@@ -26,6 +27,7 @@ pub use checkout::render as checkout;
 pub use commit::render as commit;
 pub use conflicts::{list as conflicts_list, resolve as conflicts_resolve};
 pub use diff::{names as diff_names, patch as diff_patch, stats as diff_stats};
+pub use graph::render as graph;
 pub use lease::render as leases;
 pub use log::render as log;
 pub use rebase::{

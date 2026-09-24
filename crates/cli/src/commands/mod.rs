@@ -3,6 +3,7 @@ pub mod checkout;
 pub mod commit;
 pub mod conflicts;
 pub mod diff;
+pub mod graph;
 pub mod lease;
 pub mod log;
 pub mod rebase;
@@ -27,6 +28,7 @@ const SCHEMA_ABOUT: &str = "Describe the JSON envelope, exit codes and error cod
 const STATUS_ABOUT: &str = "Show the working tree status";
 const WORKTREE_ABOUT: &str = "Inspect and manage worktrees";
 const LOG_ABOUT: &str = "Show the commit graph as a page";
+const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page";
 const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION); same process only";
 const LOG_REF_HELP: &str = "A fully-qualified ref to start from, or '^ref' to hide it";
@@ -87,6 +89,8 @@ pub enum Command {
         #[arg(value_name = "REF", help = LOG_REF_HELP)]
         refs: Vec<String>,
     },
+    #[command(about = GRAPH_ABOUT)]
+    Graph,
     #[command(about = DIFF_ABOUT)]
     Diff {
         #[arg(long, help = DIFF_STAGED_HELP, conflicts_with_all = ["commit", "range"])]
@@ -232,6 +236,7 @@ async fn dispatch(
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target).await,
         Command::Log { limit, cursor, refs } => log::run(target, limit, cursor, refs).await,
+        Command::Graph => graph::run(target).await,
         Command::Diff { staged, commit, range, stat, name_only, paths } => {
             diff::run(target, staged, commit, range, stat, name_only, paths).await
         }

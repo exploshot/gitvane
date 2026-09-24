@@ -290,6 +290,7 @@ pub fn get_commit_range(
         snapshot: status.snapshot.clone(),
         start,
         nodes: Vec::new(),
+        layout: Vec::new(),
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
     };
@@ -332,6 +333,7 @@ pub fn get_commit_range(
         snapshot: status.snapshot,
         start,
         nodes,
+        layout: Vec::new(),
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
     })

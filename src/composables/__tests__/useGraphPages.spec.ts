@@ -16,7 +16,7 @@ function node(index: number): CommitNode {
   return { sha: index.toString(16).padStart(40, '0'), parents: [], author: signature, committer: signature, summary: `Commit ${index}`, body: null }
 }
 function page(nodes: CommitNode[], position: string | null, snapshotId = 'snapshot-a'): GraphPage {
-  return { snapshotId, nodes, nextCursor: position === null ? null : { snapshotId, position }, hasMore: position !== null, truncation: null }
+  return { snapshotId, nodes, layout: nodes.map((node, row) => ({ sha: node.sha, row, lane: 0, edges: [] })), nextCursor: position === null ? null : { snapshotId, position }, hasMore: position !== null, truncation: null }
 }
 function respond(value: GraphPage) { return { status: 'ok', data: value } }
 function setup(nodes: CommitNode[] = []) {
@@ -38,7 +38,7 @@ describe('history snapshot paging', () => {
     expect(repository.commitGraph).toHaveLength(2)
     expect(await pages.loadMore()).toBe(true)
     expect(repository.commitGraph.map(commit => commit.sha)).toEqual([node(1).sha, node(2).sha, node(3).sha])
-    expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: { snapshotId: 'snapshot-a', position: 'page-2' }, limit: GRAPH_PAGES.size, seedFilter: null })
+    expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: { snapshotId: 'snapshot-a', position: 'page-2' }, limit: GRAPH_PAGES.size, seedFilter: null, pinnedSha: null })
     expect(pages.more.value).toBe(false)
     expect(pages.message.value).toBe(GRAPH_PAGES.complete)
   })
@@ -211,7 +211,7 @@ it('replaces unfiltered history on solo, rejects a late response, and clears bac
   const filter = { hiddenRefs: [], soloRef: 'refs/heads/topic' }
   seedGraphFilter('/repo', filter)
   await vi.waitFor(() => expect(repository.commitGraph.map(value => value.sha)).toEqual([node(2).sha]))
-  expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: null, limit: GRAPH_PAGES.size, seedFilter: filter })
+  expect(getCommitGraphPage.mock.calls[1]?.[1]).toEqual({ cursor: null, limit: GRAPH_PAGES.size, seedFilter: filter, pinnedSha: null })
   finish(respond(page([node(1)], null)))
   expect(await old).toBe(false)
   expect(repository.commitGraph).toHaveLength(1)

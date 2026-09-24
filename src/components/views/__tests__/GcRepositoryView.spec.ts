@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { TOAST_COPY, useToastStore } from '@/stores/toasts'
 import { installLazyFileResponses, summaries } from '@/stores/__tests__/lazyDiffFixtures'
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
@@ -66,7 +67,7 @@ function mountView() {
 describe('GcRepositoryView', () => {
   it.each(['tab', 'sidebar'])('opens working changes from the %s and selects a file diff', async (entry) => {
     const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit] })
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
     commands.getDiffFile.mockResolvedValue({ status: 'ok', data: diffFile })
     await flushPromises()
@@ -213,7 +214,7 @@ describe('GcRepositoryView', () => {
 
   it('refreshes the selected submodule after repository revision changes and yields to explicit graph selection', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit] })
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     await flushPromises()
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
     await flushPromises()
@@ -236,7 +237,7 @@ describe('GcRepositoryView', () => {
 
   it('closes submodule inspection when the current working tree is explicitly selected', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit] })
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
     await flushPromises()
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectSubmodule', 'vendor/child')
@@ -250,7 +251,7 @@ describe('GcRepositoryView', () => {
 
   it('routes the current worktree to editable changes without offering to open it again', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit] })
+    store.$patch({ repoPath: '/repo', selectedSha: childCommit.sha, commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: summaries([diffFile]) })
     await nextTick()
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('inspectWorktree', '/repo/')
@@ -316,7 +317,7 @@ describe('GcRepositoryView', () => {
   it.each(['history', 'changes'] as const)('global ref search reveals its commit from a mounted filtered %s view', async (surface) => {
     const { store, wrapper } = mountView()
     store.$patch({ repoPath: '/repo', loadState: 'ready', worktreeLoadState: 'ready',
-      commitGraph: [childCommit], branches: [makeBranch('topic', childCommit.sha)], selectedSha: childCommit.sha })
+      commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, branches: [makeBranch('topic', childCommit.sha)], selectedSha: childCommit.sha })
     await flushPromises()
     await wrapper.get('.repo-viewbar input[type="search"]').setValue('hides the target')
     if (surface === 'changes') await wrapper.get('[data-ui="repo.changes"]').trigger('click')
@@ -342,7 +343,7 @@ describe('GcRepositoryView', () => {
 
   it('issues a fresh reveal on every sidebar click and clears a hiding history filter', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ commitGraph: [childCommit] })
+    store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     await wrapper.get('.repo-viewbar input[type="search"]').setValue('no matching commit')
     wrapper.getComponent(GcWorkspaceSidebar).vm.$emit('selectRef', childCommit.sha)
@@ -366,7 +367,7 @@ describe('GcRepositoryView', () => {
   it('grants session admission through getWorktreeState before opening an inspected worktree', async () => {
     const { store, wrapper } = mountView()
     const workspace = useWorkspaceStore()
-    store.$patch({ repoPath: '/repo', commitGraph: [childCommit] })
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: {
       worktree: { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, prunable: false },
@@ -390,7 +391,7 @@ describe('GcRepositoryView', () => {
   it('surfaces the admission refusal and never opens a tab for a refused inspected worktree', async () => {
     const { store, wrapper } = mountView()
     const workspace = useWorkspaceStore()
-    store.$patch({ repoPath: '/repo', commitGraph: [childCommit] })
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     const failure = { code: 'repo', message: 'repository validate_repository_directory failed' }
     commands.getWorktreeState.mockResolvedValue({ status: 'error', error: failure })
@@ -411,7 +412,7 @@ describe('GcRepositoryView', () => {
 
   it('reveals the current hash without discarding its diff and navigates to a parent', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ commitGraph: [childCommit, rootCommit], selectedSha: childCommit.sha,
+    store.$patch({ commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, selectedSha: childCommit.sha,
       commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], selectedPath: 'after.ts', commitDiffLoadState: 'ready' })
     await nextTick()
     const select = vi.spyOn(store, 'selectCommit')
@@ -427,7 +428,7 @@ describe('GcRepositoryView', () => {
 
   it('keeps an unloaded parent pending and permits selecting a loaded commit again', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], selectedSha: childCommit.sha,
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha,
       commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], commitDiffLoadState: 'ready' })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [diffFile] })
     await nextTick()
@@ -453,7 +454,7 @@ describe('GcRepositoryView', () => {
 
   it('swaps the third column to the commit detail once a commit is selected', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ commitGraph: [childCommit], selectedSha: childCommit.sha })
+    store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha })
     await nextTick()
 
     expect(wrapper.findComponent(GcCommitDetailPanel).exists()).toBe(true)
@@ -469,7 +470,7 @@ describe('GcRepositoryView', () => {
 
   it('gives both time-aware panels the same clock', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ commitGraph: [childCommit], selectedSha: childCommit.sha })
+    store.$patch({ commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha })
     await nextTick()
 
     const graphNow = wrapper.getComponent(GcCommitGraphPanel).props('now')
@@ -558,7 +559,7 @@ describe('GcRepositoryView', () => {
 
   it('preserves selected commit, file and graph search when returning from settings', async () => {
     const { store, wrapper } = mountView()
-    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], selectedSha: childCommit.sha, commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], selectedPath: 'after.ts', commitDiffLoadState: 'ready' })
+    store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, selectedSha: childCommit.sha, commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], selectedPath: 'after.ts', commitDiffLoadState: 'ready' })
     await nextTick()
     await wrapper.get('.repo-viewbar input[type="search"]').setValue('credential')
     expect(wrapper.findComponent(GcRepositoryDiffPanel).exists()).toBe(true)
@@ -587,9 +588,10 @@ describe('GcRepositoryView', () => {
 
 it('retains a locate request when refresh removes the selected commit from the loaded window', async () => {
   const { store, wrapper } = mountView()
-  store.$patch({ commitGraph: [childCommit, rootCommit], selectedSha: childCommit.sha })
+  store.$patch({ commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, selectedSha: childCommit.sha })
   await nextTick()
   store.commitGraph = [rootCommit]
+  store.commitGraphLayout = graphData([rootCommit]).layout
   store.selectedSha = null
   await nextTick()
   expect(wrapper.getComponent(GcCommitGraphPanel).props('revealTarget')).toEqual({ kind: 'commit', sha: childCommit.sha })
@@ -609,11 +611,11 @@ async function tabbedView() {
   const first = workspace.openRepositoryTab('/repo-a')
   const store = useRepositoryStore(pinia)
   store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready',
-    commitGraph: [childCommit, rootCommit], selectedSha: childCommit.sha, selectedPath: 'retained.ts',
+    commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, selectedSha: childCommit.sha, selectedPath: 'retained.ts',
     commitDiffFileSummaries: summaries([diffFile, retainedFile]), commitDiffFiles: [retainedFile], commitDiffLoadState: 'ready' })
   const second = workspace.openRepositoryTab('/repo-b')
   store.$patch({ repoPath: '/repo-b', loadState: 'ready', worktreeLoadState: 'ready',
-    commitGraph: [rootCommit], selectedSha: rootCommit.sha, selectedPath: 'after.ts',
+    commitGraph: [rootCommit], commitGraphLayout: graphData([rootCommit]).layout, selectedSha: rootCommit.sha, selectedPath: 'after.ts',
     commitDiffFileSummaries: summaries([diffFile]), commitDiffFiles: [diffFile], commitDiffLoadState: 'ready' })
   workspace.activateTab(first)
   const wrapper = mount(GcRepositoryView, { global: { plugins: [pinia], stubs: tabViewStubs } })
@@ -721,7 +723,7 @@ describe('repository view tab round trips', () => {
     workspace.openRepositoryTab('/repo-a')
     const store = useRepositoryStore(pinia)
     const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, prunable: false }
-    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready', commitGraph: [childCommit], worktreeRows: [{ worktree: tree, state: null, error: null }] })
+    store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, worktreeRows: [{ worktree: tree, state: null, error: null }] })
     const saved: WorktreeViewState = {
       worktreePath: '/repo-a', surface: 'history', search: 'saved query', explorerQuery: 'linked',
       graphReveal: { kind: 'worktree', path: '/linked' }, selectedSha: null, workingPath: null, workingRowKey: null,
@@ -784,7 +786,7 @@ it.each(['commit', 'working'] as const)('keeps the %s diff shell mounted through
   const second = { ...diffFile, oldPath: 'second.ts', newPath: 'second.ts' }
   const third = { ...diffFile, oldPath: 'third.ts', newPath: 'third.ts', binary: true, hunks: [] }
   const { store, wrapper } = mountView()
-  store.$patch({ repoPath: '/repo', commitGraph: [childCommit],
+  store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout,
     selectedSha: kind === 'commit' ? childCommit.sha : null,
     selectedPath: kind === 'commit' ? first.newPath : null,
     commitDiffFiles: kind === 'commit' ? [first] : [],
@@ -846,7 +848,7 @@ it.each(['commit', 'working'] as const)('keeps the %s diff shell mounted through
 
 it('retains diff geometry while another revision lists files, and removes it for an empty comparison', async () => {
   const { store, wrapper } = mountView()
-  store.$patch({ repoPath: '/repo', commitGraph: [childCommit, rootCommit], selectedSha: childCommit.sha,
+  store.$patch({ repoPath: '/repo', commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, selectedSha: childCommit.sha,
     selectedPath: diffFile.newPath, commitDiffFiles: [diffFile],
     commitDiffFileSummaries: summaries([diffFile]), commitDiffLoadState: 'ready' })
   await flushPromises()
@@ -873,7 +875,7 @@ it('retains diff geometry while another revision lists files, and removes it for
 
 it('does not reopen an intentionally closed pane when a revision listing completes', async () => {
   const { store, wrapper } = mountView()
-  store.$patch({ repoPath: '/repo', commitGraph: [childCommit, rootCommit], selectedSha: childCommit.sha,
+  store.$patch({ repoPath: '/repo', commitGraph: [childCommit, rootCommit], commitGraphLayout: graphData([childCommit, rootCommit]).layout, selectedSha: childCommit.sha,
     selectedPath: diffFile.newPath, commitDiffFiles: [diffFile],
     commitDiffFileSummaries: summaries([diffFile]), commitDiffLoadState: 'ready' })
   await flushPromises()

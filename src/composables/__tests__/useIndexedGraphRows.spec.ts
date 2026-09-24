@@ -6,13 +6,18 @@ import { buildIndexedRowMapping } from '@/composables/useIndexedRowMapping'
 import type { WorktreeRowGroup } from '@/composables/useIndexedRowMapping'
 
 const trees = ['/one', '/two'].map(path => ({ path, headOid: childCommit.sha, branchName: 'feature', changeCount: 1, isCurrent: false }))
+const backendLayout = [
+  { sha: childCommit.sha, row: 0, lane: 0, edges: [{ parentSha: rootCommit.sha, parentLane: 0, parentRow: 1 }] },
+  { sha: rootCommit.sha, row: 1, lane: 0, edges: [] },
+]
+const indexedLayout = new Map(backendLayout.map((row, index) => [index, row]))
 
 describe('WIP lanes in both graph renderers', () => {
   it('gives each worktree its own dashed lane branching from the shared HEAD', () => {
     const commits = [childCommit, rootCommit]
     const groups: WorktreeRowGroup[] = [{ commitPosition: 0, worktrees: trees }]
     const mapping = buildIndexedRowMapping(groups)
-    const variants = [graphDisplayRows(commits, new Map(), trees).map(row => row.graph), indexedGraphRows(commits.map((node, i) => [i, node]), mapping, null)]
+    const variants = [graphDisplayRows(commits, new Map(), trees, backendLayout).map(row => row.graph), indexedGraphRows(commits.map((node, i) => [i, node]), mapping, indexedLayout)]
     expect(variants).toHaveLength(2)
     for (const rows of variants) {
       expect(rows).toHaveLength(commits.length + trees.length)
@@ -27,7 +32,7 @@ describe('WIP lanes in both graph renderers', () => {
   it('renders a sparse resolved HEAD outside the loaded window at its own row without inventing an edge', () => {
     const groups: WorktreeRowGroup[] = [{ commitPosition: 50, worktrees: trees }]
     const mapping = buildIndexedRowMapping(groups)
-    const rows = indexedGraphRows([[700, rootCommit]], mapping, null)
+    const rows = indexedGraphRows([[700, rootCommit]], mapping, new Map([[700, backendLayout[1]!]]))
     expect(rows).toHaveLength(3)
     const wips = rows.filter(row => row.worktree)
     expect(wips).toHaveLength(2)
@@ -38,7 +43,7 @@ describe('WIP lanes in both graph renderers', () => {
 
   it('renders no row at all for a worktree whose HEAD has not been resolved', () => {
     const mapping = buildIndexedRowMapping([])
-    const rows = indexedGraphRows([[700, rootCommit]], mapping, null)
+    const rows = indexedGraphRows([[700, rootCommit]], mapping, new Map([[700, backendLayout[1]!]]))
     expect(rows).toHaveLength(1)
     expect(rows.filter(row => row.worktree)).toHaveLength(0)
     expect(rows[0]!.row).toBe(700)
@@ -50,7 +55,7 @@ it('does not push the primary commit lane into overflow when many worktrees exis
   const commits = [childCommit, rootCommit]
   const groups: WorktreeRowGroup[] = [{ commitPosition: 0, worktrees }]
   const mapping = buildIndexedRowMapping(groups)
-  const variants = [graphDisplayRows(commits, new Map(), worktrees).map(row => row.graph), indexedGraphRows(commits.map((node, i) => [i, node]), mapping, null)]
+  const variants = [graphDisplayRows(commits, new Map(), worktrees, backendLayout).map(row => row.graph), indexedGraphRows(commits.map((node, i) => [i, node]), mapping, indexedLayout)]
   expect(variants).toHaveLength(2)
   for (const rows of variants) {
     expect(rows.filter(row => row.worktree)).toHaveLength(worktrees.length)
@@ -68,7 +73,7 @@ it('reuses WIP lanes across disjoint groups regardless of worktree array order',
     { commitPosition: 1, worktrees: [headC] },
   ]
   const mapping = buildIndexedRowMapping(groups)
-  const rows = indexedGraphRows([[0, childCommit], [1, rootCommit]], mapping, null)
+  const rows = indexedGraphRows([[0, childCommit], [1, rootCommit]], mapping, indexedLayout)
   const wips = rows.filter(row => row.worktree)
   expect(wips).toHaveLength(3)
   const laneByPath = new Map(wips.map(row => [row.sha.slice('worktree:'.length), row.lane]))

@@ -22,7 +22,7 @@ it('does not return an unfiltered refresh result after a filter changes while it
   let finish!: (value: unknown) => void
   getCommitGraph.mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
   const request = fetchCommitGraph('/repo')
-  const filtered = { status: 'ok', data: [] }
+  const filtered = { status: 'ok', data: { nodes: [], layout: [] } }
   getCommitGraph.mockResolvedValueOnce(filtered)
   const filter = { hiddenRefs: ['refs/heads/topic'], soloRef: null }
   seedGraphFilter('/repo', filter)

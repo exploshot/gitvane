@@ -14,6 +14,7 @@ mod credentials;
 mod diff;
 mod diff_context;
 mod diff_stats;
+mod graph_layout;
 mod graph_pages;
 mod history_edit;
 mod local_check_worktree;
@@ -74,6 +75,7 @@ pub use diff::{
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::get_diff_file_stats;
+pub use graph_layout::layout_commits;
 pub use graph_pages::{GraphPageLimits, GraphPageSession, GraphPageStore};
 pub use history_edit::{apply_history_edit, preview_drop_commit};
 pub use local_check_worktree::{

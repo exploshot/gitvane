@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -32,7 +33,7 @@ beforeEach(() => {
   vi.resetAllMocks()
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
   localStorage.clear()
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit, rootCommit] })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit, rootCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: clean })
   commands.listWorktrees.mockResolvedValue({ status: 'ok', data: [current, linked] })
@@ -69,7 +70,7 @@ describe('repository refresh reconciliation', () => {
     expect(store.status).toBe(oldStatus)
     expect(store.commitDiffFiles).toBe(oldDiff)
     expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
-    deferredGraph.resolve({ status: 'ok', data: [childCommit, rootCommit] })
+    deferredGraph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await first).toBe(true)
     expect(await second).toBe(true)
     expect(store.commitGraph).toHaveLength(2)
@@ -131,7 +132,7 @@ describe('repository refresh reconciliation', () => {
 
   it('preserves a selected older commit and its diff when refresh replaces the initial window', async () => {
     const store = ready()
-    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit] })
+    commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
     const generation = store.commitDiffGeneration
     const files = store.commitDiffFiles
     expect(files.length).toBeGreaterThan(0)
@@ -172,7 +173,7 @@ describe('repository refresh reconciliation', () => {
     expect(diff).toHaveLength(1)
     expect(store.selectedDiffFile).toBe(diff[0])
     expect(store.commitDiffLoadState).toBe('ready')
-    graph.resolve({ status: 'ok', data: [childCommit, rootCommit] })
+    graph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await refresh).toBe(true)
     expect(store.selectedSha).toBe(childCommit.sha)
     expect(store.selectedPath).toBe('after.ts')
@@ -190,7 +191,7 @@ describe('repository refresh reconciliation', () => {
     if (change === 'worktrees') await store.loadWorktrees()
     const expectedGraph = store.commitGraph
     const expectedStatus = store.status
-    graph.resolve({ status: 'ok', data: [childCommit, rootCommit] })
+    graph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await refresh).toBe(false)
     expect(store.commitGraph).toBe(expectedGraph)
     expect(store.status).toBe(expectedStatus)
@@ -208,7 +209,7 @@ describe('repository refresh reconciliation', () => {
     const stage = store.mutateFile('source.ts', 'stage')
     expect(commands.stageFile).toHaveBeenCalledTimes(1)
     expect(await store.refreshRepository()).toBe(false)
-    graph.resolve({ status: 'ok', data: [childCommit, rootCommit] })
+    graph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await refresh).toBe(false)
     mutation.resolve({ status: 'error', error: { code: 'staging', message: 'User mutation result' } })
     await stage

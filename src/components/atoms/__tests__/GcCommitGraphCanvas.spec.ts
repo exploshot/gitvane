@@ -3,9 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { GRAPH_HOVER_DIM_OPACITY, GRAPH_HOVER_TRANSITION_MS } from '@/constants/graphWorkspace'
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
-import { computeCommitGraphLayout, countCommitGraphLanes, type CommitGraphRow } from '@/composables/useCommitGraphLayout'
+import { countCommitGraphLanes, type CommitGraphRow } from '@/composables/useCommitGraphLayout'
 import { COMMIT_GRAPH_INVALID_LANE, COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NODE_RADIUS_PX, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_MAX_RAIL_WIDTH_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_DASH, COMMIT_GRAPH_LANE_COLORS } from '@/constants/graph'
-import type { CommitNode } from '@/types/generated/bindings'
 
 enableAutoUnmount(afterEach)
 
@@ -59,17 +58,6 @@ function mountCanvas(rows: CommitGraphRow[], edgeRows = rows, rowOffset = 0, lan
   expect(context.setTransform).toHaveBeenCalledWith(PIXEL_RATIO, 0, 0, PIXEL_RATIO, 0, 0)
   expect(context.clearRect).toHaveBeenCalledTimes(1)
   return wrapper
-}
-
-function makeCommit(sha: string, parents: string[] = []): CommitNode {
-  return {
-    sha,
-    parents,
-    author: { name: 'Author', email: 'author@example.com', timestamp: 0, offsetMinutes: 0 },
-    committer: { name: 'Author', email: 'author@example.com', timestamp: 0, offsetMinutes: 0 },
-    summary: sha,
-    body: null,
-  }
 }
 
 describe('GcCommitGraphCanvas', () => {
@@ -156,9 +144,11 @@ describe('GcCommitGraphCanvas', () => {
   })
 
   it('keeps all nodes and original lane identities while marking projected overflow', () => {
-    const parents = Array.from({ length: FORMER_LANE_LIMIT + 2 }, (_, index) => makeCommit(`parent-${index}`))
-    const commits = [makeCommit('merge', parents.map((parent) => parent.sha)), ...parents]
-    const rows = computeCommitGraphLayout(commits)
+    const parents = Array.from({ length: FORMER_LANE_LIMIT + 2 }, (_, index) => `parent-${index}`)
+    const rows: CommitGraphRow[] = [
+      { sha: 'merge', row: 0, lane: 0, edges: parents.map((parent, index) => ({ parentSha: parent, parentRow: index + 1, parentLane: index })) },
+      ...parents.map((sha, index) => ({ sha, row: index + 1, lane: index, edges: [] })),
+    ]
     const originalLanes = rows.map(row => row.lane)
     const overflow = rows.filter(row => row.lane >= COMMIT_GRAPH_VISIBLE_LANE_LIMIT)
     expect(overflow.length).toBeGreaterThan(0)

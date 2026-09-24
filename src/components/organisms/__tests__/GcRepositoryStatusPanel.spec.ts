@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { enableAutoUnmount, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -59,7 +60,7 @@ const SCROLL_HOST_WIDTH_PX = 400
 const SCROLLBAR_WIDTH_PX = 15
 
 beforeEach(() => {
-  fetchCommitGraph.mockReset().mockResolvedValue({ status: 'ok', data: [] })
+  fetchCommitGraph.mockReset().mockResolvedValue({ status: 'ok', data: graphData([]) })
   fetchBranches.mockReset().mockResolvedValue({ status: 'ok', data: [] })
   fetchRepositoryStatus.mockReset().mockResolvedValue({ status: 'ok', data: emptyStatus })
   fetchRepositoryChangeTokenSeed.mockReset().mockResolvedValue(null)
@@ -280,6 +281,7 @@ describe('GcRepositoryStatusPanel', () => {
         author: { name: 'Author', email: 'test@example.com', timestamp: 0, offsetMinutes: 0 },
         committer: { name: 'Author', email: 'test@example.com', timestamp: 0, offsetMinutes: 0 },
       }],
+      commitGraphLayout: [{ sha: 'commit', row: 0, lane: 0, edges: [] }],
     })
     await nextTick()
     expect(wrapper.getComponent({ name: 'GcCommitGraphList' }).props('commits')).toEqual(store.commitGraph)

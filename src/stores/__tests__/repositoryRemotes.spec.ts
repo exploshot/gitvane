@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -21,7 +22,7 @@ beforeEach(() => {
   setActivePinia(createPinia())
   vi.resetAllMocks()
   commands.listRemotes.mockResolvedValue({ status: 'ok', data: [origin] })
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graph })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData(graph) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [] })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: null, headSha: null, detached: false, entries: [] } })
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: null })

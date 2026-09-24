@@ -21,18 +21,18 @@ import type { GraphColumnWidths } from '@/constants/graphWorkspace'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { useToastStore } from '@/stores/toasts'
 import { useIndexedHistory, logicalScroll, physicalScroll, INDEX_ROW_HEIGHT, INDEX_TRACK_LIMIT } from '@/composables/useIndexedHistory'
-import type { BranchRef, CommitNode, GraphSeedFilter } from '@/types/generated/bindings'
+import type { BranchRef, CommitNode, GraphLayoutRow, GraphSeedFilter } from '@/types/generated/bindings'
 
 const props = defineProps<{
   revealTarget?: GraphRevealTarget | null
   repositoryKey: string | null; contextKey: string; seedFilter: GraphSeedFilter | null
-  commits: readonly CommitNode[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null
+  commits: readonly CommitNode[]; layout: readonly GraphLayoutRow[]; refsBySha: ReadonlyMap<string, BranchRef[]>; selectedSha: string | null
   now: number; widths: GraphColumnWidths; worktrees: readonly GraphWorktree[]; selectedWorktree: string | null
   worktreeBranches: readonly GraphRefWorktree[]; refActionPending: boolean; refActionError: string | null; pinnedRef: string | null; pinnedSha: string | null
 }>()
 const emit = defineEmits<{ select: [sha: string]; hydrate: [node: CommitNode]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; scrollbarWidth: [width: number]; railWidth: [width: number] }>()
 const indexContext = computed(() => JSON.stringify([props.contextKey, [...props.refsBySha].map(([sha, refs]) => [sha, refs.map(ref => [ref.fullName, ref.targetSha, ref.isHead])]), props.worktrees.map(tree => [tree.path, tree.headOid])]))
-const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'))
+const history = useIndexedHistory(toRef(props, 'repositoryKey'), indexContext, toRef(props, 'seedFilter'), toRef(props, 'pinnedSha'))
 const toasts = useToastStore()
 watch(history.error, error => {
   const key = `history-index:${props.repositoryKey}`
@@ -164,7 +164,11 @@ const graphRows = computed(() => {
     included.add(position)
   }
   entries.sort(([left], [right]) => left - right)
-  return indexedGraphRows(entries, mapping.value, props.pinnedSha)
+  const layout = history.indexedCount.value > 0 ? history.layout.value : new Map(entries.flatMap(([index]) => {
+    const row = props.layout[index]
+    return row === undefined ? [] : [[index, row] as const]
+  }))
+  return indexedGraphRows(entries, mapping.value, layout)
 })
 const worktreeLaneByPath = computed(() => new Map(
   graphRows.value.filter(row => row.worktree === true).map(row => [row.sha.slice('worktree:'.length), row.lane]),

@@ -1,3 +1,4 @@
+import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
 import { expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
@@ -15,7 +16,7 @@ it('publishes usable history while status is pending and keeps status errors sep
   let settle: (value: unknown) => void = () => { throw new Error('status not started') }
   commands.getRepositoryStatus.mockReturnValue(new Promise(resolve => { settle = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit] })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
   const store = useRepositoryStore()
   const wrapper = mount(GcCommitGraphView, { global: { plugins: [pinia] }, slots: { default: '<div data-history-ready>History visible</div>' } })
@@ -41,7 +42,7 @@ it('does not let delayed startup status overwrite a newer status refresh', async
   let settle: (value: unknown) => void = () => { throw new Error('status not started') }
   commands.getRepositoryStatus.mockReturnValueOnce(new Promise(resolve => { settle = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit] })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.listBranches.mockResolvedValue({ status: 'ok', data: [makeBranch('main', childCommit.sha)] })
   const store = useRepositoryStore()
   const load = store.loadRepository('/repo')
@@ -84,7 +85,7 @@ it('starts indexing on open without waiting for the graph or mounting History', 
   await flushPromises()
   expect(store.loadState).toBe('loading')
   expect(commands.getCommitIndexStatus).toHaveBeenCalledWith('/automatic-index', null, false)
-  finishGraph({ status: 'ok', data: [] })
+  finishGraph({ status: 'ok', data: graphData([]) })
   await load
   expect(store.loadState).toBe('ready')
 })
@@ -105,7 +106,7 @@ it('publishes branches and status while the initial graph is still pending', asy
   expect(store.commitGraph).toEqual([])
   expect(store.branches).toEqual(branches)
   expect(store.status).toEqual(status)
-  finishGraph({ status: 'ok', data: [childCommit] })
+  finishGraph({ status: 'ok', data: graphData([childCommit]) })
   await load
   expect(store.loadState).toBe('ready')
   expect(store.commitGraph).toEqual([childCommit])
@@ -117,7 +118,7 @@ it('renders initial history before slow branch enrichment finishes and retains i
   let finishBranches!: (value: unknown) => void
   commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
-  commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: [childCommit] })
+  commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([childCommit]) })
   commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
   const store = useRepositoryStore()
   const wrapper = mount(GcCommitGraphView, { global: { plugins: [pinia] }, slots: { default: '<div data-history-ready>History visible</div>' } })
@@ -149,11 +150,11 @@ it('does not publish delayed graph, branches or status into a replacement reposi
   const replacement = { ...childCommit, sha: 'b'.repeat(40), summary: 'Replacement' }
   const branches = [makeBranch('replacement', replacement.sha)]
   const status = { head: 'replacement', headSha: replacement.sha, detached: false, entries: [] }
-  commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: [replacement] })
+  commands.getCommitGraph.mockResolvedValueOnce({ status: 'ok', data: graphData([replacement]) })
   commands.listBranches.mockResolvedValueOnce({ status: 'ok', data: branches })
   commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: status })
   await store.loadRepository('/new')
-  finishGraph({ status: 'ok', data: [childCommit] })
+  finishGraph({ status: 'ok', data: graphData([childCommit]) })
   finishBranches({ status: 'error', error: { code: 'git', message: 'Stale branch failure' } })
   finishStatus({ status: 'ok', data: { head: 'old', headSha: childCommit.sha, detached: false, entries: [] } })
   await oldLoad
@@ -170,7 +171,7 @@ it('does not let startup branches overwrite a refresh that completed after graph
   let finishBranches!: (value: unknown) => void
   commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
   commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
-  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: [childCommit] })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
   commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
   const store = useRepositoryStore()
   const load = store.loadRepository('/repo')

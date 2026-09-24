@@ -98,9 +98,10 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 29;
+const READ_REGISTRY_COMMANDS: usize = 30;
 const TYPED_READ_COMMANDS: usize = 25;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
+const CLI_TYPED_READ_COMMANDS: usize = 1;
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
 const MERGE_LOCAL_PULL_REQUEST_COMMAND: &str = "merge_local_pull_request";
 const SET_BRANCH_UPSTREAM_COMMAND: &str = "set_branch_upstream";
@@ -2853,7 +2854,28 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     }
     assert_eq!(operations.len(), TYPED_READ_COMMANDS, "typed read dispatch population changed");
     assert_eq!(covered.len(), TYPED_READ_COMMANDS);
-    let indexed: BTreeSet<String> = variants.difference(&operations).cloned().collect();
+    let cli_only = BTreeSet::from(["ResolveRevision".to_owned()]);
+    assert_eq!(cli_only.len(), CLI_TYPED_READ_COMMANDS);
+    assert!(cli_only.is_subset(&variants));
+    assert_eq!(command_names.get("ResolveRevision"), Some(&"resolve_revision".to_owned()));
+    let cli = parse("../crates/cli/src/commands/revision.rs");
+    let cli_helper = cli
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == "resolve_revision" => Some(function),
+            _ => None,
+        })
+        .expect("CLI revision read helper");
+    let mut cli_calls = OrderedReadCalls::default();
+    cli_calls.visit_block(&cli_helper.block);
+    assert_eq!(cli_calls.variants, cli_only);
+    assert!(cli_calls.calls.iter().any(|call| call == "read"));
+    let indexed: BTreeSet<String> = variants
+        .difference(&operations)
+        .filter(|variant| !cli_only.contains(*variant))
+        .cloned()
+        .collect();
     assert_eq!(
         indexed.len(),
         INDEXED_HISTORY_COMMANDS,
@@ -2885,18 +2907,24 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
         assert!(covered.insert(name.clone()), "{name} is covered twice");
     }
     assert_eq!(
-        operations.union(&indexed).cloned().collect::<BTreeSet<_>>(),
+        operations.union(&indexed).chain(&cli_only).cloned().collect::<BTreeSet<_>>(),
         variants,
-        "every read variant must be reached by a typed command or the admitted history adapter"
+        "every read variant must be reached by a typed command, CLI helper, or admitted history adapter"
     );
-    assert_eq!(covered.len(), READ_REGISTRY_COMMANDS);
+    assert_eq!(covered.len() + cli_only.len(), READ_REGISTRY_COMMANDS);
     covered
 }
 
 #[test]
 fn typed_reads_preserve_admission_before_dispatch() {
-    assert_eq!(TYPED_READ_COMMANDS + INDEXED_HISTORY_COMMANDS, READ_REGISTRY_COMMANDS);
-    assert_eq!(verified_read_registry_commands().len(), READ_REGISTRY_COMMANDS);
+    assert_eq!(
+        TYPED_READ_COMMANDS + INDEXED_HISTORY_COMMANDS + CLI_TYPED_READ_COMMANDS,
+        READ_REGISTRY_COMMANDS
+    );
+    assert_eq!(
+        verified_read_registry_commands().len() + CLI_TYPED_READ_COMMANDS,
+        READ_REGISTRY_COMMANDS
+    );
     let dispatch = parse("src/ipc/dispatch.rs");
     let function = dispatch
         .items

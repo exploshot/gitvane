@@ -66,7 +66,6 @@ impl Serializer for WireSerializer {
         serialize_i8(i8),
         serialize_i16(i16),
         serialize_u16(u16),
-        serialize_u64(u64),
         serialize_f32(f32),
         serialize_f64(f64),
         serialize_char(char),
@@ -91,6 +90,10 @@ impl Serializer for WireSerializer {
 
     fn serialize_u32(self, value: u32) -> Result<WireValue, Error> {
         self.serialize_i64(i64::from(value))
+    }
+
+    fn serialize_u64(self, value: u64) -> Result<WireValue, Error> {
+        self.serialize_i64(i64::try_from(value).map_err(serde::ser::Error::custom)?)
     }
 
     fn serialize_str(self, value: &str) -> Result<WireValue, Error> {
@@ -314,6 +317,26 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["author", "message"]
     );
     check!(CommitOutcome, CommitOutcome { commit_oid: "oid".into() }, ["commitOid"]);
+    let graph_edge = GraphLayoutEdge { parent_sha: "b".repeat(40), parent_lane: 1, parent_row: 1 };
+    check!(GraphLayoutEdge, graph_edge.clone(), ["parentLane", "parentRow", "parentSha"]);
+    let graph_row =
+        GraphLayoutRow { sha: "a".repeat(40), row: 0, lane: 0, edges: vec![graph_edge] };
+    check!(GraphLayoutRow, graph_row.clone(), ["edges", "lane", "row", "sha"]);
+    check!(
+        CommitGraph,
+        CommitGraph {
+            nodes: vec![CommitNode {
+                sha: graph_row.sha.clone(),
+                parents: vec!["b".repeat(40)],
+                author: signature(),
+                committer: signature(),
+                summary: "merge".into(),
+                body: None,
+            }],
+            layout: vec![graph_row],
+        },
+        ["layout", "nodes"]
+    );
     check!(
         GraphSeedFilter,
         GraphSeedFilter { hidden_refs: vec!["refs/heads/topic".into()], solo_ref: None },

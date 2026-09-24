@@ -2,7 +2,6 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use git_engine::StackOperationJournal;
 use shared_errors::{Error, Result};
 use shared_types::{
     StackOperation, StackOperationId, StackOperationState, StackOperationStep, StackStepState,
@@ -39,7 +38,7 @@ where
     handle.block_on(future)
 }
 
-impl StackOperationJournal for SqlStackOperationJournal {
+impl git_engine::StackOperationJournal for SqlStackOperationJournal {
     fn begin(&mut self, operation: &StackOperation) -> Result<()> {
         let record = stack_operation_to_stored(operation, self.repository_identity.clone())?;
         block_on(self.store.begin_stack_operation(record))

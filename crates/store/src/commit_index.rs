@@ -913,6 +913,13 @@ pub fn get_commit_range_with_pin(
         pinned.push(row);
     }
     range.layout = pinned;
+    if !status.is_complete {
+        range.layout_pending |= range.nodes.iter().zip(&range.layout).any(|(node, row)| {
+            node.parents
+                .iter()
+                .any(|parent| !row.edges.iter().any(|edge| edge.parent_sha == *parent))
+        });
+    }
     while serde_json::to_vec(&range).map_err(failure)?.len() > MAX_RANGE_JSON_BYTES {
         if range.nodes.len() == 1 {
             return Err(failure("pinned commit range envelope exceeds byte budget"));

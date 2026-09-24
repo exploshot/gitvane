@@ -539,10 +539,16 @@ fn finishing_a_shorter_index_removes_reverse_tail_and_its_byte_charge() {
     let budget = read
         .open_table(TableDefinition::<&[u8], u64>::new("commit_index_bytes_v2"))
         .expect("budget");
+    let range = get_commit_range(&db, "repo", "s", 0, 1).expect("remaining range");
+    assert_eq!(range.layout.len(), 1);
     let expected = bincode::DefaultOptions::new()
         .with_fixint_encoding()
         .serialized_size(&nodes[0])
         .expect("size")
+        + bincode::DefaultOptions::new()
+            .with_fixint_encoding()
+            .serialized_size(&range.layout[0])
+            .expect("layout size")
         + nodes[0].sha.len() as u64
         + 40;
     assert_eq!(budget.get(&digest[..]).expect("used").expect("entry").value(), expected);

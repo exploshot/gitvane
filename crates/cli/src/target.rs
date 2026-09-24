@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixStream;
 use workspace_runtime::{
+    graph_cache::GraphCacheService,
     jobs::{GitScheduler, JobContext, MutationInterruption},
     lease_gate::LeaseMutationAdmission,
     mutations::{execute_guarded_mutation, MutationAdmission, MutationOperation, MutationResult},
@@ -161,8 +162,9 @@ impl Local {
             .map_err(|error| Error::Validation { reason: error.to_string() })?;
         let gate = Arc::new(LeaseMutationAdmission::new(Arc::clone(&scope), Arc::new(leases)));
         let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
+        let graph_cache = GraphCacheService::new(Arc::new(store::open_in_memory()?))?;
         let services = ReadServices {
-            graph_cache: None,
+            graph_cache: Some(Arc::new(graph_cache)),
             graph_pages: Some(Arc::new(Mutex::new(pages))),
             history_index: None,
         };

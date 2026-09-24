@@ -4,12 +4,11 @@ mod spans;
 
 use std::collections::BTreeMap;
 
-use shared_errors::{DependencyInsightsRejection, Error, Result};
+use shared_errors::Result;
 use shared_types::dependency_insights::{
     AdvisoryProvenance, ConstraintKind, DeclaredConstraint, DependencyIdentity, DependencyInsight,
     DependencyInsightStatus, Ecosystem, PackageSource, ReleaseAvailability, ResolutionState,
-    ResolvedVersion, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_NAME_BYTES,
-    MAX_DEPENDENCY_VERSION_BYTES,
+    ResolvedVersion, MAX_DEPENDENCY_INSIGHTS, MAX_DEPENDENCY_VERSION_BYTES,
 };
 
 use document::Document;
@@ -228,14 +227,7 @@ fn alias_identity<'a>(
 }
 
 fn validate_name(document: Document<'_>, name: &str) -> Result<()> {
-    if name.len() > MAX_DEPENDENCY_NAME_BYTES {
-        return Err(Error::DependencyInsights {
-            reason: DependencyInsightsRejection::DependencyNameTooLong {
-                length: name.len(),
-                limit: MAX_DEPENDENCY_NAME_BYTES,
-            },
-        });
-    }
+    crate::input::check_name_length(name)?;
     let valid = match name.strip_prefix('@') {
         Some(scoped) => scoped
             .split_once('/')

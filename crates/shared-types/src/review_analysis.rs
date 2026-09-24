@@ -609,6 +609,17 @@ impl ReviewAnalysis {
     }
 
     pub fn validated_against(&self, inventory: &ReviewAnalysisInventory) -> Result<&Self> {
+        self.validate_header(inventory)?;
+        let expected_files = Self::index_inventory(inventory)?;
+        let files = self.validate_files(&expected_files)?;
+        let nodes = self.collect_ranking_nodes();
+        self.validate_rankings(&nodes)?;
+        let stacks = self.validate_stacks(&files)?;
+        self.validate_stack_trees(&stacks)?;
+        Ok(self)
+    }
+
+    fn validate_header(&self, inventory: &ReviewAnalysisInventory) -> Result<()> {
         if self.schema_version != REVIEW_ANALYSIS_SCHEMA_VERSION {
             return Err(invalid("review analysis schema version is unsupported"));
         }
@@ -635,6 +646,12 @@ impl ReviewAnalysis {
             return Err(invalid("review analysis inventory file count is invalid"));
         }
 
+        Ok(())
+    }
+
+    fn index_inventory(
+        inventory: &ReviewAnalysisInventory,
+    ) -> Result<BTreeMap<&str, &ReviewInventoryFile>> {
         let mut expected_files = BTreeMap::new();
         let mut expected_paths = BTreeSet::new();
         for file in &inventory.files {
@@ -649,10 +666,17 @@ impl ReviewAnalysis {
                 return Err(invalid("review analysis inventory repeats a file"));
             }
         }
+
+        Ok(expected_files)
+    }
+
+    fn validate_files<'a>(
+        &'a self,
+        expected_files: &BTreeMap<&str, &ReviewInventoryFile>,
+    ) -> Result<BTreeMap<&'a str, &'a ReviewFile>> {
         if self.files.len() != expected_files.len() {
             return Err(invalid("review analysis does not cover the exact file inventory"));
         }
-
         let mut files = BTreeMap::new();
         let mut section_count = 0usize;
         let mut anchor_count = 0usize;
@@ -669,59 +693,7 @@ impl ReviewAnalysis {
             {
                 return Err(invalid("review analysis file does not match its inventory"));
             }
-            match (&file.line_coverage, &file.section_tree) {
-                (ReviewFileLineCoverage::Complete, Some(section_tree))
-                    if !section_tree.sections.is_empty() =>
-                {
-                    let mut section_ids = BTreeSet::new();
-                    let mut last_old_line_end = None;
-                    let mut last_new_line_end = None;
-                    for section in &section_tree.sections {
-                        validate_id(&section.id, "section id")?;
-                        validate_text(&section.title, MAX_REVIEW_TITLE_BYTES, "section title")?;
-                        validate_text(
-                            &section.explanation,
-                            MAX_REVIEW_EXPLANATION_BYTES,
-                            "section explanation",
-                        )?;
-                        if section.changed_line_ranges.is_empty()
-                            || !section_ids.insert(section.id.clone())
-                        {
-                            return Err(invalid("review analysis section inventory is invalid"));
-                        }
-                        for anchor in &section.changed_line_ranges {
-                            validate_anchor(anchor, file, &self.scope)?;
-                            let last_line_end = match anchor.side {
-                                DiffSide::Old => &mut last_old_line_end,
-                                DiffSide::New => &mut last_new_line_end,
-                            };
-                            if last_line_end
-                                .as_ref()
-                                .is_some_and(|line_end| anchor.line_start <= *line_end)
-                            {
-                                return Err(invalid(
-                                    "review analysis anchors overlap or are out of order",
-                                ));
-                            }
-                            *last_line_end = Some(anchor.line_end);
-                        }
-                        anchor_count = anchor_count
-                            .checked_add(section.changed_line_ranges.len())
-                            .ok_or_else(|| invalid("review analysis anchor count overflowed"))?;
-                    }
-                    validate_tree(&section_ids, &section_tree.branches, "section tree")?;
-                    section_count = section_count
-                        .checked_add(section_tree.sections.len())
-                        .ok_or_else(|| invalid("review analysis section count overflowed"))?;
-                }
-                (ReviewFileLineCoverage::Complete, _) => {
-                    return Err(invalid("complete line coverage requires a section tree"));
-                }
-                (_, None) => {}
-                (_, Some(_)) => {
-                    return Err(invalid("unavailable line coverage cannot contain sections"));
-                }
-            }
+            self.validate_section_tree(file, &mut section_count, &mut anchor_count)?;
             if files.insert(file.id.as_str(), file).is_some() {
                 return Err(invalid("review analysis repeats a file id"));
             }
@@ -730,9 +702,72 @@ impl ReviewAnalysis {
             return Err(invalid("review analysis section or anchor count exceeds its limit"));
         }
 
-        if self.stacks.is_empty() || self.stacks.len() > MAX_REVIEW_STACKS {
-            return Err(invalid("review analysis stack count is invalid"));
+        Ok(files)
+    }
+
+    fn validate_section_tree(
+        &self,
+        file: &ReviewFile,
+        section_count: &mut usize,
+        anchor_count: &mut usize,
+    ) -> Result<()> {
+        match (&file.line_coverage, &file.section_tree) {
+            (ReviewFileLineCoverage::Complete, Some(section_tree))
+                if !section_tree.sections.is_empty() =>
+            {
+                let mut section_ids = BTreeSet::new();
+                let mut last_old_line_end = None;
+                let mut last_new_line_end = None;
+                for section in &section_tree.sections {
+                    validate_id(&section.id, "section id")?;
+                    validate_text(&section.title, MAX_REVIEW_TITLE_BYTES, "section title")?;
+                    validate_text(
+                        &section.explanation,
+                        MAX_REVIEW_EXPLANATION_BYTES,
+                        "section explanation",
+                    )?;
+                    if section.changed_line_ranges.is_empty()
+                        || !section_ids.insert(section.id.clone())
+                    {
+                        return Err(invalid("review analysis section inventory is invalid"));
+                    }
+                    for anchor in &section.changed_line_ranges {
+                        validate_anchor(anchor, file, &self.scope)?;
+                        let last_line_end = match anchor.side {
+                            DiffSide::Old => &mut last_old_line_end,
+                            DiffSide::New => &mut last_new_line_end,
+                        };
+                        if last_line_end
+                            .as_ref()
+                            .is_some_and(|line_end| anchor.line_start <= *line_end)
+                        {
+                            return Err(invalid(
+                                "review analysis anchors overlap or are out of order",
+                            ));
+                        }
+                        *last_line_end = Some(anchor.line_end);
+                    }
+                    *anchor_count = anchor_count
+                        .checked_add(section.changed_line_ranges.len())
+                        .ok_or_else(|| invalid("review analysis anchor count overflowed"))?;
+                }
+                validate_tree(&section_ids, &section_tree.branches, "section tree")?;
+                *section_count = section_count
+                    .checked_add(section_tree.sections.len())
+                    .ok_or_else(|| invalid("review analysis section count overflowed"))?;
+            }
+            (ReviewFileLineCoverage::Complete, _) => {
+                return Err(invalid("complete line coverage requires a section tree"));
+            }
+            (_, None) => {}
+            (_, Some(_)) => {
+                return Err(invalid("unavailable line coverage cannot contain sections"));
+            }
         }
+        Ok(())
+    }
+
+    fn collect_ranking_nodes(&self) -> BTreeMap<ReviewNodeId, &ReviewNodeRanking> {
         let mut nodes = BTreeMap::new();
         for file in &self.files {
             nodes.insert(ReviewNodeId::File { file_id: file.id.clone() }, &file.ranking);
@@ -748,14 +783,21 @@ impl ReviewAnalysis {
                 }
             }
         }
+        nodes
+    }
+
+    fn validate_rankings(&self, nodes: &BTreeMap<ReviewNodeId, &ReviewNodeRanking>) -> Result<()> {
+        if self.stacks.is_empty() || self.stacks.len() > MAX_REVIEW_STACKS {
+            return Err(invalid("review analysis stack count is invalid"));
+        }
         for file in &self.files {
-            validate_ranking(&file.ranking, &nodes, "file ranking")?;
+            validate_ranking(&file.ranking, nodes, "file ranking")?;
             let Some(section_tree) = &file.section_tree else {
                 continue;
             };
             let mut section_ranks = BTreeSet::new();
             for section in &section_tree.sections {
-                validate_ranking(&section.ranking, &nodes, "section ranking")?;
+                validate_ranking(&section.ranking, nodes, "section ranking")?;
                 if !section_ranks.insert(section.ranking.order_rank) {
                     return Err(invalid("review analysis section repeats an order rank"));
                 }
@@ -766,8 +808,15 @@ impl ReviewAnalysis {
                 return Err(invalid("review analysis section order ranks are not contiguous"));
             }
         }
-        self.validate_relations(&nodes)?;
+        self.validate_relations(nodes)?;
 
+        Ok(())
+    }
+
+    fn validate_stacks<'a>(
+        &'a self,
+        files: &BTreeMap<&str, &ReviewFile>,
+    ) -> Result<BTreeMap<&'a str, &'a ReviewStack>> {
         let mut stacks = BTreeMap::new();
         let mut assigned_files = BTreeSet::new();
         for stack in &self.stacks {
@@ -807,6 +856,10 @@ impl ReviewAnalysis {
         if assigned_files.len() != files.len() {
             return Err(invalid("review analysis file is not assigned exactly once"));
         }
+        Ok(stacks)
+    }
+
+    fn validate_stack_trees(&self, stacks: &BTreeMap<&str, &ReviewStack>) -> Result<()> {
         if self.file_tree.len() != stacks.len() {
             return Err(invalid("review analysis does not contain one tree per stack"));
         }
@@ -824,7 +877,7 @@ impl ReviewAnalysis {
             }
             validate_tree(&node_ids, &stack_tree.tree.branches, "file tree")?;
         }
-        Ok(self)
+        Ok(())
     }
 
     fn validate_relations(&self, nodes: &BTreeMap<ReviewNodeId, &ReviewNodeRanking>) -> Result<()> {

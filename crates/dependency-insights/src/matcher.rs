@@ -1,10 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use diesel::SqliteConnection;
 use semver::Version;
 use shared_errors::{DependencyInsightsRejection, Error, Result};
 use shared_types::dependency_insights::*;
-use store::advisory::AdvisoryStore;
+use store::advisory::{AdvisoryStore, StateConnection};
 
 pub const MAX_MATCH_RANGES: usize = 256;
 pub const MAX_MATCH_TEXT_BYTES: usize = 4_096;
@@ -31,7 +30,7 @@ pub fn bundle_provenance(rows: &[DependencyInsight]) -> Result<Vec<AdvisoryBundl
 
 pub fn match_pair(
     store: &mut AdvisoryStore,
-    state: &mut SqliteConnection,
+    state: &mut StateConnection,
     base: &[DependencyInsight],
     head: &[DependencyInsight],
     now_millis: i64,

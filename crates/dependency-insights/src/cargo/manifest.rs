@@ -331,14 +331,7 @@ fn constraint_kind(requirement: &str) -> ConstraintKind {
 }
 
 pub(super) fn validate_name(name: &str, path: &str) -> Result<()> {
-    if name.len() > MAX_DEPENDENCY_NAME_BYTES {
-        return Err(Error::DependencyInsights {
-            reason: DependencyInsightsRejection::DependencyNameTooLong {
-                length: name.len(),
-                limit: MAX_DEPENDENCY_NAME_BYTES,
-            },
-        });
-    }
+    crate::input::check_name_length(name)?;
     if name.is_empty()
         || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
     {

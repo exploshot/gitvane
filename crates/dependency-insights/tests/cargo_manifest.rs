@@ -12,6 +12,8 @@ const MANIFEST: &str = include_str!("fixtures/cargo/direct.toml");
 const LOCK: &str = include_str!("fixtures/cargo/direct.lock");
 const WORKSPACE: &str = include_str!("fixtures/cargo/workspace.toml");
 const MEMBER: &str = include_str!("fixtures/cargo/member.toml");
+const INHERITED_PACKAGE_VERSION: &str = include_str!("../Cargo.toml");
+const ROOT_WORKSPACE: &str = include_str!("../../../Cargo.toml");
 
 fn analyze(manifest: &str, lock: Option<&str>) -> shared_errors::Result<Vec<DependencyInsight>> {
     analyze_cargo(CargoAnalysisInput {
@@ -116,6 +118,21 @@ fn workspace_dependency_inheritance_resolves_from_workspace_root() {
         .expect("inherited private dependency");
     assert_eq!(private.identity.source, PackageSource::PrivateRegistry);
     assert_eq!(private.resolution_state, ResolutionState::UnsupportedSource);
+}
+
+#[test]
+fn package_version_inheritance_preserves_dependency_insights() {
+    let insights = analyze_cargo(CargoAnalysisInput {
+        manifest_path: "crates/dependency-insights/Cargo.toml",
+        manifest_text: INHERITED_PACKAGE_VERSION,
+        workspace_root: "",
+        workspace_manifest: Some(ROOT_WORKSPACE),
+        lockfile: None,
+    })
+    .expect("inherited package version");
+    populated(INHERITED_PACKAGE_VERSION, &insights);
+    assert_eq!(insights.len(), 11);
+    assert!(insights.iter().any(|insight| insight.identity.name == "serde"));
 }
 
 #[test]

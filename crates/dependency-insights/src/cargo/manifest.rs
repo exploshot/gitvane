@@ -28,6 +28,32 @@ const PUBLIC_REGISTRY: &str = "crates-io";
 const DEFAULT_REQUIREMENT: &str = "*";
 const INVALID_FEATURES: &str = "features must be a bounded table of string arrays";
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SpanContext {
+    Root,
+    Workspace,
+    Target,
+    TargetSelector,
+    DependencyTable,
+    Other,
+}
+
+impl SpanContext {
+    fn child(self, name: &str) -> Self {
+        match (self, name) {
+            (Self::Root, "workspace") => Self::Workspace,
+            (Self::Root, "target") => Self::Target,
+            (
+                Self::Root | Self::Workspace | Self::TargetSelector,
+                "dependencies" | "dev-dependencies" | "dev_dependencies" | "build-dependencies"
+                | "build_dependencies",
+            ) => Self::DependencyTable,
+            (Self::Target, _) => Self::TargetSelector,
+            _ => Self::Other,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct Manifest {
     #[serde(skip)]
@@ -129,7 +155,7 @@ fn document(text: &str, path: &str) -> Result<Manifest> {
         toml::from_str(text).map_err(|_| input::manifest_error(path, INVALID_DEPENDENCY))?;
     let syntax = toml_edit::ImDocument::parse(text)
         .map_err(|_| input::manifest_error(path, INVALID_DEPENDENCY))?;
-    let _ = collect_spans(syntax.as_item(), &mut manifest.spans, path)?;
+    let _ = collect_spans(syntax.as_item(), &mut manifest.spans, path, SpanContext::Root)?;
     if let Some(features) = &manifest.features {
         if features.len() > MAX_DEPENDENCY_INSIGHTS
             || features.iter().any(|(name, values)| {
@@ -148,19 +174,24 @@ fn collect_spans(
     item: &toml_edit::Item,
     spans: &mut DependencySpans,
     path: &str,
+    context: SpanContext,
 ) -> Result<Option<std::ops::Range<usize>>> {
     let mut range = item.span();
     if let Some(table) = item.as_table_like() {
         for (name, value) in table.iter() {
-            let child = collect_spans(value, spans, path)?;
-            let key = table
-                .key(name)
-                .and_then(|key| key.span())
-                .ok_or_else(|| input::manifest_error(path, MISSING_DEPENDENCY_SPAN))?;
+            let child = collect_spans(value, spans, path, context.child(name))?;
+            let key = table.key(name).and_then(|key| key.span());
             if let Some(child) = child {
-                let constraint = constraint_span(value, child.clone(), path)?;
-                spans.insert(key.start, constraint);
-                let start = key.start.min(child.start);
+                if context == SpanContext::DependencyTable {
+                    let key = key
+                        .clone()
+                        .ok_or_else(|| input::manifest_error(path, MISSING_DEPENDENCY_SPAN))?;
+                    spans.insert(key.start, constraint_span(value, child.clone(), path)?);
+                }
+                let start = match key {
+                    Some(key) => key.start.min(child.start),
+                    None => child.start,
+                };
                 range = Some(match range {
                     Some(range) => range.start.min(start)..range.end.max(child.end),
                     None => start..child.end,

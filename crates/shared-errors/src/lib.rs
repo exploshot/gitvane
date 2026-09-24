@@ -106,6 +106,8 @@ pub enum Error {
     AccountRegistry { reason: AccountRegistryRejection },
     #[error("no gitvane daemon artifact is packaged for this build")]
     RemoteDaemonArtifactUnavailable,
+    #[error("remote watcher failed after {attempts} attempts")]
+    RemoteWatchRetriesExhausted { attempts: u32 },
     #[error("repository {operation} failed: {detail}")]
     Repo { operation: &'static str, path: Option<PathBuf>, detail: String },
 

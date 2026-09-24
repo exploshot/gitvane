@@ -73,8 +73,7 @@ impl DaemonWatchHub {
                 .cloned()
                 .ok_or_else(|| invalid("remote watch owner closed"))?;
             if event.error.is_some() {
-                queue.close(queue.binding())?;
-                return Err(invalid("native watcher requires resynchronization"));
+                return queue.require_resync(queue.binding());
             }
             queue.publish(queue.binding())
         });

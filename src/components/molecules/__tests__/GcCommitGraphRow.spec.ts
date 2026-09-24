@@ -141,8 +141,9 @@ describe('GcCommitGraphRow context menu', () => {
   } as const
   const request = { repoPath: REPOSITORY_KEY, remoteRefName: remote.fullName, expectedOid: remote.targetSha }
 
-  async function openedRemoteRow() {
+  async function openedRemoteRow(remoteUrl = 'https://github.com/group/repo.git') {
     useRepositoryStore().repoPath = REPOSITORY_KEY
+    useRepositoryStore().remoteEntries = [{ name: 'origin', sanitizedUrl: remoteUrl }]
     const wrapper = mountCommitRow({ refs: [remote] })
     await wrapper.trigger('contextmenu', { clientX: 20, clientY: 20 })
     await flushPromises()
@@ -164,22 +165,92 @@ describe('GcCommitGraphRow context menu', () => {
   })
 
   it.each([
-    ['gitHub', CONTEXT_MENU_COPY.unavailable.githubEnterpriseStartPr],
-    ['gitLab', CONTEXT_MENU_COPY.unavailable.selfHostedStartPr],
-  ] as const)('disables %s self-hosted start in the graph row', async (kind, reason) => {
+    ['gitHub', 'https://ghe.example.com/group/repo.git', CONTEXT_MENU_COPY.unavailable.githubEnterpriseStartPr],
+    ['gitLab', 'https://gitlab.example.com/group/repo.git', CONTEXT_MENU_COPY.unavailable.selfHostedStartPr],
+  ] as const)('disables %s self-hosted start in the graph row', async (kind, remoteUrl, reason) => {
     useProvidersStore().accounts = [{ ...account, kind, deployment: 'selfHosted' }]
     commands.checkStartPullRequest.mockResolvedValueOnce({ status: 'error', error: {
       code: 'pull_request_start_refused', message: 'Unsupported provider host',
       refusal: { kind: 'pullRequestStart', reason: 'unsupportedHost' },
     } })
-    const actions = commitMenuActions(await openedRemoteRow())
+    const actions = commitMenuActions(await openedRemoteRow(remoteUrl))
     expect(disabledReason(actions, 'pull-request')).toBe(reason)
     expect(commands.startPullRequestInBrowser).not.toHaveBeenCalled()
+  })
+
+  it('keeps a checked request ready when the graph replaces a ref object with identical values', async () => {
+    useProvidersStore().accounts = [account]
+    const wrapper = await openedRemoteRow()
+    await wrapper.setProps({ refs: [{ ...remote }] })
+    const actions = commitMenuActions(wrapper)
+    expect(commandIds(actions)).toContain('pull-request')
+    const menu = wrapper.findAllComponents(GcContextMenu)[0]
+    menu?.vm.$emit('select', 'pull-request')
+    await flushPromises()
+    expect(commands.startPullRequestInBrowser).toHaveBeenCalledWith(request)
+  })
+
+  it('completes a pending check after the graph replaces an identical ref object', async () => {
+    useProvidersStore().accounts = [account]
+    let complete: ((value: { status: 'ok'; data: null }) => void) | undefined
+    commands.checkStartPullRequest.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    useRepositoryStore().repoPath = REPOSITORY_KEY
+    const wrapper = mountCommitRow({ refs: [remote] })
+    await wrapper.trigger('contextmenu', { clientX: 20, clientY: 20 })
+    await wrapper.setProps({ refs: [{ ...remote }] })
+    complete?.({ status: 'ok', data: null })
+    await flushPromises()
+    expect(commandIds(commitMenuActions(wrapper))).toContain('pull-request')
+  })
+
+  it('does not leave a pending check loading after the selected branch changes', async () => {
+    useProvidersStore().accounts = [account]
+    let complete: ((value: { status: 'ok'; data: null }) => void) | undefined
+    commands.checkStartPullRequest.mockImplementationOnce(() => new Promise(resolve => { complete = resolve }))
+    useRepositoryStore().repoPath = REPOSITORY_KEY
+    const wrapper = mountCommitRow({ refs: [remote] })
+    await wrapper.trigger('contextmenu', { clientX: 20, clientY: 20 })
+    expect(disabledReason(commitMenuActions(wrapper), 'pull-request')).toBe(CONTEXT_MENU_COPY.unavailable.reviewLoading)
+    await wrapper.setProps({ refs: [{ ...remote, targetSha: 'changed' }] })
+    complete?.({ status: 'ok', data: null })
+    await flushPromises()
+    expect(disabledReason(commitMenuActions(wrapper), 'pull-request')).toBe(CONTEXT_MENU_COPY.unavailable.staleRemoteBranch)
   })
 
   it('requires a connected provider account in the graph row', async () => {
     const actions = commitMenuActions(await openedRemoteRow())
     expect(disabledReason(actions, 'pull-request')).toBe(CONTEXT_MENU_COPY.unavailable.connectProviderAccount)
+    expect(commands.checkStartPullRequest).not.toHaveBeenCalled()
+  })
+
+  it('shows a failed check separately from an unlinked remote', async () => {
+    useProvidersStore().accounts = [account]
+    commands.checkStartPullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'git', message: 'Could not read the remote configuration', refusal: null,
+    } })
+    const actions = commitMenuActions(await openedRemoteRow())
+    expect(disabledReason(actions, 'pull-request')).toBe('Could not read the remote configuration')
+  })
+
+  it('disables starting a pull request from the provider default branch', async () => {
+    useProvidersStore().accounts = [account]
+    commands.checkStartPullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'pull_request_start_refused', message: 'The source is the default branch',
+      refusal: { kind: 'pullRequestStart', reason: 'defaultBranch' },
+    } })
+    const actions = commitMenuActions(await openedRemoteRow())
+    expect(disabledReason(actions, 'pull-request')).toBe(CONTEXT_MENU_COPY.unavailable.defaultBranchStartPr)
+    expect(commands.startPullRequestInBrowser).not.toHaveBeenCalled()
+  })
+
+  it.each(['tag', 'localBranch'] as const)('explains why a %s without upstream cannot start a pull request', async kind => {
+    useProvidersStore().accounts = [account]
+    const branch = { ...makeBranch('topic', childCommit.sha), kind }
+    const wrapper = mountCommitRow({ refs: [branch] })
+    await wrapper.trigger('contextmenu', { clientX: 20, clientY: 20 })
+    await flushPromises()
+    expect(disabledReason(commitMenuActions(wrapper), 'pull-request'))
+      .toBe(CONTEXT_MENU_COPY.unavailable.startPrRequiresRemoteBranch)
     expect(commands.checkStartPullRequest).not.toHaveBeenCalled()
   })
 

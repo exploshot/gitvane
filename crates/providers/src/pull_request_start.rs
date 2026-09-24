@@ -52,6 +52,9 @@ pub fn new_change_request_url(
     if !valid_branch(source_branch) {
         return Err(refused(PullRequestStartRejection::StaleRemoteBranch));
     }
+    if source_branch == base {
+        return Err(refused(PullRequestStartRejection::DefaultBranch));
+    }
     let locator = RepositoryLocator::parse(full_path)?;
     let full_path = locator.full_path();
     let segments: Vec<&str> = full_path.split('/').collect();

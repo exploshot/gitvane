@@ -919,6 +919,7 @@ pub enum IpcPullRequestStartRefusal {
     RemoteNotLinked,
     UnsupportedHost,
     MissingDefaultBranch,
+    DefaultBranch,
     StaleRemoteBranch,
 }
 
@@ -933,6 +934,7 @@ impl From<&shared_errors::PullRequestStartRejection> for IpcPullRequestStartRefu
             shared_errors::PullRequestStartRejection::MissingDefaultBranch => {
                 Self::MissingDefaultBranch
             }
+            shared_errors::PullRequestStartRejection::DefaultBranch => Self::DefaultBranch,
             shared_errors::PullRequestStartRejection::StaleRemoteBranch => Self::StaleRemoteBranch,
         }
     }

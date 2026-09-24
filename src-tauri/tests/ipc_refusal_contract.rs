@@ -29,6 +29,7 @@ fn start_pull_request_refusals_preserve_typed_wire_shape() {
         (Reason::RemoteNotLinked, "remoteNotLinked"),
         (Reason::UnsupportedHost, "unsupportedHost"),
         (Reason::MissingDefaultBranch, "missingDefaultBranch"),
+        (Reason::DefaultBranch, "defaultBranch"),
         (Reason::StaleRemoteBranch, "staleRemoteBranch"),
     ];
     let parsed =

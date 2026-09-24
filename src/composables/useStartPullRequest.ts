@@ -6,9 +6,23 @@ import { useProvidersStore } from '@/stores/providers'
 import { useRepositoryStore } from '@/stores/repository'
 
 const { unavailable } = CONTEXT_MENU_COPY
+const REMOTE_REF_PREFIX = 'refs/remotes/'
+const REMOTE_REF_SEPARATOR = '/'
+const GITHUB_HOST_LABELS = new Set(['ghe', 'github'])
+const GITLAB_HOST_LABEL = 'gitlab'
 
 function message(reason: unknown): string {
-  return reason instanceof Error ? reason.message : unavailable.remoteNotLinked
+  return reason instanceof Error && reason.message.length > 0 ? reason.message : unavailable.startPrCheckFailed
+}
+
+function remoteHost(url: string): string | null {
+  try {
+    if (url.includes('://')) return new URL(url).hostname.toLowerCase()
+    const match = /^[^@]+@([^:]+):/.exec(url)
+    return match?.[1]?.toLowerCase() ?? null
+  } catch {
+    return null
+  }
 }
 
 function sameRequest(left: ResolveRemoteBranchReviewRequest | null, right: ResolveRemoteBranchReviewRequest): boolean {
@@ -25,6 +39,16 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
   let token = 0
   let prepared: ResolveRemoteBranchReviewRequest | null = null
 
+  function unsupportedHostReason(candidate: ResolveRemoteBranchReviewRequest): string {
+    const remote = repository.remoteEntries.find(entry =>
+      candidate.remoteRefName.startsWith(`${REMOTE_REF_PREFIX}${entry.name}${REMOTE_REF_SEPARATOR}`))
+    const host = remote === undefined ? null : remoteHost(remote.sanitizedUrl)
+    if (host === null) return unavailable.unsupportedProviderHost
+    const label = host.split('.')[0]
+    if (label !== undefined && GITHUB_HOST_LABELS.has(label)) return unavailable.githubEnterpriseStartPr
+    return label === GITLAB_HOST_LABEL ? unavailable.selfHostedStartPr : unavailable.unsupportedProviderHost
+  }
+
   function request(): ResolveRemoteBranchReviewRequest | null {
     const selected = branch.value
     const path = repository.repoPath
@@ -37,16 +61,13 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
     return { repoPath: path, remoteRefName: remote.fullName, expectedOid: remote.targetSha }
   }
 
-  function refusalReason(refusal: unknown): string {
+  function refusalReason(refusal: unknown, candidate: ResolveRemoteBranchReviewRequest): string | null {
     if (refusal === null || typeof refusal !== 'object' || !('kind' in refusal)
-      || refusal.kind !== 'pullRequestStart' || !('reason' in refusal)) return unavailable.remoteNotLinked
+      || refusal.kind !== 'pullRequestStart' || !('reason' in refusal)) return null
     if (refusal.reason === 'disconnectedAccount') return unavailable.connectProviderAccount
-    if (refusal.reason === 'unsupportedHost') {
-      return providers.accounts.some(account => account.kind === 'gitHub' && account.deployment === 'selfHosted')
-        ? unavailable.githubEnterpriseStartPr
-        : unavailable.selfHostedStartPr
-    }
+    if (refusal.reason === 'unsupportedHost') return unsupportedHostReason(candidate)
     if (refusal.reason === 'missingDefaultBranch') return unavailable.missingDefaultBranch
+    if (refusal.reason === 'defaultBranch') return unavailable.defaultBranchStartPr
     if (refusal.reason === 'staleRemoteBranch') return unavailable.staleRemoteBranch
     return unavailable.remoteNotLinked
   }
@@ -56,20 +77,24 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
     prepared = null
     error.value = null
     const candidate = request()
-    if (candidate === null) { reason.value = unavailable.remoteNotLinked; return }
+    if (candidate === null) {
+      reason.value = repository.repoPath === null
+        ? unavailable.startPrRequiresRepository : unavailable.startPrRequiresRemoteBranch
+      return
+    }
     if (providers.accounts.length === 0) { reason.value = unavailable.connectProviderAccount; return }
     reason.value = unavailable.reviewLoading
     try {
       const result = await commands.checkStartPullRequest(candidate)
       if (owned !== token || !sameRequest(request(), candidate)) return
       if (result.status === 'error') {
-        reason.value = refusalReason(result.error.refusal)
+        reason.value = refusalReason(result.error.refusal, candidate) ?? (result.error.message || unavailable.startPrCheckFailed)
         return
       }
       prepared = candidate
       reason.value = null
     } catch (cause: unknown) {
-      if (owned !== token) return
+      if (owned !== token || !sameRequest(request(), candidate)) return
       reason.value = message(cause)
     }
   }
@@ -84,7 +109,7 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
       const result = await commands.startPullRequestInBrowser(candidate)
       if (result.status === 'error') {
         error.value = result.error.message
-        reason.value = refusalReason(result.error.refusal)
+        reason.value = refusalReason(result.error.refusal, candidate) ?? (result.error.message || unavailable.startPrCheckFailed)
       }
     } catch (cause: unknown) {
       error.value = message(cause)
@@ -93,6 +118,15 @@ export function useStartPullRequest(branch: Ref<BranchRef | null>) {
 
   function close(): void { token += 1; prepared = null }
 
-  watch([branch, () => repository.repoPath, () => providers.accounts.length], close)
+  watch([
+    () => request()?.repoPath,
+    () => request()?.remoteRefName,
+    () => request()?.expectedOid,
+    () => providers.accounts.map(account => account.connectionId).sort().join('\u0000'),
+  ], () => {
+    token += 1
+    prepared = null
+    reason.value = unavailable.staleRemoteBranch
+  })
   return { reason: computed(() => reason.value), error: computed(() => error.value), check, open, close }
 }

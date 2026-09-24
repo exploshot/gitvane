@@ -8,6 +8,8 @@ pub enum PullRequestStartRejection {
     UnsupportedHost,
     #[error("the provider repository has no default branch")]
     MissingDefaultBranch,
+    #[error("the source branch is the provider repository default branch")]
+    DefaultBranch,
     #[error("the selected remote branch changed")]
     StaleRemoteBranch,
 }

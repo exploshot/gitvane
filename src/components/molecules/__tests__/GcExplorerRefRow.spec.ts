@@ -161,8 +161,9 @@ function mountRow(branch: BranchRef) {
   return mount(GcExplorerRefRow, { props: { branch }, global: { stubs: { teleport: true } } })
 }
 
-async function openMenu(branch: BranchRef) {
+async function openMenu(branch: BranchRef, remoteUrl = 'https://github.com/group/repo.git') {
   const wrapper = mountRow(branch)
+  useRepositoryStore().remoteEntries = [{ name: 'origin', sanitizedUrl: remoteUrl }]
   await wrapper.get('[data-ui="explorer-ref"]').trigger('contextmenu', { clientX: 20, clientY: 20 })
   await nextTick()
   const items = wrapper.findAll('[role="menuitem"]')
@@ -565,20 +566,35 @@ describe('Remote branch actions', () => {
   })
 
   it.each([
-    ['gitHub', CONTEXT_MENU_COPY.unavailable.githubEnterpriseStartPr],
-    ['gitLab', CONTEXT_MENU_COPY.unavailable.selfHostedStartPr],
-  ] as const)('disables %s self-hosted start with its named reason', async (kind, reason) => {
+    ['gitHub', 'https://ghe.example.com/group/repo.git', CONTEXT_MENU_COPY.unavailable.githubEnterpriseStartPr],
+    ['gitLab', 'https://gitlab.example.com/group/repo.git', CONTEXT_MENU_COPY.unavailable.selfHostedStartPr],
+  ] as const)('disables %s self-hosted start with its named reason', async (kind, remoteUrl, reason) => {
     useProvidersStore().accounts = [{ ...providerAccount, kind, deployment: 'selfHosted' }]
     commands.checkStartPullRequest.mockResolvedValueOnce({ status: 'error', error: {
       code: 'pull_request_start_refused', message: 'Unsupported provider host',
       refusal: { kind: 'pullRequestStart', reason: 'unsupportedHost' },
     } })
-    const { wrapper } = await openMenu(remoteBranch)
+    const { wrapper } = await openMenu(remoteBranch, remoteUrl)
     await flushPromises()
     const action = itemFor(wrapper.findAll('[role="menuitem"]'), labels.pullRequestTo(remoteBranch.fullName))
     expect(action.attributes('disabled')).toBeDefined()
     expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text'))).toContain(reason)
     expect(commands.startPullRequestInBrowser).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['https://gitlab.example.com/group/repo.git', [{ ...providerAccount, kind: 'gitHub', deployment: 'selfHosted' }], CONTEXT_MENU_COPY.unavailable.selfHostedStartPr],
+    ['https://ghe.example.com/group/repo.git', [providerAccount], CONTEXT_MENU_COPY.unavailable.githubEnterpriseStartPr],
+    ['https://bitbucket.org/group/repo.git', [{ ...providerAccount, deployment: 'selfHosted' }], CONTEXT_MENU_COPY.unavailable.unsupportedProviderHost],
+  ] as const)('uses the selected remote host for the unavailable reason', async (remoteUrl, accounts, expected) => {
+    useProvidersStore().accounts = [...accounts]
+    commands.checkStartPullRequest.mockResolvedValueOnce({ status: 'error', error: {
+      code: 'pull_request_start_refused', message: 'Unsupported provider host',
+      refusal: { kind: 'pullRequestStart', reason: 'unsupportedHost' },
+    } })
+    const { wrapper } = await openMenu(remoteBranch, remoteUrl)
+    await flushPromises()
+    expect(wrapper.findAllComponents(GcTooltip).map(tip => tip.props('text'))).toContain(expected)
   })
 
   it('asks for a connected account before starting a pull request', async () => {

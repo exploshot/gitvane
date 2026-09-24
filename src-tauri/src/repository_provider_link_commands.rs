@@ -3,7 +3,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use gitvane_core::provider_commands::ProviderCommandSource;
+use gitvane_core::provider_commands::ProviderCommandConnection;
 use providers::contract::identity;
 use shared_errors::{Error, PullRequestStartRejection};
 use shared_types::provider::ProviderRepository;

@@ -1714,10 +1714,10 @@ fn payload_carried_repository_paths_are_explicitly_classified() {
             .commands
             .get(name)
             .unwrap_or_else(|| panic!("{name} is not a registered command"));
-        let implementation_name = if name == REMOTE_BRANCH_REVIEW_COMMAND {
-            REMOTE_BRANCH_REVIEW_IMPL
-        } else {
-            START_PULL_REQUEST_IMPL
+        let implementation_name = match name.as_str() {
+            REMOTE_BRANCH_REVIEW_COMMAND => REMOTE_BRANCH_REVIEW_IMPL,
+            "check_start_pull_request" | "start_pull_request_in_browser" => START_PULL_REQUEST_IMPL,
+            _ => panic!("{name} has no retained-admission implementation mapping"),
         };
         assert!(
             history_call_names(command).contains(implementation_name),

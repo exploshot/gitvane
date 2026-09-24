@@ -11,6 +11,9 @@ use crate::remote_protocol::{
 use crate::remote_workers::{WorkerProfileId, WorkerProfileLabel, WorkerTaskId};
 use shared_errors::RemoteConnectError;
 
+const EXPECTED_BIDI_CONTROLS: usize = 12;
+const MINIMUM_VALIDATED_STRING_TYPES: usize = 9;
+
 #[test]
 fn artifact_fields_share_exact_version_and_digest_rules() {
     assert!(valid_version("0.1.0-rc.1+build_2"));
@@ -43,13 +46,19 @@ fn artifact_fields_share_exact_version_and_digest_rules() {
 
 #[test]
 fn remote_text_rejects_every_forgeable_character() {
-    assert!(BIDIRECTIONAL_CONTROLS.len() >= 10);
-    for character in BIDIRECTIONAL_CONTROLS {
-        let text = format!("owner{character}");
-        assert!(has_forgeable_character(&text));
-        assert!(!is_valid_text(&text, MAX_LABEL_BYTES));
-        assert!(ProtocolText::try_from(text).is_err());
-    }
+    let rejected_controls = ['\u{061c}', '\u{200e}', '\u{200f}']
+        .into_iter()
+        .chain('\u{202a}'..='\u{202e}')
+        .chain('\u{2066}'..='\u{2069}')
+        .filter(|character| {
+            let text = format!("owner{character}");
+            BIDIRECTIONAL_CONTROLS.contains(character)
+                && has_forgeable_character(&text)
+                && !is_valid_text(&text, MAX_LABEL_BYTES)
+                && ProtocolText::try_from(text).is_err()
+        })
+        .count();
+    assert_eq!(rejected_controls, EXPECTED_BIDI_CONTROLS);
     assert!(has_forgeable_character("owner\u{1b}"));
     assert!(!has_forgeable_character("owner"));
 }
@@ -98,10 +107,9 @@ fn validated_string_types_retain_predicates_and_wire_roundtrips() {
                 && ProtocolText::try_from("status\u{200f}".to_owned()).is_err()
         },
     ];
-    assert!(validators.len() >= 9);
-    for validate in validators {
-        assert!(validate());
-    }
+    let passing_validators = validators.iter().filter(|validate| validate()).count();
+    assert!(passing_validators >= MINIMUM_VALIDATED_STRING_TYPES);
+    assert_eq!(passing_validators, validators.len());
     let session = RemoteSessionId::try_from("identifier-123456".to_owned()).unwrap();
     let wire = serde_json::to_string(&session).unwrap();
     assert_eq!(serde_json::from_str::<RemoteSessionId>(&wire).unwrap(), session);

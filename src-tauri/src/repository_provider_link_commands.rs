@@ -19,6 +19,7 @@ use crate::ipc::dispatch::{
     admitted_worktree_for_common_directory, run_persistence_write,
     run_repository_identity_operation, GitOperationKind,
 };
+use crate::local_command_support::repository_path_str;
 use crate::provider_commands::ProviderService;
 use gitvane_core::repository_provider_links::{
     partition_remote_identities, resolve_forward_link, resolve_reverse_link,
@@ -27,7 +28,6 @@ use gitvane_core::repository_provider_links::{
     RemoteBranchReviewSnapshotOutcome, RemoteBranchReviewSource, RepositoryLinkDiscovery,
 };
 
-const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const LOCAL_REPOSITORY_NOT_FOUND: &str = "local repository is not recorded";
 const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
 
@@ -42,12 +42,7 @@ pub async fn resolve_repository_provider_link(
         repo_path,
         GitOperationKind::Read,
         move |repository_identity| -> shared_errors::Result<RepositoryLinkDiscovery> {
-            let canonical_git_dir = match repository_identity.to_str() {
-                Some(text) => text.to_string(),
-                None => {
-                    return Err(Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
-                }
-            };
+            let canonical_git_dir = repository_path_str(&repository_identity)?.to_owned();
             let remotes = git_engine::list_remotes(&target)?;
             let (identities, failures) = partition_remote_identities(&remotes);
             Ok(RepositoryLinkDiscovery { canonical_git_dir, identities, failures })
@@ -82,9 +77,7 @@ pub async fn resolve_local_repository_id_impl(
     let root =
         admitted_worktree_for_common_directory(Path::new(repository.canonical_git_dir.as_str()))
             .map_err(|_| IpcError::not_found(LOCAL_REPOSITORY_NOT_ADMITTED))?;
-    root.to_str().map(str::to_string).ok_or_else(|| {
-        IpcError::from(Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
-    })
+    repository_path_str(&root).map(str::to_string).map_err(IpcError::from)
 }
 
 #[tauri::command]
@@ -110,15 +103,9 @@ fn snapshot_remote_branch_review_at(
     canonical_git_dir: std::path::PathBuf,
     remote_ref_name: String,
 ) -> shared_errors::Result<RemoteBranchReviewSnapshotOutcome> {
-    let snapshot = git_engine::capture_remote_tracking_snapshot(
-        canonical_git_dir
-            .to_str()
-            .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?,
-        &remote_ref_name,
-    )?;
-    let canonical_git_dir = canonical_git_dir
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })?;
+    let canonical_git_dir = repository_path_str(&canonical_git_dir)?;
+    let snapshot =
+        git_engine::capture_remote_tracking_snapshot(canonical_git_dir, &remote_ref_name)?;
     Ok(match snapshot {
         git_engine::RemoteTrackingSnapshotOutcome::Snapshot(snapshot) => {
             RemoteBranchReviewSnapshotOutcome::Snapshot(RemoteBranchReviewSnapshot {
@@ -420,9 +407,7 @@ pub async fn resolve_review_tab_repository_impl(
         )?;
     let repo_path = admitted_worktree_for_common_directory(Path::new(&canonical_git_dir))
         .map_err(IpcError::from)?;
-    let repo_path = repo_path.to_str().ok_or_else(|| {
-        IpcError::from(Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
-    })?;
+    let repo_path = repository_path_str(&repo_path).map_err(IpcError::from)?;
     Ok(ReviewTabRepositoryResolution {
         local_repository_id: local_repository_id.as_str().to_string(),
         repo_path: repo_path.to_string(),

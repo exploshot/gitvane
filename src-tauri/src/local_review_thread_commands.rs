@@ -1,6 +1,3 @@
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use shared_errors::Error;
 use shared_types::{
     CreateLocalReviewThreadRequest, ListLocalReviewThreadsRequest, LocalCommitOid,
@@ -11,32 +8,16 @@ use shared_types::{
     LocalReviewThreadMutationOutcome, LocalReviewThreadRefusal, ReplyLocalReviewThreadRequest,
     ResolveLocalReviewThreadRequest,
 };
-use tauri::{Manager, Window};
+use tauri::Window;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
     run_custom_repository_mutation, run_repository_identity_operation, GitOperationKind,
 };
+use crate::local_command_support::{
+    repository_identity, repository_path_str, store, unix_timestamp_secs, CLOCK_UNREPRESENTABLE,
+};
 use crate::stack_journal::block_on;
-
-const STORE_UNAVAILABLE: &str = "local pull request store is not registered";
-const CLOCK_UNREPRESENTABLE: &str = "local pull request projection timestamp is unavailable";
-
-fn store(window: &Window) -> Result<Arc<store::SqlStore>, IpcError> {
-    window
-        .try_state::<Arc<store::SqlStore>>()
-        .map(|state| Arc::clone(state.inner()))
-        .ok_or_else(|| Error::Ipc { detail: STORE_UNAVAILABLE.to_owned() }.into())
-}
-
-fn timestamp() -> Result<i64, Error> {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Validation { reason: CLOCK_UNREPRESENTABLE.to_owned() })?
-        .as_secs();
-    i64::try_from(seconds)
-        .map_err(|_| Error::Validation { reason: CLOCK_UNREPRESENTABLE.to_owned() })
-}
 
 fn author(value: LocalReviewAuthor) -> git_engine::LocalReviewAuthor {
     match value {
@@ -145,7 +126,10 @@ fn publish(
     value: &git_engine::LocalPullRequest,
 ) -> Result<LocalPullRequestProjection, Error> {
     let record = projection_record(identity, value);
-    let projection = store::LocalPullRequestProjectionRecord { record, projected_at: timestamp()? };
+    let projection = store::LocalPullRequestProjectionRecord {
+        record,
+        projected_at: unix_timestamp_secs(CLOCK_UNREPRESENTABLE)?,
+    };
     block_on(projection_store.upsert_local_pull_request_projection(projection))?;
     Ok(LocalPullRequestProjection::Current)
 }
@@ -172,22 +156,12 @@ fn mutation_outcome(
     }
 }
 
-fn repository_identity(path: &std::path::Path) -> Result<LocalRepositoryIdentity, Error> {
-    let value = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
-    Ok(LocalRepositoryIdentity::new(value))
-}
-
 fn create_local_review_thread_impl(
     path: std::path::PathBuf,
     request: CreateLocalReviewThreadRequest,
     projection_store: &store::SqlStore,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
-    let identity = repository_identity(&path)?;
-    let repo_path = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
+    let (repo_path, identity) = repository_identity(&path)?;
     let engine = git_engine::CreateLocalReviewThreadRequest {
         id: git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?,
         expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
@@ -209,10 +183,7 @@ fn reply_local_review_thread_impl(
     request: ReplyLocalReviewThreadRequest,
     projection_store: &store::SqlStore,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
-    let identity = repository_identity(&path)?;
-    let repo_path = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
+    let (repo_path, identity) = repository_identity(&path)?;
     let engine = git_engine::ReplyLocalReviewThreadRequest {
         id: git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?,
         expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
@@ -231,10 +202,7 @@ fn resolve_local_review_thread_impl(
     request: ResolveLocalReviewThreadRequest,
     projection_store: &store::SqlStore,
 ) -> Result<LocalReviewThreadMutationOutcome, Error> {
-    let identity = repository_identity(&path)?;
-    let repo_path = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
+    let (repo_path, identity) = repository_identity(&path)?;
     let engine = git_engine::SetLocalReviewThreadResolutionRequest {
         id: git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?,
         expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
@@ -249,9 +217,7 @@ fn list_local_review_threads_impl(
     path: std::path::PathBuf,
     request: ListLocalReviewThreadsRequest,
 ) -> Result<LocalReviewThreadListOutcome, Error> {
-    let repo_path = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
+    let repo_path = repository_path_str(&path)?;
     let id = git_engine::LocalPullRequestId::parse(request.local_pull_request_id.as_str())?;
     match git_engine::list_local_review_threads(
         repo_path,

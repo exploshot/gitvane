@@ -11,6 +11,7 @@ pub mod issue_tracker_commands;
 pub mod linux_display;
 pub mod local_check_commands;
 pub mod local_clone;
+mod local_command_support;
 pub mod local_merge_commands;
 pub mod local_pull_request_commands;
 pub mod local_review_thread_commands;

@@ -46,6 +46,7 @@ const MAX_CONNECTIONS: usize = 16;
 const CONNECT_PENDING_ACCOUNT: &str = "pending";
 const PROVIDER_PROFILE_TABLE: &str = "provider_profiles_v1";
 const ACCOUNT_NOT_REGISTERED: &str = "Provider account has no provider_account row";
+pub(crate) const PROVIDER_ACCOUNT_NOT_CONNECTED: &str = "Provider account is not connected";
 pub(crate) const MAX_REMOTE_BRANCH_REVIEW_PAGES: usize = 20;
 const BROWSER_REVIEW_OPEN_FAILED: &str = "Could not open the pull request in your browser";
 
@@ -754,7 +755,7 @@ impl ProviderService {
             .connections
             .get(id)
             .cloned()
-            .ok_or_else(|| invalid("Provider account is not connected"))?;
+            .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
         {
             let mut verified = connection.verified.lock().await;
             if !*verified {
@@ -785,7 +786,7 @@ impl ProviderService {
             .connections
             .get(id)
             .cloned()
-            .ok_or_else(|| invalid("Provider account is not connected"))?;
+            .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
         scope_identity(connection.adapter.scope())
     }
 
@@ -797,11 +798,11 @@ impl ProviderService {
         let connection = state
             .connections
             .get(connection_id)
-            .ok_or_else(|| invalid("Provider account is not connected"))?;
+            .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
         let provider_account_id = state
             .account_ids
             .get(connection_id)
-            .ok_or_else(|| invalid("Provider account is not connected"))?;
+            .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))?;
         Ok((
             scope_identity(connection.adapter.scope())?,
             store::RecordId::parse(provider_account_id)?,
@@ -818,7 +819,7 @@ impl ProviderService {
         }) {
             return store::RecordId::parse(provider_account_id);
         }
-        Err(invalid("Provider account is not connected"))
+        Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))
     }
 
     pub(crate) async fn require_connection_registered_account(
@@ -829,7 +830,7 @@ impl ProviderService {
         let state = self.state.lock().await;
         match state.account_ids.get(connection_id) {
             Some(registered) if registered == provider_account_id.as_str() => Ok(()),
-            _ => Err(invalid("Provider account is not connected")),
+            _ => Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED)),
         }
     }
 
@@ -988,7 +989,7 @@ impl ProviderService {
             .connections
             .get(connection_id)
             .cloned()
-            .ok_or_else(|| invalid("Provider account is not connected"))
+            .ok_or_else(|| invalid(PROVIDER_ACCOUNT_NOT_CONNECTED))
     }
 
     #[cfg(test)]
@@ -1010,7 +1011,7 @@ impl ProviderService {
     ) -> Result<(), Error> {
         let mut state = self.state.lock().await;
         if state.connections.remove(connection_id).is_none() {
-            return Err(invalid("Provider account is not connected"));
+            return Err(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED));
         }
         state.account_ids.remove(connection_id);
         Ok(())

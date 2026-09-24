@@ -1,6 +1,4 @@
 use std::collections::BTreeSet;
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use shared_errors::Error;
 use shared_types::{
@@ -13,16 +11,16 @@ use shared_types::{
     LocalPullRequestState, LocalRepositoryIdentity, OpenLocalPullRequestRequest,
     ReadLocalPullRequestDiffOutcome, ReadLocalPullRequestDiffRequest,
 };
-use tauri::{Manager, Window};
+use tauri::Window;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{
     run_custom_repository_mutation, run_repository_identity_operation, GitOperationKind,
 };
+use crate::local_command_support::{
+    repository_identity, store, unix_timestamp_secs, CLOCK_UNREPRESENTABLE,
+};
 use crate::stack_journal::block_on;
-
-const STORE_UNAVAILABLE: &str = "local pull request store is not registered";
-const CLOCK_UNREPRESENTABLE: &str = "local pull request projection timestamp is unavailable";
 
 trait LocalPullRequestProjectionWriter: Send + Sync {
     fn upsert(&self, projection: store::LocalPullRequestProjectionRecord) -> Result<(), Error>;
@@ -56,29 +54,6 @@ impl LocalPullRequestProjectionWriter for store::SqlStore {
     ) -> Result<bool, Error> {
         block_on(self.delete_local_pull_request_projection(repository_identity, id))
     }
-}
-
-fn store(window: &Window) -> Result<Arc<store::SqlStore>, IpcError> {
-    window
-        .try_state::<Arc<store::SqlStore>>()
-        .map(|state| Arc::clone(state.inner()))
-        .ok_or_else(|| Error::Ipc { detail: STORE_UNAVAILABLE.to_owned() }.into())
-}
-
-fn timestamp() -> Result<i64, Error> {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_err(|_| Error::Validation { reason: CLOCK_UNREPRESENTABLE.to_owned() })?
-        .as_secs();
-    i64::try_from(seconds)
-        .map_err(|_| Error::Validation { reason: CLOCK_UNREPRESENTABLE.to_owned() })
-}
-
-fn repository_identity(path: &std::path::Path) -> Result<LocalRepositoryIdentity, Error> {
-    let path = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
-    Ok(LocalRepositoryIdentity::new(path))
 }
 
 fn source(source: LocalPullRequestSource) -> String {
@@ -154,7 +129,7 @@ fn publish(
 ) -> Result<LocalPullRequestProjection, Error> {
     let projection = store::LocalPullRequestProjectionRecord {
         record: value.clone(),
-        projected_at: timestamp()?,
+        projected_at: unix_timestamp_secs(CLOCK_UNREPRESENTABLE)?,
     };
     match store.upsert(projection) {
         Ok(()) => Ok(LocalPullRequestProjection::Current),
@@ -168,8 +143,10 @@ fn reconcile(
     store: &dyn LocalPullRequestProjectionWriter,
     value: LocalPullRequestRecord,
 ) -> Result<(), Error> {
-    let projection =
-        store::LocalPullRequestProjectionRecord { record: value, projected_at: timestamp()? };
+    let projection = store::LocalPullRequestProjectionRecord {
+        record: value,
+        projected_at: unix_timestamp_secs(CLOCK_UNREPRESENTABLE)?,
+    };
     store.upsert(projection)
 }
 
@@ -178,10 +155,7 @@ fn create_local_pull_request_impl(
     request: CreateLocalPullRequestRequest,
     writer: &dyn LocalPullRequestProjectionWriter,
 ) -> Result<LocalPullRequestCreateOutcome, Error> {
-    let identity = repository_identity(&path)?;
-    let path = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
+    let (path, identity) = repository_identity(&path)?;
     let engine = git_engine::CreateLocalPullRequestRequest {
         id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
         title: request.title,
@@ -216,10 +190,7 @@ fn open_local_pull_request_impl(
     request: OpenLocalPullRequestRequest,
     writer: &dyn LocalPullRequestProjectionWriter,
 ) -> Result<LocalPullRequestOpenOutcome, Error> {
-    let identity = repository_identity(&path)?;
-    let path = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
+    let (path, identity) = repository_identity(&path)?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
     match git_engine::open_local_pull_request(path, &id)? {
         git_engine::OpenLocalPullRequestOutcome::Found(value) => {
@@ -242,10 +213,7 @@ fn advance_local_pull_request_impl(
     request: AdvanceLocalPullRequestHeadRequest,
     writer: &dyn LocalPullRequestProjectionWriter,
 ) -> Result<LocalPullRequestAdvanceOutcome, Error> {
-    let identity = repository_identity(&path)?;
-    let path = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
+    let (path, identity) = repository_identity(&path)?;
     let engine = git_engine::AdvanceLocalPullRequestHeadRequest {
         id: git_engine::LocalPullRequestId::parse(request.id.as_str())?,
         expected_revision_oid: request.expected_revision_oid.as_str().to_owned(),
@@ -267,10 +235,7 @@ fn list_local_pull_requests_impl(
     path: std::path::PathBuf,
     writer: &dyn LocalPullRequestProjectionWriter,
 ) -> Result<LocalPullRequestListOutcome, Error> {
-    let identity = repository_identity(&path)?;
-    let path = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
+    let (path, identity) = repository_identity(&path)?;
     match git_engine::list_local_pull_requests(path)? {
         git_engine::ListLocalPullRequestsOutcome::Listed(values) => {
             let records = values
@@ -298,10 +263,7 @@ fn read_local_pull_request_diff_impl(
     path: std::path::PathBuf,
     request: ReadLocalPullRequestDiffRequest,
 ) -> Result<ReadLocalPullRequestDiffOutcome, Error> {
-    let identity = repository_identity(&path)?;
-    let path = path.to_str().ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_owned(),
-    })?;
+    let (path, identity) = repository_identity(&path)?;
     let id = git_engine::LocalPullRequestId::parse(request.id.as_str())?;
     let expected = request.expected_revision_oid;
     match git_engine::open_local_pull_request(path, &id)? {

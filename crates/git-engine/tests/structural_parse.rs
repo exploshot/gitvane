@@ -1,0 +1,161 @@
+use std::fs;
+use std::path::Path;
+
+use git_engine::structural_parse::{
+    parse_structural_triplet, BlobSide, StructuralDeclineReason, StructuralLanguage,
+    StructuralParseOutcome, MAX_STRUCTURAL_BLOB_BYTES, MAX_STRUCTURAL_NODES,
+};
+use serde::Deserialize;
+
+const CORPUS_PATH: &str = "tests/fixtures/stack_restack_source";
+const EXPECTED_CORPUS_CASES: usize = 12;
+const MIN_CORPUS_POPULATION: usize = 1;
+
+#[derive(Deserialize)]
+struct Case {
+    source_file: String,
+}
+
+fn parsed(path: &str, source: &[u8]) -> StructuralParseOutcome {
+    parse_structural_triplet(path, source, source, source).expect("parser operation")
+}
+
+#[test]
+fn checked_in_corpus_parses_supported_languages_and_declines_opaque_vue() {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join(CORPUS_PATH);
+    let entries = fs::read_dir(corpus).expect("corpus directory");
+    let cases: Vec<_> = entries
+        .map(|entry| entry.expect("corpus entry").path())
+        .filter(|path| path.is_dir())
+        .collect();
+    assert!(cases.len() >= MIN_CORPUS_POPULATION);
+    assert_eq!(cases.len(), EXPECTED_CORPUS_CASES);
+    let mut rust = 0;
+    let mut typescript = 0;
+    let mut json = 0;
+    let mut vue_declined = 0;
+    for directory in cases {
+        let descriptor: Case = serde_json::from_slice(
+            &fs::read(directory.join("case.json")).expect("case descriptor"),
+        )
+        .expect("valid case descriptor");
+        let extension = Path::new(&descriptor.source_file)
+            .extension()
+            .and_then(|extension| extension.to_str())
+            .expect("source extension");
+        let base = fs::read(directory.join(format!("base.{extension}"))).expect("base fixture");
+        let ours = fs::read(directory.join(format!("ours.{extension}"))).expect("ours fixture");
+        let theirs =
+            fs::read(directory.join(format!("theirs.{extension}"))).expect("theirs fixture");
+        let outcome = parse_structural_triplet(&descriptor.source_file, &base, &ours, &theirs)
+            .expect("parser operation");
+        match (extension, outcome) {
+            ("rs", StructuralParseOutcome::Parsed(triplet)) => {
+                assert_eq!(triplet.language, StructuralLanguage::Rust);
+                assert_eq!(triplet.base.source, base);
+                assert_eq!(triplet.ours.source, ours);
+                assert_eq!(triplet.theirs.source, theirs);
+                rust += 1;
+            }
+            ("ts", StructuralParseOutcome::Parsed(triplet)) => {
+                assert_eq!(triplet.language, StructuralLanguage::TypeScript);
+                typescript += 1;
+            }
+            ("json", StructuralParseOutcome::Parsed(triplet)) => {
+                assert_eq!(triplet.language, StructuralLanguage::Json);
+                json += 1;
+            }
+            ("vue", StructuralParseOutcome::Declined(decline)) => {
+                assert_eq!(decline.reason, StructuralDeclineReason::VueBoundary);
+                vue_declined += 1;
+            }
+            _ => panic!("unexpected parser result for {}", directory.display()),
+        }
+    }
+    assert_eq!((rust, typescript, json, vue_declined), (5, 3, 2, 2));
+}
+
+#[test]
+fn supported_tsx_and_vue_script_preserve_source_spans() {
+    let tsx = b"export const title = <h1>Welcome</h1>;\n";
+    let StructuralParseOutcome::Parsed(tsx_triplet) = parsed("view.tsx", tsx) else {
+        panic!("valid TSX declined");
+    };
+    assert_eq!(tsx_triplet.language, StructuralLanguage::Tsx);
+    assert_eq!(tsx_triplet.base.parse_span, 0..tsx.len());
+    assert_eq!(tsx_triplet.base.nodes[0].span, 0..tsx.len());
+
+    let base = b"<template><p>Welcome</p></template>\n<script setup lang=\"ts\">\nconst count = 1;\n</script>\n";
+    let ours = b"<template><p>Welcome</p></template>\n<script setup lang=\"ts\">\nconst count = 2;\n</script>\n";
+    let StructuralParseOutcome::Parsed(vue_triplet) =
+        parse_structural_triplet("view.vue", base, ours, base).expect("parser operation")
+    else {
+        panic!("valid Vue script declined");
+    };
+    assert_eq!(vue_triplet.language, StructuralLanguage::VueScript);
+    let span = vue_triplet.ours.parse_span.clone();
+    assert_eq!(&vue_triplet.ours.source[span.clone()], b"\nconst count = 2;\n");
+    assert_eq!(vue_triplet.ours.nodes[0].span, span);
+}
+
+#[test]
+fn malformed_binary_duplicate_and_opaque_inputs_decline() {
+    let cases: [(&str, &[u8], StructuralDeclineReason); 10] = [
+        ("module.rs", b"fn broken( {", StructuralDeclineReason::MalformedSyntax),
+        ("module.json", b"{broken}", StructuralDeclineReason::MalformedSyntax),
+        ("module.json", br#"{"a":1,"\u0061":2}"#, StructuralDeclineReason::DuplicateJsonKey),
+        ("module.rs", b"fn x() {}\0", StructuralDeclineReason::Binary),
+        ("module.rs", b"\xff", StructuralDeclineReason::InvalidUtf8),
+        ("module.vue", b"<template><p>Hi</p></template>", StructuralDeclineReason::VueBoundary),
+        ("module.txt", b"hello", StructuralDeclineReason::UnsupportedPath),
+        ("module.vue", b"<script lang=\"coffee\">x</script>", StructuralDeclineReason::VueBoundary),
+        ("module.vue", b"<script>const x = 1;", StructuralDeclineReason::VueBoundary),
+        (
+            "module.vue",
+            b"<script>const x = 1;</script><script>const y = 2;</script>",
+            StructuralDeclineReason::VueBoundary,
+        ),
+    ];
+    assert!(!cases.is_empty());
+    for (path, source, expected) in cases {
+        let StructuralParseOutcome::Declined(decline) = parsed(path, source) else {
+            panic!("invalid input accepted: {path}");
+        };
+        assert_eq!(decline.reason, expected, "{path}");
+    }
+    let base = b"<template>A</template><script>const x = 1;</script>";
+    let ours = b"<template>B</template><script>const x = 1;</script>";
+    let StructuralParseOutcome::Declined(decline) =
+        parse_structural_triplet("module.vue", base, ours, base).expect("parser operation")
+    else {
+        panic!("opaque Vue edit accepted");
+    };
+    assert_eq!(decline.reason, StructuralDeclineReason::OpaqueVueChange);
+
+    let valid = b"fn valid() {}";
+    let invalid = b"fn invalid( {";
+    let StructuralParseOutcome::Declined(decline) =
+        parse_structural_triplet("module.rs", valid, invalid, valid).expect("parser operation")
+    else {
+        panic!("malformed ours side accepted");
+    };
+    assert_eq!(decline.side, Some(BlobSide::Ours));
+    assert_eq!(decline.reason, StructuralDeclineReason::MalformedSyntax);
+}
+
+#[test]
+fn deterministic_input_and_node_budgets_decline() {
+    let oversize = vec![b' '; MAX_STRUCTURAL_BLOB_BYTES + 1];
+    let StructuralParseOutcome::Declined(decline) = parsed("module.rs", &oversize) else {
+        panic!("oversize blob accepted");
+    };
+    assert_eq!(decline.side, Some(BlobSide::Base));
+    assert_eq!(decline.reason, StructuralDeclineReason::Oversize);
+
+    let source = format!("[{}]", vec!["0"; MAX_STRUCTURAL_NODES].join(","));
+    assert!(source.len() <= MAX_STRUCTURAL_BLOB_BYTES);
+    let StructuralParseOutcome::Declined(decline) = parsed("module.json", source.as_bytes()) else {
+        panic!("over-budget tree accepted");
+    };
+    assert_eq!(decline.reason, StructuralDeclineReason::NodeBudget);
+}

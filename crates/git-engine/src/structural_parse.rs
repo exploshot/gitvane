@@ -1,0 +1,324 @@
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use shared_errors::{Error, Result};
+use tree_sitter::{Language, Node, Parser};
+
+pub const MAX_STRUCTURAL_BLOB_BYTES: usize = 1024 * 1024;
+pub const MAX_STRUCTURAL_NODES: usize = 64_000;
+
+const SCRIPT_OPEN: &str = "<script";
+const SCRIPT_CLOSE: &str = "</script>";
+const TEMPLATE_OPEN: &str = "<template>";
+const TEMPLATE_CLOSE: &str = "</template>";
+const STYLE_OPEN: &str = "<style>";
+const STYLE_CLOSE: &str = "</style>";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StructuralLanguage {
+    Rust,
+    TypeScript,
+    Tsx,
+    Json,
+    VueScript,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlobSide {
+    Base,
+    Ours,
+    Theirs,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StructuralDeclineReason {
+    UnsupportedPath,
+    Oversize,
+    Binary,
+    InvalidUtf8,
+    MalformedSyntax,
+    NodeBudget,
+    DuplicateJsonKey,
+    VueBoundary,
+    OpaqueVueChange,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StructuralDecline {
+    pub side: Option<BlobSide>,
+    pub reason: StructuralDeclineReason,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedNode {
+    pub kind: String,
+    pub span: Range<usize>,
+    pub parent: Option<usize>,
+    pub named: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedBlob {
+    pub source: Vec<u8>,
+    pub parse_span: Range<usize>,
+    pub nodes: Vec<ParsedNode>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParsedTriplet {
+    pub language: StructuralLanguage,
+    pub base: ParsedBlob,
+    pub ours: ParsedBlob,
+    pub theirs: ParsedBlob,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StructuralParseOutcome {
+    Parsed(Box<ParsedTriplet>),
+    Declined(StructuralDecline),
+}
+
+struct ParsedSource {
+    blob: ParsedBlob,
+    language: StructuralLanguage,
+}
+
+pub fn parse_structural_triplet(
+    path: &str,
+    base: &[u8],
+    ours: &[u8],
+    theirs: &[u8],
+) -> Result<StructuralParseOutcome> {
+    let language = match language_for_path(path) {
+        Some(language) => language,
+        None => return Ok(decline(None, StructuralDeclineReason::UnsupportedPath)),
+    };
+    let base = match parse_source(language, BlobSide::Base, base)? {
+        Ok(parsed) => parsed,
+        Err(reason) => return Ok(decline(Some(BlobSide::Base), reason)),
+    };
+    let ours = match parse_source(language, BlobSide::Ours, ours)? {
+        Ok(parsed) => parsed,
+        Err(reason) => return Ok(decline(Some(BlobSide::Ours), reason)),
+    };
+    let theirs = match parse_source(language, BlobSide::Theirs, theirs)? {
+        Ok(parsed) => parsed,
+        Err(reason) => return Ok(decline(Some(BlobSide::Theirs), reason)),
+    };
+    if language == StructuralLanguage::VueScript {
+        let base_prefix = &base.blob.source[..base.blob.parse_span.start];
+        let base_suffix = &base.blob.source[base.blob.parse_span.end..];
+        for side in [&ours, &theirs] {
+            if side.language != base.language
+                || &side.blob.source[..side.blob.parse_span.start] != base_prefix
+                || &side.blob.source[side.blob.parse_span.end..] != base_suffix
+            {
+                return Ok(decline(None, StructuralDeclineReason::OpaqueVueChange));
+            }
+        }
+    }
+    Ok(StructuralParseOutcome::Parsed(Box::new(ParsedTriplet {
+        language,
+        base: base.blob,
+        ours: ours.blob,
+        theirs: theirs.blob,
+    })))
+}
+
+fn decline(side: Option<BlobSide>, reason: StructuralDeclineReason) -> StructuralParseOutcome {
+    StructuralParseOutcome::Declined(StructuralDecline { side, reason })
+}
+
+fn language_for_path(path: &str) -> Option<StructuralLanguage> {
+    if path.ends_with(".rs") {
+        Some(StructuralLanguage::Rust)
+    } else if path.ends_with(".ts") {
+        Some(StructuralLanguage::TypeScript)
+    } else if path.ends_with(".tsx") {
+        Some(StructuralLanguage::Tsx)
+    } else if path.ends_with(".json") {
+        Some(StructuralLanguage::Json)
+    } else if path.ends_with(".vue") {
+        Some(StructuralLanguage::VueScript)
+    } else {
+        None
+    }
+}
+
+fn parse_source(
+    language: StructuralLanguage,
+    side: BlobSide,
+    source: &[u8],
+) -> Result<std::result::Result<ParsedSource, StructuralDeclineReason>> {
+    if source.len() > MAX_STRUCTURAL_BLOB_BYTES {
+        return Ok(Err(StructuralDeclineReason::Oversize));
+    }
+    if source.contains(&0) {
+        return Ok(Err(StructuralDeclineReason::Binary));
+    }
+    let text = match std::str::from_utf8(source) {
+        Ok(text) => text,
+        Err(_) => return Ok(Err(StructuralDeclineReason::InvalidUtf8)),
+    };
+    let (parse_span, effective_language) = if language == StructuralLanguage::VueScript {
+        match vue_script_span(text) {
+            Some((span, script_language)) => (span, script_language),
+            None => return Ok(Err(StructuralDeclineReason::VueBoundary)),
+        }
+    } else {
+        (0..source.len(), language)
+    };
+    let mut parser = Parser::new();
+    let grammar = grammar_for(effective_language);
+    parser.set_language(&grammar).map_err(|error| Error::Git {
+        operation: "set_structural_language",
+        detail: error.to_string(),
+    })?;
+    let parsed_bytes = &source[parse_span.clone()];
+    let tree = parser.parse(parsed_bytes, None).ok_or_else(|| Error::Git {
+        operation: "parse_structural_blob",
+        detail: format!("parser returned no tree for {side:?}"),
+    })?;
+    let root = tree.root_node();
+    if root.has_error() || root.is_missing() {
+        return Ok(Err(StructuralDeclineReason::MalformedSyntax));
+    }
+    let nodes = match collect_nodes(root, parse_span.start)? {
+        Some(nodes) => nodes,
+        None => return Ok(Err(StructuralDeclineReason::NodeBudget)),
+    };
+    if effective_language == StructuralLanguage::Json {
+        if serde_json::from_slice::<serde_json::Value>(parsed_bytes).is_err() {
+            return Ok(Err(StructuralDeclineReason::MalformedSyntax));
+        }
+        if has_duplicate_json_keys(root, parsed_bytes)? {
+            return Ok(Err(StructuralDeclineReason::DuplicateJsonKey));
+        }
+    }
+    Ok(Ok(ParsedSource {
+        blob: ParsedBlob { source: source.to_vec(), parse_span, nodes },
+        language: effective_language,
+    }))
+}
+
+fn grammar_for(language: StructuralLanguage) -> Language {
+    match language {
+        StructuralLanguage::Rust => tree_sitter_rust::LANGUAGE.into(),
+        StructuralLanguage::TypeScript | StructuralLanguage::VueScript => {
+            tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into()
+        }
+        StructuralLanguage::Tsx => tree_sitter_typescript::LANGUAGE_TSX.into(),
+        StructuralLanguage::Json => tree_sitter_json::LANGUAGE.into(),
+    }
+}
+
+fn collect_nodes(root: Node<'_>, offset: usize) -> Result<Option<Vec<ParsedNode>>> {
+    let mut nodes = Vec::new();
+    let mut pending = vec![(root, None)];
+    while let Some((node, parent)) = pending.pop() {
+        if nodes.len() >= MAX_STRUCTURAL_NODES {
+            return Ok(None);
+        }
+        let index = nodes.len();
+        nodes.push(ParsedNode {
+            kind: node.kind().to_owned(),
+            span: (offset + node.start_byte())..(offset + node.end_byte()),
+            parent,
+            named: node.is_named(),
+        });
+        for child_index in (0..node.child_count()).rev() {
+            let child = node.child(child_index).ok_or_else(|| Error::Git {
+                operation: "walk_structural_tree",
+                detail: format!("missing child {child_index} in {}", node.kind()),
+            })?;
+            pending.push((child, Some(index)));
+        }
+    }
+    Ok(Some(nodes))
+}
+
+fn has_duplicate_json_keys(root: Node<'_>, bytes: &[u8]) -> Result<bool> {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if node.kind() == "object" {
+            let mut keys = BTreeSet::new();
+            let mut cursor = node.walk();
+            for pair in node.named_children(&mut cursor) {
+                if pair.kind() != "pair" {
+                    return Err(Error::Git {
+                        operation: "inspect_structural_json",
+                        detail: format!("unexpected object child {}", pair.kind()),
+                    });
+                }
+                let key = pair.child_by_field_name("key").ok_or_else(|| Error::Git {
+                    operation: "inspect_structural_json",
+                    detail: "JSON pair has no key".to_owned(),
+                })?;
+                let decoded: String =
+                    serde_json::from_slice(&bytes[key.byte_range()]).map_err(|error| {
+                        Error::Git {
+                            operation: "inspect_structural_json",
+                            detail: error.to_string(),
+                        }
+                    })?;
+                if !keys.insert(decoded) {
+                    return Ok(true);
+                }
+            }
+        }
+        for child_index in (0..node.named_child_count()).rev() {
+            let child_index = u32::try_from(child_index).map_err(|error| Error::Git {
+                operation: "walk_structural_json",
+                detail: error.to_string(),
+            })?;
+            let child = node.named_child(child_index).ok_or_else(|| Error::Git {
+                operation: "walk_structural_json",
+                detail: format!("missing named child {child_index} in {}", node.kind()),
+            })?;
+            pending.push(child);
+        }
+    }
+    Ok(false)
+}
+
+fn vue_script_span(source: &str) -> Option<(Range<usize>, StructuralLanguage)> {
+    let mut position = 0;
+    let mut script = None;
+    while position < source.len() {
+        let rest = &source[position..];
+        let whitespace = rest.len() - rest.trim_start_matches(char::is_whitespace).len();
+        position += whitespace;
+        if position == source.len() {
+            break;
+        }
+        let rest = &source[position..];
+        let (open_end, close_tag, script_language) = if rest.starts_with(TEMPLATE_OPEN) {
+            (position + TEMPLATE_OPEN.len(), TEMPLATE_CLOSE, None)
+        } else if rest.starts_with(STYLE_OPEN) {
+            (position + STYLE_OPEN.len(), STYLE_CLOSE, None)
+        } else if rest.starts_with(SCRIPT_OPEN) {
+            let open_end = position + rest.find('>')? + 1;
+            let opening = &source[position..open_end];
+            let language = match opening {
+                "<script>" | "<script setup>" => StructuralLanguage::TypeScript,
+                "<script lang=\"ts\">" | "<script setup lang=\"ts\">" => {
+                    StructuralLanguage::TypeScript
+                }
+                "<script lang=\"tsx\">" | "<script setup lang=\"tsx\">" => StructuralLanguage::Tsx,
+                _ => return None,
+            };
+            (open_end, SCRIPT_CLOSE, Some(language))
+        } else {
+            return None;
+        };
+        let close_start = open_end + source[open_end..].find(close_tag)?;
+        if let Some(language) = script_language {
+            if script.is_some() {
+                return None;
+            }
+            script = Some((open_end..close_start, language));
+        }
+        position = close_start + close_tag.len();
+    }
+    script
+}

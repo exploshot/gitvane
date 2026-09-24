@@ -1,7 +1,7 @@
 #![cfg(unix)]
 
 use std::fs;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::Duration;
@@ -34,12 +34,10 @@ fn ensure_shim_on_path() {
             std::env::temp_dir().join(format!("ngg-291-git-shim-{}", std::process::id()));
         fs::create_dir_all(&directory).unwrap();
         let git_path = directory.join("git");
-        fs::copy(CLONE_SHIM, &git_path).unwrap();
-        let mut permissions = fs::metadata(&git_path).unwrap().permissions();
-        permissions.set_mode(0o755);
-        fs::set_permissions(&git_path, permissions).unwrap();
+        symlink(CLONE_SHIM, &git_path).unwrap();
         directory
     });
+    assert_eq!(fs::read_link(shim_directory.join("git")).unwrap(), Path::new(CLONE_SHIM));
     let shim_directory = shim_directory.to_str().unwrap();
     let current = std::env::var("PATH").unwrap_or_default();
     if !current.split(':').any(|segment| segment == shim_directory) {
@@ -154,6 +152,7 @@ fn start_refuses_a_destination_already_claimed_by_an_active_job() {
 // see NGG-291
 #[test]
 fn a_destination_whose_parent_is_missing_at_runtime_is_reported_as_destination_refused() {
+    ensure_shim_on_path();
     let missing_parent = std::env::temp_dir()
         .join(format!("ngg-291-missing-parent-{}", std::process::id()))
         .join("nested")

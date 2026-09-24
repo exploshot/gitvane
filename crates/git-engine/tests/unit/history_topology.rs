@@ -2,23 +2,18 @@ use super::*;
 
 const ID: &str = "1111111111111111111111111111111111111111";
 const PARENT: &str = "2222222222222222222222222222222222222222";
-const SCRIPT_MODE: u32 = 0o700;
-const SCRIPT_WRITER: &str = "umask 077; cat > \"$1\"";
+const BODY_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh");
+const BODY_FILE: &str = "body";
 
 fn program(body: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("fake-git");
-    let mut writer = Command::new("/bin/sh")
-        .args(["-c", SCRIPT_WRITER, "fixture-writer"])
-        .arg(&path)
-        .stdin(Stdio::piped())
-        .spawn()
-        .unwrap();
-    let mut input = writer.stdin.take().expect("script writer stdin");
-    input.write_all(format!("#!/bin/sh\n{body}\n").as_bytes()).unwrap();
-    drop(input);
-    assert!(writer.wait().unwrap().success());
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(SCRIPT_MODE)).unwrap();
+    let body_path = directory.path().join(BODY_FILE);
+    std::fs::write(&body_path, body).unwrap();
+    std::os::unix::fs::symlink(BODY_SHIM, &path).unwrap();
+    assert!(!std::fs::read(&body_path).unwrap().is_empty());
+    assert_eq!(std::fs::metadata(&body_path).unwrap().permissions().mode() & 0o111, 0);
+    assert_eq!(std::fs::read_link(&path).unwrap(), Path::new(BODY_SHIM));
     (directory, path)
 }
 

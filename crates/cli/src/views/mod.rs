@@ -3,6 +3,7 @@ mod checkout;
 mod commit;
 mod conflicts;
 mod diff;
+mod lease;
 mod log;
 mod rebase;
 mod remote;
@@ -12,6 +13,7 @@ mod stage;
 mod stash;
 mod status;
 mod tag;
+mod transport;
 mod worktrees;
 
 pub use branch::created as branch_created;
@@ -23,6 +25,7 @@ pub use checkout::render as checkout;
 pub use commit::render as commit;
 pub use conflicts::{list as conflicts_list, resolve as conflicts_resolve};
 pub use diff::{names as diff_names, patch as diff_patch, stats as diff_stats};
+pub use lease::render as leases;
 pub use log::render as log;
 pub use rebase::{
     abort as rebase_abort, execution as rebase_execution, plan as rebase_plan,
@@ -36,6 +39,7 @@ pub use stash::render as stashes;
 pub use stash::saved as stash_saved;
 pub use status::render as status;
 pub use tag::render as tag_created;
+pub use transport::{fetch, pull, push, push_delete};
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::render as worktrees;
 pub use worktrees::render_state as worktree_state;

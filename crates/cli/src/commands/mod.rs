@@ -3,6 +3,7 @@ pub mod checkout;
 pub mod commit;
 pub mod conflicts;
 pub mod diff;
+pub mod lease;
 pub mod log;
 pub mod rebase;
 pub mod remote;
@@ -12,6 +13,7 @@ pub mod stage;
 pub mod stash;
 pub mod status;
 pub mod tag;
+pub mod transport;
 pub mod worktree;
 
 use crate::reply::{Failure, Output};
@@ -46,6 +48,11 @@ const RESET_ABOUT: &str = "Reset a branch to a commit";
 const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
 const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
 const CONFLICTS_ABOUT: &str = "Inspect and resolve merge conflicts";
+const FETCH_ABOUT: &str = "Fetch refs from a remote";
+const PULL_ABOUT: &str = "Pull the current branch's configured upstream";
+const PUSH_ABOUT: &str = "Push a branch to a remote, or delete one there";
+const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
+const REMOTE_VALUE: &str = "REMOTE";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
@@ -164,6 +171,36 @@ pub enum Command {
         #[command(subcommand)]
         command: conflicts::ConflictsCommand,
     },
+    #[command(about = FETCH_ABOUT)]
+    Fetch {
+        #[arg(value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+        remote_name: String,
+        #[arg(long)]
+        prune: bool,
+    },
+    #[command(about = PULL_ABOUT)]
+    Pull {
+        #[arg(long)]
+        policy: transport::PullPolicyArg,
+    },
+    #[command(about = PUSH_ABOUT)]
+    Push {
+        #[arg(value_name = REMOTE_VALUE, value_parser = crate::parse_text)]
+        remote_name: String,
+        #[arg(value_parser = crate::parse_text)]
+        branch: String,
+        #[arg(long, conflicts_with = "delete")]
+        set_upstream: bool,
+        #[arg(long, requires = "expected_remote_oid")]
+        delete: bool,
+        #[arg(long, requires = "delete", value_parser = crate::parse_text)]
+        expected_remote_oid: Option<String>,
+    },
+    #[command(about = LEASE_ABOUT)]
+    Lease {
+        #[command(subcommand)]
+        command: lease::LeaseCommand,
+    },
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -171,14 +208,18 @@ pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failur
         return schema::run();
     }
     let target = Target::open(global).await?;
-    let output = dispatch(command, &target).await;
+    let output = dispatch(command, &target, global).await;
     let closed = target.close().await;
     let output = output?;
     closed?;
     Ok(output)
 }
 
-async fn dispatch(command: Command, target: &Target) -> Result<Output, Failure> {
+async fn dispatch(
+    command: Command,
+    target: &Target,
+    global: &GlobalArgs,
+) -> Result<Output, Failure> {
     match command {
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
@@ -199,5 +240,12 @@ async fn dispatch(command: Command, target: &Target) -> Result<Output, Failure> 
         Command::Revert { args } => reset::revert(args, target).await,
         Command::Rebase { command } => rebase::run(command, target).await,
         Command::Conflicts { command } => conflicts::run(command, target).await,
+        Command::Fetch { remote_name, prune } => transport::fetch(target, remote_name, prune).await,
+        Command::Pull { policy } => transport::pull(target, policy).await,
+        Command::Push { remote_name, branch, set_upstream, delete, expected_remote_oid } => {
+            transport::push(target, remote_name, branch, set_upstream, delete, expected_remote_oid)
+                .await
+        }
+        Command::Lease { command } => lease::run(command, target, global).await,
     }
 }

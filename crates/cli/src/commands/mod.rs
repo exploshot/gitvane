@@ -5,9 +5,11 @@ pub mod conflicts;
 pub mod diff;
 pub mod lease;
 pub mod log;
+pub mod pr;
 pub mod rebase;
 pub mod remote;
 pub mod reset;
+pub mod review;
 pub mod schema;
 pub mod stack;
 pub mod stage;
@@ -55,9 +57,21 @@ const PUSH_ABOUT: &str = "Push a branch to a remote, or delete one there";
 const LEASE_ABOUT: &str = "Inspect, hold or break this repository's lease";
 const REMOTE_VALUE: &str = "REMOTE";
 const STACK_ABOUT: &str = "Inspect and manage stacked branches";
+const PR_ABOUT: &str = "Inspect and synchronize provider pull requests";
+const REVIEW_ABOUT: &str = "Save and submit provider reviews";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
+    #[command(about = PR_ABOUT)]
+    Pr {
+        #[command(subcommand)]
+        command: pr::PrCommand,
+    },
+    #[command(about = REVIEW_ABOUT)]
+    Review {
+        #[command(subcommand)]
+        command: review::ReviewCommand,
+    },
     #[command(about = SCHEMA_ABOUT)]
     Schema,
     #[command(about = STATUS_ABOUT)]
@@ -179,11 +193,15 @@ pub enum Command {
         remote_name: String,
         #[arg(long)]
         prune: bool,
+        #[command(flatten)]
+        token: transport::TokenArgs,
     },
     #[command(about = PULL_ABOUT)]
     Pull {
         #[arg(long)]
         policy: transport::PullPolicyArg,
+        #[command(flatten)]
+        token: transport::TokenArgs,
     },
     #[command(about = PUSH_ABOUT)]
     Push {
@@ -197,6 +215,8 @@ pub enum Command {
         delete: bool,
         #[arg(long, requires = "delete", value_parser = crate::parse_text)]
         expected_remote_oid: Option<String>,
+        #[command(flatten)]
+        token: transport::TokenArgs,
     },
     #[command(about = LEASE_ABOUT)]
     Lease {
@@ -228,6 +248,8 @@ async fn dispatch(
     global: &GlobalArgs,
 ) -> Result<Output, Failure> {
     match command {
+        Command::Pr { command } => pr::run(command, target).await,
+        Command::Review { command } => review::run(command, target).await,
         Command::Schema => schema::run(),
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target).await,
@@ -247,11 +269,21 @@ async fn dispatch(
         Command::Revert { args } => reset::revert(args, target).await,
         Command::Rebase { command } => rebase::run(command, target).await,
         Command::Conflicts { command } => conflicts::run(command, target).await,
-        Command::Fetch { remote_name, prune } => transport::fetch(target, remote_name, prune).await,
-        Command::Pull { policy } => transport::pull(target, policy).await,
-        Command::Push { remote_name, branch, set_upstream, delete, expected_remote_oid } => {
-            transport::push(target, remote_name, branch, set_upstream, delete, expected_remote_oid)
-                .await
+        Command::Fetch { remote_name, prune, token } => {
+            transport::fetch(target, remote_name, prune, &token).await
+        }
+        Command::Pull { policy, token } => transport::pull(target, policy, &token).await,
+        Command::Push { remote_name, branch, set_upstream, delete, expected_remote_oid, token } => {
+            transport::push(
+                target,
+                remote_name,
+                branch,
+                set_upstream,
+                delete,
+                expected_remote_oid,
+                &token,
+            )
+            .await
         }
         Command::Lease { command } => lease::run(command, target, global).await,
         Command::Stack { command } => stack::run(command, target).await,

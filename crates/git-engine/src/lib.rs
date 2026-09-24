@@ -108,7 +108,7 @@ pub use local_pull_request_merge::{
     MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES,
 };
 pub use patch::{apply_patch, MAX_PATCH_BYTES};
-pub use pull::pull_branch;
+pub use pull::{pull_branch, pull_remote_name};
 pub use rebase::{
     abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
     execute_rebase_plan, list_rebase_recoveries, parse_rebase_plan,

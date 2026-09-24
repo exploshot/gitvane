@@ -1,3 +1,4 @@
+use crate::commands::transport::TokenArgs;
 use crate::reply::{result_mismatch, Failure};
 use crate::GlobalArgs;
 use agents::{LeaseService, SystemLeaseClock};
@@ -40,6 +41,10 @@ const LOCAL_ONLY: &str = "this command runs only against a local repository";
 const MUTATION_COMMAND: &str = "mutation";
 const READ_COMMAND: &str = "read";
 const TRANSPORT_COMMAND: &str = "transport";
+const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
+const TOKEN_REMOTE_MISSING: &str = "the selected remote is not configured";
+const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
+const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
 
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -103,10 +108,16 @@ impl Target {
     pub async fn transport(
         &self,
         operation: TransportOperation,
+        token: &TokenArgs,
     ) -> Result<TransportResult, Failure> {
         match self {
-            Self::Local(local) => local.transport(operation).await,
+            Self::Local(local) => local.transport(operation, token).await,
             Self::Remote(remote) => {
+                if token.selected() {
+                    return Err(
+                        Error::Validation { reason: TOKEN_REMOTE_UNSUPPORTED.to_owned() }.into()
+                    );
+                }
                 match remote.request(RepositoryOperation::Transport(operation)).await? {
                     RepositoryResult::Transport(result) => Ok(result),
                     _ => Err(result_mismatch(TRANSPORT_COMMAND)),
@@ -216,17 +227,70 @@ impl Local {
     pub async fn transport(
         &self,
         operation: TransportOperation,
+        token: &TokenArgs,
     ) -> Result<TransportResult, Failure> {
+        let credentials = self.credentials(&operation, token)?;
         Ok(execute_guarded_transport(
             self.scope(),
             &self.scheduler,
             self.path.clone(),
             operation,
-            Arc::new(providers::OsCredentialSource),
+            credentials,
             None,
             Arc::clone(&self.gate),
         )
         .await?)
+    }
+
+    fn credentials(
+        &self,
+        operation: &TransportOperation,
+        token: &TokenArgs,
+    ) -> Result<Arc<dyn git_engine::CredentialSource>, Failure> {
+        if !token.selected() {
+            return Ok(Arc::new(providers::OsCredentialSource));
+        }
+        let path = self
+            .path
+            .to_str()
+            .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })?;
+        let (name, intent) = match operation {
+            TransportOperation::Fetch { request } => {
+                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Fetch)
+            }
+            TransportOperation::Pull { .. } => {
+                (git_engine::pull_remote_name(path)?, git_engine::RemoteIntent::Fetch)
+            }
+            TransportOperation::Push { request } => {
+                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
+            }
+            TransportOperation::DeleteRemoteBranch { request } => {
+                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
+            }
+        };
+        let Some(name) = name else {
+            return Err(Error::Validation { reason: TOKEN_UPSTREAM_MISSING.to_owned() }.into());
+        };
+        let remotes = match intent {
+            git_engine::RemoteIntent::Fetch => git_engine::list_remotes(path)?
+                .into_iter()
+                .map(|remote| (remote.name, remote.sanitized_url))
+                .collect::<Vec<_>>(),
+            git_engine::RemoteIntent::Push => git_engine::list_remote_push_urls(path)?
+                .into_iter()
+                .map(|remote| (remote.name, remote.sanitized_url))
+                .collect::<Vec<_>>(),
+        };
+        let url = remotes
+            .into_iter()
+            .find(|(remote_name, _)| *remote_name == name)
+            .map(|(_, url)| url)
+            .ok_or_else(|| Error::Validation { reason: TOKEN_REMOTE_MISSING.to_owned() })?;
+        let remote = git_engine::RemoteIdentity::parse(&url)?;
+        match token.source(remote, intent)? {
+            Some(source) => Ok(Arc::new(source)),
+            None => Ok(Arc::new(providers::OsCredentialSource)),
+        }
     }
 }
 

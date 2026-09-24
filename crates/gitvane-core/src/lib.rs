@@ -1,7 +1,12 @@
+pub mod branch_hygiene;
+pub mod cli_provider;
 pub mod inbox_filters;
 pub mod issue_trackers;
 pub mod oauth;
+pub mod provider_adapter;
 pub mod provider_commands;
+pub mod pull_request_sync;
+pub mod pull_request_teams;
 pub mod pull_requests;
 pub mod remote_connections;
 pub mod repository_provider_links;

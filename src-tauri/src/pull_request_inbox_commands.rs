@@ -29,7 +29,7 @@ use tokio::sync::Mutex;
 
 use crate::error::IpcError;
 use crate::provider_commands::{Connection, ProviderService};
-use crate::pull_request_sync::{
+use gitvane_core::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, partial_sync_in_progress,
 };
 use gitvane_core::pull_requests::normalize_pull_request;

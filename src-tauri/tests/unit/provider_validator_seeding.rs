@@ -1,5 +1,6 @@
 use shared_types::pull_request_inbox::ConditionalValidatorRecord;
 
+use providers::github::GithubAdapter;
 use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::{ResponseFuture, TransportFault};
 

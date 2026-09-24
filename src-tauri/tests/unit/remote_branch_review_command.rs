@@ -23,7 +23,8 @@ use crate::ipc::dispatch::{
     grant_repository_identity, remove_repository_grant, repository_identity_from_directory,
     GrantSource,
 };
-use crate::provider_commands::{Adapter, Connection};
+use crate::provider_commands::Connection;
+use gitvane_core::provider_adapter::Adapter;
 
 const REMOTE_ID: &str = "42";
 const FULL_PATH: &str = "fixture/repository";

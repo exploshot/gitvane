@@ -1,0 +1,191 @@
+mod common;
+
+use std::collections::BTreeSet;
+
+use clap::{CommandFactory, Parser};
+use common::{assert_failure, json_in};
+use gitvane_cli::{commands::Command, Cli};
+
+#[test]
+fn provider_command_tree_parses_all_requested_paths() {
+    let examples: &[&[&str]] = &[
+        &["gv", "pr", "list"],
+        &["gv", "pr", "show"],
+        &["gv", "pr", "sync"],
+        &["gv", "review", "draft"],
+        &["gv", "review", "submit"],
+        &["gv", "branch", "hygiene"],
+    ];
+    let tree = Cli::command();
+    let mut requested = BTreeSet::new();
+    for group in ["pr", "review"] {
+        for leaf in tree.find_subcommand(group).unwrap().get_subcommands() {
+            requested.insert((group.to_owned(), leaf.get_name().to_owned()));
+        }
+    }
+    let hygiene = tree.find_subcommand("branch").unwrap().find_subcommand("hygiene").unwrap();
+    requested.insert(("branch".to_owned(), hygiene.get_name().to_owned()));
+    let exercised: BTreeSet<(String, String)> =
+        examples.iter().map(|path| (path[1].to_owned(), path[2].to_owned())).collect();
+    assert_eq!(exercised, requested);
+    assert_eq!(examples.len(), requested.len());
+    assert!(matches!(
+        Cli::try_parse_from(examples[0].iter().copied()).unwrap().command,
+        Command::Pr { .. }
+    ));
+    assert!(Cli::try_parse_from(examples[1].iter().copied()).is_err());
+    assert!(matches!(
+        Cli::try_parse_from(examples[2].iter().copied()).unwrap().command,
+        Command::Pr { .. }
+    ));
+    assert!(Cli::try_parse_from(examples[3].iter().copied()).is_err());
+    assert!(Cli::try_parse_from(examples[4].iter().copied()).is_err());
+    assert!(matches!(
+        Cli::try_parse_from(examples[5].iter().copied()).unwrap().command,
+        Command::Branch { .. }
+    ));
+    assert!(Cli::try_parse_from(["gv", "pr", "list", "--connection-id", "github"]).is_err());
+    assert!(Cli::try_parse_from(["gv", "review", "draft", "--payload", "{}"]).is_ok());
+    assert!(Cli::try_parse_from([
+        "gv",
+        "review",
+        "submit",
+        "--payload",
+        "{}",
+        "--token-env",
+        "GV_TOKEN"
+    ])
+    .is_ok());
+}
+
+#[test]
+fn pr_list_refuses_an_unlinked_provider_account_with_typed_json() {
+    let fixture = common::repository();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["pr", "list", "--repo"])
+        .arg(&fixture.path)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    let exit = output.status.code().unwrap();
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(exit, 3, "{reply}");
+    assert_failure(&reply, "record_not_found", "not_found");
+    assert_eq!(reply.as_object().unwrap().len(), 5);
+}
+
+#[test]
+fn review_draft_refuses_an_unlinked_provider_account_before_writing() {
+    let fixture = common::repository();
+    let payload = serde_json::json!({
+        "id": "draft",
+        "pullRequestId": "request",
+        "localRepositoryId": "repository",
+        "worktreeId": null,
+        "baseOid": fixture.head.to_string(),
+        "headOid": fixture.head.to_string(),
+        "verdict": "commented",
+        "body": "draft",
+        "updatedAt": 1,
+        "comments": []
+    })
+    .to_string();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["review", "draft", "--payload", &payload, "--repo"])
+        .arg(&fixture.path)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", fixture.temp.path().join("app-data"))
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.status.code(), Some(3));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["code"], "record_not_found");
+    assert_eq!(reply["class"], "not_found");
+    assert!(reply.get("result").is_none());
+}
+
+#[test]
+fn pr_list_reads_the_linked_sqlite_cache_without_network() {
+    use shared_types::provider::{
+        ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
+    };
+
+    let fixture = common::repository();
+    fixture.repo.remote("origin", "https://github.com/owner/repo.git").unwrap();
+    let data_dir = fixture.temp.path().join("app-data");
+    let sql = store::open_peer_sql_store(&data_dir).unwrap();
+    let profile = ProviderProfile {
+        account: ProviderAccount {
+            connection_id: "github|https://api.github.com:443|1".to_owned(),
+            kind: ProviderKind::GitHub,
+            deployment: ProviderDeployment::Cloud,
+            account_id: "1".to_owned(),
+            login: "tester".to_owned(),
+            api_origin: "https://api.github.com:443".to_owned(),
+            web_origin: "https://github.com:443".to_owned(),
+            server_version: None,
+        },
+        token_kind: ProviderTokenKind::PersonalAccess,
+        proxy: None,
+        trusted_root_pem: None,
+        oauth: None,
+    };
+    store::put_provider_profile(&sql, &profile).unwrap();
+    let scope = gitvane_core::provider_commands::profile_scope(&profile).unwrap();
+    let reference = providers::contract::credential_owner::CredentialOwner::for_api(&scope)
+        .reference()
+        .unwrap();
+    let registration = store::PullRequestCacheRegistration {
+        provider_kind: store::StoredProviderKind::GitHub,
+        deployment: store::StoredDeployment::Cloud,
+        host: store::ProviderHost::parse("github.com").unwrap(),
+        remote_account_id: "1".to_owned(),
+        credential_reference: store::CredentialReference::parse(&reference).unwrap(),
+        login: Some("tester".to_owned()),
+        remote_repository_id: "42".to_owned(),
+        display_name: "owner/repo".to_owned(),
+        full_path: "owner/repo".to_owned(),
+    };
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let registered = runtime.block_on(sql.register_pull_request_cache(registration)).unwrap();
+    assert_eq!(registered.repository.provider_account_id, registered.account.id);
+    drop(sql);
+    drop(runtime);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["pr", "list", "--repo"])
+        .arg(&fixture.path)
+        .arg("--json")
+        .env("GITVANE_DATA_DIR", data_dir)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.status.code(), Some(0));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["schemaVersion"], 1);
+    assert_eq!(reply["command"], "pr.list");
+    assert_eq!(reply["result"]["providerAccountId"], registered.account.id.as_str());
+    assert_eq!(reply["result"]["returned"], 0);
+    assert!(reply["result"]["items"].is_array());
+}
+
+#[test]
+fn branch_hygiene_classifies_a_real_repository_and_shapes_json() {
+    let fixture = common::repository();
+    let head = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch("topic", &head, false).unwrap();
+    let base = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let population = fixture.repo.branches(Some(git2::BranchType::Local)).unwrap().count();
+    assert!(population > 1);
+    let (exit, reply) = json_in(&fixture.path, ["branch", "hygiene", "--base", &base]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], "branch.hygiene");
+    assert_eq!(reply["schemaVersion"], 1);
+    let entries = reply["result"]["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), population - 1);
+    assert_eq!(entries[0]["branchName"], "topic");
+}

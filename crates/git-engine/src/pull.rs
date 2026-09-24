@@ -17,6 +17,20 @@ const TRACKING_PREFIX: &str = "refs/remotes/";
 const INVALID_UPSTREAM: &str = "pull requires a named remote and a concrete branch upstream";
 const INVALID_UTF8: &str = "pull reference is not UTF-8";
 
+pub fn pull_remote_name(repo_path: &str) -> Result<Option<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let head = repo.head().map_err(|err| git_err(PULL, err))?;
+    if !head.is_branch() {
+        return Ok(None);
+    }
+    let branch_ref = head.name().map_err(|_| validation(INVALID_UTF8))?;
+    match repo.branch_upstream_remote(branch_ref) {
+        Ok(remote) => Ok(Some(remote.as_str().map_err(|_| validation(INVALID_UTF8))?.to_owned())),
+        Err(err) if err.code() == ErrorCode::NotFound => Ok(None),
+        Err(err) => Err(git_err(PULL, err)),
+    }
+}
+
 pub fn pull_branch(
     repo_path: &str,
     request: &PullRequest,

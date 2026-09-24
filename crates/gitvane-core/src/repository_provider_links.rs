@@ -172,6 +172,23 @@ pub fn partition_remote_identities(
     (identities, failures)
 }
 
+pub fn repository_link_discovery(
+    repo_path: &Path,
+    canonical_git_dir: &Path,
+) -> shared_errors::Result<RepositoryLinkDiscovery> {
+    let utf8 = |path: &Path| {
+        path.to_str()
+            .map(str::to_string)
+            .ok_or_else(|| Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
+    };
+    let canonical_git_dir = utf8(canonical_git_dir)?;
+    let repo_path = utf8(repo_path)?;
+    let display_name = repository_display_name(&repo_path)?;
+    let remotes = git_engine::list_remotes(&repo_path)?;
+    let (identities, failures) = partition_remote_identities(&remotes);
+    Ok(RepositoryLinkDiscovery { canonical_git_dir, display_name, identities, failures })
+}
+
 fn now_unix_seconds() -> shared_errors::Result<i64> {
     let elapsed = SystemTime::now()
         .duration_since(UNIX_EPOCH)

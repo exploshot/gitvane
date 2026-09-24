@@ -277,15 +277,11 @@ async fn prepare_repository(
     let login = target.account.login.as_deref().ok_or_else(|| {
         IpcError::from(repository_refused(ReviewRepositoryRejection::CredentialUnavailable))
     })?;
-    let credentials = match &connection.adapter {
-        crate::provider_commands::Adapter::GitHub(adapter) => {
-            adapter.review_repository_credentials(&identity, login).await
-        }
-        crate::provider_commands::Adapter::GitLab(adapter) => {
-            adapter.review_repository_credentials(&identity, login).await
-        }
-    }
-    .map_err(IpcError::from)?;
+    let credentials = connection
+        .adapter
+        .review_repository_credentials(&identity, login)
+        .await
+        .map_err(IpcError::from)?;
     let repository = service.prepare(request, scope, Arc::new(credentials)).await?;
     target.repository_access = Some(Arc::new(repository));
     Ok(())

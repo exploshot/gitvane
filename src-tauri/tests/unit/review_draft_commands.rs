@@ -17,6 +17,8 @@ use gitvane_core::review_drafts::{
     save_review_draft_impl, submit_review_draft_impl, submit_review_draft_within,
     AnchorReconciliationPlan,
 };
+use providers::github::GithubAdapter;
+use providers::gitlab::GitlabAdapter;
 use providers::transport::diagnostics::ConnectionFailure;
 use providers::transport::{HttpResponse, ResponseFuture, TransportFault, TransportResult};
 use shared_types::review_draft_ipc::{

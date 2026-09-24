@@ -32,6 +32,7 @@ pub enum IpcErrorCode {
     ExecutableFileAccessRefused,
     WorkdirFileReplaced,
     Credential,
+    CredentialFileRefused,
     Transport,
     Checkout,
     Commit,
@@ -130,6 +131,7 @@ fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {
             IpcErrorCode::RemoteBranchDeleteRefused
         }
         shared_errors::Error::MissingCredential { .. } => IpcErrorCode::Credential,
+        shared_errors::Error::CredentialFile { .. } => IpcErrorCode::CredentialFileRefused,
         shared_errors::Error::RepositoryUriInvalid { .. } => IpcErrorCode::RepositoryUriInvalid,
         shared_errors::Error::RepositoryEndpointUnsupported { .. } => {
             IpcErrorCode::RepositoryEndpointUnsupported

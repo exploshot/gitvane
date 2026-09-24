@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use gitvane_core::provider_adapter::ReviewSubmission;
 use gitvane_core::review_drafts::{
     apply_review_draft_anchors, compute_anchor_context_hash_in_repository,
     confirm_review_draft_submission_impl, delete_draft_comment_impl, discard_review_draft_impl,
@@ -41,11 +42,7 @@ impl ReviewDraftProvider for ProviderService {
         Box::pin(submit_review_to_provider(
             self,
             repository,
-            number,
-            expected_head,
-            verdict,
-            body,
-            comments,
+            ReviewSubmission { number, expected_head, verdict, body, comments },
         ))
     }
 }

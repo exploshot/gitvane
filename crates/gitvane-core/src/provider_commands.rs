@@ -11,6 +11,32 @@ use shared_errors::Error;
 use shared_types::provider::*;
 
 pub type ProviderFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, Error>> + Send + 'a>>;
+const PROFILE_IDENTITY_CHANGED: &str = "Provider profile identity changed";
+
+pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope, Error> {
+    store::validate_provider_profile(profile)?;
+    let kind = match profile.account.kind {
+        ProviderKind::GitHub => identity::ProviderKind::GitHub,
+        ProviderKind::GitLab => identity::ProviderKind::GitLab,
+    };
+    let deployment = match profile.account.deployment {
+        ProviderDeployment::Cloud => identity::Deployment::Cloud,
+        ProviderDeployment::SelfHosted => identity::Deployment::SelfHosted,
+    };
+    let scope = identity::AccountScope::new(
+        identity::ProviderInstance::new(
+            kind,
+            deployment,
+            InstanceOrigin::parse(&profile.account.api_origin)?,
+            InstanceOrigin::parse(&profile.account.web_origin)?,
+        ),
+        identity::AccountId::new(&profile.account.account_id)?,
+    );
+    if scope.id() != profile.account.connection_id {
+        return Err(Error::Validation { reason: PROFILE_IDENTITY_CHANGED.to_owned() });
+    }
+    Ok(scope)
+}
 
 pub trait ProviderCommandConnection: Send + Sync {
     fn scope(&self) -> &identity::AccountScope;
@@ -124,7 +150,7 @@ pub fn repository_identity(
     ))
 }
 
-fn repository_dto(connection_id: &str, value: domain::RepositorySummary) -> ProviderRepository {
+pub fn repository_dto(connection_id: &str, value: domain::RepositorySummary) -> ProviderRepository {
     ProviderRepository {
         connection_id: connection_id.into(),
         remote_id: value.remote_id.as_str().into(),

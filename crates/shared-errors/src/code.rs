@@ -71,6 +71,7 @@ define_error_codes! {
     Error::ProviderResponse { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,
     Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,
     Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,
+    Error::RepositoryLeaseHandoffRefused => "repository_lease_handoff_refused", Refused,
     Error::AgentLeaseNotFound { .. } => "agent_lease_not_found", NotFound,
     Error::RemoteTransport { .. } => "remote_transport", Transport,
     Error::RemoteProtocol { .. } => "remote_protocol", Transport,

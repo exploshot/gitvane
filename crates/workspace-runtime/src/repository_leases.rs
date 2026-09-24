@@ -9,6 +9,7 @@ use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
+use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::fs::FileExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,6 +25,26 @@ const FRAME: usize = 8192;
 const LOCK_FORMAT: u16 = 1;
 const CONTROL_FORMAT: u16 = 1;
 const FRAME_FORMAT: u16 = 1;
+pub const HANDOFF_FD_ENV: &str = "GITVANE_LEASE_FD";
+pub const HANDOFF_FENCE_ENV: &str = "GITVANE_LEASE_FENCE";
+pub const HANDOFF_COMMON_ENV: &str = "GITVANE_LEASE_COMMON";
+
+pub struct RepositoryLeaseHandoff {
+    descriptor: File,
+    fence: u64,
+    common: PathBuf,
+}
+impl RepositoryLeaseHandoff {
+    pub fn descriptor(&self) -> i32 {
+        self.descriptor.as_raw_fd()
+    }
+    pub fn fence(&self) -> u64 {
+        self.fence
+    }
+    pub fn common(&self) -> &Path {
+        &self.common
+    }
+}
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -214,6 +235,19 @@ pub struct RepositoryLocalLeasePermit {
     control: File,
     instance: String,
     lock_id: Id,
+    inherited: bool,
+}
+impl RepositoryLocalLeasePermit {
+    pub fn handoff(&self) -> LeaseResult<RepositoryLeaseHandoff> {
+        self.backend.validate()?;
+        let descriptor = self.lock.try_clone().map_err(state)?;
+        rustix::io::fcntl_setfd(&descriptor, rustix::io::FdFlags::empty()).map_err(io)?;
+        Ok(RepositoryLeaseHandoff {
+            descriptor,
+            fence: self.grant.record().fence().get(),
+            common: self.backend.common.clone(),
+        })
+    }
 }
 pub struct RepositoryLocalPublicationPermit<'a> {
     permit: &'a RepositoryLocalLeasePermit,
@@ -256,6 +290,9 @@ impl RepositoryLeasePermit for RepositoryLocalLeasePermit {
         Ok(guard)
     }
     fn release(mut self) -> LeaseResult<()> {
+        if self.inherited {
+            return Ok(());
+        }
         if self.backend.validate().is_ok() {
             flock(&self.control, FlockOperation::LockExclusive).map_err(io)?;
             let old = frame(&self.control, &self.instance, self.lock_id)?;
@@ -363,6 +400,7 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
             control,
             instance: state.instance,
             lock_id: state.lock,
+            inherited: false,
         })
     }
     fn inspect(&self, common: &Path) -> LeaseResult<RepositoryLeaseControlRecord> {
@@ -402,6 +440,54 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
         #[cfg(feature = "lease-test-support")]
         self.phase(RepositoryLeaseTestPhase::BeforeBreakUnlock);
         flock(&control, FlockOperation::Unlock).map_err(io)
+    }
+}
+impl RepositoryLocalLeaseBackend {
+    pub fn inherit(
+        &self,
+        descriptor: i32,
+        fence: u64,
+        common: &Path,
+    ) -> LeaseResult<RepositoryLocalLeasePermit> {
+        self.validate()?;
+        if common != self.common || fence == 0 || descriptor < 0 {
+            return Err(LeaseError::AuthorityRefused);
+        }
+        let duplicated = unsafe { libc::fcntl(descriptor, libc::F_DUPFD_CLOEXEC, 0) };
+        if duplicated < 0 {
+            return Err(LeaseError::AuthorityRefused);
+        }
+        let lock = unsafe { File::from_raw_fd(duplicated) };
+        let (independent, state) = existing_lock(self)?;
+        if id(&lock)? != id(&independent)? {
+            return Err(LeaseError::AuthorityRefused);
+        }
+        match flock(&independent, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => {
+                flock(&independent, FlockOperation::Unlock).map_err(io)?;
+                return Err(LeaseError::Fenced);
+            }
+            Err(error) if error == Errno::WOULDBLOCK => {}
+            Err(error) => return Err(io(error)),
+        }
+        flock(&lock, FlockOperation::NonBlockingLockExclusive)
+            .map_err(|_| LeaseError::AuthorityRefused)?;
+        let control = existing_control(self)?;
+        established(&independent, &state, &control)?;
+        let record = frame(&control, &state.instance, state.lock)?.record;
+        if record.status() != RepositoryLeaseStatus::Active || record.fence().get() != fence {
+            return Err(LeaseError::Fenced);
+        }
+        let grant = RepositoryLeaseGrant::new(self.common.clone(), record)?;
+        Ok(RepositoryLocalLeasePermit {
+            backend: self.copy(),
+            grant,
+            lock,
+            control,
+            instance: state.instance,
+            lock_id: state.lock,
+            inherited: true,
+        })
     }
 }
 fn lock_state(

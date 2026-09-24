@@ -1,5 +1,7 @@
 use crate::lease_gate::{map_lease_error, repository_lease_request};
-use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
+use crate::repository_leases::{
+    RepositoryLeaseHandoff, RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit,
+};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use agents::{
     RepositoryLeaseBackend, RepositoryLeaseControlRecord, RepositoryLeaseGrant,
@@ -38,6 +40,10 @@ pub struct RepositoryLeaseHold {
 impl RepositoryLeaseHold {
     pub fn view(&self) -> &RepositoryLeaseView {
         &self.view
+    }
+
+    pub fn handoff(&self) -> Result<RepositoryLeaseHandoff, Error> {
+        self.permit.handoff().map_err(|error| map_lease_error(&self.admission, error))
     }
 
     pub fn release(self) -> Result<(), Error> {

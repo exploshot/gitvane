@@ -3,11 +3,12 @@ use std::path::PathBuf;
 
 use shared_errors::{DispatchPhase, Error, ErrorClass, ERROR_CODES};
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 88;
+const EXPECTED_ERROR_CODE_COUNT: usize = 89;
 const EXPECTED_CLASS_COUNT: usize = 8;
 
 #[test]
 fn error_codes_are_unique_and_cover_every_variant() {
+    assert!(ERROR_CODES.len() >= ErrorClass::ALL.len());
     assert_eq!(ERROR_CODES.len(), EXPECTED_ERROR_CODE_COUNT);
     let unique: HashSet<&str> = ERROR_CODES.iter().copied().collect();
     assert_eq!(unique.len(), ERROR_CODES.len());
@@ -42,6 +43,11 @@ fn representative_variants_carry_their_code_and_class() {
             },
             "worktree_occupied_by_agent",
             ErrorClass::Busy,
+        ),
+        (
+            Error::RepositoryLeaseHandoffRefused,
+            "repository_lease_handoff_refused",
+            ErrorClass::Refused,
         ),
         (
             Error::Authentication { host: "h".into(), username: None },

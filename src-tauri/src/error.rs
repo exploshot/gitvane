@@ -96,6 +96,7 @@ fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {
             IpcErrorCode::WorktreeOccupiedByAgent
         }
         shared_errors::Error::AgentLeaseNotFound { .. } => IpcErrorCode::AgentLeaseNotFound,
+        shared_errors::Error::RepositoryLeaseHandoffRefused => IpcErrorCode::Unknown,
         shared_errors::Error::RemoteTransport { .. } => IpcErrorCode::Transport,
         shared_errors::Error::RemoteProtocol { .. } => IpcErrorCode::RemoteProtocol,
         shared_errors::Error::RemoteClone { .. } => IpcErrorCode::RemoteClone,

@@ -1098,6 +1098,24 @@ impl ProviderService {
     }
 
     async fn connect(&self, request: ProviderConnectRequest) -> Result<ProviderAccountView, Error> {
+        let config = TransportConfig {
+            proxy: request.proxy.clone(),
+            trusted_root_pem: request
+                .trusted_root_pem
+                .iter()
+                .map(|pem| pem.as_bytes().to_vec())
+                .collect(),
+            ..TransportConfig::default()
+        };
+        let transport: Arc<dyn HttpTransport> = Arc::new(ReqwestTransport::new(config)?);
+        self.connect_with_transport(request, transport).await
+    }
+
+    async fn connect_with_transport(
+        &self,
+        request: ProviderConnectRequest,
+        transport: Arc<dyn HttpTransport>,
+    ) -> Result<ProviderAccountView, Error> {
         let kind = match request.kind {
             ProviderKind::GitHub => identity::ProviderKind::GitHub,
             ProviderKind::GitLab => identity::ProviderKind::GitLab,
@@ -1121,16 +1139,6 @@ impl ProviderService {
         };
         let token = ApiToken::from_secret(request.token.into_bytes())?;
         let credential = BoundCredential::new(scope, api, scheme, token)?;
-        let config = TransportConfig {
-            proxy: request.proxy.clone(),
-            trusted_root_pem: request
-                .trusted_root_pem
-                .iter()
-                .map(|pem| pem.as_bytes().to_vec())
-                .collect(),
-            ..TransportConfig::default()
-        };
-        let transport = Arc::new(ReqwestTransport::new(config)?);
         let (client, login) = ApiClient::new(credential, transport)?.authenticate().await?;
         let adapter = match kind {
             identity::ProviderKind::GitHub => Adapter::GitHub(GithubAdapter::new(client)?),
@@ -1213,6 +1221,16 @@ impl ProviderService {
         &self,
         completion: SignInCompletion,
     ) -> Result<ProviderAccountView, Error> {
+        let transport: Arc<dyn HttpTransport> =
+            Arc::new(ReqwestTransport::new(TransportConfig::default())?);
+        self.connect_oauth_with_transport(completion, transport).await
+    }
+
+    async fn connect_oauth_with_transport(
+        &self,
+        completion: SignInCompletion,
+        transport: Arc<dyn HttpTransport>,
+    ) -> Result<ProviderAccountView, Error> {
         let kind = completion.kind;
         let api = InstanceOrigin::parse(api_origin(kind))?;
         let web = InstanceOrigin::parse(web_origin(kind))?;
@@ -1224,8 +1242,6 @@ impl ProviderService {
         );
         let token = completion.token.access.to_api_token()?;
         let credential = BoundCredential::new(pending, api, AuthScheme::Bearer, token)?;
-        let transport: Arc<dyn HttpTransport> =
-            Arc::new(ReqwestTransport::new(TransportConfig::default())?);
         let (client, login) =
             ApiClient::new(credential, Arc::clone(&transport))?.authenticate().await?;
         let scope = client.scope().clone();

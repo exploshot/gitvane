@@ -28,6 +28,8 @@ use gitvane_core::repository_provider_links::{
 };
 
 const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
+const LOCAL_REPOSITORY_NOT_FOUND: &str = "local repository is not recorded";
+const LOCAL_REPOSITORY_NOT_ADMITTED: &str = "local repository has no admitted worktree";
 
 #[tauri::command]
 #[specta::specta]
@@ -66,6 +68,33 @@ pub async fn resolve_local_repository_for_provider_remote(
         providers::parse_remote_repository_identity(&remote_url).map_err(IpcError::from)?;
     let host = store::ProviderHost::parse(identity.host()).map_err(IpcError::from)?;
     resolve_reverse_link(store.inner(), host, identity.full_path()).await.map_err(IpcError::from)
+}
+
+pub async fn resolve_local_repository_id_impl(
+    store: &store::SqlStore,
+    local_repository_id: String,
+) -> Result<String, IpcError> {
+    let id = store::RecordId::parse(&local_repository_id).map_err(IpcError::from)?;
+    let repository = store
+        .find_repository(id)
+        .await
+        .map_err(IpcError::from)?
+        .ok_or_else(|| IpcError::not_found(LOCAL_REPOSITORY_NOT_FOUND))?;
+    let root =
+        admitted_worktree_for_common_directory(Path::new(repository.canonical_git_dir.as_str()))
+            .map_err(|_| IpcError::not_found(LOCAL_REPOSITORY_NOT_ADMITTED))?;
+    root.to_str().map(str::to_string).ok_or_else(|| {
+        IpcError::from(Error::Validation { reason: NON_UTF8_REPOSITORY_PATH.to_string() })
+    })
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn resolve_local_repository_id(
+    local_repository_id: String,
+    store: State<'_, Arc<store::SqlStore>>,
+) -> Result<String, IpcError> {
+    resolve_local_repository_id_impl(store.inner(), local_repository_id).await
 }
 
 async fn snapshot_remote_branch_review(

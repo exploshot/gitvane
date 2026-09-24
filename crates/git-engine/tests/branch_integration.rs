@@ -236,7 +236,7 @@ fn merge_conflict_keeps_index_for_the_existing_conflict_surface() {
     assert_eq!(paths, vec![FILE]);
     assert_eq!(tip(&fixture.repository, MAIN), main);
     let conflicts = git_engine::get_merge_conflicts(fixture.path()).expect("conflict surface");
-    assert!(conflicts.len() >= 1);
+    assert!(!conflicts.is_empty());
     assert_eq!(conflicts.len(), paths.len());
     let request = fixture.request(MAIN, main, BranchIntegrationOperation::Merge);
     let unresolved =
@@ -397,7 +397,7 @@ fn rebase_conflict_uses_registered_sequencer_for_resolution() {
     else {
         panic!("expected retained rebase conflict")
     };
-    assert!(paths.len() >= 1);
+    assert!(!paths.is_empty());
     assert_eq!(paths, vec![FILE]);
     let sessions = git_engine::list_branch_integration_sessions(fixture.path())
         .expect("recover rebase after restart");

@@ -97,6 +97,23 @@ async fn configured_agent_without_ssh_auth_sock_refuses_startup() {
     assert_startup_refused(spawn(root.path()), "SSH_AUTH_SOCK is absent or differs").await;
 }
 #[tokio::test]
+async fn configured_agent_with_matching_ssh_auth_sock_starts() {
+    let root = setup();
+    let _listener = configure_host_agent(root.path());
+    let socket = root.path().canonicalize().unwrap().join("host-agent.sock");
+    let mut daemon = spawn_with_agent(root.path(), Some(&socket));
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+}
+#[tokio::test]
 async fn configured_agent_with_mismatched_ssh_auth_sock_refuses_startup() {
     let root = setup();
     let _listener = configure_host_agent(root.path());

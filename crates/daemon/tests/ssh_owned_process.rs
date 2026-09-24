@@ -218,6 +218,7 @@ impl Fixture {
     fn launcher(&self) -> SshDaemonLauncher {
         let hosts = self.root.join("known_hosts");
         fs::write(&hosts, b"fixture host-key population\n").unwrap();
+        fs::write(self.root.join("shim-home"), self.root.join("home").to_str().unwrap()).unwrap();
         SshDaemonLauncher::start(
             SshLauncherConfig {
                 ssh_binary: PathBuf::from(SSH_SHIM),

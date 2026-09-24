@@ -3,6 +3,8 @@ use std::collections::HashMap;
 use shared_errors::{Error, Result};
 use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow};
 
+type LayoutBatch = (Vec<GraphLayoutRow>, Vec<(u64, GraphLayoutEdge)>);
+
 #[derive(Default)]
 pub struct IncrementalGraphLayout {
     lanes: Vec<Option<String>>,
@@ -52,7 +54,7 @@ impl IncrementalGraphLayout {
         start: u64,
         nodes: &[CommitNode],
         contains: &dyn Fn(&str) -> Result<bool>,
-    ) -> Result<(Vec<GraphLayoutRow>, Vec<(u64, GraphLayoutEdge)>)> {
+    ) -> Result<LayoutBatch> {
         self.push_inputs(start, nodes, contains)
     }
 
@@ -61,7 +63,7 @@ impl IncrementalGraphLayout {
         start: u64,
         nodes: &[(String, Vec<String>)],
         contains: &dyn Fn(&str) -> Result<bool>,
-    ) -> Result<(Vec<GraphLayoutRow>, Vec<(u64, GraphLayoutEdge)>)> {
+    ) -> Result<LayoutBatch> {
         self.push_inputs(start, nodes, contains)
     }
 
@@ -70,7 +72,7 @@ impl IncrementalGraphLayout {
         start: u64,
         nodes: &[N],
         contains: &dyn Fn(&str) -> Result<bool>,
-    ) -> Result<(Vec<GraphLayoutRow>, Vec<(u64, GraphLayoutEdge)>)> {
+    ) -> Result<LayoutBatch> {
         let first = usize::try_from(start).map_err(|_| invalid("history layout row overflows"))?;
         if first != self.next_row {
             return Err(invalid("history layout batch is out of order"));

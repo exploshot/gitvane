@@ -12,7 +12,7 @@ use dispatch::{
 use shared_types::{
     AccountRegistry, AgentWorktreeLease, AppSettings, ApplicationIdentity, BranchCreateRequest,
     BranchDeleteRequest, BranchRef, BranchRenameRequest, BranchUpstreamRequest, CheckoutOutcome,
-    CheckoutRequest, CommitGraph, CommitIdentity, CommitNode, CommitOutcome, CommitRange,
+    CheckoutRequest, CommitGraph, CommitIdentity, CommitOutcome, CommitRange,
     CommitRequest, ConflictResolution, DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest,
     DestructiveOperation, DiffContextRequest, DiffFile, DiffFileStats, DiffFileSummary, DiffLine,
     DiffTarget, FetchOutcome, FetchRequest, GraphPage, GraphPageRequest, GraphSeedFilter,

@@ -1,4 +1,4 @@
-use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, TableHandle};
+use redb::{Database, ReadableTableMetadata, TableDefinition, TableHandle};
 
 const V13: u32 = 13;
 const V14: u32 = 14;

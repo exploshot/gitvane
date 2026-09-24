@@ -36,7 +36,9 @@ const CHOKEPOINTS: [&str; 10] = [
 const ENDPOINT_DISPATCH_MODULE: &str = "src/ipc/dispatch.rs";
 const STACK_COMMANDS_MODULE: &str = "src/stack_commands.rs";
 const STACK_SUBMISSION_MODULE: &str = "src/stack_submission.rs";
-const STACK_MUTATION_SUBMISSION: &str = "run_mutation_job";
+const STACK_MUTATION_SUBMISSION: &str = "run_mutation";
+const STACK_MUTATION_RUNTIME_MODULE: &str = "../crates/workspace-runtime/src/stack_mutation.rs";
+const STACK_MUTATION_RUNTIME_ENTRY: &str = "execute_guarded_stack_mutation";
 const STACK_MUTATION_INTERRUPTION_BINDING: &str = "interruption";
 const STACK_MUTATION_HELPER: &str = "run_repository_stack_mutation";
 const RESUMABLE_STACK_MUTATION_HELPER: &str = "run_resumable_repository_stack_mutation";
@@ -3957,21 +3959,41 @@ fn stack_mutation_dispatch_retains_admission_and_exclusive_queue_fences() {
         .expect("stack mutation dispatch helper");
     let calls = history_call_names(&helper.block);
     for required in
-        ["identity_on", "reserve_local", "repository_scope_handle", STACK_MUTATION_SUBMISSION]
+        ["identity_on", "reserve_local", "repository_scope_handle", STACK_MUTATION_RUNTIME_ENTRY]
     {
         assert!(calls.contains(required), "missing stack dispatch fence {required}");
     }
+    let carries_interruption = |function: &syn::ItemFn| {
+        function.sig.inputs.iter().any(|input| {
+            matches!(
+                input,
+                syn::FnArg::Typed(typed)
+                    if matches!(typed.pat.as_ref(), syn::Pat::Ident(name)
+                        if name.ident == STACK_MUTATION_INTERRUPTION_BINDING)
+            )
+        })
+    };
     assert!(
-        !calls.contains("run"),
-        "the stack lane must submit through the interruption-carrying entry point"
-    );
-    assert!(
-        helper.sig.inputs.iter().any(|input| matches!(
-            input,
-            syn::FnArg::Typed(typed)
-                if matches!(typed.pat.as_ref(), syn::Pat::Ident(name) if name.ident == "interruption")
-        )),
+        carries_interruption(helper),
         "the stack dispatch helper must carry the interruption property of its job"
+    );
+    let runtime = parse(STACK_MUTATION_RUNTIME_MODULE);
+    let entry = runtime
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Fn(function) if function.sig.ident == STACK_MUTATION_RUNTIME_ENTRY => {
+                Some(function)
+            }
+            _ => None,
+        })
+        .expect("shared stack mutation runtime entry");
+    assert!(carries_interruption(entry), "the runtime entry must carry the interruption property");
+    let entry_calls = history_call_names(&entry.block);
+    assert!(entry_calls.contains(STACK_MUTATION_SUBMISSION), "missing stack mutation submission");
+    assert!(
+        !entry_calls.contains("run"),
+        "the stack lane must submit through the interruption-carrying entry point"
     );
     #[derive(Default)]
     struct MutationClosure(Vec<Block>);
@@ -3995,7 +4017,7 @@ fn stack_mutation_dispatch_retains_admission_and_exclusive_queue_fences() {
         }
     }
     let mut closures = MutationClosure::default();
-    closures.visit_block(&helper.block);
+    closures.visit_block(&entry.block);
     assert_eq!(closures.0.len(), 1);
     let statements: Vec<_> = closures.0[0]
         .stmts

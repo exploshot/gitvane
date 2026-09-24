@@ -17,7 +17,7 @@ const props = withDefaults(defineProps<{ initialBody?: string; saving?: boolean;
   contextPath: null,
   statusLabel: null,
 })
-const emit = defineEmits<{ save: [body: string]; cancel: [] }>()
+const emit = defineEmits<{ save: [body: string]; cancel: []; 'update:body': [body: string] }>()
 
 const body = ref(props.initialBody)
 const mode = ref<'write' | 'preview'>('write')
@@ -31,13 +31,22 @@ const canSubmit = computed(() => !props.saving && !props.disabled && body.value.
 
 watch(() => props.initialBody, (value) => { body.value = value })
 
+function setBody(value: string): void {
+  body.value = value
+  emit('update:body', value)
+}
+
+function onBodyInput(event: Event): void {
+  if (event.target instanceof HTMLTextAreaElement) setBody(event.target.value)
+}
+
 function applyToolbarAction(action: (typeof MARKDOWN_TOOLBAR_ACTIONS)[number]): void {
   const element = textarea.value
   if (element === null) return
   const start = element.selectionStart
   const end = element.selectionEnd
   const selected = body.value.slice(start, end) || action.placeholder
-  body.value = `${body.value.slice(0, start)}${action.prefix}${selected}${action.suffix}${body.value.slice(end)}`
+  setBody(`${body.value.slice(0, start)}${action.prefix}${selected}${action.suffix}${body.value.slice(end)}`)
   void nextTick(() => {
     element.focus()
     const cursor = start + action.prefix.length
@@ -88,7 +97,7 @@ defineExpose({ focus: () => textarea.value?.focus() })
           {{ action.label.charAt(0) }}
         </button>
       </div>
-      <textarea v-if="inline || mode === 'write'" ref="textarea" v-model="body" class="rv-composer-input" :class="{ 'rv-composer-input--inline': inline }" rows="4" :placeholder="copy.placeholder" :disabled="saving || disabled" />
+      <textarea v-if="inline || mode === 'write'" ref="textarea" :value="body" class="rv-composer-input" :class="{ 'rv-composer-input--inline': inline }" rows="4" :placeholder="copy.placeholder" :disabled="saving || disabled" @input="onBodyInput" />
       <div v-else-if="!inline" class="rv-composer-preview" v-html="preview.length ? preview : `<p>${copy.emptyPreview}</p>`" />
       <p v-if="disabled && disabledReason" class="rv-composer-error">{{ disabledReason }}</p>
       <footer class="rv-composer-actions">

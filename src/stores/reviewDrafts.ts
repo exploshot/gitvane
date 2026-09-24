@@ -129,8 +129,23 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
   state: () => ({
     records: {} as Record<string, ReviewDraftTabState>,
     timers: {} as Record<string, ReturnType<typeof setTimeout> | undefined>,
+    composerBodies: {} as Record<string, Record<string, string>>,
   }),
   actions: {
+    composerBody(id: string, baseOid: string, headOid: string, path: string, side: DiffSide, line: number): string {
+      return this.composerBodies[id]?.[JSON.stringify([baseOid, headOid, path, side, line])] ?? ''
+    },
+    setComposerBody(id: string, baseOid: string, headOid: string, path: string, side: DiffSide, line: number, body: string): void {
+      if (this.records[id] === undefined) return
+      const key = JSON.stringify([baseOid, headOid, path, side, line])
+      if (body.length === 0) {
+        delete this.composerBodies[id]?.[key]
+        return
+      }
+      const bodies = this.composerBodies[id] ?? {}
+      bodies[key] = body
+      this.composerBodies[id] = bodies
+    },
     // see NGG-341/NGG-232: durable persistence needs both a resolved local
     // repository and a resolved pull request record; either missing means
     // this tab's drafts are session-only.
@@ -178,6 +193,7 @@ export const useReviewDraftsStore = defineStore('reviewDrafts', {
       // timer, instead of dropping the user's last edit on tab close.
       if (timer !== undefined || record?.syncState === 'error') await this.saveDraftNow(id)
       delete this.records[id]
+      delete this.composerBodies[id]
     },
     ensureDraft(id: string, baseOid: string, headOid: string): ReviewDraftDto | null {
       const record = this.records[id]

@@ -310,10 +310,13 @@ const minimapNodes = computed<readonly ReviewCanvasMinimapNode[]>(() => layout.v
 })))
 const minimapVisible = computed(() => layout.value.nodes.length >= REVIEW_CANVAS_MINIMAP.minNodes)
 
+const panStyle = computed(() => ({
+  transform: `translate3d(${viewport.offset.value.x}px, ${viewport.offset.value.y}px, 0)`,
+}))
 const stageStyle = computed(() => ({
   width: `${layout.value.width}px`,
   height: `${layout.value.height}px`,
-  transform: `translate3d(${viewport.offset.value.x}px, ${viewport.offset.value.y}px, 0) scale(${viewport.zoom.value})`,
+  zoom: viewport.zoom.value,
 }))
 
 function nodeStyle(node: ReviewCanvasNode): Record<string, string> {
@@ -782,6 +785,7 @@ defineExpose({
         </GcButton>
       </div>
       <template v-else>
+        <div class="review-canvas-pan" :style="panStyle">
         <div
           class="review-canvas-stage"
           :class="{ panning: viewport.isPanning.value, simplified }"
@@ -955,6 +959,7 @@ defineExpose({
             />
           </div>
         </div>
+        </div>
         <div class="review-canvas-overlay">
           <div
             class="review-canvas-zoom"
@@ -1055,12 +1060,12 @@ defineExpose({
   background-size: var(--gc-review-canvas-grid-size) var(--gc-review-canvas-grid-size);
   touch-action: none;
 }
-.review-canvas-stage {
+.review-canvas-pan {
   position: absolute;
   inset: 0 auto auto 0;
-  transform-origin: 0 0;
   will-change: transform;
 }
+.review-canvas-stage { position: relative; }
 .review-canvas-stage.panning { cursor: grabbing; }
 .review-canvas-overlay {
   position: absolute;

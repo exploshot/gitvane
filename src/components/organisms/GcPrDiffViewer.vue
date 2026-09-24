@@ -70,7 +70,9 @@ const {
   commentsFor,
   publishedThreadFor,
   lineHasExpandedContent,
-  closeComposer,
+  discardComposer,
+  composerBody,
+  setComposerBody,
   openReply,
   closeReply,
   saveActiveComposerComment: saveActiveLineComment,
@@ -672,6 +674,7 @@ function downloadPatch(): void {
                           v-if="activeComposerMatches(line)"
                           :ref="setLineComposerRef"
                           inline
+                          :initial-body="composerBody(selectedFile.path, line)"
                           :context-label="commentLineLabel(line)"
                           :context-path="selectedFile.path"
                           :status-label="draftsSaving ? draftCopy.saving : (draftRecord?.syncState === 'saved' ? draftCopy.saved : undefined)"
@@ -680,7 +683,8 @@ function downloadPatch(): void {
                           :disabled="commentActionsDisabled"
                           :disabled-reason="commentActionTitle()"
                           @save="saveActiveLineComment"
-                          @cancel="closeComposer"
+                          @update:body="setComposerBody(selectedFile.path, line, $event)"
+                          @cancel="discardComposer"
                         />
                         <p
                           v-if="actionError && (activeComposerMatches(line) || replyingKey === lineKey(line))"

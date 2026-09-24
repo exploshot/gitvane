@@ -4,7 +4,9 @@ use shared_errors::{Error, Result};
 use crate::sql::db_models::{DbNewProviderRepository, DbProviderRepository};
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::PROVIDER_REPOSITORY_LIST_LIMIT;
-use crate::sql::records::{ProviderRepositoryListing, ProviderRepositoryRecord};
+use crate::sql::records::{
+    fold_repository_full_path, ProviderRepositoryListing, ProviderRepositoryRecord,
+};
 use crate::sql::tables::PROVIDER_REPOSITORY_TABLE;
 use crate::sql::types::RecordId;
 
@@ -12,6 +14,8 @@ const UPSERT_OPERATION: &str = "provider_repository_upsert";
 const LIST_OPERATION: &str = "provider_repository_list";
 const FIND_OPERATION: &str = "provider_repository_find";
 const FIND_BY_FULL_PATH_OPERATION: &str = "provider_repository_find_by_full_path";
+const FIND_BY_ACCOUNTS_AND_FULL_PATH_OPERATION: &str =
+    "provider_repository_find_by_accounts_and_full_path";
 const KEY_OWNED_ELSEWHERE: &str =
     "provider repository natural key is already recorded against another record";
 const FULL_PATH_OWNED_ELSEWHERE: &str =
@@ -27,6 +31,10 @@ impl ProviderRepositoryRepository {
     ) -> Result<()> {
         use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
 
+        let record = &ProviderRepositoryRecord {
+            full_path: fold_repository_full_path(&record.full_path),
+            ..record.clone()
+        };
         record.validated()?;
         let owner: Option<RecordId> = provider_repository_dsl::provider_repository
             .filter(provider_repository_dsl::provider_account_id.eq(&record.provider_account_id))
@@ -120,7 +128,7 @@ impl ProviderRepositoryRepository {
 
         let row: Option<DbProviderRepository> = provider_repository_dsl::provider_repository
             .filter(provider_repository_dsl::provider_account_id.eq(provider_account_id))
-            .filter(provider_repository_dsl::full_path.eq(full_path))
+            .filter(provider_repository_dsl::full_path.eq(fold_repository_full_path(full_path)))
             .select(DbProviderRepository::as_select())
             .first(conn)
             .optional()
@@ -128,6 +136,31 @@ impl ProviderRepositoryRepository {
                 map_backend_error(FIND_BY_FULL_PATH_OPERATION, PROVIDER_REPOSITORY_TABLE, error)
             })?;
         Ok(row.map(DbProviderRepository::into_record))
+    }
+
+    pub(crate) fn find_by_accounts_and_full_path(
+        conn: &mut SqliteConnection,
+        provider_account_ids: &[RecordId],
+        full_path: &str,
+    ) -> Result<Vec<ProviderRepositoryRecord>> {
+        use crate::sql::schema::provider_repository::dsl as provider_repository_dsl;
+
+        if provider_account_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let rows: Vec<DbProviderRepository> = provider_repository_dsl::provider_repository
+            .filter(provider_repository_dsl::provider_account_id.eq_any(provider_account_ids))
+            .filter(provider_repository_dsl::full_path.eq(fold_repository_full_path(full_path)))
+            .select(DbProviderRepository::as_select())
+            .load(conn)
+            .map_err(|error| {
+                map_backend_error(
+                    FIND_BY_ACCOUNTS_AND_FULL_PATH_OPERATION,
+                    PROVIDER_REPOSITORY_TABLE,
+                    error,
+                )
+            })?;
+        Ok(rows.into_iter().map(DbProviderRepository::into_record).collect())
     }
 
     pub(crate) fn find(

@@ -21,6 +21,7 @@ const SECOND_ACCOUNT_CREDENTIAL: &str = "keychain:github.com/ngg-second";
 const HEAD_SEED: &str = "aa";
 const FIRST_REPOSITORY_REMOTE_ID: &str = "repo-1";
 const FIRST_REPOSITORY_FULL_PATH: &str = "exploshot/ngg";
+const MIXED_FIRST_REPOSITORY_FULL_PATH: &str = "ExploShot/NGG";
 const SECOND_REPOSITORY_REMOTE_ID: &str = "repo-2";
 const SECOND_REPOSITORY_FULL_PATH: &str = "exploshot/second";
 const SECOND_ACCOUNT_REPOSITORY_REMOTE_ID: &str = "repo-3";
@@ -631,6 +632,7 @@ fn a_full_path_still_owned_by_another_remote_skips_only_that_item() {
 
     let recreated = Item {
         repository_remote_id: RECREATED_REPOSITORY_REMOTE_ID,
+        repository_full_path: MIXED_FIRST_REPOSITORY_FULL_PATH,
         ..open_item("pr-recreated", 1, 200)
     };
     let unrelated = Item {

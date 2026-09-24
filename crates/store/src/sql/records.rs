@@ -208,6 +208,10 @@ impl ProviderRepositoryRecord {
     }
 }
 
+pub(crate) fn fold_repository_full_path(full_path: &str) -> String {
+    full_path.to_ascii_lowercase()
+}
+
 pub(crate) fn validate_labels(labels: &[String]) -> Result<()> {
     if labels.len() > MAX_PULL_REQUEST_LABELS {
         return Err(Error::Validation {

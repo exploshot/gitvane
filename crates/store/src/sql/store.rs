@@ -400,6 +400,44 @@ pub fn find_provider_repository_by_full_path(
     )
 }
 
+pub fn find_provider_repositories_by_accounts_and_full_path(
+    connection: &mut SqliteConnection,
+    provider_account_ids: &[RecordId],
+    full_path: &str,
+) -> Result<Vec<ProviderRepositoryRecord>> {
+    ProviderRepositoryRepository::find_by_accounts_and_full_path(
+        connection,
+        provider_account_ids,
+        full_path,
+    )
+}
+
+pub fn find_linked_repositories_by_accounts_and_full_path(
+    connection: &mut SqliteConnection,
+    provider_account_ids: &[RecordId],
+    full_path: &str,
+) -> Result<Vec<(ProviderRepositoryRecord, RepositoryProviderLinkRecord, Option<RepositoryRecord>)>>
+{
+    let provider_repositories = find_provider_repositories_by_accounts_and_full_path(
+        connection,
+        provider_account_ids,
+        full_path,
+    )?;
+    let mut linked = Vec::new();
+    for provider_repository in provider_repositories {
+        let Some(link) = find_repository_provider_link_by_provider_repository(
+            connection,
+            &provider_repository.id,
+        )?
+        else {
+            continue;
+        };
+        let local_repository = find_repository(connection, &link.local_repository_id)?;
+        linked.push((provider_repository, link, local_repository));
+    }
+    Ok(linked)
+}
+
 pub fn find_provider_repository_by_remote_id(
     connection: &mut SqliteConnection,
     provider_account_id: &RecordId,

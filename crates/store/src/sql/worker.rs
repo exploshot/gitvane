@@ -553,6 +553,38 @@ impl SqlStore {
         .await
     }
 
+    pub async fn find_provider_repositories_by_accounts_and_full_path(
+        &self,
+        provider_account_ids: Vec<RecordId>,
+        full_path: String,
+    ) -> Result<Vec<ProviderRepositoryRecord>> {
+        self.call(move |connection| {
+            store::find_provider_repositories_by_accounts_and_full_path(
+                connection,
+                &provider_account_ids,
+                &full_path,
+            )
+        })
+        .await
+    }
+
+    pub async fn find_linked_repositories_by_accounts_and_full_path(
+        &self,
+        provider_account_ids: Vec<RecordId>,
+        full_path: String,
+    ) -> Result<
+        Vec<(ProviderRepositoryRecord, RepositoryProviderLinkRecord, Option<RepositoryRecord>)>,
+    > {
+        self.call(move |connection| {
+            store::find_linked_repositories_by_accounts_and_full_path(
+                connection,
+                &provider_account_ids,
+                &full_path,
+            )
+        })
+        .await
+    }
+
     pub async fn find_provider_repository_by_remote_id(
         &self,
         provider_account_id: RecordId,

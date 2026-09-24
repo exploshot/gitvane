@@ -452,7 +452,10 @@ fn path_owned_by_other_remote(
 ) -> std::result::Result<bool, SqlTransactionError> {
     let owners: i64 = repository_dsl::provider_repository
         .filter(repository_dsl::provider_account_id.eq(provider_account_id))
-        .filter(repository_dsl::full_path.eq(&item.repository_full_path))
+        .filter(
+            repository_dsl::full_path
+                .eq(crate::sql::records::fold_repository_full_path(&item.repository_full_path)),
+        )
         .filter(repository_dsl::remote_repository_id.ne(&item.repository_remote_id))
         .count()
         .get_result(conn)

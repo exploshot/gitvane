@@ -30,6 +30,7 @@ use tempfile::TempDir;
 const GITHUB_HOST: &str = "github.com";
 const GITLAB_HOST: &str = "gitlab.com";
 const REPO_FULL_PATH: &str = "exploshot/gitvane";
+const MIXED_REPO_FULL_PATH: &str = "ExploShot/GitVane";
 const OTHER_FULL_PATH: &str = "exploshot/other-repo";
 const FOLDED_FULL_PATH: &str = "gitlab/exploshot/gitvane";
 const CLONE_NAME: &str = "gitvane";
@@ -49,6 +50,7 @@ const FIXTURE_AUTHOR: &str = "fixture";
 const FIXTURE_EMAIL: &str = "fixture@example.invalid";
 const FIXTURE_COMMIT_MESSAGE: &str = "fixture";
 const ANCHOR_DIGEST_LEN: usize = 64;
+const MANY_ACCOUNT_COUNT: usize = 64;
 
 fn reported(reason: &str) -> String {
     Error::Validation { reason: reason.to_string() }.to_string()
@@ -262,6 +264,82 @@ async fn resolve_forward_link_matches_single_connected_account_and_persists() {
         .expect("repository lookup")
         .expect("repository row persisted by forward resolution");
     assert_eq!(persisted.canonical_git_dir.as_str(), clone.canonical_git_dir);
+}
+
+#[tokio::test]
+async fn resolve_links_fold_repository_path_case_in_both_directions() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let scope = github_cloud_scope(GITHUB_ACCOUNT_ID);
+    let registered = register_through_pull_request_cache(
+        &store,
+        &scope,
+        REPO_REMOTE_NUMBER,
+        MIXED_REPO_FULL_PATH,
+    )
+    .await;
+    assert_eq!(registered.repository.full_path, REPO_FULL_PATH);
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, MIXED_REPO_FULL_PATH)]);
+    let forward = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+    match forward.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.provider_account_id, registered.account.id.as_str());
+        }
+        other => panic!("expected mixed-case path to resolve, got {other:?}"),
+    }
+
+    let reverse =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), MIXED_REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+    match reverse {
+        ReverseRepositoryLinkResolution::Resolved { repo_path } => {
+            assert_eq!(repo_path, clone.canonical_git_dir);
+        }
+        other => panic!("expected mixed-case reverse path to resolve, got {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn resolve_forward_link_narrows_many_accounts_to_the_cached_owner() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    let mut cached_owner = None;
+    for index in 0..MANY_ACCOUNT_COUNT {
+        let account = seed_provider_account(&store, GITHUB_HOST, &index.to_string()).await;
+        if index + 1 == MANY_ACCOUNT_COUNT {
+            cache_provider_repository(&store, account.clone(), REPO_REMOTE_NUMBER, REPO_FULL_PATH)
+                .await;
+            cached_owner = Some(account);
+        }
+    }
+    let accounts = store
+        .find_provider_accounts_by_host(provider_host(GITHUB_HOST))
+        .await
+        .expect("provider accounts listed");
+    assert_eq!(accounts.len(), MANY_ACCOUNT_COUNT, "all candidate accounts must exist");
+    let cached_owner = cached_owner.expect("the loop must seed one cached owner");
+
+    let discovery = discovery_for(&clone, vec![(GITHUB_HOST, REPO_FULL_PATH)]);
+    let outcome = resolve_forward_link(&store, discovery).await.expect("forward resolution");
+    match outcome.resolution {
+        ForwardRepositoryLinkResolution::Resolved { repository } => {
+            assert_eq!(repository.provider_account_id, cached_owner.as_str());
+        }
+        other => panic!("expected cached owner after many candidates, got {other:?}"),
+    }
+
+    let reverse =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+    match reverse {
+        ReverseRepositoryLinkResolution::Resolved { repo_path } => {
+            assert_eq!(repo_path, clone.canonical_git_dir);
+        }
+        other => panic!("expected linked owner after many candidates, got {other:?}"),
+    }
 }
 
 // see NGG-344: M5 containment - a single candidate with no cached

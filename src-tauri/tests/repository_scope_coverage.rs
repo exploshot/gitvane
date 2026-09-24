@@ -1614,6 +1614,81 @@ fn provider_link_sql_write_is_declared_after_git_read_dispatch() {
 }
 
 #[test]
+fn provider_link_path_responses_require_repository_scope_admission() {
+    let universe = universe();
+    assert!(universe.registered.len() >= REGISTERED_COMMAND_FLOOR);
+    let source = parse("src/repository_provider_link_commands.rs");
+    let functions = free_functions(&source);
+    struct ReturnedTypes(BTreeSet<String>);
+    impl<'ast> Visit<'ast> for ReturnedTypes {
+        fn visit_type_path(&mut self, ty: &'ast syn::TypePath) {
+            if let Some(segment) = ty.path.segments.last() {
+                self.0.insert(segment.ident.to_string());
+            }
+            syn::visit::visit_type_path(self, ty);
+        }
+    }
+    let path_types = path_bearing_types();
+    assert!(path_types.len() >= PATH_BEARING_TYPE_POPULATION_FLOOR);
+    let audited: Vec<_> = functions
+        .iter()
+        .filter(|(name, _)| universe.commands.contains_key(name.as_str()))
+        .filter_map(|(name, function)| {
+            let mut returned = ReturnedTypes(BTreeSet::new());
+            returned.visit_return_type(&function.sig.output);
+            (!returned.0.is_disjoint(&path_types) || name.as_str() == "resolve_local_repository_id")
+                .then_some(name.as_str())
+        })
+        .collect();
+    assert!(!audited.is_empty(), "path-returning provider commands disappeared from the audit");
+    assert!(audited.contains(&"resolve_review_tab_repository"));
+    assert!(audited.contains(&"resolve_local_repository_id"));
+    for command in audited {
+        let implementation = format!("{command}_impl");
+        let (_, body) = &universe.commands[command];
+        assert!(history_call_names(body).contains(&implementation));
+        let implementation = functions.get(&implementation).expect("path resolver must exist");
+        assert!(
+            history_call_names(&implementation.block)
+                .contains("admitted_worktree_for_common_directory"),
+            "{command} can return a path without the admission helper"
+        );
+    }
+    let dispatch = parse(ENDPOINT_DISPATCH_MODULE);
+    let dispatch_functions = free_functions(&dispatch);
+    let wrapper = dispatch_functions
+        .get("admitted_worktree_for_common_directory")
+        .expect("admission wrapper must exist");
+    assert!(history_call_names(&wrapper.block).contains("admitted_worktree_in_scope"));
+    let scoped = dispatch_functions
+        .get("admitted_worktree_in_scope")
+        .expect("scoped admission helper must exist");
+    assert!(history_call_names(&scoped.block).contains("admitted_worktree_for_common_directory"));
+    let scope = parse("../crates/workspace-runtime/src/repository_scope.rs");
+    let admission =
+        impl_method(&scope, "RepositoryScope", "admitted_worktree_for_common_directory");
+    let calls = history_call_names(&admission.block);
+    assert!(calls.contains("admit"));
+    assert!(calls.contains("validate_repository_admission"));
+
+    let dto = parse("../crates/shared-types/src/repository_provider_link.rs");
+    let reverse = dto.items.iter().find_map(|item| match item {
+        syn::Item::Enum(item) if item.ident == "ReverseRepositoryLinkResolution" => Some(item),
+        _ => None,
+    });
+    let reverse = reverse.expect("reverse link DTO must exist");
+    assert!(reverse.variants.len() >= 2);
+    let path_fields: Vec<_> = reverse
+        .variants
+        .iter()
+        .flat_map(|variant| variant.fields.iter())
+        .filter_map(|field| field.ident.as_ref())
+        .filter(|name| is_path_bearing_field_name(&name.to_string()))
+        .collect();
+    assert!(path_fields.is_empty(), "reverse lookup exposes a path before admission");
+}
+
+#[test]
 fn every_repository_scoped_command_routes_through_the_grant_chokepoint() {
     let universe = universe();
     let helpers = engine_helper_names();

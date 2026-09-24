@@ -11,6 +11,7 @@ use ngg::ipc::dispatch::{
     grant_repository_identity, repository_identity_from_directory, GrantSource,
 };
 use ngg::pull_request_commands::account_git_host;
+use ngg::repository_provider_link_commands::resolve_local_repository_id_impl;
 use ngg::review_draft_commands::compute_anchor_context_hash;
 use providers::contract::identity;
 use providers::oauth::config::{api_origin, web_origin};
@@ -796,11 +797,58 @@ async fn resolve_reverse_link_finds_known_clone() {
             .expect("reverse resolution");
 
     match outcome {
-        ReverseRepositoryLinkResolution::Resolved { repo_path } => {
-            assert_eq!(repo_path, clone.canonical_git_dir);
+        ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
+            let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");
+            let repository = store
+                .find_repository(id)
+                .await
+                .expect("repository lookup")
+                .expect("stored repository");
+            assert_eq!(repository.canonical_git_dir.as_str(), clone.canonical_git_dir);
+            let response = serde_json::to_value(ReverseRepositoryLinkResolution::Resolved {
+                local_repository_id,
+            })
+            .expect("serialized resolution");
+            assert!(response.get("repoPath").is_none());
         }
         other => panic!("expected Resolved, got {other:?}"),
     }
+}
+
+#[tokio::test]
+async fn reverse_link_id_resolves_only_through_an_admitted_worktree() {
+    let (_temp_dir, store) = setup_store().await;
+    let clone = local_clone(CLONE_NAME);
+    seed_known_clone(&store, &clone).await;
+    let resolution =
+        resolve_reverse_link(&store, provider_host(GITHUB_HOST), REPO_FULL_PATH.to_string())
+            .await
+            .expect("reverse resolution");
+    let ReverseRepositoryLinkResolution::Resolved { local_repository_id } = resolution else {
+        panic!("known clone must resolve to its opaque id");
+    };
+    assert_ne!(local_repository_id, clone.canonical_git_dir);
+
+    let denied = resolve_local_repository_id_impl(&store, local_repository_id.clone())
+        .await
+        .expect_err("a stored id alone must not disclose a path");
+    assert_eq!(denied.code, IpcErrorCode::NotFound);
+    assert!(!denied.message.contains(&clone.canonical_git_dir));
+
+    let missing = RecordId::generate().expect("missing id");
+    let unknown = resolve_local_repository_id_impl(&store, missing.as_str().to_string()).await;
+    assert!(unknown.is_err(), "an id without a repository row must fail");
+    let forged = resolve_local_repository_id_impl(&store, clone.canonical_git_dir.clone()).await;
+    assert!(forged.is_err(), "a path cannot be used as a repository id");
+
+    let admitted_worktree = clone.worktree.canonicalize().expect("worktree root");
+    let identity = repository_identity_from_directory(&admitted_worktree).expect("identity");
+    grant_repository_identity(identity, &admitted_worktree, GrantSource::UserDialog)
+        .expect("worktree grant");
+    let resolved =
+        resolve_local_repository_id_impl(&store, local_repository_id).await.expect("admitted root");
+    assert_eq!(resolved, admitted_worktree.to_str().expect("UTF-8 root"));
+    assert_ne!(resolved, clone.canonical_git_dir);
 }
 
 #[tokio::test]
@@ -981,8 +1029,14 @@ async fn resolve_links_a_provider_repository_registered_through_the_pull_request
             .await
             .expect("reverse resolution");
     match reverse {
-        ReverseRepositoryLinkResolution::Resolved { repo_path } => {
-            assert_eq!(repo_path, clone.canonical_git_dir);
+        ReverseRepositoryLinkResolution::Resolved { local_repository_id } => {
+            let id = RecordId::parse(&local_repository_id).expect("opaque local repository id");
+            let repository = store
+                .find_repository(id)
+                .await
+                .expect("repository lookup")
+                .expect("stored repository");
+            assert_eq!(repository.canonical_git_dir.as_str(), clone.canonical_git_dir);
         }
         other => panic!("expected the reverse link to resolve, got {other:?}"),
     }

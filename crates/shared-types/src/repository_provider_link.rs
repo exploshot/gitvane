@@ -46,18 +46,16 @@ pub struct ForwardRepositoryLinkOutcome {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum ReverseRepositoryLinkResolution {
-    UnconnectedHost {
-        host: String,
-    },
-    Ambiguous {
-        candidates: Vec<LinkedProviderRepository>,
-    },
-    Resolved {
-        #[serde(rename = "repoPath")]
-        repo_path: String,
-    },
+    UnconnectedHost { host: String },
+    Ambiguous { candidates: Vec<LinkedProviderRepository> },
+    Resolved { local_repository_id: String },
     NotLocal,
 }
 

@@ -224,6 +224,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             ipc::revoke_repository_grant,
             repository_provider_link_commands::resolve_repository_provider_link,
             repository_provider_link_commands::resolve_local_repository_for_provider_remote,
+            repository_provider_link_commands::resolve_local_repository_id,
             repository_provider_link_commands::resolve_remote_branch_review,
             repository_provider_link_commands::resolve_review_tab_repository,
             remote_connections::register_window,

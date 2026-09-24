@@ -341,7 +341,7 @@ pub async fn resolve_reverse_link(
     let linked = store
         .find_linked_repositories_by_accounts_and_full_path(account_ids, full_path.clone())
         .await?;
-    let mut resolved: Vec<(LinkedProviderRepository, String)> = Vec::new();
+    let mut resolved: Vec<(LinkedProviderRepository, store::RecordId)> = Vec::new();
     for (provider_repository, link, repository) in linked {
         let local_repository_id = link.local_repository_id.clone();
         let Some(repository) = repository else {
@@ -357,15 +357,17 @@ pub async fn resolve_reverse_link(
                 host: reported_host.clone(),
                 full_path: provider_repository.full_path.clone(),
             },
-            repository.canonical_git_dir.as_str().to_string(),
+            repository.id,
         ));
     }
 
     match resolved.len() {
         0 => Ok(ReverseRepositoryLinkResolution::NotLocal),
         1 => {
-            let (_, repo_path) = resolved.remove(0);
-            Ok(ReverseRepositoryLinkResolution::Resolved { repo_path })
+            let (_, local_repository_id) = resolved.remove(0);
+            Ok(ReverseRepositoryLinkResolution::Resolved {
+                local_repository_id: local_repository_id.as_str().to_string(),
+            })
         }
         _ => Ok(ReverseRepositoryLinkResolution::Ambiguous {
             candidates: resolved.into_iter().map(|(linked, _)| linked).collect(),

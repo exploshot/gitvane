@@ -975,8 +975,9 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   }),
   resolve_local_repository_for_provider_remote: (): ReverseRepositoryLinkResolution => ({
     kind: 'resolved',
-    repoPath: DEFAULT_PATH,
+    localRepositoryId: 'qa-repo-id',
   }),
+  resolve_local_repository_id: (): string => DEFAULT_PATH,
   open_change_request_in_browser: (): null => null,
   check_start_pull_request: (): null => null,
   start_pull_request_in_browser: (): null => null,

@@ -4203,6 +4203,7 @@ dependencies = [
  "node-semver",
  "openssl",
  "reqwest",
+ "rustix",
  "semver",
  "serde",
  "serde_json",

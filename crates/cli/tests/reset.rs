@@ -6,6 +6,7 @@ use std::path::Path;
 
 const SECOND_MESSAGE: &str = "second";
 const OTHER_BRANCH: &str = "other";
+const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
 
 fn commit_second(fixture: &common::Fixture) -> git2::Oid {
     fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
@@ -78,6 +79,18 @@ fn reset_resolves_head_alias() {
 }
 
 #[test]
+fn reset_refuses_an_unknown_revision_before_moving_the_branch() {
+    let fixture = repository();
+    let branch = current_branch(&fixture);
+    let (exit, reply) =
+        json_in(&fixture.path, ["reset", &branch, UNKNOWN_REVISION, "--mode", "hard"]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
+}
+
+#[test]
 fn reset_refuses_branch_that_is_not_checked_out() {
     let fixture = repository();
     let head_commit = fixture.repo.find_commit(fixture.head).unwrap();
@@ -127,4 +140,15 @@ fn revert_prints_human_readable_text() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.starts_with("Reverted as "), "{stdout}");
+}
+
+#[test]
+fn revert_refuses_an_unknown_revision_before_creating_a_commit() {
+    let fixture = repository();
+    configure_identity(&fixture.repo);
+    let (exit, reply) = json_in(&fixture.path, ["revert", UNKNOWN_REVISION]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
 }

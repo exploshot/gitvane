@@ -1,6 +1,8 @@
 mod common;
 
-use common::{assert_success, json_in};
+use common::{assert_failure, assert_success, json_in};
+
+const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
 
 #[test]
 fn tag_create_without_target_or_message_makes_a_lightweight_tag_at_head() {
@@ -50,4 +52,15 @@ fn tag_create_with_an_explicit_target_branch_resolves_it() {
     assert_eq!(exit, 0);
     assert_success(&reply, "tag.create", "createTag");
     assert_eq!(reply["result"]["data"]["targetOid"], fixture.head.to_string());
+}
+
+#[test]
+fn tag_create_refuses_an_unknown_revision_before_creating_a_tag() {
+    let fixture = common::repository();
+    let (exit, reply) =
+        json_in(&fixture.path, ["tag", "create", "missing", "--target", UNKNOWN_REVISION]);
+    assert_eq!(exit, 2);
+    assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
+    assert!(fixture.repo.find_reference("refs/tags/missing").is_err());
 }

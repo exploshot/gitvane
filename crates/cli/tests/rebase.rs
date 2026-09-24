@@ -17,6 +17,7 @@ const TOPIC_BRANCH: &str = "topic";
 const UPSTREAM_BRANCH: &str = "upstream";
 const UPSTREAM_REF: &str = "refs/heads/upstream";
 const TOPIC_REF: &str = "refs/heads/topic";
+const UNKNOWN_REVISION: &str = "0000000000000000000000000000000000000001";
 const FILE_MODE: i32 = 0o100_644;
 
 struct RebaseFixture {
@@ -105,6 +106,28 @@ fn rebase_plan_rejects_missing_upstream_argument() {
     let (exit, reply) = json_in(&fixture.path, ["rebase", "plan"]);
     assert_eq!(exit, 2);
     common::assert_failure(&reply, "validation", "invalid_input");
+}
+
+#[test]
+fn rebase_plan_refuses_an_unknown_upstream() {
+    let fixture = build(false);
+    let original_tip = topic_tip(&fixture.repo);
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "plan", UNKNOWN_REVISION]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
+}
+
+#[test]
+fn rebase_run_refuses_an_unknown_upstream_before_rewriting_commits() {
+    let fixture = build(false);
+    let original_tip = topic_tip(&fixture.repo);
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "run", UNKNOWN_REVISION]);
+    assert_eq!(exit, 2);
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
 }
 
 #[test]

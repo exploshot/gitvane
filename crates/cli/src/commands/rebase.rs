@@ -1,4 +1,4 @@
-use crate::commands::reset::resolve_rev;
+use crate::commands::revision::resolve_revision;
 use crate::parse_text;
 use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
@@ -55,8 +55,8 @@ pub async fn run(command: RebaseCommand, target: &Target) -> Result<Output, Fail
 }
 
 async fn plan(target: &Target, upstream: &str) -> Result<Output, Failure> {
-    let upstream_oid = resolve_rev(target, PLAN_COMMAND, upstream).await?;
-    let head_oid = resolve_rev(target, PLAN_COMMAND, HEAD_ALIAS).await?;
+    let upstream_oid = resolve_revision(target, PLAN_COMMAND, upstream).await?;
+    let head_oid = resolve_revision(target, PLAN_COMMAND, HEAD_ALIAS).await?;
     let result = target.read(ReadOperation::BuildRebase { upstream_oid, head_oid }).await?;
     let ReadResult::BuildRebase(built) = &result else {
         return Err(result_mismatch(PLAN_COMMAND));
@@ -70,8 +70,8 @@ async fn resolved_plan(
     command: &'static str,
     upstream: &str,
 ) -> Result<RebasePlan, Failure> {
-    let upstream_oid = resolve_rev(target, command, upstream).await?;
-    let head_oid = resolve_rev(target, command, HEAD_ALIAS).await?;
+    let upstream_oid = resolve_revision(target, command, upstream).await?;
+    let head_oid = resolve_revision(target, command, HEAD_ALIAS).await?;
     let result = target.read(ReadOperation::BuildRebase { upstream_oid, head_oid }).await?;
     match result {
         ReadResult::BuildRebase(built) => Ok(built),

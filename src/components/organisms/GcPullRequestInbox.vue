@@ -65,7 +65,7 @@ const activeFilterCount = computed(() => [
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
 const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
-  status.bucket === bucket.value && status.teamMembership !== null))
+  status.bucket === bucket.value && status.teamMembership !== null && status.teamMembership !== undefined))
 const gitLabAccounts = computed(() => accounts.value.filter((account) => account.kind === 'gitLab'))
 
 function accountLabel(connectionId: string): string | undefined {
@@ -82,7 +82,7 @@ function failureLine(status: PrInboxAccountStatus): string {
 
 function teamLine(status: PrInboxAccountStatus): string {
   const membership = status.teamMembership
-  if (membership === null) return ''
+  if (membership === null || membership === undefined) return ''
   switch (membership.kind) {
     case 'current': return copy.teamCurrent(membership.teams)
     case 'refreshed': return copy.teamRefreshed(membership.teams)

@@ -24,6 +24,11 @@
           };
           unstableSupportsSystem = !(pkgs.stdenv.isDarwin && pkgs.stdenv.isx86_64);
           rustToolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
+          gitVanePython = pkgs.runCommand "python3-${pkgs.python3.version}" { } ''
+            mkdir -p "$out/bin"
+            printf '%s\n' '#!${pkgs.runtimeShell}' 'exec ${pkgs.python3}/bin/python3 "$@"' > "$out/bin/python3"
+            chmod 755 "$out/bin/python3"
+          '';
           nodeRuntime =
             if pkgs.lib.versionAtLeast pkgs.nodejs_22.version "22.13"
             then pkgs.nodejs_22
@@ -121,7 +126,7 @@
             ++ pkgs.lib.optionals unstableSupportsSystem [ pkgsUnstable.claude-code ];
 
             shellHook = ''
-              export GITVANE_PYTHON="${pkgs.python3}/bin/python3"
+              export GITVANE_PYTHON="${gitVanePython}/bin/python3"
               export PATH="$PWD/tools/youtrack:$PWD/tools/agent-queue:$PWD/tools/shims:${nodeRuntime}/bin:${pnpmCli}/bin:$PATH:$HOME/.local/bin"
             '' + pkgs.lib.optionalString pkgs.stdenv.isLinux ''
               export XDG_DATA_DIRS="$GSETTINGS_SCHEMAS_PATH''${XDG_DATA_DIRS:+:$XDG_DATA_DIRS}"

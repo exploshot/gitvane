@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsStr,
     fs, io,
     io::Write,
     path::{Component, Path, PathBuf},
@@ -15,13 +16,18 @@ const HOOK_NAME: &str = "pre-push";
 const TRACKED_HOOK_PATH: &str = ".claude/hooks/git/pre-push";
 const NIX_PYTHON_ENV: &str = "GITVANE_PYTHON";
 const NIX_STORE: &str = "/nix/store";
+const PYTHON_PACKAGE: &str = "-python3-";
+const PYTHON_BINARY: &str = "python3";
+const PYTHON_DIRECTORY: &str = "bin";
+const NIX_HASH_LENGTH: usize = 32;
+const NIX_BASE32: &str = "0123456789abcdfghijklmnpqrsvwxyz";
 const PYTHON_SCRIPT_ARG: &str = "-c";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const OP_CONFIG: &str = "read_pre_push_hook_config";
 const UNAVAILABLE: &str = "configured pre-push hook is missing or not executable";
 const FAILED: &str = "configured pre-push hook refused or could not run";
 const ALTERED: &str = "configured pre-push hook differs from the tracked hook at HEAD";
-const PYTHON_UNAVAILABLE: &str = "pre-push Nix-store Python interpreter is missing or invalid";
+const PYTHON_UNAVAILABLE: &str = "pre-push GITVANE_PYTHON must name a regular /nix/store/<hash>-python3-<version>/bin/python3 interpreter";
 const DELETE_REF: &str = "(delete)";
 const ABSENT_OBJECT_DIGIT: &str = "0";
 const FIELD_SEPARATOR: &str = " ";
@@ -41,8 +47,10 @@ pub(crate) fn run(
     remote_ref: &str,
     remote_oid: Option<Oid>,
 ) -> Result<(), Error> {
-    let tracked_hook = tracked_hook(repo)?;
     let hook = hook_path(repo)?;
+    let tracked_path = repo.workdir().map(|workdir| workdir.join(TRACKED_HOOK_PATH));
+    let tracked_hook =
+        if tracked_path.as_deref() == Some(hook.as_path()) { tracked_hook(repo)? } else { None };
     match fs::symlink_metadata(&hook) {
         Ok(_) => {}
         Err(error) if error.kind() == io::ErrorKind::NotFound && tracked_hook.is_none() => {
@@ -55,20 +63,24 @@ pub(crate) fn run(
     if !metadata.is_file() || !executable(&metadata) {
         return Err(Error::Validation { reason: UNAVAILABLE.to_owned() });
     }
-    let source = tracked_hook.ok_or_else(|| Error::Validation { reason: ALTERED.to_owned() })?;
-    let installed =
-        fs::read(&hook).map_err(|_| Error::Validation { reason: UNAVAILABLE.to_owned() })?;
-    if installed != source {
-        return Err(Error::Validation { reason: ALTERED.to_owned() });
-    }
     let directory = match repo.workdir() {
         Some(path) => path,
         None => repo.path(),
     };
-    let script =
-        String::from_utf8(source).map_err(|_| Error::Validation { reason: ALTERED.to_owned() })?;
-    let mut command = Command::new(nix_python()?);
-    command.arg(PYTHON_SCRIPT_ARG).arg(script);
+    let mut command = if let Some(source) = tracked_hook {
+        let installed =
+            fs::read(&hook).map_err(|_| Error::Validation { reason: UNAVAILABLE.to_owned() })?;
+        if installed != source {
+            return Err(Error::Validation { reason: ALTERED.to_owned() });
+        }
+        let script = String::from_utf8(source)
+            .map_err(|_| Error::Validation { reason: ALTERED.to_owned() })?;
+        let mut pinned = Command::new(nix_python()?);
+        pinned.arg(PYTHON_SCRIPT_ARG).arg(script);
+        pinned
+    } else {
+        Command::new(&hook)
+    };
     command
         .arg(remote_name)
         .arg(remote_url)
@@ -142,15 +154,41 @@ fn nix_python() -> Result<PathBuf, Error> {
     let configured = std::env::var_os(NIX_PYTHON_ENV)
         .ok_or_else(|| Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() })?;
     let path = Path::new(&configured);
+    let suffix = path
+        .strip_prefix(NIX_STORE)
+        .map_err(|_| Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() })?;
+    let mut components = suffix.components();
+    let package = match components.next() {
+        Some(Component::Normal(name)) => name.to_str(),
+        _ => None,
+    };
+    let package_valid = package.is_some_and(|name| {
+        let Some((hash, version)) = name.split_once(PYTHON_PACKAGE) else {
+            return false;
+        };
+        hash.len() == NIX_HASH_LENGTH
+            && hash.bytes().all(|byte| NIX_BASE32.as_bytes().contains(&byte))
+            && !version.is_empty()
+            && version
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
+    });
     if !path.is_absolute()
-        || !path.starts_with(NIX_STORE)
-        || path.components().any(|component| component == Component::ParentDir)
+        || !package_valid
+        || components.next() != Some(Component::Normal(OsStr::new(PYTHON_DIRECTORY)))
+        || components.next() != Some(Component::Normal(OsStr::new(PYTHON_BINARY)))
+        || components.next().is_some()
     {
+        return Err(Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() });
+    }
+    let metadata = fs::symlink_metadata(path)
+        .map_err(|_| Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() })?;
+    if !metadata.file_type().is_file() || !executable(&metadata) {
         return Err(Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() });
     }
     let resolved = fs::canonicalize(path)
         .map_err(|_| Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() })?;
-    if !resolved.starts_with(NIX_STORE) || !resolved.is_file() {
+    if resolved.as_os_str() != path.as_os_str() {
         return Err(Error::Validation { reason: PYTHON_UNAVAILABLE.to_owned() });
     }
     Ok(resolved)

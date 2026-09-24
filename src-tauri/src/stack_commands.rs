@@ -4,11 +4,12 @@ use std::sync::Arc;
 use gitvane_core::stack_commands::{StackExecutionScope, StackServices};
 use gitvane_core::stack_import_binding::{
     import_provider_observations, validate_import_preview_hints, ImportProviderFuture,
-    StackImportProviderAccount, StackImportProviderObservation, StackImportProviderRepository,
+    ImportProviderObservations, StackImportProviderAccount, StackImportProviderRepository,
     StackImportProviderSource,
 };
 use providers::contract::dto::ChangeRequest;
 use providers::contract::identity::{RepositoryIdentity, RepositoryLocator};
+use providers::transport::origin::InstanceOrigin;
 use shared_errors::Error;
 use shared_types::{
     ConfirmStackSubmissionRequest, ForeignStackTool, JobId, Stack, StackBackupRestore,
@@ -39,12 +40,12 @@ impl StackImportProviderSource for ProviderService {
             let listing = ProviderService::accounts(self).await?;
             let mut accounts = Vec::new();
             for account in listing.accounts {
-                let connection = self.connection(&account.connection_id).await?;
+                let host = InstanceOrigin::parse(&account.web_origin)?.host().to_string();
                 accounts.push(StackImportProviderAccount {
                     connection_id: account.connection_id,
                     provider: account.kind,
                     account_id: account.provider_account_id,
-                    host: connection.adapter.scope().instance().web_origin().host().to_string(),
+                    host,
                 });
             }
             Ok(accounts)
@@ -473,7 +474,7 @@ pub async fn confirm_stack_import_impl(
     tool: ForeignStackTool,
     preview: StackImportPreview,
     choices: Vec<StackMembershipChoice>,
-    observations: Vec<StackImportProviderObservation>,
+    observations: ImportProviderObservations,
 ) -> Result<StackImportOutcome, IpcError> {
     dispatch::run_repository_stack_mutation(
         None,

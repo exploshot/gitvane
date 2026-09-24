@@ -1230,7 +1230,10 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
             tool,
             preview.clone(),
             vec![stale],
-            Vec::new(),
+            gitvane_core::stack_import_binding::ImportProviderObservations {
+                observations: Vec::new(),
+                issues: Vec::new(),
+            },
         )
         .await
         .unwrap_err();
@@ -1254,7 +1257,10 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
             tool,
             preview.clone(),
             vec![keep_existing],
-            Vec::new(),
+            gitvane_core::stack_import_binding::ImportProviderObservations {
+                observations: Vec::new(),
+                issues: Vec::new(),
+            },
         )
         .await
         .unwrap();

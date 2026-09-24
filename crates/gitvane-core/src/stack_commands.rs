@@ -14,7 +14,7 @@ use shared_types::{
     StackReconciliation, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
 };
 
-use crate::stack_import_binding::{bind_import_hints, StackImportProviderObservation};
+use crate::stack_import_binding::{bind_import_hints, ImportProviderObservations};
 
 pub struct StackServices {
     pub stack_import_record_for: fn(&Stack) -> Option<store::StackImportRecord>,
@@ -788,7 +788,7 @@ pub fn confirm_stack_import_impl(
     tool: ForeignStackTool,
     preview: StackImportPreview,
     choices: Vec<StackMembershipChoice>,
-    observations: Vec<StackImportProviderObservation>,
+    provider_observations: ImportProviderObservations,
 ) -> shared_errors::Result<StackImportOutcome> {
     let StackExecutionScope { services, store, canonical } = scope;
     let workspace = restack_workspace(&canonical)?;
@@ -806,8 +806,27 @@ pub fn confirm_stack_import_impl(
         &choices,
         imported_at,
     )?;
+    let binding_issues =
+        bind_import_hints(&mut plan, &preview.binding_hints, &provider_observations.observations);
+    let verification_issues = binding_issues
+        .into_iter()
+        .map(|issue| {
+            if issue.reason == shared_types::StackImportVerificationReason::NoMatchingRequest {
+                match provider_observations
+                    .issues
+                    .iter()
+                    .find(|provider_issue| provider_issue.hint == issue.hint)
+                {
+                    Some(provider_issue) => provider_issue.clone(),
+                    None => issue,
+                }
+            } else {
+                issue
+            }
+        })
+        .collect::<Vec<_>>();
     let unverified_binding_hints =
-        bind_import_hints(&mut plan, &preview.binding_hints, &observations);
+        verification_issues.iter().map(|issue| issue.hint.clone()).collect();
     for stack in &plan.imported_stacks {
         validated_stack(&workspace.repo_path, stack)?;
     }
@@ -827,6 +846,7 @@ pub fn confirm_stack_import_impl(
         rewritten_stacks: plan.rewritten_existing_stacks,
         removed_stack_ids: plan.emptied_existing_stack_ids,
         unverified_binding_hints,
+        verification_issues,
     })
 }
 

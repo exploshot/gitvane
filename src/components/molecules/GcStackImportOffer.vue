@@ -8,6 +8,7 @@ import {
   STACK_COPY,
   STACK_MEMBERSHIP_KEEP_LABELS,
   STACK_MEMBERSHIP_KEEP_OPTIONS,
+  STACK_IMPORT_VERIFICATION_REASON_LABELS,
   STACK_UNIMPORTABLE_REASON_LABELS,
 } from '@/constants/stacks'
 import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
@@ -79,6 +80,12 @@ function dismissHandoff(): void {
       <p v-if="state.unverifiedImportHintCount > 0" data-stack-import-unverified-hints>
         {{ STACK_COPY.importUnverifiedBindingHints(state.unverifiedImportHintCount) }}
       </p>
+      <ul v-if="state.verificationIssues.length > 0" data-stack-import-verification-issues>
+        <li v-for="issue in state.verificationIssues" :key="`${issue.hint.branchName}:${issue.hint.changeRequestNumber}`">
+          {{ STACK_COPY.importPreviewBindingHint(issue.hint.branchName, issue.hint.changeRequestNumber) }}:
+          {{ STACK_IMPORT_VERIFICATION_REASON_LABELS[issue.reason] }}
+        </li>
+      </ul>
     </div>
     <GcButton data-stack-dismiss-handoff @click="dismissHandoff">{{ STACK_COPY.importOfferDismiss }}</GcButton>
   </div>

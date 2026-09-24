@@ -1560,6 +1560,9 @@ describe('GcStackPanel', () => {
 
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-stack-import-unverified-hints]').text()).toContain('1 pull request hint')
+    expect(wrapper.get('[data-stack-import-verification-issues]').text()).toContain(
+      'No pull request matched the imported branch and commit.',
+    )
     const submitted = mockCommands.confirmStackImport.mock.calls[0]
     expect(submitted[0]).toBe(repoPath)
     expect(submitted[1]).toBe(GRAPHITE_TOOL)

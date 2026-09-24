@@ -9,9 +9,24 @@ import type {
   StackResolutionTier,
   StackSyntheticAnchorVerdict,
   StackUnimportableReason,
+  StackImportVerificationReason,
 } from '@/types/generated/bindings'
 
 export type StackTone = StatusTone
+
+export const STACK_IMPORT_VERIFICATION_REASON_LABELS = {
+  noRemote: 'No usable Git remote was found.',
+  noMatchingAccount: 'No connected provider account matches the Git remote.',
+  noMatchingRepository: 'The provider repository does not match the Git remote.',
+  noMatchingRequest: 'No pull request matched the imported branch and commit.',
+  ambiguous: 'Several pull requests matched this branch.',
+  providerUnavailable: 'The provider could not be reached or verified.',
+  rateLimited: 'The provider rate limit was reached.',
+  unauthorized: 'The provider account needs to be signed in again.',
+  forbidden: 'The provider account cannot access this repository.',
+  serverError: 'The provider returned a server error.',
+  notFound: 'The pull request or repository was not found.',
+} as const satisfies Record<StackImportVerificationReason, string>
 
 export const STACK_NODE_VERDICT_LABELS = {
   unchanged: 'Unchanged',

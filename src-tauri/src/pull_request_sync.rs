@@ -1,9 +1,6 @@
 use std::future::Future;
 use std::pin::Pin;
 
-pub use crate::error::{
-    error_variant_code, ERROR_VARIANT_CODES, PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE,
-};
 use providers::contract::{
     sync::{
         PullRequestReviewDecision as ProviderReviewDecision,
@@ -14,6 +11,7 @@ use providers::contract::{
     time::Clock,
 };
 use shared_errors::{Error, Result};
+pub use shared_errors::{PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE};
 use store::{
     CommitOid, PullRequestObservation, PullRequestPage,
     PullRequestReviewDecision as StoreReviewDecision, PullRequestReviewer as StoreReviewer,
@@ -118,7 +116,7 @@ pub fn classify_error_to_sync_failure(err: &Error) -> PullRequestSyncFailure {
             provider_failure(err, PROVIDER_RESPONSE_FAILURE_CODE, Some(*status_code))
         }
         Error::Provider { .. } => provider_failure(err, PROVIDER_FAILURE_CODE, None),
-        _ => unclassified_failure(error_variant_code(err)),
+        _ => unclassified_failure(err.code()),
     }
 }
 

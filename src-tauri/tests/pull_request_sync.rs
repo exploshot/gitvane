@@ -5,13 +5,12 @@ use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use gitvane_core::pull_requests::list_cached_pull_requests_for_scope;
-use ngg::error::error_variant_code;
 use ngg::pull_request_commands::sync_pull_requests_with_source;
 use ngg::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, map_pull_request_state, map_reviewer_kind,
     map_reviewer_state, partial_sync_in_progress, sync_pull_requests, PullRequestPageSource,
-    ERROR_VARIANT_CODES, MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS,
-    PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE, UNCLASSIFIED_FAILURE_MESSAGE,
+    MAX_SYNC_PAGE_COUNT, PARTIAL_SYNC_STALL_BOUND_SECONDS, PROVIDER_FAILURE_CODE,
+    PROVIDER_RESPONSE_FAILURE_CODE, UNCLASSIFIED_FAILURE_MESSAGE,
 };
 use ngg::pull_request_teams::TeamMembershipSource;
 use providers::contract::{
@@ -38,6 +37,7 @@ use providers::transport::{
 };
 use reqwest::header::HeaderMap;
 use reqwest::{Request, StatusCode};
+use shared_errors::ERROR_CODES;
 use shared_errors::{DispatchPhase, Error, Result};
 use shared_types::PrSyncSummary as PrSyncSummaryDto;
 use shared_types::{ViewerTeams, ViewerTeamsOutcome};
@@ -172,14 +172,14 @@ fn unclassified_sync_failures_expose_variant_codes_without_details() {
 }
 
 #[test]
-fn error_variant_codes_are_unique_snake_case_and_within_the_store_label_bound() {
+fn error_codes_are_unique_snake_case_and_within_the_store_label_bound() {
     let error_variant_count =
         shared_error_variant_count(include_str!("../../crates/shared-errors/src/lib.rs"));
     assert_eq!(error_variant_count, EXPECTED_ERROR_VARIANT_COUNT);
-    assert_eq!(ERROR_VARIANT_CODES.len(), error_variant_count);
-    assert!(!ERROR_VARIANT_CODES.is_empty());
+    assert_eq!(ERROR_CODES.len(), error_variant_count);
+    assert!(!ERROR_CODES.is_empty());
     let mut seen = HashSet::new();
-    for code in ERROR_VARIANT_CODES {
+    for code in ERROR_CODES {
         assert!(code.len() <= MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, "{code}");
         assert!(
             code.split('_').all(|part| {
@@ -218,11 +218,11 @@ fn dispatch_wrapped_errors_report_their_source_variant_code() {
     ];
     assert!(!cases.is_empty());
     for (source, phase) in cases {
-        let expected = error_variant_code(&source);
+        let expected = source.code();
         assert_eq!(expected, EXPECTED_GIT_FAILURE_CODE);
         let wrapped = source.with_dispatch_phase(phase);
         assert!(matches!(wrapped, Error::Dispatch { .. }));
-        assert_eq!(error_variant_code(&wrapped), expected);
+        assert_eq!(wrapped.code(), expected);
         assert_eq!(
             classify_error_to_sync_failure(&wrapped).provider_cause().expect("cause").code(),
             expected

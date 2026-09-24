@@ -5,8 +5,6 @@ use serde::Serialize;
 use specta::Type;
 
 const LEASE_SETTLEMENT_MESSAGE: &str = "repository lease settlement failed";
-pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
-pub const PROVIDER_FAILURE_CODE: &str = "provider";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
 #[serde(rename_all = "snake_case")]
@@ -85,117 +83,116 @@ pub enum IpcErrorCode {
     Unknown,
 }
 
-macro_rules! define_error_codes {
-    ($($pattern:pat => $ipc:ident, $name:ident = $value:expr,)+) => {
-        $(const $name: &str = $value;)+
-
-        pub const ERROR_VARIANT_CODES: &[&str] = &[$($name,)+];
-
-        pub fn error_variant_code(err: &shared_errors::Error) -> &'static str {
-            match err {
-                shared_errors::Error::Dispatch { source, .. } => error_variant_code(source),
-                $($pattern => $name,)+
-            }
+fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {
+    match err {
+        shared_errors::Error::Dispatch { source, .. } => ipc_error_code(source),
+        shared_errors::Error::Authentication { .. } => IpcErrorCode::Credential,
+        shared_errors::Error::Transport { .. } => IpcErrorCode::Transport,
+        shared_errors::Error::Validation { .. } => IpcErrorCode::Validation,
+        shared_errors::Error::RateLimited { .. } => IpcErrorCode::Provider,
+        shared_errors::Error::ProviderResponse { .. } => IpcErrorCode::Provider,
+        shared_errors::Error::Provider { .. } => IpcErrorCode::Provider,
+        shared_errors::Error::WorktreeOccupiedByAgent { .. } => {
+            IpcErrorCode::WorktreeOccupiedByAgent
         }
-
-        fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {
-            match err {
-                shared_errors::Error::Dispatch { source, .. } => ipc_error_code(source),
-                $($pattern => IpcErrorCode::$ipc,)+
-            }
+        shared_errors::Error::AgentLeaseNotFound { .. } => IpcErrorCode::AgentLeaseNotFound,
+        shared_errors::Error::RemoteTransport { .. } => IpcErrorCode::Transport,
+        shared_errors::Error::RemoteProtocol { .. } => IpcErrorCode::RemoteProtocol,
+        shared_errors::Error::RemoteClone { .. } => IpcErrorCode::RemoteClone,
+        shared_errors::Error::AccountRegistry { .. } => IpcErrorCode::AccountRegistry,
+        shared_errors::Error::RemoteDaemonArtifactUnavailable => {
+            IpcErrorCode::RemoteDaemonArtifactUnavailable
         }
-    };
-}
-
-define_error_codes! {
-    shared_errors::Error::Authentication { .. } => Credential, ERROR_CODE_AUTHENTICATION = "authentication",
-    shared_errors::Error::Transport { .. } => Transport, ERROR_CODE_TRANSPORT = "transport",
-    shared_errors::Error::Validation { .. } => Validation, ERROR_CODE_VALIDATION = "validation",
-    shared_errors::Error::RateLimited { .. } => Provider, ERROR_CODE_RATE_LIMITED = "rate_limited",
-    shared_errors::Error::ProviderResponse { .. } => Provider, ERROR_CODE_PROVIDER_RESPONSE = PROVIDER_RESPONSE_FAILURE_CODE,
-    shared_errors::Error::Provider { .. } => Provider, ERROR_CODE_PROVIDER = PROVIDER_FAILURE_CODE,
-    shared_errors::Error::WorktreeOccupiedByAgent { .. } => WorktreeOccupiedByAgent, ERROR_CODE_WORKTREE_OCCUPIED_BY_AGENT = "worktree_occupied_by_agent",
-    shared_errors::Error::AgentLeaseNotFound { .. } => AgentLeaseNotFound, ERROR_CODE_AGENT_LEASE_NOT_FOUND = "agent_lease_not_found",
-    shared_errors::Error::RemoteTransport { .. } => Transport, ERROR_CODE_REMOTE_TRANSPORT = "remote_transport",
-    shared_errors::Error::RemoteProtocol { .. } => RemoteProtocol, ERROR_CODE_REMOTE_PROTOCOL = "remote_protocol",
-    shared_errors::Error::RemoteClone { .. } => RemoteClone, ERROR_CODE_REMOTE_CLONE = "remote_clone",
-    shared_errors::Error::AccountRegistry { .. } => AccountRegistry, ERROR_CODE_ACCOUNT_REGISTRY = "account_registry",
-    shared_errors::Error::RemoteDaemonArtifactUnavailable => RemoteDaemonArtifactUnavailable, ERROR_CODE_REMOTE_DAEMON_ARTIFACT_UNAVAILABLE = "remote_daemon_artifact_unavailable",
-    shared_errors::Error::Repo { .. } => Repo, ERROR_CODE_REPO = "repo",
-    shared_errors::Error::Git { .. } => Git, ERROR_CODE_GIT = "git",
-    shared_errors::Error::Diff { .. } => Diff, ERROR_CODE_DIFF = "diff",
-    shared_errors::Error::Staging { .. } => Staging, ERROR_CODE_STAGING = "staging",
-    shared_errors::Error::Rebase { .. } => Rebase, ERROR_CODE_REBASE = "rebase",
-    shared_errors::Error::RebasePlanEmpty => Unknown, ERROR_CODE_REBASE_PLAN_EMPTY = "rebase_plan_empty",
-    shared_errors::Error::RebasePlanCommitOutsideRange { .. } => Unknown, ERROR_CODE_REBASE_PLAN_COMMIT_OUTSIDE_RANGE = "rebase_plan_commit_outside_range",
-    shared_errors::Error::RebasePlanDuplicateCommit { .. } => Unknown, ERROR_CODE_REBASE_PLAN_DUPLICATE_COMMIT = "rebase_plan_duplicate_commit",
-    shared_errors::Error::RebasePlanMissingCommit { .. } => Unknown, ERROR_CODE_REBASE_PLAN_MISSING_COMMIT = "rebase_plan_missing_commit",
-    shared_errors::Error::RebasePlanIllegalReorder { .. } => Unknown, ERROR_CODE_REBASE_PLAN_ILLEGAL_REORDER = "rebase_plan_illegal_reorder",
-    shared_errors::Error::RebaseConflict { .. } => Unknown, ERROR_CODE_REBASE_CONFLICT = "rebase_conflict",
-    shared_errors::Error::Conflict { .. } => Conflict, ERROR_CODE_CONFLICT = "conflict",
-    shared_errors::Error::Worktree { .. } => Worktree, ERROR_CODE_WORKTREE = "worktree",
-    shared_errors::Error::WorktreeLockedByAgent { .. } => WorktreeLockedByAgent, ERROR_CODE_WORKTREE_LOCKED_BY_AGENT = "worktree_locked_by_agent",
-    shared_errors::Error::Store { .. } => Store, ERROR_CODE_STORE = "store",
-    shared_errors::Error::RecordNotFound { .. } => NotFound, ERROR_CODE_RECORD_NOT_FOUND = "record_not_found",
-    shared_errors::Error::Migration { .. } => Migration, ERROR_CODE_MIGRATION = "migration",
-    shared_errors::Error::Agent { .. } => Agent, ERROR_CODE_AGENT = "agent",
-    shared_errors::Error::Ipc { .. } => Ipc, ERROR_CODE_IPC = "ipc",
-    shared_errors::Error::CheckoutRefused { .. } => Checkout, ERROR_CODE_CHECKOUT_REFUSED = "checkout_refused",
-    shared_errors::Error::Commit { .. } => Commit, ERROR_CODE_COMMIT = "commit",
-    shared_errors::Error::PushNonFastForward { .. } => PushNonFastForward, ERROR_CODE_PUSH_NON_FAST_FORWARD = "push_non_fast_forward",
-    shared_errors::Error::PushRejected { .. } => PushRejected, ERROR_CODE_PUSH_REJECTED = "push_rejected",
-    shared_errors::Error::RemoteBranchDeleteRefused { .. } => RemoteBranchDeleteRefused, ERROR_CODE_REMOTE_BRANCH_DELETE_REFUSED = "remote_branch_delete_refused",
-    shared_errors::Error::MissingCredential { .. } => Credential, ERROR_CODE_MISSING_CREDENTIAL = "missing_credential",
-    shared_errors::Error::RepositoryUriInvalid { .. } => RepositoryUriInvalid, ERROR_CODE_REPOSITORY_URI_INVALID = "repository_uri_invalid",
-    shared_errors::Error::RepositoryEndpointUnsupported { .. } => RepositoryEndpointUnsupported, ERROR_CODE_REPOSITORY_ENDPOINT_UNSUPPORTED = "repository_endpoint_unsupported",
-    shared_errors::Error::RepositoryNotInSession { .. } => Repo, ERROR_CODE_REPOSITORY_NOT_IN_SESSION = "repository_not_in_session",
-    shared_errors::Error::GitDirectoryAccessRefused { .. } => GitDirectoryAccessRefused, ERROR_CODE_GIT_DIRECTORY_ACCESS_REFUSED = "git_directory_access_refused",
-    shared_errors::Error::NonRegularFileAccessRefused { .. } => NonRegularFileAccessRefused, ERROR_CODE_NON_REGULAR_FILE_ACCESS_REFUSED = "non_regular_file_access_refused",
-    shared_errors::Error::ExecutableFileAccessRefused { .. } => ExecutableFileAccessRefused, ERROR_CODE_EXECUTABLE_FILE_ACCESS_REFUSED = "executable_file_access_refused",
-    shared_errors::Error::WorkdirFileReplaced { .. } => WorkdirFileReplaced, ERROR_CODE_WORKDIR_FILE_REPLACED = "workdir_file_replaced",
-    shared_errors::Error::GraphCursorRejected { .. } => GraphCursor, ERROR_CODE_GRAPH_CURSOR_REJECTED = "graph_cursor_rejected",
-    shared_errors::Error::JobCancelled { .. } => JobCancelled, ERROR_CODE_JOB_CANCELLED = "job_cancelled",
-    shared_errors::Error::JobNotFound { .. } => JobNotFound, ERROR_CODE_JOB_NOT_FOUND = "job_not_found",
-    shared_errors::Error::SchedulerSaturated { .. } => SchedulerSaturated, ERROR_CODE_SCHEDULER_SATURATED = "scheduler_saturated",
-    shared_errors::Error::ViewStateRecovery { .. } => ViewStateRecovery, ERROR_CODE_VIEW_STATE_RECOVERY = "view_state_recovery",
-    shared_errors::Error::WorkingFileStale { .. } => WorkingFileStale, ERROR_CODE_WORKING_FILE_STALE = "working_file_stale",
-    shared_errors::Error::WorkingFileUnsupported { .. } => WorkingFileUnsupported, ERROR_CODE_WORKING_FILE_UNSUPPORTED = "working_file_unsupported",
-    shared_errors::Error::WorkingFilePublished { .. } => WorkingFilePublished, ERROR_CODE_WORKING_FILE_PUBLISHED = "working_file_published",
-    shared_errors::Error::WorkingFile { .. } => WorkingFile, ERROR_CODE_WORKING_FILE = "working_file",
-    shared_errors::Error::ResetRefused { .. } => ResetRefused, ERROR_CODE_RESET_REFUSED = "reset_refused",
-    shared_errors::Error::BranchUpstreamRefused { .. } => BranchUpstreamRefused, ERROR_CODE_BRANCH_UPSTREAM_REFUSED = "branch_upstream_refused",
-    shared_errors::Error::BranchRenameRefused { .. } => BranchRenameRefused, ERROR_CODE_BRANCH_RENAME_REFUSED = "branch_rename_refused",
-    shared_errors::Error::TagExists { .. } => TagExists, ERROR_CODE_TAG_EXISTS = "tag_exists",
-    shared_errors::Error::TagTargetInvalid { .. } => TagTargetInvalid, ERROR_CODE_TAG_TARGET_INVALID = "tag_target_invalid",
-    shared_errors::Error::PatchRejected { .. } => PatchRejected, ERROR_CODE_PATCH_REJECTED = "patch_rejected",
-    shared_errors::Error::PatchPathRefused { .. } => PatchPathRefused, ERROR_CODE_PATCH_PATH_REFUSED = "patch_path_refused",
-    shared_errors::Error::PatchConflict { .. } => PatchConflict, ERROR_CODE_PATCH_CONFLICT = "patch_conflict",
-    shared_errors::Error::WorktreeLockRefused { .. } => WorktreeLockRefused, ERROR_CODE_WORKTREE_LOCK_REFUSED = "worktree_lock_refused",
-    shared_errors::Error::RevertRefused { .. } => RevertRefused, ERROR_CODE_REVERT_REFUSED = "revert_refused",
-    shared_errors::Error::RevertConflict { .. } => RevertConflict, ERROR_CODE_REVERT_CONFLICT = "revert_conflict",
-    shared_errors::Error::RevertMainlineInvalid { .. } => RevertMainlineInvalid, ERROR_CODE_REVERT_MAINLINE_INVALID = "revert_mainline_invalid",
-    shared_errors::Error::HistoryEditRefused { .. } => HistoryEditRefused, ERROR_CODE_HISTORY_EDIT_REFUSED = "history_edit_refused",
-    shared_errors::Error::WorktreeRemovalPartiallySucceeded { .. } => WorktreeRemovalPartiallySucceeded, ERROR_CODE_WORKTREE_REMOVAL_PARTIALLY_SUCCEEDED = "worktree_removal_partially_succeeded",
-    shared_errors::Error::ReviewAnchor { .. } => ReviewAnchorRejected, ERROR_CODE_REVIEW_ANCHOR = "review_anchor",
-    shared_errors::Error::ReviewCapture { .. } => ReviewCaptureRejected, ERROR_CODE_REVIEW_CAPTURE = "review_capture",
-    shared_errors::Error::ReviewRepository { .. } => ReviewRepositoryRejected, ERROR_CODE_REVIEW_REPOSITORY = "review_repository",
-    shared_errors::Error::ReviewOrderRules { .. } => ReviewOrderRulesRejected, ERROR_CODE_REVIEW_ORDER_RULES = "review_order_rules",
-    shared_errors::Error::DependencyInsights { .. } => DependencyInsightsRejected, ERROR_CODE_DEPENDENCY_INSIGHTS = "dependency_insights",
-    shared_errors::Error::Stack { .. } => Stack, ERROR_CODE_STACK = "stack",
-    shared_errors::Error::StackCheckoutRefreshFailed { .. } => Stack, ERROR_CODE_STACK_CHECKOUT_REFRESH_FAILED = "stack_checkout_refresh_failed",
-    shared_errors::Error::BranchHygiene { .. } => BranchHygiene, ERROR_CODE_BRANCH_HYGIENE = "branch_hygiene",
-    shared_errors::Error::BranchRemoval { .. } => Unknown, ERROR_CODE_BRANCH_REMOVAL = "branch_removal",
-    shared_errors::Error::SavedPrView { .. } => SavedPrView, ERROR_CODE_SAVED_PR_VIEW = "saved_pr_view",
-    shared_errors::Error::LeaseSettlement { .. } => LeaseSettlement, ERROR_CODE_LEASE_SETTLEMENT = "lease_settlement",
-    shared_errors::Error::RepositoryConfiguration { .. } => RepositoryConfiguration, ERROR_CODE_REPOSITORY_CONFIGURATION = "repository_configuration",
-    shared_errors::Error::SubmoduleUrlUnusable { .. } => Unknown, ERROR_CODE_SUBMODULE_URL_UNUSABLE = "submodule_url_unusable",
-    shared_errors::Error::SubtreeTrailerMalformed { .. } => Unknown, ERROR_CODE_SUBTREE_TRAILER_MALFORMED = "subtree_trailer_malformed",
-    shared_errors::Error::SubtreeMutationRefused { .. } => Unknown, ERROR_CODE_SUBTREE_MUTATION_REFUSED = "subtree_mutation_refused",
-    shared_errors::Error::SubtreeMergeConflict { .. } => Conflict, ERROR_CODE_SUBTREE_MERGE_CONFLICT = "subtree_merge_conflict",
-    shared_errors::Error::GitRefNotFound { .. } => Unknown, ERROR_CODE_GIT_REF_NOT_FOUND = "git_ref_not_found",
-    shared_errors::Error::SubmoduleRemovalRefused { .. } => Unknown, ERROR_CODE_SUBMODULE_REMOVAL_REFUSED = "submodule_removal_refused",
-    shared_errors::Error::StashMutationRefused { .. } => Unknown, ERROR_CODE_STASH_MUTATION_REFUSED = "stash_mutation_refused",
-    shared_errors::Error::SubtreeRollbackFailed { .. } => Unknown, ERROR_CODE_SUBTREE_ROLLBACK_FAILED = "subtree_rollback_failed",
+        shared_errors::Error::Repo { .. } => IpcErrorCode::Repo,
+        shared_errors::Error::Git { .. } => IpcErrorCode::Git,
+        shared_errors::Error::Diff { .. } => IpcErrorCode::Diff,
+        shared_errors::Error::Staging { .. } => IpcErrorCode::Staging,
+        shared_errors::Error::Rebase { .. } => IpcErrorCode::Rebase,
+        shared_errors::Error::RebasePlanEmpty => IpcErrorCode::Unknown,
+        shared_errors::Error::RebasePlanCommitOutsideRange { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::RebasePlanDuplicateCommit { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::RebasePlanMissingCommit { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::RebasePlanIllegalReorder { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::RebaseConflict { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::Conflict { .. } => IpcErrorCode::Conflict,
+        shared_errors::Error::Worktree { .. } => IpcErrorCode::Worktree,
+        shared_errors::Error::WorktreeLockedByAgent { .. } => IpcErrorCode::WorktreeLockedByAgent,
+        shared_errors::Error::Store { .. } => IpcErrorCode::Store,
+        shared_errors::Error::RecordNotFound { .. } => IpcErrorCode::NotFound,
+        shared_errors::Error::Migration { .. } => IpcErrorCode::Migration,
+        shared_errors::Error::Agent { .. } => IpcErrorCode::Agent,
+        shared_errors::Error::Ipc { .. } => IpcErrorCode::Ipc,
+        shared_errors::Error::CheckoutRefused { .. } => IpcErrorCode::Checkout,
+        shared_errors::Error::Commit { .. } => IpcErrorCode::Commit,
+        shared_errors::Error::PushNonFastForward { .. } => IpcErrorCode::PushNonFastForward,
+        shared_errors::Error::PushRejected { .. } => IpcErrorCode::PushRejected,
+        shared_errors::Error::RemoteBranchDeleteRefused { .. } => {
+            IpcErrorCode::RemoteBranchDeleteRefused
+        }
+        shared_errors::Error::MissingCredential { .. } => IpcErrorCode::Credential,
+        shared_errors::Error::RepositoryUriInvalid { .. } => IpcErrorCode::RepositoryUriInvalid,
+        shared_errors::Error::RepositoryEndpointUnsupported { .. } => {
+            IpcErrorCode::RepositoryEndpointUnsupported
+        }
+        shared_errors::Error::RepositoryNotInSession { .. } => IpcErrorCode::Repo,
+        shared_errors::Error::GitDirectoryAccessRefused { .. } => {
+            IpcErrorCode::GitDirectoryAccessRefused
+        }
+        shared_errors::Error::NonRegularFileAccessRefused { .. } => {
+            IpcErrorCode::NonRegularFileAccessRefused
+        }
+        shared_errors::Error::ExecutableFileAccessRefused { .. } => {
+            IpcErrorCode::ExecutableFileAccessRefused
+        }
+        shared_errors::Error::WorkdirFileReplaced { .. } => IpcErrorCode::WorkdirFileReplaced,
+        shared_errors::Error::GraphCursorRejected { .. } => IpcErrorCode::GraphCursor,
+        shared_errors::Error::JobCancelled { .. } => IpcErrorCode::JobCancelled,
+        shared_errors::Error::JobNotFound { .. } => IpcErrorCode::JobNotFound,
+        shared_errors::Error::SchedulerSaturated { .. } => IpcErrorCode::SchedulerSaturated,
+        shared_errors::Error::ViewStateRecovery { .. } => IpcErrorCode::ViewStateRecovery,
+        shared_errors::Error::WorkingFileStale { .. } => IpcErrorCode::WorkingFileStale,
+        shared_errors::Error::WorkingFileUnsupported { .. } => IpcErrorCode::WorkingFileUnsupported,
+        shared_errors::Error::WorkingFilePublished { .. } => IpcErrorCode::WorkingFilePublished,
+        shared_errors::Error::WorkingFile { .. } => IpcErrorCode::WorkingFile,
+        shared_errors::Error::ResetRefused { .. } => IpcErrorCode::ResetRefused,
+        shared_errors::Error::BranchUpstreamRefused { .. } => IpcErrorCode::BranchUpstreamRefused,
+        shared_errors::Error::BranchRenameRefused { .. } => IpcErrorCode::BranchRenameRefused,
+        shared_errors::Error::TagExists { .. } => IpcErrorCode::TagExists,
+        shared_errors::Error::TagTargetInvalid { .. } => IpcErrorCode::TagTargetInvalid,
+        shared_errors::Error::PatchRejected { .. } => IpcErrorCode::PatchRejected,
+        shared_errors::Error::PatchPathRefused { .. } => IpcErrorCode::PatchPathRefused,
+        shared_errors::Error::PatchConflict { .. } => IpcErrorCode::PatchConflict,
+        shared_errors::Error::WorktreeLockRefused { .. } => IpcErrorCode::WorktreeLockRefused,
+        shared_errors::Error::RevertRefused { .. } => IpcErrorCode::RevertRefused,
+        shared_errors::Error::RevertConflict { .. } => IpcErrorCode::RevertConflict,
+        shared_errors::Error::RevertMainlineInvalid { .. } => IpcErrorCode::RevertMainlineInvalid,
+        shared_errors::Error::HistoryEditRefused { .. } => IpcErrorCode::HistoryEditRefused,
+        shared_errors::Error::WorktreeRemovalPartiallySucceeded { .. } => {
+            IpcErrorCode::WorktreeRemovalPartiallySucceeded
+        }
+        shared_errors::Error::ReviewAnchor { .. } => IpcErrorCode::ReviewAnchorRejected,
+        shared_errors::Error::ReviewCapture { .. } => IpcErrorCode::ReviewCaptureRejected,
+        shared_errors::Error::ReviewRepository { .. } => IpcErrorCode::ReviewRepositoryRejected,
+        shared_errors::Error::ReviewOrderRules { .. } => IpcErrorCode::ReviewOrderRulesRejected,
+        shared_errors::Error::DependencyInsights { .. } => IpcErrorCode::DependencyInsightsRejected,
+        shared_errors::Error::Stack { .. } => IpcErrorCode::Stack,
+        shared_errors::Error::StackCheckoutRefreshFailed { .. } => IpcErrorCode::Stack,
+        shared_errors::Error::BranchHygiene { .. } => IpcErrorCode::BranchHygiene,
+        shared_errors::Error::BranchRemoval { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::SavedPrView { .. } => IpcErrorCode::SavedPrView,
+        shared_errors::Error::LeaseSettlement { .. } => IpcErrorCode::LeaseSettlement,
+        shared_errors::Error::RepositoryConfiguration { .. } => {
+            IpcErrorCode::RepositoryConfiguration
+        }
+        shared_errors::Error::SubmoduleUrlUnusable { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::SubtreeTrailerMalformed { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::SubtreeMutationRefused { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::SubtreeMergeConflict { .. } => IpcErrorCode::Conflict,
+        shared_errors::Error::GitRefNotFound { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::SubmoduleRemovalRefused { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::StashMutationRefused { .. } => IpcErrorCode::Unknown,
+        shared_errors::Error::SubtreeRollbackFailed { .. } => IpcErrorCode::Unknown,
+    }
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Type)]

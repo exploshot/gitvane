@@ -452,3 +452,6 @@ pub use worker::{WorkerError, WorkerResult};
 
 mod agent_lease;
 pub use agent_lease::AgentLeaseAdvisoryError;
+
+mod code;
+pub use code::{ErrorClass, ERROR_CODES, PROVIDER_FAILURE_CODE, PROVIDER_RESPONSE_FAILURE_CODE};

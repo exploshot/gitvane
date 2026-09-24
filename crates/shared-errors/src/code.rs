@@ -1,0 +1,155 @@
+use crate::Error;
+
+pub const PROVIDER_RESPONSE_FAILURE_CODE: &str = "provider_response";
+pub const PROVIDER_FAILURE_CODE: &str = "provider";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ErrorClass {
+    InvalidInput,
+    NotFound,
+    Refused,
+    Conflict,
+    Busy,
+    Credential,
+    Transport,
+    Internal,
+}
+
+impl ErrorClass {
+    pub const ALL: [ErrorClass; 8] = [
+        ErrorClass::InvalidInput,
+        ErrorClass::NotFound,
+        ErrorClass::Refused,
+        ErrorClass::Conflict,
+        ErrorClass::Busy,
+        ErrorClass::Credential,
+        ErrorClass::Transport,
+        ErrorClass::Internal,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ErrorClass::InvalidInput => "invalid_input",
+            ErrorClass::NotFound => "not_found",
+            ErrorClass::Refused => "refused",
+            ErrorClass::Conflict => "conflict",
+            ErrorClass::Busy => "busy",
+            ErrorClass::Credential => "credential",
+            ErrorClass::Transport => "transport",
+            ErrorClass::Internal => "internal",
+        }
+    }
+}
+
+macro_rules! define_error_codes {
+    ($($pattern:pat => $code:expr, $class:ident,)+) => {
+        pub const ERROR_CODES: &[&str] = &[$($code,)+];
+
+        impl Error {
+            pub fn code(&self) -> &'static str {
+                match self {
+                    Error::Dispatch { source, .. } => source.code(),
+                    $($pattern => $code,)+
+                }
+            }
+
+            pub fn class(&self) -> ErrorClass {
+                match self {
+                    Error::Dispatch { source, .. } => source.class(),
+                    $($pattern => ErrorClass::$class,)+
+                }
+            }
+        }
+    };
+}
+
+define_error_codes! {
+    Error::Authentication { .. } => "authentication", Credential,
+    Error::Transport { .. } => "transport", Transport,
+    Error::Validation { .. } => "validation", InvalidInput,
+    Error::RateLimited { .. } => "rate_limited", Transport,
+    Error::ProviderResponse { .. } => PROVIDER_RESPONSE_FAILURE_CODE, Transport,
+    Error::Provider { .. } => PROVIDER_FAILURE_CODE, Transport,
+    Error::WorktreeOccupiedByAgent { .. } => "worktree_occupied_by_agent", Busy,
+    Error::AgentLeaseNotFound { .. } => "agent_lease_not_found", NotFound,
+    Error::RemoteTransport { .. } => "remote_transport", Transport,
+    Error::RemoteProtocol { .. } => "remote_protocol", Transport,
+    Error::RemoteClone { .. } => "remote_clone", Transport,
+    Error::AccountRegistry { .. } => "account_registry", Refused,
+    Error::RemoteDaemonArtifactUnavailable => "remote_daemon_artifact_unavailable", Transport,
+    Error::Repo { .. } => "repo", Internal,
+    Error::Git { .. } => "git", Internal,
+    Error::Diff { .. } => "diff", Internal,
+    Error::Staging { .. } => "staging", Internal,
+    Error::Rebase { .. } => "rebase", Internal,
+    Error::RebasePlanEmpty => "rebase_plan_empty", InvalidInput,
+    Error::RebasePlanCommitOutsideRange { .. } => "rebase_plan_commit_outside_range", InvalidInput,
+    Error::RebasePlanDuplicateCommit { .. } => "rebase_plan_duplicate_commit", InvalidInput,
+    Error::RebasePlanMissingCommit { .. } => "rebase_plan_missing_commit", InvalidInput,
+    Error::RebasePlanIllegalReorder { .. } => "rebase_plan_illegal_reorder", InvalidInput,
+    Error::RebaseConflict { .. } => "rebase_conflict", Conflict,
+    Error::Conflict { .. } => "conflict", Conflict,
+    Error::Worktree { .. } => "worktree", Internal,
+    Error::WorktreeLockedByAgent { .. } => "worktree_locked_by_agent", Busy,
+    Error::Store { .. } => "store", Internal,
+    Error::RecordNotFound { .. } => "record_not_found", NotFound,
+    Error::Migration { .. } => "migration", Internal,
+    Error::Agent { .. } => "agent", Internal,
+    Error::Ipc { .. } => "ipc", Internal,
+    Error::CheckoutRefused { .. } => "checkout_refused", Refused,
+    Error::Commit { .. } => "commit", Internal,
+    Error::PushNonFastForward { .. } => "push_non_fast_forward", Conflict,
+    Error::PushRejected { .. } => "push_rejected", Conflict,
+    Error::RemoteBranchDeleteRefused { .. } => "remote_branch_delete_refused", Refused,
+    Error::MissingCredential { .. } => "missing_credential", Credential,
+    Error::RepositoryUriInvalid { .. } => "repository_uri_invalid", InvalidInput,
+    Error::RepositoryEndpointUnsupported { .. } => "repository_endpoint_unsupported", InvalidInput,
+    Error::RepositoryNotInSession { .. } => "repository_not_in_session", NotFound,
+    Error::GitDirectoryAccessRefused { .. } => "git_directory_access_refused", Refused,
+    Error::NonRegularFileAccessRefused { .. } => "non_regular_file_access_refused", Refused,
+    Error::ExecutableFileAccessRefused { .. } => "executable_file_access_refused", Refused,
+    Error::WorkdirFileReplaced { .. } => "workdir_file_replaced", Refused,
+    Error::GraphCursorRejected { .. } => "graph_cursor_rejected", InvalidInput,
+    Error::JobCancelled { .. } => "job_cancelled", Refused,
+    Error::JobNotFound { .. } => "job_not_found", NotFound,
+    Error::SchedulerSaturated { .. } => "scheduler_saturated", Busy,
+    Error::ViewStateRecovery { .. } => "view_state_recovery", Refused,
+    Error::WorkingFileStale { .. } => "working_file_stale", Refused,
+    Error::WorkingFileUnsupported { .. } => "working_file_unsupported", Refused,
+    Error::WorkingFilePublished { .. } => "working_file_published", Refused,
+    Error::WorkingFile { .. } => "working_file", Internal,
+    Error::ResetRefused { .. } => "reset_refused", Refused,
+    Error::BranchUpstreamRefused { .. } => "branch_upstream_refused", Refused,
+    Error::BranchRenameRefused { .. } => "branch_rename_refused", Refused,
+    Error::TagExists { .. } => "tag_exists", Refused,
+    Error::TagTargetInvalid { .. } => "tag_target_invalid", InvalidInput,
+    Error::PatchRejected { .. } => "patch_rejected", Refused,
+    Error::PatchPathRefused { .. } => "patch_path_refused", Refused,
+    Error::PatchConflict { .. } => "patch_conflict", Conflict,
+    Error::WorktreeLockRefused { .. } => "worktree_lock_refused", Refused,
+    Error::RevertRefused { .. } => "revert_refused", Refused,
+    Error::RevertConflict { .. } => "revert_conflict", Conflict,
+    Error::RevertMainlineInvalid { .. } => "revert_mainline_invalid", InvalidInput,
+    Error::HistoryEditRefused { .. } => "history_edit_refused", Refused,
+    Error::WorktreeRemovalPartiallySucceeded { .. } => "worktree_removal_partially_succeeded", Internal,
+    Error::ReviewAnchor { .. } => "review_anchor", Refused,
+    Error::ReviewCapture { .. } => "review_capture", Refused,
+    Error::ReviewRepository { .. } => "review_repository", Refused,
+    Error::ReviewOrderRules { .. } => "review_order_rules", Refused,
+    Error::DependencyInsights { .. } => "dependency_insights", Refused,
+    Error::Stack { .. } => "stack", Refused,
+    Error::StackCheckoutRefreshFailed { .. } => "stack_checkout_refresh_failed", Internal,
+    Error::BranchHygiene { .. } => "branch_hygiene", Refused,
+    Error::BranchRemoval { .. } => "branch_removal", Refused,
+    Error::SavedPrView { .. } => "saved_pr_view", Refused,
+    Error::LeaseSettlement { .. } => "lease_settlement", Internal,
+    Error::RepositoryConfiguration { .. } => "repository_configuration", Refused,
+    Error::SubmoduleUrlUnusable { .. } => "submodule_url_unusable", Refused,
+    Error::SubtreeTrailerMalformed { .. } => "subtree_trailer_malformed", InvalidInput,
+    Error::SubtreeMutationRefused { .. } => "subtree_mutation_refused", Refused,
+    Error::SubtreeMergeConflict { .. } => "subtree_merge_conflict", Conflict,
+    Error::GitRefNotFound { .. } => "git_ref_not_found", NotFound,
+    Error::SubmoduleRemovalRefused { .. } => "submodule_removal_refused", Refused,
+    Error::StashMutationRefused { .. } => "stash_mutation_refused", Refused,
+    Error::SubtreeRollbackFailed { .. } => "subtree_rollback_failed", Internal,
+}

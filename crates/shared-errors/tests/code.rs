@@ -1,0 +1,70 @@
+use std::collections::HashSet;
+use std::path::PathBuf;
+
+use shared_errors::{DispatchPhase, Error, ErrorClass, ERROR_CODES};
+
+const EXPECTED_ERROR_CODE_COUNT: usize = 88;
+const EXPECTED_CLASS_COUNT: usize = 8;
+
+#[test]
+fn error_codes_are_unique_and_cover_every_variant() {
+    assert_eq!(ERROR_CODES.len(), EXPECTED_ERROR_CODE_COUNT);
+    let unique: HashSet<&str> = ERROR_CODES.iter().copied().collect();
+    assert_eq!(unique.len(), ERROR_CODES.len());
+}
+
+#[test]
+fn class_labels_are_unique() {
+    assert_eq!(ErrorClass::ALL.len(), EXPECTED_CLASS_COUNT);
+    let labels: HashSet<&str> = ErrorClass::ALL.iter().map(|class| class.as_str()).collect();
+    assert_eq!(labels.len(), EXPECTED_CLASS_COUNT);
+}
+
+#[test]
+fn representative_variants_carry_their_code_and_class() {
+    let cases = [
+        (Error::Validation { reason: "bad".into() }, "validation", ErrorClass::InvalidInput),
+        (
+            Error::RecordNotFound { table: "stack", detail: "missing".into() },
+            "record_not_found",
+            ErrorClass::NotFound,
+        ),
+        (
+            Error::Conflict { path: PathBuf::from("a"), detail: "both".into() },
+            "conflict",
+            ErrorClass::Conflict,
+        ),
+        (
+            Error::WorktreeOccupiedByAgent {
+                worktree_path: "/w".into(),
+                owner: "agent".into(),
+                task_id: "t".into(),
+            },
+            "worktree_occupied_by_agent",
+            ErrorClass::Busy,
+        ),
+        (
+            Error::Authentication { host: "h".into(), username: None },
+            "authentication",
+            ErrorClass::Credential,
+        ),
+        (Error::Transport { host: "h".into(), username: None }, "transport", ErrorClass::Transport),
+        (Error::Git { operation: "log", detail: "x".into() }, "git", ErrorClass::Internal),
+    ];
+    assert_eq!(cases.len(), 7);
+    for (error, code, class) in cases {
+        assert!(ERROR_CODES.contains(&error.code()));
+        assert_eq!(error.code(), code);
+        assert_eq!(error.class(), class);
+    }
+}
+
+#[test]
+fn dispatch_reports_the_source_code_and_class() {
+    let source = Error::Validation { reason: "bad".into() };
+    let wrapped =
+        Error::Validation { reason: "bad".into() }.with_dispatch_phase(DispatchPhase::PreSend);
+    assert!(matches!(wrapped, Error::Dispatch { .. }));
+    assert_eq!(wrapped.code(), source.code());
+    assert_eq!(wrapped.class(), source.class());
+}

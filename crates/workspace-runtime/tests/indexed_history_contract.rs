@@ -74,12 +74,17 @@ fn cases() -> Vec<(ReadOperation, ReadResult)> {
             ReadResult::CommitIndexProgress(status),
         ),
         (
-            ReadOperation::CommitRange { snapshot: "snapshot".into(), start: 0, count: 2 },
+            ReadOperation::CommitRange {
+                snapshot: "snapshot".into(),
+                start: 0,
+                count: 2,
+                pinned_sha: None,
+            },
             ReadResult::CommitRange(CommitRange {
                 snapshot: "snapshot".into(),
                 start: 0,
                 nodes: vec![node(1), node(2)],
-                layout: vec![],
+                layout: git_engine::layout_commits(&[node(1), node(2)], None),
                 indexed_count: 2,
                 is_complete: true,
             }),
@@ -192,9 +197,14 @@ fn indexed_request_limits_and_unknown_or_duplicate_fields_are_refused() {
     assert_eq!(observed.len(), 7);
     assert!(observed.iter().all(|refused| *refused));
     for snapshot in ["x".repeat(1024), "é".repeat(512)] {
-        ReadOperation::CommitRange { snapshot, start: u64::MAX - 5000, count: 5000 }
-            .validate_indexed_history()
-            .unwrap();
+        ReadOperation::CommitRange {
+            snapshot,
+            start: u64::MAX - 5000,
+            count: 5000,
+            pinned_sha: None,
+        }
+        .validate_indexed_history()
+        .unwrap();
     }
     assert!(ReadOperation::CommitIndexProgress { snapshot: "é".repeat(513) }
         .validate_indexed_history()
@@ -277,6 +287,7 @@ fn result_invariants_refuse_mismatched_snapshot_empty_covered_range_and_false_co
             snapshot: "snapshot".into(),
             start: 5,
             count: 1,
+            pinned_sha: None,
         })
         .unwrap();
     let (hello, mut welcome) = welcome();
@@ -325,32 +336,39 @@ fn store_byte_limited_prefixes_validate_and_resume_without_losing_indexed_rows()
         .collect();
     store::append_indexed_commits(&database, "large", "snapshot", 0, &nodes).unwrap();
     store::finish_commit_index(&database, "large", "snapshot").unwrap();
-    let first = store::get_commit_range(&database, "large", "snapshot", 0, POPULATION).unwrap();
+    let layout = git_engine::layout_commits(&nodes, None);
+    assert_eq!(layout.len(), nodes.len());
+    let mut first = store::get_commit_range(&database, "large", "snapshot", 0, POPULATION).unwrap();
     assert!(!first.nodes.is_empty());
     assert!(first.nodes.len() < nodes.len());
     assert!(serde_json::to_vec(&first).unwrap().len() <= RANGE_BYTES);
     assert_eq!(first.indexed_count, u64::from(POPULATION));
     assert!(first.is_complete);
     let next = first.nodes.len() as u64;
+    first.layout = layout[..first.nodes.len()].to_vec();
     let first = ReadResult::CommitRange(first);
     first
         .validate_indexed_history(&ReadOperation::CommitRange {
             snapshot: "snapshot".into(),
             start: 0,
             count: POPULATION,
+            pinned_sha: None,
         })
         .unwrap();
-    let second = store::get_commit_range(&database, "large", "snapshot", next, POPULATION).unwrap();
+    let mut second =
+        store::get_commit_range(&database, "large", "snapshot", next, POPULATION).unwrap();
     assert_eq!(second.start, next);
     assert_eq!(second.indexed_count, u64::from(POPULATION));
     assert!(second.is_complete);
     assert!(serde_json::to_vec(&second).unwrap().len() <= RANGE_BYTES);
+    second.layout = layout[next as usize..next as usize + second.nodes.len()].to_vec();
     let second = ReadResult::CommitRange(second);
     second
         .validate_indexed_history(&ReadOperation::CommitRange {
             snapshot: "snapshot".into(),
             start: next,
             count: POPULATION,
+            pinned_sha: None,
         })
         .unwrap();
     let actual: Vec<_> = first

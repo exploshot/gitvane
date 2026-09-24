@@ -1,5 +1,6 @@
 pub mod agent_leases;
 pub mod graph_cache;
+pub mod graph_layout;
 pub mod jobs;
 pub mod lease_gate;
 pub mod local_checks;

@@ -47,7 +47,6 @@ const REPOSITORY_SELECTION_NOT_A_PATH: &str =
     "the directory chooser returned a location that is not a filesystem path";
 const OPEN_REPOSITORY_OPERATION: &str = "open_repository";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
-const PINNED_COMMIT_INVALID: &str = "pinned commit is not an object id";
 
 pub(crate) async fn blocking_store<T: Send + 'static>(
     work: impl FnOnce() -> shared_errors::Result<T> + Send + 'static,
@@ -78,6 +77,7 @@ pub(crate) fn route<'a>(
 pub async fn get_commit_graph(
     repo_path: String,
     seed_filter: Option<GraphSeedFilter>,
+    pinned_sha: Option<String>,
     graph_cache: State<'_, Arc<crate::graph_cache::GraphCacheService>>,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
@@ -96,7 +96,7 @@ pub async fn get_commit_graph(
     )
     .await?
     .into_commit_graph()
-    .map(|nodes| CommitGraph { layout: git_engine::layout_commits(&nodes, None), nodes })
+    .map(|nodes| workspace_runtime::graph_layout::commit_graph(nodes, pinned_sha.as_deref()))
     .map_err(IpcError::from)
 }
 
@@ -2088,32 +2088,19 @@ pub async fn get_commit_range(
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
 ) -> Result<CommitRange, IpcError> {
-    if let Some(sha) = pinned_sha.as_deref() {
-        git2::Oid::from_str(sha).map_err(|_| shared_errors::Error::Validation {
-            reason: PINNED_COMMIT_INVALID.to_owned(),
-        })?;
-    }
     if remote_routing::is_remote(&repo_path)? {
-        let operation = ReadOperation::CommitRange { snapshot, start, count };
+        let operation = ReadOperation::CommitRange { snapshot, start, count, pinned_sha };
         let target = route(&window, &remote, &windows);
         return remote_routing::read(target, &repo_path, operation)
             .await?
             .into_commit_range()
-            .map(|mut range| {
-                range.layout = git_engine::layout_commits(&range.nodes, pinned_sha.as_deref());
-                range
-            })
             .map_err(IpcError::from);
     }
     let service = Arc::clone(history.inner());
     dispatch::run_history_query(
         repo_path.clone(),
         GitOperationKind::IndexedRead,
-        move |admission| {
-            let mut range = service.range(&admission, &snapshot, start, count)?;
-            range.layout = git_engine::layout_commits(&range.nodes, pinned_sha.as_deref());
-            Ok(range)
-        },
+        move |admission| service.range(&admission, &snapshot, start, count, pinned_sha.as_deref()),
     )
     .await
 }

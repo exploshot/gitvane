@@ -186,6 +186,7 @@ async fn four_indexed_operations_execute_against_a_real_repository_through_typed
             snapshot: snapshot.clone(),
             start: 0,
             count: COMMITS as u32,
+            pinned_sha: None,
         })
         .await
         .unwrap()
@@ -198,6 +199,40 @@ async fn four_indexed_operations_execute_against_a_real_repository_through_typed
     let observed: BTreeSet<String> = range.nodes.iter().map(|node| node.sha.clone()).collect();
     assert_eq!(observed.len(), COMMITS, "indexed rows must not repeat a commit");
     assert_eq!(observed, expected);
+
+    let first = fixture
+        .read(ReadOperation::CommitRange {
+            snapshot: snapshot.clone(),
+            start: 0,
+            count: 1,
+            pinned_sha: None,
+        })
+        .await
+        .unwrap()
+        .into_commit_range()
+        .unwrap();
+    let second = fixture
+        .read(ReadOperation::CommitRange {
+            snapshot: snapshot.clone(),
+            start: 1,
+            count: 1,
+            pinned_sha: None,
+        })
+        .await
+        .unwrap()
+        .into_commit_range()
+        .unwrap();
+    assert_eq!(first.nodes.len(), 1);
+    assert_eq!(second.nodes.len(), 1);
+    assert_eq!(first.layout.len(), first.nodes.len());
+    assert_eq!(second.layout.len(), second.nodes.len());
+    assert_eq!(first.layout[0], range.layout[0]);
+    assert_eq!(second.layout[0], range.layout[1]);
+    assert_eq!(first.layout[0].edges.len(), 1);
+    assert_eq!(first.layout[0].edges[0].parent_sha, second.nodes[0].sha);
+    assert_eq!(first.layout[0].edges[0].parent_row, second.layout[0].row);
+    assert_eq!(first.layout[0].edges[0].parent_lane, second.layout[0].lane);
+    assert_eq!(second.layout[0].row, 1);
 
     let mut positions = Vec::new();
     for (ordinal, node) in range.nodes.iter().enumerate() {
@@ -259,7 +294,12 @@ async fn a_second_session_owner_cannot_reach_another_owners_indexed_worker() {
 
     let borrowed = [
         ReadOperation::CommitIndexProgress { snapshot: snapshot.clone() },
-        ReadOperation::CommitRange { snapshot: snapshot.clone(), start: 0, count: 1 },
+        ReadOperation::CommitRange {
+            snapshot: snapshot.clone(),
+            start: 0,
+            count: 1,
+            pinned_sha: None,
+        },
         ReadOperation::CommitPosition { snapshot: snapshot.clone(), sha: ABSENT_SHA.to_owned() },
     ];
     let mut foreign = Vec::new();
@@ -281,9 +321,24 @@ async fn invalid_indexed_requests_are_refused_before_repository_admission() {
     git(&ungranted_path, &["init", "-b", "main"]);
 
     let malformed = vec![
-        ReadOperation::CommitRange { snapshot: "snapshot".to_owned(), start: 0, count: 0 },
-        ReadOperation::CommitRange { snapshot: "snapshot".to_owned(), start: 0, count: 5001 },
-        ReadOperation::CommitRange { snapshot: "snapshot".to_owned(), start: u64::MAX, count: 1 },
+        ReadOperation::CommitRange {
+            snapshot: "snapshot".to_owned(),
+            start: 0,
+            count: 0,
+            pinned_sha: None,
+        },
+        ReadOperation::CommitRange {
+            snapshot: "snapshot".to_owned(),
+            start: 0,
+            count: 5001,
+            pinned_sha: None,
+        },
+        ReadOperation::CommitRange {
+            snapshot: "snapshot".to_owned(),
+            start: u64::MAX,
+            count: 1,
+            pinned_sha: None,
+        },
         ReadOperation::CommitIndexProgress { snapshot: String::new() },
         ReadOperation::CommitPosition {
             snapshot: "snapshot".to_owned(),
@@ -315,7 +370,12 @@ async fn invalid_indexed_requests_are_refused_before_repository_admission() {
         &fixture.scheduler,
         fixture.services.clone(),
         ungranted_path,
-        ReadOperation::CommitRange { snapshot: "snapshot".to_owned(), start: 0, count: 1 },
+        ReadOperation::CommitRange {
+            snapshot: "snapshot".to_owned(),
+            start: 0,
+            count: 1,
+            pinned_sha: None,
+        },
         None,
     )
     .await;
@@ -332,7 +392,12 @@ async fn indexed_reads_refuse_when_no_history_service_is_supplied() {
     let operations = vec![
         ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false },
         ReadOperation::CommitIndexProgress { snapshot: "snapshot".to_owned() },
-        ReadOperation::CommitRange { snapshot: "snapshot".to_owned(), start: 0, count: 1 },
+        ReadOperation::CommitRange {
+            snapshot: "snapshot".to_owned(),
+            start: 0,
+            count: 1,
+            pinned_sha: None,
+        },
         ReadOperation::CommitPosition {
             snapshot: "snapshot".to_owned(),
             sha: ABSENT_SHA.to_owned(),

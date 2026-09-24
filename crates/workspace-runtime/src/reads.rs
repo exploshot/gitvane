@@ -38,7 +38,7 @@ const RESULT_MISMATCH: &str = "repository read response does not match its opera
 pub enum ReadOperation {
     CommitIndexStatus { seed_filter: Option<GraphSeedFilter>, retry_failed: bool },
     CommitIndexProgress { snapshot: String },
-    CommitRange { snapshot: String, start: u64, count: u32 },
+    CommitRange { snapshot: String, start: u64, count: u32, pinned_sha: Option<String> },
     CommitPosition { snapshot: String, sha: String },
     Remotes {},
     BuildRebase { upstream_oid: String, head_oid: String },
@@ -555,15 +555,20 @@ fn dispatch_read(
                 history_index(services)?.progress(&authority.history_admission()?, &snapshot)?;
             validated(ReadResult::CommitIndexProgress(status), &request)
         }
-        ReadOperation::CommitRange { snapshot, start, count } => {
-            let request = ReadOperation::CommitRange { snapshot: snapshot.clone(), start, count };
-            let mut range = history_index(services)?.range(
+        ReadOperation::CommitRange { snapshot, start, count, pinned_sha } => {
+            let request = ReadOperation::CommitRange {
+                snapshot: snapshot.clone(),
+                start,
+                count,
+                pinned_sha: pinned_sha.clone(),
+            };
+            let range = history_index(services)?.range(
                 &authority.history_admission()?,
                 &snapshot,
                 start,
                 count,
+                pinned_sha.as_deref(),
             )?;
-            range.layout = git_engine::layout_commits(&range.nodes, None);
             validated(ReadResult::CommitRange(range), &request)
         }
         ReadOperation::CommitPosition { snapshot, sha } => {

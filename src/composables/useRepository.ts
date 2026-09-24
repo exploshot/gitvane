@@ -4,10 +4,10 @@ import type { BranchRef, CommitGraph, DiffFile, DiffFileSummary, DiffTarget, Ipc
 import { isRepositoryChangeToken } from '@/constants/repositoryRefresh'
 import { SUBMODULE_CANCELLATION_REASON } from '@/constants/submodules'
 
-export async function fetchCommitGraph(repoPath: string): Promise<Result<CommitGraph, IpcError>> {
+export async function fetchCommitGraph(repoPath: string, pinnedSha: string | null): Promise<Result<CommitGraph, IpcError>> {
   let filter = graphSeedFilterFor(repoPath)
   for (;;) {
-    const result = await commands.getCommitGraph(repoPath, filter)
+    const result = await commands.getCommitGraph(repoPath, filter, pinnedSha)
     const current = graphSeedFilterFor(repoPath)
     if (JSON.stringify(filter) === JSON.stringify(current)) return result
     filter = current

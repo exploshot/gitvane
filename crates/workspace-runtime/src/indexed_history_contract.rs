@@ -7,6 +7,7 @@ const RANGE_COUNT: u32 = 5000;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
 const SHA_LENGTHS: [usize; 2] = [40, 64];
+const PINNED_OID_HEX_BYTES: usize = 40;
 const REF_PREFIX: &str = "refs/";
 const INVALID_REQUEST: &str = "indexed history request is invalid";
 const INVALID_RESPONSE: &str = "indexed history response is invalid";
@@ -40,10 +41,13 @@ impl ReadOperation {
                 })
             }
             Self::CommitIndexProgress { snapshot: value } => snapshot(value),
-            Self::CommitRange { snapshot: value, start, count } => {
+            Self::CommitRange { snapshot: value, start, count, pinned_sha } => {
                 snapshot(value)
                     && (1..=RANGE_COUNT).contains(count)
                     && start.checked_add(u64::from(*count)).is_some()
+                    && pinned_sha
+                        .as_ref()
+                        .is_none_or(|value| value.len() == PINNED_OID_HEX_BYTES && sha(value))
             }
             Self::CommitPosition { snapshot: value, sha: oid } => snapshot(value) && sha(oid),
             Self::Remotes { .. }
@@ -91,7 +95,10 @@ impl ReadResult {
             (Self::CommitIndexProgress(value), ReadOperation::CommitIndexProgress { snapshot }) => {
                 status(value) && value.snapshot == *snapshot
             }
-            (Self::CommitRange(value), ReadOperation::CommitRange { snapshot, start, count }) => {
+            (
+                Self::CommitRange(value),
+                ReadOperation::CommitRange { snapshot, start, count, .. },
+            ) => {
                 let expected = value.indexed_count.saturating_sub(*start).min(u64::from(*count));
                 value.snapshot == *snapshot
                     && value.start == *start
@@ -108,6 +115,8 @@ impl ReadResult {
                         .collect::<std::collections::BTreeSet<_>>()
                         .len()
                         == value.nodes.len()
+                    && value.layout.len() == value.nodes.len()
+                    && value.layout.iter().zip(&value.nodes).all(|(row, node)| row.sha == node.sha)
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
             (

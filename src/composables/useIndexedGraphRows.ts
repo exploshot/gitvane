@@ -9,17 +9,10 @@ export function indexedGraphRows(
   mapping: IndexedRowMapping,
   layoutByIndex: ReadonlyMap<number, GraphLayoutRow>,
 ): CommitGraphRow[] {
-  const indices = new Map(entries.map(([index, node]) => [node.sha, mapping.toDisplayRow(index)]))
-  const position = (sha: string): number => {
-    const index = indices.get(sha)
-    if (index === undefined) throw new RangeError(INDEX_COPY.invalidPosition)
-    return index
-  }
   const commits = entries.map(([index, node]) => {
     const row = layoutByIndex.get(index)
     if (row === undefined || row.sha !== node.sha) throw new RangeError(INDEX_COPY.invalidPosition)
-    return { ...row, row: position(row.sha), edges: row.edges.filter(edge => indices.has(edge.parentSha))
-      .map(edge => ({ ...edge, parentRow: position(edge.parentSha) })) }
+    return { ...row, row: mapping.toDisplayRow(index), edges: row.edges.map(edge => ({ ...edge, parentRow: mapping.toDisplayRow(edge.parentRow) })) }
   })
   const worktreeLaneStart = countCommitGraphLanes(commits)
   const commitsBySha = new Map(commits.map(row => [row.sha, row]))

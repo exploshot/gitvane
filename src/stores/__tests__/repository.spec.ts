@@ -1,4 +1,5 @@
 import { graphData } from '@/tests/support/graphData'
+import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -40,6 +41,7 @@ const emptyStatus: RepositoryStatus = { head: 'main', headSha: null, detached: f
 const TOKEN = 'a'.repeat(40)
 
 beforeEach(() => {
+  clearGraphPins()
   setActivePinia(createPinia())
   fetchCommitGraph.mockReset()
   fetchBranches.mockReset()
@@ -48,6 +50,18 @@ beforeEach(() => {
 })
 
 describe('useRepositoryStore', () => {
+  it('passes a non-first pinned branch commit on load', async () => {
+    const pinnedSha = 'a'.repeat(40)
+    const commits = [makeCommit('b'.repeat(40)), makeCommit(pinnedSha)]
+    const branch = makeBranch('pinned', pinnedSha)
+    seedGraphPin('/repo', branch.fullName)
+    fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData(commits) })
+    fetchBranches.mockResolvedValue({ status: 'ok', data: [branch] })
+    fetchRepositoryStatus.mockResolvedValue({ status: 'ok', data: emptyStatus })
+    await useRepositoryStore().loadRepository('/repo')
+    expect(fetchCommitGraph).toHaveBeenCalledWith('/repo', pinnedSha)
+  })
+
   it('populates commit graph, branches and status on success', async () => {
     const commits = [makeCommit('c2'), makeCommit('c1')]
     fetchCommitGraph.mockResolvedValue({ status: 'ok', data: graphData(commits) })
@@ -94,18 +108,18 @@ describe('useRepositoryStore', () => {
     await Promise.resolve()
 
     expect(fetchRepositoryChangeTokenSeed).toHaveBeenCalledWith('/repo-a')
-    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a')
+    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a', null)
 
     const loadB = store.loadRepository('/repo-b')
     await loadB
 
-    expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b')
+    expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b', null)
     expect(store.repoPath).toBe('/repo-b')
 
     resolveSeedA(TOKEN)
     await loadA
 
-    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a')
+    expect(fetchCommitGraph).not.toHaveBeenCalledWith('/repo-a', null)
     expect(store.repoPath).toBe('/repo-b')
     expect(store.loadState).toBe('ready')
   })
@@ -139,8 +153,8 @@ describe('useRepositoryStore', () => {
       await Promise.resolve()
       await store.loadRepository('/repo-b')
 
-      expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-a')
-      expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b')
+      expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-a', null)
+      expect(fetchCommitGraph).toHaveBeenCalledWith('/repo-b', null)
       expect(store.repoPath).toBe('/repo-b')
       expect(store.loadState).toBe('ready')
       expect(store.error).toBeNull()

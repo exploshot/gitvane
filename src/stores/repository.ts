@@ -1,4 +1,5 @@
 import { commitDiffTarget } from '@/composables/useDiffTarget'
+import { graphPinFor } from '@/composables/graphPin'
 import { localBranchNameOf, localFullNameOf } from '@/composables/useBranchTargets'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
@@ -34,6 +35,11 @@ import { FIRST_PARENT_INDEX } from '@/constants/repositoryView'
 import type { AgentWorktreeLease, BranchRef, CommitGraph, CommitNode, DiffFile, DiffFileSummary, DiffTarget, GraphLayoutRow, IpcError, RemoteEntry, RepositoryStatus, Result, WorkingFileVersion } from '@/types/generated/bindings'
 
 export type RepositoryLoadState = 'idle' | 'loading' | 'ready' | 'error'
+
+function pinnedShaFor(path: string, branches: readonly BranchRef[]): string | null {
+  const pinnedRef = graphPinFor(path)
+  return branches.find(branch => branch.fullName === pinnedRef)?.targetSha ?? null
+}
 
 // NGG-240: per-tab native-watch status; GcStatusBar reads the active tab's
 // projection of this field, never a module-level singleton.
@@ -605,19 +611,27 @@ export const useRepositoryStore = defineStore('repository', {
       tab.state.refreshError = null
       const promise = (async (): Promise<boolean> => {
         try {
-          const [graph, branches, status, worktrees] = await Promise.all([
-            fetchCommitGraph(repoPath), fetchBranches(repoPath), fetchRepositoryStatus(repoPath), commands.listWorktrees(repoPath),
+          const [branches, status, worktrees] = await Promise.all([
+            fetchBranches(repoPath), fetchRepositoryStatus(repoPath), commands.listWorktrees(repoPath),
           ])
           const received = current()
           if (received === null) return false
-          if (graph.status === 'error') { received.state.refreshError = graph.error; received.state.refreshState = 'error'; return false }
           if (branches.status === 'error') { received.state.refreshError = branches.error; received.state.refreshState = 'error'; return false }
           if (status.status === 'error') { received.state.refreshError = status.error; received.state.refreshState = 'error'; return false }
           if (worktrees.status === 'error') { received.state.refreshError = worktrees.error; received.state.refreshState = 'error'; return false }
-          if (!isRefreshGraph(graph.data) || !isRefreshBranches(branches.data) || !isRefreshStatus(status.data)
+          if (!isRefreshBranches(branches.data) || !isRefreshStatus(status.data)
             || !isWorktreeList(worktrees.data)) {
             received.state.refreshError = { code: 'validation', message: SHELL_COPY.invalidDto }
             received.state.refreshState = 'error'
+            return false
+          }
+          const graph = await fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data))
+          const graphTarget = current()
+          if (graphTarget === null) return false
+          if (graph.status === 'error') { graphTarget.state.refreshError = graph.error; graphTarget.state.refreshState = 'error'; return false }
+          if (!isRefreshGraph(graph.data)) {
+            graphTarget.state.refreshError = { code: 'validation', message: SHELL_COPY.invalidDto }
+            graphTarget.state.refreshState = 'error'
             return false
           }
           const rows = await Promise.all(worktrees.data.map(async (worktree): Promise<WorktreeRow> => {
@@ -1546,7 +1560,13 @@ export const useRepositoryStore = defineStore('repository', {
           live.state.stagingError = rejectedIpcError(reason)
         }
       })
-      const graphPromise = Promise.resolve().then(() => fetchCommitGraph(repoPath)).then(result => {
+      const branchRead = Promise.resolve().then(() => fetchBranches(repoPath))
+      const graphPromise = branchRead.then(async branches => {
+        if (branches.status === 'error' || !isRefreshBranches(branches.data)) return branches.status === 'error'
+          ? { status: 'error' as const, error: branches.error }
+          : { status: 'error' as const, error: { code: 'validation' as const, message: SHELL_COPY.invalidDto } }
+        return fetchCommitGraph(repoPath, pinnedShaFor(repoPath, branches.data))
+      }).then(result => {
         const live = current()
         if (live === null) return
         if (result.status === 'error') { fail(result.error); return }
@@ -1558,7 +1578,7 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.loadChangeToken = changeToken
         if (live.state.error === null) live.state.loadState = 'ready'
       }).catch((reason: unknown) => fail(rejectedIpcError(reason)))
-      const branchesPromise = Promise.resolve().then(() => fetchBranches(repoPath)).then(result => {
+      const branchesPromise = branchRead.then(result => {
         const live = current()
         if (live === null || startupRefreshGeneration !== live.handles.refreshGeneration) return
         if (result.status === 'error') { fail(result.error); return }

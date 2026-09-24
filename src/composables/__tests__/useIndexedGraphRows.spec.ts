@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { childCommit, rootCommit } from '@/components/molecules/__tests__/repositoryFixtures'
 import { graphDisplayRows } from '@/composables/useGraphDisplayRows'
+import { countCommitGraphLanes } from '@/composables/useCommitGraphLayout'
 import { indexedGraphRows } from '@/composables/useIndexedGraphRows'
 import { buildIndexedRowMapping } from '@/composables/useIndexedRowMapping'
 import type { WorktreeRowGroup } from '@/composables/useIndexedRowMapping'
@@ -62,6 +63,18 @@ it('does not push the primary commit lane into overflow when many worktrees exis
     expect(rows.find(row => row.sha === childCommit.sha)?.lane).toBe(0)
     expect(rows.find(row => row.sha === rootCommit.sha)?.lane).toBe(0)
   }
+})
+
+it('keeps an edge to a parent in the adjacent unloaded range', () => {
+  const mapping = buildIndexedRowMapping([])
+  const first = indexedGraphRows([[0, childCommit]], mapping, new Map([[0, backendLayout[0]!]]))
+  const second = indexedGraphRows([[1, rootCommit]], mapping, new Map([[1, backendLayout[1]!]]))
+  expect(first).toHaveLength(1)
+  expect(second).toHaveLength(1)
+  expect(first[0]!.lane).toBe(0)
+  expect(second[0]!.lane).toBe(0)
+  expect(first[0]!.edges).toEqual([{ parentSha: rootCommit.sha, parentLane: 0, parentRow: 1 }])
+  expect(countCommitGraphLanes([{ ...first[0]!, edges: [{ parentSha: rootCommit.sha, parentLane: 1, parentRow: 1 }] }])).toBe(2)
 })
 
 it('reuses WIP lanes across disjoint groups regardless of worktree array order', () => {

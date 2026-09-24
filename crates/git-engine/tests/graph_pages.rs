@@ -244,9 +244,12 @@ fn oversized_node_reports_truncation_without_fabricating_a_commit() {
 #[test]
 fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
     let fixture = Fixture::new();
-    let commits = fixture.chain(3);
-    assert!(!commits.is_empty());
-    let pinned = commits[0].to_string();
+    let root = fixture.commit(1, &[], "root");
+    let pinned_tip = fixture.commit(2, &[root], "pinned");
+    let first_tip = fixture.commit(3, &[root], "first");
+    fixture.tip("refs/heads/first", first_tip);
+    fixture.tip("refs/heads/pinned", pinned_tip);
+    let pinned = pinned_tip.to_string();
     let limits = GraphPageLimits::default();
     let session = GraphPageSession::capture_for_page_pinned(
         fixture.path(),
@@ -260,6 +263,8 @@ fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
     let mut store = GraphPageStore::new(limits).unwrap();
     let first = store.insert(session, 1).unwrap();
     assert!(!first.nodes.is_empty());
+    assert_eq!(first.nodes[0].sha, first_tip.to_string());
+    assert_ne!(first.layout[0].lane, 0);
     assert_eq!(first.layout.len(), first.nodes.len());
     let cursor = first.next_cursor.unwrap();
     let wrong = GraphPageRequest {
@@ -270,11 +275,58 @@ fn pinned_layout_is_retained_across_pages_and_rejects_a_different_pin() {
     };
     assert!(store.page(fixture.path(), &wrong).is_err());
     let next = store
-        .page(fixture.path(), &GraphPageRequest { pinned_sha: Some(pinned), ..wrong })
+        .page(fixture.path(), &GraphPageRequest { pinned_sha: Some(pinned.clone()), ..wrong })
         .unwrap();
     assert!(!next.nodes.is_empty());
+    assert_eq!(next.nodes[0].sha, pinned);
+    assert_eq!(next.layout[0].lane, 0);
     assert_eq!(next.layout.len(), next.nodes.len());
     assert_eq!(next.layout[0].row, first.nodes.len());
+}
+
+#[test]
+fn layout_bytes_truncate_a_captured_snapshot_with_a_bounded_page() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(5);
+    assert_eq!(commits.len(), 5);
+    let snapshot = git_engine::capture_commit_graph_refs_filtered(fixture.path(), None).unwrap();
+    let nodes = git_engine::get_commit_graph_from_snapshot(&snapshot).unwrap();
+    assert_eq!(nodes.len(), commits.len());
+    let reference_bytes = snapshot.repository_id().len()
+        + snapshot
+            .tips()
+            .iter()
+            .map(|tip| {
+                tip.name().len()
+                    + tip.target_oid().len()
+                    + std::mem::size_of::<git_engine::CommitGraphSeedTip>()
+            })
+            .sum::<usize>();
+    let node_bytes = nodes
+        .iter()
+        .map(|node| {
+            serde_json::to_vec(node).unwrap().len()
+                + std::mem::size_of::<shared_types::CommitNode>()
+                + node.parents.len() * std::mem::size_of::<String>()
+                + std::mem::size_of::<usize>()
+        })
+        .sum::<usize>();
+    let layout = git_engine::layout_commits(&nodes, None);
+    assert_eq!(layout.len(), commits.len());
+    let layout_bytes =
+        layout.iter().map(|row| serde_json::to_vec(row).unwrap().len()).sum::<usize>();
+    assert!(layout_bytes > 0);
+    let limits = GraphPageLimits {
+        max_session_bytes: reference_bytes + node_bytes + layout_bytes - 1,
+        ..GraphPageLimits::default()
+    };
+    let session = fixture.session(limits.clone());
+    assert!(session.node_count() > 0);
+    assert!(session.node_count() < commits.len());
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let page = store.insert(session, 5).unwrap();
+    assert!(matches!(page.truncation, Some(GraphTruncation::ResponseSizeBudgetExhausted)));
+    assert_eq!(page.layout.len(), page.nodes.len());
 }
 
 #[test]

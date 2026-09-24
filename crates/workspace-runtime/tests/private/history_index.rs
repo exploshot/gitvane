@@ -544,7 +544,7 @@ impl FixtureService {
     }
     fn range(&self, repo: &str, snapshot: &str, start: u64, count: u32) -> Result<CommitRange> {
         let admission = dispatch::admit(repo)?;
-        self.0.range(&admission, snapshot, start, count)
+        self.0.range(&admission, snapshot, start, count, None)
     }
     fn position<C>(
         &self,
@@ -754,7 +754,7 @@ async fn cached_queries_require_the_service_scope_and_current_grant_generation()
     )
     .unwrap();
     assert_ne!(token, other_snapshot.identity());
-    let range = service.range(&admission, &token, 0, 1).unwrap();
+    let range = service.range(&admission, &token, 0, 1, None).unwrap();
     assert_eq!(range.nodes.len(), 1);
     let sha = range.nodes[0].sha.clone();
     assert_ne!(sha, other_sha);
@@ -762,7 +762,7 @@ async fn cached_queries_require_the_service_scope_and_current_grant_generation()
     assert_eq!(service.position(&admission, &token, &sha, || Ok(())).unwrap(), Some(0));
     let mut failures = Vec::new();
     failures.push(service.progress(&foreign_admission, &token).unwrap_err());
-    failures.push(service.range(&foreign_admission, &token, 0, 1).unwrap_err());
+    failures.push(service.range(&foreign_admission, &token, 0, 1, None).unwrap_err());
     failures.push(service.position(&foreign_admission, &token, &sha, || Ok(())).unwrap_err());
     assert!(scope.remove_repository_grant(identity.as_str()).unwrap());
     scope
@@ -780,7 +780,7 @@ async fn cached_queries_require_the_service_scope_and_current_grant_generation()
     .unwrap();
     for authority in [&admission, &fresh] {
         failures.push(service.progress(authority, &token).unwrap_err());
-        failures.push(service.range(authority, &token, 0, 1).unwrap_err());
+        failures.push(service.range(authority, &token, 0, 1, None).unwrap_err());
         failures.push(service.position(authority, &token, &sha, || Ok(())).unwrap_err());
     }
     assert_eq!(failures.len(), 9);

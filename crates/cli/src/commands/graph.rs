@@ -32,7 +32,7 @@ pub async fn run(target: &Target) -> Result<Output, Failure> {
     let ReadResult::Branches(branches) = &refs else {
         return Err(result_mismatch(COMMAND));
     };
-    let layout = git_engine::layout_commits(commits, None);
+    let layout = workspace_runtime::graph_layout::commit_graph(commits.clone(), None).layout;
     let nodes = commits
         .iter()
         .zip(&layout)

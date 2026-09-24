@@ -145,7 +145,10 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   openProviderSignInVerification: notFixtured('openProviderSignInVerification'),
   getFeedbackKinds: notFixtured('getFeedbackKinds'),
   submitFeedback: notFixtured('submitFeedback'),
-  getCommitGraph: notFixtured('getCommitGraph'),
+  getCommitGraph: vi.fn(async (_repoPath: string, _seedFilter: Parameters<Commands['getCommitGraph']>[1], _pinnedSha: string | null) => ({
+    status: 'error' as const,
+    error: { code: 'ipc' as const, message: noFixtureMessage('getCommitGraph') },
+  })),
   getCommitIndexStatus: notFixtured('getCommitIndexStatus'),
   getCommitIndexProgress: notFixtured('getCommitIndexProgress'),
   getCommitRange: notFixtured('getCommitRange'),

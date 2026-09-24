@@ -239,7 +239,7 @@ describe('repository tab isolation', () => {
     const deduped = store.refreshRepository(first)
     const secondRefresh = store.refreshRepository(second)
 
-    const dispatchedBeforeSettling = commands.getCommitGraph.mock.calls.map((call) => call[0])
+    const dispatchedBeforeSettling = commands.listBranches.mock.calls.map((call) => call[0])
     expect(dispatchedBeforeSettling.length).toBeGreaterThan(0)
     expect(dispatchedBeforeSettling).toEqual([FIRST_REPO, SECOND_REPO])
     expect(secondRefresh).not.toBe(firstRefresh)
@@ -270,7 +270,7 @@ describe('repository tab isolation', () => {
     const pending = store.refreshRepository()
     const deduped = store.refreshRepository()
 
-    const dispatchedBeforeSettling = commands.getCommitGraph.mock.calls.length
+    const dispatchedBeforeSettling = commands.listBranches.mock.calls.length
     expect(dispatchedBeforeSettling).toBeGreaterThan(0)
     expect(dispatchedBeforeSettling).toBe(1)
     gate.release()

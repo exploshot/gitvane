@@ -1,4 +1,5 @@
 import { graphData } from '@/tests/support/graphData'
+import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { installLazyFileResponses } from '@/stores/__tests__/lazyDiffFixtures'
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,6 +30,7 @@ function deferred<T>() {
 }
 
 beforeEach(() => {
+  clearGraphPins()
   setActivePinia(createPinia())
   vi.resetAllMocks()
   installLazyFileResponses(commands.listDiffFiles, commands.getDiffFile)
@@ -55,6 +57,15 @@ function ready() {
 }
 
 describe('repository refresh reconciliation', () => {
+  it('passes the refreshed branch target for a non-first pin', async () => {
+    const store = ready()
+    const branch = makeBranch('main', rootCommit.sha)
+    seedGraphPin(repoPath, branch.fullName)
+    commands.listBranches.mockResolvedValue({ status: 'ok', data: [branch] })
+    expect(await store.refreshRepository()).toBe(true)
+    expect(commands.getCommitGraph).toHaveBeenCalledWith(repoPath, null, rootCommit.sha)
+  })
+
   it('coalesces refreshes, retains the view during reads, and adopts externally committed clean state', async () => {
     const store = ready()
     const deferredGraph = deferred<unknown>()
@@ -69,7 +80,7 @@ describe('repository refresh reconciliation', () => {
     expect(store.commitGraph).toBe(oldGraph)
     expect(store.status).toBe(oldStatus)
     expect(store.commitDiffFiles).toBe(oldDiff)
-    expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
     deferredGraph.resolve({ status: 'ok', data: graphData([childCommit, rootCommit]) })
     expect(await first).toBe(true)
     expect(await second).toBe(true)
@@ -185,6 +196,7 @@ describe('repository refresh reconciliation', () => {
     const graph = deferred<unknown>()
     commands.getCommitGraph.mockReturnValueOnce(graph.promise)
     const refresh = store.refreshRepository()
+    await vi.waitFor(() => expect(commands.getCommitGraph).toHaveBeenCalledTimes(1))
     if (change === 'navigation') store.cancelRepositoryRefresh()
     if (change === 'repository') await store.loadRepository('/other')
     if (change === 'status') await store.refreshStagingStatus()

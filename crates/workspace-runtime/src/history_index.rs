@@ -8,7 +8,9 @@ use std::thread::JoinHandle;
 use crate::jobs::{GitOperationKind, GitScheduler, JobContext};
 use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
 use shared_errors::{Error, Result};
-use shared_types::{CommitIndexStatus, CommitRange, GraphSeedFilter, HistoryIndexStatus};
+use shared_types::{
+    CommitIndexStatus, CommitNode, CommitRange, GraphLayoutRow, GraphSeedFilter, HistoryIndexStatus,
+};
 
 const UNKNOWN_TOTAL: u64 = u64::MAX;
 const MAX_INDEXERS: usize = 1;
@@ -19,6 +21,11 @@ const INDEX_STOPPED: &str = "history indexing was cancelled";
 const OWNER_BYTES: usize = 512;
 const LOCAL_OWNER: &str = "gitvane:in-process";
 const OWNER_INVALID: &str = "history index owner is invalid";
+const MAX_LAYOUT_NODES: usize = 200_000;
+const MAX_LAYOUT_SESSION_BYTES: usize = 128 * 1024 * 1024;
+const MAX_LAYOUT_STORE_BYTES: usize = 256 * 1024 * 1024;
+const MAX_LAYOUT_SESSIONS: usize = 4;
+const PINNED_OID_HEX_BYTES: usize = 40;
 
 #[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -100,11 +107,85 @@ struct Entry {
     authority: HistoryAdmission,
     repo: String,
     snapshot: String,
+    history_snapshot: git_engine::CommitHistorySnapshot,
     store_key: String,
     cancel: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
     total: Arc<AtomicU64>,
     failure: Arc<Mutex<Option<String>>>,
+}
+
+type LayoutKey = (String, String, String, Option<String>);
+
+struct RetainedLayout {
+    rows: Arc<Vec<GraphLayoutRow>>,
+    bytes: usize,
+    sequence: u64,
+}
+
+#[derive(Default)]
+struct LayoutCache {
+    entries: HashMap<LayoutKey, RetainedLayout>,
+    next_sequence: u64,
+}
+
+impl LayoutCache {
+    fn get_or_capture(
+        &mut self,
+        key: LayoutKey,
+        snapshot: &git_engine::CommitHistorySnapshot,
+        pinned_sha: Option<&str>,
+        checkpoint: impl Fn() -> Result<()>,
+    ) -> Result<Arc<Vec<GraphLayoutRow>>> {
+        self.next_sequence = self.next_sequence.wrapping_add(1);
+        if let Some(retained) = self.entries.get_mut(&key) {
+            retained.sequence = self.next_sequence;
+            return Ok(Arc::clone(&retained.rows));
+        }
+        let mut nodes = Vec::<CommitNode>::new();
+        let mut node_bytes = 0;
+        git_engine::stream_commit_history(snapshot, BATCH_SIZE, &checkpoint, |_, batch| {
+            if nodes.len() + batch.len() > MAX_LAYOUT_NODES {
+                return Err(invalid("history layout exceeds the node budget"));
+            }
+            for node in batch {
+                node_bytes +=
+                    serde_json::to_vec(node).map_err(|error| invalid(error.to_string()))?.len();
+                if node_bytes > MAX_LAYOUT_SESSION_BYTES {
+                    return Err(invalid("history layout exceeds the byte budget"));
+                }
+                nodes.push(node.clone());
+            }
+            Ok(())
+        })?;
+        checkpoint()?;
+        let rows = crate::graph_layout::commit_graph(nodes, pinned_sha).layout;
+        let bytes = rows.iter().try_fold(node_bytes, |total, row| {
+            let size = serde_json::to_vec(row).map_err(|error| invalid(error.to_string()))?.len();
+            Ok::<usize, Error>(total + size)
+        })?;
+        if bytes > MAX_LAYOUT_SESSION_BYTES {
+            return Err(invalid("history layout exceeds the byte budget"));
+        }
+        let rows = Arc::new(rows);
+        while self.entries.len() >= MAX_LAYOUT_SESSIONS
+            || self.entries.values().map(|entry| entry.bytes).sum::<usize>() + bytes
+                > MAX_LAYOUT_STORE_BYTES
+        {
+            let oldest = self
+                .entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.sequence)
+                .map(|(key, _)| key.clone())
+                .ok_or_else(|| invalid("history layout cache cannot fit snapshot"))?;
+            self.entries.remove(&oldest);
+        }
+        self.entries.insert(
+            key,
+            RetainedLayout { rows: Arc::clone(&rows), bytes, sequence: self.next_sequence },
+        );
+        Ok(rows)
+    }
 }
 
 type LiveKey = (String, String);
@@ -113,6 +194,7 @@ pub struct HistoryIndexService {
     db: Arc<store::StoreHandle>,
     progress: Arc<dyn Fn(IndexProgress) -> Result<()> + Send + Sync>,
     entries: Mutex<HashMap<LiveKey, Entry>>,
+    layouts: Mutex<LayoutCache>,
     scope: Arc<RepositoryScope>,
     scheduler: GitScheduler,
     runtime: tokio::runtime::Handle,
@@ -189,6 +271,7 @@ impl HistoryIndexService {
             db,
             progress,
             entries: Mutex::new(HashMap::new()),
+            layouts: Mutex::new(LayoutCache::default()),
             stopped: AtomicBool::new(false),
             scope,
             scheduler,
@@ -334,6 +417,7 @@ impl HistoryIndexService {
             authority: admission.clone(),
             repo,
             snapshot: token.clone(),
+            history_snapshot: snapshot.clone(),
             store_key: store_key.clone(),
             cancel: Arc::clone(&cancel),
             worker: None,
@@ -548,7 +632,15 @@ impl HistoryIndexService {
         snapshot: &str,
         start: u64,
         count: u32,
+        pinned_sha: Option<&str>,
     ) -> Result<CommitRange> {
+        if let Some(sha) = pinned_sha {
+            if sha.len() != PINNED_OID_HEX_BYTES
+                || !sha.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            {
+                return Err(invalid("pinned commit is not an object id"));
+            }
+        }
         let entries = self.entries.lock().map_err(|_| invalid("history index lock poisoned"))?;
         self.validate(admission)?;
         let canonical_repo = admission.repository_key().to_path_buf();
@@ -563,7 +655,37 @@ impl HistoryIndexService {
             return Err(invalid(INDEX_STOPPED));
         }
         entry.authority.checkpoint()?;
-        let range = store::get_commit_range(&self.db, &entry.store_key, snapshot, start, count)?;
+        let mut range =
+            store::get_commit_range(&self.db, &entry.store_key, snapshot, start, count)?;
+        if !range.nodes.is_empty() {
+            let key = (
+                admission.owner.key().to_owned(),
+                entry.store_key.clone(),
+                snapshot.to_owned(),
+                pinned_sha.map(str::to_owned),
+            );
+            let rows = self
+                .layouts
+                .lock()
+                .map_err(|_| invalid("history layout lock poisoned"))?
+                .get_or_capture(key, &entry.history_snapshot, pinned_sha, || {
+                    self.validate(admission)?;
+                    entry.authority.checkpoint()
+                })?;
+            let end = usize::try_from(start)
+                .ok()
+                .and_then(|first| first.checked_add(range.nodes.len()))
+                .ok_or_else(|| invalid("history layout range overflows"))?;
+            let first =
+                usize::try_from(start).map_err(|_| invalid("history layout range overflows"))?;
+            range.layout = rows
+                .get(first..end)
+                .ok_or_else(|| invalid("history layout range exceeds snapshot"))?
+                .to_vec();
+            if range.layout.iter().zip(&range.nodes).any(|(row, node)| row.sha != node.sha) {
+                return Err(invalid("history layout differs from indexed snapshot"));
+            }
+        }
         self.validate(admission)?;
         entry.authority.checkpoint()?;
         Ok(range)

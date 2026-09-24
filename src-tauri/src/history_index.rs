@@ -41,8 +41,9 @@ impl HistoryIndexService {
         snapshot: &str,
         start: u64,
         count: u32,
+        pinned_sha: Option<&str>,
     ) -> Result<CommitRange> {
-        self.0.range(&admission.runtime_admission()?, snapshot, start, count)
+        self.0.range(&admission.runtime_admission()?, snapshot, start, count, pinned_sha)
     }
     pub(crate) fn position<C>(
         &self,

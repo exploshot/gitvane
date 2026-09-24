@@ -978,6 +978,62 @@ fn provider_checks_reject_stale_heads_and_preserve_native_states() {
     assert!(gitlab::parse_pipeline(&pipeline, BASE).is_err());
 }
 
+#[tokio::test]
+async fn gitlab_pipeline_history_keeps_current_head_across_pages() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let next =
+        "https://gitlab.com/api/v4/projects/42/merge_requests/7/pipelines?page=2&per_page=100";
+    let mut first = response(json!([
+        {"id":5,"sha":BASE,"status":"success"},
+        {"id":6,"sha":HEAD,"status":"running"}
+    ]))
+    .unwrap();
+    first
+        .headers
+        .insert("link", HeaderValue::from_str(&format!("<{next}>; rel=\"next\"")).unwrap());
+    let transport = ScriptedTransport::new(vec![
+        Ok(first),
+        response(json!([{"id":4,"sha":BASE,"status":"failed"}])),
+    ]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let first_page = adapter
+        .merge_request_pipelines(&identity(&scope), 7, HEAD, PageCursor::First)
+        .await
+        .unwrap();
+    assert_eq!(first_page.items.len(), 1);
+    assert_eq!(first_page.items[0].id, "6");
+    assert_eq!(first_page.items[0].head_oid, HEAD);
+    let second_page = adapter
+        .merge_request_pipelines(&identity(&scope), 7, HEAD, first_page.cursor().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(second_page.items.len(), 0);
+    assert!(second_page.next.is_none());
+    transport.assert_exhausted(2);
+}
+
+#[tokio::test]
+async fn gitlab_pipeline_history_rejects_invalid_sha_and_head_before_transport() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::Cloud, "1");
+    let transport = ScriptedTransport::new(vec![response(json!([
+        {"id":5,"sha":"invalid","status":"success"}
+    ]))]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(adapter
+        .merge_request_pipelines(&identity(&scope), 7, HEAD, PageCursor::First)
+        .await
+        .is_err());
+    transport.assert_exhausted(1);
+
+    let transport = ScriptedTransport::new(Vec::new());
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(adapter
+        .merge_request_pipelines(&identity(&scope), 7, "invalid", PageCursor::First)
+        .await
+        .is_err());
+    assert_eq!(transport.requests.lock().unwrap().len(), 0);
+}
+
 #[test]
 fn diff_metadata_does_not_invent_binary_flags_or_missing_line_counts() {
     let github = github::parse_changed_file(

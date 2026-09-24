@@ -1,3 +1,5 @@
+import { toIpcError } from '@/utils/ipcError'
+import { isRecord } from '@/composables/validation'
 import { commitDiffTarget } from '@/composables/useDiffTarget'
 import { localBranchNameOf, localFullNameOf } from '@/composables/useBranchTargets'
 import { SWITCHER_COPY } from '@/constants/repositorySwitchers'
@@ -294,9 +296,6 @@ function selectedCommitOf(state: RepositoryTabState): CommitNode | undefined {
     ?? state.indexedCommits.find((commit) => commit.sha === state.selectedSha)
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 function isCommitNode(value: unknown): value is CommitNode {
   return isRecord(value) && typeof value.sha === 'string' && Array.isArray(value.parents)
@@ -369,12 +368,6 @@ function isRemoteEntryArray(value: unknown): value is RemoteEntry[] {
   return Array.isArray(value) && value.every(isRemoteEntry)
 }
 
-function rejectedIpcError(reason: unknown): IpcError {
-  if (reason instanceof Error) {
-    return { code: 'ipc', message: reason.message }
-  }
-  return { code: 'ipc', message: SHELL_COPY.ipcFailed }
-}
 
 export const useRepositoryStore = defineStore('repository', {
   state: (): RepositoryStoreState => ({
@@ -545,7 +538,7 @@ export const useRepositoryStore = defineStore('repository', {
       } catch (reason: unknown) {
         const live = this.resolveTab(scope)
         if (live !== null && generation === live.handles.loadGeneration && repoPath === live.state.repoPath) {
-          live.state.branchCheckoutError = rejectedIpcError(reason)
+          live.state.branchCheckoutError = toIpcError(reason, SHELL_COPY.ipcFailed)
         }
         return false
       } finally {
@@ -649,7 +642,7 @@ export const useRepositoryStore = defineStore('repository', {
         } catch (reason: unknown) {
           const failed = current()
           if (failed === null) return false
-          failed.state.refreshError = rejectedIpcError(reason)
+          failed.state.refreshError = toIpcError(reason, SHELL_COPY.ipcFailed)
           failed.state.refreshState = 'error'
           return false
         } finally {
@@ -698,7 +691,7 @@ export const useRepositoryStore = defineStore('repository', {
           && typeof reason.message === 'string') {
           live.state.stagingError = { code: reason.code, message: reason.message }
         } else {
-          live.state.stagingError = { code: 'ipc', message: reason instanceof Error ? reason.message : STAGING_COPY.failed }
+          live.state.stagingError = toIpcError(reason, STAGING_COPY.failed)
         }
         return false
       } finally {
@@ -732,7 +725,7 @@ export const useRepositoryStore = defineStore('repository', {
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.statusGeneration
           || repositoryGeneration !== live.handles.loadGeneration) return
-        live.state.stagingError = rejectedIpcError(reason)
+        live.state.stagingError = toIpcError(reason, SHELL_COPY.ipcFailed)
       }
     },
     async mutateFile(path: string, verb: StagingVerb, tabId: TabId | null = null): Promise<boolean> {
@@ -1330,7 +1323,7 @@ export const useRepositoryStore = defineStore('repository', {
       } catch (reason: unknown) {
         const live = current()
         if (live === null) return
-        const error = rejectedIpcError(reason)
+        const error = toIpcError(reason, SHELL_COPY.ipcFailed)
         live.state[loadStateKey] = 'error'
         live.state[errorKey] = { ...error, message: WORKBENCH_COPY.fileDiffError(path, error.message) }
       }
@@ -1371,7 +1364,7 @@ export const useRepositoryStore = defineStore('repository', {
       } catch (reason: unknown) {
         const live = current()
         if (live === null) return
-        live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = rejectedIpcError(reason)
+        live.state.commitDiffLoadState = 'error'; live.state.commitDiffError = toIpcError(reason, SHELL_COPY.ipcFailed)
       }
     },
     resetDiff(tabId: TabId | null = null): void {
@@ -1441,7 +1434,7 @@ export const useRepositoryStore = defineStore('repository', {
       } catch (reason: unknown) {
         const live = current()
         if (live === null) return
-        live.state.diffLoadState = 'error'; live.state.diffError = rejectedIpcError(reason)
+        live.state.diffLoadState = 'error'; live.state.diffError = toIpcError(reason, SHELL_COPY.ipcFailed)
       }
     },
     // see NGG-294: non-blocking so a slow or failing remote listing never
@@ -1527,7 +1520,7 @@ export const useRepositoryStore = defineStore('repository', {
       }).catch((reason: unknown) => {
         const live = current()
         if (live !== null && startupStatusGeneration === live.handles.statusGeneration) {
-          live.state.stagingError = rejectedIpcError(reason)
+          live.state.stagingError = toIpcError(reason, SHELL_COPY.ipcFailed)
         }
       })
       const graphPromise = Promise.resolve().then(() => fetchCommitGraph(repoPath)).then(result => {
@@ -1540,7 +1533,7 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.commitGraph = result.data
         live.state.loadChangeToken = changeToken
         if (live.state.error === null) live.state.loadState = 'ready'
-      }).catch((reason: unknown) => fail(rejectedIpcError(reason)))
+      }).catch((reason: unknown) => fail(toIpcError(reason, SHELL_COPY.ipcFailed)))
       const branchesPromise = Promise.resolve().then(() => fetchBranches(repoPath)).then(result => {
         const live = current()
         if (live === null || startupRefreshGeneration !== live.handles.refreshGeneration) return
@@ -1551,7 +1544,7 @@ export const useRepositoryStore = defineStore('repository', {
         live.state.branches = result.data
       }).catch((reason: unknown) => {
         const live = current()
-        if (live !== null && startupRefreshGeneration === live.handles.refreshGeneration) fail(rejectedIpcError(reason))
+        if (live !== null && startupRefreshGeneration === live.handles.refreshGeneration) fail(toIpcError(reason, SHELL_COPY.ipcFailed))
       })
       void this.loadRemoteEntries(scope)
       await Promise.all([graphPromise, branchesPromise, statusPromise])

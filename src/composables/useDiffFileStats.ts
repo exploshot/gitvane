@@ -1,3 +1,4 @@
+import { errorMessage } from '@/utils/ipcError'
 import { sameDiffTarget } from '@/composables/useDiffTarget'
 import { getCurrentScope, onScopeDispose, shallowRef } from 'vue'
 
@@ -48,7 +49,7 @@ export function useDiffFileStats() {
       merge(records.filter(record => !hydrated.has(record.path)))
     } catch (reason: unknown) {
       if (request === generation && current()) {
-        const message = reason instanceof Error ? reason.message : DIFF_FILE_STATS.failed
+        const message = errorMessage(reason, DIFF_FILE_STATS.failed)
         merge(paths.filter(path => !hydrated.has(path)).map(path => ({ kind: 'unavailable', path, reason: message })))
       }
     } finally {

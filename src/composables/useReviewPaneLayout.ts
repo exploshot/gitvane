@@ -1,3 +1,4 @@
+import { readStoredJson, writeStoredJson } from '@/utils/storedJson'
 import { ref, watch } from 'vue'
 import type { Ref } from 'vue'
 
@@ -37,22 +38,11 @@ function storageKey(viewerKey: string): string {
 }
 
 function readStoredLayout(viewerKey: string): StoredReviewPaneLayout | null {
-  try {
-    const raw = globalThis.localStorage.getItem(storageKey(viewerKey))
-    if (raw === null) return null
-    const parsed: unknown = JSON.parse(raw)
-    return isStoredReviewPaneLayout(parsed) ? parsed : null
-  } catch {
-    return null
-  }
+  return readStoredJson(storageKey(viewerKey), isStoredReviewPaneLayout)
 }
 
 function writeStoredLayout(viewerKey: string, layout: StoredReviewPaneLayout): void {
-  try {
-    globalThis.localStorage.setItem(storageKey(viewerKey), JSON.stringify(layout))
-  } catch {
-    return
-  }
+  writeStoredJson(storageKey(viewerKey), layout)
 }
 
 function clampToContainer(px: number, containerWidth: number): number {

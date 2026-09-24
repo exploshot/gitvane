@@ -1,3 +1,4 @@
+import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import { markRaw } from 'vue'
 
@@ -69,9 +70,6 @@ interface LocalPullRequestsState {
   reviews: Record<string, LocalReviewState>
 }
 
-function message(reason: unknown): string {
-  return reason instanceof Error ? reason.message : LOCAL_PULL_REQUEST_COPY.operationFailed
-}
 
 function branchSource(name: string): LocalPullRequestSource {
   return { kind: 'Branch', data: { name } }
@@ -115,7 +113,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         this.loaded = true
         return true
       } catch (reason: unknown) {
-        if (generation === this.generation && repoPath === this.repoPath) this.error = message(reason)
+        if (generation === this.generation && repoPath === this.repoPath) this.error = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         return false
       } finally {
         if (generation === this.generation && repoPath === this.repoPath) this.loading = false
@@ -145,7 +143,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         if (this.repoPath === repoPath) this.records = markRaw([record, ...this.records])
         return record
       } catch (reason: unknown) {
-        this.createError = message(reason)
+        this.createError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         return null
       } finally {
         this.creating = false
@@ -241,7 +239,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         }
         return true
       } catch (reason: unknown) {
-        if (this.reviews[tabId] === review && review.generation === generation) review.error = message(reason)
+        if (this.reviews[tabId] === review && review.generation === generation) review.error = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         return false
       } finally {
         if (this.reviews[tabId] === review && review.generation === generation) review.loading = false
@@ -269,7 +267,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         review.threads = markRaw(result.data.result.threads)
         return true
       } catch (reason: unknown) {
-        review.threadsError = message(reason)
+        review.threadsError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         return false
       } finally {
         review.threadsLoading = false
@@ -301,7 +299,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         this.applyThreadMutation(review, result.data.result)
         return true
       } catch (reason: unknown) {
-        review.threadsError = message(reason)
+        review.threadsError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         return false
       }
     },
@@ -328,7 +326,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         this.applyThreadMutation(review, result.data.result)
         return true
       } catch (reason: unknown) {
-        review.threadsError = message(reason)
+        review.threadsError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         return false
       }
     },
@@ -366,7 +364,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         review.checkVerdict = result.data?.verdict ?? { kind: 'NotRun' }
         return true
       } catch (reason: unknown) {
-        review.checksError = message(reason)
+        review.checksError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         return false
       } finally {
         review.checksLoading = false
@@ -395,7 +393,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         review.checkVerdict = result.data.data.run.verdict
         return true
       } catch (reason: unknown) {
-        review.checksError = message(reason)
+        review.checksError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         return false
       } finally {
         review.checksLoading = false
@@ -436,7 +434,7 @@ export const useLocalPullRequestsStore = defineStore('localPullRequests', {
         review.mergeNotice = LOCAL_PULL_REQUEST_COPY.mergeSucceeded
         return true
       } catch (reason: unknown) {
-        review.mergeError = message(reason)
+        review.mergeError = errorMessage(reason, LOCAL_PULL_REQUEST_COPY.operationFailed)
         return false
       } finally {
         review.mergePending = false

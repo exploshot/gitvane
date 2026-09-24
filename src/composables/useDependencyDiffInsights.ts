@@ -1,3 +1,4 @@
+import { errorMessage } from '@/utils/ipcError'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { Ref } from 'vue'
 import * as api from '@/api/dependencyInsights'
@@ -136,7 +137,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     } catch (reason: unknown) {
       if (!current()) return
       status.value = reason instanceof api.DependencyInsightsApiError && reason.ipcError.code === 'validation' ? 'invalid' : 'failed'
-      message.value = reason instanceof Error ? reason.message : COPY.repositoryUnavailable
+      message.value = errorMessage(reason, COPY.repositoryUnavailable)
     }
   }
   const mapped = computed(() => {

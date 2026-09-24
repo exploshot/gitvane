@@ -1,3 +1,4 @@
+import { toIpcError } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 
 import { isRebaseAction, isRebaseExecution, isRebasePlan } from '@/composables/useRebasePlan'
@@ -39,7 +40,7 @@ function rejectedError(reason: unknown): IpcError {
     'message' in reason && typeof reason.code === 'string' && typeof reason.message === 'string') {
     return { code: isIpcErrorCode(reason.code) ? reason.code : 'ipc', message: reason.message }
   }
-  return { code: 'ipc', message: reason instanceof Error ? reason.message : REBASE_COPY.failed }
+  return toIpcError(reason, REBASE_COPY.failed)
 }
 
 function invalidError(): IpcError {

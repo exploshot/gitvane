@@ -1,3 +1,4 @@
+import { isRecord as record } from '@/composables/validation'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
 import { cancelSubmoduleJob, fetchSubmoduleInspection, fetchSubmodules, fetchSubtrees } from '@/composables/useRepository'
@@ -67,9 +68,6 @@ export interface SubmoduleCheckoutDetail {
   matchesIndexPin: boolean | null
 }
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 function bounded(value: unknown, limit: number): value is string {
   return typeof value === 'string' && value.length > 0 && value.length <= limit

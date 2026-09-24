@@ -1,3 +1,4 @@
+import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import { clearReviewMark, listReviewMarks, setReviewMark } from '@/api/reviewMarks'
 import { REVIEW_DETAIL_PANE_COPY } from '@/constants/reviewDetailPane'
@@ -50,7 +51,7 @@ export const useReviewMarksStore = defineStore('reviewMarks', {
         const marks = await listReviewMarks(review, scope)
         if (this.generation === generation) this.marks = marks
       } catch (reason: unknown) {
-        if (this.generation === generation) this.error = reason instanceof Error ? reason.message : REVIEW_DETAIL_PANE_COPY.markFailed
+        if (this.generation === generation) this.error = errorMessage(reason, REVIEW_DETAIL_PANE_COPY.markFailed)
       } finally {
         if (this.generation === generation) this.pending = false
       }
@@ -75,7 +76,7 @@ export const useReviewMarksStore = defineStore('reviewMarks', {
           : await setReviewMark(request)
         if (this.generation === generation) this.marks = marks
       } catch (reason: unknown) {
-        if (this.generation === generation) this.error = reason instanceof Error ? reason.message : REVIEW_DETAIL_PANE_COPY.markFailed
+        if (this.generation === generation) this.error = errorMessage(reason, REVIEW_DETAIL_PANE_COPY.markFailed)
       } finally {
         if (this.generation === generation) this.pending = false
       }

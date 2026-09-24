@@ -1,3 +1,5 @@
+import { toIpcError } from '@/utils/ipcError'
+import { isRecord } from '@/composables/validation'
 import { REPOSITORY_STATUS_COPY } from '@/constants/repositoryStatus'
 import { WORKTREE_COPY } from '@/constants/worktrees'
 import type { AgentLeaseStatus, AgentWorktreeLease, IpcError, IpcErrorCode, RepositoryStatus, Worktree, WorktreeState } from '@/types/generated/bindings'
@@ -63,9 +65,6 @@ function isAgentLeaseStatus(value: unknown): value is AgentLeaseStatus {
   return typeof value === 'string' && (AGENT_LEASE_STATUSES as readonly string[]).includes(value)
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 function isNullableString(value: unknown): value is string | null {
   return value === null || typeof value === 'string'
@@ -112,5 +111,5 @@ export function worktreeError(reason: unknown): IpcError {
   if (isRecord(reason) && typeof reason.code === 'string' && typeof reason.message === 'string') {
     return { code: isIpcErrorCode(reason.code) ? reason.code : 'ipc', message: reason.message }
   }
-  return { code: 'ipc', message: reason instanceof Error ? reason.message : WORKTREE_COPY.failed }
+  return toIpcError(reason, WORKTREE_COPY.failed)
 }

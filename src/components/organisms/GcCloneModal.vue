@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/utils/ipcError'
 import { computed, ref, useId } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
@@ -113,7 +114,7 @@ async function openLocal(): Promise<void> {
     if (repository.loadState === 'ready') close()
     else localOpenError.value = repository.error?.message ?? LOCAL_CLONE_COPY.openFailed
   } catch (reason: unknown) {
-    localOpenError.value = reason instanceof Error ? reason.message : LOCAL_CLONE_COPY.openFailed
+    localOpenError.value = errorMessage(reason, LOCAL_CLONE_COPY.openFailed)
   } finally {
     openingLocal.value = false
   }

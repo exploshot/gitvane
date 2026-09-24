@@ -1,3 +1,5 @@
+import { toIpcError } from '@/utils/ipcError'
+import { isRecord } from '@/composables/validation'
 import { defineStore } from 'pinia'
 
 import {
@@ -161,18 +163,11 @@ function initialRepoState(): StackRepoState {
   }
 }
 
-function rejectedIpcError(reason: unknown): IpcError {
-  if (reason instanceof Error) return { code: 'ipc', message: reason.message }
-  return { code: 'ipc', message: STACK_COPY.ipcFailed }
-}
 
 function malformedPayloadError(): IpcError {
   return { code: 'validation', message: STACK_COPY.ipcFailed }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
 
 function isSubmissionRemoteTip(value: unknown): value is StackSubmissionRemoteTip {
   return isRecord(value) && (value.kind === 'absent' ||
@@ -410,7 +405,7 @@ export const useStacksStore = defineStore('stacks', {
         if (state.selectedStackId === null && result.data.length > 0) state.selectedStackId = result.data[0].id
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return
-        state.loadError = rejectedIpcError(reason)
+        state.loadError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.loadState = 'error'
       }
     },
@@ -438,7 +433,7 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         if (this.previewGenerations[repoPath] !== generation) return false
-        state.previewError = rejectedIpcError(reason)
+        state.previewError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.previewState = 'error'
         return false
       }
@@ -471,7 +466,7 @@ export const useStacksStore = defineStore('stacks', {
         return true
       } catch (reason: unknown) {
         if (this.submissionGenerations[repoPath] !== generation) return false
-        state.submissionPreviewError = rejectedIpcError(reason)
+        state.submissionPreviewError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.submissionPreviewState = 'error'
         return false
       }
@@ -512,7 +507,7 @@ export const useStacksStore = defineStore('stacks', {
         state.submissionPreviewState = 'idle'
         return true
       } catch (reason: unknown) {
-        state.submissionError = rejectedIpcError(reason)
+        state.submissionError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.submissionPreview = null
         state.submissionPreviewState = 'idle'
         return false
@@ -554,7 +549,7 @@ export const useStacksStore = defineStore('stacks', {
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
-        state.applyError = rejectedIpcError(reason)
+        state.applyError = toIpcError(reason, STACK_COPY.ipcFailed)
         return false
       } finally {
         state.applyBusy = false
@@ -603,7 +598,7 @@ export const useStacksStore = defineStore('stacks', {
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
-        state.restoreError = rejectedIpcError(reason)
+        state.restoreError = toIpcError(reason, STACK_COPY.ipcFailed)
         return false
       } finally {
         state.restoreBusy = false
@@ -641,7 +636,7 @@ export const useStacksStore = defineStore('stacks', {
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
-        state.checkoutRefreshError = rejectedIpcError(reason)
+        state.checkoutRefreshError = toIpcError(reason, STACK_COPY.ipcFailed)
         return false
       } finally {
         state.checkoutRefreshBusy = false
@@ -671,7 +666,7 @@ export const useStacksStore = defineStore('stacks', {
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
-        state.operationError = rejectedIpcError(reason)
+        state.operationError = toIpcError(reason, STACK_COPY.ipcFailed)
         return false
       } finally {
         state.operationBusy = false
@@ -700,7 +695,7 @@ export const useStacksStore = defineStore('stacks', {
         state.restorePoints = result.data
         state.restorePointLoadState = 'ready'
       } catch (reason: unknown) {
-        state.restorePointError = rejectedIpcError(reason)
+        state.restorePointError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.restorePointLoadState = 'error'
       }
     },
@@ -733,7 +728,7 @@ export const useStacksStore = defineStore('stacks', {
         state.recoverableOperations = recoverable.data.filter((operation) => !incompleteIds.has(operation.id))
         state.recoveryLoadState = 'ready'
       } catch (reason: unknown) {
-        state.recoveryError = rejectedIpcError(reason)
+        state.recoveryError = toIpcError(reason, STACK_COPY.ipcFailed)
         state.recoveryLoadState = 'error'
       }
     },
@@ -768,7 +763,7 @@ export const useStacksStore = defineStore('stacks', {
         }
         return true
       } catch (reason: unknown) {
-        state.upstreamMergeError = rejectedIpcError(reason)
+        state.upstreamMergeError = toIpcError(reason, STACK_COPY.ipcFailed)
         return false
       }
     },
@@ -821,7 +816,7 @@ export const useStacksStore = defineStore('stacks', {
         }
       } catch (reason: unknown) {
         if (this.joinGenerations[repoPath] !== generation) return
-        state.joinNavigationError = rejectedIpcError(reason)
+        state.joinNavigationError = toIpcError(reason, STACK_COPY.ipcFailed)
       }
     },
     dismissUpstreamMergeBanner(repoPath: string): void {
@@ -874,7 +869,7 @@ export const useStacksStore = defineStore('stacks', {
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
-        state.upstreamMergeReparentError = rejectedIpcError(reason)
+        state.upstreamMergeReparentError = toIpcError(reason, STACK_COPY.ipcFailed)
         return false
       } finally {
         state.upstreamMergeReparentBusy = false
@@ -929,7 +924,7 @@ export const useStacksStore = defineStore('stacks', {
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
-        state.importError = rejectedIpcError(reason)
+        state.importError = toIpcError(reason, STACK_COPY.ipcFailed)
         return false
       } finally {
         state.importBusy = false

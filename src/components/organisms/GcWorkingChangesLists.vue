@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/utils/ipcError'
 import { computed, onScopeDispose, ref, shallowRef, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 
@@ -181,7 +182,7 @@ async function loadPeer(): Promise<void> {
     if (!expanded.value[comparison]) peerCounts.pause()
     prioritizePeer()
   } catch (reason: unknown) {
-    if (current()) peerError.value = reason instanceof Error ? reason.message : copy.diffFailed
+    if (current()) peerError.value = errorMessage(reason, copy.diffFailed)
   } finally {
     if (current()) peerLoading.value = false
   }

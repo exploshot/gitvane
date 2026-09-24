@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { errorMessage } from '@/utils/ipcError'
 import { storeToRefs } from 'pinia'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 
@@ -87,7 +88,7 @@ async function actOnRef(request: GraphRefRequest, action: 'switch' | 'openWorktr
       onSelect(store.currentBranch.targetSha)
     }
   } catch (reason: unknown) {
-    if (epoch === refScopeEpoch) refOperationError.value = reason instanceof Error ? reason.message : GRAPH_REF_MENU_COPY.failed
+    if (epoch === refScopeEpoch) refOperationError.value = errorMessage(reason, GRAPH_REF_MENU_COPY.failed)
   } finally {
     if (epoch === refScopeEpoch) refOperationPending.value = false
   }
@@ -102,7 +103,7 @@ async function openGraphWorktree(request: { path: string; repositoryKey: string 
     const failure = await navigation.openWorktree(repositoryKey, request.path)
     if (failure !== null && epoch === refScopeEpoch) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: failure.message })
   } catch (reason: unknown) {
-    if (epoch === refScopeEpoch) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: reason instanceof Error ? reason.message : GRAPH_REF_MENU_COPY.failed })
+    if (epoch === refScopeEpoch) toasts.show({ key: `worktree-open:${repositoryKey}`, kind: 'error', message: errorMessage(reason, GRAPH_REF_MENU_COPY.failed) })
   } finally {
     if (epoch === refScopeEpoch) refOperationPending.value = false
   }

@@ -1,3 +1,4 @@
+import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 
 import {
@@ -146,7 +147,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
           this.windowRegistered = true
           return true
         } catch (reason: unknown) {
-          this.connectError = reason instanceof Error ? reason.message : REMOTE_CONNECT_COPY.registrationFailed
+          this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.registrationFailed)
           return false
         } finally {
           windowRegistrations.delete(this)
@@ -193,7 +194,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
         }
         return result.data
       } catch (reason: unknown) {
-        this.connectError = reason instanceof Error ? reason.message : REMOTE_CONNECT_COPY.connectFailed
+        this.connectError = errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed)
         return null
       } finally {
         this.connecting = false
@@ -243,7 +244,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       } catch (reason: unknown) {
         this.hostSpecs[key] = {
           status: 'failed',
-          message: reason instanceof Error ? reason.message : REMOTE_CONNECT_COPY.connectFailed,
+          message: errorMessage(reason, REMOTE_CONNECT_COPY.connectFailed),
         }
       }
     },
@@ -284,7 +285,7 @@ export const useRemoteConnectionsStore = defineStore('remoteConnections', {
       try {
         await commands.closeWindow()
       } catch (reason: unknown) {
-        this.connectError = reason instanceof Error ? reason.message : this.connectError
+        this.connectError = errorMessage(reason, this.connectError)
       } finally {
         this.connections = {}
         this.windowRegistered = false

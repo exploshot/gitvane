@@ -1,3 +1,5 @@
+import { errorMessage } from '@/utils/ipcError'
+import { isRecord } from '@/composables/validation'
 import { computed, onScopeDispose, ref, watch } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -38,13 +40,10 @@ class BranchActionFailure extends Error {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 function branchActionMessage(reason: unknown): string {
   if (isRecord(reason) && typeof reason.message === 'string' && typeof reason.code === 'string' && isIpcErrorCode(reason.code)) return reason.message
-  return reason instanceof Error ? reason.message : copy.failed
+  return errorMessage(reason, copy.failed)
 }
 
 function emptyPrompt(kind: BranchActionPromptKind): BranchActionPrompt {

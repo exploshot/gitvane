@@ -1,3 +1,4 @@
+import { isAnchorAvailable } from '@/composables/anchorVisibility'
 import { onScopeDispose, ref, shallowRef, useId, watch } from 'vue'
 import type { Ref } from 'vue'
 import type { IssueReference } from '@/composables/issueReferences'
@@ -6,15 +7,6 @@ import { ISSUE_HOVER } from '@/constants/issueHover'
 
 export type IssueHoverReference = Pick<IssueReference, 'connectionId' | 'issueId'>
 export interface IssueHoverTarget { reference: IssueHoverReference; anchor: HTMLElement }
-function availableAnchor(anchor: HTMLElement): boolean {
-  if (!anchor.isConnected) return false
-  for (let element: HTMLElement | null = anchor; element !== null; element = element.parentElement) {
-    if (element.hidden || element.hasAttribute('inert') || element.getAttribute('aria-hidden') === 'true') return false
-    const style = getComputedStyle(element)
-    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false
-  }
-  return true
-}
 
 export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (reference: IssueHoverReference) => Promise<TrackerIssueOutcome>) {
   const id = `issue-hover-${useId()}`
@@ -43,7 +35,7 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     const focused = document.activeElement
     const restore = focused !== null && card.value?.contains(focused)
     dismiss()
-    if (restore && anchor !== undefined && availableAnchor(anchor)) anchor.focus()
+    if (restore && anchor !== undefined && isAnchorAvailable(anchor)) anchor.focus()
   }
   function keydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') close()
@@ -55,19 +47,19 @@ export function useIssueHovercard(context: Readonly<Ref<string>>, fetchIssue: (r
     cancelClose()
     if (target.value?.anchor === anchor && target.value.reference.connectionId === reference.connectionId && target.value.reference.issueId === reference.issueId) return
     dismiss()
-    if (!availableAnchor(anchor)) return
+    if (!isAnchorAvailable(anchor)) return
     const request = { reference: { ...reference }, anchor }
     target.value = request
     const token = generation
     const owner = context.value
     const anchorText = anchor.textContent
-    const current = () => token === generation && context.value === owner && target.value === request && availableAnchor(anchor) && anchor.textContent === anchorText
+    const current = () => token === generation && context.value === owner && target.value === request && isAnchorAvailable(anchor) && anchor.textContent === anchorText
     document.addEventListener('keydown', keydown)
     document.addEventListener('scroll', scroll, true)
     observer = new MutationObserver(records => {
       const relevant = records.some(record => record.type !== 'attributes'
         || (record.target instanceof Element && record.target.contains(anchor)))
-      if (relevant && (!availableAnchor(anchor) || anchor.textContent !== anchorText)) dismiss()
+      if (relevant && (!isAnchorAvailable(anchor) || anchor.textContent !== anchorText)) dismiss()
     })
     observer.observe(document.body, { childList: true, characterData: true, subtree: true,
       attributes: true, attributeFilter: ['style', 'class', 'hidden', 'aria-hidden', 'inert'] })

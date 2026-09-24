@@ -1,3 +1,4 @@
+import { isRecord as record } from '@/composables/validation'
 import type {
   ForeignStackTool,
   Stack,
@@ -34,9 +35,6 @@ import { STACK_PROVISIONAL_VERDICTS, STACK_RESTORE_POINT_REFUSAL_COPY } from '@/
 
 const REF_HEADS_PREFIX = 'refs/heads/'
 
-function record(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
 
 function isOidString(value: unknown): value is string {
   return typeof value === 'string'

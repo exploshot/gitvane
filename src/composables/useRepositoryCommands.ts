@@ -1,3 +1,5 @@
+import { errorMessage } from '@/utils/ipcError'
+import { isRecord as record } from '@/composables/validation'
 import { computed, onScopeDispose, ref, unref, watch } from 'vue'
 
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
@@ -7,7 +9,6 @@ import { commands } from '@/types/generated/bindings'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
 
 const validOid = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{40}$/i.test(value)
-const record = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null
 const isRefUpdate = (value: unknown): boolean => record(value)
   && typeof value.refName === 'string' && validOid(value.oldOid) && validOid(value.newOid)
 const isFetchOutcome = (value: unknown, remoteName: string): value is FetchOutcome => record(value)
@@ -76,7 +77,7 @@ export function useRepositoryCommands() {
       notice.value = copy.completed
       return true
     } catch (reason: unknown) {
-      if (epoch === requestEpoch) error.value = reason instanceof Error ? reason.message : copy.error
+      if (epoch === requestEpoch) error.value = errorMessage(reason, copy.error)
       return false
     } finally {
       const slice = current()
@@ -100,7 +101,7 @@ export function useRepositoryCommands() {
       }
       remotes.value = result.data
     } catch (reason: unknown) {
-      if (requestEpoch === epoch && request === remoteRequest) error.value = reason instanceof Error ? reason.message : copy.error
+      if (requestEpoch === epoch && request === remoteRequest) error.value = errorMessage(reason, copy.error)
     } finally { if (requestEpoch === epoch && request === remoteRequest) remotesLoading.value = false }
   }
   function invalid(): Promise<boolean> { error.value = copy.invalidInput; return Promise.resolve(false) }
@@ -173,7 +174,7 @@ export function useRepositoryCommands() {
       if (result.status === 'error') error.value = result.error.message
       else notice.value = copy.cancellingPull
     } catch (reason: unknown) {
-      if (requestEpoch === epoch) error.value = reason instanceof Error ? reason.message : copy.error
+      if (requestEpoch === epoch) error.value = errorMessage(reason, copy.error)
     }
   }
   return { pending, busy, error, notice, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome }

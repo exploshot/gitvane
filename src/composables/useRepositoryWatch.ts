@@ -1,3 +1,4 @@
+import { errorMessage } from '@/utils/ipcError'
 import { isTauri } from '@tauri-apps/api/core'
 import { listen } from '@tauri-apps/api/event'
 import { watch } from 'vue'
@@ -42,7 +43,7 @@ export function useRepositoryWatch(tabId: TabId, repoPath: Ref<string | null>, r
 
   function unavailable(reason: unknown): void {
     const detail = typeof reason === 'object' && reason !== null && 'message' in reason && typeof reason.message === 'string'
-      ? reason.message : reason instanceof Error ? reason.message : String(reason)
+      ? reason.message : errorMessage(reason, String(reason))
     setStatus({ kind: 'polling', message: `${FALLBACK} ${detail}` })
   }
 

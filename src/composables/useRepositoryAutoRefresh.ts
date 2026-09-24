@@ -1,3 +1,4 @@
+import { toIpcError } from '@/utils/ipcError'
 import { isTauri } from '@tauri-apps/api/core'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { computed, onBeforeUnmount, onMounted, watch } from 'vue'
@@ -31,7 +32,7 @@ function refreshError(reason: unknown): IpcError {
     && typeof reason.code === 'string' && isIpcErrorCode(reason.code) && typeof reason.message === 'string') {
     return { code: reason.code, message: reason.message }
   }
-  return { code: 'ipc', message: reason instanceof Error ? reason.message : REFRESH_COPY.failed }
+  return toIpcError(reason, REFRESH_COPY.failed)
 }
 
 interface TabController {

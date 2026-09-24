@@ -1,3 +1,4 @@
+import { errorMessage } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 
 import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, branchIntegrationReason } from '@/constants/branchIntegration'
@@ -98,7 +99,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         if (result.data.length > 0) this.selectSession(0)
       } catch (reason: unknown) {
         if (generation === this.recoveryGeneration && useRepositoryStore().repoPath === repoPath) {
-          this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+          this.recoveryError = `${BRANCH_INTEGRATION_COPY.recoveryFailed} ${errorMessage(reason, String(reason))}`
         }
       }
     },
@@ -120,7 +121,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         else if (result.data.sourceOid !== branch.targetSha) this.error = BRANCH_INTEGRATION_COPY.sourceMoved
         else this.preview = result.data
       } catch (reason: unknown) {
-        if (generation === this.generation) this.error = `${BRANCH_INTEGRATION_COPY.previewFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        if (generation === this.generation) this.error = `${BRANCH_INTEGRATION_COPY.previewFailed} ${errorMessage(reason, String(reason))}`
       }
     },
     end(): void {
@@ -221,7 +222,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
           await repository.refreshRepository()
         }
       } catch (reason: unknown) {
-        this.error = `${BRANCH_INTEGRATION_COPY.operationFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        this.error = `${BRANCH_INTEGRATION_COPY.operationFailed} ${errorMessage(reason, String(reason))}`
       } finally {
         if (!this.showMenu && this.error !== null) this.choice = null
         this.pending = false
@@ -241,7 +242,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         else if (result.data.length === 0) this.error = BRANCH_INTEGRATION_COPY.commitListFailed
         else this.movedCommitIds = [...this.movedCommitIds, ...result.data]
       } catch (reason: unknown) {
-        this.error = `${BRANCH_INTEGRATION_COPY.commitListFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        this.error = `${BRANCH_INTEGRATION_COPY.commitListFailed} ${errorMessage(reason, String(reason))}`
       } finally {
         this.loadingCommits = false
       }
@@ -270,7 +271,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         await useRepositoryStore().refreshRepository()
         return true
       } catch (reason: unknown) {
-        this.error = `${BRANCH_INTEGRATION_COPY.continueFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        this.error = `${BRANCH_INTEGRATION_COPY.continueFailed} ${errorMessage(reason, String(reason))}`
         return false
       } finally {
         this.pending = false
@@ -308,7 +309,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         await useRepositoryStore().refreshRepository()
         return result.data
       } catch (reason: unknown) {
-        this.error = `${BRANCH_INTEGRATION_COPY.continueRebaseFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        this.error = `${BRANCH_INTEGRATION_COPY.continueRebaseFailed} ${errorMessage(reason, String(reason))}`
         return null
       } finally {
         this.pending = false
@@ -337,7 +338,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         await useRepositoryStore().refreshRepository()
         return true
       } catch (reason: unknown) {
-        this.error = `${BRANCH_INTEGRATION_COPY.abortRebaseFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        this.error = `${BRANCH_INTEGRATION_COPY.abortRebaseFailed} ${errorMessage(reason, String(reason))}`
         return false
       } finally {
         this.pending = false
@@ -363,7 +364,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
         await useRepositoryStore().refreshRepository()
         return true
       } catch (reason: unknown) {
-        this.error = `${BRANCH_INTEGRATION_COPY.abortFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        this.error = `${BRANCH_INTEGRATION_COPY.abortFailed} ${errorMessage(reason, String(reason))}`
         return false
       } finally {
         this.pending = false
@@ -384,7 +385,7 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
           await useRepositoryStore().refreshRepository()
         }
       } catch (reason: unknown) {
-        this.error = `${BRANCH_INTEGRATION_COPY.undoFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        this.error = `${BRANCH_INTEGRATION_COPY.undoFailed} ${errorMessage(reason, String(reason))}`
       } finally {
         this.pending = false
       }

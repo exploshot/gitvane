@@ -1,3 +1,4 @@
+import { toIpcError } from '@/utils/ipcError'
 import { defineStore } from 'pinia'
 import { toRaw } from 'vue'
 
@@ -23,10 +24,6 @@ function initialRepoState(): StashRepoState {
   return { loadState: 'idle', entries: [], loadError: null, mutationError: null, pendingIndices: new Set(), savePending: false }
 }
 
-function rejectedIpcError(reason: unknown): IpcError {
-  if (reason instanceof Error) return { code: 'ipc', message: reason.message }
-  return { code: 'ipc', message: SHELL_COPY.ipcFailed }
-}
 
 // see NGG-307, NGG-296
 function isEntryMovedRefusal(error: IpcError): boolean {
@@ -84,7 +81,7 @@ export const useStashStore = defineStore('stash', {
         state.loadState = 'ready'
       } catch (reason: unknown) {
         if (this.generations[repoPath] !== generation) return
-        state.loadError = rejectedIpcError(reason)
+        state.loadError = toIpcError(reason, SHELL_COPY.ipcFailed)
         state.loadState = 'error'
       }
     },
@@ -114,7 +111,7 @@ export const useStashStore = defineStore('stash', {
         await this.afterMutation()
         return true
       } catch (reason: unknown) {
-        state.mutationError = rejectedIpcError(reason)
+        state.mutationError = toIpcError(reason, SHELL_COPY.ipcFailed)
         return false
       } finally {
         state.savePending = false
@@ -139,7 +136,7 @@ export const useStashStore = defineStore('stash', {
       } catch (reason: unknown) {
         const tab = current()
         if (tab !== null) {
-          tab.state.refreshError = rejectedIpcError(reason)
+          tab.state.refreshError = toIpcError(reason, SHELL_COPY.ipcFailed)
           tab.state.refreshState = 'error'
         }
       }
@@ -164,7 +161,7 @@ export const useStashStore = defineStore('stash', {
         return true
       } catch (reason: unknown) {
         if (toRaw(this.repos[repoPath]) === toRaw(state)) {
-          const error = rejectedIpcError(reason)
+          const error = toIpcError(reason, SHELL_COPY.ipcFailed)
           state.mutationError = error
           await this.refreshRefusedMutation(repoPath, state, tabId, loadGeneration, error)
         }
@@ -193,7 +190,7 @@ export const useStashStore = defineStore('stash', {
         return true
       } catch (reason: unknown) {
         if (toRaw(this.repos[repoPath]) === toRaw(state)) {
-          const error = rejectedIpcError(reason)
+          const error = toIpcError(reason, SHELL_COPY.ipcFailed)
           state.mutationError = error
           await this.refreshRefusedMutation(repoPath, state, tabId, loadGeneration, error)
         }
@@ -216,7 +213,7 @@ export const useStashStore = defineStore('stash', {
         await this.afterMutation()
         return true
       } catch (reason: unknown) {
-        state.mutationError = rejectedIpcError(reason)
+        state.mutationError = toIpcError(reason, SHELL_COPY.ipcFailed)
         return false
       } finally {
         this.setPending(repoPath, index, false)

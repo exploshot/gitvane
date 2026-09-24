@@ -1,3 +1,4 @@
+import { errorMessage } from '@/utils/ipcError'
 import { ref, toRef } from 'vue'
 
 import { REPOSITORY_COPY } from '@/constants/copy'
@@ -29,7 +30,7 @@ export function useOpenRepository() {
       }
       await openPath(endpoint.path)
     } catch (reason: unknown) {
-      error.value = reason instanceof Error ? reason.message : REPOSITORY_COPY.pickerFailed
+      error.value = errorMessage(reason, REPOSITORY_COPY.pickerFailed)
     } finally {
       opening.value = false
     }

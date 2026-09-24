@@ -307,7 +307,7 @@ async fn live_history_read_proceeds_while_evicted_pin_worker_stops() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn retired_worker_blocks_shutdown_until_joined() {
+async fn retired_start_join_allows_concurrent_shutdown_to_advance() {
     retired_worker_blocks_stop_until_joined(true).await;
 }
 
@@ -396,6 +396,9 @@ async fn retired_worker_blocks_stop_until_joined(shutdown: bool) {
             started.send(result).expect("start result");
         });
         stopping.recv_timeout(Duration::from_secs(10)).expect("evicted worker stopping");
+        let retiring_count =
+            service.retiring.lock().expect("retiring entries").values().sum::<usize>();
+        let shutdown_unlocked = service.shutdown_lock.try_lock().map(|guard| drop(guard)).is_ok();
         let (read_finished, read_result) = std::sync::mpsc::channel();
         let read_admission = admission.clone();
         let read_service = &service;
@@ -418,19 +421,36 @@ async fn retired_worker_blocks_stop_until_joined(shutdown: bool) {
             };
             stop_finished.send(result).expect("stop result");
         });
-        assert!(matches!(
+        let deadline = Instant::now() + Duration::from_secs(2);
+        if shutdown {
+            while !service.stopped.load(Ordering::Acquire) && Instant::now() < deadline {
+                std::thread::yield_now();
+            }
+        }
+        let shutdown_advanced = !shutdown || service.stopped.load(Ordering::Acquire);
+        let stop_waited = matches!(
             stop_result.recv_timeout(Duration::from_millis(200)),
             Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        ));
+        );
         release_worker.send(()).expect("release evicted worker");
-        start_result
-            .recv_timeout(Duration::from_secs(10))
-            .expect("replacement start")
-            .expect("start");
+        let start_outcome =
+            start_result.recv_timeout(Duration::from_secs(10)).expect("replacement start");
         let error = stop_result
             .recv_timeout(Duration::from_secs(10))
             .expect("retired worker joined")
             .expect_err("retired failure surfaced");
+        assert_eq!(retiring_count, 1);
+        assert!(shutdown_unlocked, "start held shutdown lock during retired join");
+        assert!(shutdown_advanced, "shutdown could not advance during retired join");
+        assert!(stop_waited, "stop returned before retired worker joined");
+        if shutdown {
+            assert!(start_outcome
+                .expect_err("shutdown stops replacement start")
+                .to_string()
+                .contains(INDEX_STOPPED));
+        } else {
+            start_outcome.expect("replacement start");
+        }
         assert!(error.to_string().contains("retired pin failed after cancellation"));
     });
     service.0.shutdown().expect("subsequent shutdown");

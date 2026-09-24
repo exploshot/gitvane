@@ -546,7 +546,7 @@ impl HistoryIndexService {
         admission: HistoryAdmission,
         retry_failed: bool,
     ) -> Result<HistoryIndexStatus> {
-        let _shutdown =
+        let shutdown =
             self.shutdown_lock.lock().map_err(|_| invalid("history shutdown lock poisoned"))?;
         if self.stopped.load(Ordering::Acquire) {
             return Err(invalid(INDEX_STOPPED));
@@ -954,8 +954,10 @@ impl HistoryIndexService {
                 .map_err(|error| invalid(error.to_string()))?;
             entry.worker = Some(worker);
         }
+        self.register_retiring_entries(&retired)?;
         entries.insert(live, entry);
         drop(entries);
+        drop(shutdown);
         let mut history_failure = None;
         for mut old in retired {
             if let Some(worker) = old.worker.take() {
@@ -969,6 +971,7 @@ impl HistoryIndexService {
                     .map_err(|_| invalid("retired pin failure lock poisoned"))?
                     .push((old.authority.owner.clone(), error.to_string()));
             }
+            self.finish_retiring(&old.authority.owner)?;
         }
         if let Some(message) = history_failure {
             return Err(invalid(message));

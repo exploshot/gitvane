@@ -597,7 +597,8 @@ impl GithubAdapter {
         };
         let readback = self.get_stack_once(repository, stack_number).await;
         match readback {
-            Ok(CapabilityOutcome::Unavailable { .. }) => {
+            Ok(CapabilityOutcome::Unavailable { .. })
+            | Err(Error::ProviderResponse { status_code: 404, .. }) => {
                 let mut absent = written;
                 absent.pull_requests.retain(|item| item.number != pull_request_number);
                 post_send(confirm_unstacked(

@@ -506,6 +506,41 @@ async fn github_unstack_confirms_after_readback_without_the_member() {
     transport.assert_exhausted(4);
 }
 
+async fn assert_github_unstack_confirms_after_missing_stack_readback(body: &[u8]) {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7)])),
+        response(github_repository(scope.instance())),
+        Ok(HttpResponse {
+            status: StatusCode::NOT_FOUND,
+            headers: HeaderMap::new(),
+            body: body.to_vec(),
+        }),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
+    let WriteOutcome::Confirmed(stack) = outcome else {
+        panic!("expected a confirmed unstack, got {outcome:?}");
+    };
+    assert_eq!(stack.number, 1);
+    assert!(stack.pull_requests.is_empty());
+    transport.assert_exhausted(4);
+}
+
+#[tokio::test]
+async fn github_unstack_confirms_after_documented_json_404_readback() {
+    assert_github_unstack_confirms_after_missing_stack_readback(
+        include_str!("fixtures/github/stacks/missing.json").as_bytes(),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn github_unstack_confirms_after_non_json_404_readback() {
+    assert_github_unstack_confirms_after_missing_stack_readback(b"<html>Not Found</html>").await;
+}
+
 #[tokio::test]
 async fn github_unstack_readback_still_listing_the_member_is_post_send_without_retry() {
     let scope = account_scope(ProviderKind::GitHub);

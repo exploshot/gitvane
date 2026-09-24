@@ -3908,6 +3908,7 @@ fn issue_tracker_commands_reach_the_grant_chokepoint_before_the_core_uses_bindin
         "no command in {ISSUE_TRACKER_COMMANDS_MODULE} delegates to a core \
          {CORE_ISSUE_TRACKER_MODULE}::*{CORE_ADMITTED_SUFFIX} function; the scan lost the commands"
     );
+    assert!(referenced.contains("list_assigned_admitted"));
     assert!(
         undispatched.is_empty(),
         "these commands hand {CORE_ISSUE_TRACKER_MODULE} an admission callback that never reaches \

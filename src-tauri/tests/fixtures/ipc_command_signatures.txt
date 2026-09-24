@@ -5,6 +5,7 @@ async getIssueTrackerBindings(repoPath: string) : Promise<Result<RepositoryTrack
 async putIssueTrackerBinding(binding: RepositoryTrackerBinding) : Promise<Result<null, IpcError>> {
 async removeIssueTrackerBinding(repoPath: string, connectionId: string) : Promise<Result<null, IpcError>> {
 async getIssueTrackerPreview(repoPath: string, connectionId: string, issueId: string) : Promise<Result<TrackerIssueOutcome, IpcError>> {
+async listAssignedIssueTrackerIssues(repoPath: string, connectionId: string, projectKey: string, offset: number) : Promise<Result<TrackerIssueListOutcome, IpcError>> {
 async getIssueTrackerAsset(repoPath: string, connectionId: string, issueId: string, assetId: string) : Promise<Result<number[], IpcError>> {
 async openIssueTrackerIssue(repoPath: string, connectionId: string, issueId: string) : Promise<Result<null, IpcError>> {
 async connectProvider(request: ProviderConnectRequest) : Promise<Result<ProviderAccountView, IpcError>> {

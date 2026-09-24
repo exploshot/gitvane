@@ -28,6 +28,7 @@ import type { SaveWorkingFile } from '@/composables/useWorkingFileEditor'
 import GcRepositoryCommands from '@/components/organisms/GcRepositoryCommands.vue'
 import GcRepositorySwitchers from '@/components/organisms/GcRepositorySwitchers.vue'
 import GcRepositorySettings from '@/components/organisms/GcRepositorySettings.vue'
+import GcIssueIntake from '@/components/organisms/GcIssueIntake.vue'
 import GcRepositoryStatusPanel from '@/components/organisms/GcRepositoryStatusPanel.vue'
 import GcSubmoduleInspector from '@/components/organisms/GcSubmoduleInspector.vue'
 import GcWorkspaceSidebar from '@/components/organisms/GcWorkspaceSidebar.vue'
@@ -763,6 +764,7 @@ watch(tab, async value => {
         <GcDiffViewer :fixed-target="activeStashPreview !== null" />
       </div>
       <GcRepositoryPullRequestsPanel v-else-if="surface === 'pullRequests'" :repo-path="repoPath" />
+      <div v-else-if="surface === 'issues'" class="min-h-0 flex-1 overflow-y-auto px-gc-22 py-gc-18"><GcIssueIntake /></div>
       <GcStackPanel v-else-if="surface === 'stacks'" :repo-path="repoPath" />
       <GcConflictResolutionPanel v-else :repo-path="repoPath" :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
     </div>

@@ -1,16 +1,18 @@
 use std::collections::BTreeMap;
 
-use providers::contract::dto::{ChangeRequest, ChangeRequestState};
-use providers::contract::identity::RemoteRepositoryId;
+use providers::contract::dto::ChangeRequest;
 use shared_errors::{Error, Result, StackRejection};
-use shared_types::provider::ProviderRequestState;
 use shared_types::{Stack, StackProviderBinding};
 
-const MISSING_SOURCE: &str = "fork change request has no source repository";
 const INCONSISTENT_SOURCE: &str = "provider fork flag disagrees with repository identities";
 const DUPLICATE_OBSERVATION: &str = "provider change request was observed more than once";
 
-fn stale(stack: &Stack) -> Error {
+enum ObservedSource {
+    Available(Option<String>),
+    Unavailable,
+}
+
+pub fn stale(stack: &Stack) -> Error {
     Error::Stack {
         reason: StackRejection::StackSubmissionPreviewStale {
             stack_id: stack.id.as_str().to_string(),
@@ -18,34 +20,24 @@ fn stale(stack: &Stack) -> Error {
     }
 }
 
-fn request_state(state: ChangeRequestState) -> ProviderRequestState {
-    match state {
-        ChangeRequestState::Open => ProviderRequestState::Open,
-        ChangeRequestState::Closed => ProviderRequestState::Closed,
-        ChangeRequestState::Merged => ProviderRequestState::Merged,
-        ChangeRequestState::Locked => ProviderRequestState::Locked,
-    }
-}
-
 fn observed_source(
     stack: &Stack,
     binding: &StackProviderBinding,
     request: &ChangeRequest,
-) -> Result<Option<String>> {
+) -> Result<ObservedSource> {
     let target = request.target.repository_id.as_ref().ok_or_else(|| stale(stack))?;
-    RemoteRepositoryId::new(target.as_str())?;
     if target.as_str() != binding.remote_repository_id {
         return Err(stale(stack));
     }
-    let source = request.source.repository_id.as_ref();
-    if request.from_fork && source.is_none() {
-        return Err(Error::Validation { reason: MISSING_SOURCE.to_string() });
-    }
-    let source = source.map(|id| RemoteRepositoryId::new(id.as_str())).transpose()?;
-    if request.from_fork != source.as_ref().is_some_and(|id| id != target) {
+    let source = match request.source.repository_id.as_ref() {
+        Some(source) => source,
+        None => return Ok(ObservedSource::Unavailable),
+    };
+    let is_fork = source != target;
+    if request.from_fork != is_fork {
         return Err(Error::Validation { reason: INCONSISTENT_SOURCE.to_string() });
     }
-    let origin = source.filter(|id| id != target).map(|id| id.as_str().to_string());
+    let origin = is_fork.then(|| source.as_str().to_string());
     if binding
         .source_repository_id
         .as_ref()
@@ -53,10 +45,13 @@ fn observed_source(
     {
         return Err(stale(stack));
     }
-    Ok(origin)
+    Ok(ObservedSource::Available(origin))
 }
 
-fn enriched_stack(stack: &Stack, observations: &[(String, ChangeRequest)]) -> Result<Stack> {
+pub fn enrich_observed_sources(
+    stack: &Stack,
+    observations: &[(String, ChangeRequest)],
+) -> Result<Stack> {
     let mut requests = BTreeMap::new();
     for (branch, request) in observations {
         if requests.insert(branch.as_str(), request).is_some() {
@@ -69,14 +64,9 @@ fn enriched_stack(stack: &Stack, observations: &[(String, ChangeRequest)]) -> Re
         let Some(binding) = &mut node.provider_binding else { continue };
         bound_count += 1;
         let request = requests.get(node.branch_name.as_str()).ok_or_else(|| stale(stack))?;
-        if request.number != binding.change_request_number
-            || request.head_oid != binding.last_seen_head_oid
-            || request.source.ref_name != node.branch_name
-            || request_state(request.state) != binding.state
-        {
-            return Err(stale(stack));
+        if let ObservedSource::Available(source) = observed_source(stack, binding, request)? {
+            binding.source_repository_id = source;
         }
-        binding.source_repository_id = observed_source(stack, binding, request)?;
     }
     if bound_count != requests.len() {
         return Err(stale(stack));
@@ -87,13 +77,12 @@ fn enriched_stack(stack: &Stack, observations: &[(String, ChangeRequest)]) -> Re
 pub async fn persist_observed_sources(
     store: &store::SqlStore,
     stack: &Stack,
-    observations: &[(String, ChangeRequest)],
+    enriched: &Stack,
     decode: fn(store::StackWithImport) -> Result<Stack>,
     updated_at_unix_ms: i64,
-) -> Result<Stack> {
-    let enriched = enriched_stack(stack, observations)?;
-    if enriched == *stack {
-        return Ok(enriched);
+) -> Result<()> {
+    if enriched == stack {
+        return Ok(());
     }
     let mut stored = store
         .load_stack_with_import(stack.id.as_str().to_string(), stack.repository_identity.clone())
@@ -114,5 +103,5 @@ pub async fn persist_observed_sources(
         Some(import) => store.import_stack(stored.stack, import).await?,
         None => store.write_stack(stored.stack).await?,
     }
-    Ok(enriched)
+    Ok(())
 }

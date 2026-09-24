@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useGraphHover } from '@/composables/useGraphHover'
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 
 import GcCommitGraphCanvas from '@/components/atoms/GcCommitGraphCanvas.vue'
 import GcTooltip from '@/components/atoms/GcTooltip.vue'
@@ -13,6 +13,8 @@ import { graphDisplayRows } from '@/composables/useGraphDisplayRows'
 import type { GraphWorktree } from '@/composables/useGraphWorktrees'
 import type { GraphRefRequest, GraphRefWorktree } from '@/composables/useGraphRefMenu'
 import type { CommitActionRequest } from '@/constants/commitActions'
+import type { HistoryReorderDrop } from '@/composables/historyReorder'
+import { HISTORY_REORDER_COPY, HISTORY_REORDER_DRAG_DATA, HISTORY_REORDER_TOP_HALF } from '@/constants/historyReorder'
 import { useScrollbarWidth } from '@/composables/useScrollbarWidth'
 import { COMMIT_GRAPH_LANE_WIDTH_PX, COMMIT_GRAPH_NAVIGATION_KEYS, COMMIT_GRAPH_OVERSCAN_ROWS, COMMIT_GRAPH_PARTIAL_VIEWPORT_ROWS, COMMIT_GRAPH_RAIL_WIDTH_PX, COMMIT_GRAPH_ROW_INDEX_ATTRIBUTE, COMMIT_ROW_HEIGHT_PX, COMMIT_GRAPH_VISIBLE_LANE_LIMIT, COMMIT_GRAPH_OVERFLOW_COPY, renderedGraphLaneCount } from '@/constants/graph'
 import { GRAPH_COLUMN_DEFAULTS, GRAPH_WORKSPACE_COPY, GRAPH_HOVER_NODE_LIMIT } from '@/constants/graphWorkspace'
@@ -24,8 +26,9 @@ const props = withDefaults(defineProps<{
   repositoryKey?: string | null; contextKey?: string | null; worktreeBranches?: readonly GraphRefWorktree[]; refActionPending?: boolean; refActionError?: string | null
   suppressRevealNotice?: boolean; revealTarget?: GraphRevealTarget | null; worktrees?: readonly GraphWorktree[]; selectedWorktree?: string | null; query?: string; widths?: GraphColumnWidths
   pinnedRef?: string | null; pinnedSha?: string | null; canLoadMore?: boolean; loadingMore?: boolean
-}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, suppressRevealNotice: false, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false })
-const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number]; loadMore: [] }>()
+  reorderableShas?: ReadonlySet<string>; reorderReason?: string | null
+}>(), { repositoryKey: null, contextKey: null, worktreeBranches: () => [], refActionPending: false, refActionError: null, suppressRevealNotice: false, revealTarget: null, worktrees: () => [], selectedWorktree: null, query: '', widths: () => ({ ...GRAPH_COLUMN_DEFAULTS }), pinnedRef: null, pinnedSha: null, canLoadMore: false, loadingMore: false, reorderableShas: () => new Set<string>(), reorderReason: null })
+const emit = defineEmits<{ switchRef: [request: GraphRefRequest]; openRefWorktree: [request: GraphRefRequest]; commitAction: [request: CommitActionRequest]; select: [sha: string]; inspectWorktree: [path: string]; openWorktree: [request: { path: string; contextKey: string | null; repositoryKey: string | null }]; railWidth: [width: number]; scrollbarWidth: [width: number]; overflowLanes: [count: number]; loadMore: []; reorder: [drop: HistoryReorderDrop] }>()
 const containerRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportHeight = ref(0)
@@ -72,6 +75,60 @@ const visibleRange = computed(() => ({
   first: firstVisibleRow.value, last: Math.min(displayRows.value.length, firstVisibleRow.value + visibleRowCount.value),
 }))
 const visibleRows = computed(() => displayRows.value.slice(visibleRange.value.first, visibleRange.value.last))
+const dragSource = ref<string | null>(null)
+const dragTarget = ref<{ sha: string; index: number; before: boolean } | null>(null)
+const dragControlHeld = ref(false)
+const dragReason = computed(() => {
+  const source = dragSource.value
+  if (source === null) return null
+  if (!dragControlHeld.value) return HISTORY_REORDER_COPY.holdControl
+  if (props.reorderReason !== null) return props.reorderReason
+  const target = dragTarget.value
+  return !props.reorderableShas.has(source) || target !== null && !props.reorderableShas.has(target.sha)
+    ? HISTORY_REORDER_COPY.boundary : null
+})
+function onDragStart(event: DragEvent): void {
+  const target = event.target
+  const row = target instanceof Element ? target.closest<HTMLElement>('[data-commit-row]') : null
+  const sha = row?.dataset.commitSha
+  if (!event.ctrlKey || sha === undefined || target instanceof Element && target.closest('[data-ref-column]') !== null) {
+    onDragEnd()
+    event.preventDefault()
+    return
+  }
+  dragSource.value = sha
+  dragControlHeld.value = true
+  event.dataTransfer?.setData(HISTORY_REORDER_DRAG_DATA, sha)
+  if (event.dataTransfer !== null) event.dataTransfer.effectAllowed = 'move'
+  window.addEventListener('dragend', onDragEnd)
+  window.addEventListener('drop', onDragEnd)
+}
+function onDragOver(event: DragEvent): void {
+  if (dragSource.value === null || containerRef.value === null) return
+  event.preventDefault()
+  dragControlHeld.value = event.ctrlKey
+  const y = event.clientY - containerRef.value.getBoundingClientRect().top + scrollTop.value
+  const index = Math.floor(y / COMMIT_ROW_HEIGHT_PX)
+  const row = displayRows.value[index]
+  dragTarget.value = row?.kind === 'commit' ? { sha: row.commit.sha, index, before: y / COMMIT_ROW_HEIGHT_PX - index < HISTORY_REORDER_TOP_HALF } : null
+  if (event.dataTransfer !== null) event.dataTransfer.dropEffect = dragReason.value === null && dragTarget.value !== null ? 'move' : 'none'
+}
+function onDrop(event: DragEvent): void {
+  if (dragSource.value === null) return
+  onDragOver(event)
+  event.preventDefault()
+  const target = dragTarget.value
+  if (target !== null && dragReason.value === null && target.sha !== dragSource.value) emit('reorder', { sourceSha: dragSource.value, targetSha: target.sha, before: target.before })
+  onDragEnd()
+}
+function onDragEnd(): void {
+  dragSource.value = null
+  dragTarget.value = null
+  dragControlHeld.value = false
+  window.removeEventListener('dragend', onDragEnd)
+  window.removeEventListener('drop', onDragEnd)
+}
+onBeforeUnmount(onDragEnd)
 const hoverNodes = computed(() => displayRows.value.slice(firstVisibleRow.value, firstVisibleRow.value + GRAPH_HOVER_NODE_LIMIT).map(row => row.kind === 'commit' ? row.commit : { sha: row.key, parents: [row.worktree.headOid] }))
 const hover = useGraphHover(hoverNodes, computed(() => JSON.stringify([props.repositoryKey, props.contextKey, props.query])))
 const visibleGraphRows = computed(() => visibleRows.value.map((row) => row.graph))
@@ -175,11 +232,13 @@ watch(scrollbarWidth, (width) => emit('scrollbarWidth', width), { immediate: tru
 
 <template>
   <div ref="containerRef" data-ui="history-scroll" class="relative h-full overflow-y-auto focus-visible:outline focus-visible:outline-ac"
-    role="group" :tabindex="displayRows.length > 0 && !focusedRowMounted ? 0 : -1" :aria-label="GRAPH_WORKSPACE_COPY.history"
-    @scroll="hover.leave(); onScroll($event)" @keydown="onKeydown" @focusin="onFocusIn">
+    role="group" :tabindex="displayRows.length > 0 && !focusedRowMounted ? 0 : -1" :aria-label="GRAPH_WORKSPACE_COPY.history" :aria-description="`${HISTORY_REORDER_COPY.holdControl} ${HISTORY_REORDER_COPY.keyboard}`"
+    @scroll="hover.leave(); onScroll($event)" @keydown="onKeydown" @focusin="onFocusIn" @dragstart="onDragStart" @dragover="onDragOver" @drop="onDrop" @dragend="onDragEnd">
+    <p v-if="dragSource !== null" role="status" data-reorder-status class="sticky top-0 z-20 h-0 text-gc-12" :class="dragReason === null ? 'text-ac2' : 'text-red'"><span class="absolute bg-panel p-gc-8">{{ dragReason ?? HISTORY_REORDER_COPY.drop }} {{ HISTORY_REORDER_COPY.keyboard }}</span></p>
     <p v-if="revealUnavailable && !suppressRevealNotice" role="status" class="sticky top-0 z-10 h-0 text-gc-12 text-tx2"><span class="absolute bg-panel p-gc-8">{{ GRAPH_WORKSPACE_COPY.revealUnavailable }}</span></p>
     <p v-if="query.trim() && displayRows.length === 0" role="status" class="p-gc-14 text-gc-12 text-tx2">{{ GRAPH_WORKSPACE_COPY.noMatches }}</p>
     <div data-ui="history-content" class="relative" :style="{ height: `${totalHeightPx}px` }">
+      <div v-if="dragTarget !== null" data-reorder-indicator class="pointer-events-none absolute inset-x-0 z-20 border-t-2" :class="dragReason === null ? 'border-ac' : 'border-red'" :style="{ top: `${(dragTarget.index + (dragTarget.before ? 0 : 1)) * COMMIT_ROW_HEIGHT_PX}px` }" />
       <GcCommitGraphCanvas :dimmed-shas="hover.dimmed.value" :dim-unrelated="hover.dimUnrelated.value" :ancestry="hover.ancestry.value" :rows="visibleGraphRows" :edge-rows="edgeRows" :row-height="COMMIT_ROW_HEIGHT_PX" :row-offset="visibleRange.first" :lane-count="laneCount"
         class="absolute z-[1]" :style="{ top: `${visibleRange.first * COMMIT_ROW_HEIGHT_PX}px`, left: `${widths.refs}px` }" />
       <template v-for="row in visibleRows" :key="row.key">

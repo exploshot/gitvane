@@ -77,9 +77,11 @@ function makeBranch(name: string, targetSha: string): BranchRef {
 }
 
 function mountList(commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index)), refsBySha = new Map<string, BranchRef[]>(), attach = false) {
+  const pinia = createPinia()
+  setActivePinia(pinia)
   return mount(GcCommitGraphList, {
     props: { commits, refsBySha, selectedSha: null, now: FIXTURE_NOW_MS },
-    global: { stubs: { GcCommitGraphCanvas: true } },
+    global: { plugins: [pinia], stubs: { GcCommitGraphCanvas: true } },
     ...(attach ? { attachTo: document.body } : {}),
   })
 }
@@ -105,6 +107,44 @@ function expectCoverage(wrapper: ReturnType<typeof mountList>, top: number, heig
 }
 
 describe('GcCommitGraphList', () => {
+  it('starts only a Ctrl drag and emits a drop on an unpublished commit', async () => {
+    const commits = Array.from({ length: FIXTURE_SIZE }, (_, index) => makeCommit(index))
+    const wrapper = mountList(commits)
+    await wrapper.setProps({ reorderableShas: new Set(commits.map(commit => commit.sha)), reorderReason: null })
+    expect(commits.length).toBeGreaterThan(0)
+    const source = wrapper.get('[data-commit-sha="' + commits[0]!.sha + '"]').element
+    const transfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' }
+    const fire = (target: Element, type: string, values: Record<string, unknown>) => {
+      const event = new Event(type, { bubbles: true, cancelable: true })
+      Object.assign(event, { dataTransfer: transfer, ...values })
+      target.dispatchEvent(event)
+      return event
+    }
+    expect(fire(source, 'dragstart', { ctrlKey: false }).defaultPrevented).toBe(true)
+    expect(wrapper.find('[data-reorder-status]').exists()).toBe(false)
+    fire(source, 'dragstart', { ctrlKey: true })
+    await nextTick()
+    expect(wrapper.get('[data-reorder-status]').text()).toContain('Drop to reorder commits')
+    fire(wrapper.element, 'dragover', { clientY: 2 * COMMIT_ROW_HEIGHT_PX + 1, ctrlKey: true })
+    await nextTick()
+    expect(wrapper.findAll('[data-reorder-indicator]')).toHaveLength(1)
+    fire(wrapper.element, 'drop', { clientY: 2 * COMMIT_ROW_HEIGHT_PX + 1, ctrlKey: true })
+    expect(wrapper.emitted('reorder')).toEqual([[{ sourceSha: commits[0]!.sha, targetSha: commits[2]!.sha, before: true }]])
+    fire(source, 'dragstart', { ctrlKey: true })
+    fire(wrapper.element, 'dragover', { clientY: 2 * COMMIT_ROW_HEIGHT_PX + 1, ctrlKey: false })
+    await nextTick()
+    expect(wrapper.get('[data-reorder-status]').text()).toContain('Hold Ctrl')
+    fire(wrapper.element, 'drop', { clientY: 2 * COMMIT_ROW_HEIGHT_PX + 1, ctrlKey: false })
+    expect(wrapper.emitted('reorder')).toHaveLength(1)
+    await wrapper.setProps({ reorderableShas: new Set(commits.slice(1).map(commit => commit.sha)) })
+    fire(source, 'dragstart', { ctrlKey: true })
+    fire(wrapper.element, 'dragover', { clientY: 2 * COMMIT_ROW_HEIGHT_PX + 1, ctrlKey: true })
+    await nextTick()
+    expect(wrapper.get('[data-reorder-status]').text()).toContain('Only commits above the upstream boundary')
+    expect(wrapper.get('[data-reorder-indicator]').classes()).toContain('border-red')
+    fire(wrapper.element, 'drop', { clientY: 2 * COMMIT_ROW_HEIGHT_PX + 1, ctrlKey: true })
+    expect(wrapper.emitted('reorder')).toHaveLength(1)
+  })
   it('reveals an unmounted commit and repeats the jump without passive refresh scroll', async () => {
     const wrapper = mountList()
     await nextTick()

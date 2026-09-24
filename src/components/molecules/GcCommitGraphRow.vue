@@ -249,7 +249,7 @@ onBeforeUnmount(() => { clearOpenTimer(); clearCloseTimer(); removeListeners() }
 </script>
 
 <template>
-  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected"
+  <GcContextMenu v-bind="rootAttrs()" :data-hover-dimmed="dimmed" data-commit-row :data-commit-sha="commit.sha" :data-selected="selected" draggable="true"
     :actions="commitActions()" :class="[selected ? 'bg-acbg' : highlighted ? 'bg-elev' : 'hover:bg-elev']"
     @open="startPullRequest.check()" @close="startPullRequest.close()"
     class="graph-hover-row grid items-center border-b border-bd2 text-gc-12"

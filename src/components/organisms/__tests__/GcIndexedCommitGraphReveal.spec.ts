@@ -22,6 +22,42 @@ function commitAt(index: number): CommitNode {
   return { ...childCommit, sha: index.toString(16).padStart(40, '0'), parents: [], summary: `Indexed commit ${index}` }
 }
 
+it('keeps the indexed virtualizer and emits only a Ctrl drag drop on hydrated commits', async () => {
+  commands.getCommitIndexStatus.mockReturnValue(new Promise(() => {}))
+  const commits = Array.from({ length: 3 }, (_, index) => commitAt(index))
+  const wrapper = mount(GcIndexedCommitGraph, {
+    props: {
+      repositoryKey: '/repo', contextKey: 'reorder', seedFilter: null, commits,
+      refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
+      widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
+      worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
+      reorderableShas: new Set(commits.map(commit => commit.sha)), reorderReason: null,
+    },
+    global: { plugins: [createPinia()], stubs: {
+      GcCommitGraphCanvas: true,
+      GcCommitGraphRow: { props: ['commit'], template: '<div draggable="true" data-commit-row :data-commit-sha="commit.sha">{{ commit.summary }}</div>' },
+    } },
+  })
+  expect(commits.length).toBeGreaterThan(0)
+  expect(wrapper.findAll('[data-index-row]')).toHaveLength(commits.length)
+  const transfer = { setData: vi.fn(), effectAllowed: '', dropEffect: '' }
+  const fire = (target: Element, type: string, values: Record<string, unknown>) => {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    Object.assign(event, { dataTransfer: transfer, ...values })
+    target.dispatchEvent(event)
+    return event
+  }
+  const source = wrapper.get(`[data-commit-sha="${commits[0]!.sha}"]`).element
+  expect(fire(source, 'dragstart', { ctrlKey: false }).defaultPrevented).toBe(true)
+  expect(wrapper.find('[data-reorder-status]').exists()).toBe(false)
+  fire(source, 'dragstart', { ctrlKey: true })
+  fire(wrapper.get('[data-ui="indexed-history-scroll"]').element, 'dragover', { clientY: 2 * INDEX_ROW_HEIGHT + 1, ctrlKey: true })
+  await nextTick()
+  expect(wrapper.findAll('[data-reorder-indicator]')).toHaveLength(1)
+  fire(wrapper.get('[data-ui="indexed-history-scroll"]').element, 'drop', { clientY: 2 * INDEX_ROW_HEIGHT + 1, ctrlKey: true })
+  expect(wrapper.emitted('reorder')).toEqual([[{ sourceSha: commits[0]!.sha, targetSha: commits[2]!.sha, before: true }]])
+})
+
 it.each([256, 5000])('automatically reveals an old branch beyond a %i-node provisional window through its indexed position', async (seedCount) => {
   const target = commitAt(OLD_POSITION)
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'million', indexedCount: TOTAL, totalCount: TOTAL, isComplete: true } })

@@ -22,6 +22,8 @@ git-engine = { workspace = true }
 store = { workspace = true }
 
 [dev-dependencies]
+clap = { workspace = true }
 git2 = { workspace = true }
+gitvane-cli = { path = "../cli" }
 redb = { workspace = true }
 tempfile = { workspace = true }

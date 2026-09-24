@@ -19,6 +19,9 @@ struct HostConfig {
 }
 
 pub fn prepare() -> owned_runtime::Result<HostSshAgent> {
+    if std::env::var_os(AGENT_VARIABLE).is_none() {
+        return Ok(HostSshAgent::disabled());
+    }
     let Some(home) = std::env::var_os("HOME") else { return Ok(HostSshAgent::disabled()) };
     let home = PathBuf::from(home);
     if !home.is_absolute() {
@@ -44,8 +47,7 @@ pub fn prepare() -> owned_runtime::Result<HostSshAgent> {
     let config = parse(&bytes).map_err(owned_runtime::lifecycle)?;
     let source = HostSshAgent::configured(config.ssh_agent_socket.clone())
         .map_err(owned_runtime::lifecycle)?;
-    // NGG-241: this runs before Tokio or any daemon worker starts.
-    std::env::set_var(AGENT_VARIABLE, config.ssh_agent_socket);
+    // NGG-241: validate the host agent before Tokio workers start.
     Ok(source)
 }
 

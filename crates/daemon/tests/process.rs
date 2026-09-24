@@ -1,11 +1,14 @@
 #![cfg(unix)]
+use clap::Parser;
 use daemon_binding::{RepositoryOperation, RepositoryResult};
+use gitvane_cli::{commands, reply::Reply, Cli};
 use providers_remote::{AuthSecret, RemoteClient, TransportLimits};
 use shared_types::remote_protocol::{
     ClientHello, HandshakeNonce, ProtocolText, RpcResponse, REMOTE_PROTOCOL_VERSION,
 };
 use std::io::{BufRead, BufReader};
 use std::os::unix::fs::{symlink, PermissionsExt};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::time::Duration;
 use tokio::net::UnixStream;
@@ -43,11 +46,98 @@ fn spawn(root: &std::path::Path) -> Running {
     Running(
         Command::new(env!("CARGO_BIN_EXE_gitvane-daemon"))
             .arg(root.canonicalize().unwrap())
+            .env_remove("SSH_AUTH_SOCK")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .unwrap(),
     )
+}
+async fn gv_remote(root: &Path, command: &[&str]) -> serde_json::Value {
+    let mut arguments = vec![
+        "gv".to_owned(),
+        "--remote".to_owned(),
+        root.display().to_string(),
+        "--grant".to_owned(),
+        "Fixture repository".to_owned(),
+        "--json".to_owned(),
+    ];
+    arguments.extend(command.iter().map(|argument| (*argument).to_owned()));
+    let cli = Cli::try_parse_from(arguments).unwrap();
+    let output = commands::run(cli.command, &cli.global).await.unwrap();
+    serde_json::from_str(&Reply::success(&output).to_json().unwrap()).unwrap()
+}
+#[tokio::test]
+async fn gv_remote_fetch_pull_and_push_use_a_bare_filesystem_remote_without_an_agent() {
+    let root = setup();
+    let repository = git2::Repository::open(root.path().join("repository")).unwrap();
+    let branch = repository.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = root.path().join("bare.git");
+    let bare = git2::Repository::init_bare(&bare_path).unwrap();
+    repository.remote("origin", bare_path.to_str().unwrap()).unwrap();
+    let push_refspec = format!("refs/heads/{branch}:refs/heads/{branch}");
+    repository.find_remote("origin").unwrap().push(&[push_refspec.as_str()], None).unwrap();
+    let parent =
+        bare.find_reference(&format!("refs/heads/{branch}")).unwrap().peel_to_commit().unwrap();
+    let tree = parent.tree().unwrap();
+    let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
+    let advanced = bare
+        .commit(
+            Some(&format!("refs/heads/{branch}")),
+            &signature,
+            &signature,
+            "Advance remote",
+            &tree,
+            &[&parent],
+        )
+        .unwrap();
+
+    let mut daemon = spawn(root.path());
+    let stdout = daemon.0.stdout.take().unwrap();
+    let ready = tokio::task::spawn_blocking(move || {
+        let mut line = String::new();
+        BufReader::new(stdout).read_line(&mut line).unwrap();
+        line
+    });
+    assert_eq!(
+        tokio::time::timeout(DEADLINE, ready).await.unwrap().unwrap().trim(),
+        "GitVane daemon ready"
+    );
+    let reply = gv_remote(root.path(), &["fetch", "origin"]).await;
+    assert_eq!(reply["status"], "success");
+    assert_eq!(reply["command"], "fetch");
+    assert_eq!(reply["result"]["operation"], "fetch");
+    let updates = reply["result"]["data"]["updates"].as_array().unwrap();
+    let expected_updates = bare.references_glob("refs/heads/*").unwrap().count();
+    assert!(expected_updates > 0);
+    assert_eq!(expected_updates, 1);
+    assert_eq!(updates.len(), expected_updates);
+    assert_eq!(updates[0]["newOid"], advanced.to_string());
+    assert_eq!(
+        repository.find_reference(&format!("refs/remotes/origin/{branch}")).unwrap().target(),
+        Some(advanced)
+    );
+    let mut local_branch = repository.find_branch(&branch, git2::BranchType::Local).unwrap();
+    local_branch.set_upstream(Some(&format!("origin/{branch}"))).unwrap();
+    let pull = gv_remote(root.path(), &["pull", "--policy", "fast-forward-only"]).await;
+    assert_eq!(pull["status"], "success");
+    assert_eq!(pull["command"], "pull");
+    assert_eq!(pull["result"]["operation"], "pull");
+    assert_eq!(repository.head().unwrap().target(), Some(advanced));
+
+    let parent = repository.find_commit(advanced).unwrap();
+    let tree = parent.tree().unwrap();
+    let published = repository
+        .commit(Some("HEAD"), &signature, &signature, "Publish local", &tree, &[&parent])
+        .unwrap();
+    let push = gv_remote(root.path(), &["push", "origin", &branch]).await;
+    assert_eq!(push["status"], "success");
+    assert_eq!(push["command"], "push");
+    assert_eq!(push["result"]["operation"], "push");
+    assert_eq!(
+        bare.find_reference(&format!("refs/heads/{branch}")).unwrap().target(),
+        Some(published)
+    );
 }
 fn hello() -> ClientHello {
     ClientHello {

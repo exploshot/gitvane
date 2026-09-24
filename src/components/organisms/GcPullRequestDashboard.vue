@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { storeToRefs } from 'pinia'
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcIcon from '@/components/atoms/GcIcon.vue'
@@ -8,6 +8,7 @@ import GcCard from '@/components/atoms/GcCard.vue'
 import GcWorkspaceToolbar from '@/components/molecules/GcWorkspaceToolbar.vue'
 import GcPullRequestList from '@/components/organisms/GcPullRequestList.vue'
 import { relativeLong } from '@/composables/useRelativeTime'
+import { useDebouncedFn } from '@/composables/useDebouncedFn'
 import {
   PR_DASHBOARD_COPY,
   PR_FILTER_PILLS,
@@ -26,16 +27,13 @@ const store = usePullRequestDashboardStore()
 const { filter, sort, syncState, syncError, freshness, syncUnsupported, syncStatus } = storeToRefs(store)
 
 const searchDraft = ref('')
-let searchTimer: ReturnType<typeof setTimeout> | null = null
+const debouncedSearch = useDebouncedFn((value: string) => { store.setSearchQuery(value) }, PR_SEARCH_DEBOUNCE_MS)
 
 watch(() => props.repository, (repository) => { store.setRepository(repository) }, { immediate: true })
 
 onMounted(() => { searchDraft.value = store.searchQuery })
-onBeforeUnmount(() => { if (searchTimer !== null) clearTimeout(searchTimer) })
-
 watch(searchDraft, (value) => {
-  if (searchTimer !== null) clearTimeout(searchTimer)
-  searchTimer = setTimeout(() => { store.setSearchQuery(value) }, PR_SEARCH_DEBOUNCE_MS)
+  debouncedSearch.run(value)
 })
 
 function selectFilter(id: PrFilterPillId): void {

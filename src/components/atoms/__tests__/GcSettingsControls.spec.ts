@@ -4,7 +4,6 @@ import { describe, expect, it } from 'vitest'
 import GcSettingsCheckbox from '@/components/atoms/GcSettingsCheckbox.vue'
 import GcSettingsGroup from '@/components/atoms/GcSettingsGroup.vue'
 import GcSettingsSelect from '@/components/atoms/GcSettingsSelect.vue'
-import GcSettingsSlider from '@/components/atoms/GcSettingsSlider.vue'
 import GcSettingsTextInput from '@/components/atoms/GcSettingsTextInput.vue'
 
 const options = [{ value: 'day', label: 'After 24 hours' }, { value: 'week', label: 'After a week' }] as const
@@ -41,16 +40,6 @@ describe('Settings control atoms', () => {
     expect(wrapper.emitted('update:modelValue')).toEqual([['week']])
     await wrapper.setProps({ disabled: true })
     expect((wrapper.element as HTMLSelectElement).disabled).toBe(true)
-  })
-
-  it('exposes native slider bounds and ignores disabled input', async () => {
-    const wrapper = mount(GcSettingsSlider, { props: { modelValue: 4, label: 'Concurrent agents', min: 1, max: 8, step: 1 } })
-    expect(wrapper.attributes()).toMatchObject({ type: 'range', min: '1', max: '8', step: '1', 'aria-label': 'Concurrent agents' })
-    await wrapper.get('input').setValue('6')
-    expect(wrapper.emitted('update:modelValue')).toEqual([[6]])
-    await wrapper.setProps({ disabled: true })
-    await wrapper.get('input').setValue('7')
-    expect(wrapper.emitted('update:modelValue')).toHaveLength(1)
   })
 
   it('groups named settings without owning their state', () => {

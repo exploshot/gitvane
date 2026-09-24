@@ -19,41 +19,52 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ pull: [prefix: string, remoteUrl: string, gitRef: string, squash: boolean] }>()
 
-const remoteUrlByPrefix = reactive<Record<string, string>>({})
-const refByPrefix = reactive<Record<string, string>>({})
-const squashByPrefix = reactive<Record<string, boolean>>({})
-const pullValidationErrorByPrefix = reactive<Record<string, string | null>>({})
+interface SubtreeFormState {
+  remoteUrl: string
+  ref: string
+  squash: boolean
+  validationError: string | null
+}
+
+const stateByPrefix = reactive<Record<string, SubtreeFormState>>(Object.create(null) as Record<string, SubtreeFormState>)
+let activeRepoPath = props.repoPath
+let activeSubtrees = props.subtrees
+let awaitingSubtreeRefresh = false
 
 // see NGG-193: reset per-prefix state when the repository changes
-watch(() => props.repoPath, () => {
-  for (const perPrefix of [remoteUrlByPrefix, refByPrefix, squashByPrefix, pullValidationErrorByPrefix]) {
-    for (const key of Object.keys(perPrefix)) delete perPrefix[key]
+watch([() => props.repoPath, () => props.subtrees], ([repoPath, list]) => {
+  const repoChanged = activeRepoPath !== repoPath
+  const listChanged = activeSubtrees !== list
+  if (repoChanged) {
+    for (const key of Object.keys(stateByPrefix)) delete stateByPrefix[key]
+    activeRepoPath = repoPath
+    awaitingSubtreeRefresh = !listChanged
+  } else if (listChanged && awaitingSubtreeRefresh) {
+    for (const [key, state] of Object.entries(stateByPrefix)) {
+      if (state.remoteUrl === '' && state.ref === SUBTREE_DEFAULT_REF && !state.squash && state.validationError === null) delete stateByPrefix[key]
+    }
+    awaitingSubtreeRefresh = false
   }
-})
-
-watch(() => props.subtrees, list => {
+  activeSubtrees = list
   for (const subtree of list) {
-    if (subtree.prefix in remoteUrlByPrefix) continue
+    if (Object.hasOwn(stateByPrefix, subtree.prefix)) continue
     const hint = subtree.remoteHint
-    if (hint !== null && validateSubtreeRemoteUrl(hint) === null) remoteUrlByPrefix[subtree.prefix] = hint
+    stateByPrefix[subtree.prefix] = {
+      remoteUrl: (!repoChanged || listChanged) && hint !== null && validateSubtreeRemoteUrl(hint) === null ? hint : '',
+      ref: SUBTREE_DEFAULT_REF,
+      squash: false,
+      validationError: null,
+    }
   }
 }, { immediate: true })
 
-function refFor(prefix: string): string {
-  return refByPrefix[prefix] ?? SUBTREE_DEFAULT_REF
-}
-
-function squashFor(prefix: string): boolean {
-  return squashByPrefix[prefix] ?? false
-}
-
 function pull(subtree: SubtreeEntry): void {
   if (props.isPullPending(subtree.prefix)) return
-  const remoteUrl = remoteUrlByPrefix[subtree.prefix] ?? ''
-  const validation = validateSubtreeRemoteUrl(remoteUrl)
-  pullValidationErrorByPrefix[subtree.prefix] = validation
+  const state = stateByPrefix[subtree.prefix]
+  const validation = validateSubtreeRemoteUrl(state.remoteUrl)
+  state.validationError = validation
   if (validation !== null) return
-  emit('pull', subtree.prefix, remoteUrl, refFor(subtree.prefix), squashFor(subtree.prefix))
+  emit('pull', subtree.prefix, state.remoteUrl, state.ref, state.squash)
 }
 </script>
 
@@ -80,7 +91,7 @@ function pull(subtree: SubtreeEntry): void {
             <label :data-ui="`${namespace}.subtree-pull-remote-label`" class="text-tx3">
               {{ copy.subtreePullRemoteLabel }}
               <input
-                v-model="remoteUrlByPrefix[subtree.prefix]"
+                v-model="stateByPrefix[subtree.prefix].remoteUrl"
                 type="text"
                 :disabled="isPullPending(subtree.prefix)"
                 :data-ui="`${namespace}.subtree-pull-remote`"
@@ -89,7 +100,7 @@ function pull(subtree: SubtreeEntry): void {
             <label :data-ui="`${namespace}.subtree-pull-ref-label`" class="text-tx3">
               {{ copy.subtreePullRefLabel }}
               <input
-                v-model="refByPrefix[subtree.prefix]"
+                v-model="stateByPrefix[subtree.prefix].ref"
                 type="text"
                 :placeholder="SUBTREE_DEFAULT_REF"
                 :disabled="isPullPending(subtree.prefix)"
@@ -98,7 +109,7 @@ function pull(subtree: SubtreeEntry): void {
             </label>
             <label :data-ui="`${namespace}.subtree-pull-squash-label`" class="text-tx3">
               <input
-                v-model="squashByPrefix[subtree.prefix]"
+                v-model="stateByPrefix[subtree.prefix].squash"
                 type="checkbox"
                 :disabled="isPullPending(subtree.prefix)"
                 :data-ui="`${namespace}.subtree-pull-squash`"
@@ -111,7 +122,7 @@ function pull(subtree: SubtreeEntry): void {
               @click="pull(subtree)"
             >{{ copy.subtreePull }}</GcButton>
           </div>
-          <p v-if="pullValidationErrorByPrefix[subtree.prefix]" role="alert" :data-ui="`${namespace}.subtree-pull-validation-error`" class="break-words text-red">{{ pullValidationErrorByPrefix[subtree.prefix] }}</p>
+          <p v-if="stateByPrefix[subtree.prefix].validationError" role="alert" :data-ui="`${namespace}.subtree-pull-validation-error`" class="break-words text-red">{{ stateByPrefix[subtree.prefix].validationError }}</p>
         </li>
       </ul>
     </template>

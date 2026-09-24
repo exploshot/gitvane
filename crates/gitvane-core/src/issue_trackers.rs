@@ -164,9 +164,11 @@ pub async fn connect_impl(
     connection: TrackerConnection,
     access_token: String,
 ) -> Result<TrackerPersistence, Error> {
-    let _edit = service.edits.lock().await;
     let canonical = ValidatedTrackerConnection::new(&connection)?.connection().clone();
     store::validate_tracker_connection(&canonical)?;
+    let token = ApiToken::from_secret(access_token.into_bytes())?;
+    let verified = issue_tracker::verify(&canonical, token).await?;
+    let _edit = service.edits.lock().await;
     let store = Arc::clone(&service.store);
     let connection_id = canonical.connection_id.clone();
     let previous =
@@ -175,8 +177,7 @@ pub async fn connect_impl(
         return Err(invalid(CONNECTION_ORIGIN_CHANGED));
     }
     service.invalidate_connection(&canonical.connection_id).await?;
-    let token = ApiToken::from_secret(access_token.into_bytes())?;
-    issue_tracker::connect(&canonical, token).await?;
+    verified.save_credentials()?;
     let store = Arc::clone(&service.store);
     let saved = canonical.clone();
     let persisted = blocking_store(move || store::put_tracker_connection(&store, &saved)).await;

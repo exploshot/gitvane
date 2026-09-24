@@ -4,6 +4,17 @@ use std::process::Command;
 use std::sync::atomic::AtomicUsize;
 use std::time::{Duration, Instant};
 
+#[test]
+fn cancelled_index_work_is_refused_by_shared_checkpoint() {
+    let cancel = AtomicBool::new(false);
+    assert!(ensure_live(&cancel).is_ok());
+    cancel.store(true, Ordering::Release);
+    assert!(matches!(
+        ensure_live(&cancel),
+        Err(Error::Validation { reason }) if reason == INDEX_STOPPED
+    ));
+}
+
 #[tokio::test]
 async fn history_index_worker_leaves_capacity_for_foreground_reads() {
     use dispatch::GitOperationKind;

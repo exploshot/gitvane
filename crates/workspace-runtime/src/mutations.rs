@@ -273,117 +273,47 @@ impl MutationOperation {
 }
 
 impl MutationResult {
-    pub fn into_save_working_file(self) -> Result<WorkingFileSave, Error> {
-        match self {
-            Self::SaveWorkingFile(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_ignore_file(self) -> Result<(), Error> {
-        match self {
-            Self::IgnoreFile(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_discard_hunk(self) -> Result<(), Error> {
-        match self {
-            Self::DiscardHunk(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_apply_patch(self) -> Result<PatchApplyOutcome, Error> {
-        match self {
-            Self::ApplyPatch(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_execute_rebase_plan(self) -> Result<RebaseExecution, Error> {
-        match self {
-            Self::ExecuteRebase(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_continue_rebase_plan(self) -> Result<RebaseExecution, Error> {
-        match self {
-            Self::ContinueRebase(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_resolve_merge_conflicts(self) -> Result<(), Error> {
-        match self {
-            Self::ResolveConflicts(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_abort_rebase(self) -> Result<RebaseRecovery, Error> {
-        match self {
-            Self::AbortRebase(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_add_worktree(self) -> Result<WorktreeState, Error> {
-        match self {
-            Self::AddWorktree(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_remove_worktree(self) -> Result<WorktreeState, Error> {
-        match self {
-            Self::RemoveWorktree(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_set_worktree_lock(self) -> Result<WorktreeState, Error> {
-        match self {
-            Self::WorktreeLock(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_remove_worktree_with_branch(self) -> Result<WorktreeState, Error> {
-        match self {
-            Self::RemoveWorktreeWithBranch(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_prune_worktrees(self) -> Result<Vec<Worktree>, Error> {
-        match self {
-            Self::PruneWorktrees(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_create_tag(self) -> Result<TagCreateOutcome, Error> {
-        match self {
-            Self::CreateTag(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_reset_branch(self) -> Result<CommitOutcome, Error> {
-        match self {
-            Self::ResetBranch(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_revert_commit(self) -> Result<CommitOutcome, Error> {
-        match self {
-            Self::RevertCommit(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_apply_history_edit(self) -> Result<RebaseExecution, Error> {
-        match self {
-            Self::HistoryEdit(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-
-    pub fn into_merge_local_pull_request(self) -> Result<MergeLocalPullRequestOutcome, Error> {
-        match self {
-            Self::MergeLocalPullRequest(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
+    crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_save_working_file => SaveWorkingFile: WorkingFileSave,
+        into_ignore_file => IgnoreFile: (),
+        into_discard_hunk => DiscardHunk: (),
+        into_apply_patch => ApplyPatch: PatchApplyOutcome,
+        into_execute_rebase_plan => ExecuteRebase: RebaseExecution,
+        into_continue_rebase_plan => ContinueRebase: RebaseExecution,
+        into_resolve_merge_conflicts => ResolveConflicts: (),
+        into_abort_rebase => AbortRebase: RebaseRecovery,
+        into_add_worktree => AddWorktree: WorktreeState,
+        into_remove_worktree => RemoveWorktree: WorktreeState,
+        into_set_worktree_lock => WorktreeLock: WorktreeState,
+        into_remove_worktree_with_branch => RemoveWorktreeWithBranch: WorktreeState,
+        into_prune_worktrees => PruneWorktrees: Vec<Worktree>,
+        into_create_tag => CreateTag: TagCreateOutcome,
+        into_reset_branch => ResetBranch: CommitOutcome,
+        into_revert_commit => RevertCommit: CommitOutcome,
+        into_apply_history_edit => HistoryEdit: RebaseExecution,
+        into_merge_local_pull_request => MergeLocalPullRequest: MergeLocalPullRequestOutcome,
+        into_stage_file => StageFile: (),
+        into_unstage_file => UnstageFile: (),
+        into_stage_hunk => StageHunk: (),
+        into_unstage_hunk => UnstageHunk: (),
+        into_create_commit => CreateCommit: CommitOutcome,
+        into_amend_commit => AmendCommit: CommitOutcome,
+        into_checkout_branch => Checkout: CheckoutOutcome,
+        into_create_branch => CreateBranch: (),
+        into_delete_branch => DeleteBranch: (),
+        into_set_branch_upstream => SetBranchUpstream: (),
+        into_rename_branch => RenameBranch: (),
+        into_init_submodule => InitSubmodule: (),
+        into_sync_submodule_url => SyncSubmoduleUrl: (),
+        into_update_submodule_to_recorded_commit => UpdateSubmoduleToRecordedCommit: (),
+        into_remove_submodule => RemoveSubmodule: (),
+        into_add_subtree => AddSubtree: SubtreeEntry,
+        into_pull_subtree => PullSubtree: SubtreeEntry,
+        into_save_stash => SaveStash: StashEntry,
+        into_apply_stash => ApplyStash: StashListing,
+        into_pop_stash => PopStash: StashListing,
+        into_drop_stash => DropStash: StashListing,
+    );
 
     pub fn matches(&self, operation: &MutationOperation) -> bool {
         matches!(
@@ -434,132 +364,6 @@ impl MutationResult {
                 | (Self::DropStash(_), MutationOperation::DropStash { .. })
                 | (Self::MergeLocalPullRequest(_), MutationOperation::MergeLocalPullRequest { .. },)
         )
-    }
-    pub fn into_stage_file(self) -> Result<(), Error> {
-        match self {
-            Self::StageFile(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_unstage_file(self) -> Result<(), Error> {
-        match self {
-            Self::UnstageFile(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_stage_hunk(self) -> Result<(), Error> {
-        match self {
-            Self::StageHunk(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_unstage_hunk(self) -> Result<(), Error> {
-        match self {
-            Self::UnstageHunk(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_create_commit(self) -> Result<CommitOutcome, Error> {
-        match self {
-            Self::CreateCommit(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_amend_commit(self) -> Result<CommitOutcome, Error> {
-        match self {
-            Self::AmendCommit(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_checkout_branch(self) -> Result<CheckoutOutcome, Error> {
-        match self {
-            Self::Checkout(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_create_branch(self) -> Result<(), Error> {
-        match self {
-            Self::CreateBranch(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_delete_branch(self) -> Result<(), Error> {
-        match self {
-            Self::DeleteBranch(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_set_branch_upstream(self) -> Result<(), Error> {
-        match self {
-            Self::SetBranchUpstream(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_rename_branch(self) -> Result<(), Error> {
-        match self {
-            Self::RenameBranch(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_init_submodule(self) -> Result<(), Error> {
-        match self {
-            Self::InitSubmodule(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_sync_submodule_url(self) -> Result<(), Error> {
-        match self {
-            Self::SyncSubmoduleUrl(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_update_submodule_to_recorded_commit(self) -> Result<(), Error> {
-        match self {
-            Self::UpdateSubmoduleToRecordedCommit(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_remove_submodule(self) -> Result<(), Error> {
-        match self {
-            Self::RemoveSubmodule(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_add_subtree(self) -> Result<SubtreeEntry, Error> {
-        match self {
-            Self::AddSubtree(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_pull_subtree(self) -> Result<SubtreeEntry, Error> {
-        match self {
-            Self::PullSubtree(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_save_stash(self) -> Result<StashEntry, Error> {
-        match self {
-            Self::SaveStash(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_apply_stash(self) -> Result<StashListing, Error> {
-        match self {
-            Self::ApplyStash(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_pop_stash(self) -> Result<StashListing, Error> {
-        match self {
-            Self::PopStash(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_drop_stash(self) -> Result<StashListing, Error> {
-        match self {
-            Self::DropStash(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
     }
 }
 

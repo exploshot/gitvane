@@ -273,6 +273,89 @@ pub struct RepositoryWatchService {
     profile: WatchProfile,
 }
 
+struct WatchCoverage {
+    content_roots: Vec<PathBuf>,
+    expected_creation: Vec<PathBuf>,
+    recovery_ancestor_paths: Vec<PathBuf>,
+    recovery: Option<RecoveryCoverage>,
+}
+
+fn reserve_capacity(
+    state: &mut WatchState,
+    owner: &str,
+    watched_count: usize,
+    reserved_recovery_paths: usize,
+) -> Result<(Option<u32>, u32), Error> {
+    let previous_id = state.owners.get(owner).and_then(|owner| owner.subscription);
+    let replaced_directories = previous_id
+        .and_then(|id| state.subscriptions.get(&id))
+        .map_or(0, |value| value.directories);
+    if previous_id.is_none() && state.subscriptions.len() >= MAX_SUBSCRIPTIONS
+        || state.subscriptions.values().map(|value| value.directories).sum::<usize>()
+            - replaced_directories
+            + watched_count
+            + reserved_recovery_paths
+            > MAX_WATCH_PATHS
+    {
+        return Err(invalid("native watcher capacity reached; token polling remains available"));
+    }
+    state.next = state
+        .next
+        .checked_add(1)
+        .ok_or_else(|| invalid("repository watcher identity exhausted"))?;
+    let subscription = state.next;
+    Ok((previous_id, subscription))
+}
+
+fn build_recovery_coverage(
+    repo_path: &str,
+    paths: &[PathBuf],
+    watched_paths: &HashSet<PathBuf>,
+    recovery_ancestors: Option<(PathBuf, PathBuf)>,
+) -> Result<WatchCoverage, Error> {
+    let common = git_engine::repository_identity(repo_path)?;
+    let mut content_roots = vec![common.join("objects"), common.join("logs")];
+    let worktree_metadata = common.join("worktrees");
+    for path in paths {
+        if path.parent() == Some(worktree_metadata.as_path()) {
+            content_roots.push(path.join("logs"));
+        }
+    }
+    let recovery_baseline = watched_paths.clone();
+    // NGG-302: recovery-ref ancestor topology is derived directly here,
+    // remote-only; local profiles get no extra IO or coverage struct.
+    let (expected_creation, recovery_ancestor_paths, recovery) = match recovery_ancestors {
+        Some((recovery_parent, recovery_root)) => {
+            // NGG-302: first fast-forward publication creates these
+            // under the watched gitdir; treat as content, not topology.
+            content_roots.extend(git_engine::repository_recovery_watch_roots(repo_path)?);
+            content_roots.push(recovery_root.clone());
+            // Baseline identity captured synchronously so a pre-existing
+            // symlink/error surfaces before the subscription completes.
+            let parent_already_watched = watched_paths.contains(&recovery_parent);
+            let root_already_watched = watched_paths.contains(&recovery_root);
+            let parent_identity = dir_state(&recovery_parent)?;
+            let root_identity = dir_state(&recovery_root)?;
+            let expected_creation =
+                if parent_identity.is_none() { vec![recovery_parent.clone()] } else { Vec::new() };
+            let recovery_ancestor_paths = vec![recovery_parent.clone(), recovery_root.clone()];
+            let coverage = RecoveryCoverage {
+                parent: recovery_parent,
+                root: recovery_root,
+                baseline: recovery_baseline,
+                parent_attached: parent_already_watched && parent_identity.is_some(),
+                root_attached: root_already_watched && root_identity.is_some(),
+                parent_scanned: false,
+                parent_identity,
+                root_identity,
+            };
+            (expected_creation, recovery_ancestor_paths, Some(coverage))
+        }
+        None => (Vec::new(), Vec::new(), None),
+    };
+    Ok(WatchCoverage { content_roots, expected_creation, recovery_ancestor_paths, recovery })
+}
+
 impl RepositoryWatchService {
     pub fn new(
         emit: impl Fn(RepositoryWatchEvent) -> Result<(), Error> + Send + Sync + 'static,
@@ -396,32 +479,55 @@ impl RepositoryWatchService {
             }
             None => 0,
         };
-        let previous_id = state.owners.get(&request.owner).and_then(|owner| owner.subscription);
-        let replaced_directories = previous_id
-            .and_then(|id| state.subscriptions.get(&id))
-            .map_or(0, |value| value.directories);
-        if previous_id.is_none() && state.subscriptions.len() >= MAX_SUBSCRIPTIONS
-            || state.subscriptions.values().map(|value| value.directories).sum::<usize>()
-                - replaced_directories
-                + paths.len()
-                + reserved_recovery_paths
-                > MAX_WATCH_PATHS
-        {
-            return Err(invalid(
-                "native watcher capacity reached; token polling remains available",
-            ));
-        }
-        state.next = state
-            .next
-            .checked_add(1)
-            .ok_or_else(|| invalid("repository watcher identity exhausted"))?;
-        let subscription = state.next;
+        let (previous_id, subscription) =
+            reserve_capacity(&mut state, &request.owner, paths.len(), reserved_recovery_paths)?;
         let response = RepositoryWatchSubscription {
             subscription,
             repo_path: repo_path.to_string(),
             generation,
             watched_directories: paths.len() as u32,
         };
+        let coverage =
+            build_recovery_coverage(repo_path, &paths, &watched_paths, recovery_ancestors)?;
+        let (stop, worker) = self.spawn_watch_worker(
+            repo_path,
+            generation,
+            subscription,
+            &paths,
+            watched_paths,
+            coverage,
+        )?;
+        state.subscriptions.insert(
+            subscription,
+            Subscription {
+                stop,
+                worker: Some(worker),
+                directories: paths.len() + reserved_recovery_paths,
+            },
+        );
+        let owner = state
+            .owners
+            .get_mut(&request.owner)
+            .ok_or_else(|| invalid("repository watcher window is closed"))?;
+        owner.subscription = Some(subscription);
+        let replaced = previous_id.and_then(|id| state.subscriptions.remove(&id));
+        drop(state);
+        drop(replaced);
+        Ok(response)
+    }
+
+    fn spawn_watch_worker(
+        &self,
+        repo_path: &str,
+        generation: u32,
+        subscription: u32,
+        paths: &[PathBuf],
+        watched_paths: HashSet<PathBuf>,
+        coverage: WatchCoverage,
+    ) -> Result<(Arc<AtomicBool>, JoinHandle<Result<(), Error>>), Error> {
+        let remote = matches!(self.profile, WatchProfile::Remote);
+        let WatchCoverage { content_roots, expected_creation, recovery_ancestor_paths, recovery } =
+            coverage;
         let stop = Arc::new(AtomicBool::new(false));
         let (sender, receiver) = mpsc::sync_channel(1);
         let last_error = Arc::new(Mutex::new(None::<String>));
@@ -429,49 +535,6 @@ impl RepositoryWatchService {
         let callback_stop = Arc::clone(&stop);
         let topology_changed = Arc::new(AtomicBool::new(false));
         let callback_topology = Arc::clone(&topology_changed);
-        let common = git_engine::repository_identity(repo_path)?;
-        let mut content_roots = vec![common.join("objects"), common.join("logs")];
-        let worktree_metadata = common.join("worktrees");
-        for path in &paths {
-            if path.parent() == Some(worktree_metadata.as_path()) {
-                content_roots.push(path.join("logs"));
-            }
-        }
-        let recovery_baseline = watched_paths.clone();
-        // NGG-302: recovery-ref ancestor topology is derived directly here,
-        // remote-only; local profiles get no extra IO or coverage struct.
-        let (expected_creation, recovery_ancestor_paths, recovery) = match recovery_ancestors {
-            Some((recovery_parent, recovery_root)) => {
-                // NGG-302: first fast-forward publication creates these
-                // under the watched gitdir; treat as content, not topology.
-                content_roots.extend(git_engine::repository_recovery_watch_roots(repo_path)?);
-                content_roots.push(recovery_root.clone());
-                // Baseline identity captured synchronously so a pre-existing
-                // symlink/error surfaces before the subscription completes.
-                let parent_already_watched = watched_paths.contains(&recovery_parent);
-                let root_already_watched = watched_paths.contains(&recovery_root);
-                let parent_identity = dir_state(&recovery_parent)?;
-                let root_identity = dir_state(&recovery_root)?;
-                let expected_creation = if parent_identity.is_none() {
-                    vec![recovery_parent.clone()]
-                } else {
-                    Vec::new()
-                };
-                let recovery_ancestor_paths = vec![recovery_parent.clone(), recovery_root.clone()];
-                let coverage = RecoveryCoverage {
-                    parent: recovery_parent,
-                    root: recovery_root,
-                    baseline: recovery_baseline,
-                    parent_attached: parent_already_watched && parent_identity.is_some(),
-                    root_attached: root_already_watched && root_identity.is_some(),
-                    parent_scanned: false,
-                    parent_identity,
-                    root_identity,
-                };
-                (expected_creation, recovery_ancestor_paths, Some(coverage))
-            }
-            None => (Vec::new(), Vec::new(), None),
-        };
         let mut watcher =
             notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
                 if callback_stop.load(Ordering::Acquire)
@@ -517,7 +580,7 @@ impl RepositoryWatchService {
                 }
             })
             .map_err(watch_error)?;
-        for path in &paths {
+        for path in paths {
             watcher.watch(path, RecursiveMode::NonRecursive).map_err(watch_error)?;
         }
         let worker_stop = Arc::clone(&stop);
@@ -547,23 +610,7 @@ impl RepositoryWatchService {
             .map_err(|error| {
                 invalid(&format!("cannot start repository watcher worker: {error}"))
             })?;
-        state.subscriptions.insert(
-            subscription,
-            Subscription {
-                stop,
-                worker: Some(worker),
-                directories: paths.len() + reserved_recovery_paths,
-            },
-        );
-        let owner = state
-            .owners
-            .get_mut(&request.owner)
-            .ok_or_else(|| invalid("repository watcher window is closed"))?;
-        owner.subscription = Some(subscription);
-        let replaced = previous_id.and_then(|id| state.subscriptions.remove(&id));
-        drop(state);
-        drop(replaced);
-        Ok(response)
+        Ok((stop, worker))
     }
 
     pub fn unsubscribe(&self, owner: &str, subscription: u32) -> Result<(), Error> {

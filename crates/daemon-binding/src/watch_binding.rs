@@ -12,7 +12,9 @@ use shared_types::remote_events::{
 use shared_types::remote_protocol::{JsonRpcVersion, RequestId, REMOTE_PROTOCOL_VERSION};
 use tokio::sync::oneshot;
 use workspace_runtime::jobs::{GitOperationKind, GitScheduler};
-use workspace_runtime::remote_watch::{RemoteInvalidation, RemoteWatchOwner, RemoteWatchQueue};
+use workspace_runtime::remote_watch::{
+    RemoteInvalidation, RemoteWatchBinding, RemoteWatchOwner, RemoteWatchQueue,
+};
 use workspace_runtime::repository_scope::RepositoryScope;
 use workspace_runtime::repository_watch::{RepositoryWatchService, WatchProfile};
 
@@ -143,40 +145,11 @@ impl DaemonWatchHub {
         let generation = u32::try_from(epoch)
             .map_err(|_| invalid("native remote watcher generations exhausted"))?;
         let owner_id = format!("remote-watch-{epoch}");
-        {
-            let mut routes =
-                self.routes.lock().map_err(|_| invalid("remote watch route state unavailable"))?;
-            if routes.values().any(|active| active.binding().owner == queue.binding().owner) {
-                return Err(invalid("remote repository already has an active watcher"));
-            }
-            if routes.len() >= workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS {
-                return Err(invalid("remote watcher capacity exhausted"));
-            }
-            routes.insert(generation, Arc::clone(&queue));
-        }
+        self.register_route(generation, &queue)?;
         let mut ready = Some(ready);
         let result = async {
-            let native = Arc::clone(&self.native);
-            let scope = Arc::clone(&self.scope);
-            let authority = repository.clone();
-            let admission = repository.admission();
-            let native_owner = owner_id.clone();
-            let native_cancelled = Arc::clone(&cancelled);
-            tokio::task::spawn_blocking(move || {
-                check_active(&authority, &native_cancelled)?;
-                scope.validate_repository_admission(&admission)?;
-                native.reset_owner(&native_owner, &native_owner)?;
-                let request = native
-                    .begin_subscription(&native_owner)?
-                    .ok_or_else(|| invalid("remote watcher owner closed"))?;
-                let path = admission
-                    .local()
-                    .to_str()
-                    .ok_or_else(|| invalid("repository path is not UTF-8"))?;
-                native.subscribe(request, path, generation)
-            })
-            .await
-            .map_err(|_| invalid("native remote watcher initialization failed"))??;
+            self.bootstrap_native_watch(&repository, &owner_id, generation, Arc::clone(&cancelled))
+                .await?;
             if stop.requested() {
                 return Ok(());
             }
@@ -198,55 +171,8 @@ impl DaemonWatchHub {
                 };
                 check_active(&repository, &cancelled)?;
                 let current = self.snapshot(&repository, Arc::clone(&cancelled)).await?;
-                let (sequence, mut kind) = match event {
-                    RemoteInvalidation::Changed { sequence } => {
-                        (sequence, InvalidationKind::Changed)
-                    }
-                    RemoteInvalidation::ResyncRequired { sequence } => {
-                        (sequence, InvalidationKind::ResyncRequired)
-                    }
-                };
-                let changed: BTreeSet<_> = previous
-                    .refs
-                    .keys()
-                    .chain(current.refs.keys())
-                    .filter(|name| previous.refs.get(*name) != current.refs.get(*name))
-                    .cloned()
-                    .collect();
-                let changed_bytes: usize = changed.iter().map(String::len).sum();
-                let updated_refs = if previous.truncated
-                    || current.truncated
-                    || changed.len() > MAX_CHANGED_REFS
-                    || changed_bytes > MAX_REF_PAYLOAD_BYTES
-                {
-                    kind = InvalidationKind::ResyncRequired;
-                    Vec::new()
-                } else {
-                    changed.into_iter().collect()
-                };
-                let binding = queue.binding();
-                let timestamp = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map_err(|_| invalid("system time precedes protocol epoch"))?
-                    .as_millis();
-                let timestamp = u64::try_from(timestamp)
-                    .map_err(|_| invalid("remote event timestamp overflow"))?;
-                let event = RepositoryInvalidation {
-                    jsonrpc: JsonRpcVersion::V2,
-                    protocol_version: REMOTE_PROTOCOL_VERSION,
-                    method: InvalidationMethod::RepositoryInvalidated,
-                    session_id: binding.owner.session.clone(),
-                    incarnation: binding.owner.incarnation.clone(),
-                    grant_id: binding.owner.grant.clone(),
-                    epoch: RequestId::new(epoch)?,
-                    sequence: RequestId::new(sequence)?,
-                    generation: RequestId::new(sequence)?,
-                    kind: kind.clone(),
-                    head_oid: current.head_oid.clone(),
-                    updated_refs,
-                    dirty_worktrees: vec![binding.owner.grant.clone()],
-                    timestamp: RequestId::new(timestamp)?,
-                };
+                let (event, kind) =
+                    build_invalidation(&previous, &current, event, queue.binding(), epoch)?;
                 let scope = Arc::clone(&self.scope);
                 let admission = repository.admission();
                 let authority = repository.clone();
@@ -308,6 +234,50 @@ impl DaemonWatchHub {
         result
     }
 
+    fn register_route(&self, generation: u32, queue: &Arc<RemoteWatchQueue>) -> Result<()> {
+        let mut routes =
+            self.routes.lock().map_err(|_| invalid("remote watch route state unavailable"))?;
+        if routes.values().any(|active| active.binding().owner == queue.binding().owner) {
+            return Err(invalid("remote repository already has an active watcher"));
+        }
+        if routes.len() >= workspace_runtime::repository_watch::MAX_SUBSCRIPTIONS {
+            return Err(invalid("remote watcher capacity exhausted"));
+        }
+        routes.insert(generation, Arc::clone(queue));
+        Ok(())
+    }
+
+    async fn bootstrap_native_watch(
+        &self,
+        repository: &BoundRepository,
+        owner_id: &str,
+        generation: u32,
+        cancelled: Arc<AtomicBool>,
+    ) -> Result<()> {
+        let native = Arc::clone(&self.native);
+        let scope = Arc::clone(&self.scope);
+        let authority = repository.clone();
+        let admission = repository.admission();
+        let native_owner = owner_id.to_owned();
+        let native_cancelled = cancelled;
+        tokio::task::spawn_blocking(move || {
+            check_active(&authority, &native_cancelled)?;
+            scope.validate_repository_admission(&admission)?;
+            native.reset_owner(&native_owner, &native_owner)?;
+            let request = native
+                .begin_subscription(&native_owner)?
+                .ok_or_else(|| invalid("remote watcher owner closed"))?;
+            let path = admission
+                .local()
+                .to_str()
+                .ok_or_else(|| invalid("repository path is not UTF-8"))?;
+            native.subscribe(request, path, generation)
+        })
+        .await
+        .map_err(|_| invalid("native remote watcher initialization failed"))??;
+        Ok(())
+    }
+
     async fn snapshot(
         &self,
         repository: &BoundRepository,
@@ -330,6 +300,63 @@ impl DaemonWatchHub {
             .await
     }
 }
+fn build_invalidation(
+    previous: &git_engine::RepositoryWatchSnapshot,
+    current: &git_engine::RepositoryWatchSnapshot,
+    event: RemoteInvalidation,
+    binding: &RemoteWatchBinding,
+    epoch: u64,
+) -> Result<(RepositoryInvalidation, InvalidationKind)> {
+    let (sequence, mut kind) = match event {
+        RemoteInvalidation::Changed { sequence } => (sequence, InvalidationKind::Changed),
+        RemoteInvalidation::ResyncRequired { sequence } => {
+            (sequence, InvalidationKind::ResyncRequired)
+        }
+    };
+    let changed: BTreeSet<_> = previous
+        .refs
+        .keys()
+        .chain(current.refs.keys())
+        .filter(|name| previous.refs.get(*name) != current.refs.get(*name))
+        .cloned()
+        .collect();
+    let changed_bytes: usize = changed.iter().map(String::len).sum();
+    let updated_refs = if previous.truncated
+        || current.truncated
+        || changed.len() > MAX_CHANGED_REFS
+        || changed_bytes > MAX_REF_PAYLOAD_BYTES
+    {
+        kind = InvalidationKind::ResyncRequired;
+        Vec::new()
+    } else {
+        changed.into_iter().collect()
+    };
+
+    let timestamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|_| invalid("system time precedes protocol epoch"))?
+        .as_millis();
+    let timestamp =
+        u64::try_from(timestamp).map_err(|_| invalid("remote event timestamp overflow"))?;
+    let event = RepositoryInvalidation {
+        jsonrpc: JsonRpcVersion::V2,
+        protocol_version: REMOTE_PROTOCOL_VERSION,
+        method: InvalidationMethod::RepositoryInvalidated,
+        session_id: binding.owner.session.clone(),
+        incarnation: binding.owner.incarnation.clone(),
+        grant_id: binding.owner.grant.clone(),
+        epoch: RequestId::new(epoch)?,
+        sequence: RequestId::new(sequence)?,
+        generation: RequestId::new(sequence)?,
+        kind: kind.clone(),
+        head_oid: current.head_oid.clone(),
+        updated_refs,
+        dirty_worktrees: vec![binding.owner.grant.clone()],
+        timestamp: RequestId::new(timestamp)?,
+    };
+    Ok((event, kind))
+}
+
 fn check_active(repository: &BoundRepository, cancelled: &AtomicBool) -> Result<()> {
     repository.checkpoint().inspect_err(|_| {
         cancelled.store(true, Ordering::Release);

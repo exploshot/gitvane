@@ -1,13 +1,13 @@
+use crate::lease_validation::{validate_absolute_path, validate_label};
 use crate::LeaseId;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use shared_errors::{LeaseError, LeaseResult};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 
 pub const CONTROL_RECORD_VERSION: u16 = 1;
 pub const MAX_CONTROL_RECORD_BYTES: usize = 4096;
 const CHECKSUM_HEX_BYTES: usize = 64;
-const MAX_LABEL_BYTES: usize = 256;
 const MAX_WORKTREE_PATH_BYTES: usize = 3072;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -317,23 +317,9 @@ fn malformed(reason: &'static str) -> LeaseError {
     LeaseError::RepositoryLeaseMalformedControlRecord { reason }
 }
 
-fn validate_label(value: &str) -> LeaseResult<()> {
-    if value.trim().is_empty()
-        || value.len() > MAX_LABEL_BYTES
-        || value.chars().any(char::is_control)
-    {
-        return Err(LeaseError::InvalidInput);
-    }
-    Ok(())
-}
-
 fn validate_path(path: &Path) -> LeaseResult<()> {
-    if !path.is_absolute()
-        || path.as_os_str().len() > MAX_WORKTREE_PATH_BYTES
-        || path
-            .components()
-            .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-    {
+    validate_absolute_path(path)?;
+    if path.as_os_str().len() > MAX_WORKTREE_PATH_BYTES {
         return Err(LeaseError::InvalidInput);
     }
     Ok(())

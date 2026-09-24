@@ -10,6 +10,7 @@ pub mod remote_watch;
 pub mod repository_leases;
 pub mod repository_scope;
 pub mod repository_watch;
+mod result_accessors;
 pub mod transport;
 
 pub mod repository_operation;

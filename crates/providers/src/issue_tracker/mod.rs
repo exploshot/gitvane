@@ -244,10 +244,21 @@ impl TrackerClient {
     }
 }
 
-pub async fn connect(connection: &TrackerConnection, token: ApiToken) -> Result<()> {
+pub struct VerifiedTrackerConnection(TrackerClient);
+
+impl VerifiedTrackerConnection {
+    pub fn save_credentials(self) -> Result<()> {
+        credentials::save(&self.0.connection, &self.0.token)
+    }
+}
+
+pub async fn verify(
+    connection: &TrackerConnection,
+    token: ApiToken,
+) -> Result<VerifiedTrackerConnection> {
     let client = TrackerClient::new(ValidatedTrackerConnection::new(connection)?, token)?;
     client.verify_account().await?;
-    credentials::save(&client.connection, &client.token)
+    Ok(VerifiedTrackerConnection(client))
 }
 
 pub fn disconnect(connection: &TrackerConnection) -> Result<()> {

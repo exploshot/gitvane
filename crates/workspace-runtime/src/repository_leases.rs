@@ -161,6 +161,18 @@ impl RepositoryLocalLeaseBackend {
         self.hook = Some(hook);
         self
     }
+    pub fn current_record(&self) -> LeaseResult<Option<RepositoryLeaseControlRecord>> {
+        self.validate()?;
+        let Some((lock, state)) = optional_lock(self)? else {
+            return Ok(None);
+        };
+        if !matches!(state.stage, Stage::Established(_)) {
+            return Ok(None);
+        }
+        let control = existing_control(self)?;
+        established(&lock, &state, &control)?;
+        Ok(Some(frame(&control, &state.instance, state.lock)?.record))
+    }
     fn validate(&self) -> LeaseResult<()> {
         self.scope
             .validate_repository_admission(&self.admission)
@@ -448,18 +460,24 @@ fn lock_state(
     }
 }
 fn existing_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<(File, LockState)> {
-    let file = openat(
+    optional_lock(backend)?.ok_or(LeaseError::StateUnavailable)
+}
+fn optional_lock(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<Option<(File, LockState)>> {
+    let file = match openat(
         &*backend.directory,
         LOCK,
         OFlags::RDWR | OFlags::CLOEXEC | OFlags::NOFOLLOW,
         mode(),
-    )
-    .map_err(io)?;
+    ) {
+        Ok(file) => file,
+        Err(error) if error == Errno::NOENT => return Ok(None),
+        Err(error) => return Err(io(error)),
+    };
     let file: File = file.into();
     regular(&file)?;
     let state = lock(&file)?;
     if state.lock == id(&file)? {
-        Ok((file, state))
+        Ok(Some((file, state)))
     } else {
         Err(malformed())
     }

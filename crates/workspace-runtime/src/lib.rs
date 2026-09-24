@@ -7,6 +7,7 @@ pub mod mutations;
 pub mod reads;
 pub mod remote_codec;
 pub mod remote_watch;
+pub mod repository_lease_admin;
 pub mod repository_leases;
 pub mod repository_scope;
 pub mod repository_watch;

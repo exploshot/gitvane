@@ -169,18 +169,21 @@ impl MutationAdmission for LeaseMutationAdmission {
     }
 }
 fn lease_request(admission: &RepositoryAdmission) -> Result<RepositoryLeaseAcquire, Error> {
+    repository_lease_request(admission, RUNTIME_LEASE_OWNER, RUNTIME_LEASE_TASK)
+}
+pub(crate) fn repository_lease_request(
+    admission: &RepositoryAdmission,
+    owner: &str,
+    task: &str,
+) -> Result<RepositoryLeaseAcquire, Error> {
     let mut bytes = [0_u8; 16];
     getrandom::fill(&mut bytes)
         .map_err(|_| Error::Validation { reason: LEASE_IDENTITY_UNAVAILABLE.to_owned() })?;
     let identity = bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>();
     let lease_id =
         LeaseId::from_hex(&identity).map_err(|error| map_lease_error(admission, error))?;
-    let holder = RepositoryLeaseHolder::new(
-        lease_id,
-        RUNTIME_LEASE_OWNER.to_owned(),
-        RUNTIME_LEASE_TASK.to_owned(),
-    )
-    .map_err(|error| map_lease_error(admission, error))?;
+    let holder = RepositoryLeaseHolder::new(lease_id, owner.to_owned(), task.to_owned())
+        .map_err(|error| map_lease_error(admission, error))?;
     RepositoryLeaseAcquire::new(
         admission.common().to_path_buf(),
         admission.canonical().to_path_buf(),
@@ -188,7 +191,7 @@ fn lease_request(admission: &RepositoryAdmission) -> Result<RepositoryLeaseAcqui
     )
     .map_err(|error| map_lease_error(admission, error))
 }
-fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError) -> Error {
+pub(crate) fn map_lease_error(admission: &RepositoryAdmission, error: LeaseError) -> Error {
     match error {
         LeaseError::OccupiedByAgent { worktree, owner, task_id } => {
             Error::WorktreeOccupiedByAgent {

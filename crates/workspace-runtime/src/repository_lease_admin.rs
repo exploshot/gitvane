@@ -1,0 +1,110 @@
+use crate::lease_gate::{map_lease_error, repository_lease_request};
+use crate::repository_leases::{RepositoryLocalLeaseBackend, RepositoryLocalLeasePermit};
+use crate::repository_scope::{RepositoryAdmission, RepositoryScope};
+use agents::{
+    RepositoryLeaseBackend, RepositoryLeaseControlRecord, RepositoryLeaseGrant,
+    RepositoryLeasePermit, RepositoryLeaseStatus,
+};
+use serde::Serialize;
+use shared_errors::Error;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RepositoryLeaseState {
+    Active,
+    Broken,
+    Released,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepositoryLeaseView {
+    pub lease_id: String,
+    pub owner: String,
+    pub task_id: String,
+    pub worktree_path: PathBuf,
+    pub fence: u64,
+    pub state: RepositoryLeaseState,
+}
+
+pub struct RepositoryLeaseHold {
+    admission: Arc<RepositoryAdmission>,
+    permit: RepositoryLocalLeasePermit,
+    view: RepositoryLeaseView,
+}
+
+impl RepositoryLeaseHold {
+    pub fn view(&self) -> &RepositoryLeaseView {
+        &self.view
+    }
+
+    pub fn release(self) -> Result<(), Error> {
+        let Self { admission, permit, .. } = self;
+        permit.release().map_err(|error| map_lease_error(&admission, error))
+    }
+}
+
+pub fn inspect_repository_lease(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+) -> Result<Option<RepositoryLeaseView>, Error> {
+    let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
+    let record = backend.current_record().map_err(|error| map_lease_error(&admission, error))?;
+    Ok(record.as_ref().map(view))
+}
+
+pub fn hold_repository_lease(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    owner: &str,
+    task: &str,
+) -> Result<RepositoryLeaseHold, Error> {
+    let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
+    let request = repository_lease_request(&admission, owner, task)?;
+    let permit =
+        backend.try_acquire(request).map_err(|error| map_lease_error(&admission, error))?;
+    let view = view(permit.grant().record());
+    Ok(RepositoryLeaseHold { admission, permit, view })
+}
+
+pub fn break_repository_lease(
+    scope: Arc<RepositoryScope>,
+    admission: Arc<RepositoryAdmission>,
+    lease_id: &str,
+) -> Result<RepositoryLeaseView, Error> {
+    let backend = RepositoryLocalLeaseBackend::new(scope, Arc::clone(&admission))?;
+    let record = backend
+        .current_record()
+        .map_err(|error| map_lease_error(&admission, error))?
+        .filter(|record| record.holder().lease_id().to_hex() == lease_id)
+        .ok_or_else(|| Error::AgentLeaseNotFound { lease_id: lease_id.to_owned() })?;
+    let grant = RepositoryLeaseGrant::new(admission.common().to_path_buf(), record)
+        .map_err(|error| map_lease_error(&admission, error))?;
+    backend.break_lease(&grant).map_err(|error| map_lease_error(&admission, error))?;
+    let broken = backend
+        .current_record()
+        .map_err(|error| map_lease_error(&admission, error))?
+        .ok_or_else(|| Error::AgentLeaseNotFound { lease_id: lease_id.to_owned() })?;
+    Ok(view(&broken))
+}
+
+fn view(record: &RepositoryLeaseControlRecord) -> RepositoryLeaseView {
+    RepositoryLeaseView {
+        lease_id: record.holder().lease_id().to_hex(),
+        owner: record.holder().owner().to_owned(),
+        task_id: record.holder().task_id().to_owned(),
+        worktree_path: record.worktree_path().to_path_buf(),
+        fence: record.fence().get(),
+        state: state(record.status()),
+    }
+}
+
+fn state(status: RepositoryLeaseStatus) -> RepositoryLeaseState {
+    match status {
+        RepositoryLeaseStatus::Active => RepositoryLeaseState::Active,
+        RepositoryLeaseStatus::Broken => RepositoryLeaseState::Broken,
+        RepositoryLeaseStatus::Released => RepositoryLeaseState::Released,
+    }
+}

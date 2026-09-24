@@ -25,6 +25,12 @@ pub struct GithubAdapter {
     client: ApiClient,
 }
 
+enum StackReadback {
+    Available(ProviderStack),
+    Absent,
+    Unavailable,
+}
+
 impl GithubAdapter {
     pub fn new(client: ApiClient) -> Result<Self> {
         if client.scope().instance().kind() != ProviderKind::GitHub {
@@ -216,18 +222,21 @@ impl GithubAdapter {
         )
     }
 
-    async fn get_stack_once(
+    async fn stack_path_once(
         &self,
         repository: &RepositoryIdentity,
         stack_number: u64,
-    ) -> Result<CapabilityOutcome<ProviderStack>> {
+    ) -> Result<Vec<String>> {
         let mut path = self.repository_path_once(repository).await?;
         path.extend(["stacks".into(), positive_stack_number(stack_number)?]);
-        match self.client.get_once(&borrow_path(&path)).await {
-            Ok(value) => Ok(CapabilityOutcome::Available(parse_provider_stack(&value)?)),
-            Err(Error::ProviderResponse { status_code: 422, .. }) => {
-                Ok(CapabilityOutcome::unavailable(Capability::NativeStacks))
-            }
+        Ok(path)
+    }
+
+    async fn get_stack_once(&self, path: &[String]) -> Result<StackReadback> {
+        match self.client.get_once(&borrow_path(path)).await {
+            Ok(value) => Ok(StackReadback::Available(parse_provider_stack(&value)?)),
+            Err(Error::ProviderResponse { status_code: 404, .. }) => Ok(StackReadback::Absent),
+            Err(Error::ProviderResponse { status_code: 422, .. }) => Ok(StackReadback::Unavailable),
             Err(error) => Err(error),
         }
     }
@@ -524,8 +533,12 @@ impl GithubAdapter {
             WriteOutcome::Confirmed(stack) => (stack, None),
             WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
         };
-        let verified = match self.get_stack_once(repository, written.number).await {
-            Ok(CapabilityOutcome::Available(stack)) => stack,
+        let readback_path = match self.stack_path_once(repository, written.number).await {
+            Ok(path) => path,
+            Err(_) => return Ok(WriteOutcome::uncertain()),
+        };
+        let verified = match self.get_stack_once(&readback_path).await {
+            Ok(StackReadback::Available(stack)) => stack,
             _ => return Ok(WriteOutcome::uncertain()),
         };
         post_send(confirm_native_stack(
@@ -560,8 +573,12 @@ impl GithubAdapter {
             WriteOutcome::Confirmed(stack) => (stack, None),
             WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
         };
-        let verified = match self.get_stack_once(repository, stack_number).await {
-            Ok(CapabilityOutcome::Available(stack)) => stack,
+        let readback_path = match self.stack_path_once(repository, stack_number).await {
+            Ok(path) => path,
+            Err(_) => return Ok(WriteOutcome::uncertain()),
+        };
+        let verified = match self.get_stack_once(&readback_path).await {
+            Ok(StackReadback::Available(stack)) => stack,
             _ => return Ok(WriteOutcome::uncertain()),
         };
         post_send(confirm_native_stack_member_at_top(
@@ -595,10 +612,13 @@ impl GithubAdapter {
             WriteOutcome::Confirmed(stack) => (stack, None),
             WriteOutcome::ConfirmedWithFault { value, fault } => (value, Some(fault)),
         };
-        let readback = self.get_stack_once(repository, stack_number).await;
+        let readback_path = match self.stack_path_once(repository, stack_number).await {
+            Ok(path) => path,
+            Err(_) => return Ok(WriteOutcome::uncertain()),
+        };
+        let readback = self.get_stack_once(&readback_path).await;
         match readback {
-            Ok(CapabilityOutcome::Unavailable { .. })
-            | Err(Error::ProviderResponse { status_code: 404, .. }) => {
+            Ok(StackReadback::Unavailable | StackReadback::Absent) => {
                 let mut absent = written;
                 absent.pull_requests.retain(|item| item.number != pull_request_number);
                 post_send(confirm_unstacked(
@@ -608,7 +628,7 @@ impl GithubAdapter {
                     self.scope().instance().kind().label(),
                 ))
             }
-            Ok(CapabilityOutcome::Available(verified)) => post_send(confirm_unstacked(
+            Ok(StackReadback::Available(verified)) => post_send(confirm_unstacked(
                 verified,
                 pull_request_number,
                 fault,

@@ -542,6 +542,27 @@ async fn github_unstack_confirms_after_non_json_404_readback() {
 }
 
 #[tokio::test]
+async fn github_unstack_repository_missing_after_post_is_uncertain() {
+    let scope = account_scope(ProviderKind::GitHub);
+    let transport = ScriptedTransport::new(vec![
+        response(github_repository(scope.instance())),
+        response(github_stack(1, "main", vec![stack_pull_ref(7)])),
+        Ok(HttpResponse {
+            status: StatusCode::NOT_FOUND,
+            headers: HeaderMap::new(),
+            body: include_str!("fixtures/github/stacks/missing.json").as_bytes().to_vec(),
+        }),
+    ]);
+    let adapter = GithubAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    let outcome = adapter.unstack(&identity(&scope), 1, 7).await.unwrap();
+    assert!(matches!(outcome, WriteOutcome::Uncertain { .. }));
+    transport.assert_exhausted(3);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[2].method(), Method::GET);
+    assert!(requests[2].url().path().ends_with("/repos/group/project"));
+}
+
+#[tokio::test]
 async fn github_unstack_readback_still_listing_the_member_is_post_send_without_retry() {
     let scope = account_scope(ProviderKind::GitHub);
     let stack = github_stack(1, "main", vec![stack_pull_ref(7)]);

@@ -69,8 +69,6 @@ const INDEX_LOCK_FILE: &str = "index.lock";
 const CHERRY_PICK_HEAD_FILE: &str = "CHERRY_PICK_HEAD";
 const HELD_LOCK: &[u8] = b"held";
 const WORKTREE_LOCK_REASON: &str = "held by the fixture";
-const LOCKED_CHECKOUT_MISSING: &str =
-    "a locked worktree holds this branch but its directory is missing";
 const REPAUSE_PREFIXES: [&str; 4] = [
     STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
     STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
@@ -213,6 +211,7 @@ enum Fault {
     Completion,
     CompletionCrash,
     LeavePauseCrash,
+    RepauseCrash,
 }
 
 #[derive(Default)]
@@ -326,6 +325,12 @@ impl StackOperationJournal for RecordingJournal {
                 panic!("simulated crash before completion journal write");
             }
             self.trip(Fault::Completion)?;
+        }
+        if matches!(state, StackOperationState::Paused { .. })
+            && self.fault == Some(Fault::RepauseCrash)
+        {
+            self.fault = None;
+            panic!("simulated crash before repause journal write");
         }
         let recorded = self.recorded();
         assert_eq!(&recorded.id, operation_id);
@@ -2806,6 +2811,38 @@ fn a_crash_after_cleanup_while_paused_recovers_through_running() {
 }
 
 #[test]
+fn a_repause_journal_crash_leaves_the_intent_armed_for_a_refreshed_retry() {
+    let scenario = multi_commit_scenario("restack-repause-journal-crash");
+    let mut journal = RecordingJournal::default();
+    let operation = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&operation, BRANCH_B, RESOLVED_CONTENT);
+    journal.fault = Some(Fault::RepauseCrash);
+
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_continue(&scenario, &operation, BRANCH_B, &mut journal)
+    }));
+    assert!(crash.is_err());
+
+    // see NGG-500: the journal write for this repause never committed, so
+    // the intent the halt armed must still be sitting there, untouched.
+    let unjournaled = journal.recorded().clone();
+    assert_eq!(unjournaled.state, StackOperationState::Running);
+    assert!(site_tip(&scenario, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX).is_some());
+    assert!(site_tip(&scenario, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX).is_some());
+    assert!(site_tip(&scenario, STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX).is_some());
+
+    let recovered = run_continue(&scenario, &unjournaled, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(paused(&recovered).len(), ONE_PAUSE);
+    assert_eq!(
+        paused(&recovered)[0].conflicted_paths,
+        vec![TRACKED_FILE.to_string()],
+        "the retry must re-read fresh conflict details, not stale ones"
+    );
+    assert_eq!(journal.recorded().state, recovered.state);
+    assert_no_repause_intent(&scenario);
+}
+
+#[test]
 fn a_failed_restack_can_abort_from_its_backups_but_cannot_continue() {
     let scenario = conflicted_tree_scenario("restack-failed-abort");
     let mut journal = RecordingJournal::default();
@@ -5263,10 +5300,10 @@ fn restack_refuses_a_branch_held_by_a_locked_worktree_with_a_deleted_directory()
 
     let refused = apply_with(&scenario, &(), &mut journal).unwrap_err();
 
-    match refused {
-        Error::Worktree { detail, .. } => {
-            assert!(detail.contains(LOCKED_CHECKOUT_MISSING), "{detail}");
-            assert!(detail.contains(BRANCH_C), "{detail}");
+    match stack_rejection(refused) {
+        StackRejection::CheckedOutBranchMissing { branch_name, worktree_path } => {
+            assert_eq!(branch_name, BRANCH_C);
+            assert!(worktree_path.contains(LINKED_WORKTREE), "{worktree_path}");
         }
         other => panic!("expected a missing locked checkout refusal: {other:?}"),
     }
@@ -5290,6 +5327,45 @@ fn restore_moves_a_branch_with_a_deleted_unpruned_checkout() {
     assert_eq!(tip(scenario.repo(), BRANCH_C), scenario.original(BRANCH_C));
     let worktree = scenario.repo().find_worktree(LINKED_WORKTREE_NAME).unwrap();
     worktree.prune(Some(&mut git2::WorktreePruneOptions::new())).unwrap();
+}
+
+// see NGG-501: listing and restoring must agree on a locked worktree whose
+// directory is gone; both refuse the same typed missing-checkout rejection.
+#[test]
+fn restore_points_agree_a_locked_worktree_with_a_deleted_directory_is_refused() {
+    let (scenario, operation, _) = completed_linear_restack("restore-locked-deleted-checkout");
+    let linked = link_worktree(&scenario, BRANCH_C);
+    drop(linked);
+    let worktree = scenario.repo().find_worktree(LINKED_WORKTREE_NAME).unwrap();
+    worktree.lock(Some(WORKTREE_LOCK_REASON)).unwrap();
+    std::fs::remove_dir_all(scenario.fixture.root().join(LINKED_WORKTREE)).unwrap();
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+
+    let status = inspect_stack_restore_point(
+        scenario.repo_path(),
+        point,
+        &operation,
+        &scenario.validated,
+        &InFlight(Vec::new()),
+    )
+    .unwrap();
+
+    assert_eq!(
+        status,
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::CheckoutMissing },
+    );
+    let refused = restore(&scenario, &scenario.validated, &operation).unwrap_err();
+    match stack_rejection(refused) {
+        StackRejection::CheckedOutBranchMissing { branch_name, worktree_path } => {
+            assert_eq!(branch_name, BRANCH_C);
+            assert!(worktree_path.contains(LINKED_WORKTREE), "{worktree_path}");
+        }
+        other => panic!("expected a missing locked checkout refusal: {other:?}"),
+    }
+    let mut options = git2::WorktreePruneOptions::new();
+    options.locked(true);
+    worktree.prune(Some(&mut options)).unwrap();
 }
 
 // see NGG-430: a restore that moved every branch back still leaves a stale

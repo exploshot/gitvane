@@ -22,11 +22,11 @@ use crate::stack_graph::{rejected, ValidatedStack};
 use pause::{materialize, pause_path, resolve, Resolution};
 use refs::{
     backup_ref, base_ref, branch_ref, branch_tip, checked_out_branches, delete_abort_refs,
-    delete_backups, delete_ref, delete_restore_scope, move_branches, pick_ref, ref_tip,
-    refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
-    require_no_stale_checkouts, require_tip, restore_point, restore_point_operation_ids,
-    restore_ref, secondary_ref, stale_checkouts, tip_mismatch, write_backups, write_restore_point,
-    BranchMove,
+    delete_backups, delete_ref, delete_repause_intent, delete_restore_scope, move_branches,
+    pick_ref, ref_tip, refresh_checkouts, refresh_stale_checkouts, require_clean_checkouts,
+    require_no_stale_checkouts, require_present_checkouts, require_tip, restore_point,
+    restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts, tip_mismatch,
+    write_backups, write_restore_point, BranchMove,
 };
 pub(crate) use refs::{stale_checkouts_refreshable, validate_operation_id};
 use replay::{
@@ -234,7 +234,7 @@ pub fn apply_restack<J: StackOperationJournal + ?Sized>(
     if let Err(error) = session.move_refs(&moves, &checkouts) {
         return session.discard_and_fail(error, &pauses);
     }
-    let operation = session.conclude(pauses, &stops, |session| {
+    let operation = session.conclude(pauses, &stops, None, |session| {
         refresh_checkouts(&checkouts)?;
         session.mark_applied(&moves)
     })?;
@@ -421,15 +421,7 @@ pub fn restore_stack_backup(
     require_consumable_restore_point(validated, operation, in_flight)?;
     let repository = open_repository(repo_path)?;
     let plan = restore_plan(&repository, validated, operation)?;
-    let moves: Vec<BranchMove> = plan
-        .iter()
-        .filter(|entry| entry.reverted != entry.restored)
-        .map(|entry| BranchMove {
-            branch_name: entry.branch_name.clone(),
-            expected: entry.reverted,
-            target: entry.restored,
-        })
-        .collect();
+    let moves = restore_moves(&plan);
     // see NGG-426: only the branches this restore actually moves must be
     // clean; a sibling node's local edits are none of its business.
     let moving = checked_out_branches(repo_path, &move_names(&moves))?;
@@ -739,6 +731,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             pause.blocked_descendants = stop_of(&stops, &pause.branch_name)?.blocked.clone();
             pauses.push(pause);
         }
+        let is_repaused = matches!(target, Target::Repaused { .. });
         let settled_site = match target {
             Target::Repaused { conflicted_paths, cause } => {
                 pauses.push(StackPause {
@@ -788,7 +781,8 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             return Err(error);
         }
         pauses.extend(fresh);
-        self.conclude(pauses, &stops, |session| {
+        let repaused_branch = is_repaused.then_some(target_line.branch_name.as_str());
+        self.conclude(pauses, &stops, repaused_branch, |session| {
             refresh_checkouts(&checkouts)?;
             session.mark_applied(&moves)?;
             match &settled_site {
@@ -875,11 +869,17 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         mut self,
         pauses: Vec<StackPause>,
         stops: &[Stop],
+        repaused_branch: Option<&str>,
         settle: impl FnOnce(&mut Self) -> Result<(), Error>,
     ) -> Result<StackOperation, Error> {
         let outcome = settle(&mut self).and_then(|()| self.finish(pauses, stops));
         match outcome {
-            Ok(()) => Ok(self.operation),
+            Ok(()) => {
+                if let Some(branch_name) = repaused_branch {
+                    delete_repause_intent(&self.repository, &self.operation.id, branch_name)?;
+                }
+                Ok(self.operation)
+            }
             Err(error) => self.fail(error),
         }
     }
@@ -1017,6 +1017,28 @@ pub(crate) fn stale_restore_checkouts(
     let stale_tips = stale_restore_tips(plan);
     let checkouts = checked_out_branches(repo_path, &stale_tips.keys().copied().collect())?;
     stale_checkouts(&checkouts, &stale_tips)
+}
+
+fn restore_moves(plan: &[RestoreEntry]) -> Vec<BranchMove> {
+    plan.iter()
+        .filter(|entry| entry.reverted != entry.restored)
+        .map(|entry| BranchMove {
+            branch_name: entry.branch_name.clone(),
+            expected: entry.reverted,
+            target: entry.restored,
+        })
+        .collect()
+}
+
+// see NGG-501: listing must refuse the same locked-missing checkouts that
+// restoring would, instead of reporting the point restorable and failing.
+pub(crate) fn require_restore_checkouts_present(
+    repo_path: &str,
+    plan: &[RestoreEntry],
+) -> Result<(), Error> {
+    let moves = restore_moves(plan);
+    let moving = checked_out_branches(repo_path, &move_names(&moves))?;
+    require_present_checkouts(&moving)
 }
 
 pub(crate) fn restore_plan(

@@ -619,7 +619,7 @@ fn canonicalize_or_missing(path: &Path, operation: &'static str) -> Result<Optio
     }
 }
 
-fn directory_missing(path: &Path, operation: &'static str) -> Result<bool, Error> {
+pub(crate) fn directory_missing(path: &Path, operation: &'static str) -> Result<bool, Error> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(false),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(true),

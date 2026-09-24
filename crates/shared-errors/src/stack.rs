@@ -98,6 +98,11 @@ pub enum StackRejection {
     RestackPreviewStale { stack_id: String },
     #[error("branch '{branch_name}' is checked out with uncommitted changes in '{worktree_path}'")]
     CheckedOutBranchDirty { branch_name: String, worktree_path: String },
+    #[error(
+        "branch '{branch_name}' is checked out in a locked worktree whose \
+             directory '{worktree_path}' is missing"
+    )]
+    CheckedOutBranchMissing { branch_name: String, worktree_path: String },
     #[error("branch '{branch_name}' is not paused in this restack operation")]
     RestackNodeNotPaused { branch_name: String },
     #[error("branch '{branch_name}' still has unresolved conflicts: {conflicted_paths:?}")]

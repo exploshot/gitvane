@@ -9,7 +9,7 @@ use shared_types::{StackOperationId, StackRefreshedCheckout};
 use crate::repository::git_err;
 use crate::stack_graph::rejected;
 use crate::validation::canonical_input_path;
-use crate::worktrees::list_worktrees;
+use crate::worktrees::{directory_missing, list_worktrees};
 
 pub const STACK_RESTACK_BACKUP_REF_PREFIX: &str = "refs/ngg/stack/";
 pub const STACK_RESTACK_PICK_REF_PREFIX: &str = "refs/ngg/stack-pick/";
@@ -33,8 +33,6 @@ const RESTORE_REF_MALFORMED: &str = "stack restore ref name is not a scoped bran
 const RESTORE_REF_SYMBOLIC: &str = "stack restore ref does not resolve to a commit";
 const CHECKOUT_WORKDIR_REQUIRED: &str = "checkout refresh requires a working repository";
 const CHECKOUT_PATH_NON_UTF8: &str = "checkout path is not UTF-8";
-const CHECKOUT_DIRECTORY_MISSING: &str =
-    "a locked worktree holds this branch but its directory is missing";
 
 pub(super) struct BranchMove {
     pub branch_name: String,
@@ -397,7 +395,7 @@ pub(super) fn checked_out_branches(
         let worktree_path = PathBuf::from(worktree.path);
         let presence = if worktree.prunable {
             CheckoutPresence::Prunable
-        } else if path_missing(&worktree_path)? {
+        } else if directory_missing(&worktree_path, OPERATION)? {
             CheckoutPresence::Missing
         } else {
             CheckoutPresence::Present
@@ -408,12 +406,13 @@ pub(super) fn checked_out_branches(
     Ok(checkouts)
 }
 
-fn path_missing(path: &Path) -> Result<bool, Error> {
-    match std::fs::symlink_metadata(path) {
-        Ok(_) => Ok(false),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(true),
-        Err(err) => Err(Error::Worktree { operation: OPERATION, detail: err.to_string() }),
-    }
+// see NGG-501: a locked worktree with a missing directory still binds its
+// branch; listing and mutation both refuse it the same typed way.
+fn missing_checkout_rejection(checkout: &CheckedOutBranch) -> Error {
+    rejected(StackRejection::CheckedOutBranchMissing {
+        branch_name: checkout.branch_name.clone(),
+        worktree_path: checkout.worktree_path.display().to_string(),
+    })
 }
 
 // see NGG-501: only a prunable entry has no checkout to protect; a locked
@@ -421,18 +420,22 @@ fn path_missing(path: &Path) -> Result<bool, Error> {
 fn open_checkout(checkout: &CheckedOutBranch) -> Result<Option<Repository>, Error> {
     match checkout.presence {
         CheckoutPresence::Prunable => Ok(None),
-        CheckoutPresence::Missing => Err(Error::Worktree {
-            operation: OPERATION,
-            detail: format!(
-                "{CHECKOUT_DIRECTORY_MISSING}: {} ({})",
-                checkout.branch_name,
-                checkout.worktree_path.display()
-            ),
-        }),
+        CheckoutPresence::Missing => Err(missing_checkout_rejection(checkout)),
         CheckoutPresence::Present => Repository::open(&checkout.worktree_path)
             .map(Some)
             .map_err(|err| git_err(OPERATION, err)),
     }
+}
+
+// see NGG-501: the listing path needs the same refusal as mutation without
+// opening a repository for every checkout that is already known present.
+pub(super) fn require_present_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
+    for checkout in checkouts {
+        if matches!(checkout.presence, CheckoutPresence::Missing) {
+            return Err(missing_checkout_rejection(checkout));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn require_clean_checkouts(checkouts: &[CheckedOutBranch]) -> Result<(), Error> {
@@ -479,9 +482,8 @@ pub(super) fn stale_checkouts(
         if !matches!(checkout.presence, CheckoutPresence::Present) {
             continue;
         }
-        let Some(repository) = open_checkout(checkout)? else {
-            continue;
-        };
+        let repository =
+            Repository::open(&checkout.worktree_path).map_err(|err| git_err(OPERATION, err))?;
         if !holds_tree_of(&repository, *stale_oid)? {
             continue;
         }

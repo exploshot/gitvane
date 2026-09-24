@@ -231,7 +231,8 @@ pub(super) fn resolve(
 }
 
 // see NGG-500: an armed intent whose base HEAD already reached means a halt
-// was interrupted; finish it and always re-pause so the journal is refreshed.
+// was interrupted; finish it and re-pause. The caller journals this pause
+// and deletes the intent only once that write commits.
 fn recover_repause(
     repository: &Repository,
     isolated: &Repository,
@@ -266,6 +267,8 @@ fn repick(
     Ok(conflicted_paths)
 }
 
+// see NGG-500: the intent stays armed here; the caller deletes it only
+// after journaling this pause, so a crash mid-journal can still recover.
 fn settle_repause(
     repository: &Repository,
     operation_id: &StackOperationId,
@@ -279,8 +282,7 @@ fn settle_repause(
         intent.picked,
         intent.base,
         intent.secondary_tip,
-    )?;
-    delete_repause_intent(repository, operation_id, &line.branch_name)
+    )
 }
 
 pub(super) fn remove(

@@ -1,7 +1,11 @@
+mod lease;
 mod status;
+mod transport;
 mod worktrees;
 
+pub use lease::render as leases;
 pub use status::render as status;
+pub use transport::{fetch, pull, push, push_delete};
 use unicode_width::UnicodeWidthStr;
 pub use worktrees::render as worktrees;
 

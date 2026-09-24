@@ -33,6 +33,24 @@ fn permits_authenticated_originless_loopback_client() {
 }
 
 #[test]
+fn consumes_token_across_cloned_policies() {
+    let policy = policy();
+    let second_connection = policy.clone();
+    assert!(policy.authorize(&request(), peer()).is_ok());
+    let rejection = second_connection.authorize(&request(), peer()).expect_err("token is spent");
+    assert_eq!(rejection.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[test]
+fn rejected_handshake_does_not_consume_token() {
+    let policy = policy();
+    let mut invalid = request();
+    invalid.headers_mut().remove(AUTHORIZATION);
+    assert!(policy.authorize(&invalid, peer()).is_err());
+    assert!(policy.authorize(&request(), peer()).is_ok());
+}
+
+#[test]
 fn rejects_missing_authorization() {
     let mut request = request();
     assert!(request.headers_mut().remove(AUTHORIZATION).is_some());

@@ -1,5 +1,5 @@
+use crate::error::store_err;
 use std::collections::BTreeSet;
-use std::fmt::Display;
 use std::path::{Component, Path, PathBuf};
 
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -263,7 +263,8 @@ struct PinnedRepository {
 }
 impl PinnedRepository {
     fn open(path: &Path) -> Result<Self> {
-        let path = std::fs::canonicalize(path).map_err(binding_failed("canonicalize"))?;
+        let path = std::fs::canonicalize(path)
+            .map_err(store_err("canonicalize", DURABLE_TRACKER_BINDINGS_TABLE))?;
         #[cfg(unix)]
         {
             let (identity, directory) =
@@ -409,11 +410,4 @@ fn bounded(count: u64, limit: u64) -> Result<()> {
 }
 fn invalid(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
-}
-fn binding_failed<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
-    move |error| Error::Store {
-        operation,
-        table: DURABLE_TRACKER_BINDINGS_TABLE.to_owned(),
-        detail: error.to_string(),
-    }
 }

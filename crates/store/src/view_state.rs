@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use crate::error::store_err;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -50,7 +50,7 @@ pub fn put_worktree_view_state(store: &SqlStore, state: &WorktreeViewState) -> R
     let key = worktree_view_state_key(Path::new(&state.worktree_path))?;
     let mut canonical = state.clone();
     canonical.worktree_path = std::fs::canonicalize(&state.worktree_path)
-        .map_err(view_state_err("canonicalize"))?
+        .map_err(store_err("canonicalize", WORKTREE_VIEW_STATE_TABLE.name()))?
         .into_os_string()
         .into_string()
         .map_err(|_| Error::Validation {
@@ -84,8 +84,8 @@ pub fn get_worktree_view_state(
     worktree_path: &Path,
 ) -> Result<WorktreeViewStateRead, Error> {
     let key = worktree_view_state_key(worktree_path)?;
-    let requested_path =
-        std::fs::canonicalize(worktree_path).map_err(view_state_err("canonicalize"))?;
+    let requested_path = std::fs::canonicalize(worktree_path)
+        .map_err(store_err("canonicalize", WORKTREE_VIEW_STATE_TABLE.name()))?;
     store.call_blocking(move |connection| {
         write_transaction(
             connection,
@@ -172,7 +172,10 @@ fn evict_beyond_row_limit(connection: &mut diesel::sqlite::SqliteConnection) -> 
     let records = durable_records::list(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE)?;
     let population = records.len();
     let limit = WORKTREE_VIEW_STATE_ROW_LIMIT as u64;
-    if population <= usize::try_from(limit).map_err(view_state_err(EVICTION_LEN_OPERATION))? {
+    if population
+        <= usize::try_from(limit)
+            .map_err(store_err(EVICTION_LEN_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?
+    {
         return Ok(());
     }
 
@@ -182,8 +185,9 @@ fn evict_beyond_row_limit(connection: &mut diesel::sqlite::SqliteConnection) -> 
     }
     ordered.sort_unstable();
 
-    let surplus =
-        population - usize::try_from(limit).map_err(view_state_err(EVICTION_LEN_OPERATION))?;
+    let surplus = population
+        - usize::try_from(limit)
+            .map_err(store_err(EVICTION_LEN_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
     for (_, key) in ordered.into_iter().take(surplus) {
         durable_records::remove(connection, DURABLE_WORKTREE_VIEW_STATE_TABLE, &key)?;
     }
@@ -195,7 +199,8 @@ fn encode_view_state(
     key: &str,
     state: &WorktreeViewState,
 ) -> Result<Vec<u8>, Error> {
-    let body = serde_json::to_vec(&(key, state)).map_err(view_state_err(ENCODE_OPERATION))?;
+    let body = serde_json::to_vec(&(key, state))
+        .map_err(store_err(ENCODE_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
     let mut encoded = Vec::with_capacity(VIEW_STATE_FRAMING_BYTES + body.len());
     encoded.push(VIEW_STATE_ENCODING_VERSION);
     encoded.extend_from_slice(&last_persisted_nanos.to_be_bytes());
@@ -287,15 +292,9 @@ fn next_persisted_nanos<'a>(values: impl Iterator<Item = &'a [u8]>) -> Result<u6
 }
 
 fn now_nanos() -> Result<u64, Error> {
-    let since_epoch =
-        SystemTime::now().duration_since(UNIX_EPOCH).map_err(view_state_err(CLOCK_OPERATION))?;
-    u64::try_from(since_epoch.as_nanos()).map_err(view_state_err(CLOCK_OPERATION))
-}
-
-fn view_state_err<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
-    move |error| Error::Store {
-        operation,
-        table: WORKTREE_VIEW_STATE_TABLE.name().to_string(),
-        detail: error.to_string(),
-    }
+    let since_epoch = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(store_err(CLOCK_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))?;
+    u64::try_from(since_epoch.as_nanos())
+        .map_err(store_err(CLOCK_OPERATION, WORKTREE_VIEW_STATE_TABLE.name()))
 }

@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use crate::error::store_err;
 
 use redb::{Database, ReadableTableMetadata, TableHandle};
 use serde::de::DeserializeOwned;
@@ -47,12 +47,12 @@ pub fn put_workspace_session(store: &SqlStore, session: &WorkspaceSession) -> Re
 }
 
 pub fn store_identity(database: &Database, store: &SqlStore) -> Result<StoreIdentity, Error> {
-    let read_txn = database.begin_read().map_err(durable_err("begin_read", META_TABLE.name()))?;
+    let read_txn = database.begin_read().map_err(store_err("begin_read", META_TABLE.name()))?;
     let meta =
-        read_txn.open_table(META_TABLE).map_err(durable_err("open_table", META_TABLE.name()))?;
+        read_txn.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;
     let schema_version = meta
         .get(SCHEMA_VERSION_KEY)
-        .map_err(durable_err("get", META_TABLE.name()))?
+        .map_err(store_err("get", META_TABLE.name()))?
         .map(|guard| guard.value())
         .ok_or_else(|| Error::Store {
             operation: IDENTITY_OPERATION,
@@ -62,9 +62,9 @@ pub fn store_identity(database: &Database, store: &SqlStore) -> Result<StoreIden
 
     let commit_graph_cache_rows = read_txn
         .open_table(COMMIT_GRAPH_CACHE_TABLE)
-        .map_err(durable_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?
+        .map_err(store_err("open_table", COMMIT_GRAPH_CACHE_TABLE.name()))?
         .len()
-        .map_err(durable_err("len", COMMIT_GRAPH_CACHE_TABLE.name()))?;
+        .map_err(store_err("len", COMMIT_GRAPH_CACHE_TABLE.name()))?;
 
     Ok(StoreIdentity {
         file_name: crate::cache_roles::cache_file_name(database)?,
@@ -104,7 +104,7 @@ fn write_record<T: Serialize>(
 }
 
 fn encode_record<T: Serialize>(table: &'static str, record: &T) -> Result<Vec<u8>, Error> {
-    let body = serde_json::to_vec(record).map_err(durable_err(ENCODE_OPERATION, table))?;
+    let body = serde_json::to_vec(record).map_err(store_err(ENCODE_OPERATION, table))?;
     let mut encoded = Vec::with_capacity(1 + body.len());
     encoded.push(DURABLE_RECORD_ENCODING_VERSION);
     encoded.extend_from_slice(&body);
@@ -133,7 +133,7 @@ fn decode_record<T: DeserializeOwned>(table: &'static str, bytes: &[u8]) -> Resu
             ),
         });
     }
-    serde_json::from_slice(body).map_err(durable_err(DECODE_OPERATION, table))
+    serde_json::from_slice(body).map_err(store_err(DECODE_OPERATION, table))
 }
 
 pub(crate) fn validate_legacy_app_settings(bytes: &[u8]) -> Result<(), Error> {
@@ -148,13 +148,8 @@ pub(crate) fn validate_legacy_workspace_session(bytes: &[u8]) -> Result<(), Erro
 fn count_records(store: &SqlStore, table: &'static str) -> Result<u64, Error> {
     store.call_blocking(move |connection| {
         let count = durable_records::list(connection, table)?.len();
-        u64::try_from(count).map_err(durable_err("durable_count", table))
+        u64::try_from(count).map_err(store_err("durable_count", table))
     })
-}
-
-fn durable_err<E: Display>(operation: &'static str, table: &str) -> impl FnOnce(E) -> Error {
-    let table = table.to_string();
-    move |error| Error::Store { operation, table, detail: error.to_string() }
 }
 
 fn validate_workspace_session(session: &WorkspaceSession) -> Result<(), Error> {

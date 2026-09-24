@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::{DbDraftComment, DbNewDraftComment};
+use crate::sql::db_models::DbDraftComment;
 use crate::sql::error::map_backend_error;
 use crate::sql::limits::{DRAFT_COMMENT_LIST_LIMIT, MAX_DRAFT_COMMENTS_PER_DRAFT};
 use crate::sql::records::{DraftCommentRecord, StoredDraftComment};
@@ -35,7 +35,7 @@ impl DraftCommentRepository {
             None => MISSING_DRAFT_ANCHOR_STATE,
         };
         diesel::insert_into(draft_comment_dsl::draft_comment)
-            .values(DbNewDraftComment::from_record(comment, anchor_state))
+            .values(DbDraftComment::from_record(comment, anchor_state))
             .execute(conn)
             .map_err(|error| map_backend_error(INSERT_OPERATION, DRAFT_COMMENT_TABLE, error))?;
         Self::enforce_ceiling(conn, &comment.review_draft_id)?;
@@ -56,7 +56,7 @@ impl DraftCommentRepository {
             comment.validated()?;
             let anchor_state = comment.derived_anchor_state(draft_head);
             written += diesel::insert_into(draft_comment_dsl::draft_comment)
-                .values(DbNewDraftComment::from_record(comment, anchor_state))
+                .values(DbDraftComment::from_record(comment, anchor_state))
                 .execute(conn)
                 .map_err(|error| map_backend_error(INSERT_OPERATION, DRAFT_COMMENT_TABLE, error))?;
         }

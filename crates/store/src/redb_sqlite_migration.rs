@@ -1,10 +1,12 @@
+use crate::error::store_err;
+use crate::error::store_failure;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use diesel::prelude::*;
 use diesel::sql_types::{BigInt, Text};
 use redb::{Database, ReadableTable, TableDefinition, TableHandle, WriteTransaction};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 use shared_types::repository_configuration::SCOPE_KEY_SEPARATOR;
 
 use crate::account_registry;
@@ -75,34 +77,54 @@ pub fn migrate_legacy_durable_state(
     store: &SqlStore,
     source_path: &Path,
 ) -> Result<LegacyDurableMigration> {
-    let source_path =
-        source_path.to_str().ok_or_else(|| migration_error("source path is not UTF-8"))?.to_owned();
+    let source_path = source_path
+        .to_str()
+        .ok_or_else(|| {
+            store_failure(
+                MIGRATION_OPERATION,
+                DURABLE_IMPORT_COMPLETION_TABLE,
+                "source path is not UTF-8",
+            )
+        })?
+        .to_owned();
     let legacy_write =
-        database.begin_write().map_err(redb_error("begin_write", META_TABLE.name()))?;
+        database.begin_write().map_err(store_err("begin_write", META_TABLE.name()))?;
     let source_version = legacy_schema_version(&legacy_write)?;
     let marker = completion_kind(store, &source_path)?;
     if source_version == FINALIZED_CACHE_SCHEMA_VERSION
         || source_version == crate::schema::SCHEMA_VERSION
     {
         if marker.is_none() {
-            return Err(migration_error("schema 12 requires a completion marker"));
+            return Err(store_failure(
+                MIGRATION_OPERATION,
+                DURABLE_IMPORT_COMPLETION_TABLE,
+                "schema 12 requires a completion marker",
+            ));
         }
         validate_finalized_store(&legacy_write)?;
-        legacy_write.commit().map_err(redb_error("commit", META_TABLE.name()))?;
+        legacy_write.commit().map_err(store_err("commit", META_TABLE.name()))?;
         return Ok(LegacyDurableMigration::AlreadyFinalized);
     }
     crate::db::prepare_legacy_durable_schema(&legacy_write, source_version)?;
     let source_version = legacy_schema_version(&legacy_write)?;
     if source_version != LEGACY_SCHEMA_VERSION {
-        return Err(migration_error("legacy durable preparation did not reach schema version 11"));
+        return Err(store_failure(
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            "legacy durable preparation did not reach schema version 11",
+        ));
     }
     validate_legacy_tables(&legacy_write)?;
     if marker == Some(CompletionKind::Fresh) {
-        return Err(migration_error("fresh completion marker cannot finalize schema 11"));
+        return Err(store_failure(
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            "fresh completion marker cannot finalize schema 11",
+        ));
     }
     if marker == Some(CompletionKind::Legacy) {
         finalize_legacy_store(&legacy_write)?;
-        legacy_write.commit().map_err(redb_error("commit", META_TABLE.name()))?;
+        legacy_write.commit().map_err(store_err("commit", META_TABLE.name()))?;
         return Ok(LegacyDurableMigration::FinalizedRecovery);
     }
 
@@ -127,10 +149,14 @@ pub fn migrate_legacy_durable_state(
             remote_consent::decode_grant(key, value).map(drop)
         })?;
     let configurations = read_rows(&legacy_write, REPOSITORY_CONFIGURATION_TABLE, |key, value| {
-        let identity = key
-            .split_once(SCOPE_KEY_SEPARATOR)
-            .map(|(identity, _)| identity)
-            .ok_or_else(|| migration_error("repository configuration key is invalid"))?;
+        let identity =
+            key.split_once(SCOPE_KEY_SEPARATOR).map(|(identity, _)| identity).ok_or_else(|| {
+                store_failure(
+                    MIGRATION_OPERATION,
+                    DURABLE_IMPORT_COMPLETION_TABLE,
+                    "repository configuration key is invalid",
+                )
+            })?;
         repository_configuration::decode(identity, key, value).map(drop)
     })?;
     let account_registries = read_rows(&legacy_write, ACCOUNT_REGISTRY_TABLE, |_, value| {
@@ -163,10 +189,15 @@ pub fn migrate_legacy_durable_state(
     );
     counts.insert(DURABLE_REMOTE_DEPLOYMENT_CONSENT_TABLE.to_owned(), remote_consents.len() as u64);
     if counts.len() != LEGACY_DURABLE_TABLE_COUNT {
-        return Err(migration_error("legacy durable table registry is incomplete"));
+        return Err(store_failure(
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            "legacy durable table registry is incomplete",
+        ));
     }
-    let counts_json =
-        serde_json::to_string(&counts).map_err(|error| migration_error(&error.to_string()))?;
+    let counts_json = serde_json::to_string(&counts).map_err(|error| {
+        store_failure(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE, &error.to_string())
+    })?;
 
     let outcome = store.call_blocking(move |connection| {
         write_transaction(
@@ -217,7 +248,7 @@ pub fn migrate_legacy_durable_state(
         )
     })?;
     finalize_legacy_store(&legacy_write)?;
-    legacy_write.commit().map_err(redb_error("commit", META_TABLE.name()))?;
+    legacy_write.commit().map_err(store_err("commit", META_TABLE.name()))?;
     Ok(match outcome {
         LegacySqlImport::Imported { counts } => LegacyDurableMigration::Migrated { counts },
         LegacySqlImport::AlreadyImported => LegacyDurableMigration::FinalizedRecovery,
@@ -225,12 +256,21 @@ pub fn migrate_legacy_durable_state(
 }
 
 pub fn initialize_fresh_durable_state(store: &SqlStore, source_path: &Path) -> Result<()> {
-    let source_path =
-        source_path.to_str().ok_or_else(|| migration_error("source path is not UTF-8"))?.to_owned();
+    let source_path = source_path
+        .to_str()
+        .ok_or_else(|| {
+            store_failure(
+                MIGRATION_OPERATION,
+                DURABLE_IMPORT_COMPLETION_TABLE,
+                "source path is not UTF-8",
+            )
+        })?
+        .to_owned();
     let counts: BTreeMap<String, u64> =
         durable_table_names().into_iter().map(|table| (table.to_owned(), 0)).collect();
-    let counts_json =
-        serde_json::to_string(&counts).map_err(|error| migration_error(&error.to_string()))?;
+    let counts_json = serde_json::to_string(&counts).map_err(|error| {
+        store_failure(MIGRATION_OPERATION, DURABLE_IMPORT_COMPLETION_TABLE, &error.to_string())
+    })?;
     store.call_blocking(move |connection| {
         write_transaction(
             connection,
@@ -257,8 +297,16 @@ pub fn initialize_fresh_durable_state(store: &SqlStore, source_path: &Path) -> R
 }
 
 pub fn has_valid_legacy_durable_completion(store: &SqlStore, source_path: &Path) -> Result<bool> {
-    let source_path =
-        source_path.to_str().ok_or_else(|| migration_error("source path is not UTF-8"))?.to_owned();
+    let source_path = source_path
+        .to_str()
+        .ok_or_else(|| {
+            store_failure(
+                MIGRATION_OPERATION,
+                DURABLE_IMPORT_COMPLETION_TABLE,
+                "source path is not UTF-8",
+            )
+        })?
+        .to_owned();
     completion_kind(store, &source_path).map(|completion| completion.is_some())
 }
 
@@ -289,28 +337,52 @@ fn validate_completion_marker(marker: CompletionRow, source_path: &str) -> Resul
         LEGACY_DURABLE_MIGRATION_ID => (CompletionKind::Legacy, i64::from(LEGACY_SCHEMA_VERSION)),
         FRESH_DURABLE_MIGRATION_ID => (CompletionKind::Fresh, 0),
         _ => {
-            return Err(migration_error(
+            return Err(store_failure(
+                MIGRATION_OPERATION,
+                DURABLE_IMPORT_COMPLETION_TABLE,
                 "completion marker has an unsupported migration identifier",
             ))
         }
     };
     if marker.source_version != expected_version {
-        return Err(migration_error("completion marker has an unsupported source version"));
+        return Err(store_failure(
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            "completion marker has an unsupported source version",
+        ));
     }
-    let counts: BTreeMap<String, u64> = serde_json::from_str(&marker.imported_counts)
-        .map_err(|_| migration_error("completion marker counts are malformed"))?;
+    let counts: BTreeMap<String, u64> =
+        serde_json::from_str(&marker.imported_counts).map_err(|_| {
+            store_failure(
+                MIGRATION_OPERATION,
+                DURABLE_IMPORT_COMPLETION_TABLE,
+                "completion marker counts are malformed",
+            )
+        })?;
     let expected = durable_table_names();
     if counts.len() != expected.len()
         || counts.keys().any(|table| !expected.contains(&table.as_str()))
     {
-        return Err(migration_error("completion marker counts are incomplete"));
+        return Err(store_failure(
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            "completion marker counts are incomplete",
+        ));
     }
     if marker.migration_id == FRESH_DURABLE_MIGRATION_ID && counts.values().any(|count| *count != 0)
     {
-        return Err(migration_error("fresh completion marker records imported data"));
+        return Err(store_failure(
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            "fresh completion marker records imported data",
+        ));
     }
     if marker.source_path != source_path {
-        return Err(migration_error("completion marker belongs to another legacy source"));
+        return Err(store_failure(
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            "completion marker belongs to another legacy source",
+        ));
     }
     Ok(kind)
 }
@@ -332,24 +404,34 @@ fn durable_table_names() -> [&'static str; LEGACY_DURABLE_TABLE_COUNT] {
 
 fn legacy_schema_version(transaction: &WriteTransaction) -> Result<u32> {
     let meta =
-        transaction.open_table(META_TABLE).map_err(redb_error("open_table", META_TABLE.name()))?;
+        transaction.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;
     let version = {
-        let value = meta.get(SCHEMA_VERSION_KEY).map_err(redb_error("get", META_TABLE.name()))?;
+        let value = meta.get(SCHEMA_VERSION_KEY).map_err(store_err("get", META_TABLE.name()))?;
         value.map(|value| value.value())
     };
-    version.ok_or_else(|| migration_error("legacy store has no schema version"))
+    version.ok_or_else(|| {
+        store_failure(
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            "legacy store has no schema version",
+        )
+    })
 }
 
 fn finalize_legacy_store(transaction: &WriteTransaction) -> Result<()> {
     for table in legacy_durable_tables() {
-        if !transaction.delete_table(table).map_err(redb_error("delete_table", table.name()))? {
-            return Err(migration_error("legacy durable table disappeared during finalization"));
+        if !transaction.delete_table(table).map_err(store_err("delete_table", table.name()))? {
+            return Err(store_failure(
+                MIGRATION_OPERATION,
+                DURABLE_IMPORT_COMPLETION_TABLE,
+                "legacy durable table disappeared during finalization",
+            ));
         }
     }
     let mut meta =
-        transaction.open_table(META_TABLE).map_err(redb_error("open_table", META_TABLE.name()))?;
+        transaction.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;
     meta.insert(SCHEMA_VERSION_KEY, FINALIZED_CACHE_SCHEMA_VERSION)
-        .map_err(redb_error("insert", META_TABLE.name()))?;
+        .map_err(store_err("insert", META_TABLE.name()))?;
     Ok(())
 }
 
@@ -372,12 +454,16 @@ fn legacy_durable_tables(
 fn validate_legacy_tables(transaction: &WriteTransaction) -> Result<()> {
     let tables: std::collections::BTreeSet<String> = transaction
         .list_tables()
-        .map_err(redb_error("list_tables", META_TABLE.name()))?
+        .map_err(store_err("list_tables", META_TABLE.name()))?
         .map(|table| table.name().to_owned())
         .collect();
     for table in legacy_table_names() {
         if !tables.contains(table) {
-            return Err(migration_error("legacy durable table is missing"));
+            return Err(store_failure(
+                MIGRATION_OPERATION,
+                DURABLE_IMPORT_COMPLETION_TABLE,
+                "legacy durable table is missing",
+            ));
         }
     }
     Ok(())
@@ -386,11 +472,15 @@ fn validate_legacy_tables(transaction: &WriteTransaction) -> Result<()> {
 fn validate_finalized_store(transaction: &WriteTransaction) -> Result<()> {
     let tables: std::collections::BTreeSet<String> = transaction
         .list_tables()
-        .map_err(redb_error("list_tables", META_TABLE.name()))?
+        .map_err(store_err("list_tables", META_TABLE.name()))?
         .map(|table| table.name().to_owned())
         .collect();
     if legacy_durable_tables().iter().any(|table| tables.contains(table.name())) {
-        return Err(migration_error("schema 12 retains a legacy durable table"));
+        return Err(store_failure(
+            MIGRATION_OPERATION,
+            DURABLE_IMPORT_COMPLETION_TABLE,
+            "schema 12 retains a legacy durable table",
+        ));
     }
     Ok(())
 }
@@ -420,28 +510,12 @@ where
     F: Fn(&str, &[u8]) -> Result<()>,
 {
     let table_reader =
-        transaction.open_table(table).map_err(redb_error("open_table", table.name()))?;
+        transaction.open_table(table).map_err(store_err("open_table", table.name()))?;
     let mut rows = Vec::new();
-    for row in table_reader.iter().map_err(redb_error("iter", table.name()))? {
-        let (key, value) = row.map_err(redb_error("read", table.name()))?;
+    for row in table_reader.iter().map_err(store_err("iter", table.name()))? {
+        let (key, value) = row.map_err(store_err("read", table.name()))?;
         validate(key.value(), value.value())?;
         rows.push((key.value().to_owned(), value.value().to_vec()));
     }
     Ok(rows)
-}
-
-fn migration_error(detail: &str) -> Error {
-    Error::Store {
-        operation: MIGRATION_OPERATION,
-        table: DURABLE_IMPORT_COMPLETION_TABLE.to_owned(),
-        detail: detail.to_owned(),
-    }
-}
-
-fn redb_error<E: std::fmt::Display>(
-    operation: &'static str,
-    table: &str,
-) -> impl FnOnce(E) -> Error {
-    let table = table.to_owned();
-    move |error| Error::Store { operation, table, detail: error.to_string() }
 }

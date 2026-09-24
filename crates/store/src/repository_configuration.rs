@@ -1,4 +1,5 @@
-use std::fmt::Display;
+use crate::error::store_err;
+use crate::error::store_failure;
 
 use shared_errors::{Error, RepositoryConfigurationRejection as Rejection, Result};
 use shared_types::repository_configuration::{
@@ -36,7 +37,11 @@ fn validate_identity(repository_identity: &str) -> Result<()> {
         || repository_identity.len() > MAX_REPOSITORY_IDENTITY_BYTES
         || repository_identity.bytes().any(|byte| !byte.is_ascii_graphic())
     {
-        return Err(invalid(IDENTITY_INVALID));
+        return Err(store_failure(
+            "repository_configuration_validation",
+            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+            IDENTITY_INVALID,
+        ));
     }
     Ok(())
 }
@@ -76,7 +81,11 @@ pub fn put_repository_configuration(
                     if durable_records::count(connection, DURABLE_REPOSITORY_CONFIGURATION_TABLE)?
                         >= REPOSITORY_CONFIGURATION_TABLE_LIMIT
                     {
-                        return Err(invalid(TABLE_OVER_LIMIT));
+                        return Err(store_failure(
+                            "repository_configuration_validation",
+                            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+                            TABLE_OVER_LIMIT,
+                        ));
                     }
                     if durable_records::list_prefix(
                         connection,
@@ -86,7 +95,11 @@ pub fn put_repository_configuration(
                     .len()
                         >= REPOSITORY_CONFIGURATION_LAYER_LIMIT
                     {
-                        return Err(invalid(LAYERS_OVER_LIMIT));
+                        return Err(store_failure(
+                            "repository_configuration_validation",
+                            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+                            LAYERS_OVER_LIMIT,
+                        ));
                     }
                 }
                 durable_records::put(
@@ -124,7 +137,11 @@ pub fn list_repository_configurations(
         if durable_records::count(connection, DURABLE_REPOSITORY_CONFIGURATION_TABLE)?
             > REPOSITORY_CONFIGURATION_TABLE_LIMIT
         {
-            return Err(invalid(TABLE_OVER_LIMIT));
+            return Err(store_failure(
+                "repository_configuration_validation",
+                DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+                TABLE_OVER_LIMIT,
+            ));
         }
         let rows = durable_records::list_prefix(
             connection,
@@ -132,7 +149,11 @@ pub fn list_repository_configurations(
             &prefix,
         )?;
         if rows.len() > REPOSITORY_CONFIGURATION_LAYER_LIMIT {
-            return Err(invalid(LAYERS_OVER_LIMIT));
+            return Err(store_failure(
+                "repository_configuration_validation",
+                DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+                LAYERS_OVER_LIMIT,
+            ));
         }
         let mut load = RepositoryConfigurationLoad { layers: Vec::new(), recoveries: Vec::new() };
         for row in rows {
@@ -147,9 +168,14 @@ pub fn list_repository_configurations(
 
 fn encode(configuration: &RepositoryConfiguration) -> Result<Vec<u8>> {
     configuration.validate().map_err(refusal)?;
-    let body = serde_json::to_vec(configuration).map_err(configuration_error("encode"))?;
+    let body = serde_json::to_vec(configuration)
+        .map_err(store_err("encode", DURABLE_REPOSITORY_CONFIGURATION_TABLE))?;
     if body.len() + 1 > REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES {
-        return Err(invalid(RECORD_TOO_LARGE));
+        return Err(store_failure(
+            "repository_configuration_validation",
+            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+            RECORD_TOO_LARGE,
+        ));
     }
     let mut value = vec![REPOSITORY_CONFIGURATION_ENCODING_VERSION];
     value.extend(body);
@@ -164,33 +190,31 @@ pub(crate) fn decode(
     if value.len() > REPOSITORY_CONFIGURATION_RECORD_BUDGET_BYTES
         || value.first() != Some(&REPOSITORY_CONFIGURATION_ENCODING_VERSION)
     {
-        return Err(invalid(UNSUPPORTED_ENCODING));
+        return Err(store_failure(
+            "repository_configuration_validation",
+            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+            UNSUPPORTED_ENCODING,
+        ));
     }
     let configuration: RepositoryConfiguration =
-        serde_json::from_slice(&value[1..]).map_err(|_| invalid(CORRUPT_RECORD))?;
+        serde_json::from_slice(&value[1..]).map_err(|_| {
+            store_failure(
+                "repository_configuration_validation",
+                DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+                CORRUPT_RECORD,
+            )
+        })?;
     configuration.validate().map_err(refusal)?;
     if record_key(repository_identity, configuration.scope())? != key {
-        return Err(invalid(KEY_MISMATCH));
+        return Err(store_failure(
+            "repository_configuration_validation",
+            DURABLE_REPOSITORY_CONFIGURATION_TABLE,
+            KEY_MISMATCH,
+        ));
     }
     Ok(configuration)
 }
 
 fn refusal(reason: Rejection) -> Error {
     Error::RepositoryConfiguration { reason }
-}
-
-fn invalid(detail: &str) -> Error {
-    Error::Store {
-        operation: "repository_configuration_validation",
-        table: DURABLE_REPOSITORY_CONFIGURATION_TABLE.to_owned(),
-        detail: detail.to_owned(),
-    }
-}
-
-fn configuration_error<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
-    move |error| Error::Store {
-        operation,
-        table: DURABLE_REPOSITORY_CONFIGURATION_TABLE.to_owned(),
-        detail: error.to_string(),
-    }
 }

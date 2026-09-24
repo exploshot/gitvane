@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::{DbNewRepository, DbRepository};
+use crate::sql::db_models::DbRepository;
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::REPOSITORY_LIST_LIMIT;
 use crate::sql::records::RepositoryRecord;
@@ -47,7 +47,7 @@ impl RepositoryRepository {
             .map_err(|error| map_backend_error(UPSERT_OPERATION, REPOSITORY_TABLE, error))?;
         if updated == 0 {
             diesel::insert_into(repository_dsl::repository)
-                .values(DbNewRepository::from_record(record))
+                .values(DbRepository::from_record(record))
                 .execute(conn)
                 .map_err(|error| map_backend_error(UPSERT_OPERATION, REPOSITORY_TABLE, error))?;
         }

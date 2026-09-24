@@ -1,4 +1,4 @@
-use std::fmt::Display;
+use crate::error::store_err;
 use std::fs::File;
 use std::path::Path;
 
@@ -261,11 +261,6 @@ fn set_schema_version(write_txn: &WriteTransaction, version: u32) -> Result<(), 
         write_txn.open_table(META_TABLE).map_err(store_err("open_table", META_TABLE.name()))?;
     table.insert(SCHEMA_VERSION_KEY, version).map_err(store_err("insert", META_TABLE.name()))?;
     Ok(())
-}
-
-fn store_err<E: Display>(operation: &'static str, table: &str) -> impl FnOnce(E) -> Error {
-    let table = table.to_string();
-    move |err| Error::Store { operation, table, detail: err.to_string() }
 }
 
 fn create_tracker_tables(write_txn: &WriteTransaction) -> Result<(), Error> {

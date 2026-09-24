@@ -2,8 +2,7 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::{
-    operation_state_to_columns, DbNewStackOperation, DbNewStackOperationStep, DbStackOperation,
-    DbStackOperationStep,
+    operation_state_to_columns, DbNewStackOperationStep, DbStackOperation, DbStackOperationStep,
 };
 use crate::sql::error::map_backend_error;
 use crate::sql::limits::{
@@ -83,7 +82,7 @@ impl StackOperationRepository {
         use crate::sql::schema::stack_operation_step::dsl as step_dsl;
 
         record.validated()?;
-        let new_operation = DbNewStackOperation::from_record(record)?;
+        let new_operation = DbStackOperation::from_record(record)?;
         diesel::insert_into(operation_dsl::stack_operation)
             .values(new_operation)
             .execute(conn)

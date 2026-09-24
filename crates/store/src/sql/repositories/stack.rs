@@ -4,9 +4,9 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::{
-    DbNewStack, DbNewStackEdge, DbNewStackImport, DbNewStackNativeChainOverride, DbNewStackNode,
-    DbNewStackProviderBinding, DbStack, DbStackEdge, DbStackImport, DbStackNativeChainOverride,
-    DbStackNode, DbStackProviderBinding,
+    DbNewStackEdge, DbNewStackNativeChainOverride, DbNewStackNode, DbNewStackProviderBinding,
+    DbStack, DbStackEdge, DbStackImport, DbStackNativeChainOverride, DbStackNode,
+    DbStackProviderBinding,
 };
 use crate::sql::error::map_backend_error;
 use crate::sql::limits::STACK_LIST_LIMIT;
@@ -40,7 +40,7 @@ impl StackRepository {
         use crate::sql::schema::stack::dsl as stack_dsl;
 
         record.validated()?;
-        let new_row = DbNewStack::from_record(record);
+        let new_row = DbStack::from_record(record);
         let updated = diesel::update(
             stack_dsl::stack
                 .find(&record.id)
@@ -411,7 +411,7 @@ impl StackRepository {
             })?;
         if updated == 0 {
             diesel::insert_into(import_dsl::stack_import)
-                .values(DbNewStackImport::from_record(stack_id, record))
+                .values(DbStackImport::from_record(stack_id, record))
                 .execute(conn)
                 .map_err(|error| {
                     map_backend_error(UPSERT_IMPORT_OPERATION, STACK_IMPORT_TABLE, error)

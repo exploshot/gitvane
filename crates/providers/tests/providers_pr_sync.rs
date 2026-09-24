@@ -1866,47 +1866,177 @@ async fn a_truncated_github_reviewer_connection_is_rejected() {
     assert!(error.to_string().contains("reviewRequests"), "{error}");
 }
 
-async fn gitlab_reviewers_for(node: Value) -> Result<Option<Vec<PullRequestReviewer>>> {
+async fn gitlab_reviewers_for(
+    node: Value,
+    graphql_data: Option<Value>,
+) -> Result<Option<Vec<PullRequestReviewer>>> {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
-    let transport = ScriptedTransport::new(vec![gitlab_ok_response(json!([node]), None, &[])]);
+    let expected_requests = if graphql_data.is_some() { 2 } else { 1 };
+    let mut replies = vec![gitlab_ok_response(json!([node]), None, &[])];
+    if let Some(data) = graphql_data {
+        replies.push(graphql_ok_response(data, &[]));
+    }
+    let transport = ScriptedTransport::new(replies);
     let clock = TestClock::new();
     let sleeper = TestSleeper::new();
     let adapter = test_gitlab_adapter(scope.clone(), transport.clone(), clock, sleeper);
     let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
     let outcome = adapter.sync_pull_requests(&repo, cursor).await;
-    transport.assert_exhausted(1);
+    transport.assert_exhausted(expected_requests);
     let page = outcome?.into_available().expect("an available gitlab page");
     assert_eq!(page.items.len(), 1);
     Ok(page.items[0].reviewers.clone())
 }
 
-// see NGG-339: GitLab reports the requested set only, so every mapped reviewer
-// is a requested user and an absent field stays absent.
+// see NGG-339, NGG-387
 #[tokio::test]
-async fn a_gitlab_merge_request_maps_its_reviewers_as_requested_users() {
+async fn a_gitlab_merge_request_maps_all_documented_reviewer_verdicts() {
     let mut node = make_gitlab_mr_node(910, 21, 42, "MR With Reviewers", "opened", None, &[]);
-    node["reviewers"] = json!([{ "username": "octocat" }, { "username": "hubot" }]);
+    let expected = [
+        ("unreviewed", PullRequestReviewerState::Requested),
+        ("started", PullRequestReviewerState::Pending),
+        ("reviewed", PullRequestReviewerState::Commented),
+        ("approved", PullRequestReviewerState::Approved),
+        ("changes", PullRequestReviewerState::ChangesRequested),
+        ("unapproved", PullRequestReviewerState::Requested),
+        ("no-interaction", PullRequestReviewerState::Requested),
+    ];
+    node["reviewers"] =
+        Value::Array(expected.iter().map(|(login, _)| json!({ "username": login })).collect());
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/gitlab/reviewer_verdicts.json")).unwrap();
 
-    let reviewers = gitlab_reviewers_for(node).await.expect("gitlab reviewers").expect("a set");
-    assert_eq!(reviewers.len(), 2);
+    let reviewers =
+        gitlab_reviewers_for(node, Some(fixture)).await.expect("gitlab reviewers").expect("a set");
+    let population = reviewers.len();
+    assert!(population > 0);
+    assert_eq!(population, expected.len());
+    for (reviewer, (login, state)) in reviewers.iter().zip(expected) {
+        assert_eq!(reviewer.kind, PullRequestReviewerKind::User);
+        assert_eq!(reviewer.login, login);
+        assert_eq!(reviewer.state, state);
+    }
+}
+
+#[tokio::test]
+async fn a_gitlab_page_fetches_two_merge_request_verdict_sets_in_one_graphql_request() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let mut first = make_gitlab_mr_node(910, 21, 42, "First MR", "opened", None, &[]);
+    first["reviewers"] = json!([{ "username": "octocat" }]);
+    let mut second = make_gitlab_mr_node(911, 22, 42, "Second MR", "opened", None, &[]);
+    second["reviewers"] = json!([{ "username": "hubot" }]);
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/gitlab/reviewer_page.json")).unwrap();
+    let transport = ScriptedTransport::new(vec![
+        gitlab_ok_response(json!([first, second]), None, &[]),
+        graphql_ok_response(fixture, &[]),
+    ]);
+    let adapter =
+        test_gitlab_adapter(scope, transport.clone(), TestClock::new(), TestSleeper::new());
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    let population = page.items.len();
+    assert_eq!(population, 2);
     assert_eq!(
-        reviewers,
-        vec![
-            PullRequestReviewer::new(
-                PullRequestReviewerKind::User,
-                "octocat",
-                PullRequestReviewerState::Requested
-            )
-            .unwrap(),
-            PullRequestReviewer::new(
-                PullRequestReviewerKind::User,
-                "hubot",
-                PullRequestReviewerState::Requested
-            )
-            .unwrap(),
-        ]
+        page.items[0].reviewers.as_ref().unwrap()[0].state,
+        PullRequestReviewerState::Approved
     );
+    assert_eq!(
+        page.items[1].reviewers.as_ref().unwrap()[0].state,
+        PullRequestReviewerState::ChangesRequested
+    );
+    transport.assert_exhausted(2);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(requests[1].method(), Method::POST);
+    assert_eq!(requests[1].url().as_str(), "https://gitlab.com/api/graphql");
+    let payload: Value =
+        serde_json::from_slice(requests[1].body().unwrap().as_bytes().unwrap()).unwrap();
+    assert_eq!(payload["variables"]["projectPath"], "octocat/hello-world");
+    assert_eq!(payload["variables"]["iids"], json!(["21", "22"]));
+    assert!(payload["query"].as_str().unwrap().contains("mergeRequestInteraction { reviewState }"));
+}
+
+#[test]
+fn a_gitlab_credential_accepts_only_the_exact_graphql_sibling() {
+    let scope = test_gitlab_scope("12345");
+    let credential = BoundCredential::new(
+        scope.clone(),
+        scope.instance().origin().clone(),
+        AuthScheme::GitLabPrivateToken,
+        ApiToken::new(FIXTURE_TOKEN).unwrap(),
+    )
+    .unwrap();
+    let graphql = reqwest::Url::parse("https://gitlab.com/api/graphql").unwrap();
+    let foreign = reqwest::Url::parse("https://gitlab.com/api/other").unwrap();
+
+    assert!(credential.authorize(&graphql).is_ok());
+    assert!(credential.authorize(&foreign).is_err());
+}
+
+#[tokio::test]
+async fn a_gitlab_unknown_review_state_is_rejected() {
+    let mut node = make_gitlab_mr_node(910, 21, 42, "MR", "opened", None, &[]);
+    node["reviewers"] = json!([{ "username": "approved" }]);
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("fixtures/gitlab/reviewer_verdicts.json")).unwrap();
+    fixture["project"]["mergeRequests"]["nodes"][0]["reviewers"]["nodes"] = json!([{ "username": "approved", "mergeRequestInteraction": { "reviewState": "FUTURE_STATE" } }]);
+
+    let error = gitlab_reviewers_for(node, Some(fixture)).await.expect_err("unknown state");
+    assert!(error.to_string().contains("reviewState"), "{error}");
+}
+
+#[tokio::test]
+async fn a_gitlab_truncated_reviewer_connection_is_rejected() {
+    let mut node = make_gitlab_mr_node(910, 21, 42, "MR", "opened", None, &[]);
+    node["reviewers"] = json!([{ "username": "approved" }]);
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("fixtures/gitlab/reviewer_verdicts.json")).unwrap();
+    fixture["project"]["mergeRequests"]["nodes"][0]["reviewers"]["pageInfo"]["hasNextPage"] =
+        json!(true);
+
+    let error = gitlab_reviewers_for(node, Some(fixture)).await.expect_err("truncated reviewers");
+    assert!(error.to_string().contains("pageInfo"), "{error}");
+}
+
+#[tokio::test]
+async fn a_gitlab_graphql_project_mismatch_is_rejected() {
+    let mut node = make_gitlab_mr_node(910, 21, 42, "MR", "opened", None, &[]);
+    node["reviewers"] = json!([{ "username": "approved" }]);
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("fixtures/gitlab/reviewer_verdicts.json")).unwrap();
+    fixture["project"]["fullPath"] = json!("another/project");
+
+    let error = gitlab_reviewers_for(node, Some(fixture)).await.expect_err("foreign project");
+    assert!(error.to_string().contains("identity changed"), "{error}");
+}
+
+#[tokio::test]
+async fn a_gitlab_graphql_merge_request_mismatch_is_rejected() {
+    let mut node = make_gitlab_mr_node(910, 21, 42, "MR", "opened", None, &[]);
+    node["reviewers"] = json!([{ "username": "approved" }]);
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("fixtures/gitlab/reviewer_verdicts.json")).unwrap();
+    fixture["project"]["mergeRequests"]["nodes"][0]["iid"] = json!("99");
+
+    let error = gitlab_reviewers_for(node, Some(fixture)).await.expect_err("foreign MR");
+    assert!(error.to_string().contains("iid"), "{error}");
+}
+
+#[tokio::test]
+async fn a_gitlab_graphql_reviewer_set_mismatch_is_rejected() {
+    let mut node = make_gitlab_mr_node(910, 21, 42, "MR", "opened", None, &[]);
+    node["reviewers"] = json!([{ "username": "octocat" }]);
+    let mut fixture: Value =
+        serde_json::from_str(include_str!("fixtures/gitlab/reviewer_verdicts.json")).unwrap();
+    fixture["project"]["mergeRequests"]["nodes"][0]["reviewers"]["nodes"] =
+        json!([{ "username": "hubot", "mergeRequestInteraction": { "reviewState": "APPROVED" } }]);
+
+    let error = gitlab_reviewers_for(node, Some(fixture)).await.expect_err("reviewer drift");
+    assert!(error.to_string().contains("reviewers.nodes"), "{error}");
 }
 
 #[tokio::test]
@@ -1914,7 +2044,7 @@ async fn a_gitlab_merge_request_without_a_reviewers_field_reports_no_reviewer_se
     let node = make_gitlab_mr_node(911, 22, 42, "MR Without Reviewers", "opened", None, &[]);
     assert!(node.get("reviewers").is_none(), "the fixture must omit the field");
 
-    let reviewers = gitlab_reviewers_for(node).await.expect("gitlab reviewers");
+    let reviewers = gitlab_reviewers_for(node, None).await.expect("gitlab reviewers");
     assert_eq!(reviewers, None);
 }
 
@@ -1923,7 +2053,8 @@ async fn a_gitlab_null_reviewers_field_reports_an_empty_set() {
     let mut node = make_gitlab_mr_node(912, 23, 42, "MR With Null Reviewers", "opened", None, &[]);
     node["reviewers"] = Value::Null;
 
-    let reviewers = gitlab_reviewers_for(node).await.expect("gitlab reviewers").expect("a set");
+    let reviewers =
+        gitlab_reviewers_for(node, None).await.expect("gitlab reviewers").expect("a set");
     assert!(reviewers.is_empty(), "an explicit null must clear the set: {reviewers:?}");
 }
 
@@ -1936,6 +2067,6 @@ async fn a_gitlab_reviewers_field_over_the_cap_is_rejected() {
     assert_eq!(oversized.len(), MAX_SYNC_REVIEWERS + 1);
     node["reviewers"] = Value::Array(oversized);
 
-    let error = gitlab_reviewers_for(node).await.expect_err("an oversized reviewer set");
+    let error = gitlab_reviewers_for(node, None).await.expect_err("an oversized reviewer set");
     assert!(error.to_string().contains("reviewers"), "{error}");
 }

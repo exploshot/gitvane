@@ -18,6 +18,9 @@ const UNSUPPORTED_ORIGIN_COMPONENT: &str =
     "provider origin must not carry a query string or fragment";
 const UNSUPPORTED_BASE_PATH: &str = "provider origin base path is not supported";
 const CROSS_ORIGIN: &str = "url does not belong to the configured provider origin";
+const INVALID_GITLAB_API_ORIGIN: &str = "GitLab API origin must end in /api/v4";
+const GITLAB_REST_SUFFIX: &str = "/api/v4";
+const GITLAB_GRAPHQL_SUFFIX: &str = "/api/graphql";
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub struct InstanceOrigin {
@@ -72,6 +75,16 @@ impl InstanceOrigin {
 
     pub fn canonical(&self) -> String {
         format!("{HTTPS_SCHEME}://{}:{}{}", self.host, self.port, self.base_path)
+    }
+
+    pub(crate) fn gitlab_graphql_url(&self) -> Result<Url> {
+        let prefix = self
+            .base_path
+            .strip_suffix(GITLAB_REST_SUFFIX)
+            .ok_or_else(|| refused(INVALID_GITLAB_API_ORIGIN))?;
+        let mut url = Url::parse(&self.canonical()).map_err(|_| refused(MALFORMED_ORIGIN))?;
+        url.set_path(&format!("{prefix}{GITLAB_GRAPHQL_SUFFIX}"));
+        Ok(url)
     }
 
     pub fn resolve(&self, segments: &[&str], query: &[(&str, String)]) -> Result<Url> {

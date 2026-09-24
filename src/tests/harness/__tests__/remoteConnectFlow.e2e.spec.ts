@@ -80,6 +80,7 @@ vi.mock('@/types/generated/bindings', () => ({
     getRepositoryStatus: async () => ({ status: 'ok', data: fixtureData.STATUS }),
     listWorktrees: async () => ({ status: 'ok', data: [] }),
   }),
+  PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 },
 }))
 vi.mock('@tauri-apps/api/core', () => ({ isTauri: () => true }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => ({ listen: windowEvents.listen }) }))

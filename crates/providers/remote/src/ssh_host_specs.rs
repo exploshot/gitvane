@@ -10,9 +10,7 @@ use shared_types::remote_host_specs::{
 };
 use tokio::process::{Child, Command};
 
-use crate::ssh_capture::{
-    self, ReapOutcome, SessionFailure, CONNECT_TIMEOUT_SECONDS, EMPTY_KNOWN_HOSTS,
-};
+use crate::ssh_capture::{self, ReapOutcome, SessionFailure, CONNECT_TIMEOUT_SECONDS};
 use crate::ssh_invocation::{quote, HARDENED_SSH_ARGUMENTS};
 
 type Result<T> = std::result::Result<T, Error>;

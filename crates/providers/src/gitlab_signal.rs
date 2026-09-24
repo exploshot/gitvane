@@ -1,4 +1,3 @@
-use crate::wire::invalid;
 use std::time::Duration;
 
 use reqwest::header::HeaderMap;
@@ -14,7 +13,7 @@ use crate::gitlab_inbox::{
 };
 use crate::transport::conditional::{ConditionalOutcome, InboxSignalPoll, ValidatorCapture};
 use crate::transport::headers::{read_numeric_header, HeaderReading};
-use crate::wire;
+use crate::wire::{self, invalid};
 
 const PER_PAGE_PARAMETER: &str = "per_page";
 const SIGNAL_PAGE_SIZE: &str = "1";

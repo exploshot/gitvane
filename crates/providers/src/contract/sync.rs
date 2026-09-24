@@ -1,4 +1,3 @@
-use crate::wire::invalid;
 use std::collections::BTreeSet;
 
 use serde_json::Value;
@@ -9,6 +8,7 @@ use crate::contract::{
     time::Timestamp,
 };
 use crate::transport::pagination::RateLimit;
+use crate::wire::invalid;
 
 pub const MAX_SYNC_LABELS: usize = 100;
 pub const MAX_LABEL_BYTES: usize = 256;

@@ -1,4 +1,3 @@
-use crate::wire::invalid;
 use serde_json::Value;
 use shared_errors::Result;
 use shared_types::{PrInboxBucket, MAX_PR_INBOX_PAGES_PER_BUCKET};
@@ -17,7 +16,7 @@ use crate::gitlab_sync::{
     extract_page_number, parse_gitlab_item_for_project, reject_duplicate_items,
 };
 use crate::transport::pagination::PageCursor;
-use crate::wire;
+use crate::wire::{self, invalid};
 
 pub(crate) const MERGE_REQUESTS_SEGMENT: &str = "merge_requests";
 const PAGE_KEY: &str = "page";

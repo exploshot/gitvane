@@ -1,4 +1,3 @@
-use crate::wire::invalid;
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -21,6 +20,7 @@ use crate::transport::{
     },
     pagination::RateLimit,
 };
+use crate::wire::invalid;
 
 pub const MAX_CACHED_VALIDATORS: usize = MAX_CONDITIONAL_VALIDATORS;
 

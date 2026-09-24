@@ -1,4 +1,3 @@
-use crate::wire::invalid;
 pub mod backoff;
 pub mod bounded;
 pub mod conditional;
@@ -30,6 +29,7 @@ use crate::contract::{
     inbox::checked_inbox_cursor,
     time::{Clock, Sleeper, SystemClock, TokioSleeper},
 };
+use crate::wire::invalid;
 use backoff::{
     BackoffPolicy, RetryContext, RetryDecision, RetrySchedule, RetryStop, MAX_CALL_DEADLINE,
     MAX_CALL_DEADLINE_SECONDS,

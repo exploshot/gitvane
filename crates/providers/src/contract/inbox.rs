@@ -1,4 +1,3 @@
-use crate::wire::invalid;
 use std::time::Duration;
 
 use shared_errors::Result;
@@ -9,6 +8,7 @@ use crate::contract::{
     sync::{PullRequestSyncItem, MAX_PULL_REQUESTS_PER_PAGE},
 };
 use crate::transport::pagination::RateLimit;
+use crate::wire::invalid;
 
 pub const MAX_INBOX_CURSOR_BYTES: usize = 512;
 

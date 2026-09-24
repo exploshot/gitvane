@@ -1,8 +1,9 @@
-use crate::wire::invalid;
 use reqwest::Url;
 use sha2::{Digest, Sha256};
 use shared_errors::Result;
 use shared_types::TrackerConnection;
+
+use crate::wire::invalid;
 
 const MAX_BASE_BYTES: usize = 2048;
 const MAX_CONNECTION_ID_BYTES: usize = 64;

@@ -7,7 +7,7 @@ use tokio::io::AsyncWriteExt;
 #[path = "../src/ssh_capture.rs"]
 mod ssh_capture;
 
-use ssh_capture::{SessionFailure, TrustRefusal};
+use ssh_capture::SessionFailure;
 
 const KNOWN_HOSTS: &str = "known_hosts";
 const OVERSIZED_BYTES: u64 = ssh_capture::MAX_KNOWN_HOSTS_BYTES + 1;
@@ -25,21 +25,23 @@ fn trust_anchor_checks_paths_types_and_size() {
     assert_eq!(ssh_capture::trusted_anchor(&existing), Ok(()));
     assert_eq!(ssh_capture::trusted_anchor(Path::new(ssh_capture::EMPTY_KNOWN_HOSTS)), Ok(()));
     assert_eq!(
-        ssh_capture::trusted_anchor(Path::new("relative/known_hosts")),
-        Err(TrustRefusal { reason: ssh_capture::TRUST_PATH_UNSUPPORTED })
+        ssh_capture::trusted_anchor(Path::new("relative/known_hosts"))
+            .map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_PATH_UNSUPPORTED)
     );
     assert_eq!(
-        ssh_capture::trusted_anchor(&root.path().join("white space")),
-        Err(TrustRefusal { reason: ssh_capture::TRUST_PATH_UNSUPPORTED })
+        ssh_capture::trusted_anchor(&root.path().join("white space"))
+            .map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_PATH_UNSUPPORTED)
     );
     assert_eq!(
-        ssh_capture::trusted_anchor(root.path()),
-        Err(TrustRefusal { reason: ssh_capture::TRUST_NOT_A_FILE })
+        ssh_capture::trusted_anchor(root.path()).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_NOT_A_FILE)
     );
     std::fs::File::create(&existing).expect("file").set_len(OVERSIZED_BYTES).expect("resize");
     assert_eq!(
-        ssh_capture::trusted_anchor(&existing),
-        Err(TrustRefusal { reason: ssh_capture::TRUST_TOO_LARGE })
+        ssh_capture::trusted_anchor(&existing).map_err(|refusal| refusal.reason),
+        Err(ssh_capture::TRUST_TOO_LARGE)
     );
 }
 

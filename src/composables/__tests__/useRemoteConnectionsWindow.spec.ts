@@ -7,6 +7,7 @@ import { defineComponent } from 'vue'
 import { REMOTE_EVENT_NAME } from '@/composables/remoteRepositoryEvents'
 import { useRemoteConnectionsWindow } from '@/composables/useRemoteConnectionsWindow'
 import { REMOTE_CLONE_PROGRESS_EVENT } from '@/constants/remoteClone'
+import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { useRemoteCloneStore } from '@/stores/remoteClone'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 
@@ -118,7 +119,7 @@ describe('useRemoteConnectionsWindow', () => {
     await flushPromises()
     expect(clones.jobFor(JOB)?.status).toBe('starting')
     emit(REMOTE_CLONE_PROGRESS_EVENT, {
-      jsonrpc: '2.0', protocolVersion: 2, method: 'clone.progress',
+      jsonrpc: '2.0', protocolVersion: REMOTE_PROTOCOL_VERSION, method: 'clone.progress',
       sessionId: SESSION, incarnation: INCARNATION, jobId: JOB, sequence: '1',
       update: { kind: 'progress', value: { stage: 'counting', completedUnits: 5, totalUnits: 10 } },
     })

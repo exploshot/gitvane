@@ -3,7 +3,7 @@ use crate::validated_string::validated_string;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 
-pub const REMOTE_PROTOCOL_VERSION: u16 = 6;
+pub const REMOTE_PROTOCOL_VERSION: u16 = 7;
 pub const MAX_REQUEST_BYTES: usize = 1024 * 1024;
 pub const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 pub const MIN_FRAME_BYTES: usize = 1024;

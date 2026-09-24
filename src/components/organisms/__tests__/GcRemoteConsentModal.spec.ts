@@ -3,6 +3,7 @@ import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConsentModal from '@/components/organisms/GcRemoteConsentModal.vue'
+import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import type { RemoteDeploymentConsentRequest, RemoteDeploymentTarget } from '@/types/generated/bindings'
 
@@ -27,7 +28,7 @@ const REQUEST: RemoteDeploymentConsentRequest = {
   artifacts: [{
     target: 'x86_64-unknown-linux-gnu',
     binaryVersion: '0.9.0',
-    protocolVersion: 3,
+    protocolVersion: REMOTE_PROTOCOL_VERSION,
     sha256: 'a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff',
     byteLength: 14_088_336,
   }],

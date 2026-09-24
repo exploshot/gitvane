@@ -1,4 +1,5 @@
-import { CLONE_FAILURES, CLONE_STAGES, REMOTE_CLONE_PROTOCOL_VERSION } from '@/constants/remoteClone'
+import { CLONE_FAILURES, CLONE_STAGES } from '@/constants/remoteClone'
+import { REMOTE_PROTOCOL_VERSION } from '@/constants/remoteProtocol'
 import type { CloneFailure, CloneProgressFrame, CloneStage, LocalCloneProgressEvent } from '@/types/generated/bindings'
 
 // see NGG-285/remote_protocol.rs:9-11: opaque identifiers are 16-128 bytes
@@ -55,7 +56,7 @@ export function isCloneProgressFrame(value: unknown): value is CloneProgressFram
     || !keys(value, ['jsonrpc', 'protocolVersion', 'method', 'sessionId', 'incarnation', 'jobId', 'sequence', 'update'])) {
     return false
   }
-  if (value.jsonrpc !== '2.0' || value.protocolVersion !== REMOTE_CLONE_PROTOCOL_VERSION || value.method !== 'clone.progress') {
+  if (value.jsonrpc !== '2.0' || value.protocolVersion !== REMOTE_PROTOCOL_VERSION || value.method !== 'clone.progress') {
     return false
   }
   if (typeof value.sessionId !== 'string' || !IDENTIFIER.test(value.sessionId)) return false

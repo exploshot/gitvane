@@ -34,8 +34,8 @@ use shared_errors::Error;
 use shared_types::provider::*;
 use shared_types::pull_request_inbox::PrInboxBucket;
 use shared_types::{
-    RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewResolution, ViewerTeamsOutcome,
-    WorkspaceReview,
+    RemoteBranchReviewUnavailableReason, ResolveRemoteBranchReviewRequest,
+    ResolveRemoteBranchReviewResolution, ViewerTeamsOutcome, WorkspaceReview,
 };
 use tauri::State;
 
@@ -1752,7 +1752,7 @@ async fn open_change_request_in_browser_impl(
 #[tauri::command]
 #[specta::specta]
 pub async fn check_start_pull_request(
-    request: shared_types::ResolveRemoteBranchReviewRequest,
+    request: ResolveRemoteBranchReviewRequest,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
 ) -> Result<(), IpcError> {
@@ -1768,7 +1768,7 @@ pub async fn check_start_pull_request(
 #[tauri::command]
 #[specta::specta]
 pub async fn start_pull_request_in_browser(
-    request: shared_types::ResolveRemoteBranchReviewRequest,
+    request: ResolveRemoteBranchReviewRequest,
     store: State<'_, Arc<store::SqlStore>>,
     provider: State<'_, Arc<ProviderService>>,
 ) -> Result<(), IpcError> {

@@ -8,6 +8,7 @@ use shared_types::{CommitIndexStatus, CommitNode, CommitRange, GraphLayoutEdge, 
 
 use crate::schema::{
     COMMIT_INDEX_BYTES as BYTES, COMMIT_INDEX_LAYOUT as LAYOUT, COMMIT_INDEX_META as META,
+    COMMIT_INDEX_PIN_COVERAGE as PIN_COVERAGE, COMMIT_INDEX_PIN_LAYOUT as PIN_LAYOUT,
     COMMIT_INDEX_POSITIONS as POSITIONS, COMMIT_INDEX_ROWS as ROWS, OLD_COMMIT_INDEX_META,
     OLD_COMMIT_INDEX_ROWS,
 };
@@ -32,6 +33,8 @@ const MAX_BATCH_BYTES: u64 = 67_108_864;
 const MAX_METADATA_BYTES: u64 = 4_096;
 const MAX_SNAPSHOT_BYTES: usize = 1_024;
 const MAX_REPOSITORY_BYTES: usize = 16_384;
+const PIN_KEY_BYTES: usize = 64;
+const PIN_ROW_KEY_BYTES: usize = PIN_KEY_BYTES + 8;
 
 fn failure(error: impl Display) -> Error {
     Error::Store {
@@ -87,6 +90,26 @@ fn require_snapshot(status: &CommitIndexStatus, snapshot: &str) -> Result<(), Er
     Ok(())
 }
 
+fn pin_key(snapshot: &str, pin: &str) -> Result<[u8; PIN_KEY_BYTES], Error> {
+    validate_snapshot(snapshot)?;
+    if !matches!(pin.len(), 40 | 64)
+        || !pin.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(failure("invalid pinned commit SHA"));
+    }
+    let mut key = [0; PIN_KEY_BYTES];
+    key[..32].copy_from_slice(&Sha256::digest(snapshot.as_bytes()));
+    key[32..].copy_from_slice(&Sha256::digest(pin.as_bytes()));
+    Ok(key)
+}
+
+fn pin_row_key(pin: &[u8; PIN_KEY_BYTES], ordinal: u64) -> [u8; PIN_ROW_KEY_BYTES] {
+    let mut key = [0; PIN_ROW_KEY_BYTES];
+    key[..PIN_KEY_BYTES].copy_from_slice(pin);
+    key[PIN_KEY_BYTES..].copy_from_slice(&ordinal.to_be_bytes());
+    key
+}
+
 pub fn begin_commit_index(
     db: &Database,
     repo_id: &str,
@@ -120,6 +143,8 @@ where
         write.delete_table(OLD_COMMIT_INDEX_META).map_err(failure)?;
         write.open_table(ROWS).map_err(failure)?;
         write.open_table(LAYOUT).map_err(failure)?;
+        write.open_table(PIN_LAYOUT).map_err(failure)?;
+        write.open_table(PIN_COVERAGE).map_err(failure)?;
         let mut budgets = write.open_table(BYTES).map_err(failure)?;
         let mut positions = write.open_table(POSITIONS).map_err(failure)?;
         let mut metadata = write.open_table(META).map_err(failure)?;
@@ -323,6 +348,191 @@ pub fn append_indexed_commits(
     Ok(status)
 }
 
+pub fn append_pinned_layout(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    pin: &str,
+    start: u64,
+    layouts: &[GraphLayoutRow],
+    resolved_edges: &[(u64, GraphLayoutEdge)],
+) -> Result<u64, Error> {
+    let key = key(repo_id)?;
+    let pin = pin_key(snapshot, pin)?;
+    if layouts.is_empty() || layouts.len() > COMMIT_INDEX_MAX_CHUNK {
+        return Err(failure("pinned layout chunk size is invalid"));
+    }
+    let end = start
+        .checked_add(layouts.len() as u64)
+        .ok_or_else(|| failure("pinned layout ordinal overflow"))?;
+    let mut encoded = Vec::with_capacity(layouts.len());
+    let mut projected = 0_u64;
+    for (offset, row) in layouts.iter().enumerate() {
+        if row.row as u64 != start + offset as u64 {
+            return Err(failure("pinned layout row is out of order"));
+        }
+        let bytes = encode(row, MAX_NODE_BYTES)?;
+        projected = projected
+            .checked_add(bytes.len() as u64)
+            .ok_or_else(|| failure("pinned layout byte projection overflow"))?;
+        encoded.push(bytes);
+    }
+    for (_, edge) in resolved_edges {
+        projected = projected
+            .checked_add(encode(edge, MAX_NODE_BYTES)?.len() as u64)
+            .ok_or_else(|| failure("pinned layout byte projection overflow"))?;
+    }
+    if projected > MAX_BATCH_BYTES {
+        return Err(failure("pinned layout chunk exceeds byte budget"));
+    }
+    make_room_for_append(db, &key, snapshot, projected)?;
+    let write = db.begin_write().map_err(failure)?;
+    {
+        let metadata = write.open_table(META).map_err(failure)?;
+        let status: CommitIndexStatus = decode(
+            metadata
+                .get(key.as_slice())
+                .map_err(failure)?
+                .ok_or_else(|| failure("commit index has not begun"))?
+                .value(),
+            MAX_METADATA_BYTES,
+        )?;
+        require_snapshot(&status, snapshot)?;
+        if end > status.indexed_count {
+            return Err(failure("pinned layout exceeds indexed rows"));
+        }
+        let mut coverage = write.open_table(PIN_COVERAGE).map_err(failure)?;
+        let covered = coverage
+            .get((key.as_slice(), pin.as_slice()))
+            .map_err(failure)?
+            .map_or(0, |value| value.value());
+        if covered != start {
+            return Err(failure("pinned layout append is out of order"));
+        }
+        let rows = write.open_table(ROWS).map_err(failure)?;
+        let base_layouts = write.open_table(LAYOUT).map_err(failure)?;
+        let mut layouts_table = write.open_table(PIN_LAYOUT).map_err(failure)?;
+        let mut budgets = write.open_table(BYTES).map_err(failure)?;
+        let reserved = other_namespace_bytes(&budgets, key.as_slice())?;
+        let mut total = budgets
+            .get(key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit index byte accounting missing"))?
+            .value();
+        for (offset, bytes) in encoded.iter().enumerate() {
+            let ordinal = start + offset as u64;
+            let base_row: GraphLayoutRow = decode(
+                base_layouts
+                    .get((key.as_slice(), ordinal))
+                    .map_err(failure)?
+                    .ok_or_else(|| failure("indexed layout is missing for pinned layout"))?
+                    .value(),
+                MAX_NODE_BYTES,
+            )?;
+            if layouts[offset].sha != base_row.sha {
+                return Err(failure("pinned layout differs from indexed node"));
+            }
+            let row_key = pin_row_key(&pin, ordinal);
+            if layouts_table
+                .insert((key.as_slice(), row_key.as_slice()), bytes.as_slice())
+                .map_err(failure)?
+                .is_some()
+            {
+                return Err(failure("pinned layout row already exists"));
+            }
+            total = total
+                .checked_add(bytes.len() as u64)
+                .filter(|value| *value <= COMMIT_INDEX_MAX_BYTES)
+                .ok_or_else(|| failure("commit index namespace exceeds byte budget"))?;
+        }
+        for (child, edge) in resolved_edges {
+            if *child >= end || edge.parent_row as u64 >= end || *child >= edge.parent_row as u64 {
+                return Err(failure("pinned layout edge exceeds indexed extent"));
+            }
+            let parent_key = pin_row_key(&pin, edge.parent_row as u64);
+            let parent: GraphLayoutRow = decode(
+                layouts_table
+                    .get((key.as_slice(), parent_key.as_slice()))
+                    .map_err(failure)?
+                    .ok_or_else(|| failure("pinned layout parent is missing"))?
+                    .value(),
+                MAX_NODE_BYTES,
+            )?;
+            if parent.sha != edge.parent_sha || parent.lane != edge.parent_lane {
+                return Err(failure("pinned layout edge differs from parent"));
+            }
+            let child_key = pin_row_key(&pin, *child);
+            let old = layouts_table
+                .get((key.as_slice(), child_key.as_slice()))
+                .map_err(failure)?
+                .ok_or_else(|| failure("pinned layout child is missing"))?;
+            let mut row: GraphLayoutRow = decode(old.value(), MAX_NODE_BYTES)?;
+            let previous_bytes = old.value().len() as u64;
+            drop(old);
+            let child_node: CommitNode = decode(
+                rows.get((key.as_slice(), *child))
+                    .map_err(failure)?
+                    .ok_or_else(|| failure("pinned layout child node is missing"))?
+                    .value(),
+                MAX_NODE_BYTES,
+            )?;
+            if !child_node.parents.contains(&edge.parent_sha) {
+                return Err(failure("pinned layout edge is not a parent"));
+            }
+            row.edges.push(edge.clone());
+            row.edges.sort_by_key(|candidate| {
+                child_node.parents.iter().position(|parent| parent == &candidate.parent_sha)
+            });
+            let updated = encode(&row, MAX_NODE_BYTES)?;
+            layouts_table
+                .insert((key.as_slice(), child_key.as_slice()), updated.as_slice())
+                .map_err(failure)?;
+            total = total
+                .checked_sub(previous_bytes)
+                .and_then(|value| value.checked_add(updated.len() as u64))
+                .filter(|value| *value <= COMMIT_INDEX_MAX_BYTES)
+                .ok_or_else(|| failure("pinned layout exceeds byte budget"))?;
+        }
+        if total
+            .checked_add(reserved)
+            .ok_or_else(|| failure("commit index aggregate byte accounting overflow"))?
+            > COMMIT_INDEX_AGGREGATE_BUDGET_BYTES
+        {
+            return Err(failure("pinned layout aggregate exceeds byte budget"));
+        }
+        coverage.insert((key.as_slice(), pin.as_slice()), end).map_err(failure)?;
+        budgets.insert(key.as_slice(), total).map_err(failure)?;
+    }
+    write.commit().map_err(failure)?;
+    Ok(end)
+}
+
+pub fn get_pinned_layout_coverage(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    pin: &str,
+) -> Result<u64, Error> {
+    let key = key(repo_id)?;
+    let pin = pin_key(snapshot, pin)?;
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = read.open_table(META).map_err(failure)?;
+    let status: CommitIndexStatus = decode(
+        metadata
+            .get(key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit index has not begun"))?
+            .value(),
+        MAX_METADATA_BYTES,
+    )?;
+    require_snapshot(&status, snapshot)?;
+    let coverage = read.open_table(PIN_COVERAGE).map_err(failure)?;
+    Ok(coverage
+        .get((key.as_slice(), pin.as_slice()))
+        .map_err(failure)?
+        .map_or(0, |value| value.value()))
+}
+
 pub fn get_commit_index_status(
     db: &Database,
     repo_id: &str,
@@ -340,45 +550,6 @@ pub fn get_commit_index_status(
         .map(|value| decode(value.value(), MAX_METADATA_BYTES))
         .transpose();
     status
-}
-
-pub fn get_commit_pinned_lane(
-    db: &Database,
-    repo_id: &str,
-    snapshot: &str,
-    sha: &str,
-) -> Result<Option<usize>, Error> {
-    let key = key(repo_id)?;
-    let read = db.begin_read().map_err(failure)?;
-    let metadata = read.open_table(META).map_err(failure)?;
-    let status: CommitIndexStatus = decode(
-        metadata
-            .get(key.as_slice())
-            .map_err(failure)?
-            .ok_or_else(|| failure("commit index has not begun"))?
-            .value(),
-        MAX_METADATA_BYTES,
-    )?;
-    require_snapshot(&status, snapshot)?;
-    let positions = read.open_table(POSITIONS).map_err(failure)?;
-    let position =
-        positions.get((key.as_slice(), sha)).map_err(failure)?.map(|value| value.value());
-    let Some(position) = position.filter(|position| *position < status.indexed_count) else {
-        return Ok(None);
-    };
-    let layouts = read.open_table(LAYOUT).map_err(failure)?;
-    let row: GraphLayoutRow = decode(
-        layouts
-            .get((key.as_slice(), position))
-            .map_err(failure)?
-            .ok_or_else(|| failure("pinned commit layout is missing"))?
-            .value(),
-        MAX_NODE_BYTES,
-    )?;
-    if row.sha != sha {
-        return Err(failure("pinned commit layout differs from index"));
-    }
-    Ok(Some(row.lane))
 }
 
 pub fn get_commit_range(
@@ -472,6 +643,71 @@ pub fn get_commit_range(
         indexed_count: status.indexed_count,
         is_complete: status.is_complete,
     })
+}
+
+pub fn get_commit_range_with_pin(
+    db: &Database,
+    repo_id: &str,
+    snapshot: &str,
+    start: u64,
+    count: u32,
+    pin: &str,
+) -> Result<CommitRange, Error> {
+    let key = key(repo_id)?;
+    let pin = pin_key(snapshot, pin)?;
+    let mut range = get_commit_range(db, repo_id, snapshot, start, count)?;
+    if range.nodes.is_empty() {
+        return Ok(range);
+    }
+    let end = start
+        .checked_add(range.nodes.len() as u64)
+        .ok_or_else(|| failure("pinned range ordinal overflow"))?;
+    let read = db.begin_read().map_err(failure)?;
+    let metadata = read.open_table(META).map_err(failure)?;
+    let status: CommitIndexStatus = decode(
+        metadata
+            .get(key.as_slice())
+            .map_err(failure)?
+            .ok_or_else(|| failure("commit index has not begun"))?
+            .value(),
+        MAX_METADATA_BYTES,
+    )?;
+    require_snapshot(&status, snapshot)?;
+    let coverage = read.open_table(PIN_COVERAGE).map_err(failure)?;
+    let covered = coverage
+        .get((key.as_slice(), pin.as_slice()))
+        .map_err(failure)?
+        .map_or(0, |value| value.value());
+    if end > covered {
+        return Err(failure("pinned layout is pending"));
+    }
+    let layouts = read.open_table(PIN_LAYOUT).map_err(failure)?;
+    let mut pinned = Vec::with_capacity(range.nodes.len());
+    for (offset, node) in range.nodes.iter().enumerate() {
+        let ordinal = start + offset as u64;
+        let row_key = pin_row_key(&pin, ordinal);
+        let row: GraphLayoutRow = decode(
+            layouts
+                .get((key.as_slice(), row_key.as_slice()))
+                .map_err(failure)?
+                .ok_or_else(|| failure("pinned layout row is missing"))?
+                .value(),
+            MAX_NODE_BYTES,
+        )?;
+        if row.sha != node.sha || row.row as u64 != ordinal {
+            return Err(failure("pinned layout differs from indexed node"));
+        }
+        pinned.push(row);
+    }
+    range.layout = pinned;
+    while serde_json::to_vec(&range).map_err(failure)?.len() > MAX_RANGE_JSON_BYTES {
+        if range.nodes.len() == 1 {
+            return Err(failure("pinned commit range envelope exceeds byte budget"));
+        }
+        range.nodes.truncate(range.nodes.len() - 1);
+        range.layout.truncate(range.layout.len() - 1);
+    }
+    Ok(range)
 }
 
 pub fn finish_commit_index(
@@ -610,19 +846,19 @@ fn cleanup_commit_index_key(
     {
         let metadata = write.open_table(META).map_err(failure)?;
         let value = metadata.get(key.as_slice()).map_err(failure)?;
-        let start = if let Some(snapshot) = snapshot {
+        let (start, current_snapshot) = if let Some(snapshot) = snapshot {
             let value = value.ok_or_else(|| failure("commit index has not begun"))?;
             let status: CommitIndexStatus = decode(value.value(), MAX_METADATA_BYTES)?;
             require_snapshot(&status, snapshot)?;
             if !status.is_complete {
                 return Err(failure("cannot reclaim an incomplete history index"));
             }
-            status.indexed_count
+            (status.indexed_count, Some(Sha256::digest(snapshot.as_bytes())))
         } else {
             if value.is_some() {
                 return Err(failure("evicted history index was reopened"));
             }
-            0
+            (0, None)
         };
         let mut rows = write.open_table(ROWS).map_err(failure)?;
         let mut layouts = write.open_table(LAYOUT).map_err(failure)?;
@@ -633,7 +869,53 @@ fn cleanup_commit_index_key(
             .map(|item| item.map(|(key, _)| key.value().1))
             .collect::<std::result::Result<Vec<_>, _>>()
             .map_err(failure)?;
-        more = ordinals.len() == 256;
+        let mut pinned = write.open_table(PIN_LAYOUT).map_err(failure)?;
+        let empty: [u8; 0] = [];
+        let max_pin_row = [u8::MAX; PIN_ROW_KEY_BYTES];
+        let mut pin_keys = Vec::new();
+        if let Some(snapshot) = current_snapshot.as_ref() {
+            let mut lower = [0; PIN_ROW_KEY_BYTES];
+            lower[..32].copy_from_slice(snapshot);
+            let mut upper = [u8::MAX; PIN_ROW_KEY_BYTES];
+            upper[..32].copy_from_slice(snapshot);
+            for record in pinned
+                .range((key.as_slice(), empty.as_slice())..(key.as_slice(), lower.as_slice()))
+                .map_err(failure)?
+                .take(256)
+            {
+                let (row_key, _) = record.map_err(failure)?;
+                pin_keys
+                    .push(<[u8; PIN_ROW_KEY_BYTES]>::try_from(row_key.value().1).map_err(failure)?);
+            }
+            if pin_keys.len() < 256 {
+                for record in pinned
+                    .range(
+                        (key.as_slice(), upper.as_slice())
+                            ..=(key.as_slice(), max_pin_row.as_slice()),
+                    )
+                    .map_err(failure)?
+                    .take(256 - pin_keys.len())
+                {
+                    let (row_key, _) = record.map_err(failure)?;
+                    pin_keys.push(
+                        <[u8; PIN_ROW_KEY_BYTES]>::try_from(row_key.value().1).map_err(failure)?,
+                    );
+                }
+            }
+        } else {
+            for record in pinned
+                .range(
+                    (key.as_slice(), empty.as_slice())..=(key.as_slice(), max_pin_row.as_slice()),
+                )
+                .map_err(failure)?
+                .take(256)
+            {
+                let (row_key, _) = record.map_err(failure)?;
+                pin_keys
+                    .push(<[u8; PIN_ROW_KEY_BYTES]>::try_from(row_key.value().1).map_err(failure)?);
+            }
+        }
+        more = ordinals.len() == 256 || pin_keys.len() == 256;
         let mut positions = write.open_table(POSITIONS).map_err(failure)?;
         let mut removed = 0u64;
         for ordinal in ordinals {
@@ -656,6 +938,32 @@ fn cleanup_commit_index_key(
                 positions.remove((key.as_slice(), node.sha.as_str())).map_err(failure)?;
                 removed += node.sha.len() as u64 + 40;
             }
+        }
+        for pin_key in pin_keys {
+            let old = pinned
+                .remove((key.as_slice(), pin_key.as_slice()))
+                .map_err(failure)?
+                .ok_or_else(|| failure("pinned layout cleanup row disappeared"))?;
+            removed += old.value().len() as u64;
+        }
+        let mut coverage = write.open_table(PIN_COVERAGE).map_err(failure)?;
+        let max_pin = [u8::MAX; PIN_KEY_BYTES];
+        let coverage_keys = coverage
+            .range((key.as_slice(), empty.as_slice())..=(key.as_slice(), max_pin.as_slice()))
+            .map_err(failure)?
+            .filter_map(|record| match record {
+                Ok((row_key, _)) => {
+                    let (_, bytes) = row_key.value();
+                    let stale = current_snapshot.as_ref().is_none_or(|snapshot| {
+                        bytes.len() != PIN_KEY_BYTES || bytes[..32] != snapshot[..]
+                    });
+                    stale.then(|| <[u8; PIN_KEY_BYTES]>::try_from(bytes).map_err(failure))
+                }
+                Err(error) => Some(Err(failure(error))),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        for coverage_key in coverage_keys {
+            coverage.remove((key.as_slice(), coverage_key.as_slice())).map_err(failure)?;
         }
         let mut budgets = write.open_table(BYTES).map_err(failure)?;
         let used = budgets

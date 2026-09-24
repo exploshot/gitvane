@@ -11,6 +11,17 @@ pub struct IncrementalGraphLayout {
 }
 
 impl IncrementalGraphLayout {
+    pub fn with_pin(pin: Option<&str>) -> Self {
+        Self {
+            lanes: match pin {
+                Some(sha) => vec![Some(sha.to_owned())],
+                None => Vec::new(),
+            },
+            pending: HashMap::new(),
+            next_row: 0,
+        }
+    }
+
     pub fn push_batch(
         &mut self,
         start: u64,

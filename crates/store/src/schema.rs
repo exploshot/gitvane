@@ -200,6 +200,10 @@ pub const COMMIT_INDEX_POSITIONS: TableDefinition<(&[u8], &str), u64> =
 
 pub const COMMIT_INDEX_LAYOUT: TableDefinition<(&[u8], u64), &[u8]> =
     TableDefinition::new("commit_index_layout_v1");
+pub const COMMIT_INDEX_PIN_LAYOUT: TableDefinition<(&[u8], &[u8]), &[u8]> =
+    TableDefinition::new("commit_index_pin_layout_v1");
+pub const COMMIT_INDEX_PIN_COVERAGE: TableDefinition<(&[u8], &[u8]), u64> =
+    TableDefinition::new("commit_index_pin_coverage_v1");
 
 pub const TRACKER_CONNECTIONS_TABLE: TableDefinition<&str, &[u8]> =
     TableDefinition::new("tracker_connections_v1");

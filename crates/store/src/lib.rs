@@ -1,11 +1,12 @@
 pub mod advisory;
 mod commit_index;
 pub use commit_index::{
-    append_indexed_commits, begin_commit_index, begin_commit_index_with_checkpoint,
-    cleanup_commit_index_batch, commit_index_identity, finish_commit_index,
-    get_commit_index_status, get_commit_pinned_lane, get_commit_position, get_commit_range,
-    COMMIT_INDEX_AGGREGATE_BUDGET_BYTES, COMMIT_INDEX_MAX_BYTES, COMMIT_INDEX_MAX_CHUNK,
-    COMMIT_INDEX_MAX_NAMESPACES, COMMIT_INDEX_MAX_RANGE, COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES,
+    append_indexed_commits, append_pinned_layout, begin_commit_index,
+    begin_commit_index_with_checkpoint, cleanup_commit_index_batch, commit_index_identity,
+    finish_commit_index, get_commit_index_status, get_commit_position, get_commit_range,
+    get_commit_range_with_pin, get_pinned_layout_coverage, COMMIT_INDEX_AGGREGATE_BUDGET_BYTES,
+    COMMIT_INDEX_MAX_BYTES, COMMIT_INDEX_MAX_CHUNK, COMMIT_INDEX_MAX_NAMESPACES,
+    COMMIT_INDEX_MAX_RANGE, COMMIT_INDEX_NAMESPACE_WORKING_SET_BYTES,
 };
 
 mod account_registry;

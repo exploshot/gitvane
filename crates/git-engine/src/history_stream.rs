@@ -177,6 +177,11 @@ struct Metadata {
     expected_parents: Option<Oid>,
 }
 
+fn contains_metadata(metadata: &HashMap<Oid, Metadata>, sha: &str) -> Result<bool, Error> {
+    let oid = Oid::from_str(sha).map_err(|error| git_err(OPERATION, error))?;
+    Ok(metadata.contains_key(&oid))
+}
+
 pub fn stream_commit_history<C, E>(
     snapshot: &CommitHistorySnapshot,
     batch_size: usize,
@@ -339,10 +344,7 @@ where
             && (batch.len() == batch_size || batch_bytes + encoded_size > MAX_BATCH_BYTES)
         {
             checkpoint()?;
-            let contains = |sha: &str| -> Result<bool, Error> {
-                let oid = Oid::from_str(sha).map_err(|error| git_err(OPERATION, error))?;
-                Ok(metadata.contains_key(&oid))
-            };
+            let contains = |sha: &str| contains_metadata(&metadata, sha);
             emit(emitted, &batch, &contains)?;
             emitted =
                 emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(INVALID_ORDER))?;
@@ -365,10 +367,7 @@ where
     }
     checkpoint()?;
     if !batch.is_empty() {
-        let contains = |sha: &str| -> Result<bool, Error> {
-            let oid = Oid::from_str(sha).map_err(|error| git_err(OPERATION, error))?;
-            Ok(metadata.contains_key(&oid))
-        };
+        let contains = |sha: &str| contains_metadata(&metadata, sha);
         emit(emitted, &batch, &contains)?;
         emitted = emitted.checked_add(batch.len() as u64).ok_or_else(|| invalid(INVALID_ORDER))?;
     }

@@ -149,6 +149,67 @@ async fn local_completed(fixture: &Fixture, snapshot: &str) -> HistoryIndexStatu
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pin_change_relayouts_before_serving_any_chunk() {
+    let fixture = Fixture::build();
+    let started = fixture
+        .read(ReadOperation::CommitIndexStatus { seed_filter: None, retry_failed: false })
+        .await
+        .expect("start")
+        .into_commit_index_status()
+        .expect("status");
+    let completed = local_completed(&fixture, &started.snapshot).await;
+    assert_eq!(completed.indexed_count, COMMITS as u64);
+    let initial = fixture
+        .read(ReadOperation::CommitRange {
+            snapshot: started.snapshot.clone(),
+            start: 0,
+            count: COMMITS as u32,
+            pinned_sha: None,
+        })
+        .await
+        .expect("unpinned range")
+        .into_commit_range()
+        .expect("range");
+    assert_eq!(initial.nodes.len(), COMMITS);
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["rev-parse", "HEAD~5"])
+        .output()
+        .expect("pin query");
+    assert!(output.status.success());
+    let pin = String::from_utf8(output.stdout).expect("pin text").trim().to_owned();
+    assert_eq!(pin.len(), 40);
+    let operation = |start, count| ReadOperation::CommitRange {
+        snapshot: started.snapshot.clone(),
+        start,
+        count,
+        pinned_sha: Some(pin.clone()),
+    };
+    assert!(fixture.read(operation(0, 6)).await.is_err());
+    let deadline = Instant::now() + SETTLE;
+    let first = loop {
+        match fixture.read(operation(0, 6)).await {
+            Ok(result) => break result.into_commit_range().expect("first pinned chunk"),
+            Err(_) => {
+                assert!(Instant::now() < deadline, "pinned layout never completed");
+                tokio::time::sleep(POLL).await;
+            }
+        }
+    };
+    let second = fixture
+        .read(operation(6, 6))
+        .await
+        .expect("second pinned chunk")
+        .into_commit_range()
+        .expect("range");
+    assert_eq!(first.layout.len() + second.layout.len(), COMMITS);
+    let expected = git_engine::layout_commits(&initial.nodes, Some(&pin));
+    assert_eq!(expected.len(), COMMITS);
+    assert_eq!(first.layout.into_iter().chain(second.layout).collect::<Vec<_>>(), expected);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn indexed_ranges_survive_history_messages_above_the_old_layout_cap() {
     let fixture = Fixture::build();
     let message = fixture.path.join("large-message.txt");

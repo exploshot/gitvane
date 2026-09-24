@@ -3,11 +3,14 @@ use redb::{Database, ReadableTable, ReadableTableMetadata, TableDefinition, Tabl
 const V13: u32 = 13;
 const V14: u32 = 14;
 const GUI_CACHE_FILE: &str = "cache-gui.redb";
-const AFFECTED_TABLES: [&str; 4] = [
+const AFFECTED_TABLES: [&str; 7] = [
     "commit_index_v2",
     "commit_repo_index_meta_v2",
     "commit_index_bytes_v2",
     "commit_index_positions_v2",
+    "commit_index_layout_v1",
+    "commit_index_pin_layout_v1",
+    "commit_index_pin_coverage_v1",
 ];
 
 #[test]
@@ -46,12 +49,27 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .expect("positions")
         .insert((b"repo".as_slice(), "sha"), 0)
         .expect("position");
+    write
+        .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new(AFFECTED_TABLES[4]))
+        .expect("old layout")
+        .insert((b"repo".as_slice(), 0), b"old".as_slice())
+        .expect("old layout row");
+    write
+        .open_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new(AFFECTED_TABLES[5]))
+        .expect("pinned layout")
+        .insert((b"repo".as_slice(), b"pin".as_slice()), b"old".as_slice())
+        .expect("pinned layout row");
+    write
+        .open_table(TableDefinition::<(&[u8], &[u8]), u64>::new(AFFECTED_TABLES[6]))
+        .expect("pinned coverage")
+        .insert((b"repo".as_slice(), b"pin".as_slice()), 1)
+        .expect("pinned coverage row");
     let seeded = write
         .list_tables()
         .expect("tables")
         .filter(|table| AFFECTED_TABLES.contains(&table.name()))
         .count();
-    assert!(seeded >= 3);
+    assert!(seeded >= 4);
     assert_eq!(seeded, AFFECTED_TABLES.len());
     write.commit().expect("commit");
     drop(db);
@@ -85,6 +103,10 @@ fn v13_commit_index_cache_is_explicitly_dropped_and_rebuilt() {
         .open_table(TableDefinition::<(&[u8], u64), &[u8]>::new("commit_index_layout_v1"))
         .expect("layout table");
     assert_eq!(rebuilt.len().expect("layout rows"), 0);
+    let pinned = read
+        .open_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new("commit_index_pin_layout_v1"))
+        .expect("pinned layout table");
+    assert_eq!(pinned.len().expect("pinned layout rows"), 0);
 }
 
 fn affected_tables(db: &Database) -> usize {

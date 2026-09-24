@@ -46,6 +46,9 @@ pub enum IpcRefusal {
     ReviewRepository {
         reason: IpcReviewRepositoryRefusal,
     },
+    PullRequestStart {
+        reason: IpcPullRequestStartRefusal,
+    },
     ReviewOrderRules {
         table_source: IpcReviewOrderRuleSource,
         reason: IpcReviewOrderRulesRefusal,
@@ -909,6 +912,34 @@ pub enum IpcWorktreeRefusal {
     OccupiedByAgent,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcPullRequestStartRefusal {
+    DisconnectedAccount,
+    RemoteNotLinked,
+    UnsupportedHost,
+    MissingDefaultBranch,
+    DefaultBranch,
+    StaleRemoteBranch,
+}
+
+impl From<&shared_errors::PullRequestStartRejection> for IpcPullRequestStartRefusal {
+    fn from(reason: &shared_errors::PullRequestStartRejection) -> Self {
+        match reason {
+            shared_errors::PullRequestStartRejection::DisconnectedAccount => {
+                Self::DisconnectedAccount
+            }
+            shared_errors::PullRequestStartRejection::RemoteNotLinked => Self::RemoteNotLinked,
+            shared_errors::PullRequestStartRejection::UnsupportedHost => Self::UnsupportedHost,
+            shared_errors::PullRequestStartRejection::MissingDefaultBranch => {
+                Self::MissingDefaultBranch
+            }
+            shared_errors::PullRequestStartRejection::DefaultBranch => Self::DefaultBranch,
+            shared_errors::PullRequestStartRejection::StaleRemoteBranch => Self::StaleRemoteBranch,
+        }
+    }
+}
+
 pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
         shared_errors::Error::SavedPrView { reason } => {
@@ -940,6 +971,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::ReviewRepository { reason } => {
             Some(IpcRefusal::ReviewRepository { reason: reason.into() })
+        }
+        shared_errors::Error::PullRequestStart { reason } => {
+            Some(IpcRefusal::PullRequestStart { reason: reason.into() })
         }
         shared_errors::Error::ReviewCapture { reason } => {
             Some(IpcRefusal::ReviewCapture { reason: reason.into() })

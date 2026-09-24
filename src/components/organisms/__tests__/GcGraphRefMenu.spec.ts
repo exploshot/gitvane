@@ -1,4 +1,5 @@
 import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import GcCommitGraphRow from '@/components/molecules/GcCommitGraphRow.vue'
@@ -20,7 +21,7 @@ function panel(refs = [current, occupied, available]) {
   })
 }
 const menu = () => document.querySelector<HTMLElement>(menuSelector)
-beforeEach(() => { vi.useFakeTimers() })
+beforeEach(() => { setActivePinia(createPinia()); vi.useFakeTimers() })
 afterEach(() => { vi.useRealTimers() })
 
 describe('graph ref menu interaction', () => {

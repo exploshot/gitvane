@@ -173,6 +173,8 @@ const DEFAULT_FIXTURES: CommandFixtures = {
   pushBranch: notFixtured('pushBranch'),
   deleteRemoteBranch: notFixtured('deleteRemoteBranch'),
   openChangeRequestInBrowser: notFixtured('openChangeRequestInBrowser'),
+  checkStartPullRequest: notFixtured('checkStartPullRequest'),
+  startPullRequestInBrowser: notFixtured('startPullRequestInBrowser'),
   pullBranch: notFixtured('pullBranch'),
   getRepositoryStatus: notFixtured('getRepositoryStatus'),
   getRepositoryChangeToken: notFixtured('getRepositoryChangeToken'),

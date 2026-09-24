@@ -21,6 +21,42 @@ fn assert_mapping(error: Error, code: IpcErrorCode, family: &str, reason: &str) 
     );
 }
 
+#[test]
+fn start_pull_request_refusals_preserve_typed_wire_shape() {
+    use shared_errors::PullRequestStartRejection as Reason;
+    let cases = [
+        (Reason::DisconnectedAccount, "disconnectedAccount"),
+        (Reason::RemoteNotLinked, "remoteNotLinked"),
+        (Reason::UnsupportedHost, "unsupportedHost"),
+        (Reason::MissingDefaultBranch, "missingDefaultBranch"),
+        (Reason::DefaultBranch, "defaultBranch"),
+        (Reason::StaleRemoteBranch, "staleRemoteBranch"),
+    ];
+    let parsed =
+        syn::parse_file(include_str!("../../crates/shared-errors/src/pull_request_start.rs"))
+            .expect("valid refusal source");
+    let population = parsed
+        .items
+        .iter()
+        .find_map(|item| match item {
+            syn::Item::Enum(item) if item.ident == "PullRequestStartRejection" => {
+                Some(item.variants.len())
+            }
+            _ => None,
+        })
+        .expect("refusal enum exists");
+    assert!(population >= 5);
+    assert_eq!(cases.len(), population);
+    for (reason, wire_reason) in cases {
+        assert_mapping(
+            Error::PullRequestStart { reason },
+            IpcErrorCode::PullRequestStartRefused,
+            "pullRequestStart",
+            wire_reason,
+        );
+    }
+}
+
 fn source_variant_count(source: &str, name: &str) -> usize {
     if name == "StackRejection" {
         let count = stack_rejection_variants(source).len();

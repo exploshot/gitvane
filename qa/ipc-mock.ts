@@ -943,6 +943,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     repoPath: DEFAULT_PATH,
   }),
   open_change_request_in_browser: (): null => null,
+  check_start_pull_request: (): null => null,
+  start_pull_request_in_browser: (): null => null,
   register_window: (): null => null,
   connect: (): RemoteConnectionCatalog => ({
     schemaVersion: 0, sessionId: '', incarnation: '', daemonVersion: '', repositories: [],

@@ -6,6 +6,7 @@ const SNAPSHOT_BYTES: usize = 1024;
 const RANGE_COUNT: u32 = 5000;
 const FILTER_REFS: usize = 10_000;
 const REF_BYTES: usize = 4096;
+const REVISION_BYTES: usize = 4096;
 const SHA_LENGTHS: [usize; 2] = [40, 64];
 const REF_PREFIX: &str = "refs/";
 const INVALID_REQUEST: &str = "indexed history request is invalid";
@@ -70,6 +71,11 @@ impl ReadOperation {
             | Self::WorkingFile { .. }
             | Self::Stashes { .. }
             | Self::GraphPage { .. } => true,
+            Self::ResolveRevision { revision } => {
+                !revision.is_empty()
+                    && revision.len() <= REVISION_BYTES
+                    && !revision.chars().any(char::is_control)
+            }
         };
         if valid {
             Ok(())
@@ -110,6 +116,7 @@ impl ReadResult {
                         == value.nodes.len()
             }
             (Self::CommitPosition(_), ReadOperation::CommitPosition { .. }) => true,
+            (Self::ResolveRevision(oid), ReadOperation::ResolveRevision { .. }) => sha(oid),
             (
                 Self::Remotes(_)
                 | Self::BuildRebase(_)

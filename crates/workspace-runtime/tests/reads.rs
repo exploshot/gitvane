@@ -56,6 +56,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     let operations = vec![
         ReadOperation::CommitGraph { seed_filter: None },
         ReadOperation::Branches {},
+        ReadOperation::ResolveRevision { revision: "HEAD".into() },
         ReadOperation::Status {},
         ReadOperation::ChangeToken {},
         ReadOperation::Diff { target: target.clone() },
@@ -70,6 +71,8 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             request: GraphPageRequest { seed_filter: None, cursor: None, limit: 20 },
         },
     ];
+    let operation_count = operations.len();
+    assert!(operation_count > 0);
     let mut seen = BTreeSet::new();
     for operation in operations {
         assert!(seen.insert(operation.command_name()));
@@ -100,6 +103,9 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::Stashes(_) => panic!("unexpected operation"),
             ReadResult::CommitGraph(nodes) => assert_eq!(nodes.len(), 1),
             ReadResult::Branches(branches) => assert!(!branches.is_empty()),
+            ReadResult::ResolveRevision(oid) => {
+                assert_eq!(oid, repo.head().unwrap().target().unwrap().to_string())
+            }
             ReadResult::Status(status) => assert_eq!(status.entries.len(), 1),
             ReadResult::ChangeToken(token) => assert!(!token.is_empty()),
             ReadResult::Diff(files) => assert_eq!(files.len(), 1),
@@ -117,7 +123,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             ReadResult::GraphPage(page) => assert_eq!(page.nodes.len(), 1),
         }
     }
-    assert_eq!(seen.len(), 11);
+    assert_eq!(seen.len(), operation_count);
     let denied = execute_read(
         Arc::new(RepositoryScope::default()),
         &scheduler,

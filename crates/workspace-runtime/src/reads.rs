@@ -58,6 +58,7 @@ pub enum ReadOperation {
 
     CommitGraph { seed_filter: Option<GraphSeedFilter> },
     Branches {},
+    ResolveRevision { revision: String },
     Status {},
     ChangeToken {},
     Diff { target: DiffTarget },
@@ -94,6 +95,7 @@ pub enum ReadResult {
 
     CommitGraph(Vec<CommitNode>),
     Branches(Vec<BranchRef>),
+    ResolveRevision(String),
     Status(RepositoryStatus),
     ChangeToken(String),
     Diff(Vec<DiffFile>),
@@ -133,6 +135,7 @@ impl ReadOperation {
             Self::DestructivePreview { .. } => "preview_destructive_operation",
             Self::CommitGraph { .. } => "get_commit_graph",
             Self::Branches { .. } => "list_branches",
+            Self::ResolveRevision { .. } => "resolve_revision",
             Self::Status { .. } => "get_repository_status",
             Self::ChangeToken { .. } => "get_repository_change_token",
             Self::Diff { .. } => "get_diff",
@@ -166,6 +169,7 @@ impl ReadOperation {
             Self::DestructivePreview { .. } => GitOperationKind::Read,
             Self::CommitGraph { .. } => GitOperationKind::HeavyRead,
             Self::Branches { .. } => GitOperationKind::Read,
+            Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::Status { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
             Self::Diff { .. } => GitOperationKind::HeavyRead,
@@ -308,6 +312,7 @@ impl ReadResult {
                 | (Self::DestructivePreview(_), ReadOperation::DestructivePreview { .. })
                 | (Self::CommitGraph(_), ReadOperation::CommitGraph { .. })
                 | (Self::Branches(_), ReadOperation::Branches { .. })
+                | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::Status(_), ReadOperation::Status { .. })
                 | (Self::ChangeToken(_), ReadOperation::ChangeToken { .. })
                 | (Self::Diff(_), ReadOperation::Diff { .. })
@@ -634,6 +639,9 @@ fn dispatch_read(
             Ok(ReadResult::CommitGraph(cache.load(&snapshot)?))
         }
         ReadOperation::Branches {} => Ok(ReadResult::Branches(git_engine::list_branches(path)?)),
+        ReadOperation::ResolveRevision { revision } => {
+            git_engine::resolve_revision(path, &revision).map(ReadResult::ResolveRevision)
+        }
         ReadOperation::Status {} => {
             Ok(ReadResult::Status(git_engine::get_repository_status(path)?))
         }

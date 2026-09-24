@@ -10,6 +10,7 @@ pub mod rebase;
 pub mod remote;
 pub mod reset;
 pub mod review;
+pub mod revision;
 pub mod schema;
 pub mod stack;
 pub mod stage;

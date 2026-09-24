@@ -425,9 +425,15 @@ impl DaemonReadBinding {
             runtime.spawn(async move {
                 let mut registration = registration;
                 let result = async {
-                    match hub.start(repository.clone(), owner).await? {
-                        Some(lease) => lease.wait_until_revoked(&repository).await,
-                        None => Ok(()),
+                    loop {
+                        if repository.checkpoint().is_err() {
+                            return Ok(());
+                        }
+                        let Some(lease) = hub.start(repository.clone(), owner.clone()).await?
+                        else {
+                            return Ok(());
+                        };
+                        lease.wait_until_revoked(&repository).await?;
                     }
                 }
                 .await;

@@ -92,6 +92,26 @@ impl RemoteWatchQueue {
         Ok(())
     }
 
+    pub fn require_resync(&self, binding: &RemoteWatchBinding) -> Result<()> {
+        self.validate_binding(binding)?;
+        let mut state = self.lock()?;
+        self.validate_admission(&mut state)?;
+        if state.closed {
+            return Err(invalid("remote watch subscription is closed"));
+        }
+        state.sequence = state
+            .sequence
+            .checked_add(1)
+            .ok_or_else(|| invalid("remote watch sequence exhausted"))?;
+        let sequence = state.sequence;
+        state.events.clear();
+        state.events.push_back(RemoteInvalidation::ResyncRequired { sequence });
+        state.closed = true;
+        drop(state);
+        self.changed.notify_waiters();
+        Ok(())
+    }
+
     pub async fn next(&self, binding: &RemoteWatchBinding) -> Result<RemoteInvalidation> {
         self.validate_binding(binding)?;
         loop {

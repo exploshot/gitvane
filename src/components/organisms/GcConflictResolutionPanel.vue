@@ -17,14 +17,16 @@ import {
 } from '@/constants/conflict'
 import type { ConflictChoiceKind } from '@/constants/conflict'
 import { useConflictStore } from '@/stores/conflict'
+import type { BranchIntegrationRequest } from '@/types/generated/bindings'
 
 const props = withDefaults(defineProps<{
   repoPath: string | null
   scopeRepoPath?: string | null
   sourceWorktreePath?: string | null
+  mergeRequest?: BranchIntegrationRequest | null
   ourLabel?: string | null
   theirLabel?: string | null
-}>(), { scopeRepoPath: null, sourceWorktreePath: null, ourLabel: null, theirLabel: null })
+}>(), { scopeRepoPath: null, sourceWorktreePath: null, mergeRequest: null, ourLabel: null, theirLabel: null })
 
 const store = useConflictStore()
 const {
@@ -58,14 +60,16 @@ function mergedFor(path: string): string {
   return text === undefined ? '' : text
 }
 
-watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath] as const, ([repoPath, scopeRepoPath, sourceWorktreePath]) => {
-  if (repoPath === null) {
-    store.reset()
-    return
-  }
-  void store.loadConflicts(repoPath, null, scopeRepoPath === null || sourceWorktreePath === null
-    ? null : { repoPath: scopeRepoPath, sourceWorktreePath })
-}, { immediate: true })
+watch(() => [props.repoPath, props.scopeRepoPath, props.sourceWorktreePath, props.mergeRequest] as const,
+  ([repoPath, scopeRepoPath, sourceWorktreePath, mergeRequest]) => {
+    if (repoPath === null) {
+      store.reset()
+      return
+    }
+    const admission = scopeRepoPath === null || (sourceWorktreePath === null && mergeRequest === null)
+      ? null : { repoPath: scopeRepoPath, sourceWorktreePath, request: mergeRequest }
+    void store.loadConflicts(repoPath, null, admission)
+  }, { immediate: true })
 </script>
 
 <template>

@@ -217,16 +217,30 @@ describe('conflict store choices', () => {
 describe('conflict store submission', () => {
   it('routes a retained branch rebase conflict through the admitted repository', async () => {
     const store = useConflictStore()
-    const admission = { repoPath: REPO, sourceWorktreePath: '/repo/.worktrees/source' }
+    const admission = { repoPath: REPO, sourceWorktreePath: '/repo/.worktrees/source', request: null }
     const sequencer = '/repo/.git/branch-rebase-sequencer'
     await store.loadConflicts(sequencer, null, admission)
     expect(store.conflicts.length).toBeGreaterThan(0)
-    expect(commands.getBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, admission.sourceWorktreePath, sequencer)
+    expect(commands.getBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, admission.sourceWorktreePath, sequencer, null)
     expect(commands.getMergeConflicts).not.toHaveBeenCalled()
     resolveEverything(store)
     await expect(store.submit()).resolves.toBe(true)
-    expect(commands.resolveBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, admission.sourceWorktreePath, sequencer, expect.any(Array))
+    expect(commands.resolveBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, admission.sourceWorktreePath, sequencer, null, expect.any(Array))
     expect(commands.resolveMergeConflicts).not.toHaveBeenCalled()
+  })
+  it('routes a temporary branch merge through the admitted repository', async () => {
+    const store = useConflictStore()
+    const request = {
+      sourceRef: 'refs/heads/feature', targetRef: 'refs/heads/main',
+      expectedSourceOid: 'a'.repeat(40), expectedTargetOid: 'b'.repeat(40), operation: 'merge' as const,
+    }
+    const worktreePath = '/repo/.gitvane-integration-merged'
+    await store.loadConflicts(worktreePath, null, { repoPath: REPO, sourceWorktreePath: null, request })
+    expect(store.conflicts.length).toBeGreaterThan(0)
+    expect(commands.getBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, null, worktreePath, request)
+    resolveEverything(store)
+    await expect(store.submit()).resolves.toBe(true)
+    expect(commands.resolveBranchIntegrationConflicts).toHaveBeenCalledWith(REPO, null, worktreePath, request, expect.any(Array))
   })
   it('never reaches the backend with a partial resolution set', async () => {
     const store = await readyStore()

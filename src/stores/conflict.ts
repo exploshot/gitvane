@@ -8,11 +8,17 @@ import { CONFLICT_COPY, EMPTY_COUNT, FIRST_HUNK_INDEX, HUNK_STEP } from '@/const
 import type { ConflictChoiceKind } from '@/constants/conflict'
 import type { TabId } from '@/stores/workspace'
 import { commands } from '@/types/generated/bindings'
-import type { ConflictResolution, IpcError, MergeConflict } from '@/types/generated/bindings'
+import type { BranchIntegrationRequest, ConflictResolution, IpcError, MergeConflict } from '@/types/generated/bindings'
+
+interface ConflictAdmission {
+  repoPath: string
+  sourceWorktreePath: string | null
+  request: BranchIntegrationRequest | null
+}
 
 interface ConflictTabState {
   repoPath: string | null
-  admission: { repoPath: string; sourceWorktreePath: string } | null
+  admission: ConflictAdmission | null
   loadState: ConflictLoadState
   conflicts: MergeConflict[]
   error: IpcError | null
@@ -249,7 +255,7 @@ export const useConflictStore = defineStore('conflict', {
         : first === undefined ? null : first.path
     },
     async loadConflicts(repoPath: string, tabId: TabId | null = null,
-      admission: { repoPath: string; sourceWorktreePath: string } | null = null): Promise<void> {
+      admission: ConflictAdmission | null = null): Promise<void> {
       const scope = tabId ?? this.activeTabId
       const tab = this.resolveTab(scope)
       if (tab === null) return
@@ -273,7 +279,7 @@ export const useConflictStore = defineStore('conflict', {
       try {
         const result = admission === null
           ? await commands.getMergeConflicts(repoPath)
-          : await commands.getBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath)
+          : await commands.getBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, admission.request)
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.generation) return
         if (result.status === 'error') {
@@ -396,7 +402,7 @@ export const useConflictStore = defineStore('conflict', {
       try {
         const result = admission === null
           ? await commands.resolveMergeConflicts(repoPath, resolutions)
-          : await commands.resolveBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, resolutions)
+          : await commands.resolveBranchIntegrationConflicts(admission.repoPath, admission.sourceWorktreePath, repoPath, admission.request, resolutions)
         const live = this.resolveTab(scope)
         if (live === null || generation !== live.handles.generation || repoPath !== live.state.repoPath) return false
         if (result.status === 'error') {

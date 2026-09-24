@@ -8,7 +8,7 @@ import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import type { BranchRef } from '@/types/generated/bindings'
 
 const props = defineProps<{ label: string; tone: RefTone; branch?: BranchRef }>()
-const integration = getActivePinia() == null ? null : useBranchIntegrationStore()
+const integration = getActivePinia() === undefined ? null : useBranchIntegrationStore()
 const local = () => props.branch?.kind === 'localBranch'
 
 function start(event: DragEvent): void {
@@ -35,7 +35,7 @@ function drop(event: DragEvent): void {
   <span
     :draggable="local()"
     :data-integration-target="branch?.fullName"
-    :title="branch === undefined ? undefined : integration?.candidate(branch.fullName)?.blockedReason ?? undefined"
+    :title="branch === undefined ? undefined : integration?.targetReason(branch.fullName) ?? undefined"
     :data-valid-drop="branch !== undefined && integration?.validTarget(branch.fullName) === true"
     :data-ref-tone="tone"
     :class="[REF_TONES[tone], branch !== undefined && integration?.validTarget(branch.fullName) === true ? 'ring-2 ring-teal' : '']"

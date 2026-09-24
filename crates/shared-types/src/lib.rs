@@ -235,8 +235,8 @@ pub mod branch_integration;
 pub mod durable;
 
 pub use branch_integration::{
-    BranchIntegrationCandidate, BranchIntegrationOperation, BranchIntegrationOutcome,
-    BranchIntegrationPreview, BranchIntegrationRequest,
+    BranchIntegrationBlockReason, BranchIntegrationCandidate, BranchIntegrationOperation,
+    BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest,
 };
 
 pub use durable::{
@@ -527,7 +527,7 @@ pub struct RebaseExecution {
     pub pause: Option<RebasePause>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RebasePause {
     pub sequencer_path: String,

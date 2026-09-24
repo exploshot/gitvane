@@ -9,7 +9,12 @@ import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import type { BranchRef } from '@/types/generated/bindings'
 
-const commands = vi.hoisted(() => ({ previewBranchIntegration: vi.fn(), integrateBranches: vi.fn() }))
+const commands = vi.hoisted(() => ({
+  previewBranchIntegration: vi.fn(), integrateBranches: vi.fn(), undoBranchIntegration: vi.fn(),
+  listBranchIntegrationMovedCommits: vi.fn(),
+  continueBranchIntegrationMerge: vi.fn(), abortBranchIntegrationMerge: vi.fn(),
+  continueBranchIntegrationRebase: vi.fn(), abortBranchIntegrationRebase: vi.fn(),
+}))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
 enableAutoUnmount(afterEach)
 
@@ -23,6 +28,7 @@ function candidate(fastForward: boolean) {
   return {
     targetRef: main.fullName, targetOid: base, fastForward,
     blockedReason: null, rebaseReason: null, sourceCommitCount: 2, targetCommitCount: fastForward ? 0 : 1,
+    movedCommitIds: [feature, base],
   }
 }
 
@@ -41,7 +47,10 @@ beforeEach(() => {
   } })
   commands.integrateBranches.mockResolvedValue({ status: 'ok', data: {
     kind: 'applied', operation: 'merge', branchRef: main.fullName,
-    previousOid: base, resultOid: feature, movedCommits: 2, undoRef: `${main.fullName}@{1}`,
+    previousOid: base, resultOid: feature, movedCommits: 2, movedCommitIds: [feature, base], undoRef: `${main.fullName}@{1}`,
+  } })
+  commands.undoBranchIntegration.mockResolvedValue({ status: 'ok', data: {
+    kind: 'undone', branchRef: main.fullName, previousOid: feature, resultOid: base,
   } })
 })
 
@@ -49,7 +58,7 @@ describe('branch integration drag and drop', () => {
   it('does not highlight a checked-out target and explains a refused drop', async () => {
     commands.previewBranchIntegration.mockResolvedValue({ status: 'ok', data: {
       sourceRef: source.fullName, sourceOid: feature,
-      candidates: [{ ...candidate(false), blockedReason: 'Target is checked out in another worktree.' }],
+      candidates: [{ ...candidate(false), blockedReason: { kind: 'checkedOutElsewhere', branchRef: main.fullName, path: '/repo/other' } }],
     } })
     const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
     const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
@@ -75,6 +84,7 @@ describe('branch integration drag and drop', () => {
     expect(dialog.get('[data-integration-option="fastForward"] input').attributes('disabled')).toBeDefined()
     expect(dialog.get('[data-integration-option="fastForward"] [data-integration-disabled-reason]').text()).toContain('strict ancestor')
     expect(dialog.get('[data-integration-option="merge"] input').element).toHaveProperty('checked', true)
+    expect(dialog.get('[data-integration-moved-commits]').text()).toContain(feature)
     expect(commands.integrateBranches).not.toHaveBeenCalled()
   })
 
@@ -93,6 +103,87 @@ describe('branch integration drag and drop', () => {
     expect(commands.integrateBranches).toHaveBeenCalledWith('/repo', expect.objectContaining({ operation: 'fastForward' }))
     expect(dialog.get('[data-integration-result]').text()).toContain('2 commits moved')
     expect(dialog.get('[data-integration-undo]').text()).toContain(`${main.fullName}@{1}`)
+    expect(dialog.get('[data-integration-moved-commits]').text()).toContain(feature)
     expect(useBranchIntegrationStore().choice).toBeNull()
+    await dialog.get('[data-integration-undo-action]').trigger('click')
+    await flushPromises()
+    expect(commands.undoBranchIntegration).toHaveBeenCalledWith('/repo', main.fullName, feature, base)
+    expect(dialog.get('[data-integration-undone]').text()).toContain(main.fullName)
+  })
+  it('highlights only rebase-ready targets when the menu is off and rebase is the default', async () => {
+    useSettingsStore().settings.branchIntegration = { defaultOperation: 'rebase', showChoiceMenu: false }
+    commands.previewBranchIntegration.mockResolvedValue({ status: 'ok', data: {
+      sourceRef: source.fullName, sourceOid: feature,
+      candidates: [{ ...candidate(false), rebaseReason: { kind: 'mergeCommitReplay' } }],
+    } })
+    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
+    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
+    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await flushPromises()
+    expect(targetChip.attributes('data-valid-drop')).toBe('false')
+    expect(targetChip.attributes('title')).toContain('merge commits')
+    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    expect(commands.integrateBranches).not.toHaveBeenCalled()
+  })
+  it('loads every moved commit identity through the paginated detail command', async () => {
+    const third = 'c'.repeat(40)
+    commands.previewBranchIntegration.mockResolvedValue({ status: 'ok', data: {
+      sourceRef: source.fullName, sourceOid: feature,
+      candidates: [{ ...candidate(false), sourceCommitCount: 3, movedCommitIds: [feature] }],
+    } })
+    commands.listBranchIntegrationMovedCommits.mockResolvedValue({ status: 'ok', data: [base, third] })
+    const sourceChip = mount(GcRefChip, { props: { label: 'feature', tone: 'untracked', branch: source }, global: { plugins: [pinia] } })
+    const targetChip = mount(GcRefChip, { props: { label: 'main', tone: 'head', branch: main }, global: { plugins: [pinia] } })
+    const dialog = mount(GcBranchIntegrationDialog, { attachTo: document.body, global: { plugins: [pinia] } })
+    await sourceChip.trigger('dragstart', { dataTransfer: dragTransfer() })
+    await flushPromises()
+    await targetChip.trigger('drop', { dataTransfer: dragTransfer() })
+    await flushPromises()
+    await dialog.get('[data-integration-more-commits]').trigger('click')
+    await flushPromises()
+    expect(commands.listBranchIntegrationMovedCommits).toHaveBeenCalledWith('/repo', feature, base, 1, 256)
+    expect(dialog.get('[data-integration-moved-commits]').text()).toContain(third)
+    expect(dialog.find('[data-integration-more-commits]').exists()).toBe(false)
+  })
+  it('retains the original merge request for conflict continuation and abort', async () => {
+    const worktreePath = '/repo/.gitvane-integration-conflict'
+    commands.integrateBranches.mockResolvedValue({ status: 'ok', data: {
+      kind: 'conflicted', operation: 'merge', worktreePath, sourceWorktreePath: null,
+      paths: ['file.txt'], pause: null,
+    } })
+    commands.continueBranchIntegrationMerge.mockResolvedValue({ status: 'ok', data: {
+      kind: 'applied', operation: 'merge', branchRef: main.fullName,
+      previousOid: base, resultOid: feature, movedCommits: 2, movedCommitIds: [feature, base], undoRef: `${main.fullName}@{1}`,
+    } })
+    const integration = useBranchIntegrationStore()
+    await integration.start(source)
+    await integration.drop(main.fullName)
+    await integration.run('merge')
+    expect(integration.mergeRequest?.targetRef).toBe(main.fullName)
+    integration.dismiss()
+    await expect(integration.continueMerge()).resolves.toBe(true)
+    expect(commands.continueBranchIntegrationMerge).toHaveBeenCalledWith('/repo', worktreePath,
+      expect.objectContaining({ sourceRef: source.fullName, targetRef: main.fullName, operation: 'merge' }))
+    expect(integration.outcome?.kind).toBe('applied')
+    expect(integration.mergeRequest).toBeNull()
+  })
+  it('aborts a paused branch rebase through its retained worktree command', async () => {
+    const sourceWorktreePath = '/repo/.gitvane-integration-rebase'
+    const pause = { sequencerPath: '/repo/.gitvane-integration-rebase/.git/rebase', editCommitOid: feature, nextStepIndex: 1 }
+    commands.integrateBranches.mockResolvedValue({ status: 'ok', data: {
+      kind: 'conflicted', operation: 'rebase', worktreePath: pause.sequencerPath,
+      sourceWorktreePath, paths: ['file.txt'], pause,
+    } })
+    commands.abortBranchIntegrationRebase.mockResolvedValue({ status: 'ok', data: null })
+    const integration = useBranchIntegrationStore()
+    await integration.start(source)
+    await integration.drop(main.fullName)
+    await integration.run('rebase')
+    integration.dismiss()
+    expect(integration.rebasePause).toEqual(pause)
+    await expect(integration.abortRebase()).resolves.toBe(true)
+    expect(commands.abortBranchIntegrationRebase).toHaveBeenCalledWith('/repo', sourceWorktreePath,
+      expect.objectContaining({ sourceRef: source.fullName, targetRef: main.fullName, operation: 'rebase' }), pause)
+    expect(integration.rebaseRequest).toBeNull()
   })
 })

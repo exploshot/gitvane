@@ -7,15 +7,28 @@ pub enum BranchIntegrationOperation {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum BranchIntegrationBlockReason {
+    InvalidPair,
+    Empty,
+    CheckedOutElsewhere { branch_ref: String, path: String },
+    DirtyTarget { path: String },
+    DirtySource { path: String },
+    MergeCommitReplay,
+    RebaseCommitLimit,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchIntegrationCandidate {
     pub target_ref: String,
     pub target_oid: String,
     pub fast_forward: bool,
-    pub blocked_reason: Option<String>,
-    pub rebase_reason: Option<String>,
+    pub blocked_reason: Option<BranchIntegrationBlockReason>,
+    pub rebase_reason: Option<BranchIntegrationBlockReason>,
     pub source_commit_count: u32,
     pub target_commit_count: u32,
+    pub moved_commit_ids: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -45,12 +58,19 @@ pub enum BranchIntegrationOutcome {
         previous_oid: String,
         result_oid: String,
         moved_commits: u32,
+        moved_commit_ids: Vec<String>,
         undo_ref: String,
     },
     Conflicted {
         operation: BranchIntegrationOperation,
         worktree_path: String,
         source_worktree_path: Option<String>,
+        pause: Option<crate::RebasePause>,
         paths: Vec<String>,
+    },
+    Undone {
+        branch_ref: String,
+        previous_oid: String,
+        result_oid: String,
     },
 }

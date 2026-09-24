@@ -119,9 +119,9 @@ function worktreeValid(name: string | null): boolean {
   const branch = worktreeBranch(name)
   return branch !== null && integration.validTarget(branch.fullName)
 }
-function worktreeCandidate(name: string | null) {
+function worktreeReason(name: string | null): string | null {
   const branch = worktreeBranch(name)
-  return branch === null ? null : integration.candidate(branch.fullName)
+  return branch === null ? null : integration.targetReason(branch.fullName)
 }
 function startWorktreeDrag(event: DragEvent, name: string | null): void {
   const branch = worktreeBranch(name)
@@ -411,7 +411,7 @@ watch(() => props.managingWorktrees, (managing) => { if (managing) treesOpen.val
             <p v-else-if="trees.length === 0" class="px-gc-12 py-gc-6 text-gc-11 text-tx3">{{ REPOSITORY_COPY.noWorktrees }}</p>
             <GcContextMenu v-for="tree in trees" :key="tree.row.worktree.path" :actions="worktreeContextActions(tree)" @select="chooseWorktreeAction($event, tree.row)">
               <div data-ui="explorer-worktree" class="border-b border-bd px-gc-4 py-gc-5"
-                :title="worktreeCandidate(tree.row.worktree.branchName)?.blockedReason ?? undefined"
+                :title="worktreeReason(tree.row.worktree.branchName) ?? undefined"
                 :draggable="worktreeBranch(tree.row.worktree.branchName) !== null"
                 :data-valid-drop="worktreeValid(tree.row.worktree.branchName)"
                 :class="worktreeValid(tree.row.worktree.branchName) ? 'ring-2 ring-teal' : ''"

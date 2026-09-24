@@ -82,7 +82,7 @@ watch(repoPath, () => { integrationConflictPath.value = null; integrationConflic
 async function inspectIntegrationConflicts(path: string, sourceWorktreePath: string | null): Promise<void> {
   const parent = repoPath.value
   if (parent === null) return
-  if (sourceWorktreePath !== null) {
+  if (sourceWorktreePath !== null || branchIntegration.mergeRequest !== null) {
     integrationConflictPath.value = path
     integrationConflictSourcePath.value = sourceWorktreePath
   } else if (path !== parent && repository.worktreeRows.some(row => row.worktree.path === path)) {
@@ -98,13 +98,40 @@ async function inspectIntegrationConflicts(path: string, sourceWorktreePath: str
 }
 async function continueIntegrationRebase(): Promise<void> {
   const parent = repoPath.value
-  const source = integrationConflictSourcePath.value
-  if (parent === null || source === null) return
-  if (source !== parent) {
-    const failure = await navigation.openWorktree(parent, source)
-    if (failure !== null) { branchIntegration.error = failure.message; return }
+  if (parent === null) return
+  const outcome = await branchIntegration.continueRebase()
+  if (outcome === null) return
+  if (outcome.kind === 'conflicted') {
+    integrationConflictPath.value = outcome.worktreePath
+    integrationConflictSourcePath.value = outcome.sourceWorktreePath
+    if (outcome.sourceWorktreePath !== null) {
+      await integrationConflicts.loadConflicts(outcome.worktreePath, null,
+        { repoPath: parent, sourceWorktreePath: outcome.sourceWorktreePath, request: null })
+    }
+    branchIntegration.dismiss()
+    return
   }
-  shell.navigate({ view: 'repository', surface: 'rebase' })
+  integrationConflictPath.value = null
+  integrationConflictSourcePath.value = null
+  shell.navigate({ view: 'repository', surface: 'graph' })
+}
+async function abortIntegrationRebase(): Promise<void> {
+  if (!await branchIntegration.abortRebase()) return
+  integrationConflictPath.value = null
+  integrationConflictSourcePath.value = null
+  shell.navigate({ view: 'repository', surface: 'graph' })
+}
+async function continueIntegrationMerge(): Promise<void> {
+  if (!await branchIntegration.continueMerge()) return
+  integrationConflictPath.value = null
+  integrationConflictSourcePath.value = null
+  shell.navigate({ view: 'repository', surface: 'graph' })
+}
+async function abortIntegrationMerge(): Promise<void> {
+  if (!await branchIntegration.abortMerge()) return
+  integrationConflictPath.value = null
+  integrationConflictSourcePath.value = null
+  shell.navigate({ view: 'repository', surface: 'graph' })
 }
 const inspection = useWorktreeInspection()
 const { path: inspectionPath, operationPath: inspectionOperationPath, comparison: inspectionComparison, entries: inspectionFiles,
@@ -802,12 +829,30 @@ watch(tab, async value => {
       </div>
       <GcRepositoryPullRequestsPanel v-else-if="surface === 'pullRequests'" :repo-path="repoPath" />
       <GcStackPanel v-else-if="surface === 'stacks'" :repo-path="repoPath" />
-      <template v-else>
-        <button v-if="integrationConflictSourcePath !== null" type="button" class="gc-settings-button" data-integration-continue-rebase
-          :disabled="integrationConflicts.loadState !== 'ready' || integrationConflicts.conflicts.length > 0" @click="continueIntegrationRebase">{{ BRANCH_INTEGRATION_COPY.continueRebase }}</button>
-        <GcConflictResolutionPanel :repo-path="integrationConflictPath ?? repoPath" :scope-repo-path="integrationConflictSourcePath === null ? null : repoPath"
-          :source-worktree-path="integrationConflictSourcePath" :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
-      </template>
+      <div v-else class="flex min-h-0 min-w-0 flex-1 flex-col">
+        <div v-if="branchIntegration.mergeRequest !== null" class="flex shrink-0 items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
+          <span class="text-gc-12 text-tx2">{{ BRANCH_INTEGRATION_COPY.mergeResolution }}</span>
+          <button type="button" class="gc-settings-button" data-integration-continue-merge
+            :disabled="branchIntegration.pending || integrationConflicts.loadState !== 'ready' || integrationConflicts.conflicts.length > 0"
+            @click="continueIntegrationMerge">{{ BRANCH_INTEGRATION_COPY.continueMerge }}</button>
+          <button type="button" class="gc-settings-button" data-integration-abort-merge :disabled="branchIntegration.pending"
+            @click="abortIntegrationMerge">{{ BRANCH_INTEGRATION_COPY.abortMerge }}</button>
+          <span v-if="branchIntegration.error" role="alert" class="text-gc-12 text-red">{{ branchIntegration.error }}</span>
+        </div>
+        <div v-else-if="branchIntegration.rebaseRequest !== null" class="flex shrink-0 items-center gap-gc-8 border-b border-bd bg-panel px-gc-12 py-gc-8">
+          <span class="text-gc-12 text-tx2">{{ BRANCH_INTEGRATION_COPY.rebaseResolution }}</span>
+          <button type="button" class="gc-settings-button" data-integration-continue-rebase
+            :disabled="branchIntegration.pending || integrationConflicts.loadState !== 'ready' || integrationConflicts.conflicts.length > 0"
+            @click="continueIntegrationRebase">{{ BRANCH_INTEGRATION_COPY.continueRebase }}</button>
+          <button type="button" class="gc-settings-button" data-integration-abort-rebase :disabled="branchIntegration.pending"
+            @click="abortIntegrationRebase">{{ BRANCH_INTEGRATION_COPY.abortRebase }}</button>
+          <span v-if="branchIntegration.error" role="alert" class="text-gc-12 text-red">{{ branchIntegration.error }}</span>
+        </div>
+        <GcConflictResolutionPanel :repo-path="integrationConflictPath ?? repoPath"
+          :scope-repo-path="integrationConflictSourcePath !== null || branchIntegration.mergeRequest !== null ? repoPath : null"
+          :source-worktree-path="integrationConflictSourcePath" :merge-request="branchIntegration.mergeRequest"
+          :our-label="CONFLICT_COPY.sides.ours" :their-label="CONFLICT_COPY.sides.theirs" />
+      </div>
     </div>
   </div>
 </template>

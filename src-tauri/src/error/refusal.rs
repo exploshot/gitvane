@@ -40,6 +40,9 @@ pub enum IpcRefusal {
     BranchUpstream {
         reason: IpcBranchUpstreamRefusal,
     },
+    BranchIntegration {
+        reason: IpcBranchIntegrationRefusal,
+    },
     ReviewCapture {
         reason: IpcReviewCaptureRefusal,
     },
@@ -909,6 +912,40 @@ pub enum IpcWorktreeRefusal {
     OccupiedByAgent,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub enum IpcBranchIntegrationRefusal {
+    InvalidPair,
+    Stale,
+    NonFastForward,
+    CheckedOutElsewhere,
+    DirtyTarget,
+    DirtySource,
+    Locked,
+    MergeCommitReplay,
+    Empty,
+}
+
+impl From<&shared_errors::BranchIntegrationRejection> for IpcBranchIntegrationRefusal {
+    fn from(reason: &shared_errors::BranchIntegrationRejection) -> Self {
+        match reason {
+            shared_errors::BranchIntegrationRejection::InvalidPair => Self::InvalidPair,
+            shared_errors::BranchIntegrationRejection::Stale { .. } => Self::Stale,
+            shared_errors::BranchIntegrationRejection::NonFastForward { .. } => {
+                Self::NonFastForward
+            }
+            shared_errors::BranchIntegrationRejection::CheckedOutElsewhere { .. } => {
+                Self::CheckedOutElsewhere
+            }
+            shared_errors::BranchIntegrationRejection::DirtyTarget { .. } => Self::DirtyTarget,
+            shared_errors::BranchIntegrationRejection::DirtySource { .. } => Self::DirtySource,
+            shared_errors::BranchIntegrationRejection::Locked { .. } => Self::Locked,
+            shared_errors::BranchIntegrationRejection::MergeCommitReplay => Self::MergeCommitReplay,
+            shared_errors::BranchIntegrationRejection::Empty => Self::Empty,
+        }
+    }
+}
+
 pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
     match error {
         shared_errors::Error::SavedPrView { reason } => {
@@ -969,6 +1006,9 @@ pub(super) fn refusal(error: &shared_errors::Error) -> Option<IpcRefusal> {
         }
         shared_errors::Error::BranchUpstreamRefused { reason, .. } => {
             Some(IpcRefusal::BranchUpstream { reason: reason.into() })
+        }
+        shared_errors::Error::BranchIntegration { reason } => {
+            Some(IpcRefusal::BranchIntegration { reason: reason.into() })
         }
         shared_errors::Error::LeaseSettlement { .. } => None,
         _ => None,

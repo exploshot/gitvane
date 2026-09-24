@@ -1,10 +1,10 @@
 import { defineStore } from 'pinia'
 
-import { BRANCH_INTEGRATION_COPY } from '@/constants/branchIntegration'
+import { BRANCH_INTEGRATION_COMMIT_PAGE_SIZE, BRANCH_INTEGRATION_COPY, branchIntegrationReason } from '@/constants/branchIntegration'
 import { useRepositoryStore } from '@/stores/repository'
 import { useSettingsStore } from '@/stores/settings'
 import { commands } from '@/types/generated/bindings'
-import type { BranchIntegrationCandidate, BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview, BranchRef } from '@/types/generated/bindings'
+import type { BranchIntegrationCandidate, BranchIntegrationDefault, BranchIntegrationOperation, BranchIntegrationOutcome, BranchIntegrationPreview, BranchIntegrationRequest, BranchRef, RebasePause } from '@/types/generated/bindings'
 
 interface Choice {
   preview: BranchIntegrationPreview
@@ -21,9 +21,18 @@ interface BranchIntegrationState {
   error: string | null
   generation: number
   repositoryPath: string | null
+  mergeRequest: BranchIntegrationRequest | null
+  mergeWorktreePath: string | null
+  rebaseRequest: BranchIntegrationRequest | null
+  rebaseSourceWorktreePath: string | null
+  rebasePause: RebasePause | null
+  movedRequest: BranchIntegrationRequest | null
+  movedCommitIds: string[]
+  movedCommitCount: number
+  loadingCommits: boolean
 }
 
-function defaultOperation(choice: Choice, setting: 'fastForwardOrMerge' | 'merge' | 'rebase'): BranchIntegrationOperation {
+function defaultOperation(choice: Choice, setting: BranchIntegrationDefault): BranchIntegrationOperation {
   if (setting === 'rebase') return 'rebase'
   if (setting === 'merge') return 'merge'
   return choice.candidate.fastForward ? 'fastForward' : 'merge'
@@ -33,6 +42,9 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
   state: (): BranchIntegrationState => ({
     dragging: null, preview: null, choice: null, showMenu: false, outcome: null,
     pending: false, error: null, generation: 0, repositoryPath: null,
+    mergeRequest: null, mergeWorktreePath: null,
+    rebaseRequest: null, rebaseSourceWorktreePath: null, rebasePause: null,
+    movedRequest: null, movedCommitIds: [], movedCommitCount: 0, loadingCommits: false,
   }),
   getters: {
     selectedOperation(state): BranchIntegrationOperation | null {
@@ -70,36 +82,62 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
     candidate(targetRef: string): BranchIntegrationCandidate | null {
       return this.dragging === null ? null : this.preview?.candidates.find(candidate => candidate.targetRef === targetRef) ?? null
     },
+    targetReason(targetRef: string): string | null {
+      const candidate = this.candidate(targetRef)
+      if (candidate === null || this.validTarget(targetRef)) return null
+      const settings = useSettingsStore().settings.branchIntegration
+      const reason = settings.showChoiceMenu || settings.defaultOperation !== 'rebase'
+        ? candidate.blockedReason : candidate.rebaseReason
+      return reason === null ? BRANCH_INTEGRATION_COPY.targetUnavailable : branchIntegrationReason(reason)
+    },
     validTarget(targetRef: string): boolean {
       const candidate = this.candidate(targetRef)
-      return candidate !== null && candidate.blockedReason === null
+      if (candidate === null) return false
+      const settings = useSettingsStore().settings.branchIntegration
+      if (settings.showChoiceMenu) return candidate.blockedReason === null || candidate.rebaseReason === null
+      const preview = this.preview
+      if (preview === null) return false
+      const operation = defaultOperation({ candidate, preview }, settings.defaultOperation)
+      return operation === 'rebase' ? candidate.rebaseReason === null : candidate.blockedReason === null
     },
     async drop(targetRef: string): Promise<void> {
       const candidate = this.candidate(targetRef)
       const preview = this.preview
       if (candidate === null || preview === null) return
-      if (candidate.blockedReason !== null) {
-        this.error = candidate.blockedReason
+      const settings = useSettingsStore().settings.branchIntegration
+      const selected = defaultOperation({ candidate, preview }, settings.defaultOperation)
+      if (!this.validTarget(targetRef)) {
+        this.error = this.targetReason(targetRef)
         this.end()
         return
       }
       this.choice = { candidate, preview }
+      this.movedRequest = {
+        sourceRef: preview.sourceRef,
+        targetRef: candidate.targetRef,
+        expectedSourceOid: preview.sourceOid,
+        expectedTargetOid: candidate.targetOid,
+        operation: selected,
+      }
+      this.movedCommitIds = candidate.movedCommitIds
+      this.movedCommitCount = candidate.sourceCommitCount
       this.end()
-      this.showMenu = useSettingsStore().settings.branchIntegration.showChoiceMenu
+      this.showMenu = settings.showChoiceMenu
       if (!this.showMenu) {
-        await this.run(defaultOperation(this.choice, useSettingsStore().settings.branchIntegration.defaultOperation))
+        await this.run(selected)
       }
     },
-    cancel(): void { this.choice = null; this.showMenu = false },
+    cancel(): void { this.choice = null; this.showMenu = false; this.movedRequest = null },
     dismiss(): void { this.outcome = null; this.error = null },
     async run(operation: BranchIntegrationOperation): Promise<void> {
       const choice = this.choice
       const repoPath = this.repositoryPath
       const repository = useRepositoryStore()
       if (choice === null || repoPath === null || repository.repoPath !== repoPath || this.pending) return
-      const unavailable = choice.candidate.blockedReason
-        ?? (operation === 'fastForward' && !choice.candidate.fastForward ? BRANCH_INTEGRATION_COPY.fastForwardUnavailable : null)
-        ?? (operation === 'rebase' ? choice.candidate.rebaseReason : null)
+      const block = operation === 'rebase' ? choice.candidate.rebaseReason : choice.candidate.blockedReason
+      const unavailable = block === null
+        ? operation === 'fastForward' && !choice.candidate.fastForward ? BRANCH_INTEGRATION_COPY.fastForwardUnavailable : null
+        : branchIntegrationReason(block)
       if (unavailable !== null) {
         this.error = unavailable
         if (!this.showMenu) this.choice = null
@@ -107,25 +145,194 @@ export const useBranchIntegrationStore = defineStore('branchIntegration', {
       }
       this.pending = true
       this.error = null
+      const request: BranchIntegrationRequest = {
+        sourceRef: choice.preview.sourceRef,
+        targetRef: choice.candidate.targetRef,
+        expectedSourceOid: choice.preview.sourceOid,
+        expectedTargetOid: choice.candidate.targetOid,
+        operation,
+      }
       try {
-        const result = await commands.integrateBranches(repoPath, {
-          sourceRef: choice.preview.sourceRef,
-          targetRef: choice.candidate.targetRef,
-          expectedSourceOid: choice.preview.sourceOid,
-          expectedTargetOid: choice.candidate.targetOid,
-          operation,
-        })
+        const result = await commands.integrateBranches(repoPath, request)
         if (repository.repoPath !== repoPath) return
         if (result.status === 'error') this.error = `${BRANCH_INTEGRATION_COPY.operationFailed} ${result.error.message}`
         else {
           this.outcome = result.data
           this.choice = null
+          if (result.data.kind === 'applied') {
+            this.movedRequest = request
+            this.movedCommitIds = result.data.movedCommitIds
+            this.movedCommitCount = result.data.movedCommits
+          }
+          this.mergeRequest = result.data.kind === 'conflicted' && operation === 'merge' ? request : null
+          this.mergeWorktreePath = result.data.kind === 'conflicted' && operation === 'merge' ? result.data.worktreePath : null
+          this.rebaseRequest = result.data.kind === 'conflicted' && operation === 'rebase' ? request : null
+          this.rebaseSourceWorktreePath = result.data.kind === 'conflicted' && operation === 'rebase' ? result.data.sourceWorktreePath : null
+          this.rebasePause = result.data.kind === 'conflicted' && operation === 'rebase' ? result.data.pause : null
           await repository.refreshRepository()
         }
       } catch (reason: unknown) {
         this.error = `${BRANCH_INTEGRATION_COPY.operationFailed} ${reason instanceof Error ? reason.message : String(reason)}`
       } finally {
         if (!this.showMenu && this.error !== null) this.choice = null
+        this.pending = false
+      }
+    },
+    async loadMoreCommits(): Promise<void> {
+      const request = this.movedRequest
+      const repoPath = this.repositoryPath
+      if (request === null || repoPath === null || this.loadingCommits || this.movedCommitIds.length >= this.movedCommitCount
+        || useRepositoryStore().repoPath !== repoPath) return
+      this.loadingCommits = true
+      this.error = null
+      try {
+        const result = await commands.listBranchIntegrationMovedCommits(repoPath, request.expectedSourceOid,
+          request.expectedTargetOid, this.movedCommitIds.length, BRANCH_INTEGRATION_COMMIT_PAGE_SIZE)
+        if (result.status === 'error') this.error = `${BRANCH_INTEGRATION_COPY.commitListFailed} ${result.error.message}`
+        else if (result.data.length === 0) this.error = BRANCH_INTEGRATION_COPY.commitListFailed
+        else this.movedCommitIds = [...this.movedCommitIds, ...result.data]
+      } catch (reason: unknown) {
+        this.error = `${BRANCH_INTEGRATION_COPY.commitListFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+      } finally {
+        this.loadingCommits = false
+      }
+    },
+    async continueMerge(): Promise<boolean> {
+      const repoPath = this.repositoryPath
+      const worktreePath = this.mergeWorktreePath
+      const request = this.mergeRequest
+      if (repoPath === null || worktreePath === null || request === null || this.pending || useRepositoryStore().repoPath !== repoPath) return false
+      this.pending = true
+      this.error = null
+      try {
+        const result = await commands.continueBranchIntegrationMerge(repoPath, worktreePath, request)
+        if (result.status === 'error') {
+          this.error = `${BRANCH_INTEGRATION_COPY.continueFailed} ${result.error.message}`
+          return false
+        }
+        this.outcome = result.data
+        if (result.data.kind === 'applied') {
+          this.movedCommitIds = result.data.movedCommitIds
+          this.movedCommitCount = result.data.movedCommits
+        }
+        this.mergeRequest = null
+        this.mergeWorktreePath = null
+        await useRepositoryStore().refreshRepository()
+        return true
+      } catch (reason: unknown) {
+        this.error = `${BRANCH_INTEGRATION_COPY.continueFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        return false
+      } finally {
+        this.pending = false
+      }
+    },
+    async continueRebase(): Promise<BranchIntegrationOutcome | null> {
+      const repoPath = this.repositoryPath
+      const sourcePath = this.rebaseSourceWorktreePath
+      const request = this.rebaseRequest
+      const pause = this.rebasePause
+      if (repoPath === null || sourcePath === null || request === null || pause === null || this.pending
+        || useRepositoryStore().repoPath !== repoPath) return null
+      this.pending = true
+      this.error = null
+      try {
+        const result = await commands.continueBranchIntegrationRebase(repoPath, sourcePath, request, pause)
+        if (result.status === 'error') {
+          this.error = `${BRANCH_INTEGRATION_COPY.continueRebaseFailed} ${result.error.message}`
+          return null
+        }
+        this.outcome = result.data
+        if (result.data.kind === 'conflicted') {
+          this.rebasePause = result.data.pause
+          this.rebaseSourceWorktreePath = result.data.sourceWorktreePath
+        } else {
+          this.rebaseRequest = null
+          this.rebaseSourceWorktreePath = null
+          this.rebasePause = null
+          if (result.data.kind === 'applied') {
+            this.movedCommitIds = result.data.movedCommitIds
+            this.movedCommitCount = result.data.movedCommits
+          }
+        }
+        await useRepositoryStore().refreshRepository()
+        return result.data
+      } catch (reason: unknown) {
+        this.error = `${BRANCH_INTEGRATION_COPY.continueRebaseFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        return null
+      } finally {
+        this.pending = false
+      }
+    },
+    async abortRebase(): Promise<boolean> {
+      const repoPath = this.repositoryPath
+      const sourcePath = this.rebaseSourceWorktreePath
+      const request = this.rebaseRequest
+      const pause = this.rebasePause
+      if (repoPath === null || sourcePath === null || request === null || pause === null || this.pending
+        || useRepositoryStore().repoPath !== repoPath) return false
+      this.pending = true
+      this.error = null
+      try {
+        const result = await commands.abortBranchIntegrationRebase(repoPath, sourcePath, request, pause)
+        if (result.status === 'error') {
+          this.error = `${BRANCH_INTEGRATION_COPY.abortRebaseFailed} ${result.error.message}`
+          return false
+        }
+        this.rebaseRequest = null
+        this.rebaseSourceWorktreePath = null
+        this.rebasePause = null
+        this.outcome = null
+        await useRepositoryStore().refreshRepository()
+        return true
+      } catch (reason: unknown) {
+        this.error = `${BRANCH_INTEGRATION_COPY.abortRebaseFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        return false
+      } finally {
+        this.pending = false
+      }
+    },
+    async abortMerge(): Promise<boolean> {
+      const repoPath = this.repositoryPath
+      const worktreePath = this.mergeWorktreePath
+      const request = this.mergeRequest
+      if (repoPath === null || worktreePath === null || request === null || this.pending || useRepositoryStore().repoPath !== repoPath) return false
+      this.pending = true
+      this.error = null
+      try {
+        const result = await commands.abortBranchIntegrationMerge(repoPath, worktreePath, request)
+        if (result.status === 'error') {
+          this.error = `${BRANCH_INTEGRATION_COPY.abortFailed} ${result.error.message}`
+          return false
+        }
+        this.mergeRequest = null
+        this.mergeWorktreePath = null
+        this.outcome = null
+        await useRepositoryStore().refreshRepository()
+        return true
+      } catch (reason: unknown) {
+        this.error = `${BRANCH_INTEGRATION_COPY.abortFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+        return false
+      } finally {
+        this.pending = false
+      }
+    },
+    async undo(): Promise<void> {
+      const outcome = this.outcome
+      const repoPath = this.repositoryPath
+      if (outcome?.kind !== 'applied' || repoPath === null || this.pending || useRepositoryStore().repoPath !== repoPath) return
+      this.pending = true
+      this.error = null
+      try {
+        const result = await commands.undoBranchIntegration(repoPath, outcome.branchRef, outcome.resultOid, outcome.previousOid)
+        if (result.status === 'error') this.error = `${BRANCH_INTEGRATION_COPY.undoFailed} ${result.error.message}`
+        else {
+          this.outcome = result.data
+          this.movedRequest = null
+          await useRepositoryStore().refreshRepository()
+        }
+      } catch (reason: unknown) {
+        this.error = `${BRANCH_INTEGRATION_COPY.undoFailed} ${reason instanceof Error ? reason.message : String(reason)}`
+      } finally {
         this.pending = false
       }
     },

@@ -188,7 +188,7 @@ async function chooseContextAction(action: string): Promise<void> {
 <template>
   <GcContextMenu :actions="contextActions()" @open="remoteReview.open()" @close="remoteReview.close()" @select="chooseContextAction">
     <div data-ui="explorer-ref" :data-ref="branch.fullName" :data-valid-drop="integration.validTarget(branch.fullName)"
-      :title="integration.candidate(branch.fullName)?.blockedReason ?? undefined"
+      :title="integration.targetReason(branch.fullName) ?? undefined"
       :draggable="branch.kind === 'localBranch'" class="min-w-0 px-gc-4"
       :class="[compact ? 'flex h-full items-center' : '', integration.validTarget(branch.fullName) ? 'ring-2 ring-teal' : '']"
       @dragstart="startIntegration" @dragend="integration.end()" @dragover="allowIntegration" @drop="dropIntegration">

@@ -220,9 +220,15 @@ async classifyBranchHygiene(repoPath: string, baseRef: string) : Promise<Result<
 async removeBranchAndWorktree(repoPath: string, baseRef: string, request: BranchRemovalRequest) : Promise<Result<BranchRemovalOutcome, IpcError>> {
 async undoBranchRemoval(repoPath: string, branchName: string) : Promise<Result<BranchRemovalUndo, IpcError>> {
 async previewBranchIntegration(repoPath: string, sourceRef: string) : Promise<Result<BranchIntegrationPreview, IpcError>> {
+async listBranchIntegrationMovedCommits(repoPath: string, sourceOid: string, targetOid: string, offset: number, limit: number) : Promise<Result<string[], IpcError>> {
 async integrateBranches(repoPath: string, request: BranchIntegrationRequest) : Promise<Result<BranchIntegrationOutcome, IpcError>> {
-async getBranchIntegrationConflicts(repoPath: string, sourceWorktreePath: string, sequencerPath: string) : Promise<Result<MergeConflict[], IpcError>> {
-async resolveBranchIntegrationConflicts(repoPath: string, sourceWorktreePath: string, sequencerPath: string, resolutions: ConflictResolution[]) : Promise<Result<null, IpcError>> {
+async getBranchIntegrationConflicts(repoPath: string, sourceWorktreePath: string | null, worktreePath: string, request: BranchIntegrationRequest | null) : Promise<Result<MergeConflict[], IpcError>> {
+async resolveBranchIntegrationConflicts(repoPath: string, sourceWorktreePath: string | null, worktreePath: string, request: BranchIntegrationRequest | null, resolutions: ConflictResolution[]) : Promise<Result<null, IpcError>> {
+async continueBranchIntegrationMerge(repoPath: string, worktreePath: string, request: BranchIntegrationRequest) : Promise<Result<BranchIntegrationOutcome, IpcError>> {
+async abortBranchIntegrationMerge(repoPath: string, worktreePath: string, request: BranchIntegrationRequest) : Promise<Result<null, IpcError>> {
+async continueBranchIntegrationRebase(repoPath: string, sourceWorktreePath: string, request: BranchIntegrationRequest, pause: RebasePause) : Promise<Result<BranchIntegrationOutcome, IpcError>> {
+async abortBranchIntegrationRebase(repoPath: string, sourceWorktreePath: string, request: BranchIntegrationRequest, pause: RebasePause) : Promise<Result<null, IpcError>> {
+async undoBranchIntegration(repoPath: string, branchRef: string, expectedCurrentOid: string, previousOid: string) : Promise<Result<BranchIntegrationOutcome, IpcError>> {
 async analyzeDependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope) : Promise<Result<DependencyInsightReport, IpcError>> {
 async getDependencyInsight(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope, selector: DependencyInsightSelector) : Promise<Result<DependencyInsight, IpcError>> {
 async compareDependencies(target: DependencyRepositoryTarget, scope: DependencyAnalysisScope) : Promise<Result<DependencyComparison, IpcError>> {

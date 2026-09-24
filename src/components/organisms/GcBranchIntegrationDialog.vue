@@ -2,7 +2,7 @@
 import { ref, watch } from 'vue'
 
 import GcModal from '@/components/atoms/GcModal.vue'
-import { BRANCH_INTEGRATION_COPY as copy, BRANCH_INTEGRATION_OPERATIONS } from '@/constants/branchIntegration'
+import { BRANCH_INTEGRATION_COPY as copy, BRANCH_INTEGRATION_OPERATIONS, branchIntegrationReason } from '@/constants/branchIntegration'
 import { useBranchIntegrationStore } from '@/stores/branchIntegration'
 import type { BranchIntegrationOperation } from '@/types/generated/bindings'
 
@@ -11,6 +11,10 @@ const integration = useBranchIntegrationStore()
 const selected = ref<BranchIntegrationOperation>('merge')
 watch(() => integration.choice, () => {
   selected.value = integration.selectedOperation ?? 'merge'
+  if (reason(selected.value) !== null) {
+    const available = BRANCH_INTEGRATION_OPERATIONS.find(operation => reason(operation) === null)
+    if (available !== undefined) selected.value = available
+  }
 })
 
 function label(operation: BranchIntegrationOperation): string {
@@ -22,25 +26,33 @@ function label(operation: BranchIntegrationOperation): string {
 function reason(operation: BranchIntegrationOperation): string | null {
   const candidate = integration.choice?.candidate
   if (candidate === undefined) return null
-  if (candidate.blockedReason !== null) return candidate.blockedReason
+  if (operation === 'rebase') return candidate.rebaseReason === null ? null : branchIntegrationReason(candidate.rebaseReason)
+  if (candidate.blockedReason !== null) return branchIntegrationReason(candidate.blockedReason)
   if (operation === 'fastForward' && !candidate.fastForward) return copy.fastForwardUnavailable
-  if (operation === 'rebase') return candidate.rebaseReason
   return null
 }
 
 function close(): void {
   if (integration.pending) return
-  integration.cancel()
+  if (integration.choice !== null) integration.cancel()
   integration.dismiss()
 }
 </script>
 
 <template>
-  <GcModal :open="(integration.choice !== null && integration.showMenu) || integration.outcome !== null" :title="integration.choice === null
+  <GcModal :open="(integration.choice !== null && integration.showMenu) || integration.outcome !== null || integration.error !== null" :title="integration.choice === null
     ? copy.resultTitle
     : copy.title(integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)" @close="close">
     <template v-if="integration.choice !== null">
       <p data-integration-commits>{{ copy.moved(integration.choice.candidate.sourceCommitCount) }}</p>
+      <ul data-integration-moved-commits class="mt-gc-8 max-h-gc-150 overflow-y-auto font-mono text-gc-11">
+        <li v-for="oid in integration.movedCommitIds" :key="oid">{{ oid }}</li>
+      </ul>
+      <button v-if="integration.movedCommitIds.length < integration.movedCommitCount" type="button" class="gc-settings-button mt-gc-8"
+        data-integration-more-commits :disabled="integration.loadingCommits" @click="integration.loadMoreCommits()">
+        {{ integration.loadingCommits ? copy.loadingCommits : copy.loadMoreCommits }}
+        {{ copy.moreCommits(integration.movedCommitCount - integration.movedCommitIds.length) }}
+      </button>
       <div class="mt-gc-8 flex flex-col gap-gc-6" role="radiogroup" :aria-label="copy.title(integration.choice.preview.sourceRef, integration.choice.candidate.targetRef)">
         <label v-for="operation in BRANCH_INTEGRATION_OPERATIONS" :key="operation" class="gc-settings-row" :data-integration-option="operation">
           <input v-model="selected" type="radio" :value="operation" :disabled="reason(operation) !== null || integration.pending">
@@ -56,13 +68,33 @@ function close(): void {
     </template>
     <template v-else-if="integration.outcome?.kind === 'applied'">
       <p role="status" data-integration-result>{{ copy.applied(label(integration.outcome.operation), integration.outcome.movedCommits, integration.outcome.branchRef) }}</p>
-      <p class="mt-gc-8 font-mono text-gc-11" data-integration-undo>{{ copy.undo(integration.outcome.undoRef, integration.outcome.previousOid) }}</p>
+      <ul data-integration-moved-commits class="mt-gc-8 max-h-gc-150 overflow-y-auto font-mono text-gc-11">
+        <li v-for="oid in integration.movedCommitIds" :key="oid">{{ oid }}</li>
+      </ul>
+      <button v-if="integration.movedCommitIds.length < integration.movedCommitCount" type="button" class="gc-settings-button mt-gc-8"
+        data-integration-more-commits :disabled="integration.loadingCommits" @click="integration.loadMoreCommits()">
+        {{ integration.loadingCommits ? copy.loadingCommits : copy.loadMoreCommits }}
+        {{ copy.moreCommits(integration.movedCommitCount - integration.movedCommitIds.length) }}
+      </button>
+      <p class="mt-gc-8 font-mono text-gc-11" data-integration-undo>{{ copy.undoReference(integration.outcome.undoRef) }}</p>
+      <p v-if="integration.error" role="alert" class="text-red">{{ integration.error }}</p>
+      <div class="mt-gc-12 flex gap-gc-8">
+        <button type="button" class="gc-settings-button" data-integration-undo-action :disabled="integration.pending" @click="integration.undo()">{{ copy.undo }}</button>
+        <button type="button" class="gc-settings-button" :disabled="integration.pending" @click="close">{{ copy.dismiss }}</button>
+      </div>
+    </template>
+    <template v-else-if="integration.outcome?.kind === 'undone'">
+      <p role="status" data-integration-undone>{{ copy.undone(integration.outcome.branchRef) }}</p>
       <button type="button" class="gc-settings-button mt-gc-12" @click="close">{{ copy.dismiss }}</button>
     </template>
     <template v-else-if="integration.outcome?.kind === 'conflicted'">
       <p role="alert" data-integration-conflict>{{ copy.conflicted(integration.outcome.worktreePath) }}</p>
       <p v-for="path in integration.outcome.paths" :key="path" class="font-mono text-gc-11">{{ path }}</p>
       <button type="button" class="gc-settings-button mt-gc-12" @click="emit('inspectConflicts', integration.outcome.worktreePath, integration.outcome.sourceWorktreePath); close()">{{ copy.inspectConflicts }}</button>
+    </template>
+    <template v-else-if="integration.error !== null">
+      <p role="alert" class="text-red">{{ integration.error }}</p>
+      <button type="button" class="gc-settings-button mt-gc-12" @click="close">{{ copy.dismiss }}</button>
     </template>
   </GcModal>
 </template>

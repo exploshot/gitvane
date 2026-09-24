@@ -1574,9 +1574,15 @@ fn branch_integration_commands_reach_their_admitted_wrappers() {
     let universe = universe();
     let expected = [
         ("preview_branch_integration", "run_repository_identity_operation"),
+        ("list_branch_integration_moved_commits", "run_repository_identity_operation"),
         ("integrate_branches", "run_repository_stack_mutation"),
         ("get_branch_integration_conflicts", "run_repository_identity_operation"),
         ("resolve_branch_integration_conflicts", "run_repository_stack_mutation"),
+        ("continue_branch_integration_merge", "run_repository_stack_mutation"),
+        ("abort_branch_integration_merge", "run_repository_stack_mutation"),
+        ("continue_branch_integration_rebase", "run_repository_stack_mutation"),
+        ("abort_branch_integration_rebase", "run_repository_stack_mutation"),
+        ("undo_branch_integration", "run_repository_stack_mutation"),
     ];
     assert!(universe.commands.len() >= REGISTERED_COMMAND_FLOOR);
     for (name, wrapper) in expected {

@@ -13,6 +13,7 @@ const ACCOUNT_ID: &str = "unconnected-account";
 const REMOTE_ID: &str = "42";
 const BRANCH: &str = "stack/one";
 const OID: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const FORK_SOURCE_ID: &str = "99";
 
 fn classification_action() -> StackSubmissionAction {
     StackSubmissionAction::LeasePush {
@@ -691,6 +692,26 @@ fn bound_remote_selection_checks_the_push_endpoint_and_ignores_bad_siblings() {
         error,
         Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
     ));
+}
+
+#[tokio::test]
+async fn observed_state_refuses_a_binding_whose_fork_origin_disagrees_with_the_provider() {
+    let transport =
+        ScriptedProviderTransport::new(vec![repository_response(), pull_response("main")]);
+    let repositories = scripted_repositories(Arc::clone(&transport));
+    let mut fork_stack = stack();
+    let binding = fork_stack.nodes[0].provider_binding.as_mut().unwrap();
+    binding.source_repository_id = Some(FORK_SOURCE_ID.to_string());
+
+    let error = submission_observed_provider_state(&fork_stack, &repositories).await.unwrap_err();
+
+    assert!(matches!(
+        error,
+        Error::Stack { reason: StackRejection::StackSubmissionPreviewStale { .. } }
+    ));
+    let requests = transport.requests();
+    assert_eq!(requests.len(), 2);
+    assert!(requests.iter().all(|(method, _)| *method == reqwest::Method::GET));
 }
 
 #[tokio::test]

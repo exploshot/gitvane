@@ -1,5 +1,5 @@
-use super::config::{invalid, validate_issue_id, validate_prefix, ValidatedTrackerConnection};
-use crate::wire;
+use super::config::{validate_issue_id, validate_prefix, ValidatedTrackerConnection};
+use crate::wire::{self, invalid};
 use serde_json::Value;
 use shared_errors::Result;
 use shared_types::{

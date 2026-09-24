@@ -53,9 +53,16 @@ pub struct ForwardRepositoryLinkOutcome {
     deny_unknown_fields
 )]
 pub enum ReverseRepositoryLinkResolution {
-    UnconnectedHost { host: String },
-    Ambiguous { candidates: Vec<LinkedProviderRepository> },
-    Resolved { local_repository_id: String },
+    UnconnectedHost {
+        host: String,
+    },
+    Ambiguous {
+        candidates: Vec<LinkedProviderRepository>,
+    },
+    Resolved {
+        #[serde(rename = "localRepositoryId")]
+        local_repository_id: String,
+    },
     NotLocal,
 }
 

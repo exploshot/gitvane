@@ -1,3 +1,3 @@
 <template>
-  <p>{{ price + tax + fee }}</p>
+  <p>{{ price + fee }}</p>
 </template>

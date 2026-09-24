@@ -1,1 +1,1 @@
-export const total = price + tax + fee;
+export const total = price + fee;

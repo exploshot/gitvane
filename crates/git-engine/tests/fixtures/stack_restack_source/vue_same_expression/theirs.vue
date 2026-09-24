@@ -1,3 +1,3 @@
 <template>
-  <p>{{ price * tax }}</p>
+  <p>{{ price + discount }}</p>
 </template>

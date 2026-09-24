@@ -7271,6 +7271,23 @@ fn source_language_conflict_corpus_replays_through_restack() {
             fs::read_to_string(directory.join(format!("{state}.{extension}"))).unwrap()
         });
         assert!(!case.false_positive_conflict || case.line_merge_conflicts, "{name}");
+        if case.line_merge_conflicts && !case.false_positive_conflict {
+            let base_tokens: Vec<&str> = base.split_whitespace().collect();
+            let ours_tokens: Vec<&str> = ours.split_whitespace().collect();
+            let theirs_tokens: Vec<&str> = theirs.split_whitespace().collect();
+            assert_eq!(ours_tokens.len(), base_tokens.len(), "{name}");
+            assert_eq!(theirs_tokens.len(), base_tokens.len(), "{name}");
+            assert!(
+                base_tokens.iter().zip(&ours_tokens).zip(&theirs_tokens).any(
+                    |((base_token, ours_token), theirs_token)| {
+                        base_token != ours_token
+                            && base_token != theirs_token
+                            && ours_token != theirs_token
+                    }
+                ),
+                "{name}"
+            );
+        }
 
         let scenario = source_conflict_scenario(name, &case.source_file, &base, &ours, &theirs);
         let original =

@@ -181,7 +181,7 @@ fn register_remote_transport(
         daemon_artifact_base.display()
     );
     let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
-        Arc::clone(&sql_store),
+        sql_store,
         daemon_artifacts.clone(),
     ));
     manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
@@ -413,7 +413,7 @@ fn main() {
         .manage(runtime)
         .manage(std::sync::Arc::new(providers::OsCredentialSource)
             as std::sync::Arc<dyn git_engine::CredentialSource>)
-        .setup(|app| register_services(app));
+        .setup(register_services);
 
     #[cfg(all(feature = "mcp-bridge", debug_assertions))]
     let builder = match mcp::configure(builder, context.config().app.with_global_tauri) {

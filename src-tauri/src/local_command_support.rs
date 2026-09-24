@@ -23,10 +23,17 @@ pub(crate) fn repository_identity(path: &Path) -> Result<(&str, LocalRepositoryI
 }
 
 pub(crate) fn store(window: &Window) -> Result<Arc<store::SqlStore>, IpcError> {
+    store_with_reason(window, STORE_UNAVAILABLE)
+}
+
+pub(crate) fn store_with_reason(
+    window: &Window,
+    reason: &'static str,
+) -> Result<Arc<store::SqlStore>, IpcError> {
     window
         .try_state::<Arc<store::SqlStore>>()
         .map(|state| Arc::clone(state.inner()))
-        .ok_or_else(|| Error::Ipc { detail: STORE_UNAVAILABLE.to_owned() }.into())
+        .ok_or_else(|| Error::Ipc { detail: reason.to_owned() }.into())
 }
 
 pub(crate) fn unix_timestamp_secs(reason: &'static str) -> Result<i64, Error> {

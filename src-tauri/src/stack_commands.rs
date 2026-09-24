@@ -10,11 +10,12 @@ use shared_types::{
     StackProviderProjection, StackReconciliation, StackRestorePoint, StackSubmissionPreview,
     StackSubmissionPreviewRequest, StackSubmissionReceipt,
 };
-use tauri::{Manager, State};
+use tauri::State;
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::CredentialSource;
 use crate::ipc::dispatch::{self, GitOperationKind};
+use crate::local_command_support::store_with_reason;
 use crate::provider_commands::ProviderService;
 use crate::remote_connections::routing::RemoteRoute;
 use crate::remote_connections::service::RemoteConnectionService;
@@ -28,10 +29,7 @@ use crate::stack_journal::SqlStackOperationJournal;
 const STACK_STORE_UNAVAILABLE: &str = "stack SQL store is not registered with the application";
 
 fn stack_store(window: &tauri::Window) -> Result<Arc<store::SqlStore>, IpcError> {
-    window
-        .try_state::<Arc<store::SqlStore>>()
-        .map(|state| Arc::clone(state.inner()))
-        .ok_or_else(|| Error::Ipc { detail: STACK_STORE_UNAVAILABLE.to_string() }.into())
+    store_with_reason(window, STACK_STORE_UNAVAILABLE)
 }
 
 fn new_journal(

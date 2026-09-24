@@ -14,10 +14,9 @@ use crate::error::IpcError;
 use crate::ipc::dispatch::{
     run_repository_identity_operation, run_repository_mutation, GitOperationKind,
 };
-use crate::local_command_support::{store, unix_timestamp_secs};
+use crate::local_command_support::{repository_path_str, store, unix_timestamp_secs};
 use crate::stack_journal::block_on;
 
-const INVALID_REPOSITORY_PATH: &str = "local merge repository path is not UTF-8";
 const CLOCK_UNAVAILABLE: &str = "local merge projection timestamp is unavailable";
 const MERGED_PULL_REQUEST_MISSING: &str = "merged local pull request is missing";
 const MERGED_PULL_REQUEST_UNREADABLE: &str = "merged local pull request is unreadable";
@@ -76,9 +75,7 @@ fn publish_merged_projection(
     path: &std::path::Path,
     id: &LocalPullRequestId,
 ) -> Result<(), Error> {
-    let repo = path
-        .to_str()
-        .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_PATH.to_owned() })?;
+    let repo = repository_path_str(path)?;
     let engine_id = git_engine::LocalPullRequestId::parse(id.as_str())?;
     let value = match git_engine::open_local_pull_request(repo, &engine_id)? {
         git_engine::OpenLocalPullRequestOutcome::Found(value) => value,
@@ -120,9 +117,7 @@ pub async fn merge_local_pull_request(
     let gate_head_oid = request.expected_head_oid.clone();
     let gate =
         run_repository_identity_operation(repo_path.clone(), GitOperationKind::Read, move |path| {
-            let path = path
-                .to_str()
-                .ok_or_else(|| Error::Validation { reason: INVALID_REPOSITORY_PATH.to_owned() })?;
+            let path = repository_path_str(&path)?;
             Ok(merge_gate_inputs(gate_store.as_ref(), path, &gate_id, &gate_head_oid))
         })
         .await?;

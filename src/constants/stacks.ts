@@ -129,14 +129,17 @@ export const STACK_RESTORE_REFUSAL_COPY = {
 } as const satisfies Record<StackRestoreRefusal, string>
 
 export const STACK_RESTORE_POINT_REFUSAL_COPY = {
+  invalidRef: 'A saved restore ref has an invalid name and cannot be used.',
   operationUnavailable: 'The operation journal is gone, so this restore point cannot be safely replayed.',
   stackUnavailable: 'The stack was deleted, so this restore point cannot be replayed.',
   operationMismatch: 'The operation no longer matches this stack restore point.',
   operationUnfinished: 'This restack did not finish, so its restore point cannot be replayed.',
+  operationInFlight: 'Another stack operation is running; finish it before restoring.',
   stackChanged: 'The stack no longer contains every branch in this restore point.',
   pointMissing: 'A branch in this stack has no restore ref.',
   branchMissing: 'A branch in this stack no longer exists.',
   tipDiverged: 'A branch moved after this restack; restoring it would discard work.',
+  alreadyApplied: 'This restore point has already been applied.',
 } as const satisfies Record<import('@/types/generated/bindings').StackRestorePointRefusal, string>
 
 // see NGG-409: mirrored from crates/git-engine/src/stack_restack/replay.rs

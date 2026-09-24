@@ -843,14 +843,17 @@ pub struct StackRestorePointBranch {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum StackRestorePointRefusal {
+    InvalidRef,
     OperationUnavailable,
     StackUnavailable,
     OperationMismatch,
     OperationUnfinished,
+    OperationInFlight,
     StackChanged,
     PointMissing,
     BranchMissing,
     TipDiverged,
+    AlreadyApplied,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

@@ -198,6 +198,11 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             &["createdAtUnixMs: number", "updatedAtUnixMs: number", "stackId: StackId"],
             &["createdAt:", "updatedAt:"],
         ),
+        (
+            "StackRestorePointRefusal",
+            &["\"invalidRef\"", "\"operationInFlight\"", "\"alreadyApplied\""],
+            &["\"InvalidRef\"", "\"OperationInFlight\"", "\"AlreadyApplied\""],
+        ),
         // see NGG-453: the navigation view crosses IPC, so its join gate has
         // to reach the frontend under its camelCase wire name.
         (

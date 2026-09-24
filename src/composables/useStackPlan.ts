@@ -212,7 +212,8 @@ export function isStackRestorePointList(value: unknown): value is StackRestorePo
     record(point) && typeof point.operationId === 'string' &&
     (point.stackId === null || typeof point.stackId === 'string') &&
     (point.writtenAtUnixMs === null || (typeof point.writtenAtUnixMs === 'number' && Number.isFinite(point.writtenAtUnixMs))) &&
-    Array.isArray(point.branches) && point.branches.length > 0 &&
+    Array.isArray(point.branches) &&
+    (point.branches.length > 0 || (record(point.status) && point.status.kind === 'refused' && point.status.reason === 'invalidRef')) &&
     point.branches.every((branch: unknown) => record(branch) &&
       typeof branch.branchName === 'string' && isOidString(branch.targetOid)) &&
     record(point.status) && (point.status.kind === 'restorable' ||

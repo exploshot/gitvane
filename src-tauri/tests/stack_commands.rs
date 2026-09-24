@@ -18,7 +18,8 @@ use shared_types::{
     JobPhase, Stack, StackEdge, StackId, StackMembershipChoice, StackMembershipKeep,
     StackMergeDetection, StackMergeKind, StackMergeProviderHint, StackNodeOutcome,
     StackNodePreviewVerdict, StackOperationState, StackPauseReason, StackProvenance,
-    StackProviderBinding, StackSyntheticAnchorVerdict,
+    StackProviderBinding, StackRestorePointRefusal, StackRestorePointStatus,
+    StackSyntheticAnchorVerdict,
 };
 
 const TEST_IDENTITY: &str = "ngg-374-test-identity";
@@ -2097,6 +2098,55 @@ async fn completed_linear_restack(
     );
 
     (directory, store_directory, store, repo_path, stack, operation)
+}
+
+#[tokio::test]
+async fn list_stack_restore_points_maps_store_and_stack_state_with_write_time() {
+    let (directory, _store_directory, store, repo_path, stack, operation) =
+        completed_linear_restack(72).await;
+    let listed =
+        ngg::stack_commands::list_stack_restore_points_impl(store.clone(), repo_path.clone())
+            .await
+            .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].operation_id, operation.id);
+    assert_eq!(listed[0].stack_id, Some(stack.id.clone()));
+    assert_eq!(listed[0].written_at_unix_ms, Some(operation.updated_at_unix_ms));
+    assert_eq!(listed[0].status, StackRestorePointStatus::Restorable);
+
+    git(directory.path(), &["branch", "-D", BRANCH_B]);
+    let changed =
+        ngg::stack_commands::list_stack_restore_points_impl(store.clone(), repo_path.clone())
+            .await
+            .unwrap();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(
+        changed[0].status,
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackChanged }
+    );
+
+    let repository_identity =
+        git_engine::repository_identity(&repo_path).unwrap().to_str().unwrap().to_string();
+    assert!(store.delete_stack(stack.id.as_str().to_string(), repository_identity).await.unwrap());
+    let missing_stack =
+        ngg::stack_commands::list_stack_restore_points_impl(store.clone(), repo_path.clone())
+            .await
+            .unwrap();
+    assert_eq!(missing_stack.len(), 1);
+    assert_eq!(
+        missing_stack[0].status,
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackUnavailable }
+    );
+
+    let empty_directory = tempfile::tempdir().unwrap();
+    let empty_store = sql_store_fixture(empty_directory.path()).await;
+    let missing_operation =
+        ngg::stack_commands::list_stack_restore_points_impl(empty_store, repo_path).await.unwrap();
+    assert_eq!(missing_operation.len(), 1);
+    assert_eq!(
+        missing_operation[0].status,
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::OperationUnavailable }
+    );
 }
 
 #[tokio::test]

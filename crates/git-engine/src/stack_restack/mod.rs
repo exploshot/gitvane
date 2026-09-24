@@ -20,12 +20,13 @@ use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{rejected, ValidatedStack};
 
 use pause::{materialize, pause_path, resolve, Resolution};
+pub(crate) use refs::validate_operation_id;
 use refs::{
     backup_ref, base_ref, branch_ref, branch_tip, checked_out_branches, delete_backups, delete_ref,
     delete_restore_scope, move_branches, pick_ref, ref_tip, refresh_checkouts,
     refresh_stale_checkouts, require_clean_checkouts, require_no_stale_checkouts, require_tip,
     restore_point, restore_point_operation_ids, restore_ref, secondary_ref, stale_checkouts,
-    tip_mismatch, validate_operation_id, write_backups, write_restore_point, BranchMove,
+    tip_mismatch, write_backups, write_restore_point, BranchMove,
 };
 use replay::{
     drive, drive_seeded, restack_lines, Driven, Halt, HaltCause, LineOutcome, Outcome, RestackLine,
@@ -348,7 +349,7 @@ pub trait StackOperationsInFlight {
     fn in_flight_operation(&self, stack_id: &StackId) -> Result<Option<StackOperationId>, Error>;
 }
 
-fn require_consumable_restore_point(
+pub(crate) fn require_consumable_restore_point(
     validated: &ValidatedStack,
     operation: &StackOperation,
     in_flight: &dyn StackOperationsInFlight,
@@ -959,10 +960,10 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
     }
 }
 
-struct RestoreEntry {
+pub(crate) struct RestoreEntry {
     branch_name: String,
-    restored: Oid,
-    reverted: Oid,
+    pub(crate) restored: Oid,
+    pub(crate) reverted: Oid,
     restacked: Oid,
 }
 
@@ -975,7 +976,7 @@ fn stale_restore_tips(plan: &[RestoreEntry]) -> BTreeMap<&str, Oid> {
         .collect()
 }
 
-fn restore_plan(
+pub(crate) fn restore_plan(
     repository: &Repository,
     validated: &ValidatedStack,
     operation: &StackOperation,

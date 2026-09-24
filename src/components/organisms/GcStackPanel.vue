@@ -232,8 +232,8 @@ async function restorePoint(operationId: string): Promise<void> {
 }
 
 async function refreshStaleCheckout(): Promise<void> {
-  if (props.repoPath === null || operation.value === null) return
-  await stacks.refreshStaleCheckouts(props.repoPath, operation.value.id)
+  if (props.repoPath === null || state.value.restoreAttemptOperationId === null) return
+  await stacks.refreshStaleCheckouts(props.repoPath, state.value.restoreAttemptOperationId)
   confirmingCheckoutRefresh.value = false
 }
 </script>

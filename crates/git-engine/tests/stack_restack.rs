@@ -1,7 +1,8 @@
 pub mod common;
 
 use std::cell::Cell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use common::{
@@ -73,6 +74,7 @@ const SIBLING_OPERATION_ID: &str = "restack-op-2";
 const FIRST_RESTACK_OPERATION_ID: &str = "restack-op-first";
 const SECOND_RESTACK_OPERATION_ID: &str = "restack-op-second";
 const FOREIGN_OPERATION_ID: &str = "restack-op-3";
+const MALFORMED_RESTORE_OPERATION_ID: &str = "restack-malformed";
 const FOREIGN_STACK_ID: &str = "stack-two";
 const IGNORED_OPERATIONS: usize = 2;
 const RETENTION_ATTEMPTS: usize = 5;
@@ -4578,6 +4580,8 @@ fn listing_restore_points_reads_ref_targets_without_moving_branches() {
     let (scenario, operation, preview) = completed_linear_restack("restack-restore-list");
     let refs_before = restore_points(scenario.repo());
     assert!(refs_before.len() >= LINEAR_BRANCHES.len());
+    let git_dir_before = git_directory_snapshot(scenario.repo().path());
+    assert!(git_dir_before.contains_key(Path::new("HEAD")));
 
     let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
     assert_eq!(points.len(), refs_before.len() / LINEAR_BRANCHES.len());
@@ -4590,11 +4594,168 @@ fn listing_restore_points_reads_ref_targets_without_moving_branches() {
         assert_eq!(tip(scenario.repo(), branch_name), proposed(&preview, branch_name));
     }
     assert_eq!(
-        inspect_stack_restore_point(scenario.repo_path(), point, &operation, &scenario.validated)
-            .unwrap(),
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &scenario.validated,
+            &InFlight(Vec::new())
+        )
+        .unwrap(),
         StackRestorePointStatus::Restorable,
     );
     assert_eq!(restore_points(scenario.repo()), refs_before);
+    assert_eq!(git_directory_snapshot(scenario.repo().path()), git_dir_before);
+}
+
+fn git_directory_snapshot(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    fn visit(root: &Path, directory: &Path, entries: &mut BTreeMap<PathBuf, Vec<u8>>) {
+        for entry in std::fs::read_dir(directory).unwrap() {
+            let entry = entry.unwrap();
+            let path = entry.path();
+            if entry.file_type().unwrap().is_dir() {
+                visit(root, &path, entries);
+            } else {
+                entries.insert(
+                    path.strip_prefix(root).unwrap().to_path_buf(),
+                    std::fs::read(&path).unwrap(),
+                );
+            }
+        }
+    }
+    let mut entries = BTreeMap::new();
+    visit(root, root, &mut entries);
+    entries
+}
+
+#[test]
+fn listing_restore_points_refuses_a_hostile_packed_ref_without_writing_any_git_file() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-hostile-ref");
+    let packed_path = scenario.repo().path().join("packed-refs");
+    let hostile_name =
+        format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{OPERATION_ID}/../../../../tmp/x");
+    let malformed_name =
+        format!("{STACK_RESTACK_RESTORE_REF_PREFIX}{MALFORMED_RESTORE_OPERATION_ID}");
+    let line = format!(
+        "{} {hostile_name}\n{} {malformed_name}\n",
+        scenario.original(BRANCH_A),
+        scenario.original(BRANCH_A)
+    );
+    std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&packed_path)
+        .unwrap()
+        .write_all(line.as_bytes())
+        .unwrap();
+    let before = git_directory_snapshot(scenario.repo().path());
+    assert!(before.contains_key(Path::new("HEAD")));
+    let listed = list_stack_restore_point_refs(scenario.repo_path());
+    match listed {
+        Ok(points) => {
+            assert!(!points.is_empty());
+            let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+            assert!(point.invalid_ref);
+            let malformed = points
+                .iter()
+                .find(|point| point.operation_id == MALFORMED_RESTORE_OPERATION_ID)
+                .unwrap();
+            assert!(malformed.invalid_ref);
+            assert_eq!(
+                inspect_stack_restore_point(
+                    scenario.repo_path(),
+                    point,
+                    &operation,
+                    &scenario.validated,
+                    &InFlight(Vec::new())
+                )
+                .unwrap(),
+                StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::InvalidRef },
+            );
+        }
+        Err(Error::Validation { .. }) => {}
+        Err(error) => panic!("unexpected listing error: {error}"),
+    }
+    assert_eq!(git_directory_snapshot(scenario.repo().path()), before);
+}
+
+#[test]
+fn listing_restore_points_classifies_in_flight_and_already_applied() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-list-in-flight");
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!points.is_empty());
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    let mut running = operation.clone();
+    running.state = StackOperationState::Running;
+    assert_eq!(
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &scenario.validated,
+            &InFlight(vec![running])
+        )
+        .unwrap(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::OperationInFlight },
+    );
+    restore(&scenario, &scenario.validated, &operation).unwrap();
+    assert_eq!(
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &scenario.validated,
+            &InFlight(Vec::new())
+        )
+        .unwrap(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::AlreadyApplied },
+    );
+}
+
+#[test]
+fn listing_restore_points_classifies_mismatch_unfinished_and_missing_branch() {
+    let (scenario, operation, _) = completed_linear_restack("restack-restore-list-refusals");
+    let points = list_stack_restore_point_refs(scenario.repo_path()).unwrap();
+    assert!(!points.is_empty());
+    let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
+    let mut mismatched = operation.clone();
+    mismatched.id = StackOperationId::new(FOREIGN_OPERATION_ID.to_string());
+    assert_eq!(
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &mismatched,
+            &scenario.validated,
+            &InFlight(Vec::new())
+        )
+        .unwrap(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::OperationMismatch },
+    );
+    let mut unfinished = operation.clone();
+    unfinished.state = StackOperationState::Running;
+    assert_eq!(
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &unfinished,
+            &scenario.validated,
+            &InFlight(Vec::new())
+        )
+        .unwrap(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::OperationUnfinished },
+    );
+    scenario.repo().find_reference(&format!("{REF_PREFIX}{BRANCH_B}")).unwrap().delete().unwrap();
+    assert_eq!(
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &scenario.validated,
+            &InFlight(Vec::new())
+        )
+        .unwrap(),
+        StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::BranchMissing },
+    );
 }
 
 #[test]
@@ -4605,7 +4766,14 @@ fn listing_restore_points_marks_lost_stack_membership_as_refused() {
     assert!(!points.is_empty());
     let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
     assert_eq!(
-        inspect_stack_restore_point(scenario.repo_path(), point, &operation, &trimmed).unwrap(),
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &trimmed,
+            &InFlight(Vec::new())
+        )
+        .unwrap(),
         StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackChanged },
     );
     for branch_name in LINEAR_BRANCHES {
@@ -4621,8 +4789,14 @@ fn listing_restore_points_refuses_missing_ref_and_diverged_tip() {
     let point = points.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
     branch_commit(scenario.repo(), BRANCH_B, tip(scenario.repo(), BRANCH_B));
     assert_eq!(
-        inspect_stack_restore_point(scenario.repo_path(), point, &operation, &scenario.validated)
-            .unwrap(),
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &scenario.validated,
+            &InFlight(Vec::new())
+        )
+        .unwrap(),
         StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::TipDiverged },
     );
     scenario.repo().find_reference(&restore_name(BRANCH_A)).unwrap().delete().unwrap();
@@ -4630,8 +4804,14 @@ fn listing_restore_points_refuses_missing_ref_and_diverged_tip() {
     assert!(!incomplete.is_empty());
     let point = incomplete.iter().find(|point| point.operation_id == OPERATION_ID).unwrap();
     assert_eq!(
-        inspect_stack_restore_point(scenario.repo_path(), point, &operation, &scenario.validated)
-            .unwrap(),
+        inspect_stack_restore_point(
+            scenario.repo_path(),
+            point,
+            &operation,
+            &scenario.validated,
+            &InFlight(Vec::new())
+        )
+        .unwrap(),
         StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::PointMissing },
     );
 }

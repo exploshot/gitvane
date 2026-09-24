@@ -155,6 +155,7 @@ function reparentRefusal(reason: StackReparentRefusal): { status: 'error'; error
 const repoPath = '/qa/gitvane'
 const EXPECTED_RESTORE_REFUSAL_COUNT = 7
 const FOREIGN_OPERATION_ID = '00000000-0000-4000-8000-0000000000ff'
+const ALREADY_APPLIED_OPERATION_ID = '00000000-0000-4000-8000-0000000000fe'
 const EXPECTED_REPARENT_REFUSAL_COUNT = 9
 const DELETED_PARENT_BRANCH = 'feature/a'
 const REPARENTED_CHILD_BRANCH = 'feature/b'
@@ -337,16 +338,23 @@ describe('GcStackPanel', () => {
         writtenAtUnixMs: null,
         status: { kind: 'refused', reason: 'stackChanged' },
       },
+      {
+        operationId: ALREADY_APPLIED_OPERATION_ID, stackId: operation.stackId,
+        branches: [{ branchName: 'feature/d', targetOid: NODE_B_SHA }],
+        writtenAtUnixMs: operation.updatedAtUnixMs,
+        status: { kind: 'refused', reason: 'alreadyApplied' },
+      },
     ]
     mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
     mockCommands.listStackRestorePoints.mockResolvedValue(ok(points))
     const { wrapper } = panel()
     await flushPromises()
 
-    expect(points.length).toBeGreaterThan(0)
-    expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(points.length)
+    expect(wrapper.findAll('[data-stack-restore-point]')).toHaveLength(3)
     expect(wrapper.findAll('[data-stack-restore-action]')).toHaveLength(1)
-    expect(wrapper.get('[data-stack-restore-refused]').text()).toBe(STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged)
+    expect(wrapper.findAll('[data-stack-restore-refused]').map((entry) => entry.text()))
+      .toEqual([STACK_RESTORE_POINT_REFUSAL_COPY.stackChanged, STACK_RESTORE_POINT_REFUSAL_COPY.alreadyApplied])
+    expect(wrapper.text()).toContain(STACK_COPY.restorePointWritten(new Date(operation.updatedAtUnixMs).toLocaleString()))
     expect(mockCommands.restoreStackBackup).not.toHaveBeenCalled()
   })
 
@@ -369,6 +377,30 @@ describe('GcStackPanel', () => {
     await flushPromises()
     expect(mockCommands.restoreStackBackup).toHaveBeenCalledTimes(1)
     expect(mockCommands.restoreStackBackup.mock.calls[0].slice(0, 2)).toEqual([repoPath, operation.id])
+  })
+
+  it('refreshes the checkout for the listed restore point after a stale refusal', async () => {
+    const operation = stackOperationFixture()
+    const point = {
+      operationId: FOREIGN_OPERATION_ID, stackId: operation.stackId,
+      branches: [{ branchName: 'feature/b', targetOid: NODE_B_SHA }],
+      writtenAtUnixMs: operation.updatedAtUnixMs,
+      status: { kind: 'restorable' },
+    }
+    mockCommands.listStacksForRepository.mockResolvedValue(ok([]))
+    mockCommands.listStackRestorePoints.mockResolvedValue(ok([point]))
+    mockCommands.restoreStackBackup.mockResolvedValue(staleCheckoutRefusal())
+    mockCommands.refreshStackRestoreCheckouts.mockResolvedValue(ok(stackCheckoutRefreshFixture(FOREIGN_OPERATION_ID, ['feature/b'])))
+    const { wrapper } = panel()
+    await flushPromises()
+    await wrapper.get('[data-stack-restore-action]').trigger('click')
+    await wrapper.get('[data-stack-restore-confirm-action]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-stack-refresh-checkout]').trigger('click')
+    await wrapper.get('[data-stack-refresh-checkout-confirm]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.refreshStackRestoreCheckouts).toHaveBeenCalledTimes(1)
+    expect(mockCommands.refreshStackRestoreCheckouts.mock.calls[0].slice(0, 2)).toEqual([repoPath, FOREIGN_OPERATION_ID])
   })
 
   it('no push or provider write before confirm', async () => {

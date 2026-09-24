@@ -102,6 +102,7 @@ interface StackRepoState {
 
   restoreBusy: boolean
   restoreError: IpcError | null
+  restoreAttemptOperationId: string | null
   restore: StackBackupRestore | null
   restorePointLoadState: StackLoadState
   restorePointError: IpcError | null
@@ -146,7 +147,7 @@ function initialRepoState(): StackRepoState {
     submissionError: null, submissionReceipt: null,
     applyBusy: false, applyError: null,
     operation: null, operationBusy: false, operationError: null, selectedPauseBranch: null,
-    restoreBusy: false, restoreError: null, restore: null,
+    restoreBusy: false, restoreError: null, restoreAttemptOperationId: null, restore: null,
     restorePointLoadState: 'idle', restorePointError: null, restorePoints: [],
     checkoutRefreshBusy: false, checkoutRefreshError: null, checkoutRefresh: null,
     recoveryLoadState: 'idle', recoveryError: null, incompleteOperations: [], recoverableOperations: [],
@@ -549,6 +550,7 @@ export const useStacksStore = defineStore('stacks', {
         state.checkoutRefresh = null
         state.checkoutRefreshError = null
         await this.load(repoPath)
+        await this.loadRestorePoints(repoPath)
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
@@ -572,6 +574,7 @@ export const useStacksStore = defineStore('stacks', {
       if (state.restoreBusy) return false
       state.restoreBusy = true
       state.restoreError = null
+      state.restoreAttemptOperationId = operationId
       try {
         const result = await commands.restoreStackBackup(repoPath, operationId, newJobId(STACK_JOB_RESTORE_PREFIX))
         if (result.status === 'error') {
@@ -589,6 +592,7 @@ export const useStacksStore = defineStore('stacks', {
           return false
         }
         state.restore = result.data
+        state.restoreAttemptOperationId = null
         state.preview = null
         state.previewState = 'idle'
         state.checkoutRefresh = null
@@ -622,14 +626,18 @@ export const useStacksStore = defineStore('stacks', {
           state.checkoutRefreshError = malformedPayloadError()
           return false
         }
-        if (result.data.operationId !== operationId || (state.operation !== null && result.data.stackId !== state.operation.stackId)) {
+        const point = state.restorePoints.find((entry) => entry.operationId === operationId)
+        const expectedStackId = point?.stackId ?? (state.operation?.id === operationId ? state.operation.stackId : null)
+        if (result.data.operationId !== operationId || (expectedStackId !== null && result.data.stackId !== expectedStackId)) {
           state.checkoutRefreshError = malformedPayloadError()
           return false
         }
         state.checkoutRefresh = result.data
         state.restoreError = null
+        state.restoreAttemptOperationId = null
         await this.load(repoPath)
         await this.loadRecoveries(repoPath)
+        await this.loadRestorePoints(repoPath)
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {
@@ -659,6 +667,7 @@ export const useStacksStore = defineStore('stacks', {
         state.previewState = 'idle'
         await this.load(repoPath)
         await this.loadRecoveries(repoPath)
+        await this.loadRestorePoints(repoPath)
         await this.afterMutation(repoPath)
         return true
       } catch (reason: unknown) {

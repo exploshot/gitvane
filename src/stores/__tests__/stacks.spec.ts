@@ -423,6 +423,7 @@ describe('useStacksStore', () => {
 
     await store.abortOperation(repoPath, stackOperationFixture().id)
     expect(store.stateFor(repoPath).operation?.state.kind).toBe('aborted')
+    expect(mockCommands.listStackRestorePoints).toHaveBeenCalledTimes(3)
   })
 
   it('clears a preview built mid-operation once continue moves the tip', async () => {
@@ -926,6 +927,7 @@ describe('useStacksStore', () => {
     expect(await store.restoreBackup(repoPath, operation.id)).toBe(true)
     expect(store.stateFor(repoPath).restore?.restoredRefs).toHaveLength(RESTORED_BRANCHES.length)
     expect(store.stateFor(repoPath).restoreError).toBeNull()
+    expect(mockCommands.listStackRestorePoints).toHaveBeenCalledTimes(2)
   })
 
   // see NGG-426: the refresh is the way out of a half-applied restore, so it
@@ -951,10 +953,11 @@ describe('useStacksStore', () => {
     const reloadSequence: string[] = []
     vi.spyOn(store, 'load').mockImplementation(async () => { reloadSequence.push('load') })
     vi.spyOn(store, 'loadRecoveries').mockImplementation(async () => { reloadSequence.push('loadRecoveries') })
+    vi.spyOn(store, 'loadRestorePoints').mockImplementation(async () => { reloadSequence.push('loadRestorePoints') })
     vi.spyOn(store, 'afterMutation').mockImplementation(async () => { reloadSequence.push('afterMutation') })
     expect(await store.refreshStaleCheckouts(repoPath, operation.id)).toBe(true)
 
-    expect(reloadSequence).toEqual(['load', 'loadRecoveries', 'afterMutation'])
+    expect(reloadSequence).toEqual(['load', 'loadRecoveries', 'loadRestorePoints', 'afterMutation'])
     expect(store.stateFor(repoPath).checkoutRefresh?.refreshedCheckouts).toHaveLength(EXPECTED_STALE_CHECKOUT_COUNT)
     expect(store.stateFor(repoPath).checkoutRefreshError).toBeNull()
     expect(store.stateFor(repoPath).restoreError).toBeNull()

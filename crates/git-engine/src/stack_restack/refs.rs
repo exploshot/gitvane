@@ -41,7 +41,7 @@ pub(super) struct CheckedOutBranch {
     pub worktree_path: PathBuf,
 }
 
-pub(super) fn validate_operation_id(operation_id: &StackOperationId) -> Result<(), Error> {
+pub(crate) fn validate_operation_id(operation_id: &StackOperationId) -> Result<(), Error> {
     let value = operation_id.as_str();
     let well_formed = !value.is_empty()
         && value.len() <= STACK_OPERATION_ID_MAX_BYTES

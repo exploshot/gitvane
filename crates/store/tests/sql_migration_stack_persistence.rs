@@ -92,6 +92,19 @@ fn seeded_oid_hex() -> String {
     "40".repeat(20)
 }
 
+fn cascade_binding() -> StackProviderBindingDetails {
+    StackProviderBindingDetails {
+        provider: StoredProviderKind::GitHub,
+        account_id: "acct-cascade".to_string(),
+        remote_repository_id: "repo-cascade".to_string(),
+        source_repository_id: None,
+        change_request_number: 7,
+        last_seen_head_oid: seeded_oid("06"),
+        target_branch: "main".to_string(),
+        state: StoredProviderRequestState::Open,
+    }
+}
+
 #[test]
 fn upgrading_adds_the_eight_stack_tables_and_supporting_indexes() {
     let directory = scratch();
@@ -166,18 +179,6 @@ fn the_stack_edge_table_rejects_a_self_referential_edge_and_a_second_primary_par
             .expect("second non-primary parent"),
         1
     );
-}
-
-fn cascade_binding() -> StackProviderBindingDetails {
-    StackProviderBindingDetails {
-        provider: StoredProviderKind::GitHub,
-        account_id: "acct-cascade".to_string(),
-        remote_repository_id: "repo-cascade".to_string(),
-        change_request_number: 7,
-        last_seen_head_oid: seeded_oid("06"),
-        target_branch: "main".to_string(),
-        state: StoredProviderRequestState::Open,
-    }
 }
 
 #[test]
@@ -265,13 +266,14 @@ fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_rev
             .expect("import count after delete"),
         0
     );
-    assert!(store::load_stack_with_import(
-        &mut connection,
-        "stack-cascade",
-        STACK_REPOSITORY_IDENTITY
-    )
-    .expect("load after delete")
-    .is_none());
+    assert_eq!(
+        store::sql_schema::stack::table
+            .filter(store::sql_schema::stack::id.eq("stack-cascade"))
+            .count()
+            .get_result::<i64>(&mut connection)
+            .expect("stack count after delete"),
+        0
+    );
     assert_eq!(
         store::sql_schema::stack_operation::table
             .filter(store::sql_schema::stack_operation::id.eq(&operation.id))
@@ -286,6 +288,17 @@ fn deleting_a_stack_cascades_children_but_the_operation_journal_survives_and_rev
     let historical_directory = scratch();
     let mut historical = open_before_durable(historical_directory.path());
     seed_historical_stack(&mut historical, "stack-cascade", STACK_REPOSITORY_IDENTITY);
+    let binding_oid = seeded_oid("06");
+    let historical_binding = diesel::sql_query(
+        "INSERT INTO stack_provider_binding (stack_id, branch_name, provider, account_id, \
+         remote_repository_id, change_request_number, last_seen_head_oid, target_branch, state) \
+         VALUES ('stack-cascade', 'feature', 'github', 'acct-cascade', 'repo-cascade', 7, ?, \
+         'main', 'open')",
+    )
+    .bind::<diesel::sql_types::Text, _>(binding_oid.as_str())
+    .execute(&mut historical)
+    .expect("historical binding written");
+    assert_eq!(historical_binding, 1);
     let journaled = diesel::sql_query(HISTORICAL_OPERATION_INSERT)
         .bind::<diesel::sql_types::Text, _>(operation.id.as_str())
         .bind::<diesel::sql_types::Text, _>("stack-cascade")

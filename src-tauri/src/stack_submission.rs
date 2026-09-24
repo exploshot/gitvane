@@ -4,7 +4,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use git_engine::StackOperationJournal;
 use providers::contract::capability::CapabilityOutcome;
-use providers::contract::dto::{ChangeRequestState, StackPullRequestState, WriteOutcome};
+use providers::contract::dto::{
+    BranchAnchor, ChangeRequestState, StackPullRequestState, WriteOutcome,
+};
 use providers::contract::identity::{RemoteRepositoryId, RepositoryIdentity, RepositoryLocator};
 use shared_errors::{DispatchPhase, Error, StackRejection};
 use shared_types::provider::ProviderRequestState;
@@ -55,6 +57,12 @@ fn rejected(reason: StackRejection) -> Error {
 fn stale(stack: &Stack) -> Error {
     rejected(StackRejection::StackSubmissionPreviewStale {
         stack_id: stack.id.as_str().to_string(),
+    })
+}
+
+fn observed_source_matches(binding: &StackProviderBinding, source: &BranchAnchor) -> bool {
+    binding.source_repository_id.as_deref().is_none_or(|expected| {
+        source.repository_id.as_ref().is_some_and(|observed| observed.as_str() == expected)
     })
 }
 
@@ -249,6 +257,7 @@ async fn submission_observed_provider_state(
             || request.head_oid != binding.last_seen_head_oid
             || request.source.ref_name != node.branch_name
             || provider_request_state(request.state) != binding.state
+            || !observed_source_matches(binding, &request.source)
         {
             return Err(stale(stack));
         }

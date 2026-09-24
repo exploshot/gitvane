@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import GcRemoteConnectDialog from '@/components/organisms/GcRemoteConnectDialog.vue'
 import { REMOTE_CONNECT_COPY, REMOTE_CONNECT_FAILURE_COPY, REMOTE_CONNECT_PORT } from '@/constants/remoteConnect'
+import { REMOTE_CLONE_PROTOCOL_VERSION } from '@/constants/remoteClone'
 import { REMOTE_CONSENT_COPY } from '@/constants/remoteDeploymentConsent'
 import { useRemoteConnectionsStore } from '@/stores/remoteConnections'
 import { expectNoClippingAncestor } from '@/tests/harness/invariants'
@@ -425,7 +426,7 @@ describe('GcRemoteConnectDialog consent recovery', () => {
     schemaVersion: 1, host: 'box-96core', user: null, port: 22,
     remoteStagingPath: '~/.gitvane-stage-abcd1234abcd1234abcd1234abcd1234',
     remoteExecutableName: 'gitvane-daemon', remoteRuntimePath: '/tmp/gv-1000',
-    artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0', protocolVersion: 3, sha256: 'a'.repeat(64), byteLength: 14_088_336 }],
+    artifacts: [{ target: 'x86_64-unknown-linux-gnu', binaryVersion: '0.9.0', protocolVersion: REMOTE_CLONE_PROTOCOL_VERSION, sha256: 'a'.repeat(64), byteLength: 14_088_336 }],
     runsAsInvokingSshUser: true, stagingRemovedAfterLaunch: true, stagingMayRemainAfterInterruptedUpload: true,
   }
   const SUCCESS_CATALOG = {

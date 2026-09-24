@@ -37,4 +37,4 @@ does not provide private HTTPS credentials. Agent keys, OAuth tokens and
 private key material do not belong in this file or repository requests.
 
 Automated fixture coverage does not replace a real authenticated remote-host
-fetch/pull/push acceptance run. The daemon and desktop must both use protocol 4.
+fetch/pull/push acceptance run. The daemon and desktop must both use protocol 7.

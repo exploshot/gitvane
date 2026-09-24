@@ -6,7 +6,7 @@ const DIRTY_CONTENT: &str = "dirty\n";
 const CLEAN_CONTENT: &str = "one\n";
 
 fn configured() -> common::Fixture {
-    let fixture = configured();
+    let fixture = common::repository();
     let mut config = fixture.repo.config().unwrap();
     config.set_str("user.name", common::AUTHOR).unwrap();
     config.set_str("user.email", common::EMAIL).unwrap();

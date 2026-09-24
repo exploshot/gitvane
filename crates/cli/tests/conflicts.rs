@@ -75,6 +75,9 @@ fn build() -> ConflictFixture {
 
     let annotated = repo.find_annotated_commit(theirs_tip).unwrap();
     repo.merge(&[&annotated], None, None).unwrap();
+    drop(annotated);
+    drop(base_commit);
+    drop(tree);
 
     ConflictFixture { temp, path, repo }
 }

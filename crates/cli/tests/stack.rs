@@ -120,6 +120,10 @@ fn stacked_fixture() -> StackedFixture {
     assert_eq!(exit, 0, "{reply}");
     assert_success(&reply, "stack.create", "create");
     assert_eq!(reply["result"]["data"]["id"], stack_id);
+    drop(tree);
+    drop(builder);
+    drop(head_tree);
+    drop(trunk_commit);
 
     StackedFixture { fixture, data_dir, stack_id, trunk_branch, node_branch, payload }
 }

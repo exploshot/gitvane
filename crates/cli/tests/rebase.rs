@@ -92,6 +92,11 @@ fn build(conflicting: bool) -> RebaseFixture {
         .commit(None, &signature, &signature, UPSTREAM_MESSAGE, &upstream_tree, &[&base_commit])
         .unwrap();
     repo.reference(UPSTREAM_REF, upstream1, true, "advance upstream").unwrap();
+    drop(upstream_tree);
+    drop(builder);
+    drop(base_tree);
+    drop(base_commit);
+    drop(tree);
 
     RebaseFixture { temp, path, repo, topic1, topic2, upstream1 }
 }

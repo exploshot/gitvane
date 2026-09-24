@@ -12,7 +12,7 @@ async fn main() -> Result<ExitCode, Error> {
     let arguments: Vec<_> = std::env::args_os().collect();
     let cli = match Cli::try_parse_from(&arguments) {
         Ok(cli) => cli,
-        Err(error) => return Ok(usage(&arguments, &error)?),
+        Err(error) => return usage(&arguments, &error),
     };
     if matches!(&cli.command, commands::Command::Mcp) {
         gitvane_cli::mcp::serve(&cli.global).await?;

@@ -5,7 +5,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
-import { tokenAtPath, serverEnvironment, repositoryDirectory, toolDirectory } from '../runtime.mjs';
+import { rotateTokenAtPath, tokenAtPath, serverEnvironment, repositoryDirectory, toolDirectory } from '../runtime.mjs';
 import { findPortHolder, isStaleOrphanOfThisTool, portIsFree } from '../port-guard.mjs';
 import { findTauriAncestor } from '../vite-dev.mjs';
 
@@ -31,6 +31,20 @@ test('token is private, stable, and rejects malformed or exposed files and symli
     const link = join(directory, 'link');
     symlinkSync(path, link);
     assert.throws(() => tokenAtPath(link));
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('new development launch rotates the token while retaining private file mode', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'gitvane-mcp-rotation-'));
+  try {
+    const path = join(directory, 'token');
+    const oldToken = tokenAtPath(path);
+    const newToken = rotateTokenAtPath(path);
+    assert.notEqual(newToken, oldToken);
+    assert.equal(tokenAtPath(path), newToken);
+    assert.equal(statSync(path).mode & 0o777, 0o600);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }

@@ -1,11 +1,9 @@
-use std::collections::HashSet;
-use std::fmt::Display;
-
 use bincode::Options;
 use redb::{Database, ReadTransaction, ReadableTable, ReadableTableMetadata};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{CommitIndexStatus, CommitNode, CommitRange, GraphLayoutEdge, GraphLayoutRow};
+use std::collections::HashSet;
 
 use crate::schema::{
     COMMIT_INDEX_BYTES as BYTES, COMMIT_INDEX_LAYOUT as LAYOUT, COMMIT_INDEX_META as META,
@@ -40,16 +38,15 @@ const PIN_EVICTION_BATCH: usize = 256;
 const POSITION_RANGE_END: &str = "\u{10ffff}";
 const POSITION_COVERAGE_SENTINEL: u64 = 1;
 
-fn failure(error: impl Display) -> Error {
-    Error::Store {
-        operation: "commit_index",
-        table: "commit_index_v2".into(),
-        detail: error.to_string(),
-    }
-}
-
 pub fn commit_index_identity(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
+}
+
+const COMMIT_INDEX_OPERATION: &str = "commit_index";
+const COMMIT_INDEX_SUBJECT: &str = "commit_index_v2";
+
+fn failure(error: impl std::fmt::Display) -> Error {
+    crate::error::store_err(COMMIT_INDEX_OPERATION, COMMIT_INDEX_SUBJECT)(error)
 }
 
 fn key(repo_id: &str) -> Result<[u8; 32], Error> {

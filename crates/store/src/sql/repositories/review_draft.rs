@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::{DbNewReviewDraft, DbReviewDraft};
+use crate::sql::db_models::DbReviewDraft;
 use crate::sql::error::map_backend_error;
 use crate::sql::limits::REVIEW_DRAFT_LIST_LIMIT;
 use crate::sql::records::ReviewDraftRecord;
@@ -59,7 +59,7 @@ impl ReviewDraftRepository {
 
         // NGG-343: a created draft always starts Drafting; the client
         // cannot name the initial state of a row it is creating either.
-        let mut new_row = DbNewReviewDraft::from_record(record);
+        let mut new_row = DbReviewDraft::from_record(record);
         new_row.state = ReviewDraftState::Drafting;
         diesel::insert_into(review_draft_dsl::review_draft)
             .values(new_row)

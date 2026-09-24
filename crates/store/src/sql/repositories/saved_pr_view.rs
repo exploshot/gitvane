@@ -3,7 +3,7 @@ use std::collections::BTreeSet;
 use diesel::prelude::*;
 use shared_errors::{Error, Result, SavedPrViewRejection};
 
-use crate::sql::db_models::{DbNewSavedPrView, DbSavedPrView};
+use crate::sql::db_models::DbSavedPrView;
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::filter::{
     unsupported_predicate, SavedPrViewDefect, SavedPrViewFailure, SavedPrViewLoad,
@@ -31,7 +31,7 @@ impl SavedPrViewRepository {
         use crate::sql::schema::saved_pr_view::dsl as saved_pr_view_dsl;
 
         record.validated()?;
-        let encoded = DbNewSavedPrView::from_record(record)?;
+        let encoded = DbSavedPrView::from_record(record)?;
 
         let mut owner_query = saved_pr_view_dsl::saved_pr_view
             .filter(saved_pr_view_dsl::name.eq(&record.name))

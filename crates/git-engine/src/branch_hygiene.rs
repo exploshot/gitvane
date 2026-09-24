@@ -1,4 +1,3 @@
-use crate::remotes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::RangeInclusive;
 
@@ -12,6 +11,7 @@ use shared_types::{
     BranchWorktreeCleanliness, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
 };
 
+use crate::remotes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 use crate::stack_merge_detection::{
     BoundedCommitWalk, PreparedUpstreamHistory, StackMergeDetector, UpstreamContentContainment,

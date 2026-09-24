@@ -34,3 +34,4 @@ specta = { workspace = true }
 store = { workspace = true }
 openssl = { workspace = true }
 syn = { workspace = true }
+proc-macro2 = { workspace = true }

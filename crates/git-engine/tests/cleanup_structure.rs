@@ -1,5 +1,6 @@
 use std::path::{Path, PathBuf};
 
+use proc_macro2::{TokenStream, TokenTree};
 use syn::visit::Visit;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
@@ -37,6 +38,33 @@ impl<'ast> Visit<'ast> for Constants {
         }
         syn::visit::visit_item_const(self, item);
     }
+
+    fn visit_macro(&mut self, macro_call: &'ast syn::Macro) {
+        self.visit_macro_tokens(macro_call.tokens.clone());
+    }
+}
+
+impl Constants {
+    fn visit_macro_tokens(&mut self, tokens: TokenStream) {
+        for token in tokens {
+            match token {
+                TokenTree::Group(group) => self.visit_macro_tokens(group.stream()),
+                TokenTree::Literal(literal) => {
+                    if let Ok(value) =
+                        syn::parse2::<syn::LitStr>(TokenTree::Literal(literal).into())
+                    {
+                        let value = value.value();
+                        if value.starts_with(LOCAL_BRANCH_REF_PREFIX)
+                            || value.starts_with(REMOTE_BRANCH_REF_PREFIX)
+                        {
+                            self.prefix_literals.push(value);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
 }
 
 fn rust_files(directory: &Path, files: &mut Vec<PathBuf>) {
@@ -48,6 +76,16 @@ fn rust_files(directory: &Path, files: &mut Vec<PathBuf>) {
             files.push(path);
         }
     }
+}
+
+#[test]
+fn macro_branch_prefix_literal_is_reported() {
+    let source = syn::parse_file("fn example(name: &str) { format!(\"refs/heads/{name}\"); }")
+        .expect("parse macro sample");
+    assert_eq!(source.items.len(), 1);
+    let mut constants = Constants::default();
+    constants.visit_file(&source);
+    assert_eq!(constants.prefix_literals, vec!["refs/heads/{name}".to_string()]);
 }
 
 #[test]

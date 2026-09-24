@@ -1,4 +1,3 @@
-use crate::remotes::REMOTE_BRANCH_REF_PREFIX;
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
@@ -16,6 +15,7 @@ use super::{
     ForeignStackDetection, FOREIGN_STACK_DATABASE_MAX_BYTES, FOREIGN_STACK_MAX_BRANCHES,
     FOREIGN_STACK_MAX_STACKS,
 };
+use crate::remotes::REMOTE_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
 use crate::validation::nearest_existing_ancestor;
 

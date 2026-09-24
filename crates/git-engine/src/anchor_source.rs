@@ -1,4 +1,3 @@
-use crate::mode_evidence::is_blob_mode;
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Component, Path};
@@ -7,6 +6,7 @@ use git2::{ObjectType, Repository, Tree, TreeWalkMode, TreeWalkResult};
 use shared_errors::Error;
 
 use crate::diff::resolve_tree;
+use crate::mode_evidence::is_blob_mode;
 use crate::repository::{git_err, open_repository};
 
 pub const MAX_BLOB_TEXT_BYTES: usize = 4 * 1024 * 1024;

@@ -1,4 +1,3 @@
-use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 mod storage;
 
 use std::{
@@ -30,7 +29,10 @@ use shared_errors::{
     Error, Result, ReviewRepositoryBudget as Budget, ReviewRepositoryRejection as Rejection,
 };
 
-use crate::{remotes::RemoteSession, CredentialSource, RemoteIntent};
+use crate::{
+    remotes::{RemoteSession, LOCAL_BRANCH_REF_PREFIX},
+    CredentialSource, RemoteIntent,
+};
 
 pub const MAX_HOST_BYTES: usize = 253;
 pub const MAX_REMOTE_ID_BYTES: usize = 20;

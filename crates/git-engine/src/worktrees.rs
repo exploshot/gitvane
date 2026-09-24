@@ -1,4 +1,3 @@
-use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
@@ -14,6 +13,7 @@ use shared_types::{
 use crate::{
     checkout::{branch_is_merged, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
+    remotes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     status::get_repository_status,
     validation::{local_branch_name_is_valid, validated_repo_path},

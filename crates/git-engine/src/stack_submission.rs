@@ -12,7 +12,7 @@ use crate::{
     repository::{open_repository, repository_identity},
     stack_export_projection::{ChangeRequestKey, StackProviderSyncPlan, StackProviderSyncStep},
     stack_graph::{rejected, ValidatedStack},
-    validation::validated_oid,
+    validation::{canonical_oid, validated_oid},
 };
 
 const MISSING_REMOTE_TIP: &str = "submission preview has no observation for a stack branch";
@@ -43,10 +43,7 @@ pub fn plan_stack_submission(
     }
     for tip in tips.values() {
         if let StackSubmissionRemoteTip::AtOid { oid } = tip {
-            let parsed = validated_oid(oid)?;
-            if parsed.is_zero() || parsed.to_string() != oid.as_str() {
-                return Err(Error::Validation { reason: INVALID_REMOTE_TIP.to_string() });
-            }
+            canonical_oid(oid, INVALID_REMOTE_TIP)?;
         }
     }
     let layers_bottom_to_top: Vec<StackSubmissionLayer> =

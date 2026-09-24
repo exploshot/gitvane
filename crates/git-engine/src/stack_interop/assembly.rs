@@ -1,4 +1,3 @@
-use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -13,6 +12,7 @@ use shared_types::{
 
 use super::source::canonical_oid_text;
 use super::{tool_label, ForeignBranch, ForeignFork, ForeignRead, ForeignStack, StackImportPlan};
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::git_err;
 use crate::stack_graph::{rejected, validate_stack, validate_stack_membership, CommitAncestry};
 use crate::stack_repository::StackRepository;

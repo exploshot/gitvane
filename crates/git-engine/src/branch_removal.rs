@@ -1,4 +1,3 @@
-use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use git2::{BranchType, ErrorCode, Oid, Reference, Repository};
 use shared_errors::{BranchRemovalRejection, BranchVerdictKind, Error};
 use shared_types::{
@@ -9,6 +8,7 @@ use shared_types::{
 use crate::{
     branch_hygiene::{classify_local_branch, BranchHygieneLimits},
     checkout::delete_branch,
+    remotes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     validation::local_branch_name_is_valid,
     worktrees::{get_worktree_state, list_worktrees, remove_worktree},

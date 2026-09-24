@@ -1,4 +1,3 @@
-use crate::remotes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use git2::{ErrorCode, Repository, RepositoryState, StatusOptions};
 use shared_errors::Error;
 use shared_types::{
@@ -8,7 +7,7 @@ use shared_types::{
 use crate::{
     credentials::CredentialSource,
     rebase::{build_rebase_plan, execute_pull_fast_forward, execute_pull_rebase},
-    remotes::fetch_remote_cancellable,
+    remotes::{fetch_remote_cancellable, LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
 };
 

@@ -1,4 +1,3 @@
-use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use std::cell::Cell;
 use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
@@ -14,6 +13,7 @@ use git2::{
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry};
 
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, open_repository};
 use crate::submodules::gitmodules::sanitized_url;
 

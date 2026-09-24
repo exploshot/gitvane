@@ -1,4 +1,3 @@
-use crate::remotes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use std::cell::Cell;
 
 use git2::{CertificateCheckStatus, Cred, CredentialType, ErrorClass, ErrorCode, Reference};
@@ -8,6 +7,7 @@ use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, GitCredential, RemoteIdentity, RemoteIntent,
     SecretBytes,
 };
+use crate::remotes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 
 pub const MAX_CREDENTIAL_ATTEMPTS: usize = 3;
 

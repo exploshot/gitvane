@@ -1,4 +1,3 @@
-use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use std::{
     fs,
     io::Write,
@@ -23,6 +22,7 @@ use crate::{
         abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
         execute_rebase_with_reflog, list_rebase_recoveries,
     },
+    remotes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     validation::validated_oid,
 };

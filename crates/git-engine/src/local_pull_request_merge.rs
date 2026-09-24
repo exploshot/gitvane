@@ -1,4 +1,3 @@
-use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use git2::{ErrorCode, IndexConflict, MergeOptions, Reference, StatusOptions};
 use shared_errors::Error;
 pub use shared_types::LocalCheckVerdict;
@@ -7,6 +6,7 @@ use crate::local_pull_request::{
     local_pull_request_for_merge, mark_local_pull_request_merged, LocalPullRequestForMerge,
     MarkLocalPullRequestMergedOutcome,
 };
+use crate::remotes::LOCAL_BRANCH_REF_PREFIX;
 use crate::repository::{git_err, observed_ref_target, open_repository};
 use crate::validation::canonical_oid;
 use crate::{list_worktrees, LocalPullRequestId, LocalPullRequestState};

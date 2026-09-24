@@ -1,4 +1,3 @@
-use crate::mode_evidence::is_blob_mode;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{Diff, ObjectType, Oid, Repository, Tree};
@@ -9,6 +8,7 @@ use shared_types::{
 
 use crate::{
     diff::{head_tree, resolve_tree},
+    mode_evidence::is_blob_mode,
     repository::{git_err, open_repository},
 };
 

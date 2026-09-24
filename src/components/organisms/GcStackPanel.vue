@@ -454,6 +454,9 @@ async function refreshRestorePointCheckout(operationId: string): Promise<void> {
               <GcButton v-if="canAbort" data-stack-abort :disabled="state.operationBusy" @click="abortOperation">
                 {{ state.operationBusy ? STACK_COPY.aborting : STACK_COPY.abort }}
               </GcButton>
+              <GcButton v-if="operation.state.kind === 'aborted'" data-stack-cleanup :disabled="state.operationBusy" @click="abortOperation">
+                {{ state.operationBusy ? STACK_COPY.cleaningUp : STACK_COPY.cleanUp }}
+              </GcButton>
               <p v-if="state.operationError" role="alert" data-stack-operation-error class="text-gc-12 text-red">
                 {{ errorMessage(state.operationError) }}
               </p>

@@ -11,9 +11,9 @@ use shared_errors::{Error, StackRejection};
 use shared_types::{StackOperationId, StackResolutionTier};
 
 use super::refs::{
-    base_ref, branch_ref, carry_ref, delete_ref, delete_repause_intent, mark_repause_picked,
-    pick_ref, ref_tip, repause_intent, repause_picked, secondary_ref, write_pause_site,
-    write_repause_intent, PauseRefs,
+    base_ref, branch_ref, cancelled_ref, carry_ref, delete_ref, delete_repause_intent,
+    mark_repause_picked, pick_ref, ref_tip, repause_intent, repause_picked, secondary_ref,
+    write_pause_site, write_repause_intent, PauseRefs,
 };
 use super::replay::{
     commit_like, conflicted_paths, is_join_merge, line_commits, merge_commit_like, recovered_halt,
@@ -314,6 +314,7 @@ pub(super) fn remove(
         fs::remove_dir_all(&site.path).map_err(fs_err)?;
     }
     delete_ref(repository, &branch_ref(&site.name))?;
+    delete_ref(repository, &cancelled_ref(operation_id, branch_name))?;
     delete_ref(repository, &carry_ref(operation_id, branch_name))?;
     delete_ref(repository, &pick_ref(operation_id, branch_name))?;
     delete_ref(repository, &base_ref(operation_id, branch_name))?;

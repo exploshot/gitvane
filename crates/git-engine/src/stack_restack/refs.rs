@@ -22,6 +22,7 @@ pub const STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX: &str = "refs/ngg/stack-rep
 pub const STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX: &str = "refs/ngg/stack-repause-picked/";
 pub const STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX: &str = "refs/ngg/stack-repause-carry/";
 pub const STACK_RESTACK_CARRY_REF_PREFIX: &str = "refs/ngg/stack-carry/";
+pub const STACK_RESTACK_CANCELLED_REF_PREFIX: &str = "refs/ngg/stack-cancelled/";
 pub const STACK_OPERATION_ID_MAX_BYTES: usize = 64;
 
 const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
@@ -87,6 +88,23 @@ pub(super) fn secondary_ref(operation_id: &StackOperationId, branch_name: &str) 
 
 pub(super) fn carry_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
     format!("{STACK_RESTACK_CARRY_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
+}
+
+pub(super) fn cancelled_ref(operation_id: &StackOperationId, branch_name: &str) -> String {
+    format!("{STACK_RESTACK_CANCELLED_REF_PREFIX}{}/{branch_name}", operation_id.as_str())
+}
+
+pub(super) fn write_cancelled_pause(
+    repository: &Repository,
+    operation_id: &StackOperationId,
+    branch_name: &str,
+    original: Oid,
+) -> Result<(), Error> {
+    let name = checked_ref_name(cancelled_ref(operation_id, branch_name))?;
+    repository
+        .reference(&name, original, false, REFLOG_MESSAGE)
+        .map_err(|err| git_err(OPERATION, err))?;
+    Ok(())
 }
 
 pub(super) fn ref_tip(repository: &Repository, ref_name: &str) -> Result<Option<Oid>, Error> {
@@ -179,7 +197,11 @@ pub(super) fn delete_abort_refs(
     let mut names: Vec<String> = branch_names
         .iter()
         .flat_map(|branch_name| {
-            [backup_ref(operation_id, branch_name), carry_ref(operation_id, branch_name)]
+            [
+                backup_ref(operation_id, branch_name),
+                carry_ref(operation_id, branch_name),
+                cancelled_ref(operation_id, branch_name),
+            ]
         })
         .map(checked_ref_name)
         .collect::<Result<_, _>>()?;

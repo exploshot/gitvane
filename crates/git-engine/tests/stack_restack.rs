@@ -18,7 +18,8 @@ use git_engine::{
     skip_restack_node, validate_stack, StackMergeDetector, StackOperationJournal,
     StackOperationsInFlight, StackRepository, StackRestackCancellation, StackRestackContext,
     ValidatedStack, STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS,
-    STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
+    STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
+    STACK_RESTACK_CANCELLED_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
     STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
     STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
     STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
@@ -3044,6 +3045,48 @@ fn a_repause_journal_crash_leaves_the_intent_armed_for_a_refreshed_retry() {
     );
     assert_eq!(journal.recorded().state, recovered.state);
     assert_no_repause_intent(&scenario);
+}
+
+#[test]
+fn a_cancelled_pause_survives_a_lost_pause_journal_write() {
+    let scenario = scenario("restack-cancelled-journal-crash", &CARRY_BRANCHES, |repo, base| {
+        let a = branch_commit(repo, BRANCH_A, base);
+        branch_file_commit(repo, BRANCH_B, a, TRACKED_FILE, BRANCH_CONTENT);
+        let c = branch_commit(repo, BRANCH_C, a);
+        branch_commit(repo, BRANCH_D, c);
+        branch_commit(repo, BRANCH_E, a);
+    });
+    let ordered = ordered_branches(&scenario);
+    let cancelled_index = ordered.iter().position(|branch| branch == BRANCH_C).unwrap();
+    let conflict_index = ordered.iter().position(|branch| branch == BRANCH_B).unwrap();
+    assert!(cancelled_index > conflict_index);
+    let owed = ordered[cancelled_index + 1..].to_vec();
+    assert!(!owed.is_empty());
+    let mut journal = RecordingJournal::default();
+    let operation = cancelled_operation(&scenario, cancelled_index, &mut journal);
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), 2);
+    assert!(pauses.iter().any(|pause| pause.branch_name == BRANCH_B));
+    assert!(pauses.iter().any(|pause| {
+        pause.branch_name == BRANCH_C
+            && pause.reason == StackPauseReason::Cancelled
+            && pause.blocked_descendants == owed
+    }));
+    let marker = format!("{STACK_RESTACK_CANCELLED_REF_PREFIX}{OPERATION_ID}/{BRANCH_C}");
+    assert_eq!(scenario.repo().refname_to_id(&marker).unwrap(), scenario.original(BRANCH_C));
+    journal.fault = Some(Fault::RepauseCrash);
+
+    let crash = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        run_skip(&scenario, &operation, BRANCH_B, &mut journal)
+    }));
+
+    assert!(crash.is_err());
+    let unjournaled = journal.recorded().clone();
+    assert_eq!(unjournaled.state, StackOperationState::Running);
+    assert_eq!(scenario.repo().refname_to_id(&marker).unwrap(), scenario.original(BRANCH_C));
+    let completed = run_continue(&scenario, &unjournaled, BRANCH_C, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert_no_restack_residue(&scenario, &[OPERATION_ID]);
 }
 
 #[test]

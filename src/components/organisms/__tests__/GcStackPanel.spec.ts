@@ -856,7 +856,7 @@ describe('GcStackPanel', () => {
     expect(wrapper.find('[data-stack-continue]').exists()).toBe(true)
   })
 
-  it('offers abort for a running operation that has no pause to continue', async () => {
+  it('offers abort while running and retries cleanup after abort', async () => {
     const stack = diamondStackFixture()
     const running = stackOperationFixture({ state: { kind: 'running' } })
     mockCommands.listStacksForRepository.mockResolvedValue(ok([stack]))
@@ -865,6 +865,8 @@ describe('GcStackPanel', () => {
     mockCommands.abortStackRestack
       .mockResolvedValueOnce(ipcFailure())
       .mockResolvedValueOnce(ok(stackOperationFixture({ id: running.id, state: { kind: 'aborted' } })))
+      .mockResolvedValueOnce(ipcFailure())
+      .mockResolvedValue(ok(stackOperationFixture({ id: running.id, state: { kind: 'aborted' } })))
 
     const { wrapper, store } = panel()
     await flushPromises()
@@ -892,6 +894,19 @@ describe('GcStackPanel', () => {
     expect(store.stateFor(repoPath).operation?.state.kind).toBe('aborted')
     expect(wrapper.find('[data-stack-operation-error]').exists()).toBe(false)
     expect(wrapper.find('[data-stack-abort]').exists()).toBe(false)
+    expect(wrapper.get('[data-stack-cleanup]').text()).toBe(STACK_COPY.cleanUp)
+
+    await wrapper.get('[data-stack-cleanup]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(3)
+    expect(mockCommands.abortStackRestack).toHaveBeenLastCalledWith(repoPath, running.id, expect.any(String))
+    expect(wrapper.get('[data-stack-operation-error]').text()).toContain(RAW_IPC_MESSAGE)
+    expect(wrapper.find('[data-stack-cleanup]').exists()).toBe(true)
+
+    await wrapper.get('[data-stack-cleanup]').trigger('click')
+    await flushPromises()
+    expect(mockCommands.abortStackRestack).toHaveBeenCalledTimes(4)
+    expect(wrapper.find('[data-stack-operation-error]').exists()).toBe(false)
   })
 
   it('offers abort for a failed restack recovery', async () => {

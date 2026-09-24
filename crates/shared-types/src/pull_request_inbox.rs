@@ -5,6 +5,7 @@ use crate::{
     pr_query::PrQuery,
     pull_request_ipc::NormalizedPullRequest,
     saved_pr_view_ipc::{SavedPrViewOrigin, SavedPrViewRejectionReason},
+    team_membership::PrTeamMembershipStatus,
 };
 
 pub const MAX_PR_INBOX_PAGES_PER_BUCKET: u32 = 10;
@@ -86,6 +87,7 @@ pub struct PrInboxAccountStatus {
     pub bucket: Option<PrInboxBucket>,
     pub state: PrInboxAccountState,
     pub last_complete_at: Option<i64>,
+    pub team_membership: Option<PrTeamMembershipStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, Type)]

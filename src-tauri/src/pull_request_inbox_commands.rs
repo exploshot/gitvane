@@ -11,7 +11,7 @@ use gitvane_core::inbox_filters::{
 };
 use providers::contract::{
     capability::CapabilityOutcome,
-    identity::AccountScope,
+    identity::{AccountScope, ProviderKind},
     inbox::{InboxSignal, PullRequestInboxCursor, PullRequestInboxItem, PullRequestInboxPage},
     time::{Clock, SystemClock},
 };
@@ -24,6 +24,7 @@ use shared_types::pull_request_inbox::{
     SavedPrInboxFilterDto, SavedPrInboxFilterInput, SavedPrInboxFilterPage,
     MAX_PR_INBOX_PAGES_PER_BUCKET, MIN_PR_INBOX_LIST_LIMIT, PR_INBOX_CHANGED_EVENT,
 };
+use shared_types::{PrTeamMembershipStatus, PrTeamMembershipUnavailableReason};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::Mutex;
 
@@ -32,6 +33,7 @@ use crate::provider_commands::{Connection, ProviderService};
 use crate::pull_request_sync::{
     classify_error_to_sync_failure, map_observation, partial_sync_in_progress,
 };
+use crate::pull_request_teams::{refresh_viewer_teams, TeamMembershipSource};
 use gitvane_core::pull_requests::normalize_pull_request;
 
 pub const MIN_PR_INBOX_POLL_SECONDS: u32 = 60;
@@ -68,7 +70,7 @@ pub struct InboxAccount<S> {
     pub source: Result<S, Error>,
 }
 
-pub trait PullRequestInboxSource: Send + Sync {
+pub trait PullRequestInboxSource: TeamMembershipSource + Send + Sync {
     fn scope(&self) -> &AccountScope;
 
     fn fetch_page(
@@ -89,6 +91,12 @@ pub struct ConnectionInboxSource {
 impl ConnectionInboxSource {
     pub fn new(connection: Arc<Connection>) -> Self {
         Self { connection }
+    }
+}
+
+impl TeamMembershipSource for ConnectionInboxSource {
+    fn viewer_teams(&self) -> SourceFuture<'_, shared_types::ViewerTeamsOutcome> {
+        Box::pin(self.connection.adapter.viewer_teams())
     }
 }
 
@@ -390,6 +398,7 @@ pub(crate) async fn account_statuses(
     connected_states: &[store::PullRequestInboxState],
     reconnect: &[ReconnectAccount],
     clock: &dyn Clock,
+    team_memberships: &HashMap<String, PrTeamMembershipStatus>,
 ) -> Result<Vec<PrInboxAccountStatus>, Error> {
     let now = clock.unix_seconds()?;
     let mut statuses =
@@ -407,6 +416,7 @@ pub(crate) async fn account_statuses(
                 bucket: Some(bucket),
                 state,
                 last_complete_at,
+                team_membership: team_memberships.get(&account.connection_id).cloned(),
             });
         }
     }
@@ -427,6 +437,7 @@ pub(crate) async fn account_statuses(
             bucket: None,
             state: PrInboxAccountState::ReconnectRequired,
             last_complete_at,
+            team_membership: None,
         });
     }
     Ok(statuses)
@@ -440,22 +451,44 @@ pub async fn sweep_pull_request_inbox_with<S: PullRequestInboxSource>(
     clock: &dyn Clock,
 ) -> Result<PrInboxSyncSummary, Error> {
     let mut changed = false;
+    let mut team_memberships = HashMap::new();
     for account in accounts {
         let lock = gate.account_lock(&account.id.connection_id).await;
         let _held = lock.lock().await;
         match &account.source {
             Ok(source) => {
+                let membership = if source.scope().instance().kind() == ProviderKind::GitLab {
+                    PrTeamMembershipStatus::Unavailable {
+                        reason: PrTeamMembershipUnavailableReason::UnsupportedProvider,
+                    }
+                } else {
+                    refresh_viewer_teams(
+                        store,
+                        &account.id.provider_account_id,
+                        source,
+                        clock.unix_seconds()?,
+                    )
+                    .await?
+                };
+                team_memberships.insert(account.id.connection_id.clone(), membership);
                 for sweep in sweep_account(store, &account.id, source, clock).await? {
                     changed |= sweep.changed;
                 }
             }
-            Err(error) => record_account_failure(store, &account.id, error, clock).await?,
+            Err(error) => {
+                team_memberships.insert(
+                    account.id.connection_id.clone(),
+                    PrTeamMembershipStatus::RefreshFailed { detail: error.to_string() },
+                );
+                record_account_failure(store, &account.id, error, clock).await?;
+            }
         }
     }
     let connected: Vec<InboxAccountId> =
         accounts.iter().map(|account| account.id.clone()).collect();
     let states = account_states(store, provider_account_ids(&connected)).await?;
-    let statuses = account_statuses(store, &connected, &states, reconnect, clock).await?;
+    let statuses =
+        account_statuses(store, &connected, &states, reconnect, clock, &team_memberships).await?;
     Ok(PrInboxSyncSummary { accounts: statuses, changed })
 }
 
@@ -617,7 +650,9 @@ pub async fn list_pull_request_inbox_with(
             pull_request: normalize_pull_request(row.pull_request),
         });
     }
-    let accounts = account_statuses(store, connected, &listing.states, reconnect, clock).await?;
+    let accounts =
+        account_statuses(store, connected, &listing.states, reconnect, clock, &HashMap::new())
+            .await?;
     Ok(PrInboxPage {
         bucket: request.bucket,
         items,

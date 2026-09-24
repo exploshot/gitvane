@@ -31,6 +31,7 @@ export function inboxAccountStatus(overrides: Partial<PrInboxAccountStatus> = {}
     bucket: 'authored',
     state: { kind: 'neverSynced' },
     lastCompleteAt: null,
+    teamMembership: null,
     ...overrides,
   }
 }

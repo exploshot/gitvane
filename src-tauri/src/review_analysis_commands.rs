@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
 use providers::contract::{
@@ -1386,8 +1386,9 @@ pub(crate) async fn rank_pull_request_inbox_impl(
             .map(|author| teammates.iter().any(|teammate| teammate == author));
     }
     let clock = SystemClock;
-    let statuses =
-        account_statuses(store, &accounts, &states, &[], &clock).await.map_err(IpcError::from)?;
+    let statuses = account_statuses(store, &accounts, &states, &[], &clock, &HashMap::new())
+        .await
+        .map_err(IpcError::from)?;
     rank_cached_pull_request_inbox(
         &inputs.into_values().collect::<Vec<_>>(),
         &InboxRankingContext {

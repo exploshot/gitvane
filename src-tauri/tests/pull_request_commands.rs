@@ -1236,8 +1236,11 @@ async fn viewer_teams_refresh_once_per_interval_and_a_transient_failure_keeps_th
         Ok(ViewerTeamsOutcome::Unavailable(
             PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
         )),
+        Ok(ViewerTeamsOutcome::Unavailable(
+            PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
+        )),
     ]);
-    const SCRIPTED_OUTCOMES: usize = 3;
+    const SCRIPTED_OUTCOMES: usize = 4;
     assert_eq!(team_source.remaining(), SCRIPTED_OUTCOMES);
 
     sync_empty_page(
@@ -1287,8 +1290,19 @@ async fn viewer_teams_refresh_once_per_interval_and_a_transient_failure_keeps_th
         },
     )
     .await;
-    assert_eq!(team_source.remaining(), 0);
+    assert_eq!(team_source.remaining(), 1);
     let cleared = stored_team_refresh(&store, &scope).await;
     assert_eq!(cleared.teams, 0);
     assert!(cleared.refreshed_at > BASE_TIMESTAMP);
+    sync_empty_page(
+        &store,
+        &scope,
+        &team_source,
+        &clock,
+        PrTeamMembershipStatus::Unavailable {
+            reason: PrTeamMembershipUnavailableReason::CredentialNotAuthorized,
+        },
+    )
+    .await;
+    assert_eq!(team_source.remaining(), 0);
 }

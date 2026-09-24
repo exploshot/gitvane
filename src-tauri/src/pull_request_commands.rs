@@ -140,7 +140,9 @@ pub async fn sync_pull_requests_with_source<S: PullRequestPageSource, T: TeamMem
     teams: &T,
     clock: &dyn Clock,
 ) -> Result<PrSyncSummary, Error> {
-    let team_membership = refresh_viewer_teams(store, scope, teams, clock.unix_seconds()?).await?;
+    let team_membership =
+        refresh_viewer_teams(store, &scope.provider_account_id, teams, clock.unix_seconds()?)
+            .await?;
     let counting_source = CountingPageSource::new(source);
     let state =
         pull_request_sync::sync_pull_requests(store, scope, &counting_source, clock).await?;

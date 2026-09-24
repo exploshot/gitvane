@@ -28,7 +28,7 @@ import type { PrInboxAccountStatus, PrInboxRow } from '@/types/generated/binding
 
 const store = usePullRequestInboxStore()
 const {
-  bucket, rows, counts, loading, syncing, error, syncError, reconnectAccounts, neverSyncedAccounts, failedAccounts,
+  bucket, rows, counts, loading, syncing, error, syncError, accountStatuses, reconnectAccounts, neverSyncedAccounts, failedAccounts,
   accountTruncated, page, filter, filterFields, savedFilterId, savedFilters, rejectedFilterCount,
   rankingError,
 } = storeToRefs(store)
@@ -64,6 +64,9 @@ const activeFilterCount = computed(() => [
 ].filter(value => value !== undefined && value.length > 0).length)
 const hasUnavailableResults = computed(() =>
   failedAccounts.value.length > 0 || neverSyncedAccounts.value.length > 0 || accountTruncated.value)
+const teamStatuses = computed(() => accountStatuses.value.filter((status) =>
+  status.bucket === bucket.value && status.teamMembership !== null))
+const gitLabAccounts = computed(() => accounts.value.filter((account) => account.kind === 'gitLab'))
 
 function accountLabel(connectionId: string): string | undefined {
   return accounts.value.find((account) => account.connectionId === connectionId)?.login
@@ -75,6 +78,17 @@ function failureLine(status: PrInboxAccountStatus): string {
   return copy.failed(typeof reason === 'string'
     ? PR_INBOX_STALE_REASON_COPY[reason]
     : providerFailureCopy(reason.provider))
+}
+
+function teamLine(status: PrInboxAccountStatus): string {
+  const membership = status.teamMembership
+  if (membership === null) return ''
+  switch (membership.kind) {
+    case 'current': return copy.teamCurrent(membership.teams)
+    case 'refreshed': return copy.teamRefreshed(membership.teams)
+    case 'refreshFailed': return copy.teamRefreshFailed
+    case 'unavailable': return copy.teamUnavailable
+  }
 }
 
 function updatedLabel(updatedAt: number): string {
@@ -164,6 +178,8 @@ async function saveFilter(): Promise<void> {
       <li v-for="status in neverSyncedAccounts" :key="status.connectionId" data-ui="pr-inbox.never-synced-row"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ copy.neverSynced }}</li>
     </ul>
     <p v-for="status in failedAccounts" :key="status.connectionId" role="alert" class="pr-inbox-note" data-ui="pr-inbox.failed"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ failureLine(status) }}</p>
+    <p v-for="status in teamStatuses" :key="`${status.connectionId}:${status.bucket}`" role="status" class="pr-inbox-note" data-ui="pr-inbox.team-membership"><span v-if="accountLabel(status.connectionId)">{{ accountLabel(status.connectionId) }}: </span>{{ teamLine(status) }}</p>
+    <p v-for="account in gitLabAccounts" :key="account.connectionId" role="status" class="pr-inbox-note" data-ui="pr-inbox.gitlab-verdict">{{ account.login }}: {{ copy.gitLabVerdictUnavailable }}</p>
     <p v-if="accountTruncated" role="status" class="pr-inbox-note">{{ copy.accountTruncated }}</p>
     <p v-if="page?.truncated" role="status" class="pr-inbox-note" data-ui="pr-inbox.truncated">{{ copy.truncated }}</p>
 

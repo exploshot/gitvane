@@ -41,6 +41,7 @@ import type {
   HistoryIndexStatus,
   IpcError,
   InboxRanking,
+  PrInboxAccountStatus,
   JobProgress,
   LinkedProviderRepository,
   LocalCheckDefinition,
@@ -167,6 +168,7 @@ const REVIEW_SCOPE: ReviewAnalysisScope = {
 const REVIEW_MARKS: ReviewMarkSet = { current: [], olderHead: [] }
 const REVIEW_DENSITY: ReviewDensity = '1x'
 const REVIEW_EXPANDED_NODES: ReviewNodeId[] = []
+const INBOX_ACCOUNTS: PrInboxAccountStatus[] = []
 const LOCAL_PULL_REQUEST_ID: LocalPullRequestId = 'qa-local-pull-request'
 const LOCAL_PULL_REQUEST_RECORD: LocalPullRequestRecord = {
   repository_identity: 'qa-local-repository',
@@ -763,10 +765,10 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   preview_saved_pr_view_matches: () => ({
     matched: 0, truncated: false, limit: 0,
   }),
-  sweep_pull_request_inbox: () => ({ accounts: [], changed: false }),
+  sweep_pull_request_inbox: () => ({ accounts: INBOX_ACCOUNTS, changed: false }),
   poll_pull_request_inbox: () => ({ changed: false, nextPollAfterSeconds: 60 }),
   list_pull_request_inbox: () => ({
-    bucket: 'authored', items: [], authoredCount: 0, reviewRequestedCount: 0, truncated: false, accounts: [],
+    bucket: 'authored', items: [], authoredCount: 0, reviewRequestedCount: 0, truncated: false, accounts: INBOX_ACCOUNTS,
   }),
   list_saved_pr_inbox_filters: () => ({ filters: [], rejected: [], limit: 0, truncated: false }),
   upsert_saved_pr_inbox_filter: () => ({

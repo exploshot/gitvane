@@ -37,7 +37,7 @@ const commands = vi.hoisted(() => ({
   getWorktreeViewState: vi.fn(), saveWorktreeViewState: vi.fn(),
   listSubmodules: vi.fn(), inspectSubmodule: vi.fn(), cancelJob: vi.fn(), listSubtrees: vi.fn(),
 }))
-vi.mock('@/types/generated/bindings', () => ({ commands }))
+vi.mock('@/types/generated/bindings', () => ({ commands, PR_INBOX_CONSTANTS: { changedEvent: 'pr-inbox-changed', listLimit: 1000 } }))
 
 const { useRepositoryStore } = await import('@/stores/repository')
 

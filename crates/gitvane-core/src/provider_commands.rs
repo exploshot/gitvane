@@ -12,18 +12,10 @@ const PROFILE_IDENTITY_CHANGED: &str = "Provider profile identity changed";
 
 pub fn profile_scope(profile: &ProviderProfile) -> Result<identity::AccountScope, Error> {
     store::validate_provider_profile(profile)?;
-    let kind = match profile.account.kind {
-        ProviderKind::GitHub => identity::ProviderKind::GitHub,
-        ProviderKind::GitLab => identity::ProviderKind::GitLab,
-    };
-    let deployment = match profile.account.deployment {
-        ProviderDeployment::Cloud => identity::Deployment::Cloud,
-        ProviderDeployment::SelfHosted => identity::Deployment::SelfHosted,
-    };
     let scope = identity::AccountScope::new(
         identity::ProviderInstance::new(
-            kind,
-            deployment,
+            profile.account.kind,
+            profile.account.deployment,
             InstanceOrigin::parse(&profile.account.api_origin)?,
             InstanceOrigin::parse(&profile.account.web_origin)?,
         ),

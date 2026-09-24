@@ -17,7 +17,7 @@ use providers::contract::{
     time::{Clock, SystemClock},
 };
 use providers::oauth::attempt::SignInCompletion;
-use providers::oauth::config::{api_origin, scopes_for, web_origin, wire_kind, OAuthClientConfig};
+use providers::oauth::config::{api_origin, scopes_for, web_origin, OAuthClientConfig};
 use providers::oauth::secret::{OAuthCredentialStore, OsOAuthCredentialStore};
 use providers::oauth::session::{
     MetadataFuture, OAuthMetadataSink, OAuthSession, OAuthSessionParts,
@@ -725,14 +725,8 @@ impl ProviderService {
         request: ProviderConnectRequest,
         transport: Arc<dyn HttpTransport>,
     ) -> Result<ProviderAccountView, Error> {
-        let kind = match request.kind {
-            ProviderKind::GitHub => identity::ProviderKind::GitHub,
-            ProviderKind::GitLab => identity::ProviderKind::GitLab,
-        };
-        let deployment = match request.deployment {
-            ProviderDeployment::Cloud => identity::Deployment::Cloud,
-            ProviderDeployment::SelfHosted => identity::Deployment::SelfHosted,
-        };
+        let kind = request.kind;
+        let deployment = request.deployment;
         let api = InstanceOrigin::parse(&request.api_origin)?;
         let web = InstanceOrigin::parse(&request.web_origin)?;
         let instance = identity::ProviderInstance::new(kind, deployment, api.clone(), web);
@@ -866,7 +860,7 @@ impl ProviderService {
         let version = adapter.verify_connection().await?;
         let account = ProviderAccount {
             connection_id: scope.id(),
-            kind: wire_kind(kind),
+            kind,
             deployment: ProviderDeployment::Cloud,
             account_id: scope.account().as_str().to_owned(),
             login,

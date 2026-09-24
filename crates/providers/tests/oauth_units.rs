@@ -1,12 +1,14 @@
+use std::collections::BTreeSet;
+
 use providers::contract::auth::REDACTED;
 use providers::contract::identity::ProviderKind;
 use providers::oauth::code::{parse_callback, Callback, CallbackOutcome, MAX_CODE_BYTES};
 use providers::oauth::config::{
-    availability, client_id_variable, domain_kind, scopes_for, wire_kind, OAuthClientConfig,
-    GITHUB_CLIENT_ID_VARIABLE, GITHUB_DEVICE_CODE_URL, GITHUB_REDIRECT_URI,
-    GITHUB_REGISTERED_CLIENT_ID, GITHUB_SCOPES, GITHUB_TOKEN_URL, GITLAB_AUTHORIZE_URL,
-    GITLAB_CLIENT_ID_VARIABLE, GITLAB_READ_ONLY_SCOPES, GITLAB_REDIRECT_URI,
-    GITLAB_REGISTERED_CLIENT_ID, GITLAB_SCOPES, GITLAB_TOKEN_URL, MAX_CLIENT_ID_BYTES,
+    availability, client_id_variable, scopes_for, OAuthClientConfig, GITHUB_CLIENT_ID_VARIABLE,
+    GITHUB_DEVICE_CODE_URL, GITHUB_REDIRECT_URI, GITHUB_REGISTERED_CLIENT_ID, GITHUB_SCOPES,
+    GITHUB_TOKEN_URL, GITLAB_AUTHORIZE_URL, GITLAB_CLIENT_ID_VARIABLE, GITLAB_READ_ONLY_SCOPES,
+    GITLAB_REDIRECT_URI, GITLAB_REGISTERED_CLIENT_ID, GITLAB_SCOPES, GITLAB_TOKEN_URL,
+    MAX_CLIENT_ID_BYTES,
 };
 use providers::oauth::form::{encode_form, endpoint, MAX_OAUTH_REQUEST_BYTES};
 use providers::oauth::grant::{parse_scopes, provider_error_code, GrantedToken, MAX_SCOPE_COUNT};
@@ -74,13 +76,29 @@ fn availability_describes_both_providers() {
 }
 
 #[test]
-fn wire_and_domain_kinds_round_trip() {
-    let kinds = [ProviderKind::GitHub, ProviderKind::GitLab];
-    assert_eq!(kinds.len(), 2);
-    for kind in kinds {
-        assert_eq!(domain_kind(wire_kind(kind)), kind);
-        assert!(!client_id_variable(kind).is_empty());
+fn shared_provider_kinds_identify_oauth_clients() {
+    let providers = availability().providers;
+    assert_eq!(providers.len(), 2);
+    let kinds: BTreeSet<_> = providers.iter().map(|provider| provider.kind).collect();
+    assert_eq!(kinds, BTreeSet::from([ProviderKind::GitHub, ProviderKind::GitLab]));
+    for provider in providers {
+        assert!(!client_id_variable(provider.kind).is_empty());
     }
+}
+
+#[test]
+fn provider_identity_uses_shared_provider_types() {
+    fn shared_kind(kind: shared_types::provider::ProviderKind) -> &'static str {
+        kind.label()
+    }
+
+    fn shared_deployment(deployment: shared_types::provider::ProviderDeployment) -> bool {
+        deployment == shared_types::provider::ProviderDeployment::Cloud
+    }
+
+    assert_eq!(shared_kind(ProviderKind::GitHub), "github");
+    assert_eq!(ProviderKind::GitLab.to_string(), "gitlab");
+    assert!(shared_deployment(providers::contract::identity::Deployment::Cloud));
 }
 
 #[test]

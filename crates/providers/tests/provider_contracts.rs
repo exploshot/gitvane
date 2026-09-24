@@ -13,7 +13,7 @@ use providers::contract::{
     identity::*,
     time::{Clock, SleepFuture, Sleeper, Timestamp},
 };
-use providers::oauth::config::{availability, domain_kind, OAuthClientConfig};
+use providers::oauth::config::{availability, OAuthClientConfig};
 use providers::transport::backoff::{RetryStop, MAX_CALL_DEADLINE_SECONDS, MAX_RETRY_ATTEMPTS};
 use providers::transport::diagnostics::{
     build_diagnostic_chain, classify_status, classify_transport, status_delivery,
@@ -292,7 +292,7 @@ fn cloud_oauth_grants_follow_authentication_policy() {
     let providers = availability().providers;
     assert_eq!(providers.len(), 2);
     for provider in providers {
-        let kind = domain_kind(provider.kind);
+        let kind = provider.kind;
         let (method, grant) = match kind {
             ProviderKind::GitHub => {
                 (AuthenticationMethod::OAuthDeviceCode, ProviderOAuthGrant::DeviceCode)

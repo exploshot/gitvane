@@ -262,23 +262,15 @@ fn account_view(kind: ProviderKind) -> ProviderAccountView {
 }
 
 fn account(kind: ProviderKind) -> ProviderAccount {
-    let (label, api, web, wire_kind) = match kind {
-        ProviderKind::GitHub => (
-            "github",
-            "https://api.github.com:443",
-            "https://github.com:443",
-            shared_types::provider::ProviderKind::GitHub,
-        ),
-        ProviderKind::GitLab => (
-            "gitlab",
-            "https://gitlab.com:443/api/v4",
-            "https://gitlab.com:443",
-            shared_types::provider::ProviderKind::GitLab,
-        ),
+    let (label, api, web) = match kind {
+        ProviderKind::GitHub => ("github", "https://api.github.com:443", "https://github.com:443"),
+        ProviderKind::GitLab => {
+            ("gitlab", "https://gitlab.com:443/api/v4", "https://gitlab.com:443")
+        }
     };
     ProviderAccount {
         connection_id: format!("{label}|{api}|4242"),
-        kind: wire_kind,
+        kind,
         deployment: ProviderDeployment::Cloud,
         account_id: "4242".to_owned(),
         login: LOGIN.to_owned(),

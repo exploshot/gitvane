@@ -12,6 +12,8 @@ const MANIFEST: &str = include_str!("fixtures/cargo/direct.toml");
 const LOCK: &str = include_str!("fixtures/cargo/direct.lock");
 const WORKSPACE: &str = include_str!("fixtures/cargo/workspace.toml");
 const MEMBER: &str = include_str!("fixtures/cargo/member.toml");
+const INHERITED_PACKAGE_VERSION: &str = include_str!("fixtures/cargo/inherited_member.toml");
+const ROOT_WORKSPACE: &str = include_str!("fixtures/cargo/inherited_workspace.toml");
 
 fn analyze(manifest: &str, lock: Option<&str>) -> shared_errors::Result<Vec<DependencyInsight>> {
     analyze_cargo(CargoAnalysisInput {
@@ -119,6 +121,28 @@ fn workspace_dependency_inheritance_resolves_from_workspace_root() {
 }
 
 #[test]
+fn package_version_inheritance_preserves_dependency_insights() {
+    let fixture = toml_edit::ImDocument::parse(INHERITED_PACKAGE_VERSION).expect("valid fixture");
+    let expected_count: usize = ["dependencies", "dev-dependencies", "build-dependencies"]
+        .into_iter()
+        .filter_map(|name| fixture.get(name))
+        .map(|table| table.as_table_like().expect("fixture dependency table").len())
+        .sum();
+    assert!(expected_count > 0);
+    let insights = analyze_cargo(CargoAnalysisInput {
+        manifest_path: "crates/member/Cargo.toml",
+        manifest_text: INHERITED_PACKAGE_VERSION,
+        workspace_root: "",
+        workspace_manifest: Some(ROOT_WORKSPACE),
+        lockfile: None,
+    })
+    .expect("inherited package version");
+    populated(INHERITED_PACKAGE_VERSION, &insights);
+    assert_eq!(insights.len(), expected_count);
+    assert!(insights.iter().any(|insight| insight.identity.name == "serde"));
+}
+
+#[test]
 fn workspace_root_emits_plain_and_inline_dependency_declarations_with_spans() {
     let manifest = "[workspace]\nmembers = ['crates/app']\n\n[workspace.dependencies]\nunicode-width = '0.2'\nclap = { version = '4.5', features = ['derive'] }\n";
     let insights = analyze(manifest, None).expect("workspace dependencies");
@@ -158,6 +182,30 @@ fn git_and_path_dependencies_yield_unsupported_source_uncertainty() {
     assert!(insights
         .iter()
         .any(|insight| insight.identity.source == PackageSource::PrivateRegistry));
+    for (name, expected) in [
+        ("git_dep", "{ git = 'https://example.invalid/repo' }"),
+        ("local_dep", "{ path = '../local' }"),
+        ("private_dep", "'1'"),
+    ] {
+        let insight = insights
+            .iter()
+            .find(|insight| insight.identity.name == name)
+            .expect("dependency fixture entry");
+        let span = insight.declared.span.as_ref().expect("constraint span");
+        assert_eq!(&manifest[span.byte_start as usize..span.byte_end as usize], expected);
+    }
+}
+
+#[test]
+fn unspanned_version_item_rejects_missing_dependency_span() {
+    let manifest = "[dependencies]\nbroken.version.major = '1'\n";
+    let error = analyze(manifest, None).expect_err("version table has no source span");
+    assert!(matches!(
+        error,
+        Error::DependencyInsights {
+            reason: DependencyInsightsRejection::ManifestParseFailed { manifest, detail }
+        } if manifest == "Cargo.toml" && detail == "dependency has no source span"
+    ));
 }
 
 #[test]

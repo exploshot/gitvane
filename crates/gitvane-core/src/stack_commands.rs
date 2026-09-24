@@ -631,10 +631,7 @@ fn classify_stored_restore_point(
                     &validated,
                     &StoredOperationsInFlight { store, repository_identity },
                 )?,
-                Err(Error::Stack { .. }) => StackRestorePointStatus::Refused {
-                    reason: StackRestorePointRefusal::StackChanged,
-                },
-                Err(error) => return Err(error),
+                Err(error) => stack_restore_validation_refusal(error)?,
             }
         }
         None => {
@@ -642,6 +639,17 @@ fn classify_stored_restore_point(
         }
     };
     Ok(ClassifiedRestorePoint { stack_id: Some(operation.stack_id), written_at_unix_ms, status })
+}
+
+pub fn stack_restore_validation_refusal(
+    error: Error,
+) -> shared_errors::Result<StackRestorePointStatus> {
+    match error {
+        Error::Stack { .. } => {
+            Ok(StackRestorePointStatus::Refused { reason: StackRestorePointRefusal::StackChanged })
+        }
+        other => Err(other),
+    }
 }
 
 pub fn restore_stack_backup_impl(

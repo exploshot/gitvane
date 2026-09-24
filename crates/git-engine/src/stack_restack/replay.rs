@@ -23,6 +23,7 @@ const NON_UTF8_PATH: &str = "restack path is not valid UTF-8";
 const CONFLICT_WITHOUT_PATH: &str = "conflict entry carries no path";
 const LINE_MISSING: &str = "restack line is missing for a stack node";
 const BLOCKED_WITHOUT_CAUSE: &str = "restack line is blocked without a recorded cause";
+const HALT_WITHOUT_CAUSE: &str = "recovered re-pause joins cleanly, so no halt remains to record";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum SecondaryParent {
@@ -391,28 +392,17 @@ pub(super) fn replay_commits(
             let joined = secondary_tip.ok_or_else(missing_line)?;
             let secondary_commit =
                 repository.find_commit(joined).map_err(|err| git_err(OPERATION, err))?;
-            let mut index = repository
-                .merge_commits(&base_commit, &secondary_commit, None)
-                .map_err(|err| git_err(OPERATION, err))?;
-            if index.has_conflicts() {
-                return Ok(Replay::Halted(Halt {
-                    base,
-                    picked: *picked,
-                    secondary_tip,
-                    cause: HaltCause::Conflict,
-                }));
-            }
-            let tree = index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?;
-            let diverged_paths =
-                join_divergence(repository, &picked_commit, base_commit.tree_id(), tree)?;
-            if !diverged_paths.is_empty() {
-                return Ok(Replay::Halted(Halt {
-                    base,
-                    picked: *picked,
-                    secondary_tip,
-                    cause: HaltCause::JoinTreeDiverged { diverged_paths },
-                }));
-            }
+            let tree = match join(repository, &picked_commit, &base_commit, &secondary_commit)? {
+                Join::Merged(tree) => tree,
+                Join::Halted(cause) => {
+                    return Ok(Replay::Halted(Halt {
+                        base,
+                        picked: *picked,
+                        secondary_tip,
+                        cause,
+                    }));
+                }
+            };
             base = merge_commit_like(
                 repository,
                 &picked_commit,
@@ -489,6 +479,53 @@ pub(super) fn merge_commit_like(
             &[primary_parent, secondary_parent],
         )
         .map_err(|err| git_err(OPERATION, err))
+}
+
+enum Join {
+    Merged(Oid),
+    Halted(HaltCause),
+}
+
+fn join(
+    repository: &Repository,
+    picked_commit: &Commit<'_>,
+    base_commit: &Commit<'_>,
+    secondary_commit: &Commit<'_>,
+) -> Result<Join, Error> {
+    let mut index = repository
+        .merge_commits(base_commit, secondary_commit, None)
+        .map_err(|err| git_err(OPERATION, err))?;
+    if index.has_conflicts() {
+        return Ok(Join::Halted(HaltCause::Conflict));
+    }
+    let tree = index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?;
+    let diverged_paths = join_divergence(repository, picked_commit, base_commit.tree_id(), tree)?;
+    if diverged_paths.is_empty() {
+        return Ok(Join::Merged(tree));
+    }
+    Ok(Join::Halted(HaltCause::JoinTreeDiverged { diverged_paths }))
+}
+
+// see NGG-500: a re-pause recovered after a crash rebuilds the cause the
+// interrupted replay found, so the journal records the same pause reason.
+pub(super) fn halt_cause(
+    repository: &Repository,
+    line: &RestackLine,
+    picked: Oid,
+    base: Oid,
+    secondary_tip: Option<Oid>,
+) -> Result<HaltCause, Error> {
+    let picked_commit = repository.find_commit(picked).map_err(|err| git_err(OPERATION, err))?;
+    if !is_join_merge(line, &picked_commit) {
+        return Ok(HaltCause::Conflict);
+    }
+    let joined = secondary_tip.ok_or_else(missing_line)?;
+    let base_commit = repository.find_commit(base).map_err(|err| git_err(OPERATION, err))?;
+    let secondary_commit = repository.find_commit(joined).map_err(|err| git_err(OPERATION, err))?;
+    match join(repository, &picked_commit, &base_commit, &secondary_commit)? {
+        Join::Halted(cause) => Ok(cause),
+        Join::Merged(_) => Err(Error::Validation { reason: HALT_WITHOUT_CAUSE.to_string() }),
+    }
 }
 
 fn join_divergence(

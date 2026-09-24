@@ -459,6 +459,7 @@ pub enum IpcStackRefusal {
     RestackExternalSecondaryUnresolved,
     RestackPreviewStale,
     CheckedOutBranchDirty,
+    CheckedOutBranchMissing,
     RestackNodeNotPaused,
     RestackResolutionUnfinished,
     RestackOperationFinished,
@@ -582,6 +583,9 @@ impl From<&shared_errors::StackRejection> for IpcStackRefusal {
             shared_errors::StackRejection::RestackPreviewStale { .. } => Self::RestackPreviewStale,
             shared_errors::StackRejection::CheckedOutBranchDirty { .. } => {
                 Self::CheckedOutBranchDirty
+            }
+            shared_errors::StackRejection::CheckedOutBranchMissing { .. } => {
+                Self::CheckedOutBranchMissing
             }
             shared_errors::StackRejection::RestackNodeNotPaused { .. } => {
                 Self::RestackNodeNotPaused

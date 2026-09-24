@@ -10,8 +10,8 @@ use shared_types::{
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{validated_branch_name, ValidatedStack};
 use crate::stack_restack::{
-    require_consumable_restore_point, restore_plan, stale_checkouts_refreshable,
-    stale_restore_checkouts, validate_operation_id,
+    require_consumable_restore_point, require_restore_checkouts_present, restore_plan,
+    stale_checkouts_refreshable, stale_restore_checkouts, validate_operation_id,
 };
 use crate::StackOperationsInFlight;
 use crate::STACK_RESTACK_RESTORE_REF_PREFIX;
@@ -127,6 +127,9 @@ pub fn inspect_stack_restore_point(
     if plan.is_empty() {
         return Ok(refused(Refusal::PointMissing));
     }
+    if let Err(error) = require_restore_checkouts_present(repo_path, &plan) {
+        return map_restore_refusal(error);
+    }
     let stale = stale_restore_checkouts(repo_path, &plan)?;
     if !stale.is_empty() {
         if stale_checkouts_refreshable(&repository, &stale)? {
@@ -164,6 +167,9 @@ fn map_restore_refusal(error: Error) -> Result<StackRestorePointStatus, Error> {
         }
         Error::Stack { reason: Rejection::RestackRestoreTipDiverged { .. } } => {
             Refusal::TipDiverged
+        }
+        Error::Stack { reason: Rejection::CheckedOutBranchMissing { .. } } => {
+            Refusal::CheckoutMissing
         }
         _ => return Err(error),
     };

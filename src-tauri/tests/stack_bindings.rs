@@ -205,6 +205,7 @@ fn stack_contract_exports_camel_case_dag_types_once() {
                 "\"operationInFlight\"",
                 "\"checkoutStale\"",
                 "\"checkoutStaleUnrefreshable\"",
+                "\"checkoutMissing\"",
                 "\"alreadyApplied\"",
             ],
             &[
@@ -212,6 +213,7 @@ fn stack_contract_exports_camel_case_dag_types_once() {
                 "\"OperationInFlight\"",
                 "\"CheckoutStale\"",
                 "\"CheckoutStaleUnrefreshable\"",
+                "\"CheckoutMissing\"",
                 "\"AlreadyApplied\"",
             ],
         ),

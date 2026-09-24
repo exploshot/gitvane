@@ -1,9 +1,14 @@
 pub mod branch;
 pub mod checkout;
+pub mod commit;
+pub mod conflicts;
 pub mod diff;
 pub mod log;
+pub mod rebase;
 pub mod remote;
+pub mod reset;
 pub mod schema;
+pub mod stage;
 pub mod stash;
 pub mod status;
 pub mod tag;
@@ -34,6 +39,13 @@ const BRANCH_ABOUT: &str = "Inspect and manage branches";
 const CHECKOUT_ABOUT: &str = "Check out a branch or revision";
 const TAG_ABOUT: &str = "Inspect and manage tags";
 const STASH_ABOUT: &str = "Inspect and manage stashes";
+const STAGE_ABOUT: &str = "Stage one or more paths";
+const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
+const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree";
+const RESET_ABOUT: &str = "Reset a branch to a commit";
+const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
+const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
+const CONFLICTS_ABOUT: &str = "Inspect and resolve merge conflicts";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum Command {
@@ -117,6 +129,41 @@ pub enum Command {
         #[command(subcommand)]
         command: stash::StashCommand,
     },
+    #[command(about = STAGE_ABOUT)]
+    Stage {
+        #[command(flatten)]
+        args: stage::PathsArgs,
+    },
+    #[command(about = UNSTAGE_ABOUT)]
+    Unstage {
+        #[command(flatten)]
+        args: stage::PathsArgs,
+    },
+    #[command(about = COMMIT_ABOUT)]
+    Commit {
+        #[command(flatten)]
+        args: commit::CommitArgs,
+    },
+    #[command(about = RESET_ABOUT)]
+    Reset {
+        #[command(flatten)]
+        args: reset::ResetArgs,
+    },
+    #[command(about = REVERT_ABOUT)]
+    Revert {
+        #[command(flatten)]
+        args: reset::RevertArgs,
+    },
+    #[command(about = REBASE_ABOUT)]
+    Rebase {
+        #[command(subcommand)]
+        command: rebase::RebaseCommand,
+    },
+    #[command(about = CONFLICTS_ABOUT)]
+    Conflicts {
+        #[command(subcommand)]
+        command: conflicts::ConflictsCommand,
+    },
 }
 
 pub async fn run(command: Command, global: &GlobalArgs) -> Result<Output, Failure> {
@@ -145,5 +192,12 @@ async fn dispatch(command: Command, target: &Target) -> Result<Output, Failure> 
         Command::Checkout { revision } => checkout::run(target, revision).await,
         Command::Tag { command } => tag::run(command, target).await,
         Command::Stash { command } => stash::run(command, target).await,
+        Command::Stage { args } => stage::stage(args, target).await,
+        Command::Unstage { args } => stage::unstage(args, target).await,
+        Command::Commit { args } => commit::run(args, target).await,
+        Command::Reset { args } => reset::reset(args, target).await,
+        Command::Revert { args } => reset::revert(args, target).await,
+        Command::Rebase { command } => rebase::run(command, target).await,
+        Command::Conflicts { command } => conflicts::run(command, target).await,
     }
 }

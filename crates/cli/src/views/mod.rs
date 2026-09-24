@@ -1,8 +1,14 @@
 mod branch;
 mod checkout;
+mod commit;
+mod conflicts;
 mod diff;
 mod log;
+mod rebase;
 mod remote;
+mod reset;
+mod revert;
+mod stage;
 mod stash;
 mod status;
 mod tag;
@@ -14,9 +20,18 @@ pub use branch::renamed as branch_renamed;
 pub use branch::render as branches;
 pub use branch::upstream_set as branch_upstream_set;
 pub use checkout::render as checkout;
+pub use commit::render as commit;
+pub use conflicts::{list as conflicts_list, resolve as conflicts_resolve};
 pub use diff::{names as diff_names, patch as diff_patch, stats as diff_stats};
 pub use log::render as log;
+pub use rebase::{
+    abort as rebase_abort, execution as rebase_execution, plan as rebase_plan,
+    recoveries as rebase_recoveries,
+};
 pub use remote::render as remotes;
+pub use reset::render as reset;
+pub use revert::render as revert;
+pub use stage::{staged, unstaged};
 pub use stash::render as stashes;
 pub use stash::saved as stash_saved;
 pub use status::render as status;

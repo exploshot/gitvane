@@ -17,6 +17,7 @@ pub mod transport;
 pub mod repository_operation;
 
 pub mod history_index;
+pub mod hunk_id;
 
 #[cfg(unix)]
 pub mod clone_operation;

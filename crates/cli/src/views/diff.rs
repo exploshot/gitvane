@@ -2,6 +2,7 @@ use super::{render_table, sanitize};
 use shared_types::{
     DiffFile, DiffFileStats, DiffFileStatus, DiffFileSummary, DiffLine, DiffLineOrigin,
 };
+use workspace_runtime::hunk_id::HunkEntry;
 
 const NO_DIFFERENCES: &str = "No differences.\n";
 const DEV_NULL: &str = "/dev/null";
@@ -16,6 +17,19 @@ const TEXT_NOTE: &str = "-";
 const BINARY_NOTE: &str = "binary";
 const UNAVAILABLE_MARKER: &str = "?";
 const UNKNOWN_PATH: &str = "(unknown)";
+const HUNKS_TITLE: &str = "Hunks";
+const HUNKS_HEADERS: [&str; 2] = ["ID", "HEADER"];
+
+pub fn hunks(entries: &[HunkEntry]) -> String {
+    if entries.is_empty() {
+        return NO_DIFFERENCES.to_owned();
+    }
+    let rows = entries
+        .iter()
+        .map(|entry| [sanitize(&entry.id), sanitize(entry.header.trim_end())])
+        .collect();
+    render_table(HUNKS_TITLE, HUNKS_HEADERS, rows)
+}
 
 pub fn patch(files: &[DiffFile]) -> String {
     if files.is_empty() {

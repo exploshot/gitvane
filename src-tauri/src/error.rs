@@ -89,6 +89,8 @@ fn ipc_error_code(err: &shared_errors::Error) -> IpcErrorCode {
         shared_errors::Error::Authentication { .. } => IpcErrorCode::Credential,
         shared_errors::Error::Transport { .. } => IpcErrorCode::Transport,
         shared_errors::Error::Validation { .. } => IpcErrorCode::Validation,
+        shared_errors::Error::HunkIdInvalid => IpcErrorCode::Validation,
+        shared_errors::Error::HunkIdStale { .. } => IpcErrorCode::Conflict,
         shared_errors::Error::RateLimited { .. } => IpcErrorCode::Provider,
         shared_errors::Error::ProviderResponse { .. } => IpcErrorCode::Provider,
         shared_errors::Error::Provider { .. } => IpcErrorCode::Provider,

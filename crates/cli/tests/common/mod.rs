@@ -31,6 +31,31 @@ pub fn repository() -> Fixture {
     Fixture { temp, path, repo, head }
 }
 
+pub fn two_hunk_repository() -> (Fixture, usize) {
+    let fixture = repository();
+    let base = (0..30).map(|line| format!("line {line}\n")).collect::<String>();
+    std::fs::write(fixture.path.join(TRACKED), &base).unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "baseline", &tree, &[&parent])
+        .unwrap();
+    let modified = base.replace("line 2\n", "changed 2\n").replace("line 25\n", "changed 25\n");
+    std::fs::write(fixture.path.join(TRACKED), &modified).unwrap();
+    let changed_lines =
+        base.lines().zip(modified.lines()).filter(|(before, after)| before != after).count();
+    assert!(changed_lines > 0);
+    drop(parent);
+    drop(tree);
+    drop(index);
+    (fixture, changed_lines)
+}
+
 pub fn gv<I, S>(arguments: I) -> Output
 where
     I: IntoIterator<Item = S>,

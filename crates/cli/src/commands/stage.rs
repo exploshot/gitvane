@@ -3,16 +3,22 @@ use crate::reply::{Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::Args;
+use shared_types::DiffTarget;
+use workspace_runtime::hunk_id::{parse_hunk_id, resolve_selection};
 use workspace_runtime::mutations::MutationOperation;
+use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const STAGE_COMMAND: &str = "stage";
 const UNSTAGE_COMMAND: &str = "unstage";
 const PATH_HELP: &str = "Repository-relative file path";
+const HUNK_HELP: &str = "Digest-checked hunk id from gv diff --hunks";
 
 #[derive(Debug, Args, PartialEq, Eq)]
 pub struct PathsArgs {
-    #[arg(required = true, value_name = "PATH", help = PATH_HELP, value_parser = parse_text)]
+    #[arg(required_unless_present = "hunk", value_name = "PATH", help = PATH_HELP, value_parser = parse_text)]
     pub paths: Vec<String>,
+    #[arg(long, value_name = "ID", help = HUNK_HELP, conflicts_with = "paths", value_parser = parse_text)]
+    pub hunk: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -21,24 +27,54 @@ struct StageOutcome {
 }
 
 pub async fn stage(args: PathsArgs, target: &Target) -> Result<Output, Failure> {
-    let paths = apply(args, target, |path| MutationOperation::StageFile { path }).await?;
+    let PathsArgs { paths, hunk } = args;
+    if let Some(id) = hunk {
+        return apply_hunk(id, target, false).await;
+    }
+    let paths = apply(paths, target, |path| MutationOperation::StageFile { path }).await?;
     let text = views::staged(&paths);
     Output::new(STAGE_COMMAND, &StageOutcome { paths }, text)
 }
 
 pub async fn unstage(args: PathsArgs, target: &Target) -> Result<Output, Failure> {
-    let paths = apply(args, target, |path| MutationOperation::UnstageFile { path }).await?;
+    let PathsArgs { paths, hunk } = args;
+    if let Some(id) = hunk {
+        return apply_hunk(id, target, true).await;
+    }
+    let paths = apply(paths, target, |path| MutationOperation::UnstageFile { path }).await?;
     let text = views::unstaged(&paths);
     Output::new(UNSTAGE_COMMAND, &StageOutcome { paths }, text)
 }
 
+async fn apply_hunk(id: String, target: &Target, staged: bool) -> Result<Output, Failure> {
+    let parsed = parse_hunk_id(&id)?;
+    let path = parsed.path.to_owned();
+    let diff_target = if staged { DiffTarget::IndexToHead } else { DiffTarget::WorkdirToIndex };
+    let result =
+        target.read(ReadOperation::DiffFile { target: diff_target, path: path.clone() }).await?;
+    let command = if staged { UNSTAGE_COMMAND } else { STAGE_COMMAND };
+    let ReadResult::DiffFile(file) = result else {
+        return Err(crate::reply::result_mismatch(command));
+    };
+    let selection = resolve_selection(&id, &file)?;
+    let operation = if staged {
+        MutationOperation::UnstageHunk { selection }
+    } else {
+        MutationOperation::StageHunk { selection }
+    };
+    target.mutate(operation).await?;
+    let paths = vec![path];
+    let text = if staged { views::unstaged(&paths) } else { views::staged(&paths) };
+    Output::new(command, &StageOutcome { paths }, text)
+}
+
 async fn apply(
-    args: PathsArgs,
+    paths: Vec<String>,
     target: &Target,
     operation: impl Fn(String) -> MutationOperation,
 ) -> Result<Vec<String>, Failure> {
-    let mut applied = Vec::with_capacity(args.paths.len());
-    for path in args.paths {
+    let mut applied = Vec::with_capacity(paths.len());
+    for path in paths {
         target.mutate(operation(path.clone())).await?;
         applied.push(path);
     }

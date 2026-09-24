@@ -5,7 +5,7 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
-use crate::sql_support::{open_in, scratch, seed_chain, seeded_id, seeded_oid};
+use crate::sql_support::{open_in, revert_after, scratch, seed_chain, seeded_id, seeded_oid};
 
 #[derive(diesel::QueryableByName)]
 struct Count {
@@ -29,6 +29,7 @@ fn v1_review_analysis_rows_are_purged_and_v2_rows_survive_the_migration() {
     let mut connection = open_in(directory.path());
     let head = seeded_oid("b2");
     seed_chain(&mut connection, &head);
+    revert_after(&mut connection, STEP_DISPATCH_VERSION);
     let reverted_dispatch =
         connection.revert_last_migration(MIGRATIONS).expect("revert dispatch states migration");
     assert_eq!(reverted_dispatch.to_string(), STEP_DISPATCH_VERSION);

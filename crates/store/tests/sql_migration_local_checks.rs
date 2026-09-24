@@ -4,7 +4,7 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
-use crate::sql_support::{created_table_names, open_in, scratch, user_table_names};
+use crate::sql_support::{created_table_names, open_in, revert_after, scratch, user_table_names};
 
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
@@ -45,6 +45,7 @@ fn local_checks_migration_drops_only_its_own_tables() {
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
+    revert_after(&mut connection, STEP_DISPATCH_VERSION);
     let reverted_dispatch =
         connection.revert_last_migration(MIGRATIONS).expect("revert dispatch states");
     assert_eq!(reverted_dispatch.to_string(), STEP_DISPATCH_VERSION);

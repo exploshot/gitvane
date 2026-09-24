@@ -2,8 +2,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use git2::Oid;
-use git_engine::{StackOperationJournal, StackResolutionKey};
+use git_engine::{validate_stack_resolution_oid, StackOperationJournal, StackResolutionKey};
 use shared_errors::{Error, Result};
 use shared_types::{
     StackOperation, StackOperationId, StackOperationState, StackOperationStep, StackStepState,
@@ -15,7 +14,6 @@ use crate::stack_convert::{
 };
 
 const NO_TOKIO_RUNTIME: &str = "stack operation journal requires an active tokio runtime";
-const INVALID_RECORDED_TREE: &str = "recorded stack resolution has invalid tree oid";
 
 pub struct SqlStackOperationJournal {
     store: Arc<store::SqlStore>,
@@ -42,7 +40,7 @@ where
 }
 
 impl StackOperationJournal for SqlStackOperationJournal {
-    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<Oid>> {
+    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<String>> {
         let recorded = block_on(self.store.load_stack_resolution(
             self.repository_identity.clone(),
             key.ancestor_tree.to_string(),
@@ -51,20 +49,20 @@ impl StackOperationJournal for SqlStackOperationJournal {
         ))?;
         recorded
             .map(|oid| {
-                Oid::from_str(&oid).map_err(|error| Error::Validation {
-                    reason: format!("{INVALID_RECORDED_TREE}: {error}"),
-                })
+                validate_stack_resolution_oid(&oid)?;
+                Ok(oid)
             })
             .transpose()
     }
 
-    fn record_resolution(&mut self, key: &StackResolutionKey, tree: Oid) -> Result<()> {
+    fn record_resolution(&mut self, key: &StackResolutionKey, tree: String) -> Result<()> {
+        validate_stack_resolution_oid(&tree)?;
         block_on(self.store.record_stack_resolution(
             self.repository_identity.clone(),
             key.ancestor_tree.to_string(),
             key.ours_tree.to_string(),
             key.theirs_tree.to_string(),
-            tree.to_string(),
+            tree,
         ))
     }
 

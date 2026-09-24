@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use common::{
     bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
@@ -237,6 +238,7 @@ struct RecordingJournal {
     transitions: Vec<StackOperationState>,
     fault: Option<Fault>,
     resolutions: BTreeMap<StackResolutionKey, Oid>,
+    malformed_resolution: Option<String>,
 }
 
 impl RecordingJournal {
@@ -277,11 +279,15 @@ fn terminal(state: &StackOperationState) -> bool {
 }
 
 impl StackOperationJournal for RecordingJournal {
-    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<Oid>, Error> {
-        Ok(self.resolutions.get(key).copied())
+    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<String>, Error> {
+        Ok(self
+            .malformed_resolution
+            .clone()
+            .or_else(|| self.resolutions.get(key).map(ToString::to_string)))
     }
 
-    fn record_resolution(&mut self, key: &StackResolutionKey, tree: Oid) -> Result<(), Error> {
+    fn record_resolution(&mut self, key: &StackResolutionKey, tree: String) -> Result<(), Error> {
+        let tree = Oid::from_str(&tree).unwrap();
         self.resolutions.insert(*key, tree);
         Ok(())
     }
@@ -831,6 +837,28 @@ fn apply_with(
 
 fn apply_conflicted(scenario: &Scenario, journal: &mut RecordingJournal) -> StackOperation {
     apply_with(scenario, &(), journal).unwrap()
+}
+
+fn repeat_original_restack(scenario: &Scenario, journal: &mut RecordingJournal) -> StackOperation {
+    assert!(!scenario.originals.is_empty());
+    for (branch_name, original) in &scenario.originals {
+        scenario
+            .repo()
+            .reference(&format!("{REF_PREFIX}{branch_name}"), *original, true, REF_LOG)
+            .unwrap();
+    }
+    journal.operation = None;
+    let preview = scenario.preview();
+    let root = scenario.pause_root();
+    apply_restack(
+        context(scenario.repo_path(), &root),
+        &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
+        &scenario.validated,
+        &preview,
+        &(),
+        journal,
+    )
+    .unwrap()
 }
 
 fn apply_under(
@@ -2668,6 +2696,119 @@ fn a_recorded_resolution_prefills_the_same_three_way_conflict_on_a_later_restack
         file_at(scenario.repo(), tip(scenario.repo(), BRANCH_B), TRACKED_FILE),
         RESOLVED_CONTENT
     );
+}
+
+#[test]
+fn a_pruned_recorded_tree_returns_to_normal_conflict_handling() {
+    let scenario = conflicted_tree_scenario("restack-pruned-resolution");
+    let mut journal = RecordingJournal::default();
+    let first = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&first, BRANCH_B, RESOLVED_CONTENT);
+    run_continue(&scenario, &first, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(journal.resolutions.len(), 1);
+    let recorded_tree = *journal.resolutions.values().next().unwrap();
+    assert!(!scenario.originals.is_empty());
+    for (branch_name, original) in &scenario.originals {
+        scenario
+            .repo()
+            .reference(&format!("{REF_PREFIX}{branch_name}"), *original, true, REF_LOG)
+            .unwrap();
+    }
+    let expire = Command::new("git")
+        .args([
+            "-C",
+            scenario.repo_path(),
+            "reflog",
+            "expire",
+            "--expire=now",
+            "--expire-unreachable=now",
+            "--all",
+        ])
+        .status()
+        .unwrap();
+    assert!(expire.success());
+    let gc = Command::new("git")
+        .args(["-C", scenario.repo_path(), "gc", "--prune=now"])
+        .status()
+        .unwrap();
+    assert!(gc.success());
+    assert!(Repository::open(scenario.repo_path()).unwrap().find_tree(recorded_tree).is_err());
+    journal.operation = None;
+    let second = apply_restack(
+        context(scenario.repo_path(), &scenario.pause_root()),
+        &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
+        &scenario.validated,
+        &scenario.preview(),
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+    let pause = paused(&second).iter().find(|pause| pause.branch_name == BRANCH_B).unwrap();
+    assert_eq!(pause.conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    resolve_pause(&second, BRANCH_B, RESOLVED_CONTENT);
+    assert_eq!(
+        run_continue(&scenario, &second, BRANCH_B, &mut journal).unwrap().state,
+        StackOperationState::Completed
+    );
+}
+
+#[test]
+fn changed_ours_content_never_reuses_a_recorded_resolution() {
+    let scenario = conflicted_tree_scenario("restack-changed-ours-resolution");
+    let mut journal = RecordingJournal::default();
+    let first = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&first, BRANCH_B, RESOLVED_CONTENT);
+    run_continue(&scenario, &first, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(journal.resolutions.len(), 1);
+    let original_main = scenario.repo().refname_to_id(MAIN_REF).unwrap();
+    let changed_main =
+        commit_file(scenario.repo(), original_main, TRACKED_FILE, SECOND_CONTENT, TRUNK_MESSAGE);
+    scenario.repo().reference(MAIN_REF, changed_main, true, REF_LOG).unwrap();
+    let second = repeat_original_restack(&scenario, &mut journal);
+    let pause = paused(&second).iter().find(|pause| pause.branch_name == BRANCH_B).unwrap();
+    assert_eq!(pause.conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    let content =
+        std::fs::read_to_string(Path::new(&pause.worktree_path).join(TRACKED_FILE)).unwrap();
+    assert_ne!(content, RESOLVED_CONTENT);
+}
+
+#[test]
+fn later_conflicts_on_a_branch_reuse_their_recorded_resolutions() {
+    let scenario = multi_commit_scenario("restack-recorded-repause");
+    let mut journal = RecordingJournal::default();
+    let first = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&first, BRANCH_B, RESOLVED_CONTENT);
+    let repaused = run_continue(&scenario, &first, BRANCH_B, &mut journal).unwrap();
+    resolve_pause(&repaused, BRANCH_B, SECOND_CONTENT);
+    assert_eq!(
+        run_continue(&scenario, &repaused, BRANCH_B, &mut journal).unwrap().state,
+        StackOperationState::Completed
+    );
+    assert_eq!(journal.resolutions.len(), 2);
+    let second = repeat_original_restack(&scenario, &mut journal);
+    let first_pause = paused(&second).iter().find(|pause| pause.branch_name == BRANCH_B).unwrap();
+    assert!(first_pause.conflicted_paths.is_empty());
+    let next = run_continue(&scenario, &second, BRANCH_B, &mut journal).unwrap();
+    let next_pause = paused(&next).iter().find(|pause| pause.branch_name == BRANCH_B).unwrap();
+    assert!(next_pause.conflicted_paths.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&next_pause.worktree_path).join(TRACKED_FILE)).unwrap(),
+        SECOND_CONTENT
+    );
+    assert_eq!(
+        run_continue(&scenario, &next, BRANCH_B, &mut journal).unwrap().state,
+        StackOperationState::Completed
+    );
+}
+
+#[test]
+fn malformed_recorded_tree_id_is_rejected_before_materializing_a_pause() {
+    let scenario = conflicted_tree_scenario("restack-malformed-resolution");
+    let mut journal = RecordingJournal {
+        malformed_resolution: Some("abcd".to_string()),
+        ..RecordingJournal::default()
+    };
+    assert!(matches!(apply_with(&scenario, &(), &mut journal), Err(Error::Validation { .. })));
 }
 
 #[test]

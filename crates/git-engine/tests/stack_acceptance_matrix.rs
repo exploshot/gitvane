@@ -303,11 +303,11 @@ struct MatrixJournal {
 }
 
 impl StackOperationJournal for MatrixJournal {
-    fn load_resolution(&self, _: &StackResolutionKey) -> Result<Option<Oid>, Error> {
+    fn load_resolution(&self, _: &StackResolutionKey) -> Result<Option<String>, Error> {
         Ok(None)
     }
 
-    fn record_resolution(&mut self, _: &StackResolutionKey, _: Oid) -> Result<(), Error> {
+    fn record_resolution(&mut self, _: &StackResolutionKey, _: String) -> Result<(), Error> {
         Ok(())
     }
 

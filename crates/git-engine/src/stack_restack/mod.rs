@@ -19,7 +19,9 @@ use shared_types::{
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{rejected, ValidatedStack};
 
-use pause::{materialize, pause_path, recover_site, resolution_key, resolve, Resolution};
+use pause::{
+    cached_tree, materialize, pause_path, recover_site, resolution_key, resolve, Resolution,
+};
 use refs::{
     backup_ref, base_ref, branch_ref, branch_tip, carry_ref, checked_out_branches,
     delete_abort_refs, delete_backups, delete_repause_intent, delete_restore_scope, move_branches,
@@ -70,9 +72,9 @@ impl StackRestackCancellation for () {
 }
 
 pub trait StackOperationJournal {
-    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<Oid>, Error>;
+    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<String>, Error>;
 
-    fn record_resolution(&mut self, key: &StackResolutionKey, tree: Oid) -> Result<(), Error>;
+    fn record_resolution(&mut self, key: &StackResolutionKey, tree: String) -> Result<(), Error>;
 
     fn begin(&mut self, operation: &StackOperation) -> Result<(), Error>;
 
@@ -104,6 +106,18 @@ pub struct StackResolutionKey {
     pub ancestor_tree: Oid,
     pub ours_tree: Oid,
     pub theirs_tree: Oid,
+}
+
+const RECORDED_TREE_OID_LENGTH: usize = 40;
+const INVALID_RECORDED_TREE: &str = "recorded stack resolution has invalid tree oid";
+
+pub fn validate_stack_resolution_oid(value: &str) -> Result<(), Error> {
+    if value.len() != RECORDED_TREE_OID_LENGTH
+        || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(Error::Validation { reason: INVALID_RECORDED_TREE.to_string() });
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1045,7 +1059,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 HaltCause::JoinTreeDiverged { .. } => Ok(None),
             }
             .and_then(|key| match key {
-                Some(key) => self.journal.load_resolution(&key),
+                Some(key) => cached_tree(self.journal, &key),
                 None => Ok(None),
             })
             .and_then(|cached| {

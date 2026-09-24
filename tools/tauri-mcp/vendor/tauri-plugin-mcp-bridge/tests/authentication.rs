@@ -33,16 +33,26 @@ fn permits_authenticated_originless_loopback_client() {
 }
 
 #[test]
-fn consumes_token_across_cloned_policies() {
+fn permits_discovery_then_session_connection() {
     let policy = policy();
-    let second_connection = policy.clone();
+    let session_connection = policy.clone();
     assert!(policy.authorize(&request(), peer()).is_ok());
-    let rejection = second_connection.authorize(&request(), peer()).expect_err("token is spent");
-    assert_eq!(rejection.status(), StatusCode::UNAUTHORIZED);
+    assert!(session_connection.authorize(&request(), peer()).is_ok());
 }
 
 #[test]
-fn rejected_handshake_does_not_consume_token() {
+fn permits_concurrent_headless_and_mcp_connections() {
+    let policy = policy();
+    std::thread::scope(|scope| {
+        let headless = scope.spawn(|| policy.authorize(&request(), peer()).is_ok());
+        let mcp = scope.spawn(|| policy.authorize(&request(), peer()).is_ok());
+        assert!(headless.join().expect("headless handshake completed"));
+        assert!(mcp.join().expect("MCP handshake completed"));
+    });
+}
+
+#[test]
+fn rejected_handshake_does_not_disable_valid_token() {
     let policy = policy();
     let mut invalid = request();
     invalid.headers_mut().remove(AUTHORIZATION);
@@ -185,6 +195,55 @@ fn rejects_empty_short_and_nonhex_secrets() {
         "gggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggggg"
     )
     .is_err());
+}
+
+#[tokio::test]
+async fn websocket_upgrade_permits_discovery_then_concurrent_clients() {
+    use tokio::net::TcpListener;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    use tokio_tungstenite::tungstenite::handshake::server::Response;
+    use tokio_tungstenite::{accept_hdr_async, connect_async};
+
+    fn upgrade_request(address: SocketAddr) -> Request {
+        let mut request = format!("ws://{address}/").into_client_request().expect("build upgrade");
+        request.headers_mut().insert(
+            AUTHORIZATION,
+            HeaderValue::from_str(&format!("Bearer {TOKEN}")).expect("valid fixture token"),
+        );
+        request
+    }
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind fixture listener");
+    let address = listener.local_addr().expect("read fixture address");
+    let policy = AuthPolicy::new(address, TOKEN).expect("configure fixture policy");
+    let server = tokio::spawn(async move {
+        let mut handshakes = Vec::new();
+        for _ in 0..3 {
+            let (stream, peer) = listener.accept().await.expect("accept fixture connection");
+            let connection_policy = policy.clone();
+            handshakes.push(tokio::spawn(async move {
+                accept_hdr_async(stream, move |request: &Request, response: Response| {
+                    connection_policy.authorize(request, peer)?;
+                    Ok(response)
+                })
+                .await
+                .is_ok()
+            }));
+        }
+        assert_eq!(handshakes.len(), 3);
+        for handshake in handshakes {
+            assert!(handshake.await.expect("join handshake task"));
+        }
+    });
+
+    assert!(connect_async(upgrade_request(address)).await.is_ok());
+    let (mcp, headless) = tokio::join!(
+        connect_async(upgrade_request(address)),
+        connect_async(upgrade_request(address))
+    );
+    assert!(mcp.is_ok());
+    assert!(headless.is_ok());
+    server.await.expect("join listener task");
 }
 
 #[tokio::test]

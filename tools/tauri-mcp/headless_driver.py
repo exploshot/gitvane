@@ -97,7 +97,7 @@ def connect(token):
                 raise ValueError("MCP handshake exceeds size limit")
         lines = response.decode("ascii").split("\r\n")
         if lines[0] != "HTTP/1.1 101 Switching Protocols":
-            raise ConnectionError("MCP bridge rejected the single-use token or is unavailable")
+            raise ConnectionError("MCP bridge rejected the token or is unavailable")
         headers = {name.lower(): value for name, value in (line.split(": ", 1) for line in lines[1:] if ": " in line)}
         expected = base64.b64encode(hashlib.sha1((key + GUID).encode("ascii")).digest()).decode("ascii")
         if headers.get("sec-websocket-accept") != expected:
@@ -136,7 +136,18 @@ class Driver:
 
     def verify_repository(self, repository):
         state = self.request("invoke_tauri", {"command": "plugin:mcp-bridge|get_backend_state", "args": {}})
-        if state.get("cwd") != str(repository) or state.get("environment", {}).get("debug") is not True:
+        cwd = state.get("cwd") if isinstance(state, dict) else None
+        if not isinstance(cwd, str) or not Path(cwd).is_absolute():
+            raise RuntimeError("MCP bridge did not report an absolute backend directory")
+        try:
+            worktree = subprocess.check_output(
+                ["git", "rev-parse", "--show-toplevel"], cwd=cwd, text=True,
+                stderr=subprocess.DEVNULL,
+            ).strip()
+        except (OSError, subprocess.CalledProcessError) as error:
+            raise RuntimeError("MCP bridge backend is outside a Git worktree") from error
+        environment = state.get("environment")
+        if Path(worktree).resolve() != Path(repository).resolve() or not isinstance(environment, dict) or environment.get("debug") is not True:
             raise RuntimeError("MCP bridge belongs to another worktree or a non-debug build")
 
     def step(self, step):

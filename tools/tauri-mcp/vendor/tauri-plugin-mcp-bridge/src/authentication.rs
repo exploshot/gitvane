@@ -1,7 +1,5 @@
 use std::io::{Error, ErrorKind};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request};
 use tokio_tungstenite::tungstenite::http::header::{AUTHORIZATION, HOST, ORIGIN};
 use tokio_tungstenite::tungstenite::http::StatusCode;
@@ -13,7 +11,6 @@ const TOKEN_HEX_LENGTH: usize = 64;
 pub struct AuthPolicy {
     authorization: Vec<u8>,
     host: String,
-    consumed: Arc<AtomicBool>,
 }
 
 impl AuthPolicy {
@@ -39,7 +36,6 @@ impl AuthPolicy {
         Ok(Self {
             authorization: format!("Bearer {token}").into_bytes(),
             host: address.to_string(),
-            consumed: Arc::new(AtomicBool::new(false)),
         })
     }
 
@@ -64,9 +60,6 @@ impl AuthPolicy {
             return Err(reject(StatusCode::UNAUTHORIZED));
         };
         if !equal_bytes(authorization.as_bytes(), &self.authorization) {
-            return Err(reject(StatusCode::UNAUTHORIZED));
-        }
-        if self.consumed.swap(true, Ordering::AcqRel) {
             return Err(reject(StatusCode::UNAUTHORIZED));
         }
         Ok(())

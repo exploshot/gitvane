@@ -85,7 +85,7 @@ async function onApprove(): Promise<void> {
           <h3 class="text-gc-11 font-semibold uppercase tracking-gc-section text-tx3">{{ copy.artifactsHeading }}</h3>
           <div v-for="artifact in request.artifacts" :key="artifact.target" data-ui="remote-consent.artifact" class="flex flex-col gap-gc-2 rounded-gc-6 border border-bd bg-elev p-gc-8">
             <dl class="grid grid-cols-[auto_1fr] gap-x-gc-8 gap-y-gc-2 text-gc-12_5">
-              <dt class="text-tx3">{{ copy.artifactTarget }}</dt><dd class="text-tx">{{ artifact.target }}</dd>
+              <dt class="text-tx3">{{ copy.artifactTarget }}</dt><dd data-ui="remote-consent.artifact-target" class="text-tx">{{ artifact.target }}</dd>
               <dt class="text-tx3">{{ copy.artifactVersion }}</dt><dd data-ui="remote-consent.artifact-version" class="text-tx">{{ artifact.binaryVersion }}</dd>
               <dt class="text-tx3">{{ copy.artifactProtocol }}</dt><dd class="text-tx">{{ artifact.protocolVersion }}</dd>
               <dt class="text-tx3">{{ copy.artifactDigest }}</dt>

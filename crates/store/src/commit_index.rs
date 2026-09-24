@@ -1,7 +1,7 @@
 use std::fmt::Display;
 
 use bincode::Options;
-use redb::{Database, ReadableTable, ReadableTableMetadata};
+use redb::{Database, ReadTransaction, ReadableTable, ReadableTableMetadata};
 use sha2::{Digest, Sha256};
 use shared_errors::Error;
 use shared_types::{CommitIndexStatus, CommitNode, CommitRange, GraphLayoutEdge, GraphLayoutRow};
@@ -108,6 +108,22 @@ fn pin_row_key(pin: &[u8; PIN_KEY_BYTES], ordinal: u64) -> [u8; PIN_ROW_KEY_BYTE
     key[..PIN_KEY_BYTES].copy_from_slice(pin);
     key[PIN_KEY_BYTES..].copy_from_slice(&ordinal.to_be_bytes());
     key
+}
+
+fn read_pin_coverage(
+    read: &ReadTransaction,
+    key: &[u8; 32],
+    pin: &[u8; PIN_KEY_BYTES],
+) -> Result<u64, Error> {
+    let coverage = match read.open_table(PIN_COVERAGE) {
+        Ok(table) => table,
+        Err(redb::TableError::TableDoesNotExist(_)) => return Ok(0),
+        Err(error) => return Err(failure(error)),
+    };
+    Ok(coverage
+        .get((key.as_slice(), pin.as_slice()))
+        .map_err(failure)?
+        .map_or(0, |value| value.value()))
 }
 
 pub fn begin_commit_index(
@@ -526,11 +542,7 @@ pub fn get_pinned_layout_coverage(
         MAX_METADATA_BYTES,
     )?;
     require_snapshot(&status, snapshot)?;
-    let coverage = read.open_table(PIN_COVERAGE).map_err(failure)?;
-    Ok(coverage
-        .get((key.as_slice(), pin.as_slice()))
-        .map_err(failure)?
-        .map_or(0, |value| value.value()))
+    read_pin_coverage(&read, &key, &pin)
 }
 
 pub fn get_commit_index_status(
@@ -673,12 +685,7 @@ pub fn get_commit_range_with_pin(
         MAX_METADATA_BYTES,
     )?;
     require_snapshot(&status, snapshot)?;
-    let coverage = read.open_table(PIN_COVERAGE).map_err(failure)?;
-    let covered = coverage
-        .get((key.as_slice(), pin.as_slice()))
-        .map_err(failure)?
-        .map_or(0, |value| value.value());
-    if end > covered {
+    if end > read_pin_coverage(&read, &key, &pin)? {
         return Err(failure("pinned layout is pending"));
     }
     let layouts = read.open_table(PIN_LAYOUT).map_err(failure)?;

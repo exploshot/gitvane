@@ -410,6 +410,7 @@ impl HistoryIndexService {
                 .map(|(key, _)| key.clone());
             if let Some(victim) = victim {
                 if let Some(mut old) = entries.remove(&victim) {
+                    old.cancel.store(true, Ordering::Release);
                     if let Some(worker) = old.worker.take() {
                         worker.join().map_err(|_| invalid("history worker panicked"))?;
                     }

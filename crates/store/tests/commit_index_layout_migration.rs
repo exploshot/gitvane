@@ -158,3 +158,28 @@ fn v13_gui_cache_reopened_after_adoption_is_migrated() {
     assert_eq!(schema_version(&db), V14);
     assert_eq!(affected_tables(&db), 0);
 }
+
+#[test]
+fn pre_pin_v14_index_reports_zero_pinned_coverage() {
+    let directory = tempfile::tempdir().expect("directory");
+    let db = store::open_or_create(&directory.path().join("state.redb")).expect("db");
+    store::begin_commit_index(&db, "repo", "snapshot").expect("begin");
+    let write = db.begin_write().expect("write");
+    let dropped = AFFECTED_TABLES[5..]
+        .iter()
+        .map(|name| {
+            write
+                .delete_table(TableDefinition::<(&[u8], &[u8]), &[u8]>::new(name))
+                .expect("drop pin table")
+        })
+        .filter(|existed| *existed)
+        .count();
+    assert_eq!(dropped, AFFECTED_TABLES[5..].len());
+    write.commit().expect("commit");
+    assert_eq!(affected_tables(&db), AFFECTED_TABLES.len() - dropped);
+    store::begin_commit_index(&db, "repo", "snapshot").expect("resume");
+    let pin = "a".repeat(40);
+    let coverage =
+        store::get_pinned_layout_coverage(&db, "repo", "snapshot", &pin).expect("coverage");
+    assert_eq!(coverage, 0);
+}

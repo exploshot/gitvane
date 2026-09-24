@@ -2,6 +2,7 @@ pub mod common;
 
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -26,6 +27,7 @@ use git_engine::{
     STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
     STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
+use serde::Deserialize;
 use shared_errors::{Error, StackRejection};
 use shared_types::{
     Stack, StackBackupRestore, StackCheckoutRefresh, StackEdge, StackId, StackMergeBaseCollapse,
@@ -220,6 +222,32 @@ const FULL_REBASE_TRUNK_TAIL_CONTENT: &str = "a-pr2\nb\nc\nd\ne-trunk\n";
 const FULL_REBASE_TRUNK_TAIL_MESSAGE: &str = "trunk further edits e";
 const FULL_REBASE_PR4_CONTENT: &str = "a-pr2\nb-pr4\nc\nd\ne\n";
 const FULLY_REBASED_STACK_ID: &str = "fully-rebased-anchor-fixture";
+const SOURCE_CORPUS_DIRECTORY: &str = "tests/fixtures/stack_restack_source";
+const SOURCE_CORPUS_METADATA: &str = "case.json";
+const SOURCE_CORPUS_STATES: [&str; 4] = ["base", "ours", "theirs", "expected"];
+const SOURCE_CORPUS_BRANCH: &str = BRANCH_A;
+const SOURCE_CORPUS_STACK_ID: &str = "source-language-conflict-corpus";
+const SOURCE_CORPUS_REQUIRED_CASES: [&str; 12] = [
+    "rs_adjacent_functions",
+    "rs_use_growth",
+    "rs_moved_edited_function",
+    "rs_rename_vs_edit",
+    "rs_same_body",
+    "ts_import_growth",
+    "ts_adjacent_exports",
+    "ts_same_statement",
+    "vue_adjacent_elements",
+    "vue_same_expression",
+    "json_adjacent_members",
+    "json_same_value",
+];
+
+#[derive(Deserialize)]
+struct SourceConflictCase {
+    source_file: String,
+    line_merge_conflicts: bool,
+    false_positive_conflict: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fault {
@@ -7173,4 +7201,117 @@ fn abort_interrupted_after_the_carry_ref_leaves_residue_that_a_retry_clears() {
     assert_eq!(cleared.state, StackOperationState::Aborted);
     scenario.assert_refs_at_originals();
     assert_no_restack_residue(&scenario, &[]);
+}
+
+fn source_conflict_scenario(
+    name: &str,
+    source_file: &str,
+    base: &str,
+    ours: &str,
+    theirs: &str,
+) -> Scenario {
+    let fixture = BareRemoteFixture::new(name);
+    let repo = &fixture.local;
+    let initial = repo.refname_to_id(MAIN_REF).unwrap();
+    let fork = commit_file(repo, initial, source_file, base, ROOT_MESSAGE);
+    repo.reference(MAIN_REF, fork, true, REF_LOG).unwrap();
+    let original = branch_file_commit(repo, SOURCE_CORPUS_BRANCH, fork, source_file, theirs);
+    let stack = Stack {
+        id: StackId::new(SOURCE_CORPUS_STACK_ID.to_string()),
+        repository_identity: REPOSITORY_IDENTITY.to_string(),
+        trunk_branch: MAIN_BRANCH.to_string(),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![StackNode {
+            branch_name: SOURCE_CORPUS_BRANCH.to_string(),
+            tip_oid: original.to_string(),
+            provider_binding: None,
+        }],
+        edges: vec![stack_edge(SOURCE_CORPUS_BRANCH, MAIN_BRANCH, fork, true)],
+        native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
+    };
+    let path = repo.workdir().unwrap().to_str().unwrap();
+    let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let validated = validate_stack(&stack, &ancestry).unwrap();
+    let trunk = commit_file(repo, fork, source_file, ours, TRUNK_MESSAGE);
+    repo.reference(MAIN_REF, trunk, true, REF_LOG).unwrap();
+    Scenario {
+        fixture,
+        validated,
+        originals: vec![(SOURCE_CORPUS_BRANCH.to_string(), original)],
+        trunk,
+    }
+}
+
+#[test]
+fn source_language_conflict_corpus_replays_through_restack() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY);
+    let mut directories: Vec<PathBuf> =
+        fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert!(!directories.is_empty(), "the source conflict fixture directory is empty");
+    assert!(directories.iter().all(|path| path.is_dir()));
+    let observed_cases: BTreeSet<&str> =
+        directories.iter().map(|path| path.file_name().unwrap().to_str().unwrap()).collect();
+    let required_cases: BTreeSet<&str> = SOURCE_CORPUS_REQUIRED_CASES.into_iter().collect();
+    assert!(required_cases.is_subset(&observed_cases));
+    directories.sort();
+
+    let mut false_positive_conflicts = 0;
+    let mut true_conflicts = 0;
+    let mut clean_merges = 0;
+    for directory in &directories {
+        let name = directory.file_name().unwrap().to_str().unwrap();
+        let metadata = fs::read(directory.join(SOURCE_CORPUS_METADATA)).unwrap();
+        let case: SourceConflictCase = serde_json::from_slice(&metadata).unwrap();
+        let source_path = Path::new(&case.source_file);
+        assert_eq!(source_path.file_name(), Some(source_path.as_os_str()));
+        let extension = source_path.extension().unwrap().to_str().unwrap();
+        let [base, ours, theirs, expected] = SOURCE_CORPUS_STATES.map(|state| {
+            fs::read_to_string(directory.join(format!("{state}.{extension}"))).unwrap()
+        });
+        assert!(!case.false_positive_conflict || case.line_merge_conflicts, "{name}");
+
+        let scenario = source_conflict_scenario(name, &case.source_file, &base, &ours, &theirs);
+        let original =
+            scenario.repo().find_commit(scenario.original(SOURCE_CORPUS_BRANCH)).unwrap();
+        let trunk = scenario.repo().find_commit(scenario.trunk).unwrap();
+        let index = scenario.repo().cherrypick_commit(&original, &trunk, 0, None).unwrap();
+        assert_eq!(index.has_conflicts(), case.line_merge_conflicts, "{name}");
+        let preview = scenario.preview();
+        let node_population = scenario.validated.ordered_nodes().len();
+        assert!(node_population > 0, "{name}");
+        assert_eq!(preview.nodes.len(), node_population, "{name}");
+        let observed_conflict =
+            verdict(&preview, SOURCE_CORPUS_BRANCH) == StackNodePreviewVerdict::NeedsResolution;
+        assert_eq!(observed_conflict, case.line_merge_conflicts, "{name}");
+
+        let mut journal = RecordingJournal::default();
+        let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+        if observed_conflict {
+            let pauses = paused(&operation);
+            assert_eq!(pauses.len(), node_population, "{name}");
+            assert_eq!(pauses[0].conflicted_paths, vec![case.source_file.clone()], "{name}");
+            resolve_pause_file(&operation, SOURCE_CORPUS_BRANCH, &case.source_file, &expected);
+            let completed =
+                run_continue(&scenario, &operation, SOURCE_CORPUS_BRANCH, &mut journal).unwrap();
+            assert_eq!(completed.state, StackOperationState::Completed, "{name}");
+            if case.false_positive_conflict {
+                false_positive_conflicts += 1;
+            } else {
+                true_conflicts += 1;
+            }
+        } else {
+            assert_eq!(operation.state, StackOperationState::Completed, "{name}");
+            clean_merges += 1;
+        }
+        assert_eq!(
+            file_at(scenario.repo(), tip(scenario.repo(), SOURCE_CORPUS_BRANCH), &case.source_file),
+            expected,
+            "{name}"
+        );
+    }
+    assert!(false_positive_conflicts > 0);
+    assert!(true_conflicts > 0);
+    assert_eq!(false_positive_conflicts + true_conflicts + clean_merges, directories.len());
 }

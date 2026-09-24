@@ -1,5 +1,4 @@
 use std::cell::Cell;
-use std::collections::BTreeSet;
 use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,6 +12,7 @@ use git2::{
 use shared_errors::{Error, SubtreeMutationRefusal};
 use shared_types::{SubmoduleIssueReason, SubmoduleUrlScheme, SubtreeEntry};
 
+use crate::conflicts::{conflicted_index_paths, ConflictPathsError, NON_UTF8_CONFLICT_PATH};
 use crate::repository::{git_err, open_repository};
 use crate::submodules::gitmodules::sanitized_url;
 
@@ -28,7 +28,6 @@ const FETCH_TIME_BUDGET: Duration = Duration::from_secs(60);
 const FETCH_TIMED_OUT_REASON: &str = "subtree fetch exceeded its time budget";
 const NO_ANONYMOUS_CREDENTIALS_REASON: &str =
     "anonymous subtree fetch does not support credentials";
-const NON_UTF8_CONFLICT_PATH: &str = "conflicted path is not UTF-8";
 const NO_REFLOG_MESSAGE: Option<&str> = None;
 const DIR_TRAILER_PREFIX: &str = "git-subtree-dir:";
 const SPLIT_TRAILER_PREFIX: &str = "git-subtree-split:";
@@ -753,16 +752,11 @@ fn resolve_previous_split_tree<'repo>(
 }
 
 fn conflict_paths(operation: &'static str, index: &Index) -> Result<Vec<String>, Error> {
-    let mut paths = BTreeSet::new();
-    for conflict in index.conflicts().map_err(|err| git_err(operation, err))? {
-        let conflict = conflict.map_err(|err| git_err(operation, err))?;
-        for entry in [conflict.our, conflict.their, conflict.ancestor].into_iter().flatten() {
-            let path = String::from_utf8(entry.path).map_err(|_| Error::Git {
-                operation,
-                detail: NON_UTF8_CONFLICT_PATH.to_string(),
-            })?;
-            paths.insert(path);
+    let paths = conflicted_index_paths(index, operation).map_err(|error| match error {
+        ConflictPathsError::NonUtf8(_) => {
+            Error::Git { operation, detail: NON_UTF8_CONFLICT_PATH.to_string() }
         }
-    }
+        ConflictPathsError::Git { operation, detail } => Error::Git { operation, detail },
+    })?;
     Ok(paths.into_iter().collect())
 }

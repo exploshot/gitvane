@@ -1,3 +1,9 @@
+mod index_paths;
+
+pub(crate) use index_paths::{
+    conflicted_index_paths, first_conflict_side_entry, ConflictPathsError, NON_UTF8_CONFLICT_PATH,
+};
+
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 

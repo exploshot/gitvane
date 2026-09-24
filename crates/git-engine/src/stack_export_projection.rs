@@ -431,6 +431,46 @@ pub fn diff_against_observed(
         })
         .collect();
 
+    let ObservationIndex { observed_by_key, support_by_repository } = index_observations(observed)?;
+    let retargets = plan_retargets(projection, &bindings_by_branch, &observed_by_key)?;
+    let (native_fallbacks, desired_by_repository) = classify_native_chains(
+        projection,
+        &bindings_by_branch,
+        &observed_by_key,
+        &support_by_repository,
+    )?;
+    let (unstacks, additions, creations) = plan_native_stack_steps(
+        &bindings_by_branch,
+        &support_by_repository,
+        &desired_by_repository,
+    )?;
+    let rejections: Vec<StackRejection> = projection
+        .rejected_overrides
+        .iter()
+        .map(|entry| StackRejection::NativeChainOverrideIneligible {
+            fork_branch: entry.fork_branch.clone(),
+            native_child_branch: entry.native_child_branch.clone(),
+        })
+        .collect();
+
+    let steps: Vec<StackProviderSyncStep> =
+        unstacks.into_iter().chain(retargets).chain(additions).chain(creations).collect();
+    Ok(StackProviderSyncPlan { steps, native_fallbacks, rejections })
+}
+
+type BindingsByBranch<'a> = BTreeMap<&'a str, &'a StackProviderBinding>;
+type ObservedByKey<'a> = BTreeMap<&'a ChangeRequestKey, &'a ObservedChangeRequest>;
+type SupportByRepository<'a> = BTreeMap<&'a ProviderRepositoryKey, &'a ObservedNativeStackSupport>;
+type DesiredByRepository = BTreeMap<ProviderRepositoryKey, Vec<Vec<u64>>>;
+type NativeSteps =
+    (Vec<StackProviderSyncStep>, Vec<StackProviderSyncStep>, Vec<StackProviderSyncStep>);
+
+struct ObservationIndex<'a> {
+    observed_by_key: ObservedByKey<'a>,
+    support_by_repository: SupportByRepository<'a>,
+}
+
+fn index_observations(observed: &ObservedProviderState) -> Result<ObservationIndex<'_>, Error> {
     let mut observed_by_key: BTreeMap<&ChangeRequestKey, &ObservedChangeRequest> = BTreeMap::new();
     for change_request in &observed.change_requests {
         if observed_by_key.insert(&change_request.key, change_request).is_some() {
@@ -450,11 +490,19 @@ pub fn diff_against_observed(
         }
     }
 
+    Ok(ObservationIndex { observed_by_key, support_by_repository })
+}
+
+fn plan_retargets(
+    projection: &StackProviderProjection,
+    bindings_by_branch: &BindingsByBranch<'_>,
+    observed_by_key: &ObservedByKey<'_>,
+) -> Result<Vec<StackProviderSyncStep>, Error> {
     let mut retargets: Vec<StackProviderSyncStep> = Vec::new();
     for base in &projection.change_request_bases {
-        let binding = binding_for(&bindings_by_branch, &base.branch_name)?;
+        let binding = binding_for(bindings_by_branch, &base.branch_name)?;
         let key = change_request_key(binding);
-        let observed_change_request = observed_for(&observed_by_key, &key, &base.branch_name)?;
+        let observed_change_request = observed_for(observed_by_key, &key, &base.branch_name)?;
         if observed_change_request.target_branch != base.target_branch {
             retargets.push(StackProviderSyncStep::RetargetChangeRequestBase {
                 change_request: key,
@@ -464,6 +512,15 @@ pub fn diff_against_observed(
         }
     }
 
+    Ok(retargets)
+}
+
+fn classify_native_chains(
+    projection: &StackProviderProjection,
+    bindings_by_branch: &BindingsByBranch<'_>,
+    observed_by_key: &ObservedByKey<'_>,
+    support_by_repository: &SupportByRepository<'_>,
+) -> Result<(Vec<NativeStackFallback>, DesiredByRepository), Error> {
     let mut native_fallbacks: Vec<NativeStackFallback> = Vec::new();
     let mut desired_by_repository: BTreeMap<ProviderRepositoryKey, Vec<Vec<u64>>> = BTreeMap::new();
     for chain in &projection.native_chains {
@@ -471,14 +528,14 @@ pub fn diff_against_observed(
         let mut numbers: Vec<u64> = Vec::with_capacity(chain.bottom_to_top_branches.len());
         let mut fork_origin: Option<u64> = None;
         for branch in &chain.bottom_to_top_branches {
-            let key = change_request_key(binding_for(&bindings_by_branch, branch)?);
+            let key = change_request_key(binding_for(bindings_by_branch, branch)?);
             let chain_repository = repository.get_or_insert_with(|| key.repository.clone());
             if *chain_repository != key.repository {
                 return Err(rejected(StackRejection::NativeChainCrossesRepositories {
                     branch_name: branch.clone(),
                 }));
             }
-            if observed_for(&observed_by_key, &key, branch)?.from_fork && fork_origin.is_none() {
+            if observed_for(observed_by_key, &key, branch)?.from_fork && fork_origin.is_none() {
                 fork_origin = Some(key.number);
             }
             numbers.push(key.number);
@@ -510,6 +567,14 @@ pub fn diff_against_observed(
         }
     }
 
+    Ok((native_fallbacks, desired_by_repository))
+}
+
+fn plan_native_stack_steps(
+    bindings_by_branch: &BindingsByBranch<'_>,
+    support_by_repository: &SupportByRepository<'_>,
+    desired_by_repository: &DesiredByRepository,
+) -> Result<NativeSteps, Error> {
     let mut own_numbers_by_repository: BTreeMap<ProviderRepositoryKey, BTreeSet<u64>> =
         BTreeMap::new();
     for binding in bindings_by_branch.values() {
@@ -522,7 +587,7 @@ pub fn diff_against_observed(
     let mut unstacks: Vec<StackProviderSyncStep> = Vec::new();
     let mut additions: Vec<StackProviderSyncStep> = Vec::new();
     let mut creations: Vec<StackProviderSyncStep> = Vec::new();
-    for (&repository, &support) in &support_by_repository {
+    for (&repository, &support) in support_by_repository {
         let ObservedNativeStackSupport::Available { stacks } = support else {
             continue;
         };
@@ -586,18 +651,7 @@ pub fn diff_against_observed(
         }
     }
 
-    let rejections: Vec<StackRejection> = projection
-        .rejected_overrides
-        .iter()
-        .map(|entry| StackRejection::NativeChainOverrideIneligible {
-            fork_branch: entry.fork_branch.clone(),
-            native_child_branch: entry.native_child_branch.clone(),
-        })
-        .collect();
-
-    let steps: Vec<StackProviderSyncStep> =
-        unstacks.into_iter().chain(retargets).chain(additions).chain(creations).collect();
-    Ok(StackProviderSyncPlan { steps, native_fallbacks, rejections })
+    Ok((unstacks, additions, creations))
 }
 
 fn observed_item_count(observed: &ObservedProviderState) -> usize {

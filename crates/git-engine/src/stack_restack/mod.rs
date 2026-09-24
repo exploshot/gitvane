@@ -133,6 +133,15 @@ struct Session<'a, J: StackOperationJournal + ?Sized> {
     pauses: Vec<StackPause>,
 }
 
+struct CommitMoves {
+    moves: Vec<BranchMove>,
+    checkouts: Vec<refs::CheckedOutBranch>,
+    halts: Vec<(RestackLine, Halt)>,
+    tiers: BTreeMap<String, StackResolutionTier>,
+    pauses: Vec<StackPause>,
+    settled_site: Option<String>,
+}
+
 pub fn preview_restack(
     repo_path: &str,
     validated: &ValidatedStack,
@@ -864,10 +873,46 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             .iter()
             .flat_map(|pause| pause.blocked_descendants.iter().cloned())
             .collect();
+        let seeds = self.seed_lines(target_line, &target, &previous_pauses, &blocked)?;
+        let Driven { outcomes, stops, .. } = drive_seeded_from_trunk(
+            &self.repository,
+            self.context.repo_path,
+            self.context.synthetic_anchor_max_commits,
+            self.validated,
+            &self.lines,
+            seeds,
+        )?;
+        let (moves, skip_restore) = self.branch_moves(&outcomes, target_line, &target, &blocked)?;
+        for branch_move in &moves {
+            require_tip(&self.repository, &branch_move.branch_name, branch_move.expected)?;
+        }
+        let checkouts = checked_out_branches(self.context.repo_path, &move_names(&moves))?;
+        require_clean_checkouts(&checkouts)?;
+        let halts = halted_lines(&outcomes);
+        let tiers = resolution_tiers(&outcomes);
+
+        let is_repaused = matches!(target, Target::Repaused { .. });
+        let (pauses, settled_site) =
+            self.rebuilt_pauses(previous_pauses, target_line, target, &stops, skip_restore)?;
+        self.commit_moves(
+            CommitMoves { moves, checkouts, halts, tiers, pauses, settled_site },
+            &stops,
+            is_repaused.then_some(target_line.branch_name.as_str()),
+            cancelled_branch,
+        )
+    }
+
+    fn seed_lines(
+        &self,
+        target_line: &RestackLine,
+        target: &Target,
+        previous_pauses: &[StackPause],
+        blocked: &BTreeSet<String>,
+    ) -> Result<BTreeMap<String, Seed>, Error> {
         let mut seeds = BTreeMap::new();
         for line in &self.lines {
             let seed = if line.branch_name == target_line.branch_name {
-                match &target {
+                match target {
                     Target::Resolved { tip, tier } => {
                         Seed::Fixed(Outcome::Rewritten { tip: *tip, tier: *tier })
                     }
@@ -890,16 +935,18 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             };
             seeds.insert(line.branch_name.clone(), seed);
         }
-        let Driven { outcomes, stops, .. } = drive_seeded_from_trunk(
-            &self.repository,
-            self.context.repo_path,
-            self.context.synthetic_anchor_max_commits,
-            self.validated,
-            &self.lines,
-            seeds,
-        )?;
-        let mut moves = rewritten_moves(&outcomes, |line| self.expected_tip(line))?;
-        for entry in &outcomes {
+        Ok(seeds)
+    }
+
+    fn branch_moves(
+        &self,
+        outcomes: &[LineOutcome<'_>],
+        target_line: &RestackLine,
+        target: &Target,
+        blocked: &BTreeSet<String>,
+    ) -> Result<(Vec<BranchMove>, Option<Oid>), Error> {
+        let mut moves = rewritten_moves(outcomes, |line| self.expected_tip(line))?;
+        for entry in outcomes {
             if blocked.contains(&entry.line.branch_name)
                 && matches!(entry.outcome, Outcome::Unchanged(_))
             {
@@ -929,23 +976,25 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
         if matches!(target, Target::Skipped) {
             self.refuse_resetting_carried_advances(&moves)?;
         }
-        for branch_move in &moves {
-            require_tip(&self.repository, &branch_move.branch_name, branch_move.expected)?;
-        }
-        let checkouts = checked_out_branches(self.context.repo_path, &move_names(&moves))?;
-        require_clean_checkouts(&checkouts)?;
-        let halts = halted_lines(&outcomes);
-        let tiers = resolution_tiers(&outcomes);
+        Ok((moves, skip_restore))
+    }
 
+    fn rebuilt_pauses(
+        &mut self,
+        previous_pauses: Vec<StackPause>,
+        target_line: &RestackLine,
+        target: Target,
+        stops: &[Stop],
+        skip_restore: Option<Oid>,
+    ) -> Result<(Vec<StackPause>, Option<String>), Error> {
         let mut pauses: Vec<StackPause> = Vec::with_capacity(previous_pauses.len());
         for mut pause in previous_pauses {
             if pause.branch_name == target_line.branch_name {
                 continue;
             }
-            pause.blocked_descendants = stop_of(&stops, &pause.branch_name)?.blocked.clone();
+            pause.blocked_descendants = stop_of(stops, &pause.branch_name)?.blocked.clone();
             pauses.push(pause);
         }
-        let is_repaused = matches!(target, Target::Repaused { .. });
         let settled_site = match target {
             Target::Repaused { conflicted_paths, cause } => {
                 pauses.push(StackPause {
@@ -957,7 +1006,7 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                     )?,
                     conflicted_paths,
                     diverged_paths: cause.diverged_paths(),
-                    blocked_descendants: stop_of(&stops, &target_line.branch_name)?.blocked.clone(),
+                    blocked_descendants: stop_of(stops, &target_line.branch_name)?.blocked.clone(),
                     reason: cause.pause_reason(),
                 });
                 None
@@ -982,6 +1031,17 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                 Some(target_line.branch_name.clone())
             }
         };
+        Ok((pauses, settled_site))
+    }
+
+    fn commit_moves(
+        mut self,
+        plan: CommitMoves,
+        stops: &[Stop],
+        repaused_branch: Option<&str>,
+        cancelled_branch: Option<&str>,
+    ) -> Result<StackOperation, Error> {
+        let CommitMoves { moves, checkouts, halts, tiers, mut pauses, settled_site } = plan;
         let steps = ref_update_steps(
             &self.operation.id,
             &moves,
@@ -990,14 +1050,13 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
             &tiers,
         )?;
         self.append_steps(steps)?;
-        let fresh = self.materialize_pauses(&halts, &stops)?;
+        let fresh = self.materialize_pauses(&halts, stops)?;
         if let Err(error) = self.move_refs(&moves, &checkouts) {
             self.remove_sites(&fresh)?;
             return Err(error);
         }
         pauses.extend(fresh);
-        let repaused_branch = is_repaused.then_some(target_line.branch_name.as_str());
-        self.conclude(pauses, &stops, repaused_branch, cancelled_branch, |session| {
+        self.conclude(pauses, stops, repaused_branch, cancelled_branch, |session| {
             refresh_checkouts(&checkouts)?;
             session.mark_applied(&moves)?;
             match &settled_site {

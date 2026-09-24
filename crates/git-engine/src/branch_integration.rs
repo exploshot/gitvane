@@ -637,11 +637,7 @@ fn conflict_paths(index: &git2::Index) -> Result<Vec<String>, Error> {
             return Err(Error::Validation { reason: CONFLICT_COUNT_EXCEEDS_BOUND.to_owned() });
         }
         let conflict = conflict.map_err(|error| git_err(OPERATION, error))?;
-        let entry = conflict
-            .our
-            .as_ref()
-            .or(conflict.their.as_ref())
-            .or(conflict.ancestor.as_ref())
+        let entry = crate::conflicts::first_conflict_side_entry(&conflict)
             .ok_or_else(|| Error::Validation { reason: CONFLICT_WITHOUT_PATH.to_owned() })?;
         paths.push(
             String::from_utf8(entry.path.clone())

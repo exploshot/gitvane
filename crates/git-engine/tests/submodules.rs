@@ -1311,6 +1311,22 @@ fn remove_submodule_deletes_worktree_config_entry_and_index_entry() {
     assert_url_key_absent(&fixture, ALPHA_NAME);
 }
 
+#[cfg(not(unix))]
+#[test]
+fn remove_submodule_refuses_writable_gitmodules_on_non_unix() {
+    let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(ALPHA_PATH);
+    let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
+    fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
+    fixture.stage_gitmodules();
+    fixture.stage_gitlink(ALPHA_PATH, alpha);
+    fixture.commit_parent();
+
+    let result = git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH);
+    assert!(matches!(result, Err(Error::Validation { .. })), "got {result:?}");
+    assert!(child_root.join(CHILD_FILE).exists());
+}
+
 #[test]
 fn remove_submodule_refuses_a_foreign_directory_holding_files() {
     let fixture = Fixture::new();
@@ -1493,6 +1509,7 @@ fn remove_submodule_succeeds_despite_rejected_configured_url() {
 #[test]
 fn remove_submodule_fails_on_non_utf8_config_key() {
     let fixture = Fixture::new();
+    let child_root = fixture.parent_path().join(ALPHA_PATH);
     let alpha = init_child(&fixture.parent_path(), ALPHA_PATH, CHILD_BODY);
     fixture.declare(&[declaration(ALPHA_NAME, ALPHA_PATH, HTTPS_URL)]);
     fixture.stage_gitmodules();
@@ -1512,6 +1529,7 @@ fn remove_submodule_fails_on_non_utf8_config_key() {
 
     let result = git_engine::remove_submodule(&fixture.parent_argument(), ALPHA_PATH);
     assert!(matches!(result, Err(Error::Git { .. })), "got {result:?}");
+    assert!(child_root.join(CHILD_FILE).exists());
 }
 
 #[test]

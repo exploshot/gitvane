@@ -65,6 +65,7 @@ pub struct Local {
     services: ReadServices,
     path: PathBuf,
     invocation_directory: PathBuf,
+    display_directory: PathBuf,
     gate: Arc<dyn MutationAdmission>,
     credential_source: Arc<GitConfigCredentialSource>,
     _credential_guard: CredentialOperationGuard,
@@ -80,6 +81,40 @@ pub struct TransportResponse {
     pub warning: Option<String>,
 }
 
+pub enum PathDisplay {
+    RootRelative,
+    CurrentDirectory { root: PathBuf, directory: PathBuf },
+}
+
+impl PathDisplay {
+    pub fn path(&self, value: &str) -> Result<String, Failure> {
+        let Self::CurrentDirectory { root, directory } = self else {
+            return Ok(value.to_owned());
+        };
+        let target = root.join(value);
+        let directory_components: Vec<_> = directory.components().collect();
+        let target_components: Vec<_> = target.components().collect();
+        let common = directory_components
+            .iter()
+            .zip(&target_components)
+            .take_while(|(left, right)| left == right)
+            .count();
+        if common == 0 {
+            return Err(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() }.into());
+        }
+        let mut relative = PathBuf::new();
+        for _ in &directory_components[common..] {
+            relative.push("..");
+        }
+        for component in &target_components[common..] {
+            relative.push(component.as_os_str());
+        }
+        relative.to_str().map(str::to_owned).ok_or_else(|| {
+            Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
+        })
+    }
+}
+
 impl Target {
     pub async fn open(global: &GlobalArgs) -> Result<Self, Failure> {
         match (&global.remote, &global.grant) {
@@ -87,10 +122,12 @@ impl Target {
                 Ok(Self::Remote(Box::new(Remote::open(runtime, label).await?)))
             }
             _ => {
-                let (repository, invocation_directory) = repository_directory(global)?;
+                let (repository, invocation_directory, display_directory) =
+                    repository_directory(global)?;
                 Ok(Self::Local(Local::open(
                     repository,
                     invocation_directory,
+                    display_directory,
                     global.interactive_credentials,
                     global.repo.is_none(),
                 )?))
@@ -109,6 +146,27 @@ impl Target {
         match self {
             Self::Local(local) => local.path_argument(value),
             Self::Remote(_) => Ok(value.to_owned()),
+        }
+    }
+
+    pub fn path_display(&self) -> Result<PathDisplay, Failure> {
+        match self {
+            Self::Remote(_) => Ok(PathDisplay::RootRelative),
+            Self::Local(local) => {
+                let path = local.path.to_str().ok_or_else(|| Error::Validation {
+                    reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
+                })?;
+                if local.display_directory.starts_with(&local.path)
+                    && git_engine::status_relative_paths(path)?
+                {
+                    Ok(PathDisplay::CurrentDirectory {
+                        root: local.path.clone(),
+                        directory: local.display_directory.clone(),
+                    })
+                } else {
+                    Ok(PathDisplay::RootRelative)
+                }
+            }
         }
     }
 
@@ -167,7 +225,7 @@ impl Target {
     }
 }
 
-fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf), Failure> {
+fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBuf), Failure> {
     let current = std::env::current_dir().map_err(|error| {
         Failure::Local(Error::Repo {
             operation: CURRENT_DIRECTORY_OPERATION,
@@ -188,9 +246,11 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf), Failu
                 detail: error.to_string(),
             })?;
             let root = git_engine::discover_repository_root(&selected, false)?;
-            Ok((root, selected))
+            Ok((root, selected, current))
         }
-        None => Ok((git_engine::discover_repository_root(&current, true)?, current)),
+        None => {
+            Ok((git_engine::discover_repository_root(&current, true)?, current.clone(), current))
+        }
     }
 }
 
@@ -198,6 +258,7 @@ impl Local {
     pub fn open(
         repository: PathBuf,
         invocation_directory: PathBuf,
+        display_directory: PathBuf,
         interactive_credentials: bool,
         honor_repository_environment: bool,
     ) -> Result<Self, Failure> {
@@ -230,6 +291,7 @@ impl Local {
             services,
             path: canonical,
             invocation_directory,
+            display_directory,
             gate,
             credential_source,
             _credential_guard: credential_guard,

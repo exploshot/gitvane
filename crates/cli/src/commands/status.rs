@@ -10,5 +10,5 @@ pub async fn run(target: &Target) -> Result<Output, Failure> {
     let ReadResult::Status(status) = &result else {
         return Err(result_mismatch(COMMAND));
     };
-    Output::new(COMMAND, &result, views::status(status))
+    Output::new(COMMAND, &result, views::status(status, &target.path_display()?)?)
 }

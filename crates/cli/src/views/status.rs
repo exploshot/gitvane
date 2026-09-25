@@ -1,4 +1,6 @@
 use super::{render_table, sanitize};
+use crate::reply::Failure;
+use crate::target::PathDisplay;
 use shared_types::{RepositoryStatus, StatusEntry, WorkingTreeStatus};
 
 const TITLE: &str = "Changes";
@@ -9,15 +11,16 @@ const UNBORN: &str = "No commits yet";
 const CLEAN: &str = "Working tree clean.\n";
 const RENAME_ARROW: &str = " -> ";
 
-pub fn render(status: &RepositoryStatus) -> String {
+pub fn render(status: &RepositoryStatus, paths: &PathDisplay) -> Result<String, Failure> {
     let mut output = format!("{}\n", head(status));
     if status.entries.is_empty() {
         output.push_str(CLEAN);
-        return output;
+        return Ok(output);
     }
-    let rows = status.entries.iter().map(row).collect();
+    let rows =
+        status.entries.iter().map(|entry| row(entry, paths)).collect::<Result<Vec<_>, _>>()?;
     output.push_str(&render_table(TITLE, HEADERS, rows));
-    output
+    Ok(output)
 }
 
 fn head(status: &RepositoryStatus) -> String {
@@ -31,12 +34,16 @@ fn head(status: &RepositoryStatus) -> String {
     }
 }
 
-fn row(entry: &StatusEntry) -> [String; 3] {
+fn row(entry: &StatusEntry, paths: &PathDisplay) -> Result<[String; 3], Failure> {
     let path = match &entry.orig_path {
-        Some(original) => format!("{}{RENAME_ARROW}{}", sanitize(original), sanitize(&entry.path)),
-        None => sanitize(&entry.path),
+        Some(original) => format!(
+            "{}{RENAME_ARROW}{}",
+            sanitize(&paths.path(original)?),
+            sanitize(&paths.path(&entry.path)?)
+        ),
+        None => sanitize(&paths.path(&entry.path)?),
     };
-    [letter(entry.index_status).to_owned(), letter(entry.worktree_status).to_owned(), path]
+    Ok([letter(entry.index_status).to_owned(), letter(entry.worktree_status).to_owned(), path])
 }
 
 pub fn letter(status: WorkingTreeStatus) -> &'static str {

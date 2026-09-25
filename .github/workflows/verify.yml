@@ -4,9 +4,12 @@ on:
   pull_request:
     branches:
       - main
+      - phase3
   push:
     branches:
       - main
+      - phase3
+      - verify/**
   workflow_dispatch:
 
 permissions:

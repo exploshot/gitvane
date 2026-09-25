@@ -14,6 +14,7 @@ const INVALID_STATS_BATCH: &str = "Diff count requests require 1 to 32 unique fi
 const COUNT_OVERFLOW: &str = "Diff line counts exceed the supported range";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const STATS_COUNT_OVERFLOW: &str = "Diff file count exceeds the supported range";
+const OP_DIFF_OBJECT_SIZE: &str = "diff_count_object_size";
 
 pub fn get_diff_file_stats(
     repo_path: &str,
@@ -42,7 +43,7 @@ pub fn get_diff_file_stats_with_checkpoint(
             return Err(Error::Validation { reason: INVALID_STATS_BATCH.to_string() });
         };
         let diff = tree_diff(&repo, Some(old_sha), new_sha, None)?;
-        let odb = repo.odb().map_err(|error| git_err("diff_stats_odb", error))?;
+        let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
         let total = diff.deltas().len();
         let mut stats = Vec::new();
         let mut bytes = 0u64;
@@ -96,7 +97,7 @@ fn object_bytes(odb: &Odb<'_>, file: DiffFile<'_>) -> Result<u64, Error> {
         return Ok(0);
     }
     let (bytes, _) =
-        odb.read_header(file.id()).map_err(|error| git_err("diff_stats_header", error))?;
+        odb.read_header(file.id()).map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
     u64::try_from(bytes).map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_string() })
 }
 

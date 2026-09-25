@@ -58,6 +58,12 @@ impl TransportOperation {
     }
 }
 impl TransportResult {
+    crate::result_accessors::result_accessors!(RESULT_MISMATCH;
+        into_fetch_remote => Fetch: FetchOutcome,
+        into_pull_branch => Pull: PullOutcome,
+        into_delete_remote_branch => DeleteRemoteBranch: DeleteRemoteBranchOutcome,
+        into_push_branch => Push: PushOutcome,
+    );
     pub fn matches(&self, operation: &TransportOperation) -> bool {
         matches!(
             (self, operation),
@@ -67,30 +73,6 @@ impl TransportResult {
                 | (Self::PushRefspec(_), TransportOperation::PushRefspec { .. })
                 | (Self::DeleteRemoteBranch(_), TransportOperation::DeleteRemoteBranch { .. })
         )
-    }
-    pub fn into_fetch_remote(self) -> Result<FetchOutcome, Error> {
-        match self {
-            Self::Fetch(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_pull_branch(self) -> Result<PullOutcome, Error> {
-        match self {
-            Self::Pull(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_delete_remote_branch(self) -> Result<DeleteRemoteBranchOutcome, Error> {
-        match self {
-            Self::DeleteRemoteBranch(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
-    }
-    pub fn into_push_branch(self) -> Result<PushOutcome, Error> {
-        match self {
-            Self::Push(value) => Ok(value),
-            _ => Err(Error::Validation { reason: RESULT_MISMATCH.to_string() }),
-        }
     }
 }
 pub async fn execute_guarded_transport(

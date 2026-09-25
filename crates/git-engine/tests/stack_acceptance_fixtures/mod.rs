@@ -6,7 +6,9 @@ use rusqlite::Connection;
 use shared_types::{Stack, StackEdge, StackId, StackNode, StackProvenance, STACK_SCHEMA_VERSION};
 
 use crate::common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF};
-use crate::stack_interop_support::{branch_commit, commit_on, git_dir, main_tip, set_branch};
+use crate::stack_interop_support::{
+    branch_commit, commit_on, git_dir, install_capture, main_tip, set_branch,
+};
 
 pub const A: &str = "stack/a";
 pub const B: &str = "stack/b";
@@ -17,6 +19,9 @@ pub const NOW_UNIX_MS: i64 = 1_760_000_000_000;
 const STACK_ID: &str = "acceptance-stack";
 const REF_LOG: &str = "acceptance fixture";
 const FILE_MODE: i32 = 0o100644;
+const GH_CAPTURED_REFS: &str = include_str!("../fixtures/stack_interop/gh_stack/captured_refs.txt");
+const GH_CAPTURED_DOCUMENT: &str = include_str!("../fixtures/stack_interop/gh_stack/captured.json");
+const GH_CAPTURED_REF_COUNT: usize = 3;
 
 #[derive(Clone, Copy)]
 pub enum Shape {
@@ -149,25 +154,11 @@ pub fn commit_file(
 }
 
 pub fn install_gh_capture(fixture: &BareRemoteFixture) -> PathBuf {
-    let repo = &fixture.local;
-    let main = main_tip(repo);
-    let drifted = commit_on(repo, &[main], "trunk-advance-one");
-    let advanced = commit_on(repo, &[drifted], "trunk-advance-two");
-    set_branch(repo, MAIN_BRANCH, advanced);
-    let alpha_one = branch_commit(repo, "feature/alpha-one", advanced);
-    let alpha_two = branch_commit(repo, "feature/alpha-two", alpha_one);
-    let beta_one = branch_commit(repo, "feature/beta-one", drifted);
-    let beta_two = branch_commit(repo, "feature/beta-two", beta_one);
-    let document = include_str!("../fixtures/stack_interop/gh_stack/captured.json")
-        .replace("{{MAIN_HEAD}}", &advanced.to_string())
-        .replace("{{ALPHA_ONE_HEAD}}", &alpha_one.to_string())
-        .replace("{{ALPHA_TWO_HEAD}}", &alpha_two.to_string())
-        .replace("{{DRIFTED_BASE}}", &drifted.to_string())
-        .replace("{{BETA_ONE_HEAD}}", &beta_one.to_string())
-        .replace("{{BETA_TWO_HEAD}}", &beta_two.to_string());
-    assert!(!document.contains("{{"));
+    let objects = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/stack_interop/gh_stack/objects");
+    install_capture(fixture, &objects, GH_CAPTURED_REFS, GH_CAPTURED_REF_COUNT);
     let path = git_dir(fixture).join("gh-stack");
-    std::fs::write(&path, document).unwrap();
+    std::fs::write(&path, GH_CAPTURED_DOCUMENT).unwrap();
     path
 }
 

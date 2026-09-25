@@ -1,7 +1,8 @@
+import { toIpcError } from '@/utils/ipcError'
+import { isByteArray, isRecord } from '@/composables/validation'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
 import { CONFLICT_COPY, NUL_BYTE, TEXT_ENCODING } from '@/constants/conflict'
 import type { ConflictCase } from '@/constants/conflict'
-import { MAX_BYTE } from '@/constants/diff'
 import type { ConflictBlob, ConflictHunk, IpcError, MergeConflict } from '@/types/generated/bindings'
 
 export type ConflictLoadState = 'idle' | 'loading' | 'ready' | 'error'
@@ -25,15 +26,6 @@ export interface ConflictRow {
 
 const decoder = new TextDecoder(TEXT_ENCODING, { fatal: true })
 const encoder = new TextEncoder()
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null
-}
-
-function isByteArray(value: unknown): value is number[] {
-  return Array.isArray(value) && value.every((byte: unknown) => typeof byte === 'number'
-    && Number.isInteger(byte) && byte >= NUL_BYTE && byte <= MAX_BYTE)
-}
 
 function isConflictBlob(value: unknown): value is ConflictBlob {
   return isRecord(value) && typeof value.oid === 'string' && value.oid.trim().length > 0
@@ -121,5 +113,5 @@ export function conflictError(reason: unknown): IpcError {
   if (isRecord(reason) && typeof reason.code === 'string' && typeof reason.message === 'string') {
     return { code: isIpcErrorCode(reason.code) ? reason.code : 'ipc', message: reason.message }
   }
-  return { code: 'ipc', message: reason instanceof Error ? reason.message : CONFLICT_COPY.loadFailed }
+  return toIpcError(reason, CONFLICT_COPY.loadFailed)
 }

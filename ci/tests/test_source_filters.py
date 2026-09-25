@@ -14,7 +14,7 @@ HOOKS_DIRECTORY = ROOT / '.claude/hooks'
 HOOK_MODULE_IMPORT = re.compile(r'^\s*from (\w+) import', re.M)
 REQUIRED_HOOKS = {'.claude/hooks/guard-yt.py', '.claude/hooks/shell_commands.py',
                   '.claude/hooks/session-start.sh'}
-PUBLIC_SOURCE_FUNCTIONS = 46
+PUBLIC_SOURCE_FUNCTIONS = 48
 
 
 class SourceFilters(unittest.TestCase):
@@ -57,6 +57,10 @@ class SourceFilters(unittest.TestCase):
 
     def ci_array(self, name):
         return self.read_array(CI_SOURCE.read_text(), rf'const {name} = (\[[^\]]*\])')
+
+    def test_rust_source_excludes_repository_push_policy_hook(self):
+        includes = self.ci_array('RUST_SOURCE')
+        self.assertNotIn('.claude/hooks/git/pre-push', includes)
 
     def test_claude_worktree_directory_and_descendants_are_excluded(self):
         ignores = self.ci_array('SOURCE_IGNORE')

@@ -169,6 +169,7 @@ fn delete_remote_branch_wire_rejects_unbounded_and_non_hex_confirmation_oids() {
             remote_name: request.remote_name,
             branch_name: request.branch_name,
             deleted_remote_oid: request.expected_remote_oid,
+            warnings: vec![],
         },
     );
     assert!(outcome.clone().into_delete_remote_branch().is_ok());

@@ -6,8 +6,6 @@ use crate::{
     validation::validated_path,
 };
 
-const REGULAR_FILE_MODE: i32 = 0o100644;
-const EXECUTABLE_FILE_MODE: i32 = 0o100755;
 const BASE_TREE_PATH_OPERATION: &str = "mode_only_base_tree_path";
 const HEAD_TREE_PATH_OPERATION: &str = "mode_only_head_tree_path";
 const BLOB_OPERATION: &str = "mode_only_blob";
@@ -34,8 +32,8 @@ pub fn is_mode_only_change(
     };
     let base_mode = base_entry.filemode();
     let head_mode = head_entry.filemode();
-    if !is_regular_file_mode(base_mode)
-        || !is_regular_file_mode(head_mode)
+    if !is_blob_mode(base_mode)
+        || !is_blob_mode(head_mode)
         || base_mode == head_mode
         || base_entry.id() != head_entry.id()
     {
@@ -45,6 +43,10 @@ pub fn is_mode_only_change(
     Ok(true)
 }
 
-fn is_regular_file_mode(mode: i32) -> bool {
-    mode == REGULAR_FILE_MODE || mode == EXECUTABLE_FILE_MODE
+pub(crate) fn is_blob_mode(mode: i32) -> bool {
+    mode == i32::from(git2::FileMode::Blob) || mode == i32::from(git2::FileMode::BlobExecutable)
 }
+
+#[cfg(test)]
+#[path = "../tests/unit/mode_evidence.rs"]
+mod tests;

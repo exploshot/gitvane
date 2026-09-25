@@ -29,7 +29,9 @@ use shared_errors::{
     Error, Result, ReviewRepositoryBudget as Budget, ReviewRepositoryRejection as Rejection,
 };
 
-use crate::{remotes::RemoteSession, CredentialSource, RemoteIntent};
+use crate::{
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX, remotes::RemoteSession, CredentialSource, RemoteIntent,
+};
 
 pub const MAX_HOST_BYTES: usize = 253;
 pub const MAX_REMOTE_ID_BYTES: usize = 20;
@@ -75,7 +77,6 @@ const STAGING_RESERVATION_BYTES: u64 =
     MAX_REPOSITORY_BYTES * (MAX_REQUESTED_COMMITS as u64) + MAX_REPOSITORY_BYTES * 2;
 const PROVIDER_GITHUB: &str = "github";
 const PROVIDER_GITLAB: &str = "gitlab";
-const HEADS_PREFIX: &str = "refs/heads/";
 const MAX_TRACKED_FLIGHTS: usize = 128;
 const LOCK_POLL_INTERVAL: Duration = Duration::from_millis(25);
 const ROOT_NAME: &str = "review-sandboxes-v1";
@@ -1468,7 +1469,7 @@ fn matching_fallback_refs(
                     && if *oid == request.head {
                         name == &request.head_ref
                     } else {
-                        name.starts_with(HEADS_PREFIX)
+                        name.starts_with(LOCAL_BRANCH_REF_PREFIX)
                     }
             })
             .ok_or_else(|| refused(Rejection::MissingCommit))?;

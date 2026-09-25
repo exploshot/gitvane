@@ -1,14 +1,17 @@
 import { graphData } from '@/tests/support/graphData'
 import { createPinia, setActivePinia } from 'pinia'
-import { expect, it, vi } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 
 import GcCommitGraphView from '@/components/organisms/GcCommitGraphView.vue'
+import { clearGraphPins, seedGraphPin } from '@/composables/graphPin'
 import { childCommit, makeBranch } from '@/components/molecules/__tests__/repositoryFixtures'
 import { useRepositoryStore } from '@/stores/repository'
 
 const commands = vi.hoisted(() => ({ getCommitIndexStatus: vi.fn(), getCommitGraph: vi.fn(), listBranches: vi.fn(), getRepositoryStatus: vi.fn(), getRepositoryChangeToken: vi.fn(), listWorktrees: vi.fn(), listDiffFiles: vi.fn() }))
 vi.mock('@/types/generated/bindings', () => ({ commands }))
+
+afterEach(() => clearGraphPins())
 
 it('publishes usable history while status is pending and keeps status errors separate', async () => {
   const pinia = createPinia()
@@ -183,6 +186,59 @@ it('does not let startup branches overwrite a refresh that completed after graph
   expect(await store.refreshRepository()).toBe(true)
   finishBranches({ status: 'error', error: { code: 'git', message: 'Obsolete startup failure' } })
   await load
+  expect(store.branches).toEqual(branches)
+  expect(store.loadState).toBe('ready')
+  expect(store.error).toBeNull()
+})
+
+it('waits for startup branches before fetching the pinned graph and retains branch failure', async () => {
+  commands.getCommitGraph.mockClear()
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  seedGraphPin('/pinned-slow-branches', makeBranch('main', childCommit.sha).fullName)
+  let finishBranches!: (value: unknown) => void
+  commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getRepositoryStatus.mockResolvedValueOnce({ status: 'ok', data: { head: 'main', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+  const wrapper = mount(GcCommitGraphView, { global: { plugins: [pinia] }, slots: { default: '<div data-history-ready>History visible</div>' } })
+  const load = store.loadRepository('/pinned-slow-branches')
+  await flushPromises()
+  expect(wrapper.find('[data-history-ready]').exists()).toBe(false)
+  expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  expect(store.loadState).toBe('loading')
+  expect(store.branches).toEqual([])
+  const error = { code: 'git', message: 'Branch enrichment failed' }
+  finishBranches({ status: 'error', error })
+  await load
+  expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  expect(store.error).toEqual(error)
+  expect(store.loadState).toBe('error')
+  wrapper.unmount()
+})
+
+it('shares one startup branch read between branch state and the pinned graph request', async () => {
+  commands.getCommitGraph.mockClear()
+  commands.listBranches.mockClear()
+  setActivePinia(createPinia())
+  const pinned = makeBranch('pinned', childCommit.sha)
+  const branches = [pinned]
+  seedGraphPin('/pinned-repo', pinned.fullName)
+  let finishBranches!: (value: unknown) => void
+  commands.listBranches.mockReturnValueOnce(new Promise(resolve => { finishBranches = resolve }))
+  commands.getRepositoryChangeToken.mockResolvedValue({ status: 'ok', data: 'seed' })
+  commands.getCommitGraph.mockResolvedValue({ status: 'ok', data: graphData([childCommit]) })
+  commands.getRepositoryStatus.mockResolvedValue({ status: 'ok', data: { head: 'pinned', headSha: childCommit.sha, detached: false, entries: [] } })
+  const store = useRepositoryStore()
+  const load = store.loadRepository('/pinned-repo')
+  await flushPromises()
+  expect(store.loadState).toBe('loading')
+  expect(commands.getCommitGraph).not.toHaveBeenCalled()
+  finishBranches({ status: 'ok', data: branches })
+  await load
+  expect(commands.listBranches).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitGraph).toHaveBeenCalledTimes(1)
+  expect(commands.getCommitGraph).toHaveBeenCalledWith('/pinned-repo', null, childCommit.sha)
   expect(store.branches).toEqual(branches)
   expect(store.loadState).toBe('ready')
   expect(store.error).toBeNull()

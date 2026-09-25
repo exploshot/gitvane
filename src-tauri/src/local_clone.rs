@@ -195,10 +195,7 @@ fn emit_refusal(error: tauri::Error) -> Error {
     Error::Ipc { detail: format!("local clone progress emit failed: {error}") }
 }
 
-// see NGG-346 (G1): routes through the same OS-native dialog chokepoint
-// ipc::open_repository uses for local filesystem trust; an OS-drawn dialog
-// cannot be forged by a compromised webview, unlike a value in the IPC
-// payload.
+// see NGG-346 (G1): OS-native dialog shared with ipc::open_repository.
 async fn confirm_local_clone_destination(
     window: &tauri::Window,
     destination: &CloneDestination,

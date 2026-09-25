@@ -679,7 +679,7 @@ pub(super) fn push(
 ) -> Result<PushOutcome, Error> {
     let TransportTarget { repo_path, url } = target;
     let branch_name = &request.branch_name;
-    let branch_ref = format!("{}{branch_name}", super::LOCAL_BRANCH_PREFIX);
+    let branch_ref = format!("{}{branch_name}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX);
     let policy = authorize(source, url, RemoteIntent::Push)?;
     if matches!(&policy, SshTransport::UserConfig) {
         prepare(repo, url)?;
@@ -741,7 +741,7 @@ pub(super) fn delete(
 ) -> Result<DeleteRemoteBranchOutcome, Error> {
     let TransportTarget { repo_path, url } = target;
     let branch_name = branch_ref
-        .strip_prefix(super::LOCAL_BRANCH_PREFIX)
+        .strip_prefix(crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX)
         .ok_or(Error::RemoteTransport { reason: STAGING_FAILED })?;
     let policy = authorize(source, url, RemoteIntent::Push)?;
     if matches!(&policy, SshTransport::UserConfig) {

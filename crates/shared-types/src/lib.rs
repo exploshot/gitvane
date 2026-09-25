@@ -26,6 +26,10 @@ pub mod remote_host_specs;
 pub mod remote_leases;
 pub mod remote_protocol;
 pub mod remote_workers;
+mod validated_string;
+#[cfg(test)]
+#[path = "../tests/unit/validation_helpers.rs"]
+mod validation_helpers_tests;
 
 pub mod endpoint;
 pub mod local_checks;
@@ -148,16 +152,17 @@ pub use dependency_insights::{
 };
 
 pub use review_analysis::{
-    InboxRanking, InboxRankingSignal, InboxScoreComponent, InboxSignalValue, RankedInboxRow,
-    ReviewAnalysis, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewBranch, ReviewChangeKind,
-    ReviewDensity, ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness,
-    ReviewInventoryFile, ReviewInventoryTruncationReason, ReviewLineUnavailableReason,
-    ReviewNoTextualChangeReason, ReviewNodeId, ReviewPriority, ReviewSection, ReviewSectionTree,
-    ReviewStack, ReviewStackTree, ReviewTree, SetReviewDensityRequest,
-    SetReviewNodeExpandedRequest, INBOX_RANKING_POLICY_VERSION, MAX_REVIEW_ANALYSIS_FILES,
-    MAX_REVIEW_ANALYSIS_JSON_BYTES, MAX_REVIEW_ANCHORS, MAX_REVIEW_ANCHOR_SPAN_LINES,
-    MAX_REVIEW_EXPLANATION_BYTES, MAX_REVIEW_ID_BYTES, MAX_REVIEW_PATH_BYTES, MAX_REVIEW_SECTIONS,
-    MAX_REVIEW_STACKS, MAX_REVIEW_TITLE_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
+    validate_id, validate_oid, validate_repository_path, validate_text, InboxRanking,
+    InboxRankingSignal, InboxScoreComponent, InboxSignalValue, RankedInboxRow, ReviewAnalysis,
+    ReviewAnalysisInventory, ReviewAnalysisScope, ReviewBranch, ReviewChangeKind, ReviewDensity,
+    ReviewFile, ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
+    ReviewInventoryTruncationReason, ReviewLineUnavailableReason, ReviewNoTextualChangeReason,
+    ReviewNodeId, ReviewPriority, ReviewSection, ReviewSectionTree, ReviewStack, ReviewStackTree,
+    ReviewTree, SetReviewDensityRequest, SetReviewNodeExpandedRequest,
+    INBOX_RANKING_POLICY_VERSION, MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
+    MAX_REVIEW_ANCHORS, MAX_REVIEW_ANCHOR_SPAN_LINES, MAX_REVIEW_EXPLANATION_BYTES,
+    MAX_REVIEW_ID_BYTES, MAX_REVIEW_PATH_BYTES, MAX_REVIEW_SECTIONS, MAX_REVIEW_STACKS,
+    MAX_REVIEW_TITLE_BYTES, REVIEW_ANALYSIS_SCHEMA_VERSION,
 };
 pub use review_anchor::{
     AnchorConfidence, AnchorOrphanReason, AnchorPathMapping, AnchorResolution, AnchorSnippet,
@@ -907,6 +912,13 @@ pub struct PushOutcome {
     pub branch_name: String,
     pub local_oid: String,
     pub advertised_remote_oid: Option<String>,
+    pub warnings: Vec<PushWarning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PushWarning {
+    IgnoredHook { path: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -923,6 +935,7 @@ pub struct DeleteRemoteBranchOutcome {
     pub remote_name: String,
     pub branch_name: String,
     pub deleted_remote_oid: String,
+    pub warnings: Vec<PushWarning>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

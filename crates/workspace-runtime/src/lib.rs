@@ -13,6 +13,7 @@ pub mod repository_lease_admin;
 pub mod repository_leases;
 pub mod repository_scope;
 pub mod repository_watch;
+mod result_accessors;
 pub mod stack_mutation;
 pub mod transport;
 

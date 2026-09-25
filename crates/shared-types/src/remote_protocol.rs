@@ -1,3 +1,5 @@
+use crate::remote_connect::has_forgeable_character;
+use crate::validated_string::validated_string;
 use serde::{Deserialize, Serialize};
 use shared_errors::{Error, RemoteProtocolRefusal, Result};
 
@@ -22,46 +24,36 @@ fn refusal(reason: RemoteProtocolRefusal) -> Error {
     Error::RemoteProtocol { reason }
 }
 
-macro_rules! opaque_identifier {
-    ($name:ident) => {
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-        #[serde(try_from = "String", into = "String")]
-        pub struct $name(String);
-
-        impl $name {
-            pub fn as_str(&self) -> &str {
-                &self.0
-            }
-        }
-
-        impl TryFrom<String> for $name {
-            type Error = Error;
-
-            fn try_from(value: String) -> Result<Self> {
-                if !(MIN_IDENTIFIER_BYTES..=MAX_IDENTIFIER_BYTES).contains(&value.len())
-                    || !value
-                        .bytes()
-                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
-                {
-                    return Err(refusal(RemoteProtocolRefusal::InvalidIdentifier));
-                }
-                Ok(Self(value))
-            }
-        }
-
-        impl From<$name> for String {
-            fn from(value: $name) -> Self {
-                value.0
-            }
-        }
-    };
+fn valid_identifier(value: &str) -> bool {
+    (MIN_IDENTIFIER_BYTES..=MAX_IDENTIFIER_BYTES).contains(&value.len())
+        && value.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(&byte))
 }
 
-opaque_identifier!(RemoteSessionId);
-opaque_identifier!(RemoteIncarnationId);
-opaque_identifier!(RemoteGrantId);
-opaque_identifier!(HandshakeNonce);
-opaque_identifier!(RemoteCloneJobId);
+validated_string!(
+    RemoteSessionId,
+    valid_identifier,
+    refusal(RemoteProtocolRefusal::InvalidIdentifier)
+);
+validated_string!(
+    RemoteIncarnationId,
+    valid_identifier,
+    refusal(RemoteProtocolRefusal::InvalidIdentifier)
+);
+validated_string!(
+    RemoteGrantId,
+    valid_identifier,
+    refusal(RemoteProtocolRefusal::InvalidIdentifier)
+);
+validated_string!(
+    HandshakeNonce,
+    valid_identifier,
+    refusal(RemoteProtocolRefusal::InvalidIdentifier)
+);
+validated_string!(
+    RemoteCloneJobId,
+    valid_identifier,
+    refusal(RemoteProtocolRefusal::InvalidIdentifier)
+);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -103,38 +95,13 @@ impl From<RequestId> for String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct ProtocolText(String);
-
-impl ProtocolText {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
+fn valid_protocol_text(value: &str) -> bool {
+    !value.is_empty()
+        && value.chars().count() <= MAX_DETAIL_CHARACTERS
+        && !has_forgeable_character(value)
 }
 
-impl TryFrom<String> for ProtocolText {
-    type Error = Error;
-
-    fn try_from(value: String) -> Result<Self> {
-        if value.is_empty()
-            || value.chars().count() > MAX_DETAIL_CHARACTERS
-            || value.chars().any(|character| {
-                character.is_control()
-                    || matches!(character, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-            })
-        {
-            return Err(refusal(RemoteProtocolRefusal::InvalidText));
-        }
-        Ok(Self(value))
-    }
-}
-
-impl From<ProtocolText> for String {
-    fn from(value: ProtocolText) -> Self {
-        value.0
-    }
-}
+validated_string!(ProtocolText, valid_protocol_text, refusal(RemoteProtocolRefusal::InvalidText));
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum JsonRpcVersion {

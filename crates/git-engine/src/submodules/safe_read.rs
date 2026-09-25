@@ -18,6 +18,11 @@ pub(super) enum Located {
     Unreadable,
 }
 
+pub(super) enum OpenMode {
+    Read,
+    ReadWrite,
+}
+
 pub(super) enum BoundedRead {
     Complete(Vec<u8>),
     TooLarge,
@@ -99,16 +104,19 @@ impl Resolver {
         if relative.is_empty() {
             return unix::root_directory(&self.root);
         }
-        self.locate(relative)
+        self.locate(relative, OpenMode::Read)
     }
 
     #[cfg(unix)]
-    pub(super) fn locate(&mut self, relative: &str) -> Located {
-        unix::locate(&self.root, &mut self.cached, relative)
+    pub(super) fn locate(&mut self, relative: &str, mode: OpenMode) -> Located {
+        unix::locate(&self.root, &mut self.cached, relative, mode)
     }
 
     #[cfg(not(unix))]
-    pub(super) fn locate(&mut self, relative: &str) -> Located {
+    pub(super) fn locate(&mut self, relative: &str, mode: OpenMode) -> Located {
+        if matches!(mode, OpenMode::ReadWrite) {
+            return Located::Refused;
+        }
         if safe_components(relative).is_none() {
             return Located::Refused;
         }
@@ -121,7 +129,9 @@ impl Resolver {
         if metadata.file_type().is_symlink() {
             return Located::Symlink;
         }
-        match std::fs::File::open(&absolute) {
+        let mut options = std::fs::OpenOptions::new();
+        options.read(true);
+        match options.open(&absolute) {
             Ok(file) => Located::Opened(file),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Located::Absent,
             Err(_) => Located::Unreadable,
@@ -138,7 +148,7 @@ mod unix {
     use rustix::fs::{open, openat, Mode, OFlags};
     use rustix::io::Errno;
 
-    use super::{safe_components, Located, PATH_SEPARATOR};
+    use super::{safe_components, Located, OpenMode, PATH_SEPARATOR};
 
     fn classify(error: Errno) -> Located {
         if error == Errno::NOENT {
@@ -180,11 +190,11 @@ mod unix {
         Ok(directory)
     }
 
-    fn leaf(directory: &OwnedFd, name: &str) -> Located {
+    fn leaf(directory: &OwnedFd, name: &str, access: OFlags) -> Located {
         match openat(
             directory,
             OsStr::new(name),
-            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
+            access | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
             Mode::empty(),
         ) {
             Ok(descriptor) => Located::Opened(std::fs::File::from(descriptor)),
@@ -197,6 +207,7 @@ mod unix {
         root: &Path,
         cached: &mut Option<(String, OwnedFd)>,
         relative: &str,
+        mode: OpenMode,
     ) -> Located {
         let Some(components) = safe_components(relative) else {
             return Located::Refused;
@@ -222,6 +233,10 @@ mod unix {
         let Some((_, directory)) = cached.as_ref() else {
             return Located::Unreadable;
         };
-        leaf(directory, name)
+        let access = match mode {
+            OpenMode::Read => OFlags::RDONLY,
+            OpenMode::ReadWrite => OFlags::RDWR,
+        };
+        leaf(directory, name, access)
     }
 }

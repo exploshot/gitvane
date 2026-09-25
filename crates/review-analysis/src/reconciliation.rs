@@ -7,10 +7,11 @@ use git_engine::{
 use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result};
 use shared_types::{
-    DiffFileStatus, DiffLineOrigin, ReviewAnalysisInventory, ReviewAnalysisScope,
-    ReviewFileLineCoverage, ReviewInventoryCompleteness, ReviewInventoryFile,
-    ReviewLineUnavailableReason, ReviewNoTextualChangeReason, MAX_REVIEW_ANALYSIS_FILES,
-    MAX_REVIEW_ANALYSIS_JSON_BYTES,
+    validate_id, validate_oid, validate_repository_path, validate_text, DiffFileStatus,
+    DiffLineOrigin, ReviewAnalysisInventory, ReviewAnalysisScope, ReviewFileLineCoverage,
+    ReviewInventoryCompleteness, ReviewInventoryFile, ReviewLineUnavailableReason,
+    ReviewNoTextualChangeReason, MAX_REVIEW_ANALYSIS_FILES, MAX_REVIEW_ANALYSIS_JSON_BYTES,
+    MAX_REVIEW_ID_BYTES, MAX_REVIEW_PATH_BYTES,
 };
 
 use crate::phase::PhaseTimer;
@@ -21,8 +22,6 @@ const CORROBORATION_PHASE: &str = "reconcile-corroboration";
 const PATCH_HEADER_PREFIX: &[u8] = b"@@ ";
 const PATCH_NO_NEWLINE_MARKER: &[u8] = b"\\ No newline at end of file";
 const DIGEST_DOMAIN: &[u8] = b"ngg-review-reconciliation-v1";
-const MAX_REVIEW_ID_BYTES: usize = 64;
-const MAX_REVIEW_PATH_BYTES: usize = 4_096;
 const MAX_REVIEW_COLLECTOR_ID_BYTES: usize = MAX_REVIEW_ID_BYTES + MAX_REVIEW_PATH_BYTES + 1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,6 +135,10 @@ fn invalid(reason: impl Into<String>) -> Error {
     Error::Validation { reason: reason.into() }
 }
 
+fn capture_validation(result: Result<()>, reason: &'static str) -> Result<()> {
+    result.map_err(|_| invalid(reason))
+}
+
 fn status(value: ProviderReviewFileStatus) -> DiffFileStatus {
     match value {
         ProviderReviewFileStatus::Added => DiffFileStatus::Added,
@@ -170,47 +173,18 @@ fn local_previous_path(file: &ReviewDiffFileEvidence) -> Result<Option<&str>> {
     }
 }
 
-fn valid_oid(value: &str) -> bool {
-    matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
-}
-
-fn valid_text(value: &str, maximum: usize) -> bool {
-    !value.is_empty() && value.len() <= maximum && !value.chars().any(char::is_control)
-}
-
-fn valid_inventory_id(value: &str) -> bool {
-    valid_text(value, MAX_REVIEW_ID_BYTES)
-        && value.bytes().enumerate().all(|(index, byte)| {
-            byte.is_ascii_lowercase()
-                || byte.is_ascii_digit()
-                || (byte == b'-' && index > 0 && index + 1 < value.len())
-        })
-}
-
-fn valid_collector_id(value: &str) -> bool {
-    valid_text(value, MAX_REVIEW_COLLECTOR_ID_BYTES)
-}
-
-fn valid_repository_path(value: &str) -> bool {
-    let bytes = value.as_bytes();
-    let drive_prefixed = bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':';
-    valid_text(value, MAX_REVIEW_PATH_BYTES)
-        && !value.starts_with('/')
-        && !value.contains('\\')
-        && !drive_prefixed
-        && !value.split('/').any(|part| {
-            part.is_empty() || part == "." || part == ".." || part.eq_ignore_ascii_case(".git")
-        })
-}
-
 fn validate_fence(fence: &ProviderReviewFence) -> Result<()> {
-    if !valid_text(&fence.target_repository_id, MAX_REVIEW_PATH_BYTES)
-        || !valid_text(&fence.target_ref, MAX_REVIEW_PATH_BYTES)
-        || !valid_oid(&fence.target_tip_oid)
-        || !valid_oid(&fence.head_oid)
-    {
-        return Err(invalid("provider review acquisition fence is invalid"));
-    }
+    let reason = "provider review acquisition fence is invalid";
+    capture_validation(
+        validate_text(&fence.target_repository_id, MAX_REVIEW_PATH_BYTES, "target repository id"),
+        reason,
+    )?;
+    capture_validation(
+        validate_text(&fence.target_ref, MAX_REVIEW_PATH_BYTES, "target ref"),
+        reason,
+    )?;
+    capture_validation(validate_oid(&fence.target_tip_oid, "target tip oid"), reason)?;
+    capture_validation(validate_oid(&fence.head_oid, "head oid"), reason)?;
     Ok(())
 }
 
@@ -221,15 +195,33 @@ fn validate_capture(capture: &ProviderReviewCapture) -> Result<()> {
     if capture.files.len() > MAX_REVIEW_ANALYSIS_FILES {
         return Err(invalid("provider review inventory file count is invalid"));
     }
-    if !valid_oid(&capture.candidate_base_oid) || !valid_oid(&capture.scope.head_oid) {
-        return Err(invalid("provider review comparison oid is invalid"));
-    }
-    if !valid_text(&capture.scope.provider_account_id, MAX_REVIEW_PATH_BYTES)
-        || !valid_text(&capture.scope.provider_repository_id, MAX_REVIEW_PATH_BYTES)
-        || !valid_text(&capture.scope.pull_request_id, MAX_REVIEW_PATH_BYTES)
-    {
-        return Err(invalid("provider review ownership scope is invalid"));
-    }
+    let oid_reason = "provider review comparison oid is invalid";
+    capture_validation(
+        validate_oid(&capture.candidate_base_oid, "candidate base oid"),
+        oid_reason,
+    )?;
+    capture_validation(validate_oid(&capture.scope.head_oid, "head oid"), oid_reason)?;
+    let scope_reason = "provider review ownership scope is invalid";
+    capture_validation(
+        validate_text(
+            &capture.scope.provider_account_id,
+            MAX_REVIEW_PATH_BYTES,
+            "provider account id",
+        ),
+        scope_reason,
+    )?;
+    capture_validation(
+        validate_text(
+            &capture.scope.provider_repository_id,
+            MAX_REVIEW_PATH_BYTES,
+            "provider repository id",
+        ),
+        scope_reason,
+    )?;
+    capture_validation(
+        validate_text(&capture.scope.pull_request_id, MAX_REVIEW_PATH_BYTES, "pull request id"),
+        scope_reason,
+    )?;
     validate_fence(&capture.before)?;
     validate_fence(&capture.after)?;
     if capture.before != capture.after
@@ -239,13 +231,20 @@ fn validate_capture(capture: &ProviderReviewCapture) -> Result<()> {
         return Err(invalid("provider review acquisition fence does not match its scope"));
     }
     for file in &capture.files {
-        if !valid_collector_id(&file.collector_id) || !valid_repository_path(&file.path) {
-            return Err(invalid("provider review file identity is invalid"));
-        }
+        let identity_reason = "provider review file identity is invalid";
+        capture_validation(
+            validate_text(&file.collector_id, MAX_REVIEW_COLLECTOR_ID_BYTES, "collector id"),
+            identity_reason,
+        )?;
+        capture_validation(
+            validate_repository_path(&file.path, "provider file path"),
+            identity_reason,
+        )?;
         if let Some(previous_path) = &file.previous_path {
-            if !valid_repository_path(previous_path) {
-                return Err(invalid("provider review previous path is invalid"));
-            }
+            capture_validation(
+                validate_repository_path(previous_path, "provider previous path"),
+                "provider review previous path is invalid",
+            )?;
         }
     }
     Ok(())
@@ -295,9 +294,10 @@ fn checked_capture_bytes(capture: &ProviderReviewCapture) -> Result<usize> {
 
 fn inventory_id(index: usize) -> Result<String> {
     let id = format!("file-{index:04}");
-    if !valid_inventory_id(&id) {
-        return Err(invalid("review inventory identity is invalid"));
-    }
+    capture_validation(
+        validate_id(&id, "inventory file id"),
+        "review inventory identity is invalid",
+    )?;
     Ok(id)
 }
 

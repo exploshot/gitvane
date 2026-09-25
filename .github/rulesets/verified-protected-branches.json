@@ -1,0 +1,23 @@
+{
+  "name": "Verified protected branches",
+  "target": "branch",
+  "enforcement": "active",
+  "bypass_actors": [],
+  "conditions": {
+    "ref_name": {
+      "include": ["refs/heads/phase3", "refs/heads/main"],
+      "exclude": []
+    }
+  },
+  "rules": [
+    {
+      "type": "required_status_checks",
+      "parameters": {
+        "required_status_checks": [{"context": "Dagger verification", "integration_id": 15368}],
+        "strict_required_status_checks_policy": true
+      }
+    },
+    {"type": "non_fast_forward"},
+    {"type": "deletion"}
+  ]
+}

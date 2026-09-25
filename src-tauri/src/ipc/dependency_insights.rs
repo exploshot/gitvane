@@ -192,7 +192,8 @@ async fn analyze_pair(
             &directory,
             settings.corpus_budget_bytes,
         )?;
-        let mut state = store::open_migrated(&directory.join(store::SQL_DATABASE_FILE_NAME))?;
+        let mut state =
+            store::advisory::StateConnection::open(&directory.join(store::SQL_DATABASE_FILE_NAME))?;
         ::dependency_insights::matcher::match_pair(&mut corpus, &mut state, &base, &head, now()?)
     })
     .await?;

@@ -11,6 +11,7 @@ use shared_types::{
     BranchWorktreeCleanliness, StackMergeDetection, StackMergeKind, StackMergeProviderHint,
 };
 
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 use crate::stack_merge_detection::{
     BoundedCommitWalk, PreparedUpstreamHistory, StackMergeDetector, UpstreamContentContainment,
@@ -31,8 +32,6 @@ const WORKTREE_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WORKT
 const WALK_BOUND_RANGE: RangeInclusive<usize> = 1..=BRANCH_HYGIENE_MAX_WALK_COMMITS;
 const BRANCH_REMOTE_KEY: &str = "remote";
 const BRANCH_MERGE_KEY: &str = "merge";
-const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
-const REMOTE_BRANCH_REF_PREFIX: &str = "refs/remotes/";
 const LOCAL_REPOSITORY_REMOTE: &str = ".";
 const REMOTE_URL_SEPARATOR: char = ':';
 const REMOTE_PATH_SEPARATOR: char = '/';

@@ -17,7 +17,9 @@ use crate::submodules::limits::{
 use crate::submodules::metadata::{
     read_head, read_index, tree_size, Head, IndexRead, MAX_TOTAL_TREE_BYTES,
 };
-use crate::submodules::safe_read::{read_bounded, BoundedRead, Located, Resolver, PATH_SEPARATOR};
+use crate::submodules::safe_read::{
+    read_bounded, BoundedRead, Located, OpenMode, Resolver, PATH_SEPARATOR,
+};
 
 const GIT_DIRECTORY: &str = ".git";
 const GITATTRIBUTES_FILE: &str = ".gitattributes";
@@ -302,7 +304,7 @@ fn compare_worktree(
             scan.note(SubmoduleDirtyUnknown::PathNotUtf8);
             continue;
         };
-        match resolver.locate(relative) {
+        match resolver.locate(relative, OpenMode::Read) {
             Located::Absent => scan.modified += 1,
             Located::Refused => scan.note(SubmoduleDirtyUnknown::PathRefused),
             Located::Unreadable => scan.note(SubmoduleDirtyUnknown::ScanFailed),
@@ -619,7 +621,7 @@ fn empty_ignore_file(
         return Ok(*ready);
     }
     checkpoint()?;
-    let ready = match resolver.locate(path) {
+    let ready = match resolver.locate(path, OpenMode::Read) {
         Located::Absent => true,
         Located::Opened(file) => {
             let limit = super::limits::MAX_GITMODULES_BYTES.min(scan.ignore_budget);

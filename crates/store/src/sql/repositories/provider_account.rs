@@ -1,7 +1,7 @@
 use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::{DbNewProviderAccount, DbProviderAccount};
+use crate::sql::db_models::DbProviderAccount;
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::{PROVIDER_ACCOUNT_LIST_LIMIT, PROVIDER_ACCOUNT_PER_HOST_LIMIT};
 use crate::sql::records::{fold_login, ProviderAccountRecord};
@@ -78,7 +78,7 @@ impl ProviderAccountRepository {
             .map_err(|error| map_backend_error(UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, error))?;
         if updated == 0 {
             diesel::insert_into(provider_account_dsl::provider_account)
-                .values(DbNewProviderAccount::from_record(record))
+                .values(DbProviderAccount::from_record(record))
                 .execute(conn)
                 .map_err(|error| {
                     map_backend_error(UPSERT_OPERATION, PROVIDER_ACCOUNT_TABLE, error)

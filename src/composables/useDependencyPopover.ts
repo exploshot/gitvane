@@ -4,6 +4,8 @@ import type { DependencyIdentity, DependencyInsight } from '@/types/generated/bi
 import type { DependencyTokenInteraction } from '@/constants/dependencyInsights'
 import { DEPENDENCY_POPOVER } from '@/constants/dependencyPopover'
 
+import { isAnchorAvailable } from '@/composables/anchorVisibility'
+
 export interface DependencyPopoverTarget {
   identity: DependencyIdentity
   version: string | null
@@ -13,15 +15,6 @@ export interface DependencyPopoverTarget {
 }
 export type DependencyPopoverFailure = 'failed' | 'invalid' | null
 
-function availableAnchor(anchor: HTMLElement): boolean {
-  if (!anchor.isConnected) return false
-  for (let element: HTMLElement | null = anchor; element !== null; element = element.parentElement) {
-    if (element.hidden || element.hasAttribute('inert') || element.getAttribute('aria-hidden') === 'true') return false
-    const style = getComputedStyle(element)
-    if (style.display === 'none' || style.visibility === 'hidden' || style.visibility === 'collapse') return false
-  }
-  return true
-}
 function sameIdentity(left: DependencyIdentity, right: DependencyIdentity): boolean {
   return left.ecosystem === right.ecosystem && left.name === right.name && left.aliasOf === right.aliasOf
     && left.source === right.source && left.manifestPath === right.manifestPath && left.workspaceRoot === right.workspaceRoot
@@ -66,7 +59,7 @@ export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsigh
   function close(): void {
     const previous = target.value
     dismiss()
-    if (previous !== null && availableAnchor(previous.anchor) && previous.anchor.textContent === previous.anchorText) previous.anchor.focus()
+    if (previous !== null && isAnchorAvailable(previous.anchor) && previous.anchor.textContent === previous.anchorText) previous.anchor.focus()
   }
   function keydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') { event.preventDefault(); close() }
@@ -83,7 +76,7 @@ export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsigh
     if (pinned.value) return
     if (target.value?.anchor === anchor && sameIdentity(target.value.identity, identity) && target.value.version === version) return
     dismiss()
-    if (!availableAnchor(anchor)) return
+    if (!isAnchorAvailable(anchor)) return
     const request: DependencyPopoverTarget = {
       identity: { ...identity }, version, anchor, anchorText: anchor.textContent, anchorRect: anchor.getBoundingClientRect(),
     }
@@ -91,12 +84,12 @@ export function useDependencyPopover(context: Readonly<Ref<string>>, fetchInsigh
     const token = generation
     const owner = context.value
     const current = () => token === generation && context.value === owner && target.value === request
-      && (pinned.value || (availableAnchor(anchor) && anchor.textContent === request.anchorText))
+      && (pinned.value || (isAnchorAvailable(anchor) && anchor.textContent === request.anchorText))
     document.addEventListener('keydown', keydown)
     document.addEventListener('scroll', scroll, true)
     document.addEventListener('click', outsideClick, true)
     observer = new MutationObserver(() => {
-      if (!pinned.value && (!availableAnchor(anchor) || anchor.textContent !== request.anchorText)) dismiss()
+      if (!pinned.value && (!isAnchorAvailable(anchor) || anchor.textContent !== request.anchorText)) dismiss()
     })
     observer.observe(document.body, {
       childList: true, characterData: true, subtree: true, attributes: true,

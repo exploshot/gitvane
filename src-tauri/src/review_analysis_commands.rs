@@ -38,7 +38,7 @@ use crate::ipc::dispatch::managed_review::{
 use crate::ipc::dispatch::{
     run_repository_operation, with_repository_credentials, GitOperationKind, RepositoryCredentials,
 };
-use crate::provider_commands::ProviderService;
+use crate::provider_commands::{ProviderService, PROVIDER_ACCOUNT_NOT_CONNECTED};
 use crate::pull_request_inbox_commands::{
     account_statuses, every_bucket_filter, provider_account_ids, PR_INBOX_BUCKETS,
 };
@@ -149,7 +149,7 @@ async fn resolve_review_target(
         .map_err(IpcError::from)?;
     let account = find_account(store, identity).await.map_err(IpcError::from)?;
     if account.id != registered_account_id {
-        return Err(IpcError::from(invalid("Provider account is not connected")));
+        return Err(IpcError::from(invalid(PROVIDER_ACCOUNT_NOT_CONNECTED)));
     }
     provider
         .require_connection_registered_account(&review.connection_id, &account.id)
@@ -354,13 +354,6 @@ async fn require_current_connection_ownership(
     Ok(())
 }
 
-fn provider_kind(kind: identity::ProviderKind) -> shared_types::provider::ProviderKind {
-    match kind {
-        identity::ProviderKind::GitHub => shared_types::provider::ProviderKind::GitHub,
-        identity::ProviderKind::GitLab => shared_types::provider::ProviderKind::GitLab,
-    }
-}
-
 fn capture_source(source: ReviewComparisonBaseSource) -> ProviderReviewCandidateSource {
     match source {
         ReviewComparisonBaseSource::GithubPinnedCompare => {
@@ -512,7 +505,7 @@ fn captured_review(
 ) -> Result<(ProviderReviewCapture, store::ReviewComparisonCapture), Error> {
     require_captured_target(target, connection, &captured)?;
     let scope = ReviewAnalysisScope {
-        provider_kind: provider_kind(captured.identity.provider_kind),
+        provider_kind: captured.identity.provider_kind,
         provider_account_id: target.account.id.as_str().to_string(),
         provider_repository_id: target.repository.id.as_str().to_string(),
         pull_request_id: target.pull_request.id.as_str().to_string(),

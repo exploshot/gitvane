@@ -20,6 +20,16 @@ function largeHunk(): DiffHunk {
   return { ...mixedHunk, lines: Array.from({ length: 20_000 }, (_, index) => ({ ...mixedHunk.lines[0]!, content: `line ${index + 1}\n`, oldLineno: index + 1, newLineno: index + 1 })) }
 }
 
+function withoutVueScope(element: Element): string {
+  const clone = element.cloneNode(true) as Element
+  for (const node of [clone, ...clone.querySelectorAll('*')]) {
+    for (const name of node.getAttributeNames()) {
+      if (name.startsWith('data-v-')) node.removeAttribute(name)
+    }
+  }
+  return clone.outerHTML
+}
+
 describe('GcVirtualDiff', () => {
   it('undecorated_line_text_is_identical_to_the_plain_path', async () => {
     const modes: ('unified' | 'split')[] = ['unified', 'split']
@@ -39,9 +49,6 @@ describe('GcVirtualDiff', () => {
     for (const line of mixedHunk.lines) {
       const wrapper = mount(GcDiffLine, { props: { line } })
       const expected = document.createElement('div')
-      for (const attribute of wrapper.element.attributes) {
-        if (attribute.name.startsWith('data-v-')) expected.setAttribute(attribute.name, '')
-      }
       expected.setAttribute('data-origin', line.origin)
       expected.className = `${DIFF_ORIGINS[line.origin].classes} diff-line-body flex min-w-0 font-mono text-gc-12 leading-gc-body`
       const fields = [
@@ -51,9 +58,6 @@ describe('GcVirtualDiff', () => {
       ]
       for (const field of fields) {
         const span = document.createElement('span')
-        for (const attribute of expected.attributes) {
-          if (attribute.name.startsWith('data-v-')) span.setAttribute(attribute.name, '')
-        }
         span.setAttribute('aria-label', field.label)
         span.setAttribute(field.data, '')
         span.className = field.classes
@@ -61,15 +65,12 @@ describe('GcVirtualDiff', () => {
         expected.append(span)
       }
       const code = document.createElement('code')
-      for (const attribute of expected.attributes) {
-        if (attribute.name.startsWith('data-v-')) code.setAttribute(attribute.name, '')
-      }
       code.setAttribute('data-content', '')
       code.className = 'min-w-0 flex-1 whitespace-pre-wrap break-words pr-gc-12'
       code.setAttribute('style', 'overflow-wrap: anywhere;')
       code.textContent = line.content
       expected.append(code)
-      expect(wrapper.element.outerHTML).toBe(expected.outerHTML)
+      expect(withoutVueScope(wrapper.element)).toBe(expected.outerHTML)
     }
   })
 

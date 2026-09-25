@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { toIpcError } from '@/utils/ipcError'
 import { isRebaseAction, isRebaseExecution, isRebasePlan } from '@/composables/useRebasePlan'
 import { isRebaseRecovery, partitionRebaseRecoveryListing } from '@/composables/useRebaseRecovery'
 import { isIpcErrorCode } from '@/composables/useWorktrees'
@@ -39,7 +40,7 @@ function rejectedError(reason: unknown): IpcError {
     'message' in reason && typeof reason.code === 'string' && typeof reason.message === 'string') {
     return { code: isIpcErrorCode(reason.code) ? reason.code : 'ipc', message: reason.message }
   }
-  return { code: 'ipc', message: reason instanceof Error ? reason.message : REBASE_COPY.failed }
+  return toIpcError(reason, REBASE_COPY.failed)
 }
 
 function invalidError(): IpcError {

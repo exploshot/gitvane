@@ -8,11 +8,12 @@ use shared_types::{
 };
 
 use crate::{
-    remotes::{find_remote, local_branch_oid, validated_remote_name, LOCAL_BRANCH_PREFIX},
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+    remotes::{find_remote, local_branch_oid, validated_remote_name},
     repository::{open_repository, repository_identity},
     stack_export_projection::{ChangeRequestKey, StackProviderSyncPlan, StackProviderSyncStep},
     stack_graph::{rejected, ValidatedStack},
-    validation::validated_oid,
+    validation::{canonical_oid, validated_oid},
 };
 
 const MISSING_REMOTE_TIP: &str = "submission preview has no observation for a stack branch";
@@ -43,10 +44,7 @@ pub fn plan_stack_submission(
     }
     for tip in tips.values() {
         if let StackSubmissionRemoteTip::AtOid { oid } = tip {
-            let parsed = validated_oid(oid)?;
-            if parsed.is_zero() || parsed.to_string() != oid.as_str() {
-                return Err(Error::Validation { reason: INVALID_REMOTE_TIP.to_string() });
-            }
+            canonical_oid(oid, INVALID_REMOTE_TIP)?;
         }
     }
     let layers_bottom_to_top: Vec<StackSubmissionLayer> =
@@ -121,7 +119,7 @@ pub fn verify_submission_preview_is_current(
     }
     for layer in &layers {
         let oid = validated_oid(&layer.tip_oid).map_err(|_| stale(validated))?;
-        let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{}", layer.branch_name);
+        let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{}", layer.branch_name);
         let current = local_branch_oid(&repo, &branch_ref).map_err(|_| stale(validated))?;
         if current != oid {
             return Err(stale(validated));

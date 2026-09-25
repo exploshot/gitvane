@@ -2,7 +2,6 @@ import { mount, type VueWrapper } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import GcUserAvatar from '@/components/atoms/GcUserAvatar.vue'
-import GcCommitDiffLine from '@/components/molecules/GcCommitDiffLine.vue'
 import GcDiffLine from '@/components/molecules/GcDiffLine.vue'
 import GcVirtualDiff from '@/components/molecules/GcVirtualDiff.vue'
 import GcCommitDiffPreview from '@/components/molecules/GcCommitDiffPreview.vue'
@@ -12,7 +11,7 @@ import GcCommitStatSummary from '@/components/molecules/GcCommitStatSummary.vue'
 import { diffFilePath, diffStatBar, fileDiffStats } from '@/composables/useDiffStats'
 import { relativeLong } from '@/composables/useRelativeTime'
 import { REPOSITORY_COPY } from '@/constants/copy'
-import { DIFF_COPY, DIFF_ORIGINS } from '@/constants/diff'
+import { DIFF_COPY } from '@/constants/diff'
 import { DIFF_STAT_BAR_SEGMENTS, DIFF_STAT_BAR_TONES } from '@/constants/repositoryView'
 import { STATUS_CODE_LETTERS, STATUS_CODE_TONES } from '@/constants/repositoryStatus'
 import type { DiffFile } from '@/types/generated/bindings'
@@ -94,28 +93,6 @@ describe('GcCommitFileRow', () => {
     const wrapper = mount(GcCommitFileRow, { props: { file: diffFile, path: filePath, selected: true } })
     expect(wrapper.attributes('data-selected')).toBe('true')
     expect(wrapper.classes()).toContain('bg-acbg')
-  })
-})
-
-describe('GcCommitDiffLine', () => {
-  it('marks each origin in a single gutter and escapes untrusted content', () => {
-    expect(mixedHunk.lines.length).toBeGreaterThan(0)
-    const wrappers = mixedHunk.lines.map((line) => mount(GcCommitDiffLine, { props: { line } }))
-    expect(wrappers.map((wrapper) => [
-      wrapper.attributes('data-origin'),
-      wrapper.get('[data-origin-marker]').text(),
-      wrapper.get('[data-origin-marker]').attributes('aria-label'),
-    ])).toEqual(mixedHunk.lines.map((line) => [
-      line.origin,
-      DIFF_ORIGINS[line.origin].marker.trim(),
-      DIFF_COPY.origins[line.origin],
-    ]))
-    const addition = wrappers.find((wrapper) => wrapper.attributes('data-origin') === 'addition')
-    expect(addition).toBeDefined()
-    const content = addition!.get('[data-content]')
-    expect(content.element.textContent).toBe('<script>unsafe()</script>�\n')
-    expect(content.find('script').exists()).toBe(false)
-    expect(addition!.classes()).toContain('whitespace-pre')
   })
 })
 

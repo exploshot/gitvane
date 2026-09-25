@@ -54,6 +54,7 @@ pub use ssh_connect::{
     connect_owned_remote, OwnedRemoteConnection, RemoteConnectionParts, SshConnectConfig,
 };
 
+mod ssh_capture;
 mod ssh_invocation;
 
 mod ssh_config;

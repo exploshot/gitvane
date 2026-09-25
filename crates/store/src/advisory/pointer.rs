@@ -4,8 +4,8 @@ use shared_errors::Result;
 use shared_types::{AdvisoryFreshness, AdvisorySourceKind, DEPENDENCY_ECOSYSTEMS};
 
 use super::{
-    database_error, invalid, queries, AdvisoryStore, ADVISORY_DATABASE_FILE_NAME, INVALID_STATE,
-    OPERATION,
+    database_error, invalid, queries, AdvisoryStore, StateConnection, ADVISORY_DATABASE_FILE_NAME,
+    INVALID_STATE, OPERATION,
 };
 use crate::sql::error::transaction;
 use crate::sql::schema::advisory_corpus_pointer as pointer;
@@ -17,7 +17,7 @@ const ABSENT: &str = "absent";
 const INVALID: &str = "invalid";
 
 impl AdvisoryStore {
-    pub fn update_pointer(&mut self, state: &mut SqliteConnection, now_millis: i64) -> Result<()> {
+    pub fn update_pointer(&mut self, state: &mut StateConnection, now_millis: i64) -> Result<()> {
         let budget = self.budget_bytes;
         let path = self.path.to_str().ok_or_else(|| invalid(INVALID_STATE))?;
         transaction(&mut self.connection, OPERATION, ADVISORY_DATABASE_FILE_NAME, |connection| {
@@ -45,7 +45,7 @@ impl AdvisoryStore {
                 .on_conflict(pointer::singleton)
                 .do_update()
                 .set(values)
-                .execute(state)
+                .execute(&mut state.0)
                 .map_err(database_error)?;
             Ok(())
         })

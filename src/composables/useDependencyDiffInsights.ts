@@ -14,6 +14,8 @@ import { useSettingsStore } from '@/stores/settings'
 import { useWorkspaceStore } from '@/stores/workspace'
 import type { DependencyAnalysisScope, DependencyIdentity, DependencyInsight, DependencyInsightReport, DiffHunk, DiffLine } from '@/types/generated/bindings'
 
+import { errorMessage } from '@/utils/ipcError'
+
 export interface DependencyDiffContext {
   repoPath: string | null
   reviewTabId: string | null
@@ -136,7 +138,7 @@ export function useDependencyDiffInsights(input: Readonly<Ref<DependencyDiffCont
     } catch (reason: unknown) {
       if (!current()) return
       status.value = reason instanceof api.DependencyInsightsApiError && reason.ipcError.code === 'validation' ? 'invalid' : 'failed'
-      message.value = reason instanceof Error ? reason.message : COPY.repositoryUnavailable
+      message.value = errorMessage(reason, COPY.repositoryUnavailable)
     }
   }
   const mapped = computed(() => {

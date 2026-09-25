@@ -1,5 +1,6 @@
 import { onScopeDispose, ref } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { REPOSITORY_COMMAND_COPY as copy } from '@/constants/repositoryCommands'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
@@ -64,7 +65,7 @@ export function useCommitIdentity() {
       if (overridden.value) return
       name.value = result.data.name; email.value = result.data.email
     } catch (reason: unknown) {
-      if (current()) { error.value = reason instanceof Error ? reason.message : copy.identityFailed; editing.value = true }
+      if (current()) { error.value = errorMessage(reason, copy.identityFailed); editing.value = true }
     } finally { if (current()) loading.value = false }
   }
   onScopeDispose(reset)

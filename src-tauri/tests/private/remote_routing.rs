@@ -196,6 +196,7 @@ impl Script {
                     remote_name: request.remote_name,
                     branch_name: request.branch_name,
                     deleted_remote_oid: request.expected_remote_oid,
+                    warnings: vec![],
                 })
             }
             TransportOperation::Push { request } => TransportResult::Push(PushOutcome {
@@ -203,6 +204,7 @@ impl Script {
                 branch_name: request.branch_name,
                 local_oid: ADVANCED_SHA.to_owned(),
                 advertised_remote_oid: Some(COMMIT_SHA.to_owned()),
+                warnings: vec![],
             }),
             TransportOperation::PushRefspec { request } => {
                 TransportResult::PushRefspec(PushOutcome {
@@ -210,6 +212,7 @@ impl Script {
                     branch_name: request.destination_branch,
                     local_oid: ADVANCED_SHA.to_owned(),
                     advertised_remote_oid: Some(COMMIT_SHA.to_owned()),
+                    warnings: vec![],
                 })
             }
             TransportOperation::Pull { request } => {

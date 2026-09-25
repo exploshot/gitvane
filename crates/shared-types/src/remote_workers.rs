@@ -3,6 +3,7 @@ use crate::remote_protocol::{
     JsonRpcVersion, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId, RpcMethod,
     RpcOperation, RpcRequest, RpcSuccess, MAX_IDENTIFIER_BYTES, REMOTE_PROTOCOL_VERSION,
 };
+use crate::validated_string::validated_string;
 use serde::de::{IgnoredAny, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use shared_errors::{Error, Result};
@@ -51,63 +52,25 @@ fn refusal(reason: &str) -> Error {
     Error::Validation { reason: reason.to_owned() }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(try_from = "String", into = "String")]
-pub struct WorkerProfileId(String);
-impl WorkerProfileId {
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-impl TryFrom<String> for WorkerProfileId {
-    type Error = Error;
-    fn try_from(value: String) -> Result<Self> {
-        if !(1..=MAX_WORKER_PROFILE_ID_BYTES).contains(&value.len())
-            || value.starts_with(char::from(PROFILE_ID_SEPARATOR))
-            || !value.bytes().all(|byte| {
-                byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == PROFILE_ID_SEPARATOR
-            })
-        {
-            return Err(refusal(INVALID_WORKER_CONTROL));
-        }
-        Ok(Self(value))
-    }
-}
-impl From<WorkerProfileId> for String {
-    fn from(value: WorkerProfileId) -> Self {
-        value.0
-    }
+fn valid_profile_id(value: &str) -> bool {
+    (1..=MAX_WORKER_PROFILE_ID_BYTES).contains(&value.len())
+        && !value.starts_with(char::from(PROFILE_ID_SEPARATOR))
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == PROFILE_ID_SEPARATOR
+        })
 }
 
-macro_rules! worker_label {
-    ($name:ident) => {
-        #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-        #[serde(try_from = "String", into = "String")]
-        pub struct $name(String);
-        impl $name {
-            pub fn as_str(&self) -> &str {
-                &self.0
-            }
-        }
-        impl TryFrom<String> for $name {
-            type Error = Error;
-            fn try_from(value: String) -> Result<Self> {
-                if !is_valid_text(&value, MAX_LABEL_BYTES) {
-                    return Err(refusal(INVALID_WORKER_CONTROL));
-                }
-                Ok(Self(value))
-            }
-        }
-        impl From<$name> for String {
-            fn from(value: $name) -> Self {
-                value.0
-            }
-        }
-    };
-}
-
-worker_label!(WorkerTaskId);
-worker_label!(WorkerProfileLabel);
+validated_string!(WorkerProfileId, valid_profile_id, refusal(INVALID_WORKER_CONTROL));
+validated_string!(
+    WorkerTaskId,
+    |value: &str| is_valid_text(value, MAX_LABEL_BYTES),
+    refusal(INVALID_WORKER_CONTROL)
+);
+validated_string!(
+    WorkerProfileLabel,
+    |value: &str| is_valid_text(value, MAX_LABEL_BYTES),
+    refusal(INVALID_WORKER_CONTROL)
+);
 
 // Delivered only on the child's stdin; never argv, env or a path. Only
 // escape-cheap controls are allowed so a full input fits MAX_REQUEST_BYTES.

@@ -3,8 +3,7 @@ use diesel::prelude::*;
 use shared_errors::{Error, Result};
 
 use crate::sql::db_models::{
-    DbNewProviderAccount, DbProviderAccount, DbProviderRepository, DbPullRequest,
-    DbPullRequestSyncState,
+    DbProviderAccount, DbProviderRepository, DbPullRequest, DbPullRequestSyncState,
 };
 use crate::sql::error::{bounded_value, unwrap_transaction, SqlTransactionError};
 use crate::sql::limits::{PROVIDER_REPOSITORY_LIST_LIMIT, PULL_REQUEST_LIST_LIMIT};
@@ -243,7 +242,7 @@ fn register_account(
                 login: connected,
             };
             diesel::insert_into(account_dsl::provider_account)
-                .values(DbNewProviderAccount::from_record(&new_account))
+                .values(DbProviderAccount::from_record(&new_account))
                 .execute(conn)?;
             Ok(new_account)
         }

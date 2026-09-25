@@ -13,6 +13,7 @@ use shared_types::{
 use crate::{
     checkout::{branch_is_merged, delete_branch},
     consequences::MAX_CONSEQUENCE_ENTRIES,
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     repository::{git_err, open_repository},
     status::get_repository_status,
     validation::{local_branch_name_is_valid, validated_repo_path},
@@ -39,7 +40,6 @@ const EXISTING_WORKTREE_NAME: &str = "worktree name already exists";
 const FIND_OPERATION: &str = "find";
 const INVALID_BRANCH_NAME: &str = "branch name is invalid";
 const LIST_OPERATION: &str = "list";
-const LOCAL_BRANCH_PREFIX: &str = "refs/heads/";
 const LOCK_OPERATION: &str = "set_worktree_lock";
 const MAIN_WORKTREE_NOT_LOCKABLE: &str = "the repository's main worktree cannot be locked";
 const MAIN_WORKTREE_NOT_REMOVABLE: &str = "the repository's main worktree cannot be removed";
@@ -455,7 +455,7 @@ pub fn preview_worktree_removal_with_branch(
             branch_name: request.branch_name.clone(),
         },
         discarded_commits: Vec::new(),
-        deleted_refs: vec![format!("{LOCAL_BRANCH_PREFIX}{}", request.branch_name)],
+        deleted_refs: vec![format!("{LOCAL_BRANCH_REF_PREFIX}{}", request.branch_name)],
         discarded_paths,
         changed_paths: Vec::new(),
         removed_worktree_paths: vec![worktree_path],
@@ -721,7 +721,7 @@ fn admin_head_details(
             Err(_) => Err(invalid_worktree(STATE_OPERATION, MALFORMED_WORKTREE_HEAD)),
         };
     };
-    let branch_name = match reference.strip_prefix(LOCAL_BRANCH_PREFIX) {
+    let branch_name = match reference.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
         Some(short) => short.to_string(),
         None => reference.to_string(),
     };
@@ -993,7 +993,7 @@ fn validate_worktree_name(name: &str) -> Result<(), Error> {
 
 fn validate_branch_name(name: &str) -> Result<(), Error> {
     validate_name(name, BRANCH_KIND)?;
-    let full_name = format!("refs/heads/{name}");
+    let full_name = format!("{LOCAL_BRANCH_REF_PREFIX}{name}");
     if !Reference::is_valid_name(&full_name) {
         return Err(invalid_worktree(ADD_OPERATION, INVALID_BRANCH_NAME));
     }

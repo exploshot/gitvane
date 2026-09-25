@@ -1,4 +1,3 @@
-use std::fmt::Display;
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -6,11 +5,12 @@ use std::sync::OnceLock;
 use redb::{Database, ReadableTable, TableHandle};
 #[cfg(unix)]
 use rustix::fs::{linkat, mkdirat, openat, renameat, unlinkat, AtFlags, Dir, Mode, OFlags};
-use shared_errors::{Error, Result};
+use shared_errors::Result;
 
 use crate::cache_compaction::{
     compact_if_fragmented, report as report_compaction, CacheCompaction,
 };
+use crate::error::{store_err, store_failure};
 use crate::schema::{CACHE_IDENTITY_TABLE, STORE_FILE_NAME};
 use crate::secure_fs::open_private_directory;
 use crate::{SqlStore, StoreHandle};
@@ -70,8 +70,7 @@ impl CacheInstance {
 
     fn new(role: CacheRole) -> Result<Self> {
         let mut bytes = [0_u8; 16];
-        getrandom::fill(&mut bytes)
-            .map_err(|error| failure("random", CACHE_ROLE_SUBJECT, error))?;
+        getrandom::fill(&mut bytes).map_err(store_err("random", CACHE_ROLE_SUBJECT))?;
         let identifier = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
         Ok(Self { role, identifier })
     }
@@ -84,9 +83,13 @@ impl CacheInstance {
         if slot.set(instance.clone()).is_ok() {
             return Ok(instance);
         }
-        slot.get()
-            .cloned()
-            .ok_or_else(|| cache_error("cache_instance", "process cache identity is unavailable"))
+        slot.get().cloned().ok_or_else(|| {
+            store_failure(
+                "cache_instance",
+                CACHE_OPERATION,
+                "process cache identity is unavailable",
+            )
+        })
     }
 
     fn file_name(&self) -> String {
@@ -124,9 +127,9 @@ pub const CACHE_FILE_LOGICAL_BUDGET_BYTES: u64 =
     crate::COMMIT_INDEX_AGGREGATE_BUDGET_BYTES + crate::GLOBAL_CACHE_BUDGET_BYTES as u64;
 
 pub fn cache_aggregate_logical_budget_bytes(active_instances: u64) -> Result<u64> {
-    CACHE_FILE_LOGICAL_BUDGET_BYTES
-        .checked_mul(active_instances)
-        .ok_or_else(|| cache_error("aggregate_budget", "active cache budget overflows u64"))
+    CACHE_FILE_LOGICAL_BUDGET_BYTES.checked_mul(active_instances).ok_or_else(|| {
+        store_failure("aggregate_budget", CACHE_OPERATION, "active cache budget overflows u64")
+    })
 }
 
 pub fn open_cache_store(
@@ -143,7 +146,7 @@ pub fn open_cache_store_report(
     instance: &CacheInstance,
 ) -> Result<(StoreHandle, CacheCleanup)> {
     std::fs::create_dir_all(app_data_dir)
-        .map_err(|error| failure("create_directory", CACHE_PATH_SUBJECT, error))?;
+        .map_err(store_err("create_directory", CACHE_PATH_SUBJECT))?;
     let parent = canonical_parent(app_data_dir)?;
     let directory = open_private_directory(&parent)?;
     let mut cleanup = cleanup_inactive(&directory, instance)?;
@@ -173,14 +176,13 @@ fn open_cache_database(
 }
 
 fn duplicate_for_measurement(file: &File) -> Result<File> {
-    file.try_clone().map_err(|error| failure("measure_cache", CACHE_PATH_SUBJECT, error))
+    file.try_clone().map_err(store_err("measure_cache", CACHE_PATH_SUBJECT))
 }
 
 fn file_length(file: &File) -> Result<u64> {
-    let metadata =
-        file.metadata().map_err(|error| failure("metadata", CACHE_PATH_SUBJECT, error))?;
+    let metadata = file.metadata().map_err(store_err("metadata", CACHE_PATH_SUBJECT))?;
     if !metadata.is_file() {
-        return Err(cache_error("metadata", "cache is not a regular file"));
+        return Err(store_failure("metadata", CACHE_OPERATION, "cache is not a regular file"));
     }
     Ok(metadata.len())
 }
@@ -234,10 +236,18 @@ pub fn open_gui_cache_store_report(
             let compaction = compact_if_fragmented(&mut database, file_bytes)?;
             return Ok((database, compaction));
         }
-        return Err(cache_error("adoption_recovery", "durable completion has no cache file"));
+        return Err(store_failure(
+            "adoption_recovery",
+            CACHE_OPERATION,
+            "durable completion has no cache file",
+        ));
     }
     if try_open_existing_cache_file(&directory, &destination_name)?.is_some() {
-        return Err(cache_error("adoption_conflict", "cache exists without durable completion"));
+        return Err(store_failure(
+            "adoption_conflict",
+            CACHE_OPERATION,
+            "cache exists without durable completion",
+        ));
     }
     crate::initialize_fresh_durable_state(sql_store, &source)?;
     let (database, cleanup) = open_cache_store_report(&parent, &destination_instance)?;
@@ -250,16 +260,18 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
     let mut retained_active = 0;
     let mut retained_invalid = 0;
     let mut residues = Vec::new();
-    let directory_entries = Dir::read_from(directory)
-        .map_err(|error| failure("read_directory", CACHE_PATH_SUBJECT, error))?;
+    let directory_entries =
+        Dir::read_from(directory).map_err(store_err("read_directory", CACHE_PATH_SUBJECT))?;
     let mut entries = Vec::new();
     for entry in directory_entries {
-        let entry = entry.map_err(|error| failure("read_directory", CACHE_PATH_SUBJECT, error))?;
+        let entry = entry.map_err(store_err("read_directory", CACHE_PATH_SUBJECT))?;
         entries.push(
             entry
                 .file_name()
                 .to_str()
-                .map_err(|_| cache_error("claim_inactive", "cache filename is not UTF-8"))?
+                .map_err(|_| {
+                    store_failure("claim_inactive", CACHE_OPERATION, "cache filename is not UTF-8")
+                })?
                 .to_owned(),
         );
     }
@@ -315,7 +327,7 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
         };
         let quarantine_name = quarantine_name()?;
         mkdirat(directory, &quarantine_name, Mode::RWXU)
-            .map_err(|error| failure("create_quarantine", CACHE_PATH_SUBJECT, error))?;
+            .map_err(store_err("create_quarantine", CACHE_PATH_SUBJECT))?;
         let quarantine = File::from(
             openat(
                 directory,
@@ -323,18 +335,18 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
                 OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
                 Mode::empty(),
             )
-            .map_err(|error| failure("open_quarantine", CACHE_PATH_SUBJECT, error))?,
+            .map_err(store_err("open_quarantine", CACHE_PATH_SUBJECT))?,
         );
         match renameat(directory, &name, &quarantine, &name) {
             Ok(()) => {}
             Err(error) if error == rustix::io::Errno::NOENT => {
                 unlinkat(directory, &quarantine_name, AtFlags::REMOVEDIR)
-                    .map_err(|error| failure("remove_quarantine", CACHE_PATH_SUBJECT, error))?;
+                    .map_err(store_err("remove_quarantine", CACHE_PATH_SUBJECT))?;
                 retained_invalid += 1;
                 residues.push(CacheCleanupResidue::Invalid { location: name });
                 continue;
             }
-            Err(error) => return Err(failure("claim_inactive", CACHE_PATH_SUBJECT, error)),
+            Err(error) => return Err(store_err("claim_inactive", CACHE_PATH_SUBJECT)(error)),
         }
         let claimed = match open_existing_cache_file(&quarantine, &name) {
             Ok(file) => file,
@@ -350,10 +362,10 @@ fn cleanup_inactive(directory: &File, instance: &CacheInstance) -> Result<CacheC
             continue;
         }
         unlinkat(&quarantine, &name, AtFlags::empty())
-            .map_err(|error| failure("remove_inactive", CACHE_PATH_SUBJECT, error))?;
+            .map_err(store_err("remove_inactive", CACHE_PATH_SUBJECT))?;
         drop(database);
         unlinkat(directory, &quarantine_name, AtFlags::REMOVEDIR)
-            .map_err(|error| failure("remove_quarantine", CACHE_PATH_SUBJECT, error))?;
+            .map_err(store_err("remove_quarantine", CACHE_PATH_SUBJECT))?;
         removed_inactive += 1;
     }
     Ok(CacheCleanup {
@@ -382,17 +394,16 @@ fn cleanup_quarantine(directory: &File, quarantine_name: &str) -> Result<Quarant
     ) {
         Ok(quarantine) => File::from(quarantine),
         Err(error) if error == rustix::io::Errno::NOENT => return Ok(QuarantineCleanup::Invalid),
-        Err(error) => return Err(failure("open_quarantine", CACHE_PATH_SUBJECT, error)),
+        Err(error) => return Err(store_err("open_quarantine", CACHE_PATH_SUBJECT)(error)),
     };
     let mut names = Vec::new();
-    for entry in Dir::read_from(&quarantine)
-        .map_err(|error| failure("read_quarantine", CACHE_PATH_SUBJECT, error))?
+    for entry in
+        Dir::read_from(&quarantine).map_err(store_err("read_quarantine", CACHE_PATH_SUBJECT))?
     {
-        let entry = entry.map_err(|error| failure("read_quarantine", CACHE_PATH_SUBJECT, error))?;
-        let name = entry
-            .file_name()
-            .to_str()
-            .map_err(|_| cache_error("read_quarantine", "cache filename is not UTF-8"))?;
+        let entry = entry.map_err(store_err("read_quarantine", CACHE_PATH_SUBJECT))?;
+        let name = entry.file_name().to_str().map_err(|_| {
+            store_failure("read_quarantine", CACHE_OPERATION, "cache filename is not UTF-8")
+        })?;
         if name != "." && name != ".." {
             names.push(name.to_owned());
         }
@@ -410,10 +421,10 @@ fn cleanup_quarantine(directory: &File, quarantine_name: &str) -> Result<Quarant
     match crate::db::try_open_file(file) {
         Ok(Some(database)) if validate_identity(&database, &candidate).is_ok() => {
             unlinkat(&quarantine, name, AtFlags::empty())
-                .map_err(|error| failure("remove_inactive", CACHE_PATH_SUBJECT, error))?;
+                .map_err(store_err("remove_inactive", CACHE_PATH_SUBJECT))?;
             drop(database);
             unlinkat(directory, quarantine_name, AtFlags::REMOVEDIR)
-                .map_err(|error| failure("remove_quarantine", CACHE_PATH_SUBJECT, error))?;
+                .map_err(store_err("remove_quarantine", CACHE_PATH_SUBJECT))?;
             Ok(QuarantineCleanup::Removed)
         }
         Ok(None) => Ok(QuarantineCleanup::Active),
@@ -423,20 +434,20 @@ fn cleanup_quarantine(directory: &File, quarantine_name: &str) -> Result<Quarant
 
 #[cfg(not(unix))]
 fn cleanup_inactive(_directory: &File, _instance: &CacheInstance) -> Result<CacheCleanup> {
-    Err(cache_error("cleanup", "cache cleanup requires unix"))
+    Err(store_failure("cleanup", CACHE_OPERATION, "cache cleanup requires unix"))
 }
 
 #[cfg(unix)]
 fn quarantine_name() -> Result<String> {
     let mut bytes = [0_u8; 16];
-    getrandom::fill(&mut bytes).map_err(|error| failure("random", CACHE_PATH_SUBJECT, error))?;
+    getrandom::fill(&mut bytes).map_err(store_err("random", CACHE_PATH_SUBJECT))?;
     let suffix: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     Ok(format!("{QUARANTINE_PREFIX}{suffix}"))
 }
 
 #[cfg(not(unix))]
 fn quarantine_name() -> Result<String> {
-    Err(cache_error("quarantine", "cache cleanup requires unix"))
+    Err(store_failure("quarantine", CACHE_OPERATION, "cache cleanup requires unix"))
 }
 
 #[cfg(unix)]
@@ -458,21 +469,33 @@ fn publish_adoption(
         Err(error) if error == rustix::io::Errno::EXIST => {
             let destination = open_existing_cache_file(destination_directory, destination_name)?;
             if file_identity_from_file(&destination)? != source_identity {
-                return Err(cache_error("adoption_conflict", "destination already exists"));
+                return Err(store_failure(
+                    "adoption_conflict",
+                    CACHE_OPERATION,
+                    "destination already exists",
+                ));
             }
         }
-        Err(error) => return Err(failure("publish_adoption", CACHE_PATH_SUBJECT, error)),
+        Err(error) => return Err(store_err("publish_adoption", CACHE_PATH_SUBJECT)(error)),
     }
     let destination = open_existing_cache_file(destination_directory, destination_name)?;
     if file_identity_from_file(&destination)? != source_identity {
-        return Err(cache_error("adoption_conflict", "published cache does not match source"));
+        return Err(store_failure(
+            "adoption_conflict",
+            CACHE_OPERATION,
+            "published cache does not match source",
+        ));
     }
     let source = open_existing_cache_file(source_directory, source_name)?;
     if file_identity_from_file(&source)? != source_identity {
-        return Err(cache_error("adoption_conflict", "source changed before finalization"));
+        return Err(store_failure(
+            "adoption_conflict",
+            CACHE_OPERATION,
+            "source changed before finalization",
+        ));
     }
     unlinkat(source_directory, source_name, AtFlags::empty())
-        .map_err(|error| failure("finalize_adoption", CACHE_PATH_SUBJECT, error))
+        .map_err(store_err("finalize_adoption", CACHE_PATH_SUBJECT))
 }
 
 #[cfg(not(unix))]
@@ -483,41 +506,44 @@ fn publish_adoption(
     _destination_name: &str,
     _source_identity: (u64, u64),
 ) -> Result<()> {
-    Err(cache_error("publish_adoption", "cache adoption requires unix"))
+    Err(store_failure("publish_adoption", CACHE_OPERATION, "cache adoption requires unix"))
 }
 
 fn write_or_validate_identity(database: &Database, instance: &CacheInstance) -> Result<()> {
-    let write = database
-        .begin_write()
-        .map_err(|error| failure("begin_write", CACHE_IDENTITY_TABLE.name(), error))?;
+    let write =
+        database.begin_write().map_err(store_err("begin_write", CACHE_IDENTITY_TABLE.name()))?;
     let mut table = write
         .open_table(CACHE_IDENTITY_TABLE)
-        .map_err(|error| failure("open_table", CACHE_IDENTITY_TABLE.name(), error))?;
+        .map_err(store_err("open_table", CACHE_IDENTITY_TABLE.name()))?;
     let existing_role = table
         .get(CACHE_ROLE_KEY)
-        .map_err(|error| failure("get", CACHE_IDENTITY_TABLE.name(), error))?
+        .map_err(store_err("get", CACHE_IDENTITY_TABLE.name()))?
         .map(|value| value.value().to_owned());
     let existing_instance = table
         .get(CACHE_INSTANCE_KEY)
-        .map_err(|error| failure("get", CACHE_IDENTITY_TABLE.name(), error))?
+        .map_err(store_err("get", CACHE_IDENTITY_TABLE.name()))?
         .map(|value| value.value().to_owned());
     match (existing_role, existing_instance) {
         (None, None) => {
             table
                 .insert(CACHE_ROLE_KEY, instance.role.name())
-                .map_err(|error| failure("insert", CACHE_IDENTITY_TABLE.name(), error))?;
+                .map_err(store_err("insert", CACHE_IDENTITY_TABLE.name()))?;
             table
                 .insert(CACHE_INSTANCE_KEY, instance.identifier.as_str())
-                .map_err(|error| failure("insert", CACHE_IDENTITY_TABLE.name(), error))?;
+                .map_err(store_err("insert", CACHE_IDENTITY_TABLE.name()))?;
         }
         (Some(role), Some(identifier))
             if role == instance.role.name() && identifier == instance.identifier => {}
         _ => {
-            return Err(cache_error(CACHE_IDENTITY_OPERATION, "cache identity does not match path"))
+            return Err(store_failure(
+                CACHE_IDENTITY_OPERATION,
+                CACHE_OPERATION,
+                "cache identity does not match path",
+            ))
         }
     }
     drop(table);
-    write.commit().map_err(|error| failure("commit", CACHE_IDENTITY_TABLE.name(), error))
+    write.commit().map_err(store_err("commit", CACHE_IDENTITY_TABLE.name()))
 }
 
 fn validate_identity(database: &Database, instance: &CacheInstance) -> Result<()> {
@@ -525,7 +551,11 @@ fn validate_identity(database: &Database, instance: &CacheInstance) -> Result<()
     if identity == *instance {
         return Ok(());
     }
-    Err(cache_error(CACHE_IDENTITY_OPERATION, "cache identity does not match path"))
+    Err(store_failure(
+        CACHE_IDENTITY_OPERATION,
+        CACHE_OPERATION,
+        "cache identity does not match path",
+    ))
 }
 
 pub(crate) fn cache_file_name(database: &Database) -> Result<String> {
@@ -533,51 +563,69 @@ pub(crate) fn cache_file_name(database: &Database) -> Result<String> {
 }
 
 fn read_identity(database: &Database) -> Result<CacheInstance> {
-    let read = database
-        .begin_read()
-        .map_err(|error| failure("begin_read", CACHE_IDENTITY_TABLE.name(), error))?;
+    let read =
+        database.begin_read().map_err(store_err("begin_read", CACHE_IDENTITY_TABLE.name()))?;
     let table = read
         .open_table(CACHE_IDENTITY_TABLE)
-        .map_err(|error| failure("open_table", CACHE_IDENTITY_TABLE.name(), error))?;
+        .map_err(store_err("open_table", CACHE_IDENTITY_TABLE.name()))?;
     let role = table
         .get(CACHE_ROLE_KEY)
-        .map_err(|error| failure("get", CACHE_IDENTITY_TABLE.name(), error))?
+        .map_err(store_err("get", CACHE_IDENTITY_TABLE.name()))?
         .map(|value| value.value().to_owned());
     let identifier = table
         .get(CACHE_INSTANCE_KEY)
-        .map_err(|error| failure("get", CACHE_IDENTITY_TABLE.name(), error))?
+        .map_err(store_err("get", CACHE_IDENTITY_TABLE.name()))?
         .map(|value| value.value().to_owned());
     let role = match role.as_deref() {
         Some("gui") => CacheRole::Gui,
         Some("cli") => CacheRole::Cli,
         Some("daemon") => CacheRole::Daemon,
-        _ => return Err(cache_error(CACHE_IDENTITY_OPERATION, "cache role is invalid")),
+        _ => {
+            return Err(store_failure(
+                CACHE_IDENTITY_OPERATION,
+                CACHE_OPERATION,
+                "cache role is invalid",
+            ))
+        }
     };
-    let identifier = identifier
-        .ok_or_else(|| cache_error(CACHE_IDENTITY_OPERATION, "cache instance is missing"))?;
+    let identifier = identifier.ok_or_else(|| {
+        store_failure(CACHE_IDENTITY_OPERATION, CACHE_OPERATION, "cache instance is missing")
+    })?;
     if role == CacheRole::Gui && identifier != GUI_INSTANCE_ID {
-        return Err(cache_error(CACHE_IDENTITY_OPERATION, "GUI cache instance is invalid"));
+        return Err(store_failure(
+            CACHE_IDENTITY_OPERATION,
+            CACHE_OPERATION,
+            "GUI cache instance is invalid",
+        ));
     }
     if role.clears_inactive()
         && (identifier.len() != 32 || !identifier.bytes().all(|byte| byte.is_ascii_hexdigit()))
     {
-        return Err(cache_error(CACHE_IDENTITY_OPERATION, "cache instance is invalid"));
+        return Err(store_failure(
+            CACHE_IDENTITY_OPERATION,
+            CACHE_OPERATION,
+            "cache instance is invalid",
+        ));
     }
     Ok(CacheInstance { role, identifier })
 }
 
 fn canonical_parent(app_data_dir: &Path) -> Result<PathBuf> {
     let metadata = std::fs::symlink_metadata(app_data_dir)
-        .map_err(|error| failure("metadata", CACHE_PATH_SUBJECT, error))?;
+        .map_err(store_err("metadata", CACHE_PATH_SUBJECT))?;
     if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        return Err(cache_error("canonicalize", "app data path is not a directory"));
+        return Err(store_failure(
+            "canonicalize",
+            CACHE_OPERATION,
+            "app data path is not a directory",
+        ));
     }
     let parent = std::fs::canonicalize(app_data_dir)
-        .map_err(|error| failure("canonicalize", CACHE_PATH_SUBJECT, error))?;
+        .map_err(store_err("canonicalize", CACHE_PATH_SUBJECT))?;
     if parent.is_dir() {
         return Ok(parent);
     }
-    Err(cache_error("canonicalize", "app data path is not a directory"))
+    Err(store_failure("canonicalize", CACHE_OPERATION, "app data path is not a directory"))
 }
 
 #[cfg(unix)]
@@ -595,14 +643,13 @@ fn try_create_cache_file(directory: &File, name: &str) -> Result<Option<File>> {
     ) {
         Ok(file) => File::from(file),
         Err(error) if error == rustix::io::Errno::EXIST => return Ok(None),
-        Err(error) => return Err(failure("create_cache", CACHE_PATH_SUBJECT, error)),
+        Err(error) => return Err(store_err("create_cache", CACHE_PATH_SUBJECT)(error)),
     };
-    let metadata =
-        file.metadata().map_err(|error| failure("metadata", CACHE_PATH_SUBJECT, error))?;
+    let metadata = file.metadata().map_err(store_err("metadata", CACHE_PATH_SUBJECT))?;
     if metadata.is_file() {
         return Ok(Some(file));
     }
-    Err(cache_error("create_cache", "cache is not a regular file"))
+    Err(store_failure("create_cache", CACHE_OPERATION, "cache is not a regular file"))
 }
 
 #[cfg(unix)]
@@ -614,14 +661,13 @@ fn open_existing_cache_file(directory: &File, name: &str) -> Result<File> {
             OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK,
             Mode::empty(),
         )
-        .map_err(|error| failure("open_cache", CACHE_PATH_SUBJECT, error))?,
+        .map_err(store_err("open_cache", CACHE_PATH_SUBJECT))?,
     );
-    let metadata =
-        file.metadata().map_err(|error| failure("metadata", CACHE_PATH_SUBJECT, error))?;
+    let metadata = file.metadata().map_err(store_err("metadata", CACHE_PATH_SUBJECT))?;
     if metadata.is_file() {
         return Ok(file);
     }
-    Err(cache_error("open_cache", "cache is not a regular file"))
+    Err(store_failure("open_cache", CACHE_OPERATION, "cache is not a regular file"))
 }
 
 #[cfg(unix)]
@@ -634,46 +680,48 @@ fn try_open_existing_cache_file(directory: &File, name: &str) -> Result<Option<F
     ) {
         Ok(file) => File::from(file),
         Err(error) if error == rustix::io::Errno::NOENT => return Ok(None),
-        Err(error) => return Err(failure("open_cache", CACHE_PATH_SUBJECT, error)),
+        Err(error) => return Err(store_err("open_cache", CACHE_PATH_SUBJECT)(error)),
     };
-    let metadata =
-        file.metadata().map_err(|error| failure("metadata", CACHE_PATH_SUBJECT, error))?;
+    let metadata = file.metadata().map_err(store_err("metadata", CACHE_PATH_SUBJECT))?;
     if metadata.is_file() {
         return Ok(Some(file));
     }
-    Err(cache_error("open_cache", "cache is not a regular file"))
+    Err(store_failure("open_cache", CACHE_OPERATION, "cache is not a regular file"))
 }
 
 #[cfg(not(unix))]
 fn try_create_cache_file(_directory: &File, _name: &str) -> Result<Option<File>> {
-    Err(cache_error("create_cache", "cache ownership requires unix"))
+    Err(store_failure("create_cache", CACHE_OPERATION, "cache ownership requires unix"))
 }
 
 #[cfg(not(unix))]
 fn open_existing_cache_file(_directory: &File, _name: &str) -> Result<File> {
-    Err(cache_error("open_cache", "cache ownership requires unix"))
+    Err(store_failure("open_cache", CACHE_OPERATION, "cache ownership requires unix"))
 }
 
 #[cfg(not(unix))]
 fn try_open_existing_cache_file(_directory: &File, _name: &str) -> Result<Option<File>> {
-    Err(cache_error("open_cache", "cache ownership requires unix"))
+    Err(store_failure("open_cache", CACHE_OPERATION, "cache ownership requires unix"))
 }
 
 #[cfg(unix)]
 fn file_identity_from_file(file: &File) -> Result<(u64, u64)> {
     use std::os::unix::fs::MetadataExt;
 
-    let metadata =
-        file.metadata().map_err(|error| failure("metadata", CACHE_PATH_SUBJECT, error))?;
+    let metadata = file.metadata().map_err(store_err("metadata", CACHE_PATH_SUBJECT))?;
     if !metadata.is_file() {
-        return Err(cache_error("metadata", "cache is not a regular file"));
+        return Err(store_failure("metadata", CACHE_OPERATION, "cache is not a regular file"));
     }
     Ok((metadata.dev(), metadata.ino()))
 }
 
 #[cfg(not(unix))]
 fn file_identity_from_file(_file: &File) -> Result<(u64, u64)> {
-    Err(cache_error("file_identity", "cache adoption requires unix file identity"))
+    Err(store_failure(
+        "file_identity",
+        CACHE_OPERATION,
+        "cache adoption requires unix file identity",
+    ))
 }
 
 fn parse_cache_file(name: &str) -> Option<CacheInstance> {
@@ -691,12 +739,4 @@ fn parse_cache_file(name: &str) -> Option<CacheInstance> {
         return None;
     }
     Some(CacheInstance { role, identifier: identifier.to_owned() })
-}
-
-fn failure(error_operation: &'static str, table: &str, error: impl Display) -> Error {
-    Error::Store { operation: error_operation, table: table.to_owned(), detail: error.to_string() }
-}
-
-fn cache_error(operation: &'static str, detail: &str) -> Error {
-    Error::Store { operation, table: CACHE_OPERATION.to_owned(), detail: detail.to_owned() }
 }

@@ -60,7 +60,7 @@ impl TrackerClient {
     ) -> Result<TrackerIssueFetch> {
         validate_prefix(project_key)?;
         if offset > ISSUE_MAX_OFFSET || !offset.is_multiple_of(ISSUE_PAGE_SIZE as u32) {
-            return Err(config::invalid("invalid issue tracker page offset"));
+            return Err(wire::invalid("invalid issue tracker page offset"));
         }
         let _permit = REQUEST_LIMIT
             .acquire()
@@ -244,10 +244,21 @@ impl TrackerClient {
     }
 }
 
-pub async fn connect(connection: &TrackerConnection, token: ApiToken) -> Result<()> {
+pub struct VerifiedTrackerConnection(TrackerClient);
+
+impl VerifiedTrackerConnection {
+    pub fn save_credentials(self) -> Result<()> {
+        credentials::save(&self.0.connection, &self.0.token)
+    }
+}
+
+pub async fn verify(
+    connection: &TrackerConnection,
+    token: ApiToken,
+) -> Result<VerifiedTrackerConnection> {
     let client = TrackerClient::new(ValidatedTrackerConnection::new(connection)?, token)?;
     client.verify_account().await?;
-    credentials::save(&client.connection, &client.token)
+    Ok(VerifiedTrackerConnection(client))
 }
 
 pub fn disconnect(connection: &TrackerConnection) -> Result<()> {

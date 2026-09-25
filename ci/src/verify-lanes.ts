@@ -14,12 +14,13 @@ function failureDetail(cause: unknown): string {
 
 export function verifyLanes(
   lanes: Array<{ name: string; run: () => Promise<string> }>,
-  options: { failureDrainMs?: number; timeoutMs?: number; maxConcurrent: number },
+  options: { failureDrainMs?: number; timeoutMs?: number; maxConcurrent: number; reportAll?: boolean },
 ): Promise<string> {
   const {
     failureDrainMs = FAILURE_DRAIN_MS,
     timeoutMs = VERIFY_TIMEOUT_MS,
     maxConcurrent,
+    reportAll = false,
   } = options
   if (lanes.length === 0 || new Set(lanes.map(lane => lane.name)).size !== lanes.length) {
     return Promise.reject(new Error('Verification requires nonempty, uniquely named lanes'))
@@ -54,7 +55,7 @@ export function verifyLanes(
     }
 
     function schedule() {
-      while (!finished && !failed && active < maxConcurrent) {
+      while (!finished && (!failed || reportAll) && active < maxConcurrent) {
         const next = queued.next()
         if (next.done) return
         const { name, run } = next.value
@@ -62,21 +63,22 @@ export function verifyLanes(
         Promise.resolve().then(run).then(value => {
           if (finished) return
           active -= 1
-          output.set(name, `[${name}]\n${value}`)
+          output.set(name, reportAll ? `[${name}] PASSED\n${value}` : `[${name}]\n${value}`)
           pending.delete(name)
           if (pending.size === 0) finish('INCOMPLETE')
-          else if (failed && active === 0) finish('INCOMPLETE')
+          else if (!reportAll && failed && active === 0) finish('INCOMPLETE')
           else schedule()
         }, cause => {
           if (finished) return
           active -= 1
           output.set(name, `[${name}] FAILED\n${failureDetail(cause)}`)
           pending.delete(name)
-          if (!failed) {
-            failed = true
-            failureTimer = setTimeout(() => finish('INCOMPLETE'), failureDrainMs)
-          }
-          if (active === 0) finish('INCOMPLETE')
+          if (!failed && !reportAll) failureTimer = setTimeout(() => finish('INCOMPLETE'), failureDrainMs)
+          failed = true
+          if (reportAll) {
+            if (pending.size === 0) finish('INCOMPLETE')
+            else schedule()
+          } else if (active === 0) finish('INCOMPLETE')
         })
       }
     }

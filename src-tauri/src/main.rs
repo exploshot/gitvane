@@ -55,6 +55,7 @@ mod mcp {
 
 const NORMAL_EXIT_CODE: i32 = 0;
 const SQL_STORE_ALREADY_MANAGED: &str = "sql store state is already managed";
+const COMMIT_GRAPH_STORE_ALREADY_MANAGED: &str = "commit graph store state is already managed";
 const REPOSITORY_SCOPE_SEED_PREFIX: &str = "repository scope seeded";
 const STACK_RECOVERY_SCAN_PREFIX: &str = "stack operation recovery scan";
 const REMOTE_CONNECTION_SERVICE_ALREADY_MANAGED: &str =
@@ -89,255 +90,189 @@ async fn release_remote_window(app: tauri::AppHandle, label: String) {
     }
 }
 
-fn main() {
-    if let Err(error) = unsafe { ngg::ipc::dispatch::managed_review::initialize_git_network() } {
-        eprintln!("fatal: {error}");
-        std::process::exit(1);
+fn manage_once<T: Send + Sync + 'static>(
+    app: &tauri::App,
+    value: T,
+    already: &'static str,
+) -> shared_errors::Result<()> {
+    if !app.manage(value) {
+        return Err(shared_errors::Error::Ipc { detail: already.to_owned() });
     }
-    #[cfg(target_os = "linux")]
-    if let Err(error) = ngg::linux_display::initialize() {
-        eprintln!("fatal: {error}");
-        std::process::exit(1);
-    }
-    let runtime = match tokio::runtime::Runtime::new() {
-        Ok(runtime) => runtime,
-        Err(err) => {
-            eprintln!("fatal: failed to start tokio runtime: {err}");
-            std::process::exit(1);
-        }
-    };
+    Ok(())
+}
 
-    let specta_builder = ngg::specta_builder();
-
-    let context = tauri::generate_context!();
-    let builder = tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            for window in app.webview_windows().values() {
-                if let Err(error) = window.set_focus() {
-                    eprintln!("cannot focus the existing window: {error}");
-                }
-            }
-        }))
-        .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_clipboard_manager::init())
-        .invoke_handler(specta_builder.invoke_handler())
-        .on_page_load(|webview, payload| {
-            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
-                let label = webview.window().label().to_owned();
-                if let Some(service) = webview
-                    .app_handle()
-                    .try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
+fn register_oauth_deep_link(
+    app: &mut tauri::App,
+    registry: Arc<providers::oauth::attempt::SignInRegistry>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use tauri_plugin_deep_link::DeepLinkExt;
+    #[cfg(any(windows, target_os = "linux"))]
+    app.deep_link().register_all()?;
+    app.deep_link().on_open_url(move |event| {
+        for url in event.urls() {
+            let registry = Arc::clone(&registry);
+            let raw = url.to_string();
+            tauri::async_runtime::spawn(async move {
+                if let Err(error) =
+                    ngg::oauth_commands::deliver_oauth_callback(&registry, &raw).await
                 {
-                    if let Err(error) = service.release_window(&label) {
-                        eprintln!("repository watcher reload cleanup failed: {error}");
-                    }
+                    eprintln!("provider sign-in callback rejected: {error}");
                 }
-                let app_handle = webview.app_handle().clone();
-                tauri::async_runtime::spawn(release_remote_window(app_handle, label));
-            }
-        })
-        .manage(runtime)
-        .manage(std::sync::Arc::new(providers::git_config_credentials::GitConfigCredentials)
-            as std::sync::Arc<dyn git_engine::RepositoryCredentials>)
-        .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
-            ngg::ipc::dispatch::initialize_credential_warnings(app.handle().clone())?;
-            app.manage(ngg::desktop_workers::initialize()?);
-            let app_data_dir = app
-                .path()
-                .app_data_dir()
-                .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
-            app.manage(Arc::new(ngg::review_repository::ReviewRepositoryService::new(
-                app_data_dir.clone(),
-            )));
-            let event_app = app.handle().clone();
-            app.manage(std::sync::Arc::new(ngg::repository_watch::RepositoryWatchService::new(
-                move |event| {
-                    event_app
-                        .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, event)
-                        .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
-                },
-            )));
-            let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
-            app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
-            let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
-            ngg::dependency_insights_commands::implementation::initialize(
-                app_data_dir.clone(),
-                Arc::clone(&sql_store),
-            )?;
-            let store_handle =
-                Arc::new(store::open_gui_cache_store(&app_data_dir, sql_store.as_ref())?);
-            app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(
-                &sql_store,
-            ))));
-            let providers = Arc::new(ngg::provider_commands::ProviderService::new(
-                Arc::clone(&sql_store),
-                Arc::clone(&sql_store),
-            )?);
-            let registry = ngg::oauth_commands::sign_in_registry(Arc::clone(&providers))?;
-            app.manage(providers);
-            app.manage(Arc::clone(&registry));
-            {
-                use tauri_plugin_deep_link::DeepLinkExt;
-                #[cfg(any(windows, target_os = "linux"))]
-                app.deep_link().register_all()?;
-                app.deep_link().on_open_url(move |event| {
-                    for url in event.urls() {
-                        let registry = Arc::clone(&registry);
-                        let raw = url.to_string();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(error) =
-                                ngg::oauth_commands::deliver_oauth_callback(&registry, &raw).await
-                            {
-                                eprintln!("provider sign-in callback rejected: {error}");
-                            }
-                        });
-                    }
-                });
-            }
-            let seed = ngg::ipc::seed_repository_scope(sql_store.as_ref())?;
-            eprintln!(
-                "{REPOSITORY_SCOPE_SEED_PREFIX}: restored={} unavailable={} \
-                 mismatched={} unreadable={}",
-                seed.restored, seed.unavailable, seed.mismatched, seed.unreadable
-            );
-            {
-                let sql_store = Arc::clone(&sql_store);
-                tauri::async_runtime::spawn(async move {
-                    match ngg::ipc::recover_stack_operations(sql_store.as_ref()).await {
-                        Ok(seed) => eprintln!(
-                            "{STACK_RECOVERY_SCAN_PREFIX}: scanned={} unavailable={} \
-                             failed={} recoverable_repositories={} recoverable_operations={}",
-                            seed.repositories_scanned,
-                            seed.repositories_unavailable,
-                            seed.repositories_failed,
-                            seed.repositories_with_recoverable,
-                            seed.recoverable_operations
-                        ),
-                        Err(error) => {
-                            eprintln!("{STACK_RECOVERY_SCAN_PREFIX} failed: {error}")
-                        }
-                    }
-                });
-            }
-            let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
-            app.manage(Arc::new(graph_cache));
-            app.manage(Arc::new(ngg::history_index::HistoryIndexService::new(
-                Arc::clone(&store_handle),
-                app.handle().clone(),
-            )));
-            // Dev: bundles resolve next to the checkout (`make daemon-bundle`
-            // output). Packaged: NGG-38/264 must stage the same layout under
-            // the Tauri resource dir (see NGG-269 evidence for the exact path).
-            #[cfg(debug_assertions)]
-            let daemon_artifact_base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .parent()
-                .ok_or(shared_errors::Error::Validation {
-                    reason: DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED.to_string(),
-                })?
-                .join(DAEMON_ARTIFACT_DEV_SUBDIR);
-            #[cfg(not(debug_assertions))]
-            let daemon_artifact_base = app
-                .path()
-                .resource_dir()
-                .map(|dir| dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR))
-                .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
-            let daemon_artifacts = providers_remote::load_daemon_artifact_catalog(
-                &daemon_artifact_base,
-                env!("CARGO_PKG_VERSION"),
-            );
-            eprintln!(
-                "{DAEMON_ARTIFACT_CATALOG_PREFIX}: available={} base={}",
-                daemon_artifacts.len(),
-                daemon_artifact_base.display()
-            );
-            let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
-                Arc::clone(&sql_store),
-                daemon_artifacts.clone(),
-            ));
-            let consent_managed = app.manage(Arc::clone(&deployment_consent));
-            if !consent_managed {
-                return Err(Box::new(shared_errors::Error::Ipc {
-                    detail: DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED.to_string(),
-                }));
-            }
-            // see NGG-273: one trust anchor for connect and browse, the user's
-            // own OpenSSH store; the app never wrote its own known_hosts.
-            let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
-                known_hosts: providers_remote::user_known_hosts()?,
-                artifacts: daemon_artifacts,
-                client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
-                limits: TransportLimits::default(),
-                consent: deployment_consent,
-            };
-            let remote_service = ngg::remote_connections::service::RemoteConnectionService::new(
-                tauri::async_runtime::handle().inner().clone(),
-                Arc::new(ngg::remote_connections::RemoteConnections::default()),
-                remote_config,
-            );
-            let remote_service_managed = app.manage(remote_service);
-            if !remote_service_managed {
-                return Err(Box::new(shared_errors::Error::Ipc {
-                    detail: REMOTE_CONNECTION_SERVICE_ALREADY_MANAGED.to_string(),
-                }));
-            }
-            let remote_window_registry_managed =
-                app.manage(ngg::remote_connections::RemoteWindowRegistry::default());
-            if !remote_window_registry_managed {
-                return Err(Box::new(shared_errors::Error::Ipc {
-                    detail: REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED.to_string(),
-                }));
-            }
-            let store_managed = app.manage(store_handle);
-            if !store_managed {
-                return Err(Box::new(shared_errors::Error::Ipc {
-                    detail: "commit graph store state is already managed".to_string(),
-                }));
-            }
-            let sql_managed = app.manage(sql_store);
-            if !sql_managed {
-                return Err(Box::new(shared_errors::Error::Ipc {
-                    detail: SQL_STORE_ALREADY_MANAGED.to_string(),
-                }));
-            }
-            let local_clone_managed =
-                app.manage(Arc::new(ngg::local_clone::LocalCloneRegistry::new()));
-            if !local_clone_managed {
-                return Err(Box::new(shared_errors::Error::Ipc {
-                    detail: LOCAL_CLONE_REGISTRY_ALREADY_MANAGED.to_string(),
-                }));
-            }
-            let inbox_gate_managed = app.manage(Arc::new(
-                ngg::pull_request_inbox_commands::PullRequestInboxGate::default(),
-            ));
-            if !inbox_gate_managed {
-                return Err(Box::new(shared_errors::Error::Ipc {
-                    detail: PR_INBOX_GATE_ALREADY_MANAGED.to_string(),
-                }));
-            }
-            Ok(())
-        });
-
-    #[cfg(all(feature = "mcp-bridge", debug_assertions))]
-    let builder = match mcp::configure(builder, context.config().app.with_global_tauri) {
-        Ok(builder) => builder,
-        Err(err) => {
-            eprintln!("fatal: MCP development configuration rejected: {err}");
-            std::process::exit(1);
+            });
         }
-    };
+    });
+    Ok(())
+}
 
-    let app = match builder.build(context) {
-        Ok(app) => app,
-        Err(err) => {
-            eprintln!("fatal: tauri application failed to start: {err}");
-            std::process::exit(1);
+fn seed_scope_and_recover_stacks(sql_store: &Arc<store::SqlStore>) -> shared_errors::Result<()> {
+    let seed = ngg::ipc::seed_repository_scope(sql_store.as_ref())?;
+    eprintln!(
+        "{REPOSITORY_SCOPE_SEED_PREFIX}: restored={} unavailable={} \
+     mismatched={} unreadable={}",
+        seed.restored, seed.unavailable, seed.mismatched, seed.unreadable
+    );
+    let sql_store = Arc::clone(sql_store);
+    tauri::async_runtime::spawn(async move {
+        match ngg::ipc::recover_stack_operations(sql_store.as_ref()).await {
+            Ok(seed) => eprintln!(
+                "{STACK_RECOVERY_SCAN_PREFIX}: scanned={} unavailable={} \
+                 failed={} recoverable_repositories={} recoverable_operations={}",
+                seed.repositories_scanned,
+                seed.repositories_unavailable,
+                seed.repositories_failed,
+                seed.repositories_with_recoverable,
+                seed.recoverable_operations
+            ),
+            Err(error) => {
+                eprintln!("{STACK_RECOVERY_SCAN_PREFIX} failed: {error}")
+            }
         }
+    });
+    Ok(())
+}
+
+fn register_remote_transport(
+    app: &tauri::App,
+    sql_store: Arc<store::SqlStore>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Dev: bundles resolve next to the checkout (`make daemon-bundle`
+    // output). Packaged: NGG-38/264 must stage the same layout under
+    // the Tauri resource dir (see NGG-269 evidence for the exact path).
+    #[cfg(debug_assertions)]
+    let daemon_artifact_base = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .ok_or(shared_errors::Error::Validation {
+            reason: DAEMON_ARTIFACT_DEV_ROOT_UNRESOLVED.to_string(),
+        })?
+        .join(DAEMON_ARTIFACT_DEV_SUBDIR);
+    #[cfg(not(debug_assertions))]
+    let daemon_artifact_base = app
+        .path()
+        .resource_dir()
+        .map(|dir| dir.join(DAEMON_ARTIFACT_RESOURCE_SUBDIR))
+        .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
+    let daemon_artifacts = providers_remote::load_daemon_artifact_catalog(
+        &daemon_artifact_base,
+        env!("CARGO_PKG_VERSION"),
+    );
+    eprintln!(
+        "{DAEMON_ARTIFACT_CATALOG_PREFIX}: available={} base={}",
+        daemon_artifacts.len(),
+        daemon_artifact_base.display()
+    );
+    let deployment_consent = Arc::new(ngg::remote_consent::DeploymentConsentService::new(
+        sql_store,
+        daemon_artifacts.clone(),
+    ));
+    manage_once(app, Arc::clone(&deployment_consent), DEPLOYMENT_CONSENT_SERVICE_ALREADY_MANAGED)?;
+    // see NGG-273: one trust anchor for connect and browse, the user's
+    // own OpenSSH store; the app never wrote its own known_hosts.
+    let remote_config = ngg::remote_connections::service::RemoteTransportConfig {
+        known_hosts: providers_remote::user_known_hosts()?,
+        artifacts: daemon_artifacts,
+        client_version: ProtocolText::try_from(env!("CARGO_PKG_VERSION").to_owned())?,
+        limits: TransportLimits::default(),
+        consent: deployment_consent,
     };
-    let exiting = Arc::new(AtomicBool::new(false));
-    let drained = Arc::new(AtomicBool::new(false));
-    app.run(move |app, event| match event {
+    let remote_service = ngg::remote_connections::service::RemoteConnectionService::new(
+        tauri::async_runtime::handle().inner().clone(),
+        Arc::new(ngg::remote_connections::RemoteConnections::default()),
+        remote_config,
+    );
+    manage_once(app, remote_service, REMOTE_CONNECTION_SERVICE_ALREADY_MANAGED)?;
+    manage_once(
+        app,
+        ngg::remote_connections::RemoteWindowRegistry::default(),
+        REMOTE_WINDOW_REGISTRY_ALREADY_MANAGED,
+    )?;
+    Ok(())
+}
+
+fn register_services(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
+    ngg::ipc::dispatch::initialize_credential_warnings(app.handle().clone())?;
+    app.manage(ngg::desktop_workers::initialize()?);
+    let app_data_dir = app
+        .path()
+        .app_data_dir()
+        .map_err(|err| shared_errors::Error::Ipc { detail: err.to_string() })?;
+    app.manage(Arc::new(ngg::review_repository::ReviewRepositoryService::new(
+        app_data_dir.clone(),
+    )));
+    let event_app = app.handle().clone();
+    app.manage(std::sync::Arc::new(ngg::repository_watch::RepositoryWatchService::new(
+        move |event| {
+            event_app
+                .emit(ngg::repository_watch::REPOSITORY_INVALIDATED_EVENT, event)
+                .map_err(|error| shared_errors::Error::Ipc { detail: error.to_string() })
+        },
+    )));
+    let pages = git_engine::GraphPageStore::new(git_engine::GraphPageLimits::default())?;
+    app.manage(std::sync::Arc::new(std::sync::Mutex::new(pages)));
+    let sql_store = Arc::new(store::open_app_sql_store(&app_data_dir)?);
+    ngg::dependency_insights_commands::implementation::initialize(
+        app_data_dir.clone(),
+        Arc::clone(&sql_store),
+    )?;
+    let store_handle = Arc::new(store::open_gui_cache_store(&app_data_dir, sql_store.as_ref())?);
+    app.manage(Arc::new(ngg::issue_tracker_commands::TrackerService::new(Arc::clone(&sql_store))));
+    let providers = Arc::new(ngg::provider_commands::ProviderService::new(
+        Arc::clone(&sql_store),
+        Arc::clone(&sql_store),
+    )?);
+    let registry = ngg::oauth_commands::sign_in_registry(Arc::clone(&providers))?;
+    app.manage(providers);
+    app.manage(Arc::clone(&registry));
+    register_oauth_deep_link(app, registry)?;
+    seed_scope_and_recover_stacks(&sql_store)?;
+    let graph_cache = ngg::graph_cache::GraphCacheService::new(Arc::clone(&store_handle))?;
+    app.manage(Arc::new(graph_cache));
+    app.manage(Arc::new(ngg::history_index::HistoryIndexService::new(
+        Arc::clone(&store_handle),
+        app.handle().clone(),
+    )));
+    register_remote_transport(app, Arc::clone(&sql_store))?;
+    manage_once(app, store_handle, COMMIT_GRAPH_STORE_ALREADY_MANAGED)?;
+    manage_once(app, sql_store, SQL_STORE_ALREADY_MANAGED)?;
+    manage_once(
+        app,
+        Arc::new(ngg::local_clone::LocalCloneRegistry::new()),
+        LOCAL_CLONE_REGISTRY_ALREADY_MANAGED,
+    )?;
+    manage_once(
+        app,
+        Arc::new(ngg::pull_request_inbox_commands::PullRequestInboxGate::default()),
+        PR_INBOX_GATE_ALREADY_MANAGED,
+    )?;
+    Ok(())
+}
+
+fn handle_run_event(
+    app: &tauri::AppHandle,
+    event: tauri::RunEvent,
+    exiting: &Arc<AtomicBool>,
+    drained: &Arc<AtomicBool>,
+) {
+    match event {
         tauri::RunEvent::ExitRequested { api, code, .. } => {
             if drained.load(Ordering::Acquire) {
                 return;
@@ -352,8 +287,8 @@ fn main() {
                 }
             }
             let app = app.clone();
-            let drained = Arc::clone(&drained);
-            let exiting = Arc::clone(&exiting);
+            let drained = Arc::clone(drained);
+            let exiting = Arc::clone(exiting);
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = ngg::ipc::dispatch::shutdown_jobs() {
                     eprintln!("Git job cancellation failed: {}", error.message);
@@ -424,5 +359,80 @@ fn main() {
             }
         }
         _ => {}
-    });
+    }
+}
+
+fn main() {
+    if let Err(error) = unsafe { ngg::ipc::dispatch::managed_review::initialize_git_network() } {
+        eprintln!("fatal: {error}");
+        std::process::exit(1);
+    }
+    #[cfg(target_os = "linux")]
+    if let Err(error) = ngg::linux_display::initialize() {
+        eprintln!("fatal: {error}");
+        std::process::exit(1);
+    }
+    let runtime = match tokio::runtime::Runtime::new() {
+        Ok(runtime) => runtime,
+        Err(err) => {
+            eprintln!("fatal: failed to start tokio runtime: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    let specta_builder = ngg::specta_builder();
+
+    let context = tauri::generate_context!();
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            for window in app.webview_windows().values() {
+                if let Err(error) = window.set_focus() {
+                    eprintln!("cannot focus the existing window: {error}");
+                }
+            }
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .invoke_handler(specta_builder.invoke_handler())
+        .on_page_load(|webview, payload| {
+            if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
+                let label = webview.window().label().to_owned();
+                if let Some(service) = webview
+                    .app_handle()
+                    .try_state::<Arc<ngg::repository_watch::RepositoryWatchService>>()
+                {
+                    if let Err(error) = service.release_window(&label) {
+                        eprintln!("repository watcher reload cleanup failed: {error}");
+                    }
+                }
+                let app_handle = webview.app_handle().clone();
+                tauri::async_runtime::spawn(release_remote_window(app_handle, label));
+            }
+        })
+        .manage(runtime)
+        .manage(std::sync::Arc::new(providers::git_config_credentials::GitConfigCredentials)
+            as std::sync::Arc<dyn git_engine::RepositoryCredentials>)
+        .setup(register_services);
+
+    #[cfg(all(feature = "mcp-bridge", debug_assertions))]
+    let builder = match mcp::configure(builder, context.config().app.with_global_tauri) {
+        Ok(builder) => builder,
+        Err(err) => {
+            eprintln!("fatal: MCP development configuration rejected: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    let app = match builder.build(context) {
+        Ok(app) => app,
+        Err(err) => {
+            eprintln!("fatal: tauri application failed to start: {err}");
+            std::process::exit(1);
+        }
+    };
+    let exiting = Arc::new(AtomicBool::new(false));
+    let drained = Arc::new(AtomicBool::new(false));
+    app.run(move |app, event| handle_run_event(app, event, &exiting, &drained));
 }

@@ -1,9 +1,10 @@
-use std::fmt::Display;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use shared_errors::{Error, Result};
+
+use crate::error::store_err;
 
 pub const PRIVATE_DIRECTORY_MODE: u32 = 0o700;
 pub const PRIVATE_FILE_MODE: u32 = 0o600;
@@ -65,8 +66,11 @@ impl PrivateNewFile {
     fn copy_and_publish<R: Read + Seek>(&mut self, source: &mut R) -> Result<()> {
         validate_parent_identity(&self.parent)?;
         validate_entry_identity(&self.staging_directory, &self.staging_name, &self.file)?;
-        source.seek(SeekFrom::Start(0)).map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
-        std::io::copy(source, &mut self.file).map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
+        source
+            .seek(SeekFrom::Start(0))
+            .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
+        std::io::copy(source, &mut self.file)
+            .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
         validate_parent_identity(&self.parent)?;
         validate_entry_identity(&self.staging_directory, &self.staging_name, &self.file)?;
         publish_private_file(self)?;
@@ -143,7 +147,7 @@ pub(crate) fn create_private_staging_file(path: &Path) -> Result<PrivateStagingF
 
 fn publication_file_name() -> Result<std::ffi::OsString> {
     let mut bytes = [0_u8; PUBLICATION_RANDOM_BYTES];
-    getrandom::fill(&mut bytes).map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
+    getrandom::fill(&mut bytes).map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
     let suffix: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     let mut name = std::ffi::OsString::from(PUBLICATION_FILE_PREFIX);
     name.push(suffix);
@@ -179,7 +183,7 @@ fn create_owned_directory(path: &Path) -> Result<()> {
     match std::fs::create_dir(path) {
         Ok(()) => open_private_directory(path).map(drop),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(secure_fs_err(CREATE_DIRECTORY_OPERATION)(error)),
+        Err(error) => Err(store_err(CREATE_DIRECTORY_OPERATION, SECURE_FS_SUBJECT)(error)),
     }
 }
 
@@ -211,9 +215,9 @@ fn open_private(path: &Path) -> Result<()> {
         OFlags::CREATE | OFlags::WRONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
         PRIVATE_FILE_PERMISSIONS,
     )
-    .map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
+    .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
     rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
-        .map_err(secure_fs_err(CREATE_FILE_OPERATION))
+        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
 }
 
 #[cfg(unix)]
@@ -227,11 +231,11 @@ fn open_private_new_at(directory: &File, name: &std::ffi::OsStr, _path: &Path) -
             OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             PRIVATE_FILE_PERMISSIONS,
         )
-        .map_err(secure_fs_err(CREATE_FILE_OPERATION))?,
+        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?,
     );
     rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
-        .map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
-    if file.metadata().map_err(secure_fs_err(CREATE_FILE_OPERATION))?.is_file() {
+        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
+    if file.metadata().map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?.is_file() {
         return Ok(file);
     }
     Err(Error::Store {
@@ -250,7 +254,7 @@ fn open_publication_directory(parent: &File) -> Result<File> {
     let created = match mkdirat(parent, PUBLICATION_DIRECTORY_NAME, Mode::RWXU) {
         Ok(()) => true,
         Err(error) if error == rustix::io::Errno::EXIST => false,
-        Err(error) => return Err(secure_fs_err(CREATE_DIRECTORY_OPERATION)(error)),
+        Err(error) => return Err(store_err(CREATE_DIRECTORY_OPERATION, SECURE_FS_SUBJECT)(error)),
     };
     let directory = File::from(
         openat(
@@ -259,9 +263,10 @@ fn open_publication_directory(parent: &File) -> Result<File> {
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             Mode::empty(),
         )
-        .map_err(secure_fs_err(CREATE_DIRECTORY_OPERATION))?,
+        .map_err(store_err(CREATE_DIRECTORY_OPERATION, SECURE_FS_SUBJECT))?,
     );
-    let metadata = directory.metadata().map_err(secure_fs_err(CREATE_DIRECTORY_OPERATION))?;
+    let metadata =
+        directory.metadata().map_err(store_err(CREATE_DIRECTORY_OPERATION, SECURE_FS_SUBJECT))?;
     if metadata.uid() != rustix::process::geteuid().as_raw() {
         return Err(Error::Store {
             operation: CREATE_DIRECTORY_OPERATION,
@@ -271,9 +276,10 @@ fn open_publication_directory(parent: &File) -> Result<File> {
     }
     if created {
         rustix::fs::fchmod(&directory, PRIVATE_DIRECTORY_PERMISSIONS)
-            .map_err(secure_fs_err(CREATE_DIRECTORY_OPERATION))?;
+            .map_err(store_err(CREATE_DIRECTORY_OPERATION, SECURE_FS_SUBJECT))?;
     }
-    let metadata = directory.metadata().map_err(secure_fs_err(CREATE_DIRECTORY_OPERATION))?;
+    let metadata =
+        directory.metadata().map_err(store_err(CREATE_DIRECTORY_OPERATION, SECURE_FS_SUBJECT))?;
     if metadata.mode() & 0o7777 == PRIVATE_DIRECTORY_MODE {
         return Ok(directory);
     }
@@ -295,13 +301,13 @@ fn publish_private_file(file: &PrivateNewFile) -> Result<()> {
         &file.parent.name,
         RenameFlags::NOREPLACE,
     )
-    .map_err(secure_fs_err(CREATE_FILE_OPERATION))
+    .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
 }
 
 #[cfg(unix)]
 fn discard_private_file(directory: &File, name: &std::ffi::OsStr) -> Result<()> {
     rustix::fs::unlinkat(directory, name, rustix::fs::AtFlags::empty())
-        .map_err(secure_fs_err(CREATE_FILE_OPERATION))
+        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
 }
 
 #[cfg(unix)]
@@ -315,11 +321,11 @@ fn restrict_file(path: &Path) -> Result<bool> {
     ) {
         Ok(file) => file,
         Err(error) if error == rustix::io::Errno::NOENT => return Ok(false),
-        Err(error) => return Err(secure_fs_err(RESTRICT_OPERATION)(error)),
+        Err(error) => return Err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT)(error)),
     };
     rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
         .map(|()| true)
-        .map_err(secure_fs_err(RESTRICT_OPERATION))
+        .map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))
 }
 
 #[cfg(unix)]
@@ -328,8 +334,9 @@ pub(crate) fn open_private_directory(path: &Path) -> Result<File> {
 
     let directory = open_owned_directory(path)?;
     rustix::fs::fchmod(&directory, PRIVATE_DIRECTORY_PERMISSIONS)
-        .map_err(secure_fs_err(RESTRICT_OPERATION))?;
-    let restricted = directory.metadata().map_err(secure_fs_err(RESTRICT_OPERATION))?;
+        .map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))?;
+    let restricted =
+        directory.metadata().map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))?;
     if restricted.uid() != rustix::process::geteuid().as_raw() {
         return Err(Error::Store {
             operation: RESTRICT_OPERATION,
@@ -359,9 +366,10 @@ fn open_owned_directory(path: &Path) -> Result<File> {
             OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC,
             rustix::fs::Mode::empty(),
         )
-        .map_err(secure_fs_err(RESTRICT_OPERATION))?,
+        .map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))?,
     );
-    let metadata = directory.metadata().map_err(secure_fs_err(RESTRICT_OPERATION))?;
+    let metadata =
+        directory.metadata().map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))?;
     if metadata.uid() == rustix::process::geteuid().as_raw() {
         return Ok(directory);
     }
@@ -378,9 +386,9 @@ fn validate_parent_identity(parent: &PrivateFileParent) -> Result<()> {
 
     let observed_parent = open_owned_directory(&parent.path)?;
     let expected_parent =
-        parent.directory.metadata().map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
+        parent.directory.metadata().map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
     let observed_parent =
-        observed_parent.metadata().map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
+        observed_parent.metadata().map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
     if expected_parent.dev() == observed_parent.dev()
         && expected_parent.ino() == observed_parent.ino()
     {
@@ -405,10 +413,12 @@ fn validate_entry_identity(
 
     let observed = File::from(
         openat(directory, name, OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-            .map_err(secure_fs_err(CREATE_FILE_OPERATION))?,
+            .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?,
     );
-    let expected = expected.metadata().map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
-    let observed = observed.metadata().map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
+    let expected =
+        expected.metadata().map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
+    let observed =
+        observed.metadata().map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
     if expected.is_file()
         && observed.is_file()
         && expected.dev() == observed.dev()
@@ -431,7 +441,7 @@ fn open_private(path: &Path) -> Result<()> {
         .append(true)
         .open(path)
         .map(drop)
-        .map_err(secure_fs_err(CREATE_FILE_OPERATION))
+        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
 }
 
 #[cfg(not(unix))]
@@ -440,7 +450,7 @@ fn open_private_new_at(_directory: &File, _name: &std::ffi::OsStr, path: &Path) 
         .create_new(true)
         .write(true)
         .open(path)
-        .map_err(secure_fs_err(CREATE_FILE_OPERATION))
+        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
 }
 
 #[cfg(not(unix))]
@@ -477,12 +487,12 @@ fn restrict_file(path: &Path) -> Result<bool> {
 
 #[cfg(not(unix))]
 pub(crate) fn open_private_directory(path: &Path) -> Result<File> {
-    File::open(path).map_err(secure_fs_err(RESTRICT_OPERATION))
+    File::open(path).map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))
 }
 
 #[cfg(not(unix))]
 fn open_owned_directory(path: &Path) -> Result<File> {
-    File::open(path).map_err(secure_fs_err(RESTRICT_OPERATION))
+    File::open(path).map_err(store_err(RESTRICT_OPERATION, SECURE_FS_SUBJECT))
 }
 
 #[cfg(not(unix))]
@@ -503,8 +513,10 @@ fn validate_entry_identity(
     _name: &std::ffi::OsStr,
     expected: &File,
 ) -> Result<()> {
-    let directory = directory.metadata().map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
-    let expected = expected.metadata().map_err(secure_fs_err(CREATE_FILE_OPERATION))?;
+    let directory =
+        directory.metadata().map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
+    let expected =
+        expected.metadata().map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
     if directory.is_dir() && expected.is_file() {
         return Ok(());
     }
@@ -513,12 +525,4 @@ fn validate_entry_identity(
         table: SECURE_FS_SUBJECT.to_string(),
         detail: CHANGED_FILE_DETAIL.to_string(),
     })
-}
-
-fn secure_fs_err<E: Display>(operation: &'static str) -> impl FnOnce(E) -> Error {
-    move |error| Error::Store {
-        operation,
-        table: SECURE_FS_SUBJECT.to_string(),
-        detail: error.to_string(),
-    }
 }

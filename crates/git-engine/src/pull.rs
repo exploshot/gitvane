@@ -7,13 +7,12 @@ use shared_types::{
 use crate::{
     credentials::CredentialSource,
     rebase::{build_rebase_plan, execute_pull_fast_forward, execute_pull_rebase},
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::fetch_remote_cancellable,
     repository::{git_err, open_repository},
 };
 
 const PULL: &str = "pull";
-const LOCAL_PREFIX: &str = "refs/heads/";
-const TRACKING_PREFIX: &str = "refs/remotes/";
 const INVALID_UPSTREAM: &str = "pull requires a named remote and a concrete branch upstream";
 const INVALID_UTF8: &str = "pull reference is not UTF-8";
 
@@ -61,8 +60,9 @@ pub fn pull_branch(
         return Ok(refused(outcome, PullRefusalReason::DetachedHead));
     }
     let branch_ref = head.name().map_err(|_| validation(INVALID_UTF8))?.to_string();
-    let branch_name =
-        branch_ref.strip_prefix(LOCAL_PREFIX).ok_or_else(|| validation(INVALID_UPSTREAM))?;
+    let branch_name = branch_ref
+        .strip_prefix(LOCAL_BRANCH_REF_PREFIX)
+        .ok_or_else(|| validation(INVALID_UPSTREAM))?;
     outcome.branch_name = Some(branch_name.to_string());
     if repo.state() != RepositoryState::Clean {
         return Ok(refused(outcome, PullRefusalReason::OperationInProgress));
@@ -82,7 +82,7 @@ pub fn pull_branch(
         Err(err) => return Err(git_err(PULL, err)),
     };
     if remote_name == "."
-        || !merge_ref.starts_with(LOCAL_PREFIX)
+        || !merge_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
         || !git2::Reference::is_valid_name(&merge_ref)
     {
         return Err(validation(INVALID_UPSTREAM));
@@ -96,7 +96,7 @@ pub fn pull_branch(
         .transform(&merge_ref)
         .map_err(|err| git_err(PULL, err))?;
     let tracking = tracking.as_str().map_err(|_| validation(INVALID_UTF8))?.to_string();
-    if !tracking.starts_with(TRACKING_PREFIX) {
+    if !tracking.starts_with(REMOTE_BRANCH_REF_PREFIX) {
         return Err(validation(INVALID_UPSTREAM));
     }
     outcome.remote_name = Some(remote_name.clone());

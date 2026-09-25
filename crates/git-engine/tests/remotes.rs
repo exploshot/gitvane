@@ -10,7 +10,7 @@ use common::{
         BareRemoteFixture, FETCH_REFSPEC, LOCAL_CONTENT, LOCAL_MESSAGE, MAIN_BRANCH, MAIN_REF,
         ORIGIN, TRACKED_FILE, TRACKING_REF,
     },
-    commit_all, write_file,
+    commit_all, install_pre_push_hook, write_file,
 };
 use git2::Oid;
 use git_engine::{
@@ -64,6 +64,7 @@ const URL_CONFIG_KEY: &str = "remote.upstream.url";
 const FETCH_CONFIG_KEY: &str = "remote.upstream.fetch";
 const FIND_LOCAL_BRANCH_OPERATION: &str = "find_local_branch";
 const CHECKPOINT_REFUSAL: &str = "lease fence rejected transport publication";
+const CHECKPOINT_HOOK_MARKER: &str = "checkpoint-hook-marker";
 const NON_TRACKING_REFERENCE: &str = "refs/heads/main";
 const PUSH_URL_FIXTURE: &str = "remotes-push-url-list";
 const PUSH_URL_REMOTE_COUNT: usize = 2;
@@ -344,6 +345,31 @@ fn push_checkpoint_fences_before_remote_ref_publication() {
 }
 
 #[test]
+fn push_checkpoint_refusal_skips_pre_push_hook() {
+    let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
+    let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    install_pre_push_hook(
+        &fixture.local,
+        &format!("#!/bin/sh\n: > {CHECKPOINT_HOOK_MARKER}\nexit 1\n"),
+    );
+    let marker = fixture.local.workdir().unwrap().join(CHECKPOINT_HOOK_MARKER);
+    let source = CountingCredentialSource::default();
+    let phases = std::sync::Mutex::new(Vec::new());
+    let error =
+        push_branch_with_checkpoint(repo_path(&fixture), &push_request(false), &source, &|phase| {
+            phases.lock().unwrap().push(phase);
+            Err(Error::Validation { reason: CHECKPOINT_REFUSAL.to_owned() })
+        })
+        .expect_err("checkpoint refusal must skip the pre-push hook");
+    assert!(matches!(error, Error::Validation { reason } if reason == CHECKPOINT_REFUSAL));
+    assert_eq!(phases.lock().unwrap().as_slice(), [TransportCheckpointPhase::PushBeforeUpload]);
+    assert!(!marker.exists());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), before);
+    assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+}
+
+#[test]
 fn successful_push_reaches_pre_upload_checkpoint() {
     let fixture = BareRemoteFixture::new(PUSH_FIXTURE);
     let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
@@ -357,7 +383,11 @@ fn successful_push_reaches_pre_upload_checkpoint() {
     .expect("push checkpoint should permit transport publication");
     assert_eq!(
         phases.lock().unwrap().as_slice(),
-        [TransportCheckpointPhase::PushBeforeUpload, TransportCheckpointPhase::PushBeforeUpload,]
+        [
+            TransportCheckpointPhase::PushBeforeUpload,
+            TransportCheckpointPhase::PushBeforeUpload,
+            TransportCheckpointPhase::PushBeforeUpload,
+        ]
     );
     assert_ne!(local, before);
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), local);
@@ -626,6 +656,7 @@ fn delete_remote_branch_refuses_malformed_expected_oid_before_connection() {
 #[test]
 fn delete_remote_branch_checkpoint_refusal_preserves_remote_branch() {
     let fixture = BareRemoteFixture::new(DELETE_FIXTURE);
+    install_pre_push_hook(&fixture.local, "#!/bin/sh\nexit 1\n");
     let request = delete_request(&fixture);
     let source = CountingCredentialSource::default();
     let phases = std::sync::Mutex::new(Vec::new());

@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 
+import { errorMessage } from '@/utils/ipcError'
 import {
   getPrInboxLastUsedFilter,
   listPullRequestInbox,
@@ -92,10 +93,6 @@ function rankedRowKey(row: PrInboxRow): string {
 }
 
 const lastUsedWrites = new WeakMap<object, Promise<void>>()
-
-function message(reason: unknown): string {
-  return reason instanceof Error ? reason.message : PR_INBOX_COPY.operationFailed
-}
 
 export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
   state: (): PullRequestInboxState => ({
@@ -202,7 +199,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         }
         this.restored = true
       } catch (reason: unknown) {
-        this.error = message(reason)
+        this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
       }
     },
     async load(): Promise<void> {
@@ -220,10 +217,10 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           this.rankedRows = ranking.rows
           this.rankingError = null
         } catch (reason: unknown) {
-          if (generation === this.generation && bucket === this.bucket) this.rankingError = message(reason)
+          if (generation === this.generation && bucket === this.bucket) this.rankingError = errorMessage(reason, PR_INBOX_COPY.operationFailed)
         }
       } catch (reason: unknown) {
-        if (generation === this.generation) this.error = message(reason)
+        if (generation === this.generation) this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
       } finally {
         if (generation === this.generation) this.loading = false
       }
@@ -236,7 +233,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
       try {
         this.lastSyncSummary = await sweepPullRequestInbox()
       } catch (reason: unknown) {
-        this.syncError = message(reason)
+        this.syncError = errorMessage(reason, PR_INBOX_COPY.operationFailed)
       } finally {
         this.syncing = false
       }
@@ -275,7 +272,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         this.error = null
         await this.rememberFilter()
       } catch (reason: unknown) {
-        this.error = message(reason)
+        this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
       }
     },
     async deleteFilter(id: string): Promise<void> {
@@ -287,7 +284,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
           await this.rememberFilter()
         }
       } catch (reason: unknown) {
-        this.error = message(reason)
+        this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
       }
     },
     rememberFilter(): Promise<void> {
@@ -298,7 +295,7 @@ export const usePullRequestInboxStore = defineStore('pullRequestInbox', {
         try {
           await setPrInboxLastUsedFilter(lastUsed)
         } catch (reason: unknown) {
-          this.error = message(reason)
+          this.error = errorMessage(reason, PR_INBOX_COPY.operationFailed)
         }
       })
       lastUsedWrites.set(this, write)

@@ -866,8 +866,8 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
   create_tag: (): TagCreateOutcome => ({ tagName: '', tagOid: HEAD_SHA, targetOid: HEAD_SHA, annotated: false }),
   list_remotes: (): RemoteEntry[] => [],
   fetch_remote: (): FetchOutcome => ({ remoteName: '', updates: [] }),
-  delete_remote_branch: (): DeleteRemoteBranchOutcome => ({ remoteName: '', branchName: MAIN_BRANCH, deletedRemoteOid: HEAD_SHA }),
-  push_branch: (): PushOutcome => ({ remoteName: '', branchName: MAIN_BRANCH, localOid: HEAD_SHA, advertisedRemoteOid: null }),
+  delete_remote_branch: (): DeleteRemoteBranchOutcome => ({ remoteName: '', branchName: MAIN_BRANCH, deletedRemoteOid: HEAD_SHA, warnings: [] }),
+  push_branch: (): PushOutcome => ({ remoteName: '', branchName: MAIN_BRANCH, localOid: HEAD_SHA, advertisedRemoteOid: null, warnings: [] }),
   pull_branch: (): PullOutcome => ({
     branchName: null, remoteName: null, upstreamRef: null, previousOid: null, targetOid: null,
     headOid: null, status: 'upToDate', refusalReason: null, rebase: null,

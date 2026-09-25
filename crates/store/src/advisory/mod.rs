@@ -37,6 +37,14 @@ pub struct AdvisoryStore {
     budget_bytes: u64,
 }
 
+pub struct StateConnection(SqliteConnection);
+
+impl StateConnection {
+    pub fn open(path: &Path) -> Result<Self> {
+        crate::open_migrated(path).map(Self)
+    }
+}
+
 impl AdvisoryStore {
     pub fn open(app_data_dir: &Path) -> Result<Self> {
         Self::open_with_budget(app_data_dir, DEFAULT_ADVISORY_CORPUS_BUDGET_BYTES)
@@ -137,7 +145,7 @@ impl AdvisoryStore {
 
     pub fn lookup(
         &mut self,
-        state: &mut SqliteConnection,
+        state: &mut StateConnection,
         ecosystem: Ecosystem,
         name: &str,
         now_millis: i64,
@@ -145,7 +153,7 @@ impl AdvisoryStore {
         records::text(name, shared_types::MAX_DEPENDENCY_NAME_BYTES)?;
         let path = self.path.to_str().ok_or_else(|| invalid(INVALID_PATH))?;
         transaction(&mut self.connection, OPERATION, ADVISORY_DATABASE_FILE_NAME, |connection| {
-            pointer::validate_pointer(connection, state, path)?;
+            pointer::validate_pointer(connection, &mut state.0, path)?;
             let provenance = read_provenance(connection, ecosystem, now_millis)?;
             match provenance.freshness {
                 AdvisoryFreshness::Fresh => queries::lookup(connection, ecosystem, name),

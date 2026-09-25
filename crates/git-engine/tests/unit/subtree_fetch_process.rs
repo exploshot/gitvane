@@ -1,6 +1,7 @@
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -11,6 +12,20 @@ use super::{fetch, run, FETCH_REF, STDERR_LIMIT};
 const OPERATION: &str = "subtree_fetch_test";
 const BUDGET: Duration = Duration::from_millis(700);
 const ACCEPT_BUDGET: Duration = Duration::from_secs(4);
+const BODY_SHIM: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/body-shim.sh");
+const BODY_FILE: &str = "body";
+const STDERR_OUTPUT_PREFIX: &str = "fixture-stderr:";
+
+fn program(directory: &Path, body: &str) -> PathBuf {
+    let path = directory.join("fake-git");
+    let body_path = directory.join(BODY_FILE);
+    std::fs::write(&body_path, body).unwrap();
+    std::os::unix::fs::symlink(BODY_SHIM, &path).unwrap();
+    assert!(!std::fs::read(&body_path).unwrap().is_empty());
+    assert_eq!(std::fs::metadata(&body_path).unwrap().permissions().mode() & 0o111, 0);
+    assert_eq!(std::fs::read_link(&path).unwrap(), Path::new(BODY_SHIM));
+    path
+}
 
 fn server(
     response: Option<&'static [u8]>,
@@ -93,14 +108,11 @@ fn authentication_refusal_never_prompts() {
 #[test]
 fn deadline_closes_descendant_held_stderr_and_stops_descendant_work() {
     let directory = tempfile::tempdir().unwrap();
-    let script = directory.path().join("fake-git");
+    let script = program(
+        directory.path(),
+        "(while :; do printf x >> heartbeat; sleep 0.02; done) &\nwait\n",
+    );
     let heartbeat = directory.path().join("heartbeat");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\n(while :; do printf x >> heartbeat; sleep 0.02; done) &\nwait\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
     let started = Instant::now();
     let error = run(
         OPERATION,
@@ -123,13 +135,9 @@ fn deadline_closes_descendant_held_stderr_and_stops_descendant_work() {
 #[test]
 fn stderr_capture_is_bounded_and_failure_has_no_leftover_private_ref() {
     let directory = tempfile::tempdir().unwrap();
-    let script = directory.path().join("fake-git");
-    std::fs::write(
-        &script,
-        "#!/bin/sh\ni=0; while [ $i -lt 20000 ]; do printf x >&2; i=$((i+1)); done\nexit 1\n",
-    )
-    .unwrap();
-    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let script = program(directory.path(), &format!(
+        "printf '{STDERR_OUTPUT_PREFIX}' >&2\ni=0; while [ $i -lt 20000 ]; do printf x >&2; i=$((i+1)); done\nexit 1\n"
+    ));
     let repo = Repository::init_bare(directory.path().join("repository")).unwrap();
     let error = run(
         OPERATION,
@@ -141,9 +149,8 @@ fn stderr_capture_is_bounded_and_failure_has_no_leftover_private_ref() {
         Duration::from_secs(5),
     )
     .unwrap_err();
-    assert!(
-        matches!(&error, shared_errors::Error::Git { detail, .. } if detail.len() <= STDERR_LIMIT + 100)
-    );
+    assert!(matches!(&error, shared_errors::Error::Git { detail, .. }
+            if detail.len() <= STDERR_LIMIT + 100 && detail.contains(STDERR_OUTPUT_PREFIX)));
     assert!(repo.find_reference(FETCH_REF).is_err());
 }
 

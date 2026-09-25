@@ -94,5 +94,19 @@ describe('GcSubtreeList', () => {
       .toBe('https://example.test/lib.git')
     await wrapper.setProps({ repoPath: '/repos/b' })
     expect((wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-remote"]`).element as HTMLInputElement).value).toBe('')
+    await wrapper.setProps({ subtrees: [subtreeEntry({ prefix: 'vendor/lib', remoteHint: 'https://example.test/new.git' })] })
+    expect((wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-remote"]`).element as HTMLInputElement).value)
+      .toBe('https://example.test/new.git')
+  })
+
+  it('seeds the new remote hint when repository and subtree list change together', async () => {
+    const wrapper = mountList({ repoPath: '/repos/a' })
+    await wrapper.setProps({
+      repoPath: '/repos/b',
+      subtrees: [subtreeEntry({ prefix: 'vendor/other', remoteHint: 'https://example.test/other.git' })],
+    })
+    expect(wrapper.findAll(`[data-ui="${NAMESPACE}.subtree"]`)).toHaveLength(1)
+    expect((wrapper.get(`[data-ui="${NAMESPACE}.subtree-pull-remote"]`).element as HTMLInputElement).value)
+      .toBe('https://example.test/other.git')
   })
 })

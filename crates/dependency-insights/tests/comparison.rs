@@ -155,7 +155,8 @@ fn advisory_without_severity_or_fix_renders_unknown_fields() {
 #[test]
 fn both_sides_report_the_same_bundle_revision() {
     let dir = tempfile::tempdir().expect("directory");
-    let mut state = store::open_migrated(&dir.path().join("state.sqlite3")).expect("state");
+    let mut state =
+        store::advisory::StateConnection::open(&dir.path().join("state.sqlite3")).expect("state");
     let mut corpus = AdvisoryStore::open(dir.path()).expect("corpus");
     let digest = provenance().bundle_revision_sha256.expect("digest");
     corpus

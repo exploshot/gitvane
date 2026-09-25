@@ -13,6 +13,8 @@ use rustix::io::Errno;
 use rustix::process::{kill_process_group, waitid, Pid, Signal, WaitId, WaitIdOptions};
 use shared_errors::Error;
 
+use crate::validation::is_canonical_oid_hex;
+
 const OPERATION: &str = "history_topology";
 const MAX_OBJECT: u64 = 8 * 1024 * 1024;
 const MAX_LINE: usize = MAX_OBJECT as usize;
@@ -107,9 +109,7 @@ pub(super) fn eligible(repo: &Repository, shallow: bool) -> Result<bool, Error> 
 }
 
 fn oid(value: &str) -> Result<Oid, Error> {
-    if value.len() != 40
-        || !value.bytes().all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-    {
+    if !is_canonical_oid_hex(value) {
         return Err(invalid("history topology contains an invalid object ID"));
     }
     Oid::from_str(value).map_err(fault)

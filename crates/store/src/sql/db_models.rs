@@ -73,7 +73,7 @@ pub(crate) fn failure_from_columns(
     }
 }
 
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = repository)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbRepository {
@@ -84,18 +84,7 @@ pub(crate) struct DbRepository {
     pub(crate) pinned_rank: Option<i32>,
 }
 
-#[derive(Debug, Insertable)]
-#[diesel(table_name = repository)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewRepository {
-    pub(crate) id: RecordId,
-    pub(crate) canonical_git_dir: LocalDirectoryPath,
-    pub(crate) display_name: String,
-    pub(crate) last_opened_at: i64,
-    pub(crate) pinned_rank: Option<i32>,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = worktree)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbWorktree {
@@ -106,18 +95,7 @@ pub(crate) struct DbWorktree {
     pub(crate) presence: WorktreePresence,
 }
 
-#[derive(Debug, Insertable)]
-#[diesel(table_name = worktree)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewWorktree {
-    pub(crate) id: RecordId,
-    pub(crate) repository_id: RecordId,
-    pub(crate) last_known_path: LocalDirectoryPath,
-    pub(crate) last_seen_at: i64,
-    pub(crate) presence: WorktreePresence,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = provider_account)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbProviderAccount {
@@ -130,20 +108,7 @@ pub(crate) struct DbProviderAccount {
     pub(crate) login: Option<String>,
 }
 
-#[derive(Debug, Insertable)]
-#[diesel(table_name = provider_account)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewProviderAccount {
-    pub(crate) id: RecordId,
-    pub(crate) provider_kind: StoredProviderKind,
-    pub(crate) deployment: StoredDeployment,
-    pub(crate) host: ProviderHost,
-    pub(crate) remote_account_id: String,
-    pub(crate) credential_reference: CredentialReference,
-    pub(crate) login: Option<String>,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = provider_repository)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbProviderRepository {
@@ -154,18 +119,7 @@ pub(crate) struct DbProviderRepository {
     pub(crate) full_path: String,
 }
 
-#[derive(Debug, Insertable)]
-#[diesel(table_name = provider_repository)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewProviderRepository {
-    pub(crate) id: RecordId,
-    pub(crate) provider_account_id: RecordId,
-    pub(crate) remote_repository_id: String,
-    pub(crate) display_name: String,
-    pub(crate) full_path: String,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = repository_provider_link)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbRepositoryProviderLink {
@@ -175,39 +129,10 @@ pub(crate) struct DbRepositoryProviderLink {
     pub(crate) updated_at: i64,
 }
 
-#[derive(Debug, Insertable)]
-#[diesel(table_name = repository_provider_link)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewRepositoryProviderLink {
-    pub(crate) id: RecordId,
-    pub(crate) local_repository_id: RecordId,
-    pub(crate) provider_repository_id: RecordId,
-    pub(crate) updated_at: i64,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = pull_request)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbPullRequest {
-    pub(crate) id: RecordId,
-    pub(crate) provider_repository_id: RecordId,
-    pub(crate) remote_pull_request_id: String,
-    pub(crate) number: i32,
-    pub(crate) title: String,
-    pub(crate) state: PullRequestState,
-    pub(crate) head_oid: CommitOid,
-    pub(crate) fetched_at: i64,
-    pub(crate) base_oid: Option<CommitOid>,
-    pub(crate) author: Option<String>,
-    pub(crate) labels_json: Option<String>,
-    pub(crate) review_decision: Option<PullRequestReviewDecision>,
-    pub(crate) provider_updated_at: Option<i64>,
-}
-
-#[derive(Debug, Insertable)]
-#[diesel(table_name = pull_request)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewPullRequest {
     pub(crate) id: RecordId,
     pub(crate) provider_repository_id: RecordId,
     pub(crate) remote_pull_request_id: String,
@@ -242,7 +167,7 @@ pub(crate) struct DbNewPullRequestReviewer {
     pub(crate) review_state: PullRequestReviewerState,
 }
 
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = review_draft)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbReviewDraft {
@@ -258,23 +183,7 @@ pub(crate) struct DbReviewDraft {
     pub(crate) updated_at: i64,
 }
 
-#[derive(Debug, Insertable)]
-#[diesel(table_name = review_draft)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewReviewDraft {
-    pub(crate) id: RecordId,
-    pub(crate) pull_request_id: RecordId,
-    pub(crate) local_repository_id: RecordId,
-    pub(crate) worktree_id: Option<RecordId>,
-    pub(crate) base_oid: CommitOid,
-    pub(crate) head_oid: CommitOid,
-    pub(crate) state: ReviewDraftState,
-    pub(crate) verdict: ReviewDraftVerdict,
-    pub(crate) body: String,
-    pub(crate) updated_at: i64,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = draft_comment)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbDraftComment {
@@ -291,39 +200,10 @@ pub(crate) struct DbDraftComment {
     pub(crate) updated_at: i64,
 }
 
-#[derive(Debug, Insertable)]
-#[diesel(table_name = draft_comment)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewDraftComment {
-    pub(crate) id: RecordId,
-    pub(crate) review_draft_id: RecordId,
-    pub(crate) path: RepoRelativePath,
-    pub(crate) side: DiffSide,
-    pub(crate) line_start: i32,
-    pub(crate) line_end: i32,
-    pub(crate) context_hash: String,
-    pub(crate) body: String,
-    pub(crate) anchor_head_oid: CommitOid,
-    pub(crate) anchor_state: AnchorState,
-    pub(crate) updated_at: i64,
-}
-
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = saved_pr_view)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbSavedPrView {
-    pub(crate) id: RecordId,
-    pub(crate) provider_account_id: Option<RecordId>,
-    pub(crate) name: String,
-    pub(crate) validated_filter_json: String,
-    pub(crate) sort_order: i32,
-    pub(crate) updated_at: i64,
-}
-
-#[derive(Debug, Insertable)]
-#[diesel(table_name = saved_pr_view)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewSavedPrView {
     pub(crate) id: RecordId,
     pub(crate) provider_account_id: Option<RecordId>,
     pub(crate) name: String,
@@ -411,29 +291,11 @@ pub(crate) struct DbConditionalRequestValidator {
     pub(crate) stored_at: i64,
 }
 
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = pull_request_sync_state)]
 #[diesel(primary_key(provider_repository_id))]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbPullRequestSyncState {
-    pub(crate) provider_repository_id: RecordId,
-    pub(crate) generation: i64,
-    pub(crate) revision: i64,
-    pub(crate) status: PullRequestSyncStatus,
-    pub(crate) next_cursor: Option<String>,
-    pub(crate) last_attempt_at: i64,
-    pub(crate) last_page_at: Option<i64>,
-    pub(crate) last_complete_at: Option<i64>,
-    pub(crate) failure: Option<PullRequestSyncFailure>,
-    pub(crate) failure_code: Option<String>,
-    pub(crate) failure_status: Option<i32>,
-    pub(crate) failure_message: Option<String>,
-}
-
-#[derive(Debug, Insertable)]
-#[diesel(table_name = pull_request_sync_state)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewPullRequestSyncState {
     pub(crate) provider_repository_id: RecordId,
     pub(crate) generation: i64,
     pub(crate) revision: i64,
@@ -460,7 +322,7 @@ impl DbRepository {
     }
 }
 
-impl DbNewRepository {
+impl DbRepository {
     pub(crate) fn from_record(record: &RepositoryRecord) -> Self {
         Self {
             id: record.id.clone(),
@@ -484,7 +346,7 @@ impl DbWorktree {
     }
 }
 
-impl DbNewWorktree {
+impl DbWorktree {
     pub(crate) fn from_record(record: &WorktreeRecord) -> Self {
         Self {
             id: record.id.clone(),
@@ -510,7 +372,7 @@ impl DbProviderAccount {
     }
 }
 
-impl DbNewProviderAccount {
+impl DbProviderAccount {
     pub(crate) fn from_record(record: &ProviderAccountRecord) -> Self {
         Self {
             id: record.id.clone(),
@@ -536,7 +398,7 @@ impl DbProviderRepository {
     }
 }
 
-impl DbNewProviderRepository {
+impl DbProviderRepository {
     pub(crate) fn from_record(record: &ProviderRepositoryRecord) -> Self {
         Self {
             id: record.id.clone(),
@@ -559,7 +421,7 @@ impl DbRepositoryProviderLink {
     }
 }
 
-impl DbNewRepositoryProviderLink {
+impl DbRepositoryProviderLink {
     pub(crate) fn from_record(record: &RepositoryProviderLinkRecord) -> Self {
         Self {
             id: record.id.clone(),
@@ -596,7 +458,7 @@ impl DbPullRequest {
     }
 }
 
-impl DbNewPullRequest {
+impl DbPullRequest {
     pub(crate) fn from_record(record: &PullRequestRecord) -> Result<Self> {
         let labels_json = match &record.labels {
             Some(labels) => Some(serialize_labels(labels)?),
@@ -660,7 +522,7 @@ impl DbReviewDraft {
     }
 }
 
-impl DbNewReviewDraft {
+impl DbReviewDraft {
     pub(crate) fn from_record(record: &ReviewDraftRecord) -> Self {
         Self {
             id: record.id.clone(),
@@ -697,7 +559,7 @@ impl DbDraftComment {
     }
 }
 
-impl DbNewDraftComment {
+impl DbDraftComment {
     pub(crate) fn from_record(record: &DraftCommentRecord, anchor_state: AnchorState) -> Self {
         Self {
             id: record.id.clone(),
@@ -735,7 +597,7 @@ impl DbSavedPrView {
     }
 }
 
-impl DbNewSavedPrView {
+impl DbSavedPrView {
     pub(crate) fn from_record(record: &SavedPrViewRecord) -> Result<Self> {
         Ok(Self {
             id: record.id.clone(),
@@ -770,7 +632,7 @@ impl DbPullRequestSyncState {
     }
 }
 
-impl DbNewPullRequestSyncState {
+impl DbPullRequestSyncState {
     pub(crate) fn from_record(record: &PullRequestSyncState) -> Self {
         let (failure_code, failure_status, failure_message) = failure_columns(&record.failure);
         Self {
@@ -790,24 +652,10 @@ impl DbNewPullRequestSyncState {
     }
 }
 
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = stack)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbStack {
-    pub(crate) id: String,
-    pub(crate) repository_identity: String,
-    pub(crate) trunk_branch: String,
-    pub(crate) schema_version: i32,
-    pub(crate) provenance: StoredStackProvenanceTag,
-    pub(crate) discovered_provider: Option<StoredProviderKind>,
-    pub(crate) created_at: i64,
-    pub(crate) updated_at: i64,
-}
-
-#[derive(Debug, Insertable)]
-#[diesel(table_name = stack)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewStack {
     pub(crate) id: String,
     pub(crate) repository_identity: String,
     pub(crate) trunk_branch: String,
@@ -873,7 +721,7 @@ impl DbStack {
     }
 }
 
-impl DbNewStack {
+impl DbStack {
     pub(crate) fn from_record(record: &StackRecord) -> Self {
         let (provenance, discovered_provider) = provenance_to_columns(&record.provenance);
         Self {
@@ -1031,24 +879,11 @@ impl DbNewStackProviderBinding {
     }
 }
 
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = stack_import)]
 #[diesel(primary_key(stack_id))]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbStackImport {
-    pub(crate) stack_id: String,
-    pub(crate) tool: StoredForeignStackTool,
-    pub(crate) location: String,
-    pub(crate) detected_format: String,
-    pub(crate) detected_version: String,
-    pub(crate) imported_snapshot_digest: String,
-    pub(crate) imported_at: i64,
-}
-
-#[derive(Debug, Insertable)]
-#[diesel(table_name = stack_import)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewStackImport {
     pub(crate) stack_id: String,
     pub(crate) tool: StoredForeignStackTool,
     pub(crate) location: String,
@@ -1071,7 +906,7 @@ impl DbStackImport {
     }
 }
 
-impl DbNewStackImport {
+impl DbStackImport {
     pub(crate) fn from_record(stack_id: &str, record: &StackImportRecord) -> Self {
         Self {
             stack_id: stack_id.to_string(),
@@ -1121,26 +956,10 @@ impl DbNewStackNativeChainOverride {
     }
 }
 
-#[derive(Debug, Queryable, Selectable, Identifiable)]
+#[derive(Debug, Queryable, Selectable, Identifiable, Insertable)]
 #[diesel(table_name = stack_operation)]
 #[diesel(check_for_backend(diesel::sqlite::Sqlite))]
 pub(crate) struct DbStackOperation {
-    pub(crate) id: RecordId,
-    pub(crate) stack_id: String,
-    pub(crate) repository_identity: String,
-    pub(crate) kind: StoredStackOperationKind,
-    pub(crate) state: StoredStackOperationStateTag,
-    pub(crate) paused_json: Option<String>,
-    pub(crate) failure_detail: Option<String>,
-    pub(crate) created_at: i64,
-    pub(crate) updated_at: i64,
-    pub(crate) merge_base_collapse_json: Option<String>,
-}
-
-#[derive(Debug, Insertable)]
-#[diesel(table_name = stack_operation)]
-#[diesel(check_for_backend(diesel::sqlite::Sqlite))]
-pub(crate) struct DbNewStackOperation {
     pub(crate) id: RecordId,
     pub(crate) stack_id: String,
     pub(crate) repository_identity: String,
@@ -1228,7 +1047,7 @@ impl DbStackOperation {
     }
 }
 
-impl DbNewStackOperation {
+impl DbStackOperation {
     pub(crate) fn from_record(record: &StackOperationRecord) -> Result<Self> {
         let (state, paused_json, failure_detail) = operation_state_to_columns(&record.state)?;
         let merge_base_collapse_json =

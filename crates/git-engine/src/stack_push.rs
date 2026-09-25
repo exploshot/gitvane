@@ -6,14 +6,14 @@ use shared_types::{StackSubmissionLayer, StackSubmissionObservedTip, StackSubmis
 
 use crate::{
     credentials::{CredentialSource, RemoteIntent},
+    ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
     remotes::{
         filesystem_push_path, find_remote, force_push_ref_under_lease, local_branch_oid, push_url,
         validated_branch_name, validated_remote_name, AdvertisedPush, PushDecision, RemoteSession,
-        LOCAL_BRANCH_PREFIX,
     },
     repository::{git_err, open_repository},
     stack_graph::{rejected, STACK_MAX_NODES},
-    validation::validated_oid,
+    validation::canonical_oid,
 };
 
 const NON_CANONICAL_OID: &str = "submission OID must be a full lowercase nonzero object ID";
@@ -56,7 +56,7 @@ pub fn observe_remote_branch_tips(
         if !seen.insert(branch) {
             return Err(Error::Validation { reason: DUPLICATE_REMOTE_BRANCH.to_string() });
         }
-        branch_refs.push(format!("{LOCAL_BRANCH_PREFIX}{}", validated_branch_name(branch)?));
+        branch_refs.push(format!("{LOCAL_BRANCH_REF_PREFIX}{}", validated_branch_name(branch)?));
     }
     if branch_names.is_empty() {
         return Ok(Vec::new());
@@ -98,13 +98,13 @@ pub fn lease_push_submission_layer(
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let branch_name = validated_branch_name(&layer.branch_name)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
-    let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
-    let local_oid = canonical_oid(&layer.tip_oid)
+    let branch_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
+    let local_oid = canonical_oid(&layer.tip_oid, NON_CANONICAL_OID)
         .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?;
     let expected_oid = match lease_fence {
         StackSubmissionRemoteTip::Absent => None,
         StackSubmissionRemoteTip::AtOid { oid } => Some(
-            canonical_oid(oid)
+            canonical_oid(oid, NON_CANONICAL_OID)
                 .map_err(|error| error.with_dispatch_phase(DispatchPhase::PreSend))?,
         ),
     };
@@ -135,14 +135,6 @@ pub fn lease_push_submission_layer(
             source,
         ),
     }
-}
-
-fn canonical_oid(value: &str) -> Result<Oid, Error> {
-    let oid = validated_oid(value)?;
-    if oid.is_zero() || oid.to_string() != value {
-        return Err(Error::Validation { reason: NON_CANONICAL_OID.to_string() });
-    }
-    Ok(oid)
 }
 
 fn remote_tip(oid: Option<Oid>) -> StackSubmissionRemoteTip {

@@ -19,7 +19,6 @@ toml = { workspace = true }
 toml_edit = { workspace = true }
 url = { workspace = true }
 store = { workspace = true }
-diesel = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

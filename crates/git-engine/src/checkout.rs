@@ -7,13 +7,12 @@ use shared_errors::Error;
 use shared_types::{BranchCreateRequest, BranchDeleteRequest, CheckoutOutcome, CheckoutRequest};
 
 use crate::{
+    ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     repository::{git_err, open_repository},
     validation::{local_branch_name_is_valid, repository_operation_in_progress, validated_oid},
     worktrees::list_worktrees,
 };
 
-const LOCAL_PREFIX: &str = "refs/heads/";
-const REMOTE_PREFIX: &str = "refs/remotes/";
 const CHECKOUT: &str = "checkout";
 const CHECKOUT_REFUSED: &str = "checkout_refused";
 const CREATE: &str = "create_branch";
@@ -45,7 +44,7 @@ pub fn checkout_branch(
             .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH.into() })?
             .to_string(),
     };
-    let full_name = format!("{LOCAL_PREFIX}{branch_name}");
+    let full_name = format!("{LOCAL_BRANCH_REF_PREFIX}{branch_name}");
     require_available_worktree_branch(&repo, repo_path, &branch_name)?;
     crate::checkout_reservations::require_available(&repo, repo_path, &full_name)?;
     let mut created = match remote {
@@ -145,13 +144,13 @@ fn resolve_branch<'repo>(
     repo: &'repo Repository,
     target: &str,
 ) -> Result<ResolvedBranch<'repo>, Error> {
-    if let Some(name) = target.strip_prefix(LOCAL_PREFIX) {
+    if let Some(name) = target.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
         validate_branch_name(name)?;
         let branch =
             repo.find_branch(name, BranchType::Local).map_err(|err| git_err(CHECKOUT, err))?;
         return Ok((branch, None));
     }
-    let remote_name = if let Some(name) = target.strip_prefix(REMOTE_PREFIX) {
+    let remote_name = if let Some(name) = target.strip_prefix(REMOTE_BRANCH_REF_PREFIX) {
         name
     } else {
         validate_branch_name(target)?;
@@ -166,7 +165,7 @@ fn resolve_branch<'repo>(
     if branch.get().symbolic_target().map_err(|err| git_err(CHECKOUT, err))?.is_some() {
         return Err(Error::Validation { reason: INVALID_REMOTE.into() });
     }
-    let full_name = format!("{REMOTE_PREFIX}{remote_name}");
+    let full_name = format!("{REMOTE_BRANCH_REF_PREFIX}{remote_name}");
     let remote = repo.branch_remote_name(&full_name).map_err(|err| git_err(CHECKOUT, err))?;
     let remote =
         remote.as_str().map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE.into() })?;

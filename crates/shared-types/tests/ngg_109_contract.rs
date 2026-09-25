@@ -8,6 +8,14 @@ use serde::{
 use shared_types::*;
 
 #[test]
+fn ignored_hook_warning_has_a_typed_push_wire_shape() {
+    let warning = PushWarning::IgnoredHook { path: "/repo/hooks/pre-push".into() };
+    let value = serde_json::to_value(&warning).unwrap();
+    assert_eq!(value, serde_json::json!({ "ignoredHook": { "path": "/repo/hooks/pre-push" } }));
+    assert_eq!(serde_json::from_value::<PushWarning>(value).unwrap(), warning);
+}
+
+#[test]
 fn tag_annotation_accepts_only_the_message_and_rejects_client_signatures() {
     let message = serde_json::json!({ "message": "Release 1.0" });
     assert!(serde_json::from_value::<TagAnnotation>(message.clone()).is_ok());
@@ -491,9 +499,10 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         DeleteRemoteBranchOutcome {
             remote_name: "origin".into(),
             branch_name: "topic".into(),
-            deleted_remote_oid: "a".repeat(40)
+            deleted_remote_oid: "a".repeat(40),
+            warnings: vec![]
         },
-        ["branchName", "deletedRemoteOid", "remoteName"]
+        ["branchName", "deletedRemoteOid", "remoteName", "warnings"]
     );
     check!(
         PushOutcome,
@@ -501,19 +510,22 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             remote_name: "origin".into(),
             branch_name: "main".into(),
             local_oid: "a".repeat(40),
-            advertised_remote_oid: Some("b".repeat(40))
+            advertised_remote_oid: Some("b".repeat(40)),
+            warnings: vec![]
         },
-        ["advertisedRemoteOid", "branchName", "localOid", "remoteName"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
     );
+    checked.insert("PushWarning");
     check!(
         PushOutcome,
         PushOutcome {
             remote_name: "origin".into(),
             branch_name: "main".into(),
             local_oid: "a".repeat(40),
-            advertised_remote_oid: None
+            advertised_remote_oid: None,
+            warnings: vec![]
         },
-        ["advertisedRemoteOid", "branchName", "localOid", "remoteName"]
+        ["advertisedRemoteOid", "branchName", "localOid", "remoteName", "warnings"]
     );
     check!(
         BranchCreateRequest,

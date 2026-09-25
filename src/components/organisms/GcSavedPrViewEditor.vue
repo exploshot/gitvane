@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import GcButton from '@/components/atoms/GcButton.vue'
 import GcModal from '@/components/atoms/GcModal.vue'
 import { savedPrViewDraftToQuery, savedPrViewQueryToDraft } from '@/composables/savedPrViewFilter'
+import { useDebouncedFn } from '@/composables/useDebouncedFn'
 import type { SavedPrViewDraftClause } from '@/composables/savedPrViewFilter'
 import type { SavedPrViewEvaluableEntry } from '@/composables/savedPrViewOrder'
 import {
@@ -16,7 +17,7 @@ import {
 } from '@/constants/savedPrViews'
 import type { SavedPrViewClauseField } from '@/constants/savedPrViews'
 import { useSavedPrViewsStore } from '@/stores/savedPrViews'
-import type { SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
+import type { PrQuery, SavedPrViewInput, SavedPrViewMatchPreview } from '@/types/generated/bindings'
 
 const props = defineProps<{
   open: boolean
@@ -37,7 +38,6 @@ const clauses = ref<SavedPrViewDraftClause[]>([])
 const editable = ref(true)
 const preview = ref<SavedPrViewMatchPreview | null>(null)
 const previewing = ref(false)
-let previewTimer: ReturnType<typeof setTimeout> | null = null
 let previewGeneration = 0
 
 function defaultClause(): SavedPrViewDraftClause {
@@ -58,14 +58,16 @@ const previewLabel = computed<string>(() => {
     : SAVED_PR_VIEW_COPY.matches(matched.matched)
 })
 
-function clearPreviewTimer(): void {
-  if (previewTimer === null) return
-  clearTimeout(previewTimer)
-  previewTimer = null
-}
+const debouncedPreview = useDebouncedFn((next: PrQuery, generation: number) => {
+  void store.previewMatches(next).then((matched) => {
+    if (generation !== previewGeneration) return
+    preview.value = matched
+    previewing.value = false
+  })
+}, SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
 
 function reset(): void {
-  clearPreviewTimer()
+  debouncedPreview.cancel()
   previewGeneration++
   preview.value = null
   previewing.value = false
@@ -85,7 +87,7 @@ function reset(): void {
 watch(() => [props.open, props.entry] as const, ([open]) => { if (open) reset() }, { immediate: true })
 
 watch([() => props.open, query], ([open, next]) => {
-  clearPreviewTimer()
+  debouncedPreview.cancel()
   previewGeneration++
   if (!open || next === null) {
     preview.value = null
@@ -94,16 +96,8 @@ watch([() => props.open, query], ([open, next]) => {
   }
   const generation = previewGeneration
   previewing.value = true
-  previewTimer = setTimeout(() => {
-    void store.previewMatches(next).then((matched) => {
-      if (generation !== previewGeneration) return
-      preview.value = matched
-      previewing.value = false
-    })
-  }, SAVED_PR_VIEW_PREVIEW_DEBOUNCE_MS)
+  debouncedPreview.run(next, generation)
 }, { immediate: true })
-
-onBeforeUnmount(clearPreviewTimer)
 
 function addClause(): void {
   clauses.value = [...clauses.value, defaultClause()]

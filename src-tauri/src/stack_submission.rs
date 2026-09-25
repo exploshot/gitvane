@@ -20,6 +20,7 @@ use shared_types::{
 
 use crate::error::IpcError;
 use crate::ipc::dispatch::{self, CredentialSource, GitOperationKind, RepositoryCredentials};
+use crate::local_command_support::repository_path_str;
 use crate::provider_commands::{Connection, ProviderService};
 use crate::remote_connections::routing::RemoteRoute;
 use gitvane_core::stack_convert::{stack_with_import_to_dto, stored_stack_operation_to_dto};
@@ -68,9 +69,7 @@ fn now_unix_ms() -> shared_errors::Result<i64> {
 }
 
 fn path_to_string(path: &std::path::Path) -> shared_errors::Result<String> {
-    path.to_str().map(str::to_string).ok_or_else(|| Error::Validation {
-        reason: "repository path is not valid UTF-8".to_string(),
-    })
+    repository_path_str(path).map(str::to_string)
 }
 
 fn repository_identity(stack: &Stack, identity: &str, command: &str) -> shared_errors::Result<()> {

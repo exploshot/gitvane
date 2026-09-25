@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useId } from 'vue'
+import { computed, nextTick, ref, useId } from 'vue'
 
 import GcIcon from '@/components/atoms/GcIcon.vue'
 import type { RemoteHostCoordinates } from '@/composables/useRemoteDirectoryBrowser'
 import { useRemoteDirectoryBrowser } from '@/composables/useRemoteDirectoryBrowser'
+import { useDebouncedFn } from '@/composables/useDebouncedFn'
 import {
   joinRemoteDirectoryChild, parentOfRemoteDirectoryPath, REMOTE_CONNECT_COPY as copy,
   remoteDirectoryCurrentPathLabel, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS, REMOTE_DIRECTORY_HOME,
@@ -30,7 +31,6 @@ const highlightedIndex = ref(-1)
 const listboxId = `remote-directory-listbox-${useId()}`
 const currentPathId = `remote-directory-current-path-${useId()}`
 
-let debounceHandle: ReturnType<typeof setTimeout> | null = null
 let lastRequestedParent: string | null = null
 
 const browsable = computed(() => props.coordinates !== null && props.coordinates.host.trim().length > 0)
@@ -60,13 +60,7 @@ async function runList(path: string): Promise<void> {
   highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
 }
 
-function scheduleDebouncedFetch(path: string): void {
-  if (debounceHandle !== null) clearTimeout(debounceHandle)
-  debounceHandle = setTimeout(() => {
-    debounceHandle = null
-    void runList(path)
-  }, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
-}
+const debouncedFetch = useDebouncedFn((path: string) => { void runList(path) }, REMOTE_DIRECTORY_AUTOCOMPLETE_DEBOUNCE_MS)
 
 async function openBrowse(): Promise<void> {
   if (!browsable.value) return
@@ -106,7 +100,7 @@ function onInput(event: Event): void {
   panelOpen.value = true
   highlightedIndex.value = visibleEntries.value.length > 0 ? 0 : -1
   if (split.parent === lastRequestedParent) return
-  scheduleDebouncedFetch(split.parent)
+  debouncedFetch.run(split.parent)
 }
 
 function moveHighlight(delta: number): void {
@@ -142,10 +136,6 @@ function onBlur(): void {
 function focus(): void {
   inputEl.value?.focus()
 }
-
-onBeforeUnmount(() => {
-  if (debounceHandle !== null) clearTimeout(debounceHandle)
-})
 
 defineExpose({ focus })
 </script>

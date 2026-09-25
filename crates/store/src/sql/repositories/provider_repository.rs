@@ -3,7 +3,7 @@ use diesel::prelude::*;
 use diesel::sql_types::{Bool, Text};
 use shared_errors::{Error, Result};
 
-use crate::sql::db_models::{DbNewProviderRepository, DbProviderRepository};
+use crate::sql::db_models::DbProviderRepository;
 use crate::sql::error::{bounded_value, map_backend_error};
 use crate::sql::limits::PROVIDER_REPOSITORY_LIST_LIMIT;
 use crate::sql::records::{ProviderRepositoryListing, ProviderRepositoryRecord};
@@ -81,7 +81,7 @@ impl ProviderRepositoryRepository {
             })?;
         if updated == 0 {
             diesel::insert_into(provider_repository_dsl::provider_repository)
-                .values(DbNewProviderRepository::from_record(record))
+                .values(DbProviderRepository::from_record(record))
                 .execute(conn)
                 .map_err(|error| {
                     map_backend_error(UPSERT_OPERATION, PROVIDER_REPOSITORY_TABLE, error)

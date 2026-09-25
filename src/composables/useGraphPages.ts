@@ -1,10 +1,10 @@
 import { computed, markRaw, onScopeDispose, ref, shallowRef, watch } from 'vue'
 
+import { errorMessage } from '@/utils/ipcError'
 import { graphSeedFilterFor } from '@/composables/graphSeedFilter'
 import { graphPinFor } from '@/composables/graphPin'
 import { GRAPH_PAGES } from '@/constants/graphPages'
-import { useRepositoryStore } from '@/stores/repository'
-import { isGraphLayout } from '@/stores/repository'
+import { isGraphLayout, useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type { GraphCursor, GraphPage, JobId } from '@/types/generated/bindings'
 
@@ -58,7 +58,7 @@ export function useGraphPages() {
       const result = await commands.cancelJob({ job, reason: 'requestedByUser' })
       if (current() && result.status === 'error' && result.error.code !== 'job_not_found') error.value = result.error.message
     } catch (reason: unknown) {
-      if (current()) error.value = reason instanceof Error ? reason.message : GRAPH_PAGES.cancelFailed
+      if (current()) error.value = errorMessage(reason, GRAPH_PAGES.cancelFailed)
     }
   }
   function cancel(): Promise<void> { return stop(true) }
@@ -127,7 +127,7 @@ export function useGraphPages() {
       if (current()) error.value = GRAPH_PAGES.batchLimit
       return false
     } catch (reason: unknown) {
-      if (current()) error.value = reason instanceof Error ? reason.message : GRAPH_PAGES.invalid
+      if (current()) error.value = errorMessage(reason, GRAPH_PAGES.invalid)
       return false
     } finally {
       if (run === generation) { busy.value = false; activeJob = null }

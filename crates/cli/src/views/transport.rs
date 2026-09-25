@@ -1,7 +1,7 @@
 use super::{render_table, sanitize};
 use shared_types::{
     DeleteRemoteBranchOutcome, FetchOutcome, PullOutcome, PullRefusalReason, PullStatus,
-    PushOutcome,
+    PushOutcome, PushWarning,
 };
 
 const FETCH_HEADERS: [&str; 3] = ["REF", "OLD", "NEW"];
@@ -10,6 +10,7 @@ const PUSH_TITLE: &str = "Pushed";
 const PUSH_HEADERS: [&str; 4] = ["REMOTE", "BRANCH", "LOCAL", "REMOTE_OID"];
 const NO_REMOTE_OID: &str = "(none)";
 const DELETE_TITLE: &str = "Deleted remote branch";
+const IGNORED_HOOK_WARNING: &str = "was ignored because it's not set as executable";
 
 pub fn fetch(outcome: &FetchOutcome) -> String {
     let title = format!("Fetched {}", sanitize(&outcome.remote_name));
@@ -80,14 +81,26 @@ pub fn push(outcome: &PushOutcome) -> String {
         sanitize(&outcome.local_oid),
         remote_oid,
     ];
-    render_table(PUSH_TITLE, PUSH_HEADERS, vec![row])
+    format!("{}{}", render_table(PUSH_TITLE, PUSH_HEADERS, vec![row]), warnings(&outcome.warnings))
 }
 
 pub fn push_delete(outcome: &DeleteRemoteBranchOutcome) -> String {
     format!(
-        "{DELETE_TITLE}\n{}/{} was at {}\n",
+        "{DELETE_TITLE}\n{}/{} was at {}\n{}",
         sanitize(&outcome.remote_name),
         sanitize(&outcome.branch_name),
-        sanitize(&outcome.deleted_remote_oid)
+        sanitize(&outcome.deleted_remote_oid),
+        warnings(&outcome.warnings)
     )
+}
+
+fn warnings(items: &[PushWarning]) -> String {
+    items
+        .iter()
+        .map(|warning| match warning {
+            PushWarning::IgnoredHook { path } => {
+                format!("warning: hook '{}' {IGNORED_HOOK_WARNING}\n", sanitize(path))
+            }
+        })
+        .collect::<String>()
 }

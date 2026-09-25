@@ -3,63 +3,18 @@
   "repository": "",
   "stacks": [
     {
-      "id": "100001",
-      "number": 1,
       "trunk": {
         "branch": "main",
-        "head": "{{MAIN_HEAD}}"
+        "head": "05a4dc7fe74b6b7f7e95749243b013fb64d13640"
       },
       "branches": [
         {
-          "branch": "feature/alpha-one",
-          "head": "{{ALPHA_ONE_HEAD}}",
-          "base": "{{MAIN_HEAD}}",
-          "pullRequest": {
-            "number": 101,
-            "id": "PR_placeholder_capture_1",
-            "url": "https://github.com/example-org/example-repo/pull/101"
-          }
+          "branch": "layer-one",
+          "base": "05a4dc7fe74b6b7f7e95749243b013fb64d13640"
         },
         {
-          "branch": "feature/alpha-two",
-          "head": "{{ALPHA_TWO_HEAD}}",
-          "base": "{{ALPHA_ONE_HEAD}}",
-          "pullRequest": {
-            "number": 102,
-            "id": "PR_placeholder_capture_2",
-            "url": "https://github.com/example-org/example-repo/pull/102"
-          }
-        }
-      ]
-    },
-    {
-      "id": "100002",
-      "number": 2,
-      "trunk": {
-        "branch": "main",
-        "head": "{{MAIN_HEAD}}"
-      },
-      "branches": [
-        {
-          "branch": "feature/beta-one",
-          "head": "{{BETA_ONE_HEAD}}",
-          "base": "{{DRIFTED_BASE}}",
-          "pullRequest": {
-            "number": 103,
-            "id": "PR_placeholder_capture_3",
-            "url": "https://github.com/example-org/example-repo/pull/103",
-            "merged": true
-          }
-        },
-        {
-          "branch": "feature/beta-two",
-          "head": "{{BETA_TWO_HEAD}}",
-          "base": "{{BETA_ONE_HEAD}}",
-          "pullRequest": {
-            "number": 104,
-            "id": "PR_placeholder_capture_4",
-            "url": "https://github.com/example-org/example-repo/pull/104"
-          }
+          "branch": "layer-two",
+          "base": "80318d9a2373e323585985a18e9a02e176505634"
         }
       ]
     }

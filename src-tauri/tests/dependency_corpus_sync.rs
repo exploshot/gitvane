@@ -115,8 +115,10 @@ async fn sync_installs_both_osv_corpora_publishes_pointer_and_status_command_rea
         installed.counts_by_ecosystem.iter().map(|row| row.count).sum::<u64>()
     );
     let mut corpus = AdvisoryStore::open(directory.path()).expect("open");
-    let mut state =
-        store::open_migrated(&directory.path().join(store::SQL_DATABASE_FILE_NAME)).expect("state");
+    let mut state = store::advisory::StateConnection::open(
+        &directory.path().join(store::SQL_DATABASE_FILE_NAME),
+    )
+    .expect("state");
     for ecosystem in shared_types::DEPENDENCY_ECOSYSTEMS {
         let findings =
             corpus.lookup(&mut state, ecosystem, PUBLIC_PACKAGE, now()).expect("published lookup");
@@ -169,8 +171,10 @@ async fn interrupted_or_invalid_sync_preserves_installed_status_and_lookup() {
             .expect_err("refuse");
         let mut corpus = AdvisoryStore::open(directory.path()).expect("open");
         assert_eq!(corpus.status(now()).expect("snapshot"), before);
-        let mut state = store::open_migrated(&directory.path().join(store::SQL_DATABASE_FILE_NAME))
-            .expect("state");
+        let mut state = store::advisory::StateConnection::open(
+            &directory.path().join(store::SQL_DATABASE_FILE_NAME),
+        )
+        .expect("state");
         let findings =
             corpus.lookup(&mut state, Ecosystem::Npm, PUBLIC_PACKAGE, now()).expect("old pointer");
         assert!(!findings.is_empty());
@@ -285,8 +289,10 @@ async fn changed_installed_revision_cannot_reuse_an_older_http_validator() {
         sync.sync(directory.path().to_owned(), request(false), &initial).await.expect("initial");
     assert!(before.record_count >= MIN_RECORDS);
     let mut corpus = AdvisoryStore::open(directory.path()).expect("open");
-    let mut state =
-        store::open_migrated(&directory.path().join(store::SQL_DATABASE_FILE_NAME)).expect("state");
+    let mut state = store::advisory::StateConnection::open(
+        &directory.path().join(store::SQL_DATABASE_FILE_NAME),
+    )
+    .expect("state");
     let findings =
         corpus.lookup(&mut state, Ecosystem::Npm, PUBLIC_PACKAGE, now()).expect("lookup");
     assert!(!findings.is_empty());

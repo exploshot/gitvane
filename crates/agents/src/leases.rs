@@ -1,7 +1,8 @@
+use crate::lease_validation::{validate_absolute_path, validate_label};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fmt;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
     Arc, Mutex, Weak,
@@ -9,7 +10,6 @@ use std::sync::{
 use std::time::{Duration, Instant};
 
 const ID_BYTES: usize = 16;
-const MAX_LABEL_BYTES: usize = 256;
 const MAX_LEASE_DURATION: Duration = Duration::from_secs(3600);
 
 pub use shared_errors::{LeaseError, LeaseResult};
@@ -155,7 +155,7 @@ impl LeaseService {
         })
     }
     pub fn open_session(&self, owner: &str) -> LeaseResult<OwnerSession> {
-        label(owner)?;
+        validate_label(owner)?;
         Ok(OwnerSession {
             core: Arc::downgrade(&self.core),
             owner: Arc::new(Owner {
@@ -172,20 +172,8 @@ impl LeaseService {
         authority.validate()?;
         let path = authority.canonical_path();
         let common = authority.common_repository_path();
-        if !common.is_absolute()
-            || common
-                .components()
-                .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-        {
-            return Err(LeaseError::InvalidInput);
-        }
-        if !path.is_absolute()
-            || path
-                .components()
-                .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
-        {
-            return Err(LeaseError::InvalidInput);
-        }
+        validate_absolute_path(common)?;
+        validate_absolute_path(path)?;
         Ok(WorktreeHandle {
             core: Arc::downgrade(&self.core),
             path: path.to_path_buf(),
@@ -200,7 +188,7 @@ impl LeaseService {
         task_id: &str,
         ttl: Duration,
     ) -> LeaseResult<WorkerLease> {
-        label(task_id)?;
+        validate_label(task_id)?;
         duration(ttl)?;
         same_core(&self.core, &owner.core)?;
         same_core(&self.core, &worktree.core)?;
@@ -448,15 +436,6 @@ fn same_core(core: &Arc<Core>, candidate: &Weak<Core>) -> LeaseResult<()> {
         Some(candidate) if Arc::ptr_eq(core, &candidate) => Ok(()),
         _ => Err(LeaseError::ForeignOwner),
     }
-}
-fn label(value: &str) -> LeaseResult<()> {
-    if value.trim().is_empty()
-        || value.len() > MAX_LABEL_BYTES
-        || value.chars().any(char::is_control)
-    {
-        return Err(LeaseError::InvalidInput);
-    }
-    Ok(())
 }
 fn duration(ttl: Duration) -> LeaseResult<()> {
     if ttl.is_zero() || ttl > MAX_LEASE_DURATION {

@@ -34,6 +34,27 @@ pub fn git_dir(fixture: &BareRemoteFixture) -> &Path {
     fixture.local.path()
 }
 
+pub fn install_capture(
+    fixture: &BareRemoteFixture,
+    objects: &Path,
+    refs: &str,
+    expected_refs: usize,
+) {
+    let pack_files: Vec<PathBuf> =
+        std::fs::read_dir(objects).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert_eq!(pack_files.len(), 2);
+    let destination = git_dir(fixture).join("objects/pack");
+    for path in pack_files {
+        std::fs::copy(&path, destination.join(path.file_name().unwrap())).unwrap();
+    }
+    let entries: Vec<(&str, &str)> =
+        refs.lines().map(|line| line.split_once(' ').unwrap()).collect();
+    assert_eq!(entries.len(), expected_refs);
+    for (name, target) in entries {
+        fixture.local.reference(name, Oid::from_str(target).unwrap(), true, REF_LOG).unwrap();
+    }
+}
+
 pub fn request(
     fixture: &BareRemoteFixture,
     tool: ForeignStackTool,

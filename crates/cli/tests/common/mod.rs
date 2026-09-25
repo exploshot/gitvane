@@ -156,3 +156,12 @@ pub fn close_and_wait(held: Held) -> Value {
     assert!(status.success(), "{status:?}");
     released
 }
+
+pub fn close_broken_and_wait(held: Held) -> Value {
+    let Held { mut child, stdin, mut stdout, .. } = held;
+    drop(stdin);
+    let failed = read_reply(&mut stdout);
+    let status = child.wait().unwrap_or_else(|error| panic!("wait broken gv lease take: {error}"));
+    assert!(!status.success(), "{status:?}");
+    failed
+}

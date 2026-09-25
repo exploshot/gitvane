@@ -1,6 +1,8 @@
 mod common;
 
-use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};
+use common::{
+    assert_failure, assert_success, close_and_wait, close_broken_and_wait, json_in, spawn_take,
+};
 use serde_json::Value;
 use std::path::Path;
 use std::process::Command;
@@ -88,6 +90,34 @@ fn break_an_unknown_lease_id_is_refused_as_not_found() {
     let (exit, reply) = json_in(&fixture.path, ["lease", "break", "not-a-real-lease-id"]);
     assert_eq!(exit, 3, "{reply}");
     assert_failure(&reply, "agent_lease_not_found", "not_found");
+}
+
+#[test]
+fn break_frees_worktree_while_original_holder_is_still_running() {
+    let fixture = common::repository();
+    let first = spawn_take(&fixture.path, "holder", "stuck");
+    assert_success(&first.reply, "lease.take", "lease");
+    let lease_id = first.reply["result"]["data"]["leaseId"].as_str().unwrap();
+    let first_fence = first.reply["result"]["data"]["fence"].as_u64().unwrap();
+    let (break_exit, broken) = json_in(&fixture.path, ["lease", "break", lease_id]);
+    assert_eq!(break_exit, 0, "{broken}");
+    assert_success(&broken, "lease.break", "lease");
+    assert_eq!(broken["result"]["data"]["state"], "broken");
+
+    let successor = spawn_take(&fixture.path, "second", "recovery");
+    assert_success(&successor.reply, "lease.take", "lease");
+    assert!(successor.reply["result"]["data"]["fence"].as_u64().unwrap() > first_fence);
+    let failed_release = close_broken_and_wait(first);
+    assert_eq!(failed_release["status"], "failure");
+    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    assert_success(&listed, "lease.list", "leases");
+    let leases = listed["result"]["data"].as_array().unwrap();
+    assert!(!leases.is_empty());
+    assert_eq!(leases.len(), 1);
+    assert_eq!(leases[0]["owner"], "second");
+    assert_eq!(leases[0]["state"], "active");
+    assert_success(&close_and_wait(successor), "lease.release", "lease");
 }
 
 #[test]

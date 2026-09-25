@@ -11,6 +11,7 @@ use shared_types::{
     StackMergeProviderHint, StackNavigationView, StackOperation, StackOperationId,
     StackOperationKind, StackOperationState, StackPreview, StackProviderProjection,
     StackReconciliation, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
+    StackStepAction, StackStepState,
 };
 
 use crate::stack_import_binding::{bind_import_hints, ImportProviderObservations};
@@ -99,6 +100,7 @@ const NON_UTF8_REPOSITORY_PATH: &str = "repository path is not valid UTF-8";
 const CLOCK_OPERATION: &str = "stack_restack_clock";
 const UNREPRESENTABLE_TIMESTAMP: &str = "current time does not fit in a stored timestamp";
 const STACK_RESTACK_WORKTREE_DIR_NAME: &str = "ngg-stack-restack";
+const LOCAL_BRANCH_REF_PREFIX: &str = "refs/heads/";
 const LIST_STACKS_COMMAND: &str = "list_stacks_for_repository";
 const GET_STACK_COMMAND: &str = "get_stack";
 const PREVIEW_STACK_RESTACK_COMMAND: &str = "preview_stack_restack";
@@ -217,6 +219,78 @@ fn load_operation_stack(
                 detail: format!("{command}: {STACK_NOT_FOUND}: {stack_id}"),
             })?;
     stack_with_import_to_dto(services, with_import)
+}
+
+fn persist_restacked_stack(
+    services: &StackServices,
+    store: &store::SqlStore,
+    workspace: &RestackWorkspace,
+    stack: &Stack,
+    operation: &StackOperation,
+) -> shared_errors::Result<()> {
+    if !matches!(operation.state, StackOperationState::Completed) {
+        return Ok(());
+    }
+    let mut stack = stack.clone();
+    let repository = git_engine::StackRepository::open(
+        &workspace.repo_path,
+        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+    )?;
+    let mut changed = BTreeSet::new();
+    for node in &mut stack.nodes {
+        let applied = operation.steps.iter().rev().find_map(|step| {
+            if step.branch_name != node.branch_name || step.state != StackStepState::Applied {
+                return None;
+            }
+            match &step.action {
+                StackStepAction::RefUpdate { ref_name, new_oid, .. } => Some((ref_name, new_oid)),
+                _ => None,
+            }
+        });
+        let Some((ref_name, new_oid)) = applied else { continue };
+        if ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) != Some(node.branch_name.as_str()) {
+            return Err(Error::Validation { reason: CONTINUE_STACK_RESTACK_COMMAND.to_string() });
+        }
+        let observed = repository.branch_tip(&node.branch_name)?;
+        if observed != *new_oid {
+            return Err(Error::Stack {
+                reason: shared_errors::StackRejection::ExpectedTipMismatch {
+                    branch_name: node.branch_name.clone(),
+                    expected_oid: new_oid.clone(),
+                    observed_oid: observed,
+                },
+            });
+        }
+        if node.tip_oid != *new_oid {
+            node.tip_oid.clone_from(new_oid);
+            changed.insert(node.branch_name.clone());
+        }
+    }
+    if changed.is_empty() {
+        return Ok(());
+    }
+    for edge in &mut stack.edges {
+        if changed.contains(&edge.child_branch) {
+            edge.fork_oid = repository.branch_tip(&edge.parent_branch)?;
+        }
+    }
+    git_engine::validate_stack(&stack, &repository)?;
+    let existing = block_on(
+        store.load_stack(stack.id.as_str().to_string(), workspace.repository_identity.clone()),
+    )?
+    .ok_or_else(|| Error::RecordNotFound {
+        table: store::STACK_TABLE,
+        detail: format!(
+            "{CONTINUE_STACK_RESTACK_COMMAND}: {STACK_NOT_FOUND}: {}",
+            stack.id.as_str()
+        ),
+    })?;
+    let record = stack_to_stored(services, &stack, existing.created_at_unix_ms, now_unix_ms()?)?;
+    match stack_import_record_for(services, &stack) {
+        Some(import) => block_on(store.import_stack(record, import))?,
+        None => block_on(store.write_stack(record))?,
+    }
+    Ok(())
 }
 
 struct StoredOperationsInFlight<'s> {
@@ -408,6 +482,7 @@ pub fn apply_stack_restack_impl(
             Err(error)
         }
         Ok(operation) => {
+            persist_restacked_stack(services, &store, &workspace, &stack, &operation)?;
             let stale_restore_points = stale_stack_restore_point_ids(
                 &store,
                 stack.id.as_str(),
@@ -463,6 +538,7 @@ pub fn continue_stack_restack_impl(
         &branch_name,
         journal.as_mut(),
     )?;
+    persist_restacked_stack(services, &store, &workspace, &stack, &outcome)?;
     let stale_restore_points =
         stale_stack_restore_point_ids(&store, stack.id.as_str(), &workspace.repository_identity)?;
     if !stale_restore_points.is_empty() {
@@ -512,6 +588,7 @@ pub fn skip_stack_restack_node_impl(
         &branch_name,
         journal.as_mut(),
     )?;
+    persist_restacked_stack(services, &store, &workspace, &stack, &outcome)?;
     let stale_restore_points =
         stale_stack_restore_point_ids(&store, stack.id.as_str(), &workspace.repository_identity)?;
     if !stale_restore_points.is_empty() {

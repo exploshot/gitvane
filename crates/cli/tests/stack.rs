@@ -287,6 +287,80 @@ async fn restack_conflict_returns_typed_failure_and_preserves_paused_operation()
     assert!(reply["message"].as_str().unwrap().contains(operations[0].id.as_str()));
 }
 
+#[tokio::test]
+async fn continue_resolved_conflict_updates_stack_show_and_list_to_the_git_ref() {
+    let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
+    let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+    let new_trunk_tip = advance_trunk(&stacked.fixture, &stacked.trunk_branch);
+    let (restack_exit, restack_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "restack", stacked.stack_id.as_str()],
+    );
+    assert_eq!(restack_exit, 5, "{restack_reply}");
+    assert_failure(&restack_reply, "stack_restack_conflict", "conflict");
+
+    let store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
+    let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
+        &gitvane_core::stack_commands::STACK_SERVICES,
+        &store,
+        identity,
+    )
+    .await
+    .unwrap();
+    assert_eq!(operations.len(), 1, "expected one paused operation: {operations:?}");
+    let shared_types::StackOperationState::Paused { pauses } = &operations[0].state else {
+        panic!("expected paused restack: {operations:?}");
+    };
+    assert_eq!(pauses.len(), 1, "expected one conflict pause: {pauses:?}");
+    let pause_path = Path::new(&pauses[0].worktree_path);
+    let pause_repo = git2::Repository::open(pause_path).unwrap();
+    std::fs::write(pause_path.join(common::TRACKED), "resolved\n").unwrap();
+    let mut index = pause_repo.index().unwrap();
+    index.add_path(Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    assert!(!index.has_conflicts());
+
+    let (continue_exit, continue_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "continue", operations[0].id.as_str(), stacked.node_branch.as_str()],
+    );
+    assert_eq!(continue_exit, 0, "{continue_reply}");
+    assert_success(&continue_reply, "stack.continue", "continue");
+    assert_eq!(continue_reply["result"]["data"]["state"]["kind"], "completed");
+
+    let actual_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+    assert_ne!(actual_tip, original_tip);
+    let resolved_commit = stacked.fixture.repo.find_commit(actual_tip).unwrap();
+    assert_eq!(resolved_commit.parent_id(0).unwrap(), new_trunk_tip);
+
+    let (show_exit, show_reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "show", stacked.stack_id.as_str()],
+    );
+    assert_eq!(show_exit, 0, "{show_reply}");
+    assert_success(&show_reply, "stack.show", "show");
+    let shown_nodes = show_reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(shown_nodes.len(), 1, "expected one stack node: {shown_nodes:?}");
+    assert_eq!(shown_nodes[0]["tipOid"], actual_tip.to_string());
+    let shown_edges = show_reply["result"]["data"]["edges"].as_array().unwrap();
+    assert_eq!(shown_edges.len(), 1, "expected one stack edge: {shown_edges:?}");
+    assert_eq!(shown_edges[0]["forkOid"], new_trunk_tip.to_string());
+
+    let (list_exit, list_reply) =
+        json_data(stacked.data_dir.path(), &stacked.fixture.path, &["stack", "list"]);
+    assert_eq!(list_exit, 0, "{list_reply}");
+    assert_success(&list_reply, "stack.list", "list");
+    let listed_stacks = list_reply["result"]["data"].as_array().unwrap();
+    assert_eq!(listed_stacks.len(), 1, "expected one stack: {listed_stacks:?}");
+    let listed_nodes = listed_stacks[0]["nodes"].as_array().unwrap();
+    assert_eq!(listed_nodes.len(), 1, "expected one listed node: {listed_nodes:?}");
+    assert_eq!(listed_nodes[0]["tipOid"], actual_tip.to_string());
+}
+
 #[test]
 fn empty_data_dir_env_var_is_refused_with_invalid_input() {
     let fixture = common::repository();

@@ -103,16 +103,37 @@ pub fn add_worktree(
     validate_branch_name(branch_name)?;
 
     let repo = open_repository(repo_path)?;
-    let target_path = resolve_worktree_path(&repo, worktree_path, ADD_OPERATION, false)?;
+    let target_path = resolve_add_worktree_path(&repo, worktree_path)?;
     let branch = find_or_create_branch(&repo, branch_name)?;
+    if target_path.is_dir() {
+        std::fs::remove_dir(&target_path)
+            .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
+    }
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
     let worktree = repo
         .worktree(name, &target_path, Some(&options))
         .map_err(|err| git_err(ADD_OPERATION, err))?;
-    ensure_worktree_within_repository(&repo, &worktree, ADD_OPERATION)?;
-
     worktree_state(&repo, &worktree)
+}
+
+pub fn add_worktree_from_start(
+    repo_path: &str,
+    name: &str,
+    worktree_path: &str,
+    branch_name: &str,
+    start_point: &str,
+) -> Result<WorktreeState, Error> {
+    let repo = open_repository(repo_path)?;
+    validate_worktree_name(name)?;
+    validate_branch_name(branch_name)?;
+    resolve_add_worktree_path(&repo, worktree_path)?;
+    let request = shared_types::BranchCreateRequest {
+        branch_name: branch_name.to_owned(),
+        start_point: start_point.to_owned(),
+    };
+    crate::checkout::create_branch(repo_path, &request)?;
+    add_worktree(repo_path, name, worktree_path, branch_name)
 }
 
 pub fn remove_worktree(repo_path: &str, worktree_path: &str) -> Result<WorktreeState, Error> {
@@ -536,19 +557,48 @@ fn resolve_worktree_path(
     validated_repo_path(repo, input).map_err(|err| invalid_worktree(operation, &err.to_string()))
 }
 
-fn ensure_worktree_within_repository(
-    repo: &Repository,
-    worktree: &GitWorktree,
-    operation: &'static str,
-) -> Result<(), Error> {
-    let root = canonicalize_path(&repository_workdir(repo)?, operation)?;
-    let target = canonicalize_path(worktree.path(), operation)?;
-
-    if !target.starts_with(&root) {
-        return Err(invalid_worktree(operation, "worktree path resolves outside the repository"));
+fn resolve_add_worktree_path(repo: &Repository, input: &str) -> Result<PathBuf, Error> {
+    let input_path = Path::new(input);
+    if input_path.as_os_str().is_empty() || input.contains('\0') {
+        return Err(invalid_worktree(ADD_OPERATION, "worktree path cannot be empty"));
     }
-
-    Ok(())
+    let root = canonicalize_path(&repository_workdir(repo)?, ADD_OPERATION)?;
+    let candidate =
+        if input_path.is_absolute() { input_path.to_path_buf() } else { root.join(input_path) };
+    let name = candidate
+        .file_name()
+        .ok_or_else(|| invalid_worktree(ADD_OPERATION, "worktree path must name a directory"))?;
+    let parent = candidate
+        .parent()
+        .ok_or_else(|| invalid_worktree(ADD_OPERATION, "worktree path has no parent"))?;
+    let target = canonicalize_path(parent, ADD_OPERATION)?.join(name);
+    let gitdir = if repo.is_worktree() {
+        let main = main_repository(repo)?;
+        canonicalize_path(main.path(), ADD_OPERATION)?
+    } else {
+        canonicalize_path(repo.path(), ADD_OPERATION)?
+    };
+    if target.starts_with(&gitdir) || target == root {
+        return Err(invalid_worktree(ADD_OPERATION, "worktree path targets repository metadata"));
+    }
+    match std::fs::symlink_metadata(&target) {
+        Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_dir() => {
+            Err(invalid_worktree(ADD_OPERATION, "worktree path is not an empty directory"))
+        }
+        Ok(_) => {
+            let mut entries = std::fs::read_dir(&target)
+                .map_err(|error| worktree_err(ADD_OPERATION, &error.to_string()))?;
+            if entries.next().is_some() {
+                return Err(invalid_worktree(
+                    ADD_OPERATION,
+                    "worktree path is not an empty directory",
+                ));
+            }
+            Ok(target)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(target),
+        Err(error) => Err(worktree_err(ADD_OPERATION, &error.to_string())),
+    }
 }
 
 fn main_repository(repo: &Repository) -> Result<Repository, Error> {

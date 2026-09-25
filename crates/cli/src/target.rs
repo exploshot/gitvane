@@ -268,6 +268,9 @@ impl Local {
             TransportOperation::Push { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
             }
+            TransportOperation::PushRefspec { request } => {
+                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
+            }
             TransportOperation::DeleteRemoteBranch { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
             }

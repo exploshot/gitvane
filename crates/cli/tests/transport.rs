@@ -247,3 +247,75 @@ fn daemon_host_credential_refusal_maps_to_typed_cli_json_and_exit() {
     assert_failure(&reply, "remote_host_credential_unavailable", "credential");
     assert_eq!(reply["message"], "Remote host credentials are unavailable");
 }
+
+#[test]
+fn push_refspec_publishes_source_to_distinct_destination() {
+    let fixture = common::repository();
+    let source = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "refspec-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let refspec = format!("{source}:release");
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec, "--set-upstream"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
+    assert_eq!(reply["result"]["data"]["branchName"], "release");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(fixture.head));
+    assert!(bare.find_reference(&format!("refs/heads/{source}")).is_err());
+    let branch = fixture.repo.find_branch(&source, git2::BranchType::Local).unwrap();
+    assert_eq!(branch.upstream().unwrap().get().name().unwrap(), "refs/remotes/origin/release");
+}
+
+#[test]
+fn push_refspec_refuses_stale_expected_oid_and_non_fast_forward() {
+    let fixture = common::repository();
+    let source = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "fenced-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let refspec = format!("{source}:release");
+    let seeded = json_in(&fixture.path, ["push", "origin", &refspec]);
+    assert_eq!(seeded.0, 0, "{}", seeded.1);
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let advanced = commit_in_bare(&bare, "release", fixture.head);
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["push", "origin", &refspec, "--expected-remote-oid", &fixture.head.to_string()],
+    );
+    assert_eq!(exit, 5, "{reply}");
+    assert_failure(&reply, "push_rejected", "conflict");
+    assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(advanced));
+    let (exit, reply) = json_in(&fixture.path, ["push", "origin", &refspec]);
+    assert_eq!(exit, 5, "{reply}");
+    assert_failure(&reply, "push_non_fast_forward", "conflict");
+    assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(advanced));
+}
+
+#[test]
+fn push_refspec_accepts_matching_expected_oid() {
+    let fixture = common::repository();
+    let source = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "matching-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let refspec = format!("{source}:release");
+    let seeded = json_in(&fixture.path, ["push", "origin", &refspec]);
+    assert_eq!(seeded.0, 0, "{}", seeded.1);
+    std::fs::write(fixture.path.join("second.txt"), "second\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("second.txt")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let next = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent])
+        .unwrap();
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["push", "origin", &refspec, "--expected-remote-oid", &fixture.head.to_string()],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(next));
+}

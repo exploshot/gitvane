@@ -24,6 +24,7 @@ mod local_pull_request;
 mod local_pull_request_merge;
 #[cfg(unix)]
 pub mod managed_review;
+mod merge;
 pub mod network_timeouts;
 mod patch;
 mod pull;
@@ -121,6 +122,7 @@ pub use local_pull_request_merge::{
     MAX_LOCAL_MERGE_TARGET_BRANCH_BYTES, MAX_LOCAL_MERGE_WORKTREES,
     MAX_LOCAL_MERGE_WORKTREE_STATUS_ENTRIES,
 };
+pub use merge::{abort_merge, continue_merge, start_merge, MergeOutcome, MergeStatus};
 pub use patch::{apply_patch, MAX_PATCH_BYTES};
 pub use pull::{pull_branch, pull_remote_name};
 pub use rebase::{
@@ -132,10 +134,10 @@ pub use remotes::{
     capture_remote_tracking_snapshot, delete_remote_branch, delete_remote_branch_with_checkpoint,
     fetch_missing_review_commits, fetch_remote, fetch_remote_with_checkpoint,
     list_remote_push_urls, list_remotes, missing_review_commits, push_branch,
-    push_branch_with_checkpoint, DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest,
-    FetchOutcome, FetchRequest, PushDecision, PushOutcome, PushRequest, RefUpdate, RemoteEntry,
-    RemotePushUrl, RemoteTrackingSnapshot, RemoteTrackingSnapshotOutcome, ReviewCommitFetch,
-    TransportCheckpointPhase,
+    push_branch_with_checkpoint, push_refspec_with_checkpoint, DeleteRemoteBranchOutcome,
+    DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision, PushOutcome,
+    PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry, RemotePushUrl, RemoteTrackingSnapshot,
+    RemoteTrackingSnapshotOutcome, ReviewCommitFetch, TransportCheckpointPhase,
 };
 pub use repository::repository_identity;
 pub use reset::{reset_branch, reset_hard_consequence};
@@ -169,8 +171,9 @@ pub use watch_paths::{
 pub use workdir_paths::{resolve_workdir_file, resolve_workdir_file_for_open, VerifiedWorkdirFile};
 pub use working_file::{read_working_file, save_working_file};
 pub use worktrees::{
-    add_worktree, get_worktree_state, list_worktrees, preview_worktree_removal_with_branch,
-    prune_worktrees, remove_worktree, remove_worktree_with_branch, set_worktree_lock,
+    add_worktree, add_worktree_from_start, get_worktree_state, list_worktrees,
+    preview_worktree_removal_with_branch, prune_worktrees, remove_worktree,
+    remove_worktree_with_branch, set_worktree_lock,
 };
 
 mod history_stream;

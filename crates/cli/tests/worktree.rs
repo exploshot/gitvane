@@ -191,3 +191,83 @@ fn worktree_remove_of_an_unregistered_path_is_a_worktree_failure() {
     assert_eq!(exit, 1);
     assert_failure(&reply, "worktree", "internal");
 }
+
+#[test]
+fn worktree_add_accepts_absolute_and_parent_relative_sibling_targets() {
+    let fixture = common::repository();
+    let absolute = fixture.temp.path().join("absolute-linked");
+    std::fs::create_dir(&absolute).unwrap();
+    let absolute_text = absolute.to_str().unwrap();
+    let (exit, added) =
+        json_in(&fixture.path, ["worktree", "add", absolute_text, "--branch", "absolute-linked"]);
+    assert_eq!(exit, 0, "{added}");
+    assert_success(&added, "worktree.add", "addWorktree");
+    assert_eq!(added["result"]["data"]["worktree"]["path"], absolute_text);
+    let (exit, added) = json_in(
+        &fixture.path,
+        ["worktree", "add", "../relative-linked", "--branch", "relative-linked"],
+    );
+    assert_eq!(exit, 0, "{added}");
+    assert_success(&added, "worktree.add", "addWorktree");
+    assert_eq!(
+        added["result"]["data"]["worktree"]["path"],
+        fixture.temp.path().join("relative-linked").to_str().unwrap()
+    );
+    let listed = fixture.repo.worktrees().unwrap();
+    let expected_population = [absolute, fixture.temp.path().join("relative-linked")]
+        .iter()
+        .filter(|path| path.exists())
+        .count();
+    assert!(expected_population >= 2);
+    assert_eq!(listed.len(), expected_population);
+}
+
+#[test]
+fn worktree_add_new_branch_from_revision_uses_that_commit() {
+    const ABBREVIATION_LENGTH: usize = 8;
+    let fixture = common::repository();
+    let tree = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree().unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let advanced = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "advance", &tree, &[&parent])
+        .unwrap();
+    assert_ne!(advanced, fixture.head);
+    let abbreviation = fixture.head.to_string();
+    let (exit, added) = json_in(
+        &fixture.path,
+        [
+            "worktree",
+            "add",
+            "../from-base",
+            "-b",
+            "from-base",
+            &abbreviation[..ABBREVIATION_LENGTH],
+        ],
+    );
+    assert_eq!(exit, 0, "{added}");
+    assert_success(&added, "worktree.add", "addWorktreeFromStart");
+    assert_eq!(added["result"]["data"]["worktree"]["headOid"], fixture.head.to_string());
+    assert_eq!(
+        fixture.repo.find_branch("from-base", git2::BranchType::Local).unwrap().get().target(),
+        Some(fixture.head)
+    );
+}
+
+#[test]
+fn worktree_add_rejects_nonempty_target_and_repository_gitdir() {
+    let fixture = common::repository();
+    let occupied = fixture.temp.path().join("occupied");
+    std::fs::create_dir(&occupied).unwrap();
+    std::fs::write(occupied.join("existing"), "keep").unwrap();
+    let (exit, _) = json_in(&fixture.path, ["worktree", "add", occupied.to_str().unwrap()]);
+    assert_ne!(exit, 0);
+    let gitdir_target = fixture.repo.path().join("nested");
+    let (exit, _) = json_in(&fixture.path, ["worktree", "add", gitdir_target.to_str().unwrap()]);
+    assert_ne!(exit, 0);
+    assert_eq!(std::fs::read_to_string(occupied.join("existing")).unwrap(), "keep");
+    let branch_population = fixture.repo.branches(Some(git2::BranchType::Local)).unwrap().count();
+    assert!(branch_population > 0);
+    assert!(fixture.repo.worktrees().unwrap().is_empty());
+}

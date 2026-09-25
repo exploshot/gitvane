@@ -138,3 +138,49 @@ fn human_table_lists_branches() {
     let text = String::from_utf8(human.stdout).unwrap();
     assert!(text.starts_with("Branches\nKIND"));
 }
+
+#[test]
+fn branch_create_accepts_unique_abbreviated_oid() {
+    const ABBREVIATION_LENGTH: usize = 8;
+    let fixture = common::repository();
+    let start = fixture.head.to_string();
+    let abbreviation = &start[..ABBREVIATION_LENGTH];
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "create", "from-short", "--start", abbreviation]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "branch.create", "createBranch");
+    let branch = fixture.repo.find_branch("from-short", BranchType::Local).unwrap();
+    assert_eq!(branch.get().target(), Some(fixture.head));
+}
+
+#[test]
+fn branch_create_refuses_ambiguous_abbreviated_oid() {
+    use std::collections::HashMap;
+    const ABBREVIATION_LENGTH: usize = 4;
+    const MAX_BLOBS: usize = 20_000;
+    let fixture = common::repository();
+    let mut prefixes = HashMap::new();
+    let mut ambiguous = None;
+    for number in 0..MAX_BLOBS {
+        let oid = fixture.repo.blob(number.to_string().as_bytes()).unwrap();
+        let full = oid.to_string();
+        let prefix = full[..ABBREVIATION_LENGTH].to_owned();
+        if let Some(previous) = prefixes.insert(prefix.clone(), oid) {
+            if previous != oid {
+                ambiguous = Some(prefix);
+                break;
+            }
+        }
+    }
+    assert!(prefixes.len() >= 2);
+    let abbreviation = ambiguous.expect("test fixture must contain an ambiguous abbreviation");
+    assert_eq!(
+        fixture.repo.revparse_single(&abbreviation).unwrap_err().code(),
+        git2::ErrorCode::Ambiguous
+    );
+    let (exit, reply) =
+        json_in(&fixture.path, ["branch", "create", "ambiguous", "--start", &abbreviation]);
+    assert_eq!(exit, 2, "{reply}");
+    assert_failure(&reply, "validation", "invalid_input");
+    assert!(fixture.repo.find_branch("ambiguous", BranchType::Local).is_err());
+}

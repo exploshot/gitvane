@@ -15,6 +15,7 @@ enum WireOperation {
     Fetch { request: FetchRequest },
     Pull { request: PullRequest },
     Push { request: PushRequest },
+    PushRefspec { request: git_engine::PushRefspecRequest },
     DeleteRemoteBranch { request: DeleteRemoteBranchRequest },
 }
 
@@ -41,6 +42,14 @@ fn validate(operation: &TransportOperation) -> Result<(), Error> {
             text_valid(&request.remote_name, MAX_NAME_BYTES)
                 && text_valid(&request.branch_name, MAX_NAME_BYTES)
         }
+        TransportOperation::PushRefspec { request } => {
+            text_valid(&request.remote_name, MAX_NAME_BYTES)
+                && text_valid(&request.source_branch, MAX_NAME_BYTES)
+                && text_valid(&request.destination_branch, MAX_NAME_BYTES)
+                && request.expected_remote_oid.as_ref().is_none_or(|oid| {
+                    oid.len() == OID_HEX_BYTES && oid.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+        }
     };
     if !valid {
         return Err(Error::Validation { reason: INVALID_REQUEST.to_owned() });
@@ -54,6 +63,9 @@ impl From<&TransportOperation> for WireOperation {
             TransportOperation::Fetch { request } => Self::Fetch { request: request.clone() },
             TransportOperation::Pull { request } => Self::Pull { request: request.clone() },
             TransportOperation::Push { request } => Self::Push { request: request.clone() },
+            TransportOperation::PushRefspec { request } => {
+                Self::PushRefspec { request: request.clone() }
+            }
             TransportOperation::DeleteRemoteBranch { request } => {
                 Self::DeleteRemoteBranch { request: request.clone() }
             }
@@ -74,6 +86,7 @@ impl<'de> Deserialize<'de> for TransportOperation {
             WireOperation::Fetch { request } => Self::Fetch { request },
             WireOperation::Pull { request } => Self::Pull { request },
             WireOperation::Push { request } => Self::Push { request },
+            WireOperation::PushRefspec { request } => Self::PushRefspec { request },
             WireOperation::DeleteRemoteBranch { request } => Self::DeleteRemoteBranch { request },
         };
         validate(&operation).map_err(serde::de::Error::custom)?;

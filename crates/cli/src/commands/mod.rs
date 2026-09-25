@@ -6,6 +6,7 @@ pub mod diff;
 pub mod graph;
 pub mod lease;
 pub mod log;
+pub mod merge;
 pub mod pr;
 pub mod rebase;
 pub mod remote;
@@ -51,6 +52,7 @@ const STASH_ABOUT: &str = "Inspect and manage stashes";
 const STAGE_ABOUT: &str = "Stage one or more paths";
 const UNSTAGE_ABOUT: &str = "Unstage one or more paths";
 const COMMIT_ABOUT: &str = "Create or amend a commit from the staged tree";
+const MERGE_ABOUT: &str = "Start, continue or abort a merge";
 const RESET_ABOUT: &str = "Reset a branch to a commit";
 const REVERT_ABOUT: &str = "Revert a commit onto HEAD";
 const REBASE_ABOUT: &str = "Plan, run and recover a rebase";
@@ -225,10 +227,19 @@ pub enum Command {
         set_upstream: bool,
         #[arg(long, requires = "expected_remote_oid")]
         delete: bool,
-        #[arg(long, requires = "delete", value_parser = crate::parse_text)]
+        #[arg(long, value_parser = crate::parse_text)]
         expected_remote_oid: Option<String>,
         #[command(flatten)]
         token: transport::TokenArgs,
+    },
+    #[command(about = MERGE_ABOUT)]
+    Merge {
+        #[arg(value_parser = crate::parse_text)]
+        revision: Option<String>,
+        #[arg(long)]
+        no_ff: bool,
+        #[arg(short = 'm', value_parser = crate::parse_text)]
+        message: Option<String>,
     },
     #[command(about = LEASE_ABOUT)]
     Lease {
@@ -308,6 +319,9 @@ async fn dispatch(
                 &token,
             )
             .await
+        }
+        Command::Merge { revision, no_ff, message } => {
+            merge::run(target, revision, no_ff, message).await
         }
         Command::Lease { command } => lease::run(command, target, global).await,
         Command::Stack { command } => stack::run(command, target).await,

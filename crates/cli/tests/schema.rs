@@ -18,4 +18,9 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
     let errors = reply["result"]["errorCodes"].as_array().unwrap();
     assert_eq!(errors.len(), shared_errors::ERROR_CODES.len());
     assert!(errors.len() >= 88);
+    let commands = reply["result"]["commands"].as_array().unwrap();
+    assert!(commands.len() > 0);
+    for expected in ["merge", "push", "branch.create", "worktree.add"] {
+        assert!(commands.iter().any(|name| name == expected));
+    }
 }

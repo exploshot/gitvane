@@ -14,14 +14,11 @@ use crate::{
 
 const LOCAL_PREFIX: &str = "refs/heads/";
 const REMOTE_PREFIX: &str = "refs/remotes/";
-const HEAD: &str = "HEAD";
-const OID_HEX_LENGTH: usize = 40;
 const CHECKOUT: &str = "checkout";
 const CHECKOUT_REFUSED: &str = "checkout_refused";
 const CREATE: &str = "create_branch";
 const DELETE: &str = "delete_branch";
 const INVALID_BRANCH: &str = "invalid local branch name";
-const INVALID_START: &str = "start point must be a commit OID or a reference name";
 const INVALID_REMOTE: &str = "remote-tracking branch must identify a concrete branch";
 const INVALID_STATE: &str =
     "branch mutation requires a repository without an operation in progress";
@@ -81,23 +78,9 @@ pub fn create_branch(repo_path: &str, request: &BranchCreateRequest) -> Result<(
     validate_branch_name(&request.branch_name)?;
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
-    let start = &request.start_point;
-    let commit =
-        if start.len() == OID_HEX_LENGTH && start.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            let oid = validated_oid(start)?;
-            repo.find_commit(oid).map_err(|err| git_err(CREATE, err))?
-        } else {
-            if start != HEAD
-                && !git2::Reference::is_valid_name(start)
-                && !Branch::name_is_valid(start).map_err(|err| git_err(CREATE, err))?
-            {
-                return Err(Error::Validation { reason: INVALID_START.into() });
-            }
-            repo.resolve_reference_from_short_name(start)
-                .map_err(|err| git_err(CREATE, err))?
-                .peel_to_commit()
-                .map_err(|err| git_err(CREATE, err))?
-        };
+    let start_oid = crate::revision::resolve_revision(repo_path, &request.start_point)?;
+    let oid = validated_oid(&start_oid)?;
+    let commit = repo.find_commit(oid).map_err(|err| git_err(CREATE, err))?;
     repo.branch(&request.branch_name, &commit, false).map_err(|err| git_err(CREATE, err))?;
     Ok(())
 }

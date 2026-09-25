@@ -25,6 +25,8 @@ const UNLOCK_COMMAND: &str = "worktree.unlock";
 const PATH_HAS_NO_NAME: &str = "worktree path has no final path component to derive a name from";
 const NO_BRANCH_TO_REMOVE: &str = "worktree has no branch recorded to remove alongside it";
 const WORKTREE_NOT_FOUND: &str = "no worktree matches the requested path";
+const DEFAULT_START: &str = "HEAD";
+const BRANCH_OPTIONS_CONFLICT: &str = "worktree branch options conflict";
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum WorktreeCommand {
@@ -36,6 +38,10 @@ pub enum WorktreeCommand {
         path: String,
         #[arg(long, value_parser = crate::parse_text)]
         branch: Option<String>,
+        #[arg(short = 'b', value_parser = crate::parse_text, conflicts_with = "branch")]
+        new_branch: Option<String>,
+        #[arg(value_parser = crate::parse_text, requires = "new_branch")]
+        start: Option<String>,
         #[arg(long, value_parser = crate::parse_text)]
         name: Option<String>,
     },
@@ -65,7 +71,9 @@ pub enum WorktreeCommand {
 pub async fn run(command: WorktreeCommand, target: &Target) -> Result<Output, Failure> {
     match command {
         WorktreeCommand::List => list(target).await,
-        WorktreeCommand::Add { path, branch, name } => add(target, path, branch, name).await,
+        WorktreeCommand::Add { path, branch, new_branch, start, name } => {
+            add(target, path, branch, new_branch, start, name).await
+        }
         WorktreeCommand::Remove { path, with_branch } => remove(target, path, with_branch).await,
         WorktreeCommand::Prune => prune(target).await,
         WorktreeCommand::Lock { path, reason } => lock(target, path, reason).await,
@@ -85,21 +93,37 @@ async fn add(
     target: &Target,
     path: String,
     branch: Option<String>,
+    new_branch: Option<String>,
+    start: Option<String>,
     name: Option<String>,
 ) -> Result<Output, Failure> {
     let name = match name {
         Some(name) => name,
         None => derive_name(&path)?,
     };
-    let branch_name = match branch {
-        Some(branch) => branch,
-        None => name.clone(),
+    let branch_name = match (&branch, &new_branch) {
+        (Some(branch), None) | (None, Some(branch)) => branch.clone(),
+        (None, None) => name.clone(),
+        (Some(_), Some(_)) => {
+            return Err(Error::Validation { reason: BRANCH_OPTIONS_CONFLICT.to_owned() }.into());
+        }
     };
-    let result = target
-        .mutate(MutationOperation::AddWorktree { name, worktree_path: path, branch_name })
-        .await?;
-    let MutationResult::AddWorktree(state) = &result else {
-        return Err(result_mismatch(ADD_COMMAND));
+    let operation = match new_branch {
+        Some(_) => MutationOperation::AddWorktreeFromStart {
+            name,
+            worktree_path: path,
+            branch_name,
+            start_point: match start {
+                Some(start) => start,
+                None => DEFAULT_START.to_owned(),
+            },
+        },
+        None => MutationOperation::AddWorktree { name, worktree_path: path, branch_name },
+    };
+    let result = target.mutate(operation).await?;
+    let state = match &result {
+        MutationResult::AddWorktree(state) | MutationResult::AddWorktreeFromStart(state) => state,
+        _ => return Err(result_mismatch(ADD_COMMAND)),
     };
     Output::new(ADD_COMMAND, &result, views::worktree_state(state))
 }

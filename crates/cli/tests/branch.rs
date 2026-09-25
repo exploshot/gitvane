@@ -198,6 +198,59 @@ fn human_table_lists_branches() {
 }
 
 #[test]
+fn human_branch_list_reports_ahead_and_behind_counts() {
+    let fixture = common::repository();
+    let repo = &fixture.repo;
+    repo.remote("origin", "https://example.invalid/origin.git").unwrap();
+    repo.reference("refs/remotes/origin/main", fixture.head, false, "test remote branch").unwrap();
+    let base = repo.find_commit(fixture.head).unwrap();
+    let tree = base.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let mut branch = repo.branch("ab-repro", &base, false).unwrap();
+    branch.set_upstream(Some("origin/main")).unwrap();
+    let first = repo
+        .commit(Some("refs/heads/ab-repro"), &signature, &signature, "local one", &tree, &[&base])
+        .unwrap();
+    let first = repo.find_commit(first).unwrap();
+    repo.commit(Some("refs/heads/ab-repro"), &signature, &signature, "local two", &tree, &[&first])
+        .unwrap();
+    repo.commit(
+        Some("refs/remotes/origin/main"),
+        &signature,
+        &signature,
+        "remote one",
+        &tree,
+        &[&base],
+    )
+    .unwrap();
+
+    let expected_population = repo.branches(None).unwrap().count();
+    assert!(expected_population >= 3);
+    let (exit, reply) = json_in(&fixture.path, ["branch", "list"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "branch.list", "branches");
+    let branches = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(branches.len(), expected_population);
+    let tracked = branches.iter().find(|branch| branch["name"] == "ab-repro").unwrap();
+    assert_eq!(tracked["ahead"], 2);
+    assert_eq!(tracked["behind"], 1);
+
+    let human = gv_in(&fixture.path, ["branch", "list"]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let text = String::from_utf8(human.stdout).unwrap();
+    let headers: Vec<_> = text.lines().nth(1).unwrap().split_whitespace().collect();
+    assert_eq!(headers, ["KIND", "NAME", "TARGET", "UPSTREAM", "AHEAD", "BEHIND"]);
+    let rows: Vec<_> =
+        text.lines().skip(2).map(|line| line.split_whitespace().collect::<Vec<_>>()).collect();
+    assert_eq!(rows.len(), expected_population);
+    assert!(rows.iter().all(|row| row.len() == headers.len()));
+    let tracked_row = rows.iter().find(|row| row[1] == "ab-repro").unwrap();
+    assert_eq!(tracked_row[3], "origin/main");
+    assert_eq!(tracked_row[4], tracked["ahead"].as_u64().unwrap().to_string());
+    assert_eq!(tracked_row[5], tracked["behind"].as_u64().unwrap().to_string());
+}
+
+#[test]
 fn branch_create_accepts_unique_abbreviated_oid() {
     const ABBREVIATION_LENGTH: usize = 8;
     let fixture = common::repository();

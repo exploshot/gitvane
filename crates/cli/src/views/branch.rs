@@ -2,7 +2,7 @@ use super::{render_table, sanitize};
 use shared_types::{BranchRef, RefKind};
 
 const TITLE: &str = "Branches";
-const HEADERS: [&str; 4] = ["KIND", "NAME", "TARGET", "UPSTREAM"];
+const HEADERS: [&str; 6] = ["KIND", "NAME", "TARGET", "UPSTREAM", "AHEAD", "BEHIND"];
 const EMPTY: &str = "Branches\nNo branches.\n";
 const NO_UPSTREAM: &str = "-";
 const LOCAL: &str = "local";
@@ -22,7 +22,7 @@ pub fn render(branches: &[BranchRef]) -> String {
     render_table(TITLE, HEADERS, rows)
 }
 
-fn row(branch: &BranchRef) -> [String; 4] {
+fn row(branch: &BranchRef) -> [String; 6] {
     let kind = match branch.kind {
         RefKind::LocalBranch => LOCAL,
         RefKind::RemoteBranch => REMOTE,
@@ -36,7 +36,14 @@ fn row(branch: &BranchRef) -> [String; 4] {
         Some(upstream) => upstream.as_str(),
         None => NO_UPSTREAM,
     };
-    [kind.to_owned(), sanitize(&name), sanitize(&branch.target_sha), sanitize(upstream)]
+    [
+        kind.to_owned(),
+        sanitize(&name),
+        sanitize(&branch.target_sha),
+        sanitize(upstream),
+        branch.ahead.to_string(),
+        branch.behind.to_string(),
+    ]
 }
 
 fn kind_rank(kind: RefKind) -> u8 {

@@ -212,6 +212,7 @@ fn lock_then_unlock_round_trips_the_worktree_lock_state() {
     )
     .expect("worktree must lock");
     assert!(locked.worktree.locked, "engine state must report the worktree as locked");
+    assert_eq!(locked.worktree.lock_reason, None);
     assert_eq!(locked.worktree.path, worktree_path);
     assert!(stored_lock_reason(&fixture).is_some(), "libgit2 must report the worktree as locked");
 
@@ -221,6 +222,7 @@ fn lock_then_unlock_round_trips_the_worktree_lock_state() {
     )
     .expect("worktree must unlock");
     assert!(!unlocked.worktree.locked, "engine state must report the worktree as unlocked");
+    assert_eq!(unlocked.worktree.lock_reason, None);
     assert!(stored_lock_reason(&fixture).is_none(), "libgit2 must report the worktree as unlocked");
 }
 
@@ -238,6 +240,17 @@ fn lock_reason_is_persisted_and_read_back() {
 
     let stored = stored_lock_reason(&fixture).expect("lock reason must be stored");
     assert_eq!(stored.trim(), LOCK_REASON, "stored lock reason must match the request");
+    assert_eq!(locked.worktree.lock_reason.as_deref(), Some(stored.as_str()));
+
+    let listed = git_engine::list_worktrees(repo_path(&fixture)).expect("worktrees must list");
+    assert_population(listed.len(), EXPECTED_WORKTREE_COUNT_AFTER_ADD, "listed worktrees");
+    let linked = listed
+        .iter()
+        .find(|worktree| worktree.path == worktree_path)
+        .expect("locked worktree must be listed");
+    assert!(linked.locked);
+    assert_eq!(linked.lock_reason.as_deref(), Some(stored.as_str()));
+    assert_eq!(listed[0].lock_reason, None);
 }
 
 #[test]

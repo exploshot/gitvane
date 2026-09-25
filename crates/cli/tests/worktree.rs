@@ -169,17 +169,58 @@ fn worktree_lock_and_unlock_round_trip_through_git2_lock_state() {
     assert_eq!(exit, 0);
     assert_success(&reply, "worktree.lock", "worktreeLock");
     assert_eq!(reply["result"]["data"]["worktree"]["locked"], true);
+    assert_eq!(reply["result"]["data"]["worktree"]["lockReason"], "maintenance");
     let repo = git2::Repository::open(&fixture.path).unwrap();
     let worktree = repo.find_worktree("wt-lock").unwrap();
     assert!(matches!(worktree.is_locked().unwrap(), git2::WorktreeLockStatus::Locked(_)));
+
+    let expected_population = repo.worktrees().unwrap().len() + 1;
+    assert!(expected_population > 1);
+    let (exit, listed) = json_in(&fixture.path, ["worktree", "list"]);
+    assert_eq!(exit, 0);
+    assert_success(&listed, "worktree.list", "worktrees");
+    let rows = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(rows.len(), expected_population);
+    let linked = rows.iter().find(|row| row["path"] == path).unwrap();
+    assert_eq!(linked["locked"], true);
+    assert_eq!(linked["lockReason"], "maintenance");
+    let human = gv_in(&fixture.path, ["worktree", "list"]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    assert!(String::from_utf8(human.stdout).unwrap().contains("locked: maintenance"));
 
     let (exit, reply) = json_in(&fixture.path, ["worktree", "unlock", &path]);
     assert_eq!(exit, 0);
     assert_success(&reply, "worktree.unlock", "worktreeLock");
     assert_eq!(reply["result"]["data"]["worktree"]["locked"], false);
+    assert!(reply["result"]["data"]["worktree"]["lockReason"].is_null());
     let repo = git2::Repository::open(&fixture.path).unwrap();
     let worktree = repo.find_worktree("wt-lock").unwrap();
     assert_eq!(worktree.is_locked().unwrap(), git2::WorktreeLockStatus::Unlocked);
+}
+
+#[test]
+fn worktree_list_strips_control_characters_from_untrusted_lock_reason_in_human_output() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-untrusted-lock"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap();
+    let repo = git2::Repository::open(&fixture.path).unwrap();
+    repo.find_worktree("wt-untrusted-lock").unwrap().lock(Some("review\n\u{001b}hold")).unwrap();
+
+    let expected_population = repo.worktrees().unwrap().len() + 1;
+    assert!(expected_population > 1);
+    let (exit, listed) = json_in(&fixture.path, ["worktree", "list"]);
+    assert_eq!(exit, 0);
+    let rows = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(rows.len(), expected_population);
+    let linked = rows.iter().find(|row| row["path"] == path).unwrap();
+    assert_eq!(linked["lockReason"], "review\n\u{001b}hold");
+
+    let human = gv_in(&fixture.path, ["worktree", "list"]);
+    assert!(human.status.success(), "{}", String::from_utf8_lossy(&human.stderr));
+    let human = String::from_utf8(human.stdout).unwrap();
+    assert!(human.contains("locked: reviewhold"));
+    assert!(!human.contains('\u{001b}'));
+    assert_eq!(human.lines().count(), expected_population + 2);
 }
 
 #[test]

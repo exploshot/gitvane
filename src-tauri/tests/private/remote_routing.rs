@@ -397,6 +397,7 @@ fn worktree() -> Worktree {
         branch_name: Some(BRANCH.to_owned()),
         head_oid: Some(COMMIT_SHA.to_owned()),
         locked: false,
+        lock_reason: None,
         prunable: false,
     }
 }

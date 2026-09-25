@@ -13,14 +13,68 @@ use std::path::{Path, PathBuf};
 use workspace_runtime::transport::TransportResult;
 
 #[cfg(unix)]
+static CREDENTIAL_ENV_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+#[cfg(unix)]
+struct CredentialEnvironment {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    previous: Vec<(&'static str, Option<std::ffi::OsString>)>,
+}
+
+#[cfg(unix)]
+impl CredentialEnvironment {
+    fn new(directory: &Path) -> Self {
+        const KEYS: [&str; 7] = [
+            "GIT_CONFIG_GLOBAL",
+            "GIT_CONFIG_SYSTEM",
+            "GIT_CONFIG_NOSYSTEM",
+            "GIT_ASKPASS",
+            "SSH_ASKPASS",
+            "GIT_TERMINAL_PROMPT",
+            "HOME",
+        ];
+        let lock = CREDENTIAL_ENV_LOCK.lock().unwrap();
+        let previous = KEYS.iter().map(|key| (*key, std::env::var_os(key))).collect();
+        let home = directory.join("home");
+        std::fs::create_dir(&home).unwrap();
+        let global = directory.join("global.gitconfig");
+        std::fs::write(&global, "").unwrap();
+        std::env::set_var("GIT_CONFIG_GLOBAL", global);
+        std::env::set_var("GIT_CONFIG_NOSYSTEM", "1");
+        std::env::set_var("GIT_TERMINAL_PROMPT", "0");
+        std::env::set_var("HOME", home);
+        std::env::remove_var("GIT_CONFIG_SYSTEM");
+        std::env::remove_var("GIT_ASKPASS");
+        std::env::remove_var("SSH_ASKPASS");
+        Self { _lock: lock, previous }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for CredentialEnvironment {
+    fn drop(&mut self) {
+        for (key, value) in &self.previous {
+            match value {
+                Some(value) => std::env::set_var(*key, value),
+                None => std::env::remove_var(*key),
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
 fn credential_source_fixture(
     script_body: &str,
-) -> (tempfile::TempDir, std::sync::Arc<providers::git_config_credentials::GitConfigCredentialSource>)
-{
+) -> (
+    tempfile::TempDir,
+    CredentialEnvironment,
+    std::sync::Arc<providers::git_config_credentials::GitConfigCredentialSource>,
+) {
     use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
 
     let temp = tempfile::tempdir().unwrap();
+    let environment = CredentialEnvironment::new(temp.path());
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = temp.path().join("helper.sh");
     std::fs::write(&script, script_body).unwrap();
@@ -28,11 +82,13 @@ fn credential_source_fixture(
     let mut config =
         std::fs::OpenOptions::new().append(true).open(repository.path().join("config")).unwrap();
     writeln!(config, "[credential]\n\thelper =\n\thelper = !{}", script.display()).unwrap();
-    let source =
-        std::sync::Arc::new(providers::git_config_credentials::GitConfigCredentialSource::new(
+    let source = std::sync::Arc::new(
+        providers::git_config_credentials::GitConfigCredentialSource::with_interaction(
             repository.workdir().unwrap().to_path_buf(),
-        ));
-    (temp, source)
+            false,
+        ),
+    );
+    (temp, environment, source)
 }
 
 #[cfg(unix)]
@@ -58,7 +114,7 @@ async fn local_auth_failure_erases_helper_credential_without_masking_error() {
     use git_engine::CredentialSource;
 
     let script = "#!/bin/sh\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword=secret\\n'; elif [ \"$1\" = erase ]; then echo erase >> ../erased; sleep 6; fi\n";
-    let (temp, source) = credential_source_fixture(script);
+    let (temp, _environment, source) = credential_source_fixture(script);
     assert!(matches!(
         source.credential(&fixture_credential_request()).unwrap(),
         git_engine::GitCredential::UserPassPlaintext { .. }
@@ -93,7 +149,7 @@ async fn local_success_retains_store_warning_in_transport_response() {
     use git_engine::CredentialSource;
 
     let script = "#!/bin/sh\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword=secret\\n'; elif [ \"$1\" = store ]; then sleep 6; fi\n";
-    let (_temp, source) = credential_source_fixture(script);
+    let (_temp, _environment, source) = credential_source_fixture(script);
     assert!(matches!(
         source.credential(&fixture_credential_request()).unwrap(),
         git_engine::GitCredential::UserPassPlaintext { .. }

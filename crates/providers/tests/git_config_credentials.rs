@@ -107,7 +107,10 @@ fn configured_helper_fills_and_receives_approve_and_reject() {
     configure_helper(&repository, &script);
     let population = [true, false];
     for authenticated in population {
-        let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+        let source = GitConfigCredentialSource::with_interaction(
+            repository.workdir().unwrap().to_path_buf(),
+            false,
+        );
         let credential = source.credential(&request()).unwrap();
         assert!(
             matches!(credential, GitCredential::UserPassPlaintext { username, .. } if username == "fixture-user")
@@ -133,7 +136,10 @@ fn helper_with_mismatched_host_is_refused_without_disclosing_secret() {
         ),
     );
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     let error = match source.credential(&request()) {
         Ok(_) => panic!("mismatched host credential was accepted"),
         Err(error) => error,
@@ -148,7 +154,10 @@ fn noninteractive_missing_credential_returns_promptly_with_typed_error() {
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(temp.path(), "#!/bin/sh\nexit 0\n");
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     let started = Instant::now();
     let error = match source.credential(&request()) {
         Ok(_) => panic!("missing credential was accepted"),
@@ -166,7 +175,10 @@ fn incomplete_fill_is_a_missing_credential() {
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(temp.path(), "#!/bin/sh\nprintf 'username=fixture-user\\n'\n");
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     let error = match source.credential(&request()) {
         Ok(_) => panic!("incomplete credential was accepted"),
         Err(error) => error,
@@ -185,7 +197,10 @@ fn noninteractive_fill_honors_askpass_with_terminal_prompts_disabled() {
     );
     std::env::set_var("GIT_ASKPASS", script);
     std::env::set_var("GIT_TERMINAL_PROMPT", "1");
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     assert!(
         matches!(source.credential(&request()).unwrap(), GitCredential::UserPassPlaintext { username, .. } if username == "fixture-user")
     );
@@ -198,8 +213,9 @@ fn cancelled_operation_terminates_noninteractive_fill() {
     let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
     let script = helper_script(temp.path(), "#!/bin/sh\nsleep 30\n");
     configure_helper(&repository, &script);
-    let source = std::sync::Arc::new(GitConfigCredentialSource::new(
+    let source = std::sync::Arc::new(GitConfigCredentialSource::with_interaction(
         repository.workdir().unwrap().to_path_buf(),
+        false,
     ));
     let guard = source.operation_guard();
     let worker_source = std::sync::Arc::clone(&source);
@@ -226,13 +242,16 @@ fn helper_attributes_and_long_password_are_returned_to_store() {
         ),
     );
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     assert!(matches!(
         source.credential(&request()).unwrap(),
         GitCredential::UserPassPlaintext { .. }
     ));
     source.authenticated();
-    assert!(source.warning().is_none());
+    assert!(source.take_warning().is_none());
     let data = std::fs::read_to_string(stored).unwrap();
     assert!(data.contains("password_expiry_utc=4102444800"));
     assert!(data.contains("oauth_refresh_token=refresh-canary"));
@@ -253,7 +272,10 @@ fn two_connection_push_reuses_one_fill_and_approves_once() {
         ),
     );
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     let push_request = CredentialRequest::for_remote_url(
         REMOTE_URL,
         None,
@@ -265,6 +287,7 @@ fn two_connection_push_reuses_one_fill_and_approves_once() {
         source.credential(&push_request).unwrap(),
         GitCredential::UserPassPlaintext { .. }
     ));
+    source.authenticated();
     assert!(matches!(
         source.credential(&push_request).unwrap(),
         GitCredential::UserPassPlaintext { .. }
@@ -277,7 +300,7 @@ fn two_connection_push_reuses_one_fill_and_approves_once() {
     source.authenticated();
     let actions = std::fs::read_to_string(log).unwrap();
     let observed: Vec<_> = actions.lines().collect();
-    assert!(observed.len() >= 1);
+    assert!(!observed.is_empty());
     assert_eq!(observed, ["get", "store"]);
 }
 
@@ -295,13 +318,46 @@ fn two_connection_rejection_erases_once_without_refill() {
         ),
     );
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     assert!(matches!(
         source.credential(&request()).unwrap(),
         GitCredential::UserPassPlaintext { .. }
     ));
     source.finish(false).unwrap();
     assert_eq!(std::fs::read_to_string(log).unwrap().lines().collect::<Vec<_>>(), ["get", "erase"]);
+}
+
+#[test]
+fn repeated_callback_rejects_cached_credential() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = TestEnvironment::new(temp.path());
+    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
+    let log = temp.path().join("actions");
+    let script = helper_script(
+        temp.path(),
+        &format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{}'\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword={SECRET}\\n'; fi\n",
+            log.display()
+        ),
+    );
+    configure_helper(&repository, &script);
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
+    assert!(matches!(
+        source.credential(&request()).unwrap(),
+        GitCredential::UserPassPlaintext { .. }
+    ));
+    assert!(matches!(
+        source.credential(&request()),
+        Err(shared_errors::Error::Authentication { .. })
+    ));
+    let actions = std::fs::read_to_string(log).unwrap();
+    assert_eq!(actions.lines().collect::<Vec<_>>(), ["get", "erase"]);
 }
 
 #[test]
@@ -316,13 +372,43 @@ fn store_failure_is_a_warning_after_authentication() {
         ),
     );
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     assert!(matches!(
         source.credential(&request()).unwrap(),
         GitCredential::UserPassPlaintext { .. }
     ));
     source.authenticated();
-    assert!(source.warning().is_some());
+    assert!(source.take_warning().is_some());
+}
+
+#[test]
+fn interactive_store_waits_for_helper_completion() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = TestEnvironment::new(temp.path());
+    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
+    let stored = temp.path().join("stored");
+    let script = helper_script(
+        temp.path(),
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword={SECRET}\\n'; else sleep 6; cat > '{}'; fi\n",
+            stored.display()
+        ),
+    );
+    configure_helper(&repository, &script);
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        true,
+    );
+    assert!(matches!(
+        source.credential(&request()).unwrap(),
+        GitCredential::UserPassPlaintext { .. }
+    ));
+    source.authenticated();
+    assert!(source.take_warning().is_none());
+    assert!(std::fs::read_to_string(stored).unwrap().contains(SECRET));
 }
 
 #[test]
@@ -335,7 +421,10 @@ fn helper_username_must_match_url_username() {
         &format!("#!/bin/sh\nprintf 'username=other-user\\npassword={SECRET}\\n'\n"),
     );
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     let request = CredentialRequest::for_remote_url(
         "https://expected-user@example.test/repository.git",
         Some("expected-user"),
@@ -363,7 +452,10 @@ fn helper_non_default_port_must_match_authority() {
         ),
     );
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     let request = CredentialRequest::for_remote_url(
         "https://example.test:8443/repository.git",
         None,
@@ -389,7 +481,10 @@ fn helper_output_cap_terminates_an_oversized_fill() {
         &format!("#!/bin/sh\nprintf 'username=fixture-user\\npassword={long_password}\\n'\n"),
     );
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     let error = match source.credential(&request()) {
         Ok(_) => panic!("oversized helper output was accepted"),
         Err(error) => error,
@@ -407,7 +502,10 @@ fn fill_can_exceed_the_store_timeout() {
         &format!("#!/bin/sh\nsleep 6\nprintf 'username=fixture-user\\npassword={SECRET}\\n'\n"),
     );
     configure_helper(&repository, &script);
-    let source = GitConfigCredentialSource::new(repository.workdir().unwrap().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(
+        repository.workdir().unwrap().to_path_buf(),
+        false,
+    );
     assert!(matches!(
         source.credential(&request()).unwrap(),
         GitCredential::UserPassPlaintext { .. }
@@ -418,7 +516,7 @@ fn fill_can_exceed_the_store_timeout() {
 fn ssh_remote_uses_the_agent_before_private_keys() {
     let temp = tempfile::tempdir().unwrap();
     let _environment = TestEnvironment::new(temp.path());
-    let source = GitConfigCredentialSource::new(temp.path().to_path_buf());
+    let source = GitConfigCredentialSource::with_interaction(temp.path().to_path_buf(), false);
     let request = CredentialRequest::for_remote_url(
         "ssh://git@example.test/repository.git",
         Some("git"),

@@ -30,6 +30,7 @@ const MAX_HELPER_OUTPUT_BYTES: u64 = 64 * 1024;
 const MAX_HELPER_INPUT_BYTES: usize = MAX_HELPER_OUTPUT_BYTES as usize + 1;
 const HTTPS_DEFAULT_PORT: u16 = 443;
 const STORE_TIMEOUT: Duration = Duration::from_secs(5);
+const NONINTERACTIVE_FILL_TIMEOUT: Duration = Duration::from_secs(120);
 const HELPER_POLL: Duration = Duration::from_millis(10);
 const HELPER_OUTPUT_WAIT: Duration = Duration::from_millis(100);
 const HELPER_INVALID: &str = "git credential helper returned an invalid credential";
@@ -43,6 +44,8 @@ const HELPER_CANCELLED: &str = "git credential operation was cancelled";
 const GIT_TERMINAL_PROMPT_ENV: &str = "GIT_TERMINAL_PROMPT";
 const TERMINAL_PROMPT_DISABLED: &str = "0";
 const GIT_MISSING_CREDENTIAL_EXIT: i32 = 128;
+#[cfg(unix)]
+const CONTROLLING_TERMINAL: &str = "/dev/tty";
 const SSH_USER_ENV: &str = "USER";
 const HOME_ENV: &str = "HOME";
 const SSH_DIRECTORY: &str = ".ssh";
@@ -72,6 +75,7 @@ pub struct GitConfigCredentialSource {
     repository: PathBuf,
     filled: Mutex<Option<FilledCredential>>,
     cached: Mutex<HashMap<String, GitCredential>>,
+    pending: Mutex<Option<String>>,
     ssh_attempts: Mutex<usize>,
     warning: Mutex<Option<String>>,
     interactive: bool,
@@ -87,15 +91,12 @@ impl Drop for CredentialOperationGuard {
 }
 
 impl GitConfigCredentialSource {
-    pub fn new(repository: PathBuf) -> Self {
-        Self::with_interaction(repository, false)
-    }
-
     pub fn with_interaction(repository: PathBuf, interactive: bool) -> Self {
         Self {
             repository,
             filled: Mutex::new(None),
             cached: Mutex::new(HashMap::new()),
+            pending: Mutex::new(None),
             ssh_attempts: Mutex::new(0),
             warning: Mutex::new(None),
             interactive,
@@ -108,6 +109,10 @@ impl GitConfigCredentialSource {
     }
 
     pub fn finish(&self, authenticated: bool) -> Result<()> {
+        if !authenticated {
+            self.cached.lock().map_err(|_| state_error())?.clear();
+            *self.pending.lock().map_err(|_| state_error())? = None;
+        }
         let filled = self.filled.lock().map_err(|_| state_error())?.take();
         let Some(filled) = filled else {
             return Ok(());
@@ -119,7 +124,7 @@ impl GitConfigCredentialSource {
             &self.repository,
             action,
             &input,
-            Some(STORE_TIMEOUT),
+            if self.interactive { None } else { Some(STORE_TIMEOUT) },
             self.interactive,
             &self.cancelled,
         );
@@ -128,13 +133,6 @@ impl GitConfigCredentialSource {
             output.fill(0);
         }
         Ok(())
-    }
-
-    pub fn warning(&self) -> Option<String> {
-        match self.warning.lock() {
-            Ok(warning) => warning.clone(),
-            Err(poisoned) => poisoned.into_inner().clone(),
-        }
     }
 
     pub fn take_warning(&self) -> Option<String> {
@@ -157,7 +155,7 @@ impl GitConfigCredentialSource {
             &self.repository,
             FILL_ACTION,
             &input,
-            None,
+            if self.interactive { None } else { Some(NONINTERACTIVE_FILL_TIMEOUT) },
             self.interactive,
             &self.cancelled,
         );
@@ -204,6 +202,10 @@ impl GitConfigCredentialSource {
 
 impl CredentialSource for GitConfigCredentialSource {
     fn authenticated(&self) {
+        match self.pending.lock() {
+            Ok(mut pending) => *pending = None,
+            Err(poisoned) => *poisoned.into_inner() = None,
+        }
         if let Err(error) = self.finish(true) {
             self.record_warning(error);
         }
@@ -223,7 +225,22 @@ impl CredentialSource for GitConfigCredentialSource {
             return Err(missing(request));
         }
         let mut cached = self.cached.lock().map_err(|_| state_error())?;
+        let mut pending = self.pending.lock().map_err(|_| state_error())?;
+        if pending.as_deref() == Some(request.url()) {
+            *pending = None;
+            cached.remove(request.url());
+            drop(pending);
+            drop(cached);
+            if let Err(error) = self.finish(false) {
+                self.record_warning(error);
+            }
+            return Err(Error::Authentication {
+                host: request.remote().host().to_owned(),
+                username: request.username_from_url().map(str::to_owned),
+            });
+        }
         if let Some(credential) = cached.get(request.url()) {
+            *pending = Some(request.url().to_owned());
             return Ok(credential.clone());
         }
         let credential =
@@ -235,6 +252,7 @@ impl CredentialSource for GitConfigCredentialSource {
                 Err(error) => return Err(error),
             };
         cached.insert(request.url().to_owned(), credential.clone());
+        *pending = Some(request.url().to_owned());
         Ok(credential)
     }
 }
@@ -329,9 +347,13 @@ fn run_helper(
         command.stderr(Stdio::null()).env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED);
     }
     #[cfg(unix)]
-    if !interactive {
+    let isolated_group = std::fs::File::open(CONTROLLING_TERMINAL).is_err();
+    #[cfg(unix)]
+    if isolated_group {
         command.process_group(0);
     }
+    #[cfg(not(unix))]
+    let isolated_group = false;
     let mut child = command.spawn().map_err(|error| Error::Repo {
         operation: CREDENTIAL_COMMAND,
         path: None,
@@ -343,7 +365,7 @@ fn run_helper(
     })?;
     let mut stdin = child.stdin.take().ok_or_else(helper_io)?;
     if stdin.write_all(input).is_err() {
-        terminate(&mut child, interactive)?;
+        terminate(&mut child, isolated_group)?;
         return Err(helper_io());
     }
     drop(stdin);
@@ -357,7 +379,7 @@ fn run_helper(
     let reader = match reader {
         Ok(reader) => reader,
         Err(_) => {
-            terminate(&mut child, interactive)?;
+            terminate(&mut child, isolated_group)?;
             return Err(helper_io());
         }
     };
@@ -368,17 +390,17 @@ fn run_helper(
             match receiver.try_recv() {
                 Ok(Ok(mut output)) if output.len() > MAX_HELPER_OUTPUT_BYTES as usize => {
                     output.fill(0);
-                    terminate(&mut child, interactive)?;
+                    terminate(&mut child, isolated_group)?;
                     return Err(Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() });
                 }
                 Ok(Ok(output)) => early_output = Some(output),
                 Ok(Err(_)) => {
-                    terminate(&mut child, interactive)?;
+                    terminate(&mut child, isolated_group)?;
                     return Err(helper_io());
                 }
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => {
-                    terminate(&mut child, interactive)?;
+                    terminate(&mut child, isolated_group)?;
                     return Err(helper_io());
                 }
             }
@@ -387,16 +409,16 @@ fn run_helper(
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(_) => {
-                terminate(&mut child, interactive)?;
+                terminate(&mut child, isolated_group)?;
                 return Err(helper_io());
             }
         }
         if cancelled.load(Ordering::Acquire) {
-            terminate(&mut child, interactive)?;
+            terminate(&mut child, isolated_group)?;
             return Err(Error::Validation { reason: HELPER_CANCELLED.to_owned() });
         }
         if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
-            terminate(&mut child, interactive)?;
+            terminate(&mut child, isolated_group)?;
             return Err(Error::Validation { reason: HELPER_TIMEOUT_REASON.to_owned() });
         }
         std::thread::sleep(HELPER_POLL);
@@ -407,7 +429,7 @@ fn run_helper(
             Ok(Ok(output)) => output,
             Ok(Err(_)) => return Err(helper_io()),
             Err(_) => {
-                terminate(&mut child, interactive)?;
+                terminate(&mut child, isolated_group)?;
                 return Err(helper_io());
             }
         },
@@ -431,10 +453,10 @@ fn run_helper(
     Ok(Some(output))
 }
 
-fn terminate(child: &mut std::process::Child, interactive: bool) -> Result<()> {
+fn terminate(child: &mut std::process::Child, isolated_group: bool) -> Result<()> {
     #[cfg(unix)]
     {
-        if interactive {
+        if !isolated_group {
             child.kill().map_err(|_| helper_io())?;
         } else {
             let group =
@@ -447,7 +469,7 @@ fn terminate(child: &mut std::process::Child, interactive: bool) -> Result<()> {
     }
     #[cfg(not(unix))]
     {
-        let _ = interactive;
+        let _ = isolated_group;
         child.kill().map_err(|_| helper_io())?;
     }
     child.wait().map_err(|_| helper_io())?;

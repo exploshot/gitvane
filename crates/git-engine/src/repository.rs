@@ -6,16 +6,21 @@ use std::path::{Path, PathBuf};
 
 const DISCOVER_OPERATION: &str = "discover";
 const GIT_DIR_ENV: &str = "GIT_DIR";
+const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
 const GIT_CEILING_DIRECTORIES_ENV: &str = "GIT_CEILING_DIRECTORIES";
 const GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV: &str = "GIT_DISCOVERY_ACROSS_FILESYSTEM";
-const ENABLED_ENV_VALUE: &str = "1";
+const ENABLED_ENV_VALUES: [&str; 4] = ["1", "true", "yes", "on"];
 
-pub fn discover_repository_root(start: &Path) -> Result<PathBuf, Error> {
-    let repository = discover_repository(start).map_err(|error| Error::Repo {
-        operation: DISCOVER_OPERATION,
-        path: Some(start.to_path_buf()),
-        detail: error.message().to_string(),
-    })?;
+pub fn discover_repository_root(
+    start: &Path,
+    honor_repository_environment: bool,
+) -> Result<PathBuf, Error> {
+    let repository =
+        discover_repository(start, honor_repository_environment).map_err(|error| Error::Repo {
+            operation: DISCOVER_OPERATION,
+            path: Some(start.to_path_buf()),
+            detail: error.message().to_string(),
+        })?;
     let root = match repository.workdir() {
         Some(workdir) => workdir,
         None => repository.path(),
@@ -27,20 +32,35 @@ pub fn discover_repository_root(start: &Path) -> Result<PathBuf, Error> {
     })
 }
 
-fn discover_repository(start: &Path) -> Result<Repository, git2::Error> {
-    if std::env::var_os(GIT_DIR_ENV).is_some() {
-        return Repository::open_from_env();
+fn discover_repository(
+    start: &Path,
+    honor_repository_environment: bool,
+) -> Result<Repository, git2::Error> {
+    if honor_repository_environment && std::env::var_os(GIT_DIR_ENV).is_some() {
+        let repository = Repository::open_from_env()?;
+        if std::env::var_os(GIT_WORK_TREE_ENV).is_none() && !repository.is_bare() {
+            repository.set_workdir(start, false)?;
+        }
+        return Ok(repository);
     }
     let ceilings = match std::env::var_os(GIT_CEILING_DIRECTORIES_ENV) {
         Some(paths) => std::env::split_paths(&paths).collect::<Vec<_>>(),
         None => Vec::new(),
     };
     let ceilings = ceilings.iter().map(PathBuf::as_os_str).collect::<Vec<&OsStr>>();
-    let flags = match std::env::var_os(GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV).as_deref() {
-        Some(value) if value == ENABLED_ENV_VALUE => git2::RepositoryOpenFlags::CROSS_FS,
-        _ => git2::RepositoryOpenFlags::empty(),
+    let flags = if std::env::var(GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV)
+        .ok()
+        .is_some_and(|value| across_filesystem_enabled(&value))
+    {
+        git2::RepositoryOpenFlags::CROSS_FS
+    } else {
+        git2::RepositoryOpenFlags::empty()
     };
     Repository::open_ext(start, flags, ceilings)
+}
+
+fn across_filesystem_enabled(value: &str) -> bool {
+    ENABLED_ENV_VALUES.iter().any(|enabled| value.eq_ignore_ascii_case(enabled))
 }
 
 pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {

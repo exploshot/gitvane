@@ -34,6 +34,7 @@ const TOKEN_BYTES: usize = 32;
 const NONCE_BYTES: usize = 16;
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
+const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
 const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachable";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
 const REPOSITORY_UNREADABLE: &str = "repository directory is not accessible";
@@ -179,10 +180,17 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf), Failu
     })?;
     match &global.repo {
         Some(path) => {
-            let root = git_engine::discover_repository_root(path)?;
-            Ok((root, current))
+            let selected = path.canonicalize().map_err(|error| Error::Repo {
+                operation: REPOSITORY_SELECTION_OPERATION,
+                path: Some(path.to_path_buf()),
+                detail: error.to_string(),
+            })?;
+            let root = git_engine::discover_repository_root(&selected, false)?;
+            let argument_directory =
+                if current.starts_with(&selected) { current } else { selected };
+            Ok((root, argument_directory))
         }
-        None => Ok((git_engine::discover_repository_root(&current)?, current)),
+        None => Ok((git_engine::discover_repository_root(&current, true)?, current)),
     }
 }
 

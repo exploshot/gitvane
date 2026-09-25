@@ -82,6 +82,70 @@ fn stage_resolves_paths_from_the_invocation_directory() {
 }
 
 #[test]
+fn explicit_repository_resolves_paths_from_its_root_outside_the_repository() {
+    let fixture = repository();
+    let outside = tempfile::tempdir().unwrap();
+    fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(outside.path())
+        .args(["--repo", fixture.path.to_str().unwrap(), "stage", NEW_FILE, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &[NEW_FILE]);
+    let staged = indexed_paths(&fixture.repo);
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(staged.len(), expected_population);
+    assert!(staged.iter().any(|path| path == NEW_FILE));
+}
+
+#[test]
+fn explicit_nested_repository_directory_resolves_paths_from_that_directory() {
+    let fixture = repository();
+    let outside = tempfile::tempdir().unwrap();
+    let nested = fixture.path.join("docs");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join(NEW_FILE), "new\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(outside.path())
+        .arg("--repo")
+        .arg(&nested)
+        .args(["stage", NEW_FILE, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &["docs/new.txt"]);
+    let staged = indexed_paths(&fixture.repo);
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(staged.len(), expected_population);
+    assert!(staged.iter().any(|path| path == "docs/new.txt"));
+}
+
+#[test]
+fn explicit_repository_preserves_the_invocation_prefix_inside_the_repository() {
+    let fixture = repository();
+    let nested = fixture.path.join("docs");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join(NEW_FILE), "new\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&nested)
+        .arg("--repo")
+        .arg(&fixture.path)
+        .args(["stage", NEW_FILE, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &["docs/new.txt"]);
+    let staged = indexed_paths(&fixture.repo);
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(staged.len(), expected_population);
+    assert!(staged.iter().any(|path| path == "docs/new.txt"));
+}
+
+#[test]
 fn stage_stops_after_first_failure_but_keeps_earlier_mutations() {
     let fixture = repository();
     fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();

@@ -1,10 +1,20 @@
-use super::observed_ref_target;
+use super::{across_filesystem_enabled, observed_ref_target};
 use shared_errors::Error;
 
 const DIRECT_REF: &str = "refs/heads/direct";
 const SYMBOLIC_REF: &str = "refs/heads/symbolic";
 const MISSING_REF: &str = "refs/heads/missing";
 const OPERATION: &str = "test_observe_ref";
+
+#[test]
+fn discovery_across_filesystem_accepts_git_boolean_values() {
+    for value in ["1", "true", "yes", "on", "TRUE", "Yes", "ON"] {
+        assert!(across_filesystem_enabled(value), "{value}");
+    }
+    for value in ["0", "false", "no", "off", "unknown"] {
+        assert!(!across_filesystem_enabled(value), "{value}");
+    }
+}
 
 #[test]
 fn observed_ref_target_preserves_direct_symbolic_missing_and_error_results() {

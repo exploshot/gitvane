@@ -39,6 +39,7 @@ impl PullRequestRepository {
     pub(crate) fn upsert_metadata(
         conn: &mut SqliteConnection,
         record: &PullRequestRecord,
+        advance_cache_revision: bool,
     ) -> Result<PullRequestMetadataChange> {
         use crate::sql::schema::pull_request::dsl as pull_request_dsl;
 
@@ -64,10 +65,15 @@ impl PullRequestRepository {
             None => None,
         };
 
-        let previous: Option<(PullRequestState, Option<CommitOid>)> =
+        let previous: Option<(PullRequestState, Option<CommitOid>, Option<i64>, RecordId)> =
             pull_request_dsl::pull_request
                 .find(&record.id)
-                .select((pull_request_dsl::state, pull_request_dsl::base_oid))
+                .select((
+                    pull_request_dsl::state,
+                    pull_request_dsl::base_oid,
+                    pull_request_dsl::provider_updated_at,
+                    pull_request_dsl::provider_repository_id,
+                ))
                 .first(conn)
                 .optional()
                 .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
@@ -93,15 +99,34 @@ impl PullRequestRepository {
                 .execute(conn)
                 .map_err(|error| map_backend_error(UPSERT_OPERATION, PULL_REQUEST_TABLE, error))?;
         }
+        if advance_cache_revision
+            && previous.as_ref().is_none_or(|(_, _, updated_at, repository_id)| {
+                *updated_at != record.provider_updated_at
+                    || repository_id != &record.provider_repository_id
+            })
+        {
+            crate::sql::pull_request_sync::advance_cache_revision(
+                conn,
+                &record.provider_repository_id,
+            )?;
+            if let Some((_, _, _, previous_repository_id)) = &previous {
+                if previous_repository_id != &record.provider_repository_id {
+                    crate::sql::pull_request_sync::advance_cache_revision(
+                        conn,
+                        previous_repository_id,
+                    )?;
+                }
+            }
+        }
         Ok(PullRequestMetadataChange {
             inserted: previous.is_none(),
             closed_changed: previous
                 .as_ref()
-                .is_some_and(|(state, _)| state == &PullRequestState::Open)
+                .is_some_and(|(state, _, _, _)| state == &PullRequestState::Open)
                 && record.state != PullRequestState::Open,
             base_changed: previous
                 .as_ref()
-                .is_some_and(|(_, base_oid)| base_oid.as_ref() != record.base_oid.as_ref()),
+                .is_some_and(|(_, base_oid, _, _)| base_oid.as_ref() != record.base_oid.as_ref()),
         })
     }
 

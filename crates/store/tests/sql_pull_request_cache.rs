@@ -341,6 +341,77 @@ fn test_snapshot_empty_unknown_scope_pagination_and_revision_refusal() {
 }
 
 #[test]
+fn test_snapshot_rejects_cursor_after_upsert_moves_item_across_page_boundary() {
+    let dir = scratch();
+    let mut connection = open_in(dir.path());
+    let head = seeded_oid("aa");
+    seed_chain(&mut connection, &head);
+    connection.batch_execute("DELETE FROM pull_request;").unwrap();
+
+    let scope = PullRequestSyncScope {
+        provider_account_id: seeded_id(PROVIDER_ACCOUNT_ID_SEED),
+        provider_repository_id: seeded_id(PROVIDER_REPOSITORY_ID_SEED),
+    };
+    let expected_rows = usize::try_from(PULL_REQUEST_LIST_LIMIT).expect("page limit") + 1;
+    use store::sql_schema::pull_request::dsl as pr_dsl;
+    connection
+        .transaction::<(), diesel::result::Error, _>(|conn| {
+            for index in 0..expected_rows {
+                let number = i32::try_from(index + 1).expect("fixture number");
+                diesel::insert_into(pr_dsl::pull_request)
+                    .values((
+                        pr_dsl::id.eq(RecordId::generate().expect("record id")),
+                        pr_dsl::provider_repository_id.eq(&scope.provider_repository_id),
+                        pr_dsl::remote_pull_request_id.eq(format!("pr-{number}")),
+                        pr_dsl::number.eq(number),
+                        pr_dsl::title.eq(format!("Pull Request {number}")),
+                        pr_dsl::state.eq(PullRequestState::Open),
+                        pr_dsl::head_oid.eq(head.clone()),
+                        pr_dsl::fetched_at.eq(BASE_TIMESTAMP),
+                        pr_dsl::provider_updated_at.eq(Some(BASE_TIMESTAMP)),
+                    ))
+                    .execute(conn)?;
+            }
+            Ok(())
+        })
+        .unwrap();
+
+    let actual_rows: i64 = pr_dsl::pull_request.count().get_result(&mut connection).unwrap();
+    assert_eq!(actual_rows, i64::try_from(expected_rows).expect("fixture count"));
+    assert!(actual_rows > 0);
+
+    let unsynced_page1 = read_pull_request_cache(&mut connection, &scope, None).unwrap();
+    assert_eq!(unsynced_page1.items.len(), expected_rows - 1);
+    let unsynced_cursor = unsynced_page1.next_cursor.expect("next page cursor");
+    let mut unsynced_moved = unsynced_page1.items.first().expect("first page item").clone();
+    unsynced_moved.provider_updated_at = Some(BASE_TIMESTAMP - 1);
+    store::upsert_pull_request(&mut connection, &unsynced_moved).unwrap();
+    assert_domain_refusal(
+        read_pull_request_cache(&mut connection, &scope, Some(&unsynced_cursor)),
+        "cursor revision changed",
+    );
+
+    let started =
+        store::begin_pull_request_refresh(&mut connection, &scope, BASE_TIMESTAMP).unwrap();
+    assert_eq!(started.revision, 0);
+
+    let page1 = read_pull_request_cache(&mut connection, &scope, None).unwrap();
+    assert_eq!(page1.items.len(), expected_rows - 1);
+    let cursor = page1.next_cursor.expect("next page cursor");
+    let mut moved = page1.items.first().expect("first page item").clone();
+    moved.provider_updated_at = Some(BASE_TIMESTAMP - 2);
+    store::upsert_pull_request(&mut connection, &moved).unwrap();
+
+    let current =
+        store::find_pull_request_sync_state(&mut connection, &scope).unwrap().expect("sync state");
+    assert_eq!(current.revision, started.revision + 1);
+    assert_domain_refusal(
+        read_pull_request_cache(&mut connection, &scope, Some(&cursor)),
+        "cursor revision changed",
+    );
+}
+
+#[test]
 fn test_snapshot_orders_provider_recency_with_id_ties_and_nulls() {
     let dir = scratch();
     let mut connection = open_in(dir.path());

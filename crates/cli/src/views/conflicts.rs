@@ -1,24 +1,60 @@
 use super::{render_table, sanitize};
 use crate::reply::Failure;
 use crate::target::PathDisplay;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use shared_types::MergeConflict;
 
 const LIST_TITLE: &str = "Merge conflicts";
 const LIST_HEADERS: [&str; 2] = ["PATH", "HUNKS"];
 const EMPTY: &str = "Merge conflicts\nNo conflicts.\n";
 const RESOLVED: &str = "Resolved";
+const HUNK: &str = "Hunk";
+const OURS: &str = "ours";
+const BASE: &str = "base";
+const THEIRS: &str = "theirs";
+const BASE64: &str = "base64";
+const EMPTY_SIDE: &str = "(empty)";
 
 pub fn list(conflicts: &[MergeConflict], paths: &PathDisplay) -> Result<String, Failure> {
     if conflicts.is_empty() {
         return Ok(EMPTY.to_owned());
     }
-    let rows = conflicts
+    let entries = conflicts
         .iter()
-        .map(|conflict| {
-            Ok([sanitize(&paths.path(&conflict.path)?), conflict.hunks.len().to_string()])
-        })
+        .map(|conflict| Ok((sanitize(&paths.path(&conflict.path)?), conflict)))
         .collect::<Result<Vec<_>, Failure>>()?;
-    Ok(render_table(LIST_TITLE, LIST_HEADERS, rows))
+    let rows = entries
+        .iter()
+        .map(|(path, conflict)| [path.clone(), conflict.hunks.len().to_string()])
+        .collect();
+    let mut output = render_table(LIST_TITLE, LIST_HEADERS, rows);
+    for (path, conflict) in entries {
+        for (index, hunk) in conflict.hunks.iter().enumerate() {
+            output.push_str(&format!("\n{HUNK} {} ({path})\n", index + 1));
+            render_side(&mut output, OURS, &hunk.ours);
+            if let Some(ancestor) = &hunk.ancestor {
+                render_side(&mut output, BASE, ancestor);
+            }
+            render_side(&mut output, THEIRS, &hunk.theirs);
+        }
+    }
+    Ok(output)
+}
+
+fn render_side(output: &mut String, label: &str, content: &[u8]) {
+    match std::str::from_utf8(content) {
+        Ok(text) => {
+            output.push_str(&format!("  {label}:\n"));
+            if text.is_empty() {
+                output.push_str(&format!("    {EMPTY_SIDE}\n"));
+            } else {
+                for line in text.split_terminator('\n') {
+                    output.push_str(&format!("    {}\n", sanitize(line)));
+                }
+            }
+        }
+        Err(_) => output.push_str(&format!("  {label} ({BASE64}): {}\n", STANDARD.encode(content))),
+    }
 }
 
 pub fn resolve(path: &str) -> String {

@@ -2,6 +2,8 @@ use std::collections::HashSet;
 use std::path::Component;
 
 use git2::{Delta, Diff, DiffFile, FileMode, Odb, Patch, Repository};
+use rustix::fs::{open, openat, statat, AtFlags, Mode, OFlags};
+use rustix::io::Errno;
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
@@ -20,7 +22,9 @@ const OP_DIFF_OBJECT_SIZE: &str = "diff_count_object_size";
 const OP_DIFF_WORKDIR_SIZE: &str = "diff_count_workdir_size";
 const NON_RELATIVE_STATS_PATH: &str = "Diff path is not relative to the repository root";
 const MISSING_WORKDIR: &str = "Repository has no working directory";
-const SYMLINKED_STATS_ANCESTOR: &str = "Diff path has a symlinked working directory ancestor";
+const INVALID_STATS_ANCESTOR: &str =
+    "Diff path has a symlinked or non-directory working directory ancestor";
+const WORKDIR_SIZE_OVERFLOW: &str = "Diff working directory size exceeds the supported range";
 
 pub fn get_diff_file_stats(
     repo_path: &str,
@@ -140,26 +144,40 @@ fn file_bytes(
         let parent = relative
             .parent()
             .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
+        let directory_flags =
+            OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::RDONLY;
         let mut path = root.to_path_buf();
-        for component in parent.components() {
-            path.push(component.as_os_str());
-            let metadata = std::fs::symlink_metadata(&path).map_err(|error| Error::Repo {
+        let mut directory =
+            open(root, directory_flags, Mode::empty()).map_err(|error| Error::Repo {
                 operation: OP_DIFF_WORKDIR_SIZE,
                 path: Some(path.clone()),
                 detail: error.to_string(),
             })?;
-            if metadata.file_type().is_symlink() {
-                return Err(Error::Validation { reason: SYMLINKED_STATS_ANCESTOR.to_string() });
-            }
+        for component in parent.components() {
+            path.push(component.as_os_str());
+            directory = openat(&directory, component.as_os_str(), directory_flags, Mode::empty())
+                .map_err(|error| match error {
+                Errno::LOOP | Errno::NOTDIR => {
+                    Error::Validation { reason: INVALID_STATS_ANCESTOR.to_string() }
+                }
+                _ => Error::Repo {
+                    operation: OP_DIFF_WORKDIR_SIZE,
+                    path: Some(path.clone()),
+                    detail: error.to_string(),
+                },
+            })?;
         }
         path.push(file_name);
-        return std::fs::symlink_metadata(&path).map(|metadata| metadata.len()).map_err(|error| {
-            Error::Repo {
-                operation: OP_DIFF_WORKDIR_SIZE,
-                path: Some(path),
-                detail: error.to_string(),
-            }
-        });
+        let metadata =
+            statat(&directory, file_name, AtFlags::SYMLINK_NOFOLLOW).map_err(|error| {
+                Error::Repo {
+                    operation: OP_DIFF_WORKDIR_SIZE,
+                    path: Some(path),
+                    detail: error.to_string(),
+                }
+            })?;
+        return u64::try_from(metadata.st_size)
+            .map_err(|_| Error::Diff { detail: WORKDIR_SIZE_OVERFLOW.to_string() });
     }
     if file.id().is_zero() {
         return Ok(0);

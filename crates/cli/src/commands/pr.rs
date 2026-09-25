@@ -56,11 +56,11 @@ pub async fn run(command: PrCommand, target: &Target) -> Result<Output, Failure>
     match command {
         PrCommand::List { page, limit } => {
             let result = linked.list(&sql, page, limit).await?;
-            Output::new(LIST_COMMAND, &result, format!("{} pull requests", result.returned))
+            Output::new(LIST_COMMAND, &result, crate::views::pull_request_list(&result))
         }
         PrCommand::Show { id } => {
             let result = linked.show(&sql, id).await?;
-            Output::new(SHOW_COMMAND, &result, crate::views::sanitize(&result.title))
+            Output::new(SHOW_COMMAND, &result, crate::views::pull_request_show(&result))
         }
         PrCommand::Sync { token } => {
             let connection = linked.connect(token.provider_token(&linked.profile)?)?;

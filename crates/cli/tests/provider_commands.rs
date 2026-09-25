@@ -112,10 +112,11 @@ fn review_draft_refuses_an_unlinked_provider_account_before_writing() {
 }
 
 #[test]
-fn pr_list_reads_the_linked_sqlite_cache_without_network() {
+fn pr_list_and_show_render_cached_fields_without_network() {
     use shared_types::provider::{
         ProviderAccount, ProviderDeployment, ProviderKind, ProviderProfile, ProviderTokenKind,
     };
+    use store::{PullRequestObservation, PullRequestPage, PullRequestSyncScope};
 
     let fixture = common::repository();
     fixture.repo.remote("origin", "https://github.com/owner/repo.git").unwrap();
@@ -156,13 +157,91 @@ fn pr_list_reads_the_linked_sqlite_cache_without_network() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let registered = runtime.block_on(sql.register_pull_request_cache(registration)).unwrap();
     assert_eq!(registered.repository.provider_account_id, registered.account.id);
+    let scope = PullRequestSyncScope {
+        provider_account_id: registered.account.id.clone(),
+        provider_repository_id: registered.repository.id.clone(),
+    };
+    let refresh = runtime.block_on(sql.begin_pull_request_refresh(scope.clone(), 10)).unwrap();
+    runtime
+        .block_on(sql.ingest_pull_request_page(PullRequestPage {
+            scope: scope.clone(),
+            generation: refresh.generation,
+            expected_revision: refresh.revision,
+            items: vec![PullRequestObservation {
+                remote_pull_request_id: "123".to_owned(),
+                number: 123,
+                title: "Fix cached output".to_owned(),
+                state: store::PullRequestState::Open,
+                head_oid: store::CommitOid::parse(&"a".repeat(40)).unwrap(),
+                base_oid: Some(store::CommitOid::parse(&"b".repeat(40)).unwrap()),
+                author: Some("tester".to_owned()),
+                labels: Some(vec!["bug".to_owned()]),
+                review_decision: Some(store::PullRequestReviewDecision::Approved),
+                provider_updated_at: Some(11),
+                reviewers: None,
+            }],
+            next_cursor: None,
+            observed_at: 11,
+        }))
+        .unwrap();
+    let cached = runtime.block_on(sql.list_pull_requests(scope.provider_repository_id)).unwrap();
+    let population = cached.len();
+    assert!(population > 0);
+    assert_eq!(population, 1);
+    let pull_request_id = cached[0].id.as_str().to_owned();
     drop(sql);
     drop(runtime);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .args(["pr", "list", "--repo"])
         .arg(&fixture.path)
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.ends_with('\n'));
+    assert!(text.contains("NUMBER"));
+    assert!(text.contains("123"));
+    assert!(text.contains("Fix cached output"));
+    assert!(text.contains("open"));
+    assert!(text.contains("tester"));
+    assert!(text.contains("bug"));
+    assert!(text.contains(&"b".repeat(40)));
+    assert!(text.contains(&"a".repeat(40)));
+    assert!(text.contains("approved"));
+    assert!(text.contains("11"));
+    assert_eq!(text.matches("Fix cached output").count(), population);
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["pr", "show", &pull_request_id, "--repo"])
+        .arg(&fixture.path)
+        .env("GITVANE_DATA_DIR", &data_dir)
+        .output()
+        .unwrap();
+    assert!(output.stderr.is_empty());
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    assert!(text.ends_with('\n'));
+    assert!(text.contains("Id: "));
+    assert!(text.contains("Repository: "));
+    assert!(text.contains("Remote id: 123"));
+    assert!(text.contains("Number: 123"));
+    assert!(text.contains("Title: Fix cached output"));
+    assert!(text.contains("State: open"));
+    assert!(text.contains("Author: tester"));
+    assert!(text.contains(&format!("Base oid: {}", "b".repeat(40))));
+    assert!(text.contains(&format!("Head oid: {}", "a".repeat(40))));
+    assert!(text.contains("Review decision: approved"));
+    assert!(text.contains("Labels: bug"));
+    assert!(text.contains("Fetched at: 11"));
+    assert!(text.contains("Updated at: 11"));
+
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["pr", "list", "--repo"])
+        .arg(&fixture.path)
         .arg("--json")
-        .env("GITVANE_DATA_DIR", data_dir)
+        .env("GITVANE_DATA_DIR", &data_dir)
         .output()
         .unwrap();
     assert!(output.stderr.is_empty());
@@ -172,8 +251,9 @@ fn pr_list_reads_the_linked_sqlite_cache_without_network() {
     assert_eq!(reply["schemaVersion"], 1);
     assert_eq!(reply["command"], "pr.list");
     assert_eq!(reply["result"]["providerAccountId"], registered.account.id.as_str());
-    assert_eq!(reply["result"]["returned"], 0);
-    assert!(reply["result"]["items"].is_array());
+    assert_eq!(reply["result"]["returned"], population);
+    assert_eq!(reply["result"]["items"].as_array().unwrap().len(), population);
+    assert_eq!(reply["result"]["items"][0]["title"], "Fix cached output");
 }
 
 #[test]

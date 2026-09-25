@@ -7,6 +7,7 @@ mod graph;
 mod lease;
 mod log;
 mod merge;
+mod pr;
 mod rebase;
 mod remote;
 mod reset;
@@ -34,6 +35,7 @@ pub use graph::render as graph;
 pub use lease::render as leases;
 pub use log::render as log;
 pub use merge::render as merge;
+pub use pr::{pull_request_list, pull_request_show};
 pub use rebase::{
     abort as rebase_abort, execution as rebase_execution, plan as rebase_plan,
     recoveries as rebase_recoveries,

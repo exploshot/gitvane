@@ -258,6 +258,52 @@ fn vue_nested_template_comment_does_not_close_the_template() {
 }
 
 #[test]
+fn vue_nested_template_interpolation_with_open_tag_parses() {
+    let source = b"<template><template>{{ '<template>' }}</template></template><script>const x = 1;</script>";
+    let StructuralParseOutcome::Parsed(triplet) = parsed("module.vue", source) else {
+        panic!("Vue interpolation with template open text declined");
+    };
+    assert_eq!(&triplet.base.source[triplet.base.parse_span], b"const x = 1;");
+}
+
+#[test]
+fn vue_nested_template_interpolation_with_close_tag_parses() {
+    let source = b"<template><template>{{ '</template>' }}</template></template><script>const x = 1;</script>";
+    let StructuralParseOutcome::Parsed(triplet) = parsed("module.vue", source) else {
+        panic!("Vue interpolation with template close text declined");
+    };
+    assert_eq!(&triplet.base.source[triplet.base.parse_span], b"const x = 1;");
+}
+
+#[test]
+fn vue_unterminated_interpolation_declines() {
+    let source =
+        b"<template><template>{{ value </template></template><script>const x = 1;</script>";
+    let StructuralParseOutcome::Declined(decline) = parsed("module.vue", source) else {
+        panic!("unterminated Vue interpolation accepted");
+    };
+    assert_eq!(decline.reason, StructuralDeclineReason::VueBoundary);
+}
+
+#[test]
+fn vue_quoted_tag_attributes_do_not_shift_template_depth() {
+    let source = b"<template><template data-open=\"<template>\"><div data-close=\"</template>\">ok</div></template></template><script>const x = 1;</script>";
+    let StructuralParseOutcome::Parsed(triplet) = parsed("module.vue", source) else {
+        panic!("Vue quoted tag attributes obscured the actual close tags");
+    };
+    assert_eq!(&triplet.base.source[triplet.base.parse_span], b"const x = 1;");
+}
+
+#[test]
+fn vue_quoted_open_tag_attribute_does_not_add_nested_template() {
+    let source = b"<template><template><div data-open='<template>'>ok</div></template></template><script>const x = 1;</script>";
+    let StructuralParseOutcome::Parsed(triplet) = parsed("module.vue", source) else {
+        panic!("Vue quoted open tag added a nested template");
+    };
+    assert_eq!(&triplet.base.source[triplet.base.parse_span], b"const x = 1;");
+}
+
+#[test]
 fn vue_unbalanced_nested_template_declines() {
     let source =
         b"<template><template v-if=\"ok\"><span>ok</span></template><script>const x = 1;</script>";

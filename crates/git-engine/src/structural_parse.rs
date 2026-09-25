@@ -409,8 +409,17 @@ fn vue_script_span(source: &str) -> Option<(Range<usize>, StructuralLanguage)> {
 fn find_vue_close_tag(source: &str, close_tag: &str, comments_are_markup: bool) -> Option<usize> {
     let mut position = 0;
     let mut nested_templates = 0;
-    while let Some(relative) = source[position..].find('<') {
-        position += relative;
+    let bytes = source.as_bytes();
+    while position < source.len() {
+        if comments_are_markup && bytes[position..].starts_with(b"{{") {
+            let interpolation_start = position + "{{".len();
+            position = interpolation_start + source[interpolation_start..].find("}}")? + "}}".len();
+            continue;
+        }
+        if bytes[position] != b'<' {
+            position += 1;
+            continue;
+        }
         if comments_are_markup && source[position..].starts_with("<!--") {
             let comment_end = position + "<!--".len();
             position = comment_end + source[comment_end..].find("-->")? + "-->".len();
@@ -422,16 +431,22 @@ fn find_vue_close_tag(source: &str, close_tag: &str, comments_are_markup: bool) 
             position += close_tag.len();
         } else if comments_are_markup
             && source[position..].starts_with(TEMPLATE_OPEN_PREFIX)
-            && source
-                .as_bytes()
+            && bytes
                 .get(position + TEMPLATE_OPEN_PREFIX.len())
                 .is_some_and(|byte| byte.is_ascii_whitespace() || matches!(*byte, b'>' | b'/'))
         {
-            let (open_end, self_closing) = find_vue_template_open_end(&source[position..])?;
+            let (open_end, self_closing) =
+                find_vue_tag_end(&source[position..], TEMPLATE_OPEN_PREFIX.len())?;
             if !self_closing {
                 nested_templates += 1;
             }
             position += open_end;
+        } else if comments_are_markup
+            && bytes
+                .get(position + 1)
+                .is_some_and(|byte| byte.is_ascii_alphabetic() || *byte == b'/')
+        {
+            position += find_vue_tag_end(&source[position..], 1)?.0;
         } else {
             position += 1;
         }
@@ -439,9 +454,9 @@ fn find_vue_close_tag(source: &str, close_tag: &str, comments_are_markup: bool) 
     None
 }
 
-fn find_vue_template_open_end(source: &str) -> Option<(usize, bool)> {
+fn find_vue_tag_end(source: &str, attributes_start: usize) -> Option<(usize, bool)> {
     let mut quote = None;
-    for (index, byte) in source.bytes().enumerate().skip(TEMPLATE_OPEN_PREFIX.len()) {
+    for (index, byte) in source.bytes().enumerate().skip(attributes_start) {
         match quote {
             Some(delimiter) if byte == delimiter => quote = None,
             Some(_) => {}

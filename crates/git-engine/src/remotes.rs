@@ -544,6 +544,7 @@ pub fn push_branch_with_checkpoint(
             });
         }
     }
+    checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
     pre_push_hook::run(
         &repo,
         &remote_name,

@@ -16,3 +16,4 @@ pub mod saved_pr_views;
 pub mod stack_commands;
 pub mod stack_convert;
 pub mod stack_journal;
+pub mod stack_submission_sources;

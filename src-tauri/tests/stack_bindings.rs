@@ -70,6 +70,11 @@ fn stack_contract_exports_camel_case_dag_types_once() {
     {
         assert!(edge.contains(field), "{field}");
     }
+    let binding = declarations
+        .iter()
+        .find(|line| line.starts_with("export type StackProviderBinding ="))
+        .unwrap();
+    assert!(binding.contains("sourceRepositoryId: string | null"));
     let outcome = declarations
         .iter()
         .find(|line| line.starts_with("export type StackNodeOutcome ="))

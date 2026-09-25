@@ -124,7 +124,12 @@ impl<'a> ProjectionGraph<'a> {
     fn crosses_repository(&self, child: &str, parent: &str) -> bool {
         match (self.binding_of(child), self.binding_of(parent)) {
             (Some(own), Some(parent_binding)) => {
-                repository_key(own) != repository_key(parent_binding)
+                let parent_source_repository_id = match &parent_binding.source_repository_id {
+                    Some(repository_id) => repository_id.as_str(),
+                    None => parent_binding.remote_repository_id.as_str(),
+                };
+                own.provider != parent_binding.provider
+                    || own.remote_repository_id != parent_source_repository_id
             }
             _ => false,
         }
@@ -156,7 +161,11 @@ impl<'a> ProjectionGraph<'a> {
         if own.state != ProviderRequestState::Open {
             return NativeEligibility::NotOpen;
         }
-        if self.crosses_repository(child, parent) {
+        if self.crosses_repository(child, parent)
+            || self
+                .binding_of(parent)
+                .is_some_and(|parent_binding| repository_key(own) != repository_key(parent_binding))
+        {
             return NativeEligibility::CrossRepository;
         }
         if !self.is_native_root(parent, native_edges) {

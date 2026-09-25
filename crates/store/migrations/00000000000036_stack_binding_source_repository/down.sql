@@ -1,0 +1,1 @@
+ALTER TABLE stack_provider_binding DROP COLUMN source_repository_id;

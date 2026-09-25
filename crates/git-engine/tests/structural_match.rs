@@ -732,6 +732,7 @@ fn repeated_and_permuted_runs_are_identical() {
         assert!(first.comparisons() > 0);
         compared += 1;
     }
+    assert!(compared > 0);
     assert_eq!(compared, fixtures.len());
 }
 
@@ -757,6 +758,20 @@ fn the_comparison_budget_is_exact_and_declines_by_count() {
             assert!(decline.side.is_some());
         }
         other => panic!("one step below the count must decline: {other:?}"),
+    }
+}
+
+#[test]
+fn a_zero_comparison_limit_declines_before_building_trees() {
+    let parsed = triplet(RUST_PATH, SCOPE_BASE, SCOPE_OURS, SCOPE_TWICE_OURS);
+    let declined =
+        match_structural_triplet_within(RUST_PATH, &parsed, 0).expect("matcher operation");
+    match declined {
+        StructuralMatchOutcome::Declined(decline) => {
+            assert_eq!(decline.reason, StructuralDeclineReason::ComparisonBudget);
+            assert_eq!(decline.side, Some(BlobSide::Base));
+        }
+        other => panic!("a zero limit must decline before preprocessing: {other:?}"),
     }
 }
 

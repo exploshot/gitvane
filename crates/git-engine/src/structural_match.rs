@@ -190,8 +190,14 @@ fn match_sides(
     triplet: &ParsedTriplet,
     budget: &mut Budget,
 ) -> Flow<(SideMatching, SideMatching)> {
+    budget.side = BlobSide::Base;
+    budget.spend_sort(triplet.base.nodes.len())?;
     let base = Tree::new(&triplet.base, regions.base())?;
+    budget.side = BlobSide::Ours;
+    budget.spend_sort(triplet.ours.nodes.len())?;
     let ours_tree = Tree::new(&triplet.ours, regions.ours())?;
+    budget.side = BlobSide::Theirs;
+    budget.spend_sort(triplet.theirs.nodes.len())?;
     let theirs_tree = Tree::new(&triplet.theirs, regions.theirs())?;
     let mut ours = SideMatcher::new(&base, &ours_tree);
     let mut theirs = SideMatcher::new(&base, &theirs_tree);
@@ -240,10 +246,18 @@ impl Budget {
     }
 
     fn spend_sort(&mut self, items: usize) -> Flow<()> {
+        self.spend_sort_weighted(items, items)
+    }
+
+    fn spend_sort_weighted(&mut self, items: usize, weight: usize) -> Flow<()> {
         let rounds = usize::try_from(usize::BITS - items.leading_zeros())
             .map_err(|_| Halt::Failed(invalid_tree()))?;
-        self.spend(items.checked_mul(rounds).ok_or(Halt::Exhausted(self.side))?)
+        self.spend(weight.checked_mul(rounds).ok_or(Halt::Exhausted(self.side))?)
     }
+}
+
+fn tokens_byte_len(tokens: &[Token<'_>]) -> usize {
+    tokens.iter().map(|(kind, text)| kind.len() + text.len()).sum()
 }
 
 fn invalid_tree() -> Error {
@@ -391,7 +405,7 @@ impl<'a> Tree<'a> {
                 tokens.push((node.kind.as_str(), leaf_text(self.blob, node)?));
             }
         }
-        budget.spend_sort(tokens.len())?;
+        budget.spend_sort_weighted(tokens.len(), tokens_byte_len(&tokens))?;
         tokens.sort_unstable();
         Ok(tokens)
     }
@@ -465,7 +479,7 @@ struct Similarity {
 
 impl Similarity {
     fn between<'t>(base: &[Token<'t>], side: &[Token<'t>], budget: &mut Budget) -> Flow<Self> {
-        budget.spend(base.len() + side.len())?;
+        budget.spend(tokens_byte_len(base) + tokens_byte_len(side))?;
         let (mut left, mut right, mut shared) = (0, 0, 0);
         while let (Some(one), Some(other)) = (base.get(left), side.get(right)) {
             match one.cmp(other) {

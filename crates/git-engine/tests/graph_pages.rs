@@ -7,6 +7,10 @@ use shared_errors::Error;
 use shared_types::{GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
 use tempfile::TempDir;
 
+const GRAPH_SEED_TIP_BUDGET: usize = 10_000;
+const NEGATIVE_ONLY_WALK_CHECKPOINTS: usize = 3;
+const NEGATIVE_ONLY_CHAIN_LENGTH: usize = 257;
+
 struct Fixture {
     directory: TempDir,
     repo: Repository,
@@ -124,10 +128,52 @@ fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
 #[test]
 fn log_with_only_hidden_refs_has_no_positive_seed() {
     let fixture = Fixture::new();
-    let commits = fixture.chain(3);
+    let commits = fixture.chain(NEGATIVE_ONLY_CHAIN_LENGTH);
     let population = fixture.session(GraphPageLimits::default()).node_count();
-    assert!(population > 0);
-    let filter = GraphSeedFilter { hidden_refs: vec![commits[0].to_string()], solo_ref: None };
+    assert_eq!(population, commits.len());
+    assert!(population > NEGATIVE_ONLY_WALK_CHECKPOINTS);
+    let hidden_tip = commits.last().unwrap();
+    let filter = GraphSeedFilter { hidden_refs: vec![hidden_tip.to_string()], solo_ref: None };
+    let mut checkpoints = 0;
+    let session = GraphPageSession::capture_for_log(
+        fixture.path(),
+        GraphPageLimits::default(),
+        1,
+        Some(&filter),
+        &[],
+        || {
+            checkpoints += 1;
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert_eq!(session.node_count(), 0);
+    assert_eq!(session.snapshot().tips().len(), 0);
+    assert_eq!(checkpoints, NEGATIVE_ONLY_WALK_CHECKPOINTS);
+}
+
+#[test]
+fn log_with_only_hidden_refs_skips_the_repository_tip_budget() {
+    let fixture = Fixture::new();
+    let commits = fixture.chain(1);
+    let tip = *commits.last().unwrap();
+    for index in 0..GRAPH_SEED_TIP_BUDGET {
+        fixture.tip(&format!("refs/heads/extra-{index}"), tip);
+    }
+    let reference_population = fixture
+        .repo
+        .references_glob("refs/heads/*")
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap()
+        .len();
+    assert_eq!(reference_population, GRAPH_SEED_TIP_BUDGET + 1);
+    assert!(matches!(
+        git_engine::capture_commit_graph_refs_filtered(fixture.path(), None),
+        Err(Error::Validation { .. })
+    ));
+
+    let filter = GraphSeedFilter { hidden_refs: vec![tip.to_string()], solo_ref: None };
     let session = GraphPageSession::capture_for_log(
         fixture.path(),
         GraphPageLimits::default(),
@@ -137,8 +183,14 @@ fn log_with_only_hidden_refs_has_no_positive_seed() {
         || Ok(()),
     )
     .unwrap();
-    assert_eq!(session.node_count(), 0);
     assert_eq!(session.snapshot().tips().len(), 0);
+    assert_eq!(session.node_count(), 0);
+
+    let positive_refs = vec![tip.to_string()];
+    let snapshot =
+        git_engine::capture_commit_graph_refs_for_log(fixture.path(), &positive_refs, false)
+            .unwrap();
+    assert_eq!(snapshot.tips().len(), positive_refs.len());
 }
 
 #[test]

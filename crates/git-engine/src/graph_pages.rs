@@ -219,7 +219,7 @@ impl GraphPageSession {
         let repo = Repository::open(snapshot.repository_id())
             .map_err(|error| git_err(PAGE_OPERATION, error))?;
         let excluded = if log_exclusions {
-            excluded_ancestry(&repo, seed_filter, &mut checkpoint)?
+            excluded_ancestry(&repo, seed_filter, !snapshot.tips().is_empty(), &mut checkpoint)?
         } else {
             HashSet::new()
         };
@@ -322,6 +322,7 @@ impl GraphPageSession {
 fn excluded_ancestry<F>(
     repo: &Repository,
     seed_filter: Option<&GraphSeedFilter>,
+    has_positive_tips: bool,
     checkpoint: &mut F,
 ) -> Result<HashSet<Oid>, Error>
 where
@@ -349,7 +350,9 @@ where
             let oid = Oid::from_str(reference).map_err(|_| invalid("invalid hidden commit"))?;
             repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?
         };
-        walk.push(commit.id()).map_err(|error| git_err(PAGE_OPERATION, error))?;
+        if has_positive_tips {
+            walk.push(commit.id()).map_err(|error| git_err(PAGE_OPERATION, error))?;
+        }
     }
     let mut excluded = HashSet::new();
     for item in walk {

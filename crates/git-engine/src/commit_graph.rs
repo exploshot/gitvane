@@ -364,10 +364,6 @@ pub fn capture_commit_graph_refs_filtered(
 ) -> Result<CommitGraphRefSnapshot, Error> {
     validate_seed_filter(seed_filter)?;
     let repo = open_repository(repo_path)?;
-    let repository_id = repo.path().to_str().map(str::to_string).ok_or_else(|| Error::Git {
-        operation: REPOSITORY_ID_OPERATION,
-        detail: "repository path is not UTF-8".to_string(),
-    })?;
     let tips = collect_seed_tips(&repo, seed_filter)?
         .into_iter()
         .map(|seed_tip| CommitGraphSeedTip {
@@ -375,13 +371,7 @@ pub fn capture_commit_graph_refs_filtered(
             target_oid: seed_tip.target_oid.to_string(),
         })
         .collect();
-
-    Ok(CommitGraphRefSnapshot {
-        repository_id,
-        tips,
-        shallow: shallow_boundaries(&repo)?,
-        seed_filter: seed_filter.cloned(),
-    })
+    snapshot_from_repo(&repo, tips, seed_filter.cloned())
 }
 
 pub fn capture_commit_graph_refs_for_log(
@@ -389,18 +379,14 @@ pub fn capture_commit_graph_refs_for_log(
     positive_refs: &[String],
     has_hidden_refs: bool,
 ) -> Result<CommitGraphRefSnapshot, Error> {
-    let mut snapshot = capture_commit_graph_refs_filtered(repo_path, None)?;
-    if positive_refs.is_empty() {
-        if has_hidden_refs {
-            snapshot.tips.clear();
-        }
-        return Ok(snapshot);
+    if positive_refs.is_empty() && !has_hidden_refs {
+        return capture_commit_graph_refs_filtered(repo_path, None);
     }
     if positive_refs.len() > MAX_GRAPH_SEED_TIPS {
         return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
     }
     let repo = open_repository(repo_path)?;
-    let mut tips = Vec::new();
+    let mut tips = Vec::with_capacity(positive_refs.len());
     for revision in positive_refs {
         if !is_full_oid(revision) {
             return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
@@ -414,8 +400,24 @@ pub fn capture_commit_graph_refs_for_log(
         (&left.name, &left.target_oid).cmp(&(&right.name, &right.target_oid))
     });
     tips.dedup();
-    snapshot.tips = tips;
-    Ok(snapshot)
+    snapshot_from_repo(&repo, tips, None)
+}
+
+fn snapshot_from_repo(
+    repo: &Repository,
+    tips: Vec<CommitGraphSeedTip>,
+    seed_filter: Option<GraphSeedFilter>,
+) -> Result<CommitGraphRefSnapshot, Error> {
+    let repository_id = repo.path().to_str().map(str::to_string).ok_or_else(|| Error::Git {
+        operation: REPOSITORY_ID_OPERATION,
+        detail: "repository path is not UTF-8".to_string(),
+    })?;
+    Ok(CommitGraphRefSnapshot {
+        repository_id,
+        tips,
+        shallow: shallow_boundaries(repo)?,
+        seed_filter,
+    })
 }
 
 struct SeedTip {

@@ -629,6 +629,7 @@ pub struct Worktree {
     pub branch_name: Option<String>,
     pub head_oid: Option<String>,
     pub locked: bool,
+    pub lock_reason: Option<String>,
     pub prunable: bool,
 }
 

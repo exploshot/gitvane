@@ -640,10 +640,11 @@ fn unavailable_status() -> shared_types::RepositoryStatus {
 }
 
 fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree, Error> {
-    let locked = match worktree.is_locked().map_err(|err| git_err(STATE_OPERATION, err))? {
-        WorktreeLockStatus::Unlocked => false,
-        WorktreeLockStatus::Locked(_) => true,
-    };
+    let (locked, lock_reason) =
+        match worktree.is_locked().map_err(|err| git_err(STATE_OPERATION, err))? {
+            WorktreeLockStatus::Unlocked => (false, None),
+            WorktreeLockStatus::Locked(reason) => (true, reason),
+        };
     let prunable = worktree.is_prunable(None).map_err(|err| git_err(STATE_OPERATION, err))?;
     // see NGG-501: a locked worktree whose directory is gone is not prunable,
     // yet it still binds its branch and cannot be opened.
@@ -654,6 +655,7 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
             branch_name,
             head_oid,
             locked,
+            lock_reason,
             prunable,
         });
     }
@@ -669,6 +671,7 @@ fn worktree_record(repo: &Repository, worktree: &GitWorktree) -> Result<Worktree
         branch_name,
         head_oid,
         locked,
+        lock_reason,
         prunable,
     })
 }
@@ -694,6 +697,7 @@ fn repository_worktree_record(repo: &Repository) -> Result<Worktree, Error> {
         branch_name,
         head_oid,
         locked: false,
+        lock_reason: None,
         prunable: false,
     })
 }

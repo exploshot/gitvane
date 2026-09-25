@@ -36,9 +36,17 @@ fn row(worktree: &Worktree) -> [String; 4] {
         Some(head) => head.as_str(),
         None => NO_HEAD,
     };
+    let lock_status = match &worktree.lock_reason {
+        Some(reason) => {
+            let reason: String =
+                reason.chars().filter(|character| !character.is_control()).collect();
+            format!("{LOCKED}: {}", sanitize(&reason))
+        }
+        None => LOCKED.to_owned(),
+    };
     let status = match (worktree.locked, worktree.prunable) {
-        (true, true) => format!("{LOCKED}, {PRUNABLE}"),
-        (true, false) => LOCKED.to_owned(),
+        (true, true) => format!("{lock_status}, {PRUNABLE}"),
+        (true, false) => lock_status,
         (false, true) => PRUNABLE.to_owned(),
         (false, false) => NO_STATUS.to_owned(),
     };

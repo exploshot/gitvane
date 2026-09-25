@@ -132,7 +132,7 @@ pub use native_rebase::{
     abort_native_rebase, continue_native_rebase, native_rebase_in_progress, run_native_rebase,
 };
 pub use patch::{apply_patch, MAX_PATCH_BYTES};
-pub use pull::{pull_branch, pull_remote_name};
+pub use pull::{pull_branch, pull_branch_aborting_conflicts, pull_remote_name};
 pub use rebase::{
     abort_rebase, build_rebase_plan, cleanup_rebase_session, continue_rebase_plan,
     execute_rebase_plan, list_rebase_recoveries, parse_rebase_plan,

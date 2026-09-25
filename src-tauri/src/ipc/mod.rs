@@ -1164,7 +1164,7 @@ pub async fn pull_branch(
     run_repository_transport(
         route(&window, &remote, &windows),
         repo_path,
-        TransportOperation::Pull { request },
+        TransportOperation::PullAbortingConflicts { request },
         Arc::clone(credentials.inner()),
         Some(job),
     )

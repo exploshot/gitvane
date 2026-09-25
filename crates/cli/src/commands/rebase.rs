@@ -108,7 +108,9 @@ async fn paused(target: &Target, command: &'static str) -> Result<Option<RebaseP
         return Err(result_mismatch(command));
     };
     if native_active {
-        if !listing.entries.is_empty() {
+        if listing.entries.iter().any(|entry| {
+            matches!(entry, RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort)
+        }) {
             return Err(Error::Validation { reason: AMBIGUOUS_PAUSE.to_owned() }.into());
         }
         return Ok(None);

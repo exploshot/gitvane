@@ -7,7 +7,7 @@ use shared_types::{
 
 use crate::{
     credentials::CredentialSource,
-    native_rebase::run_native_rebase,
+    native_rebase::{abort_native_rebase, run_native_rebase},
     rebase::execute_pull_fast_forward,
     ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX},
     remotes::fetch_remote_cancellable,
@@ -38,6 +38,25 @@ pub fn pull_branch(
     request: &PullRequest,
     source: &dyn CredentialSource,
     cancelled: &dyn Fn() -> bool,
+) -> Result<PullOutcome, Error> {
+    pull_branch_with_conflict_policy(repo_path, request, source, cancelled, false)
+}
+
+pub fn pull_branch_aborting_conflicts(
+    repo_path: &str,
+    request: &PullRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PullOutcome, Error> {
+    pull_branch_with_conflict_policy(repo_path, request, source, cancelled, true)
+}
+
+fn pull_branch_with_conflict_policy(
+    repo_path: &str,
+    request: &PullRequest,
+    source: &dyn CredentialSource,
+    cancelled: &dyn Fn() -> bool,
+    abort_conflicts: bool,
 ) -> Result<PullOutcome, Error> {
     let repo = open_repository(repo_path)?;
     let mut outcome = PullOutcome {
@@ -175,7 +194,11 @@ pub fn pull_branch(
                 outcome.head_oid = Some(execution.sequencer_head_oid.clone());
                 execution
             }
-            Err(Error::RebaseConflict { .. }) => {
+            Err(conflict @ Error::RebaseConflict { .. }) => {
+                if abort_conflicts {
+                    abort_native_rebase(repo_path)?;
+                    return Err(conflict);
+                }
                 outcome.status = PullStatus::Paused;
                 let paused_head = repo
                     .head()

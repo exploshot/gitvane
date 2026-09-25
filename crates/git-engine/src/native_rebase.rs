@@ -5,11 +5,12 @@ use std::{
 
 use git2::{Repository, RepositoryState};
 use shared_errors::Error;
-use shared_types::{CommitOutcome, RebaseExecution};
+use shared_types::{CommitOutcome, RebaseExecution, RebaseRecoveryEntry};
 
 use crate::{
     conflicts::{conflicted_index_paths, ConflictPathsError},
     git_environment::scrub_repository_location,
+    rebase::list_rebase_recoveries,
     repository::open_repository,
     validation::validated_oid,
 };
@@ -25,6 +26,8 @@ const EMPTY_DIAGNOSTIC: &str = "git rebase failed without diagnostic output";
 const MISSING_CONFLICT_PATH: &str = "rebase conflict did not identify a path";
 const SOURCE_CHANGED: &str = "the source branch or tip changed before rebase";
 const NO_ACTIVE_REBASE: &str = "no paused rebase is recoverable in this repository";
+const OLDER_REBASE_ACTIVE: &str =
+    "an older paused rebase must be recovered before starting a native rebase";
 const APPLIED_COUNT_OVERFLOW: &str = "applied rebase commit count exceeds the supported range";
 const MAX_ERROR_CHARS: usize = 4096;
 const GIT_EDITOR: &str = "GIT_EDITOR";
@@ -47,7 +50,22 @@ pub fn run_native_rebase(
     if actual_head != expected_head {
         return Err(rebase_error(SOURCE_CHANGED.to_owned()));
     }
-    run(&repo, repo_path, upstream_oid)?;
+    let recoveries = list_rebase_recoveries(repo_path)?;
+    if recoveries.entries.iter().any(|entry| {
+        matches!(entry, RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort)
+    }) {
+        return Err(Error::Validation { reason: OLDER_REBASE_ACTIVE.to_owned() });
+    }
+    match run(&repo, repo_path, upstream_oid) {
+        Err(conflict @ Error::RebaseConflict { .. }) => return Err(conflict),
+        Err(error) => {
+            if native_rebase_state(&repo) {
+                abort_native_rebase(repo_path)?;
+            }
+            return Err(error);
+        }
+        Ok(()) => {}
+    }
     let after = repo
         .head()
         .map_err(|error| rebase_error(error.to_string()))?

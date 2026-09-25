@@ -73,6 +73,32 @@ fn divergent_pull_requires_explicit_rebase_and_retains_native_conflict_recovery(
 }
 
 #[test]
+fn gui_pull_conflict_restores_original_checkout() {
+    let fixture = BareRemoteFixture::new("pull-gui-conflict");
+    let (before, _) = fixture.diverge();
+    let original = std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap();
+
+    let result = git_engine::pull_branch_aborting_conflicts(
+        path(&fixture),
+        &PullRequest { policy: PullPolicy::Rebase },
+        &Credentials::default(),
+        &|| false,
+    );
+
+    assert!(matches!(result, Err(Error::RebaseConflict { .. })), "{result:?}");
+    assert_eq!(fixture.local.state(), git2::RepositoryState::Clean);
+    assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
+    assert_eq!(
+        std::fs::read(fixture.local.workdir().unwrap().join(TRACKED_FILE)).unwrap(),
+        original
+    );
+    let mut index = fixture.local.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.len() >= 1);
+    assert!(!index.has_conflicts());
+}
+
+#[test]
 fn explicit_rebase_integrates_disjoint_local_work() {
     let fixture = BareRemoteFixture::new("pull-rebase");
     let before = fixture.local.refname_to_id(MAIN_REF).unwrap();

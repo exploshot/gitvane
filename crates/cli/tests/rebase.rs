@@ -260,8 +260,8 @@ fn rebase_recoveries_lists_and_aborts_a_retained_edit_pause() {
 }
 
 #[test]
-fn native_and_older_pauses_refuse_ambiguous_cli_recovery() {
-    let fixture = build(true);
+fn retained_older_pause_refuses_native_rebase_and_remains_abortable() {
+    let fixture = build(false);
     let path = fixture.path.to_str().unwrap();
     let mut plan = git_engine::build_rebase_plan(
         path,
@@ -278,19 +278,63 @@ fn native_and_older_pauses_refuse_ambiguous_cli_recovery() {
         &fixture.upstream1.to_string(),
         &fixture.topic2.to_string(),
     );
-    assert!(matches!(native, Err(shared_errors::Error::RebaseConflict { .. })), "{native:?}");
-
-    for action in ["continue", "abort"] {
-        let (exit, reply) = json_in(&fixture.path, ["rebase", action]);
-        assert_eq!(exit, 2, "{reply}");
-        common::assert_failure(&reply, "validation", "invalid_input");
-        let message = reply["message"].as_str().unwrap();
-        assert!(message.contains("native rebase") && message.contains("older paused rebase"));
-    }
-
-    git_engine::abort_native_rebase(path).unwrap();
-    git_engine::abort_rebase(path, pause.clone()).unwrap();
+    assert!(matches!(native, Err(shared_errors::Error::Validation { .. })), "{native:?}");
+    let (run_exit, run_reply) = json_in(&fixture.path, ["rebase", "run", UPSTREAM_BRANCH]);
+    assert_eq!(run_exit, 2, "{run_reply}");
+    common::assert_failure(&run_reply, "validation", "invalid_input");
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "abort"]);
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.abort", "abortRebase");
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
     git_engine::cleanup_rebase_session(path, pause).unwrap();
+}
+
+#[test]
+fn unavailable_older_registration_does_not_block_native_abort() {
+    let fixture = build(true);
+    let path = fixture.path.to_str().unwrap();
+    let result = git_engine::run_native_rebase(
+        path,
+        &fixture.upstream1.to_string(),
+        &fixture.topic2.to_string(),
+    );
+    assert!(matches!(result, Err(shared_errors::Error::RebaseConflict { .. })), "{result:?}");
+    let registrations = fixture.repo.path().join("ngg-rebase-recoveries");
+    fs::create_dir_all(&registrations).unwrap();
+    fs::write(registrations.join("invalid.json"), b"invalid").unwrap();
+    let listing = git_engine::list_rebase_recoveries(path).unwrap();
+    assert_eq!(listing.entries.len(), 1);
+    assert!(matches!(listing.entries[0], shared_types::RebaseRecoveryEntry::Unavailable(_)));
+
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "abort"]);
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.abort", "abortNativeRebase");
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+}
+
+#[test]
+fn signing_failure_restores_native_rebase_checkout() {
+    let fixture = build(false);
+    let mut config = fixture.repo.config().unwrap();
+    config.set_bool(SIGNING_KEY, true).unwrap();
+    config.set_str("gpg.program", FAILING_EDITOR).unwrap();
+    drop(config);
+    let original_tree = fixture.repo.head().unwrap().peel_to_commit().unwrap().tree_id();
+
+    let result = git_engine::run_native_rebase(
+        fixture.path.to_str().unwrap(),
+        &fixture.upstream1.to_string(),
+        &fixture.topic2.to_string(),
+    );
+
+    assert!(matches!(result, Err(shared_errors::Error::Rebase { .. })), "{result:?}");
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Clean);
+    assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
+    assert_eq!(fixture.repo.index().unwrap().write_tree().unwrap(), original_tree);
+    assert_eq!(fs::read_to_string(fixture.path.join(TOPIC_FILE_1)).unwrap(), "t1\n");
 }
 
 #[cfg(unix)]

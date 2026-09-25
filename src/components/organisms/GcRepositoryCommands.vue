@@ -104,7 +104,6 @@ watch(() => [repository.repoPath, repository.activeTabId], () => {
           <p v-if="pullOutcome.upstreamRef">{{ copy.pullUpstream }}: {{ pullOutcome.upstreamRef }}</p>
           <p v-if="pullOutcome.previousOid">{{ copy.pullPrevious }}: {{ pullOutcome.previousOid }}</p>
           <p v-if="pullOutcome.targetOid">{{ copy.pullTarget }}: {{ pullOutcome.targetOid }}</p>
-          <p v-if="pullOutcome.status === 'paused'">{{ copy.pullRecovery }}</p>
         </template>
         <GcButton v-if="pullJob" data-ui="repo.pull.cancel" @click="actions.cancelPull">{{ copy.cancelPull }}</GcButton>
         <button class="command-submit" type="submit" :disabled="busy || !pullPolicy || !repository.currentBranch" data-ui="repo.pull.submit">{{ copy.pull }}</button>

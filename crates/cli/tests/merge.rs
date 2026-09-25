@@ -173,6 +173,7 @@ fn gv_merge_uses_git_dir_selection_for_the_subprocess() {
     let (selected, _, _) = conflicting();
     let foreign = common::repository();
     let foreign_head = foreign.repo.head().unwrap().target();
+    std::fs::write(foreign.path.join(TRACKED), OURS_CONTENT).unwrap();
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
         .current_dir(&foreign.path)
         .env("GIT_DIR", selected.repo.path())
@@ -185,6 +186,8 @@ fn gv_merge_uses_git_dir_selection_for_the_subprocess() {
     assert_success(&reply, "merge.start", "startMerge");
     assert_eq!(reply["result"]["data"]["status"], "conflicted");
     assert_eq!(selected.repo.state(), RepositoryState::Merge);
+    assert!(std::fs::read_to_string(foreign.path.join(TRACKED)).unwrap().contains("<<<<<<<"));
+    assert_eq!(std::fs::read_to_string(selected.path.join(TRACKED)).unwrap(), OURS_CONTENT);
     assert_eq!(foreign.repo.head().unwrap().target(), foreign_head);
     assert_eq!(foreign.repo.state(), RepositoryState::Clean);
 }

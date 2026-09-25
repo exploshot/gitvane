@@ -421,6 +421,7 @@ pub struct DiffFileSummary {
 pub enum DiffFileStats {
     Ready { path: String, additions: u32, deletions: u32, binary: bool },
     Unavailable { path: String, reason: String },
+    Truncated { shown: u32, total: u32 },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -871,6 +872,32 @@ pub struct PushRequest {
     pub remote_name: String,
     pub branch_name: String,
     pub force: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PushRefspecRequest {
+    pub remote_name: String,
+    pub source_branch: String,
+    pub destination_branch: String,
+    pub expected_remote_oid: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct MergeOutcome {
+    pub status: MergeStatus,
+    pub head_oid: String,
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeStatus {
+    Merged,
+    Conflicted,
+    Paused,
+    UpToDate,
+    Aborted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

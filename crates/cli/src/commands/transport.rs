@@ -23,6 +23,7 @@ const ALL_BRANCHES_SOURCE: &str = "refs/heads/*";
 const ALL_BRANCHES_DESTINATION_SUFFIX: &str = "/*";
 const DELETE_REQUIRES_OID: &str = "push --delete requires --expected-remote-oid";
 const TOKEN_FLAGS_CONFLICT: &str = "token flags conflict";
+const INVALID_PUSH_REFSPEC: &str = "push refspec requires source and destination branches";
 const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 
 #[derive(Debug, Clone, Default, Args, PartialEq, Eq)]
@@ -131,7 +132,7 @@ pub async fn push(
         (true, Some(expected_remote_oid)) => {
             delete_remote_branch(target, remote, branch, expected_remote_oid, token).await
         }
-        (false, _) => publish(target, remote, branch, set_upstream, token).await,
+        (false, expected) => publish(target, remote, branch, set_upstream, expected, token).await,
         (true, None) => Err(Error::Validation { reason: DELETE_REQUIRES_OID.to_owned() }.into()),
     }
 }
@@ -141,17 +142,45 @@ async fn publish(
     remote: String,
     branch: String,
     set_upstream: bool,
+    expected_remote_oid: Option<String>,
     token: &TokenArgs,
 ) -> Result<Output, Failure> {
-    let request =
-        PushRequest { remote_name: remote.clone(), branch_name: branch.clone(), force: false };
-    let response = target.transport(TransportOperation::Push { request }, token).await?;
+    let (source_branch, destination_branch, explicit_refspec) = match branch.split_once(':') {
+        Some((source, destination)) if !source.is_empty() && !destination.is_empty() => {
+            (source.to_owned(), destination.to_owned(), true)
+        }
+        Some(_) => {
+            return Err(Error::Validation { reason: INVALID_PUSH_REFSPEC.to_owned() }.into());
+        }
+        None => (branch.clone(), branch, false),
+    };
+    let operation = if explicit_refspec || expected_remote_oid.is_some() {
+        TransportOperation::PushRefspec {
+            request: shared_types::PushRefspecRequest {
+                remote_name: remote.clone(),
+                source_branch: source_branch.clone(),
+                destination_branch: destination_branch.clone(),
+                expected_remote_oid,
+            },
+        }
+    } else {
+        TransportOperation::Push {
+            request: PushRequest {
+                remote_name: remote.clone(),
+                branch_name: source_branch.clone(),
+                force: false,
+            },
+        }
+    };
+    let response = target.transport(operation, token).await?;
     let result = &response.result;
-    let TransportResult::Push(outcome) = result else {
-        return Err(result_mismatch(PUSH_COMMAND));
+    let outcome = match result {
+        TransportResult::Push(outcome) | TransportResult::PushRefspec(outcome) => outcome,
+        _ => return Err(result_mismatch(PUSH_COMMAND)),
     };
     let upstream_warning = if set_upstream {
-        set_branch_upstream_after_push(target, &remote, &branch, token).await?
+        set_branch_upstream_after_push(target, &remote, &source_branch, &destination_branch, token)
+            .await?
     } else {
         None
     };
@@ -167,11 +196,12 @@ async fn publish(
 async fn set_branch_upstream_after_push(
     target: &Target,
     remote: &str,
-    branch: &str,
+    source_branch: &str,
+    destination_branch: &str,
     token: &TokenArgs,
 ) -> Result<Option<String>, Failure> {
-    let tracking_ref = format!("{REMOTE_TRACKING_PREFIX}{remote}/{branch}");
-    let refspec = format!("+{LOCAL_BRANCH_PREFIX}{branch}:{tracking_ref}");
+    let tracking_ref = format!("{REMOTE_TRACKING_PREFIX}{remote}/{destination_branch}");
+    let refspec = format!("+{LOCAL_BRANCH_PREFIX}{destination_branch}:{tracking_ref}");
     let response = target
         .transport(
             TransportOperation::Fetch {
@@ -188,7 +218,7 @@ async fn set_branch_upstream_after_push(
     let result = target
         .mutate(MutationOperation::SetBranchUpstream {
             request: BranchUpstreamRequest {
-                branch_name: branch.to_owned(),
+                branch_name: source_branch.to_owned(),
                 upstream_ref: tracking_ref,
             },
         })

@@ -7,11 +7,13 @@ import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
 import { commands } from '@/types/generated/bindings'
 import type { DiffFile, DiffFileStats, DiffFileSummary, DiffTarget } from '@/types/generated/bindings'
 
+type PathDiffFileStats = Exclude<DiffFileStats, { kind: 'truncated' }>
+
 let activeJobs = 0
 const waitingScans = new Set<() => void>()
 
 export function useDiffFileStats() {
-  const stats = shallowRef<Record<string, DiffFileStats>>({})
+  const stats = shallowRef<Record<string, PathDiffFileStats>>({})
   const updating = shallowRef<ReadonlySet<string>>(new Set())
   let generation = 0
   let queue: string[] = []
@@ -43,7 +45,7 @@ export function useDiffFileStats() {
     try {
       const result = await commands.getDiffFileStats(repoPath, requestedTarget, paths)
       if (request !== generation || !current()) return
-      const records: DiffFileStats[] = result.status === 'ok' && isStatsBatch(result.data, paths)
+      const records: PathDiffFileStats[] = result.status === 'ok' && isStatsBatch(result.data, paths)
         ? result.data : paths.map(path => ({ kind: 'unavailable', path, reason: result.status === 'error' ? result.error.message : DIFF_FILE_STATS.invalid }))
       merge(records.filter(record => !hydrated.has(record.path)))
     } catch (reason: unknown) {
@@ -56,7 +58,7 @@ export function useDiffFileStats() {
       for (const waiting of waitingScans) waiting()
     }
   }
-  function merge(records: DiffFileStats[]): void {
+  function merge(records: PathDiffFileStats[]): void {
     stats.value = Object.fromEntries([...Object.entries(stats.value), ...records.map(record => [record.path, record] as const)])
     const completed = new Set(records.map(record => record.path))
     updating.value = new Set([...updating.value].filter(path => !completed.has(path)))
@@ -115,7 +117,7 @@ export function useDiffFileStats() {
   return { stats, updating, start, prioritize, hydrate, pause, resume, invalidate, stop }
 }
 
-function isStatsBatch(value: unknown, paths: readonly string[]): value is DiffFileStats[] {
+function isStatsBatch(value: unknown, paths: readonly string[]): value is PathDiffFileStats[] {
   if (!Array.isArray(value) || value.length !== paths.length) return false
   const expected = new Set(paths)
   for (const record of value as unknown[]) {

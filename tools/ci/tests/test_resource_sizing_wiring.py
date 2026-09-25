@@ -32,6 +32,19 @@ class ResourceSizingWiringTests(unittest.TestCase):
         for name in ['vitest', 'typecheck']:
             self.assertIn('await this.probedCargoJobs(source, cargoJobs)', self.method(source, name))
 
+    def test_cargo_containers_install_the_pinned_toolchain_before_the_source_mount(self):
+        source = SOURCE.read_text()
+        helper = self.method(source, 'withInstalledToolchain')
+        self.assertIn('source.file(TOOLCHAIN_FILE)', helper)
+        self.assertIn(".withExec(['cargo', '--version'])", helper)
+        constructors = ['rustToolchainContainer', 'muslContainer']
+        for constructor in constructors:
+            body = self.method(source, constructor)
+            installed = body.index('this.withInstalledToolchain(packaged, source)')
+            self.assertLess(installed, body.index("'/src'"), constructor)
+            self.assertLess(installed, body.index('CARGO_REGISTRY_PATH'), constructor)
+        self.assertEqual(source.count('this.withInstalledToolchain('), len(constructors))
+
     def test_each_capacity_probe_has_a_unique_cache_key(self):
         source = SOURCE.read_text()
         probe = self.method(source, 'engineCapacity')
@@ -42,8 +55,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertEqual(source.count("'tools/ci/resource_observation.py'"), 1)
         verify = self.method(source, 'verify')
         self.assertIn('await this.engineCapacity(source, runId)', verify)
-        self.assertIn('VERIFY_LANE_NAMES.length', verify)
-        self.assertIn('RUST_LANE_NAMES.length', verify)
+        self.assertIn('? VERIFY_LANE_NAMES', verify)
+        self.assertIn('CARGO_LANE_NAMES', verify)
         for name in ['muslClippy', 'repositoryLeaseTests', 'vitest', 'typecheck']:
             self.assertIn('cargoJobs: number = -1', self.method(source, name))
 
@@ -65,7 +78,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         rust_source = re.search(r'^const RUST_SOURCE = \[(.*?)\]$', source, re.MULTILINE)
         self.assertIsNotNone(rust_source)
         mounted = set(re.findall(r"'([^']+)'", rust_source.group(1)))
-        inputs = ['ci/src/index.ts', 'ci/src/resource-sizing.ts', 'Makefile',
+        inputs = ['ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', 'Makefile',
                   'tools/ci/tests/test_resource_sizing_wiring.py']
         checked = 0
         for path in inputs:
@@ -78,3 +91,55 @@ class ResourceSizingWiringTests(unittest.TestCase):
         source = (ROOT / 'ci/src/resource-sizing.ts').read_text()
         self.assertIn('const VERIFY_LANE_PROCESS_RESERVE_BYTES = GIB', source)
         self.assertNotIn('CPU_CORES_RESERVED_PER_LANE', source)
+
+    def test_cargo_feature_lanes_have_disjoint_target_volumes(self):
+        source = SOURCE.read_text()
+        volumes = re.findall(r'const (CARGO_\w*VOLUME) = `\$\{CARGO_CACHE_PREFIX\}-([^`]+)`', source)
+        self.assertEqual(len(volumes), 4)
+        self.assertEqual(len({key for _, key in volumes}), 4)
+        self.assertIn("RUST_IMAGE.split('-')[0].replace(':', '-')", source)
+        self.assertEqual(source.count("'debug-mcp'"), 1)
+        self.assertEqual(source.count("'release-default'"), 1)
+        self.assertIn('CARGO_GENERATED_TYPES_VOLUME', self.method(source, 'rawGeneratedTypes'))
+        self.assertIn('CARGO_REPOSITORY_LEASE_VOLUME', self.method(source, 'repositoryLeaseTests'))
+        verify = self.method(source, 'verify')
+        self.assertIn(
+            'let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)',
+            verify,
+        )
+        self.assertIn('mcpRust = rust', verify)
+        self.assertIn("mcpRust = rust\n        .withExec([...CARGO_SNAPSHOT, 'test'", verify)
+        self.assertIn('CARGO_CLI_BUILD_VOLUME_PREFIX', self.method(source, 'cliBuildLinux'))
+        self.assertIn('CARGO_NATIVE_BUILD_VOLUME_PREFIX', self.method(source, 'tauriBuild'))
+        self.assertIn('CARGO_MACOS_BUILD_VOLUME_PREFIX', self.method(source, 'tauriMacosExperimentalBuild'))
+        self.assertNotIn('await this.generatedTypes(source, sizing.cargoJobs).sync()', verify)
+        self.assertIn('laneTiming(name, started)', verify)
+        self.assertEqual(source.count('ci_lane_time lane=${name} elapsed_s='), 1)
+
+    def test_tauri_mcp_rust_uses_its_isolated_volume(self):
+        source = SOURCE.read_text()
+        body = self.method(source, 'tauriMcpRust')
+        self.assertIn(
+            'this.rustToolchainContainer(source, await this.probedCargoJobs(source), CARGO_TAURI_MCP_VOLUME)',
+            body,
+        )
+
+    def test_sizing_counts_distinct_cargo_artifact_lanes_in_schedule_order(self):
+        source = SOURCE.read_text()
+        lane_source = (ROOT / 'ci/src/verify-lane-names.ts').read_text()
+        names = re.search(r'export const CARGO_LANE_NAMES = new Set<.*?>\(\[(.*?)\]\)', lane_source, re.DOTALL)
+        self.assertIsNotNone(names)
+        cargo_lanes = re.findall(r"'(\w+)'", names.group(1))
+        self.assertEqual(len(cargo_lanes), 5)
+        self.assertEqual(set(cargo_lanes), {'rust', 'muslClippy', 'repositoryLeaseTests', 'gitCredentialAttributes', 'typecheck'})
+        for lane in ('typecheck', 'vitest'):
+            body = self.method(source, lane)
+            self.assertIn('this.frontendContainer(', body)
+        self.assertIn('return this.rawGeneratedTypes(source, cargoJobs)', self.method(source, 'checkedGeneratedTypes'))
+        self.assertIn('laneNames, CARGO_LANE_NAMES', self.method(source, 'verify'))
+        sizing = (ROOT / 'ci/src/resource-sizing.ts').read_text()
+        self.assertIn('concurrentCargoLanes(laneNames.slice(0, activeLanes), cargoLaneNames)', sizing)
+        self.assertIn("const SHARED_TARGET_CARGO_LANE = 'gitCredentialAttributes'", sizing)
+        self.assertIn('.map(name => name === SHARED_TARGET_CARGO_LANE ? DEFAULT_LANE_NAME : name)', sizing)
+        credential = self.method(source, 'gitCredentialAttributes')
+        self.assertIn('this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs))', credential)

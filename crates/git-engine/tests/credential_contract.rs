@@ -3,9 +3,11 @@ mod credentials;
 
 use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,
-    RemoteIntent, RemoteScheme,
+    RemoteIntent, RemoteScheme, RepositoryCredentials,
 };
 use shared_errors::{Error, Result};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
 struct CheckingCredentialSource;
 
@@ -260,4 +262,25 @@ fn a_recording_source_observes_the_request_built_from_a_parsed_url() -> Result<(
     assert_eq!(recorded.username.as_deref(), Some(SSH_USERNAME));
     assert_eq!(recorded.intent, RemoteIntent::Fetch);
     Ok(())
+}
+
+struct RecordingRepositoryCredentials {
+    repositories: Mutex<Vec<PathBuf>>,
+}
+
+impl RepositoryCredentials for RecordingRepositoryCredentials {
+    fn for_repository(&self, repository: &Path) -> Arc<dyn CredentialSource> {
+        self.repositories.lock().unwrap().push(repository.to_path_buf());
+        Arc::new(CheckingCredentialSource)
+    }
+}
+
+#[test]
+fn a_repository_factory_hands_out_a_source_whose_default_settlement_hooks_are_inert() {
+    let factory = RecordingRepositoryCredentials { repositories: Mutex::new(Vec::new()) };
+    let repository = Path::new("/repositories/contract");
+    let source = factory.for_repository(repository);
+    source.rejected();
+    assert_eq!(source.take_warning(), None);
+    assert_eq!(*factory.repositories.lock().unwrap(), vec![repository.to_path_buf()]);
 }

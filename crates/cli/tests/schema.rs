@@ -18,4 +18,26 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
     let errors = reply["result"]["errorCodes"].as_array().unwrap();
     assert_eq!(errors.len(), shared_errors::ERROR_CODES.len());
     assert!(errors.len() >= 88);
+    let commands = reply["result"]["commands"].as_array().unwrap();
+    assert!(!commands.is_empty());
+    for expected in [
+        "merge",
+        "merge.start",
+        "merge.continue",
+        "merge.abort",
+        "push",
+        "branch.create",
+        "worktree.add",
+    ] {
+        assert!(commands.iter().any(|name| name == expected));
+    }
+}
+
+#[test]
+fn unknown_revision_uses_not_found_exit_without_changing_schema() {
+    let fixture = common::repository();
+    let (exit, reply) = common::json_in(&fixture.path, ["log", "missing-revision"]);
+    assert_eq!(exit, 3);
+    assert_eq!(reply["schemaVersion"], 1);
+    common::assert_failure(&reply, "revision_not_found", "not_found");
 }

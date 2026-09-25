@@ -488,6 +488,44 @@ fn solo_filter_is_retained_across_pages_and_other_filter_cursors_are_rejected() 
 }
 
 #[test]
+fn canonical_commit_id_is_a_valid_solo_graph_seed() {
+    let fixture = Fixture::new();
+    let chain = fixture.chain(3);
+    assert_eq!(chain.len(), 3);
+    let filter = shared_types::GraphSeedFilter {
+        hidden_refs: Vec::new(),
+        solo_ref: Some(chain[1].to_string()),
+    };
+    let snapshot =
+        git_engine::capture_commit_graph_refs_filtered(fixture.path(), Some(&filter)).unwrap();
+    assert_eq!(snapshot.tips().len(), 1);
+    assert_eq!(snapshot.tips()[0].target_oid(), chain[1].to_string());
+    let nodes = git_engine::get_commit_graph_from_snapshot(&snapshot).unwrap();
+    assert_eq!(nodes.len(), 2);
+    assert!(nodes.iter().any(|node| node.sha == chain[0].to_string()));
+    assert!(nodes.iter().any(|node| node.sha == chain[1].to_string()));
+}
+
+#[test]
+fn canonical_hidden_commit_id_excludes_matching_seed() {
+    let fixture = Fixture::new();
+    let chain = fixture.chain(3);
+    assert_eq!(chain.len(), 3);
+    let other = fixture.commit(8, &[], "other");
+    fixture.tip("refs/heads/other", other);
+    fixture.repo.set_head("refs/heads/main").unwrap();
+    let filter =
+        shared_types::GraphSeedFilter { hidden_refs: vec![other.to_string()], solo_ref: None };
+    let snapshot =
+        git_engine::capture_commit_graph_refs_filtered(fixture.path(), Some(&filter)).unwrap();
+    assert!(!snapshot.tips().is_empty());
+    assert!(snapshot.tips().iter().all(|tip| tip.target_oid() != other.to_string()));
+    let nodes = git_engine::get_commit_graph_from_snapshot(&snapshot).unwrap();
+    assert_eq!(nodes.len(), chain.len());
+    assert!(nodes.iter().all(|node| node.sha != other.to_string()));
+}
+
+#[test]
 fn filters_refuse_invalid_or_empty_selection_and_clear_restores_all_refs() {
     let fixture = Fixture::new();
     fixture.chain(2);

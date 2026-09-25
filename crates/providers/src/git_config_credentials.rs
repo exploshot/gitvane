@@ -14,10 +14,11 @@ use rustix::io::Errno;
 #[cfg(unix)]
 use rustix::process::{kill_process_group, Pid, Signal};
 
-use git_engine::{CredentialRequest, CredentialSource, GitCredential, RemoteScheme, SecretBytes};
+use git_engine::{
+    CredentialRequest, CredentialSource, GitCredential, RemoteScheme, RepositoryCredentials,
+    SecretBytes,
+};
 use shared_errors::{Error, Result};
-
-use crate::{KeychainCredentialSource, OsKeychain};
 
 const GIT_PROGRAM: &str = "git";
 const GIT_DIRECTORY_FLAG: &str = "-C";
@@ -131,13 +132,6 @@ impl GitConfigCredentialSource {
         Ok(())
     }
 
-    pub fn take_warning(&self) -> Option<String> {
-        match self.warning.lock() {
-            Ok(mut warning) => warning.take(),
-            Err(poisoned) => poisoned.into_inner().take(),
-        }
-    }
-
     pub fn record_warning(&self, error: Error) {
         match self.warning.lock() {
             Ok(mut warning) => *warning = Some(error.to_string()),
@@ -169,6 +163,14 @@ impl GitConfigCredentialSource {
     }
 }
 
+pub struct GitConfigCredentials;
+
+impl RepositoryCredentials for GitConfigCredentials {
+    fn for_repository(&self, repository: &Path) -> Arc<dyn CredentialSource> {
+        Arc::new(GitConfigCredentialSource::with_interaction(repository.to_path_buf(), false))
+    }
+}
+
 impl CredentialSource for GitConfigCredentialSource {
     fn ssh_transport(&self, _: &CredentialRequest) -> Result<git_engine::SshTransport> {
         Ok(git_engine::SshTransport::UserConfig)
@@ -185,6 +187,19 @@ impl CredentialSource for GitConfigCredentialSource {
         }
         if let Err(error) = self.finish(true) {
             self.record_warning(error);
+        }
+    }
+
+    fn rejected(&self) {
+        if let Err(error) = self.finish(false) {
+            self.record_warning(error);
+        }
+    }
+
+    fn take_warning(&self) -> Option<String> {
+        match self.warning.lock() {
+            Ok(mut warning) => warning.take(),
+            Err(poisoned) => poisoned.into_inner().take(),
         }
     }
 
@@ -220,14 +235,7 @@ impl CredentialSource for GitConfigCredentialSource {
             *pending = Some(request.url().to_owned());
             return Ok(credential.clone());
         }
-        let credential =
-            match KeychainCredentialSource::new(request, OsKeychain).credential(request) {
-                Ok(credential) => credential,
-                Err(Error::MissingCredential { .. } | Error::Authentication { .. }) => {
-                    self.fill(request)?
-                }
-                Err(error) => return Err(error),
-            };
+        let credential = self.fill(request)?;
         cached.insert(request.url().to_owned(), credential.clone());
         *pending = Some(request.url().to_owned());
         Ok(credential)
@@ -324,7 +332,7 @@ fn run_helper(
         command.stderr(Stdio::null()).env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED);
     }
     #[cfg(unix)]
-    let isolated_group = std::fs::File::open(CONTROLLING_TERMINAL).is_err();
+    let isolated_group = !interactive || std::fs::File::open(CONTROLLING_TERMINAL).is_err();
     #[cfg(unix)]
     if isolated_group {
         command.process_group(0);

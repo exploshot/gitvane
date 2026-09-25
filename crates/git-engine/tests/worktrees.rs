@@ -5,6 +5,7 @@ use std::{
 
 use git2::{Repository, Signature, WorktreeAddOptions};
 use shared_errors::Error;
+use shared_types::WorktreeLockRequest;
 
 const EXPECTED_PRIMARY_WORKTREE_COUNT: usize = 1;
 const EXPECTED_WORKTREE_COUNT_AFTER_ADD: usize = 2;
@@ -446,6 +447,233 @@ fn worktree_paths_reject_traversal_and_absolute_escapes() {
         EXPECTED_PRIMARY_WORKTREE_COUNT,
         EXPECTED_PRIMARY_WORKTREE_COUNT,
     );
+}
+
+#[test]
+fn user_chosen_worktree_paths_support_siblings_and_lifecycle() {
+    let fixture = build_fixture("placement-policy");
+    let sibling = fixture.path.with_extension("linked");
+    let _ = std::fs::remove_dir_all(&sibling);
+    let relative =
+        format!("../{}", sibling.file_name().expect("sibling name").to_str().expect("UTF-8"));
+    let contained = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        &relative,
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::ContainedInRepository,
+    )
+    .expect_err("contained placement must reject siblings");
+    assert!(matches!(contained, Error::Worktree { .. }));
+    assert!(!sibling.exists());
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        &relative,
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::UserChosenPath,
+    )
+    .expect("user chosen sibling must be accepted");
+    assert_eq!(added.worktree.path, sibling.to_str().expect("UTF-8"));
+    let state = git_engine::get_worktree_state(repo_path(&fixture), &relative)
+        .expect("relative sibling state must resolve");
+    assert_eq!(state.worktree.path, added.worktree.path);
+    let locked = git_engine::set_worktree_lock(
+        repo_path(&fixture),
+        &WorktreeLockRequest { worktree_path: relative.clone(), locked: true, reason: None },
+    )
+    .expect("relative sibling lock must resolve");
+    assert!(locked.worktree.locked);
+    git_engine::set_worktree_lock(
+        repo_path(&fixture),
+        &WorktreeLockRequest { worktree_path: relative.clone(), locked: false, reason: None },
+    )
+    .expect("relative sibling unlock must resolve");
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &relative)
+        .expect("relative sibling removal must resolve");
+    assert_eq!(removed.worktree.path, added.worktree.path);
+    assert!(!sibling.exists());
+}
+
+#[test]
+#[cfg(unix)]
+fn user_chosen_parent_component_resolves_after_directory_symlink() {
+    let fixture = build_fixture("symlink-parent-component");
+    let destination = fixture.path.join("nested").join("sub");
+    std::fs::create_dir_all(&destination).expect("symlink destination must exist");
+    create_directory_symlink(&destination, &fixture.path.join("alias"));
+    let expected_path = fixture.path.join("nested").join("linked");
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        "alias/../linked",
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::UserChosenPath,
+    )
+    .expect("worktree must resolve through the symlink before its parent component");
+    assert_eq!(added.worktree.path, expected_path.to_str().expect("UTF-8 target"));
+    assert!(expected_path.is_dir());
+    assert!(!fixture.path.join("linked").exists());
+}
+
+#[test]
+fn user_chosen_control_character_path_has_an_accurate_error() {
+    let fixture = build_fixture("invalid-control-path");
+    let error = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        "a\u{0007}b",
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::UserChosenPath,
+    )
+    .expect_err("control character path must fail");
+    assert!(
+        matches!(error, Error::Worktree { operation: "add", detail } if detail == "worktree path must not contain control characters")
+    );
+    assert!(fixture.repo.find_branch(FEATURE_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[test]
+fn failed_worktree_add_preserves_empty_directory_and_new_branch_name() {
+    let fixture = build_fixture("placement-rollback");
+    git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+    )
+    .expect("first worktree must be created");
+    let empty = fixture.path.join("second-empty");
+    std::fs::create_dir(&empty).expect("empty destination must exist");
+    let branch = "branch-that-must-not-remain";
+    let error = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        "second-empty",
+        branch,
+    )
+    .expect_err("duplicate worktree name must fail");
+    assert!(matches!(error, Error::Worktree { .. }));
+    assert!(empty.is_dir());
+    assert!(fixture.repo.find_branch(branch, git2::BranchType::Local).is_err());
+    git_engine::add_worktree(repo_path(&fixture), "second-worktree", "second-empty", branch)
+        .expect("retry with a free name must succeed");
+}
+
+#[test]
+fn worktree_add_creates_missing_parent_directories() {
+    let fixture = build_fixture("nested-parent");
+    let target = fixture.path.join("nested").join("deeper").join("linked");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        "nested/deeper/linked",
+        FEATURE_BRANCH,
+    )
+    .expect("nested worktree add must succeed");
+    assert_eq!(added.worktree.path, target.to_str().expect("UTF-8 target"));
+    assert!(target.is_dir());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_ok());
+}
+
+#[test]
+fn failed_worktree_add_rolls_back_parents_branch_and_admin_files() {
+    let fixture = build_fixture("nested-rollback");
+    let too_long = "x".repeat(256);
+    let head = fixture.repo.head().expect("HEAD").peel_to_commit().expect("commit");
+    let tree = head.tree().expect("tree");
+    let mut builder = fixture.repo.treebuilder(Some(&tree)).expect("tree builder");
+    let blob = fixture.repo.blob(b"uncheckoutable\n").expect("blob");
+    builder.insert(&too_long, blob, 0o100644).expect("long tree entry");
+    let invalid_tree = fixture.repo.find_tree(builder.write().expect("tree oid")).expect("tree");
+    let signature = test_signature();
+    fixture
+        .repo
+        .commit(
+            Some("HEAD"),
+            &signature,
+            &signature,
+            "uncheckoutable tree",
+            &invalid_tree,
+            &[&head],
+        )
+        .expect("commit with long tree entry");
+    let nested = fixture.path.join("new-parent").join("deeper");
+    let target = nested.join("linked");
+    let admin_root = fixture.repo.commondir().join("worktrees");
+    assert!(!admin_root.exists());
+    let admin = admin_root.join(FEATURE_WORKTREE_NAME);
+    let error = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        target.strip_prefix(&fixture.path).expect("relative target").to_str().expect("UTF-8"),
+        FEATURE_BRANCH,
+    )
+    .expect_err("checkout of overlong tree entry must fail after branch creation");
+    assert!(matches!(error, Error::Git { .. }));
+    assert!(!target.exists());
+    assert!(!fixture.path.join("new-parent").exists());
+    assert!(!admin.exists());
+    assert!(!admin_root.exists());
+    assert!(fixture.repo.find_branch(FEATURE_BRANCH, git2::BranchType::Local).is_err());
+    assert!(fixture.repo.find_worktree(FEATURE_WORKTREE_NAME).is_err());
+}
+
+#[test]
+fn failed_worktree_add_restores_an_existing_empty_target() {
+    let fixture = build_fixture("empty-target-rollback");
+    let target = fixture.path.join("empty-target");
+    std::fs::create_dir(&target).expect("empty target");
+    let current_branch = fixture.repo.head().expect("HEAD").shorthand().expect("branch").to_owned();
+    let error = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        "empty-target",
+        &current_branch,
+    )
+    .expect_err("checked-out branch must fail");
+    assert!(matches!(error, Error::Git { .. }));
+    assert!(target.is_dir());
+    assert_eq!(std::fs::read_dir(&target).expect("empty target").count(), 0);
+    assert!(!fixture.repo.commondir().join("worktrees").join(FEATURE_WORKTREE_NAME).exists());
+}
+
+#[test]
+fn control_character_worktree_name_has_an_invalid_name_error() {
+    let fixture = build_fixture("invalid-control-name");
+    let error = git_engine::add_worktree(repo_path(&fixture), "\u{0007}", "linked", FEATURE_BRANCH)
+        .expect_err("control character name must fail");
+    assert!(
+        matches!(error, Error::Worktree { operation: "add", detail } if detail == "worktree name is invalid")
+    );
+}
+
+#[test]
+#[cfg(unix)]
+fn user_chosen_absolute_alias_remains_addressable() {
+    let fixture = build_fixture("absolute-alias");
+    let parent = fixture.path.parent().expect("fixture parent");
+    let target = fixture.path.with_extension("alias-linked");
+    let _ = std::fs::remove_dir_all(&target);
+    let alias_parent = fixture.path.join("parent-alias");
+    std::os::unix::fs::symlink(parent, &alias_parent).expect("parent alias");
+    let alias = alias_parent.join(target.file_name().expect("target name"));
+    let alias_text = alias.to_str().expect("UTF-8 alias");
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        alias_text,
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::UserChosenPath,
+    )
+    .expect("absolute alias add");
+    assert_eq!(added.worktree.path, target.to_str().expect("UTF-8 target"));
+    let state = git_engine::get_worktree_state(repo_path(&fixture), alias_text)
+        .expect("absolute alias state");
+    assert_eq!(state.worktree.path, added.worktree.path);
+    let removed = git_engine::remove_worktree(repo_path(&fixture), alias_text)
+        .expect("absolute alias remove");
+    assert_eq!(removed.worktree.path, added.worktree.path);
 }
 
 #[test]

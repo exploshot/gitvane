@@ -72,7 +72,7 @@ impl GitScheduler {
         credentials: std::sync::Arc<dyn git_engine::CredentialSource>,
         job: Option<JobId>,
         gate: std::sync::Arc<dyn workspace_runtime::mutations::MutationAdmission>,
-    ) -> Result<workspace_runtime::transport::TransportResult, IpcError> {
+    ) -> shared_errors::Result<workspace_runtime::transport::TransportResult> {
         workspace_runtime::transport::execute_guarded_transport(
             scope,
             &self.0,
@@ -83,7 +83,6 @@ impl GitScheduler {
             gate,
         )
         .await
-        .map_err(IpcError::from)
     }
 
     pub async fn run<T, F>(

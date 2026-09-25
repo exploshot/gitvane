@@ -204,6 +204,14 @@ impl Script {
                 local_oid: ADVANCED_SHA.to_owned(),
                 advertised_remote_oid: Some(COMMIT_SHA.to_owned()),
             }),
+            TransportOperation::PushRefspec { request } => {
+                TransportResult::PushRefspec(PushOutcome {
+                    remote_name: request.remote_name,
+                    branch_name: request.destination_branch,
+                    local_oid: ADVANCED_SHA.to_owned(),
+                    advertised_remote_oid: Some(COMMIT_SHA.to_owned()),
+                })
+            }
             TransportOperation::Pull { request } => {
                 let status = match request.policy {
                     PullPolicy::FastForwardOnly => PullStatus::FastForwarded,
@@ -429,6 +437,7 @@ fn rotated(operation: TransportOperation) -> TransportOperation {
         TransportOperation::Fetch { .. } => push(),
         TransportOperation::Pull { .. } => fetch(),
         TransportOperation::Push { .. } => pull(PullPolicy::FastForwardOnly),
+        TransportOperation::PushRefspec { .. } => pull(PullPolicy::FastForwardOnly),
         TransportOperation::DeleteRemoteBranch { .. } => push(),
     }
 }
@@ -474,8 +483,18 @@ async fn transported(
     credentials: &Arc<CountingCredentials>,
     job: Option<JobId>,
 ) -> Result<TransportResult, IpcError> {
-    let credentials: Arc<dyn git_engine::CredentialSource> = credentials.clone();
+    let credentials: Arc<dyn git_engine::RepositoryCredentials> =
+        Arc::new(CountingRepositories(Arc::clone(credentials)));
     run_repository_transport(route, endpoint.to_owned(), operation, credentials, job).await
+}
+struct CountingRepositories(Arc<CountingCredentials>);
+impl git_engine::RepositoryCredentials for CountingRepositories {
+    fn for_repository(
+        &self,
+        _repository: &std::path::Path,
+    ) -> Arc<dyn git_engine::CredentialSource> {
+        self.0.clone()
+    }
 }
 fn unknown_outcome() -> IpcError {
     IpcError {

@@ -1,3 +1,6 @@
+use std::path::Path;
+use std::sync::Arc;
+
 use shared_errors::{Error, Result};
 
 const ERASED_SECRET_BYTE: u8 = 0;
@@ -202,7 +205,6 @@ pub trait CredentialSource: Send + Sync {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential>;
 
     fn authenticated(&self) {}
-
     fn interactive_credentials(&self) -> bool {
         false
     }
@@ -221,6 +223,16 @@ pub trait CredentialSource: Send + Sync {
             _ => Err(Error::RemoteTransport { reason: SSH_CREDENTIAL_UNSUPPORTED }),
         }
     }
+
+    fn rejected(&self) {}
+
+    fn take_warning(&self) -> Option<String> {
+        None
+    }
+}
+
+pub trait RepositoryCredentials: Send + Sync {
+    fn for_repository(&self, repository: &Path) -> Arc<dyn CredentialSource>;
 }
 
 fn scheme_from_name(name: &str) -> Result<RemoteScheme> {

@@ -1,0 +1,352 @@
+mod common;
+
+use common::{assert_failure, assert_success, json_in, AUTHOR, EMAIL, TRACKED};
+use git2::{build::CheckoutBuilder, Repository, RepositoryState};
+#[cfg(unix)]
+use std::io::Write;
+use std::path::Path;
+#[cfg(unix)]
+use std::process::{Command, Stdio};
+
+const OURS: &str = "ours";
+const THEIRS: &str = "theirs";
+const OURS_CONTENT: &str = "ours\n";
+const THEIRS_CONTENT: &str = "theirs\n";
+
+fn commit_file(repo: &Repository, path: &Path, content: &str, message: &str) -> git2::Oid {
+    std::fs::write(path.join(TRACKED), content).unwrap();
+    let mut index = repo.index().unwrap();
+    index.add_path(Path::new(TRACKED)).unwrap();
+    index.write().unwrap();
+    let tree = repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = repo.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    repo.commit(Some("HEAD"), &signature, &signature, message, &tree, &[&parent]).unwrap()
+}
+
+fn refreshed_index(repo: &Repository) -> git2::Index {
+    let mut index = repo.index().unwrap();
+    index.read(true).unwrap();
+    index
+}
+
+fn conflicting() -> (common::Fixture, git2::Oid, git2::Oid) {
+    let fixture = common::repository();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(THEIRS, &base, false).unwrap();
+    fixture.repo.branch(OURS, &base, false).unwrap();
+    fixture.repo.set_head(&format!("refs/heads/{OURS}")).unwrap();
+    let ours = commit_file(&fixture.repo, &fixture.path, OURS_CONTENT, OURS);
+    fixture.repo.set_head(&format!("refs/heads/{THEIRS}")).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    let theirs = commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    fixture.repo.set_head(&format!("refs/heads/{OURS}")).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("user.name", AUTHOR).unwrap();
+    config.set_str("user.email", EMAIL).unwrap();
+    config.set_str("core.editor", "false").unwrap();
+    drop(base);
+    (fixture, ours, theirs)
+}
+
+#[test]
+fn gv_merge_conflict_resolve_continue_records_both_parents_and_default_message() {
+    let (fixture, ours, theirs) = conflicting();
+    let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_eq!(exit, 0, "{started}");
+    assert_success(&started, "merge.start", "startMerge");
+    assert_eq!(started["result"]["data"]["status"], "conflicted");
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    let index = refreshed_index(&fixture.repo);
+    let conflicts: Vec<_> = index.conflicts().unwrap().map(Result::unwrap).collect();
+    assert_eq!(conflicts.len(), 1);
+    assert!(conflicts[0].ancestor.is_some());
+    assert!(conflicts[0].our.is_some());
+    assert!(conflicts[0].their.is_some());
+    let merge_message = std::fs::read_to_string(fixture.repo.path().join("MERGE_MSG")).unwrap();
+    assert!(merge_message.starts_with("Merge branch 'theirs'"));
+    let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--ours"]);
+    assert_eq!(exit, 0, "{resolved}");
+    assert!(!refreshed_index(&fixture.repo).has_conflicts());
+    let (exit, continued) = json_in(&fixture.path, ["merge", "continue"]);
+    assert_eq!(exit, 0, "{continued}");
+    assert_success(&continued, "merge.continue", "continueMerge");
+    let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(commit.parent_count(), 2);
+    assert_eq!(commit.parent_id(0).unwrap(), ours);
+    assert_eq!(commit.parent_id(1).unwrap(), theirs);
+    assert_eq!(commit.message().unwrap().lines().next(), merge_message.lines().next());
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+}
+
+fn compare_merge_message_with_stock_git(cleanup: Option<&str>) {
+    let (gv_fixture, _, _) = conflicting();
+    let (git_fixture, _, _) = conflicting();
+    if let Some(mode) = cleanup {
+        gv_fixture.repo.config().unwrap().set_str("commit.cleanup", mode).unwrap();
+        git_fixture.repo.config().unwrap().set_str("commit.cleanup", mode).unwrap();
+    }
+    for fixture in [&gv_fixture, &git_fixture] {
+        let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+        assert_eq!(exit, 0, "{started}");
+        let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--ours"]);
+        assert_eq!(exit, 0, "{resolved}");
+    }
+    let (exit, continued) = json_in(&gv_fixture.path, ["merge", "continue"]);
+    assert_eq!(exit, 0, "{continued}");
+    let stock = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["merge", "--continue"])
+        .env("GIT_EDITOR", ":")
+        .output()
+        .unwrap();
+    assert!(stock.status.success(), "{}", String::from_utf8_lossy(&stock.stderr));
+    let actual = gv_fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let expected = git_fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(actual.message(), expected.message());
+    match cleanup {
+        None | Some("strip") => assert!(!actual.message().unwrap().contains("# Conflicts:")),
+        Some("whitespace") => assert!(actual.message().unwrap().contains("# Conflicts:")),
+        Some(other) => panic!("unexpected cleanup mode: {other}"),
+    }
+}
+
+#[test]
+fn gv_merge_continue_matches_stock_git_message_and_cleanup_config() {
+    compare_merge_message_with_stock_git(None);
+    compare_merge_message_with_stock_git(Some("strip"));
+    compare_merge_message_with_stock_git(Some("whitespace"));
+}
+
+#[test]
+fn gv_merge_start_rejects_an_existing_merge_with_nonzero_exit() {
+    let (fixture, _, _) = conflicting();
+    let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_eq!(exit, 0, "{started}");
+    let (exit, failed) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_ne!(exit, 0, "{failed}");
+    assert_failure(&failed, "validation", "invalid_input");
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+}
+
+#[test]
+fn gv_merge_start_accepts_a_branch_named_continue() {
+    let (fixture, _, _) = conflicting();
+    let commit = fixture
+        .repo
+        .find_branch(THEIRS, git2::BranchType::Local)
+        .unwrap()
+        .get()
+        .peel_to_commit()
+        .unwrap();
+    fixture.repo.branch("continue", &commit, false).unwrap();
+    let (exit, started) = json_in(&fixture.path, ["merge", "start", "continue"]);
+    assert_eq!(exit, 0, "{started}");
+    assert_success(&started, "merge.start", "startMerge");
+    assert_eq!(started["result"]["data"]["status"], "conflicted");
+}
+
+#[test]
+fn gv_merge_ignores_inherited_repository_location_variables() {
+    let (fixture, _, _) = conflicting();
+    let other = common::repository();
+    let other_head = other.repo.head().unwrap().target();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["merge", "start", THEIRS, "--json", "--repo"])
+        .arg(&fixture.path)
+        .env("GIT_DIR", other.repo.path())
+        .env("GIT_WORK_TREE", &other.path)
+        .env("GIT_INDEX_FILE", other.repo.path().join("index"))
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let started: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_success(&started, "merge.start", "startMerge");
+    assert_eq!(started["result"]["data"]["status"], "conflicted");
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    assert_eq!(other.repo.head().unwrap().target(), other_head);
+}
+
+#[test]
+#[cfg(unix)]
+fn gv_merge_driver_sees_eof_with_parent_stdin_open() {
+    let (fixture, _, _) = conflicting();
+    std::fs::write(fixture.path.join(".gitattributes"), "tracked.txt merge=stdin-probe\n").unwrap();
+    let mut index = refreshed_index(&fixture.repo);
+    index.add_path(Path::new(".gitattributes")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "merge attributes", &tree, &[&parent])
+        .unwrap();
+    std::fs::write(
+        fixture.repo.path().join("stdin-probe.sh"),
+        "if IFS= read -r line; then printf 'stdin consumed\\n' > \"$2\"; else cat \"$3\" > \"$2\"; fi\n",
+    )
+    .unwrap();
+    fixture
+        .repo
+        .config()
+        .unwrap()
+        .set_str("merge.stdin-probe.driver", "sh .git/stdin-probe.sh %O %A %B")
+        .unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["merge", "start", THEIRS, "--json", "--repo"])
+        .arg(&fixture.path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"queued MCP frame\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_success(&reply, "merge.start", "startMerge");
+    assert_eq!(reply["result"]["data"]["status"], "merged");
+    assert_eq!(std::fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), THEIRS_CONTENT);
+    drop(input);
+}
+
+#[test]
+#[cfg(unix)]
+fn gv_merge_continue_propagates_a_hook_failure() {
+    use std::os::unix::fs::PermissionsExt;
+    let (fixture, _, _) = conflicting();
+    let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_eq!(exit, 0, "{started}");
+    let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--ours"]);
+    assert_eq!(exit, 0, "{resolved}");
+    let hooks = fixture.temp.path().join("failing-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("pre-commit");
+    std::fs::write(&hook, "#!/bin/sh\nprintf 'hook refused\\n' >&2\nexit 1\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    fixture.repo.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    let (exit, failed) = json_in(&fixture.path, ["merge", "continue"]);
+    assert_ne!(exit, 0, "{failed}");
+    assert_failure(&failed, "git", "internal");
+    assert!(failed["message"].as_str().unwrap().contains("hook refused"));
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+}
+
+#[test]
+fn gv_merge_abort_restores_head_index_and_worktree() {
+    let (fixture, ours, _) = conflicting();
+    let before_index = refreshed_index(&fixture.repo).write_tree().unwrap();
+    let (exit, started) = json_in(&fixture.path, ["merge", "start", THEIRS]);
+    assert_eq!(exit, 0, "{started}");
+    let (exit, aborted) = json_in(&fixture.path, ["merge", "abort"]);
+    assert_eq!(exit, 0, "{aborted}");
+    assert_success(&aborted, "merge.abort", "abortMerge");
+    assert_eq!(aborted["result"]["data"]["status"], "aborted");
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(ours));
+    assert_eq!(refreshed_index(&fixture.repo).write_tree().unwrap(), before_index);
+    assert_eq!(std::fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), OURS_CONTENT);
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+}
+
+#[test]
+fn gv_merge_continue_finishes_a_conflict_started_by_stock_git() {
+    let (fixture, ours, theirs) = conflicting();
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .arg("merge")
+        .arg("--no-edit")
+        .arg(THEIRS)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    let (exit, resolved) = json_in(&fixture.path, ["conflicts", "resolve", TRACKED, "--theirs"]);
+    assert_eq!(exit, 0, "{resolved}");
+    let (exit, continued) = json_in(&fixture.path, ["merge", "continue"]);
+    assert_eq!(exit, 0, "{continued}");
+    assert_success(&continued, "merge.continue", "continueMerge");
+    let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(commit.parent_count(), 2);
+    assert_eq!(commit.parent_id(0).unwrap(), ours);
+    assert_eq!(commit.parent_id(1).unwrap(), theirs);
+}
+
+#[test]
+#[cfg(unix)]
+fn gv_merge_honours_merge_ff_config_message_and_hooks() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = common::repository();
+    let original_branch = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(THEIRS, &base, false).unwrap();
+    fixture.repo.set_head(&format!("refs/heads/{THEIRS}")).unwrap();
+    commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    fixture.repo.set_head(&original_branch).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("user.name", AUTHOR).unwrap();
+    config.set_str("user.email", EMAIL).unwrap();
+    config.set_str("merge.ff", "false").unwrap();
+    let hooks = fixture.temp.path().join("configured-hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("commit-msg");
+    std::fs::write(&hook, "#!/bin/sh\nprintf hooked > hook-ran\n").unwrap();
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    config.set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    let (exit, merged) =
+        json_in(&fixture.path, ["merge", "start", THEIRS, "-m", "configured merge"]);
+    assert_eq!(exit, 0, "{merged}");
+    let commit = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(commit.parent_count(), 2);
+    assert_eq!(commit.message().unwrap().trim_end(), "configured merge");
+    assert_eq!(std::fs::read_to_string(fixture.path.join("hook-ran")).unwrap(), "hooked");
+}
+
+#[test]
+fn gv_merge_no_ff_creates_two_parent_commit_on_fast_forward() {
+    let fixture = common::repository();
+    let original_branch = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.branch(THEIRS, &base, false).unwrap();
+    fixture.repo.set_head(&format!("refs/heads/{THEIRS}")).unwrap();
+    let theirs = commit_file(&fixture.repo, &fixture.path, THEIRS_CONTENT, THEIRS);
+    fixture.repo.set_head(&original_branch).unwrap();
+    fixture.repo.checkout_head(Some(CheckoutBuilder::new().force())).unwrap();
+    let mut config = fixture.repo.config().unwrap();
+    config.set_str("user.name", AUTHOR).unwrap();
+    config.set_str("user.email", EMAIL).unwrap();
+    let (exit, reply) =
+        json_in(&fixture.path, ["merge", "start", THEIRS, "--no-ff", "-m", "forced merge"]);
+    assert_eq!(exit, 0, "{reply}");
+    let merge = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    assert_eq!(merge.parent_count(), 2);
+    assert_eq!(merge.parent_id(0).unwrap(), fixture.head);
+    assert_eq!(merge.parent_id(1).unwrap(), theirs);
+}
+
+#[test]
+fn gv_merge_abort_stops_a_merge_started_by_stock_git() {
+    let (fixture, ours, _) = conflicting();
+    let before_index = refreshed_index(&fixture.repo).write_tree().unwrap();
+    let output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .arg("merge")
+        .arg("--no-edit")
+        .arg(THEIRS)
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(fixture.repo.state(), RepositoryState::Merge);
+    let (exit, aborted) = json_in(&fixture.path, ["merge", "abort"]);
+    assert_eq!(exit, 0, "{aborted}");
+    assert_eq!(fixture.repo.head().unwrap().target(), Some(ours));
+    assert_eq!(refreshed_index(&fixture.repo).write_tree().unwrap(), before_index);
+    assert_eq!(fixture.repo.state(), RepositoryState::Clean);
+}

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use tokio::net::UnixStream;
 use workspace_runtime::{
+    credential_settlement::settle_credentials_off_runtime,
     graph_cache::GraphCacheService,
     jobs::{GitScheduler, JobContext, MutationInterruption},
     lease_gate::LeaseMutationAdmission,
@@ -47,7 +48,6 @@ const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_REMOTE_MISSING: &str = "the selected remote is not configured";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
-const CREDENTIAL_REJECT_OPERATION: &str = "git_credential_reject";
 
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -306,6 +306,9 @@ impl Local {
             TransportOperation::Push { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
             }
+            TransportOperation::PushRefspec { request } => {
+                (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
+            }
             TransportOperation::DeleteRemoteBranch { request } => {
                 (Some(request.remote_name.clone()), git_engine::RemoteIntent::Push)
             }
@@ -337,27 +340,13 @@ pub async fn settle_transport_result(
     source: Arc<GitConfigCredentialSource>,
     result: shared_errors::Result<TransportResult>,
 ) -> Result<TransportResponse, Failure> {
-    match result {
-        Ok(outcome) => Ok(TransportResponse { result: outcome, warning: source.take_warning() }),
-        Err(error) => {
-            if matches!(&error, Error::Authentication { .. }) {
-                let rejected = Arc::clone(&source);
-                let result = tokio::task::spawn_blocking(move || rejected.finish(false)).await;
-                match result {
-                    Ok(Ok(())) => {}
-                    Ok(Err(warning)) => source.record_warning(warning),
-                    Err(warning) => source.record_warning(Error::Repo {
-                        operation: CREDENTIAL_REJECT_OPERATION,
-                        path: None,
-                        detail: warning.to_string(),
-                    }),
-                }
-            }
-            match source.take_warning() {
-                Some(warning) => Err(Failure::LocalWithWarning { error: Box::new(error), warning }),
-                None => Err(error.into()),
-            }
+    let settlement = settle_credentials_off_runtime(source, result).await;
+    match (settlement.result, settlement.warning) {
+        (Ok(result), warning) => Ok(TransportResponse { result, warning }),
+        (Err(error), Some(warning)) => {
+            Err(Failure::LocalWithWarning { error: Box::new(error), warning })
         }
+        (Err(error), None) => Err(error.into()),
     }
 }
 

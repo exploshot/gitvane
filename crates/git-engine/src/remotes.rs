@@ -36,6 +36,7 @@ const MAX_REMOTE_NAME_LENGTH: usize = 255;
 const MAX_BRANCH_NAME_LENGTH: usize = 255;
 const REMOTE_BRANCH_OID_LENGTH: usize = 40;
 const INVALID_REMOTE_BRANCH_OID: &str = "expected remote oid is not a full hexadecimal object id";
+const PUSH_EXPECTED_OID_MISMATCH: &str = "expected remote oid changed";
 const DELETE_NEGOTIATION_REFUSED: &str = "remote branch deletion negotiation refused";
 const DELETE_TRACKING_MAPPING_REFUSED: &str =
     "remote branch deletion requires an unambiguous matching tracking reference";
@@ -76,8 +77,16 @@ const HEAD_REF_PREFIX: &str = "refs/heads/";
 
 pub use shared_types::{
     DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushOutcome,
-    PushRequest, RefUpdate, RemoteEntry,
+    PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry,
 };
+
+struct PushTarget<'a> {
+    remote_name: &'a str,
+    source_branch: &'a str,
+    destination_branch: &'a str,
+    force: bool,
+    expected_oid: Option<Oid>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RemotePushUrl {
@@ -280,6 +289,7 @@ pub fn fetch_missing_review_commits(
         remote
             .download(&[source_ref.as_str()], Some(&mut options))
             .map_err(|err| session.error(OP_FETCH, err))?;
+        source.authenticated();
     }
     absent_review_commits(&open_repository(repo_path)?, &oids)
 }
@@ -540,13 +550,69 @@ pub fn push_branch_with_checkpoint(
     source: &dyn CredentialSource,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
 ) -> Result<PushOutcome, Error> {
+    push_named_branch_with_checkpoint(
+        repo_path,
+        PushTarget {
+            remote_name: &request.remote_name,
+            source_branch: &request.branch_name,
+            destination_branch: &request.branch_name,
+            force: request.force,
+            expected_oid: None,
+        },
+        source,
+        checkpoint,
+    )
+}
+
+pub fn push_refspec_with_checkpoint(
+    repo_path: &str,
+    request: &PushRefspecRequest,
+    source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+) -> Result<PushOutcome, Error> {
+    let expected = match &request.expected_remote_oid {
+        Some(value)
+            if value.len() == REMOTE_BRANCH_OID_LENGTH
+                && value.bytes().all(|byte| byte.is_ascii_hexdigit()) =>
+        {
+            Some(
+                Oid::from_str(value).map_err(|_| Error::Validation {
+                    reason: INVALID_REMOTE_BRANCH_OID.to_owned(),
+                })?,
+            )
+        }
+        Some(_) => return Err(Error::Validation { reason: INVALID_REMOTE_BRANCH_OID.to_owned() }),
+        None => None,
+    };
+    push_named_branch_with_checkpoint(
+        repo_path,
+        PushTarget {
+            remote_name: &request.remote_name,
+            source_branch: &request.source_branch,
+            destination_branch: &request.destination_branch,
+            force: false,
+            expected_oid: expected,
+        },
+        source,
+        checkpoint,
+    )
+}
+
+fn push_named_branch_with_checkpoint(
+    repo_path: &str,
+    target: PushTarget<'_>,
+    source: &dyn CredentialSource,
+    checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
+) -> Result<PushOutcome, Error> {
     let repo = open_repository(repo_path)?;
-    let remote_name = validated_remote_name(&request.remote_name)?;
-    let branch_name = validated_branch_name(&request.branch_name)?;
+    let remote_name = validated_remote_name(target.remote_name)?;
+    let source_branch = validated_branch_name(target.source_branch)?;
+    let branch_name = validated_branch_name(target.destination_branch)?;
+    let source_ref = format!("{LOCAL_BRANCH_PREFIX}{source_branch}");
     let branch_ref = format!("{LOCAL_BRANCH_PREFIX}{branch_name}");
-    let local_oid = local_branch_oid(&repo, &branch_ref)?;
-    let refspec_prefix = if request.force { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
-    let refspec = validated_push_refspec(&format!("{refspec_prefix}{branch_ref}:{branch_ref}"))?;
+    let local_oid = local_branch_oid(&repo, &source_ref)?;
+    let refspec_prefix = if target.force { FORCE_REFSPEC_PREFIX } else { PLAIN_REFSPEC_PREFIX };
+    let refspec = validated_push_refspec(&format!("{refspec_prefix}{source_ref}:{branch_ref}"))?;
     let mut remote = find_remote(&repo, &remote_name)?;
     let effective_url = ssh_transport::effective_push_url(repo_path, &remote_name)?;
     if ssh_transport::is_ssh(&effective_url)? {
@@ -563,8 +629,18 @@ pub fn push_branch_with_checkpoint(
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
     source.authenticated();
+    let expected_mismatch = || Error::PushRejected {
+        remote_name: remote_name.clone(),
+        rejections: vec![PushRejection {
+            ref_name: branch_ref.clone(),
+            reason: PUSH_EXPECTED_OID_MISMATCH.to_owned(),
+        }],
+    };
+    if target.expected_oid.is_some() && advertised_oid != target.expected_oid {
+        return Err(expected_mismatch());
+    }
     if let Some(remote_oid) = advertised_oid {
-        if !request.force && !is_fast_forward(&repo, local_oid, remote_oid)? {
+        if !target.force && !is_fast_forward(&repo, local_oid, remote_oid)? {
             return Err(Error::PushNonFastForward {
                 remote_name,
                 branch_name,
@@ -578,9 +654,18 @@ pub fn push_branch_with_checkpoint(
     let checkpoint_failure: RefCell<Option<Error>> = RefCell::new(None);
     let push_result = {
         let mut callbacks = session.callbacks(RemoteIntent::Push);
-        callbacks.push_negotiation(|_| {
-            let result = checkpoint(TransportCheckpointPhase::PushBeforeUpload)
-                .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload));
+        callbacks.push_negotiation(|updates| {
+            let observed = updates
+                .iter()
+                .find(|update| update.dst_refname_bytes() == branch_ref.as_bytes())
+                .map(|update| update.src())
+                .filter(|oid| !oid.is_zero());
+            let result = if target.expected_oid.is_some() && observed != target.expected_oid {
+                Err(expected_mismatch())
+            } else {
+                checkpoint(TransportCheckpointPhase::PushBeforeUpload)
+                    .and_then(|()| checkpoint(TransportCheckpointPhase::PushBeforeUpload))
+            };
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
@@ -610,7 +695,7 @@ pub fn push_branch_with_checkpoint(
         return Err(error);
     }
     if let Err(err) = push_result {
-        if !request.force && err.code() == ErrorCode::NotFastForward {
+        if !target.force && err.code() == ErrorCode::NotFastForward {
             let heads = remote.list().map_err(|err| session.error(OP_LIST_REMOTE_HEADS, err))?;
             let remote_oid = advertised_ref_oid(heads, &branch_ref);
             if let Some(remote_oid) = remote_oid {

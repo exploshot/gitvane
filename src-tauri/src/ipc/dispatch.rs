@@ -1,4 +1,4 @@
-pub use git_engine::CredentialSource;
+pub use git_engine::{CredentialSource, RepositoryCredentials};
 pub mod dependency_insights;
 mod jobs;
 pub mod managed_review;
@@ -11,6 +11,10 @@ use shared_types::{JobCancelRequest, JobId, JobProgress, RepositoryEndpoint, Rep
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
+use tauri::Emitter;
+use workspace_runtime::credential_settlement::{
+    settle_credentials, settle_credentials_off_runtime,
+};
 use workspace_runtime::repository_scope::RepositoryAdmission;
 pub use workspace_runtime::repository_scope::{
     repository_identity_from_directory, GrantSource, RepositoryScope, RestoredGrant, ScopeEntry,
@@ -19,6 +23,18 @@ pub use workspace_runtime::repository_scope::{
 const CUSTOM_MUTATION_PUBLICATION_MISSING_RESULT: &str =
     "custom mutation publication returned no result";
 const CUSTOM_MUTATION_OPERATION_REPEATED: &str = "custom mutation operation invoked more than once";
+const CREDENTIAL_HELPER_WARNING: &str = "git credential helper warning";
+const CREDENTIAL_WARNING_EVENT: &str = "git-credential-warning";
+const CREDENTIAL_WARNING_ALREADY_INITIALIZED: &str =
+    "git credential warning channel is already initialized";
+
+static CREDENTIAL_WARNING_APP: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+pub fn initialize_credential_warnings(app: tauri::AppHandle) -> shared_errors::Result<()> {
+    CREDENTIAL_WARNING_APP.set(app).map_err(|_| shared_errors::Error::Validation {
+        reason: CREDENTIAL_WARNING_ALREADY_INITIALIZED.to_owned(),
+    })
+}
 
 fn shared_repository_scope() -> &'static Arc<RepositoryScope> {
     static SCOPE: OnceLock<Arc<RepositoryScope>> = OnceLock::new();
@@ -487,7 +503,7 @@ pub async fn run_repository_transport(
     route: Option<RemoteRoute<'_>>,
     repo_path: String,
     operation: workspace_runtime::transport::TransportOperation,
-    credentials: std::sync::Arc<dyn git_engine::CredentialSource>,
+    credentials: std::sync::Arc<dyn RepositoryCredentials>,
     job: Option<JobId>,
 ) -> Result<workspace_runtime::transport::TransportResult, IpcError> {
     let path = match parse_repository_endpoint(&repo_path)? {
@@ -498,9 +514,51 @@ pub async fn run_repository_transport(
     };
     let _reservation = remote_routing::reserve_local(route, job.as_ref())?;
     let owner = crate::desktop_workers::current()?;
-    scheduler()
-        .run_transport(repository_scope_handle(), path, operation, credentials, job, owner.gate())
-        .await
+    let source = credentials.for_repository(&path);
+    let result = scheduler()
+        .run_transport(
+            repository_scope_handle(),
+            path,
+            operation,
+            std::sync::Arc::clone(&source),
+            job,
+            owner.gate(),
+        )
+        .await;
+    let settlement = settle_credentials_off_runtime(source, result).await;
+    report_credential_warning(settlement.warning);
+    settlement.result.map_err(IpcError::from)
+}
+
+pub fn with_repository_credentials<T>(
+    credentials: &dyn RepositoryCredentials,
+    repository: &Path,
+    operation: impl FnOnce(&dyn CredentialSource) -> shared_errors::Result<T>,
+) -> shared_errors::Result<T> {
+    let source = credentials.for_repository(repository);
+    let result = operation(source.as_ref());
+    settle_repository_credentials(source.as_ref(), result)
+}
+
+pub fn settle_repository_credentials<T>(
+    source: &dyn CredentialSource,
+    result: shared_errors::Result<T>,
+) -> shared_errors::Result<T> {
+    let settlement = settle_credentials(source, result);
+    report_credential_warning(settlement.warning);
+    settlement.result
+}
+
+fn report_credential_warning(warning: Option<String>) {
+    if let Some(warning) = warning {
+        if let Some(app) = CREDENTIAL_WARNING_APP.get() {
+            if let Err(error) = app.emit(CREDENTIAL_WARNING_EVENT, &warning) {
+                eprintln!("{CREDENTIAL_HELPER_WARNING}: {error}");
+            }
+            return;
+        }
+        eprintln!("{CREDENTIAL_HELPER_WARNING}: {warning}");
+    }
 }
 
 #[cfg(test)]

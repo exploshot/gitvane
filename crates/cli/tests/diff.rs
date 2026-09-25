@@ -3,6 +3,8 @@ mod common;
 use common::{assert_failure, assert_success, gv_in, json_in, AUTHOR, EMAIL, TRACKED};
 use std::path::Path;
 
+const ABBREV_LEN: usize = 8;
+
 fn stage_tracked(repo: &git2::Repository) {
     let mut index = repo.index().unwrap();
     index.add_path(Path::new(TRACKED)).unwrap();
@@ -193,7 +195,7 @@ fn abbreviated_range_resolves_and_whole_range_stat_lists_every_file() {
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture
+    let new_oid = fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "added files", &tree, &[&parent])
         .unwrap();
@@ -204,8 +206,9 @@ fn abbreviated_range_resolves_and_whole_range_stat_lists_every_file() {
         .deltas()
         .count();
     assert!(expected > 32);
-    let short = &fixture.head.to_string()[..8];
-    let range = format!("{short}..HEAD");
+    let old_short = &fixture.head.to_string()[..ABBREV_LEN];
+    let new_short = &new_oid.to_string()[..ABBREV_LEN];
+    let range = format!("{old_short}..{new_short}");
 
     let (exit, reply) = json_in(&fixture.path, ["diff", "--range", &range, "--stat"]);
     assert_eq!(exit, 0);

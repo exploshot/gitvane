@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 const LOCK: &str = "gitvane-lease.lock";
 const ARBITER: &str = "gitvane-lease-arbiter";
+const ARBITER_ATTEMPTS: usize = 50;
+const ARBITER_RETRY: std::time::Duration = std::time::Duration::from_millis(10);
 const ROTATING_LOCK: &str = "gitvane-lease-rotating";
 const CONTROL: &str = "gitvane-lease-control";
 fn mode() -> Mode {
@@ -401,7 +403,10 @@ impl RepositoryLeaseBackend for RepositoryLocalLeaseBackend {
         if grant.common_repository_path() != self.common {
             return Err(LeaseError::AuthorityRefused);
         }
-        let _arbiter = arbiter(self)?;
+        let _arbiter = arbiter(self).map_err(|error| match error {
+            LeaseError::Occupied => pending(grant),
+            error => error,
+        })?;
         let (lock, state) = existing_lock(self)?;
         let mut control = existing_control(self)?;
         established(&lock, &state, &control)?;
@@ -539,8 +544,14 @@ fn arbiter(backend: &RepositoryLocalLeaseBackend) -> LeaseResult<File> {
     .map_err(io)?
     .into();
     regular(&file)?;
-    flock(&file, FlockOperation::LockExclusive).map_err(io)?;
-    Ok(file)
+    for _ in 0..ARBITER_ATTEMPTS {
+        match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+            Ok(()) => return Ok(file),
+            Err(error) if error == Errno::WOULDBLOCK => std::thread::sleep(ARBITER_RETRY),
+            Err(error) => return Err(io(error)),
+        }
+    }
+    Err(LeaseError::Occupied)
 }
 fn recover_broken_header(
     lock_file: &File,

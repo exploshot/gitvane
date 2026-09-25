@@ -50,7 +50,7 @@ async fn list(target: &Target) -> Result<Output, Failure> {
     let ReadResult::MergeConflicts(conflicts) = &result else {
         return Err(result_mismatch(LIST_COMMAND));
     };
-    let text = views::conflicts_list(conflicts);
+    let text = views::conflicts_list(conflicts, &target.path_display()?)?;
     Output::new(LIST_COMMAND, &result, text)
 }
 

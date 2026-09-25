@@ -17,6 +17,8 @@ const WORKDIR_REQUIRED: &str = "repository must have a working directory";
 const SELECTION_CONFLICT: &str = "repository selection changed during this operation";
 const SELECT_OPERATION: &str = "select_repository";
 const INDEX_OPERATION: &str = "open_index";
+const STATUS_CONFIG_OPERATION: &str = "read_status_relative_paths";
+const STATUS_RELATIVE_PATHS: &str = "status.relativePaths";
 
 #[derive(PartialEq, Eq)]
 struct RepositorySelection {
@@ -154,6 +156,16 @@ pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
         }
     }
     Ok(repository)
+}
+
+pub fn status_relative_paths(repo_path: &str) -> Result<bool, Error> {
+    let repository = open_repository(repo_path)?;
+    let config = repository.config().map_err(|error| git_err(STATUS_CONFIG_OPERATION, error))?;
+    match config.get_bool(STATUS_RELATIVE_PATHS) {
+        Ok(enabled) => Ok(enabled),
+        Err(error) if error.code() == ErrorCode::NotFound => Ok(true),
+        Err(error) => Err(git_err(STATUS_CONFIG_OPERATION, error)),
+    }
 }
 
 pub(crate) fn apply_subprocess_repository_selection(command: &mut Command) {

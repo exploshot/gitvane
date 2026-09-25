@@ -77,7 +77,11 @@ fn status_discovers_repository_from_nested_directory() {
     let human =
         Command::new(env!("CARGO_BIN_EXE_gv")).current_dir(&nested).arg("status").output().unwrap();
     assert_eq!(human.status.code(), Some(0));
-    assert!(String::from_utf8(human.stdout).unwrap().contains("sub/nested/file.txt"));
+    let human_text = String::from_utf8(human.stdout).unwrap();
+    let human_paths: Vec<_> =
+        human_text.lines().skip(3).map(|line| line.split_whitespace().last().unwrap()).collect();
+    assert_eq!(human_paths.len(), expected_population);
+    assert_eq!(human_paths[0], "file.txt");
 
     let branch = Command::new(env!("CARGO_BIN_EXE_gv"))
         .current_dir(&nested)
@@ -93,6 +97,63 @@ fn status_discovers_repository_from_nested_directory() {
     let expected_branches = fixture.repo.branches(Some(git2::BranchType::Local)).unwrap().count();
     assert!(expected_branches > 0);
     assert_eq!(branches.len(), expected_branches);
+}
+
+#[test]
+fn status_paths_match_git_from_subdirectory_for_both_relative_paths_settings() {
+    let fixture = common::repository();
+    let nested = fixture.path.join("sub");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
+    std::fs::write(nested.join("new.txt"), "new\n").unwrap();
+    let expected_population = [fixture.path.join(TRACKED), nested.join("new.txt")]
+        .iter()
+        .filter(|path| path.is_file())
+        .count();
+    assert!(expected_population > 0);
+    assert_eq!(expected_population, 2);
+
+    for relative_paths in [true, false] {
+        fixture.repo.config().unwrap().set_bool("status.relativePaths", relative_paths).unwrap();
+        let stock = Command::new("git")
+            .current_dir(&nested)
+            .args(["status", "--short", "--untracked-files=all"])
+            .output()
+            .unwrap();
+        assert_eq!(stock.status.code(), Some(0));
+        let stock_text = String::from_utf8(stock.stdout).unwrap();
+        let stock_paths: Vec<_> = stock_text.lines().map(|line| &line[3..]).collect();
+        assert_eq!(stock_paths.len(), expected_population);
+
+        let human = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .current_dir(&nested)
+            .arg("status")
+            .output()
+            .unwrap();
+        assert_eq!(human.status.code(), Some(0));
+        let human_text = String::from_utf8(human.stdout).unwrap();
+        let human_paths: Vec<_> = human_text
+            .lines()
+            .skip(3)
+            .map(|line| line.split_whitespace().last().unwrap())
+            .collect();
+        assert_eq!(human_paths.len(), stock_paths.len());
+        for path in &stock_paths {
+            assert!(human_paths.contains(path), "{human_text}");
+        }
+
+        let json = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .current_dir(&nested)
+            .args(["status", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(json.status.code(), Some(0));
+        let reply: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+        let entries = reply["result"]["data"]["entries"].as_array().unwrap();
+        assert_eq!(entries.len(), stock_paths.len());
+        assert!(entries.iter().any(|entry| entry["path"] == TRACKED));
+        assert!(entries.iter().any(|entry| entry["path"] == "sub/new.txt"));
+    }
 }
 
 #[test]

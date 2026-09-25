@@ -57,6 +57,11 @@ The explicit repository argument authorizes only an ephemeral, process-local
 repository scope. The command does not open GUI durable stores, restore GUI
 grants, contact providers, start watchers, or perform Git mutations.
 
+Human `status` and `conflicts list` paths are relative to the invocation
+directory when `status.relativePaths` is true (the Git default). Setting it to
+false prints repository-root-relative paths. Their `--json` paths always stay
+repository-root-relative.
+
 For operations and errors requested with `--json`, standard output contains one
 JSON document and a newline. Success has
 `schemaVersion: 1`, `status: "success"`, and the shared runtime `result`

@@ -4,6 +4,7 @@ mod common;
 use common::{gv_in, json_in, AUTHOR, EMAIL};
 use std::fs;
 use std::path::Path;
+use std::process::Command;
 
 const SHARED_FILE: &str = "shared.txt";
 const BASE_MESSAGE: &str = "base";
@@ -106,6 +107,48 @@ fn conflicts_list_prints_human_readable_table() {
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains(SHARED_FILE), "{stdout}");
+}
+
+#[test]
+fn conflicts_list_paths_match_git_from_subdirectory_for_both_relative_paths_settings() {
+    let fixture = build();
+    let nested = fixture.path.join("sub");
+    fs::create_dir_all(&nested).unwrap();
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert!(expected_conflicts > 0);
+    assert_eq!(expected_conflicts, 1);
+
+    for relative_paths in [true, false] {
+        fixture.repo.config().unwrap().set_bool("status.relativePaths", relative_paths).unwrap();
+        let stock =
+            Command::new("git").current_dir(&nested).args(["status", "--short"]).output().unwrap();
+        assert_eq!(stock.status.code(), Some(0));
+        let stock_text = String::from_utf8(stock.stdout).unwrap();
+        let conflict_paths: Vec<_> =
+            stock_text.lines().filter_map(|line| line.strip_prefix("UU ")).collect();
+        assert_eq!(conflict_paths.len(), expected_conflicts);
+
+        let human = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .current_dir(&nested)
+            .args(["conflicts", "list"])
+            .output()
+            .unwrap();
+        assert_eq!(human.status.code(), Some(0));
+        let human_text = String::from_utf8(human.stdout).unwrap();
+        let human_paths: Vec<_> = human_text.lines().skip(2).collect();
+        assert_eq!(human_paths, conflict_paths);
+
+        let json = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .current_dir(&nested)
+            .args(["conflicts", "list", "--json"])
+            .output()
+            .unwrap();
+        assert_eq!(json.status.code(), Some(0));
+        let reply: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+        let conflicts = reply["result"]["data"].as_array().unwrap();
+        assert_eq!(conflicts.len(), conflict_paths.len());
+        assert_eq!(conflicts[0]["path"], SHARED_FILE);
+    }
 }
 
 #[test]

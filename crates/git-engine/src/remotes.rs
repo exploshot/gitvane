@@ -1028,6 +1028,13 @@ pub(crate) fn classify_remote_url(url: &str) -> Result<RemoteEndpoint, Error> {
     }
 }
 
+pub fn remote_credential_identity(url: &str) -> Result<Option<RemoteIdentity>, Error> {
+    match classify_remote_url(url)? {
+        RemoteEndpoint::Network(identity) => Ok(Some(identity)),
+        RemoteEndpoint::Local => Ok(None),
+    }
+}
+
 fn filesystem_remote_path(url: &str) -> Result<Option<PathBuf>, Error> {
     if let Some(path) = url.strip_prefix(FILE_SCHEME_PREFIX) {
         return local_path(path, url).map(Some);

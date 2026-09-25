@@ -316,9 +316,10 @@ impl Local {
         token: &TokenArgs,
     ) -> Result<TransportResponse, Failure> {
         if token.selected() {
-            let credentials = self.credentials(&operation, token)?;
-            let result = self.execute_transport(operation, credentials).await?;
-            return Ok(TransportResponse { result, warning: None });
+            if let Some(credentials) = self.credentials(&operation, token)? {
+                let result = self.execute_transport(operation, credentials).await?;
+                return Ok(TransportResponse { result, warning: None });
+            }
         }
         let source = Arc::clone(&self.credential_source);
         let result = self.execute_transport(operation, source.clone()).await;
@@ -346,7 +347,7 @@ impl Local {
         &self,
         operation: &TransportOperation,
         token: &TokenArgs,
-    ) -> Result<Arc<dyn git_engine::CredentialSource>, Failure> {
+    ) -> Result<Option<Arc<dyn git_engine::CredentialSource>>, Failure> {
         let path = self
             .path
             .to_str()
@@ -386,8 +387,10 @@ impl Local {
             .find(|(remote_name, _)| *remote_name == name)
             .map(|(_, url)| url)
             .ok_or_else(|| Error::Validation { reason: TOKEN_REMOTE_MISSING.to_owned() })?;
-        let remote = git_engine::RemoteIdentity::parse(&url)?;
-        Ok(Arc::new(token.source(remote, intent)?))
+        match git_engine::remote_credential_identity(&url)? {
+            Some(remote) => Ok(Some(Arc::new(token.source(remote, intent)?))),
+            None => Ok(None),
+        }
     }
 }
 

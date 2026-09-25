@@ -2,6 +2,8 @@ use std::{
     cell::RefCell,
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, Barrier},
+    thread,
 };
 
 use git2::{Oid, Repository, Signature};
@@ -162,6 +164,93 @@ fn new_rebase_is_refused_while_a_recovery_is_active() {
         git_engine::abort_rebase(fixture.path(), second).unwrap().phase,
         RebaseRecoveryPhase::Aborted
     );
+}
+
+#[test]
+fn concurrent_rebase_starts_register_one_session() {
+    let fixture = Fixture::new();
+    let mut plan = fixture.plan.clone();
+    plan.steps[0].action = RebaseAction::Edit;
+    let barrier = Arc::new(Barrier::new(3));
+    let handles: Vec<_> = (0..2)
+        .map(|_| {
+            let barrier = Arc::clone(&barrier);
+            let path = fixture.path().to_owned();
+            let plan = plan.clone();
+            thread::spawn(move || {
+                barrier.wait();
+                git_engine::execute_rebase_plan(&path, plan)
+            })
+        })
+        .collect();
+    let attempt_count = handles.len();
+    assert!(attempt_count > 0, "start attempt population");
+    barrier.wait();
+    let results: Vec<_> = handles.into_iter().map(|handle| handle.join().unwrap()).collect();
+    assert_eq!(results.len(), attempt_count);
+    let mut paused = 0;
+    let mut refused = 0;
+    for result in results {
+        match result {
+            Ok(execution) => {
+                let pause = execution.pause.unwrap();
+                fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
+                paused += 1;
+            }
+            Err(shared_errors::Error::RebaseInProgress) => refused += 1,
+            Err(error) => panic!("unexpected concurrent start error: {error}"),
+        }
+    }
+    assert_eq!(paused, 1);
+    assert_eq!(refused, 1);
+    assert_eq!(recovery_entries(fixture.path()).len(), 1);
+}
+
+#[test]
+fn contended_source_lock_refuses_registration() {
+    let fixture = Fixture::new();
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(fixture.directory.path().join(OPERATION_LOCK))
+        .unwrap();
+    lock.try_lock().unwrap();
+    let mut plan = fixture.plan.clone();
+    plan.steps[0].action = RebaseAction::Edit;
+    assert!(matches!(
+        git_engine::execute_rebase_plan(fixture.path(), plan.clone()),
+        Err(shared_errors::Error::RebaseInProgress)
+    ));
+    assert_eq!(recovery_entries(fixture.path()).len(), 0);
+    lock.unlock().unwrap();
+    let pause = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap().pause.unwrap();
+    fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
+    assert_eq!(recovery_entries(fixture.path()).len(), 1);
+}
+
+#[test]
+fn interrupted_pending_registration_does_not_block_start() {
+    let fixture = Fixture::new();
+    let journal = fixture.repository.path().join(JOURNAL);
+    fs::create_dir(&journal).unwrap();
+    let pending = journal.join(".pending-interrupted");
+    fs::write(&pending, b"partial").unwrap();
+    assert!(git_engine::build_rebase_plan(
+        fixture.path(),
+        &fixture.plan.upstream_oid,
+        &fixture.plan.head_oid
+    )
+    .is_ok());
+    let mut plan = fixture.plan.clone();
+    plan.steps[0].action = RebaseAction::Edit;
+    let execution = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap();
+    let pause = execution.pause.unwrap();
+    fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
+    assert_eq!(recovery_entries(fixture.path()).len(), 2);
+    assert_eq!(fs::read(pending).unwrap(), b"partial");
 }
 
 #[test]

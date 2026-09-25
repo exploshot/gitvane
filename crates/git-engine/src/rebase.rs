@@ -216,8 +216,21 @@ fn execute_plan(
     publication_only: bool,
     reflog_message: &str,
 ) -> Result<RebaseExecution, Error> {
-    ensure_no_active_rebase(repo_path)?;
     let source = open_repository(repo_path)?;
+    let registration_lock = lock_session(&source)?;
+    let result =
+        execute_plan_registered(&source, plan, expected_branch, publication_only, reflog_message);
+    release_session(result, registration_lock)
+}
+
+fn execute_plan_registered(
+    source: &Repository,
+    plan: RebasePlan,
+    expected_branch: Option<&str>,
+    publication_only: bool,
+    reflog_message: &str,
+) -> Result<RebaseExecution, Error> {
+    ensure_no_active_rebase_in(source)?;
     let upstream = if publication_only {
         validate_publication_plan(&source, &plan)?
     } else {
@@ -446,7 +459,6 @@ fn paused_execution(
     })
 }
 
-// Explicit cleanup deletes retained edits; it never rolls back the source.
 pub fn cleanup_rebase_session(repo_path: &str, pause: RebasePause) -> Result<(), Error> {
     let source = open_repository(repo_path)?;
     let path = validate_sequencer_path(&source, &pause.sequencer_path)?;
@@ -500,12 +512,29 @@ pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, 
 }
 
 fn ensure_no_active_rebase(repo_path: &str) -> Result<(), Error> {
-    let listing = list_rebase_recoveries(repo_path)?;
-    if listing.entries.iter().any(|entry| match entry {
-        RebaseRecoveryEntry::Available(recovery) => recovery.can_continue || recovery.can_abort,
-        RebaseRecoveryEntry::Unavailable(_) => true,
-    }) {
-        return Err(Error::RebaseInProgress);
+    let source = open_repository(repo_path)?;
+    ensure_no_active_rebase_in(&source)
+}
+
+fn ensure_no_active_rebase_in(source: &Repository) -> Result<(), Error> {
+    let records = recovery_registrations(source)?;
+    for record in records {
+        match record {
+            RecoveryRecord::Valid { registration, .. } => {
+                match retained_recovery(source, &registration.sequencer_path) {
+                    Ok(recovery) if recovery.can_continue || recovery.can_abort => {
+                        return Err(Error::RebaseInProgress);
+                    }
+                    Ok(_) => {}
+                    Err((_, _)) => return Err(Error::RebaseInProgress),
+                }
+            }
+            RecoveryRecord::Invalid { path, .. }
+                if path.file_name().is_some_and(|name| {
+                    name.as_encoded_bytes().starts_with(JOURNAL_TEMP_PREFIX.as_bytes())
+                }) => {}
+            RecoveryRecord::Invalid { .. } => return Err(Error::RebaseInProgress),
+        }
     }
     Ok(())
 }
@@ -832,7 +861,13 @@ fn lock_session(repository: &Repository) -> Result<SessionOperationLock, Error> 
         .truncate(false)
         .open(path)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-    file.try_lock().map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+    file.try_lock().map_err(|error| {
+        if error.kind() == std::io::ErrorKind::WouldBlock {
+            Error::RebaseInProgress
+        } else {
+            rebase_error(REBASE_EXECUTE_STEP, error.to_string())
+        }
+    })?;
     Ok(SessionOperationLock { file, released: false })
 }
 

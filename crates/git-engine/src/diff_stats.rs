@@ -1,6 +1,7 @@
 use std::collections::HashSet;
+use std::path::Component;
 
-use git2::{Diff, DiffFile, FileMode, Odb, Patch, Repository};
+use git2::{Delta, Diff, DiffFile, FileMode, Odb, Patch, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
@@ -16,6 +17,9 @@ const COUNT_OVERFLOW: &str = "Diff line counts exceed the supported range";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const STATS_COUNT_OVERFLOW: &str = "Diff file count exceeds the supported range";
 const OP_DIFF_OBJECT_SIZE: &str = "diff_count_object_size";
+const OP_DIFF_WORKDIR_SIZE: &str = "diff_count_workdir_size";
+const NON_RELATIVE_STATS_PATH: &str = "Diff path is not relative to the repository root";
+const MISSING_WORKDIR: &str = "Repository has no working directory";
 
 pub fn get_diff_file_stats(
     repo_path: &str,
@@ -44,6 +48,8 @@ pub fn get_diff_file_stats_with_checkpoint(
         validated_path(path)?;
     }
     let repo = open_repository(repo_path)?;
+    let workdir_new =
+        matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. });
     if paths.is_empty() {
         let diff = match target {
             DiffTarget::WorkdirToIndex => {
@@ -66,8 +72,13 @@ pub fn get_diff_file_stats_with_checkpoint(
                 stats.push(truncated_stats(stats.len(), total)?);
                 break;
             }
-            let old_bytes = object_bytes(&odb, delta.old_file())?;
-            let new_bytes = object_bytes(&odb, delta.new_file())?;
+            let old_bytes = file_bytes(&repo, &odb, delta.old_file(), false)?;
+            let new_bytes = file_bytes(
+                &repo,
+                &odb,
+                delta.new_file(),
+                workdir_new && delta.status() != Delta::Deleted,
+            )?;
             let next_bytes =
                 bytes.checked_add(old_bytes).and_then(|size| size.checked_add(new_bytes));
             let Some(next_bytes) =
@@ -84,7 +95,7 @@ pub fn get_diff_file_stats_with_checkpoint(
                 .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?
                 .to_string_lossy()
                 .into_owned();
-            stats.push(stat_for_delta(&diff, index, path)?);
+            stats.push(stat_for_delta(&repo, &odb, &diff, index, path, workdir_new)?);
             checkpoint()?;
         }
         return Ok(stats);
@@ -105,8 +116,33 @@ pub fn get_diff_file_stats_with_checkpoint(
         .collect()
 }
 
-fn object_bytes(odb: &Odb<'_>, file: DiffFile<'_>) -> Result<u64, Error> {
-    if file.id().is_zero() || file.mode() == FileMode::Commit {
+fn file_bytes(
+    repo: &Repository,
+    odb: &Odb<'_>,
+    file: DiffFile<'_>,
+    workdir_side: bool,
+) -> Result<u64, Error> {
+    if file.mode() == FileMode::Commit {
+        return Ok(0);
+    }
+    if workdir_side {
+        let relative =
+            file.path().ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?;
+        if !relative.components().all(|component| matches!(component, Component::Normal(_))) {
+            return Err(Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() });
+        }
+        let root =
+            repo.workdir().ok_or_else(|| Error::Diff { detail: MISSING_WORKDIR.to_string() })?;
+        let path = root.join(relative);
+        return std::fs::symlink_metadata(&path).map(|metadata| metadata.len()).map_err(|error| {
+            Error::Repo {
+                operation: OP_DIFF_WORKDIR_SIZE,
+                path: Some(path),
+                detail: error.to_string(),
+            }
+        });
+    }
+    if file.id().is_zero() {
         return Ok(0);
     }
     let (bytes, _) =
@@ -134,16 +170,29 @@ fn file_stats(repo: &Repository, target: &DiffTarget, path: &str) -> Result<Diff
         DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha, Some(path))?,
     };
     validate_single_file(&diff, Some(path))?;
-    stat_for_delta(&diff, 0, path.to_string())
+    let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
+    let workdir_new =
+        matches!(target, DiffTarget::WorkdirToIndex | DiffTarget::TreeToWorkdir { .. });
+    stat_for_delta(repo, &odb, &diff, 0, path.to_string(), workdir_new)
 }
 
-fn stat_for_delta(diff: &Diff<'_>, index: usize, path: String) -> Result<DiffFileStats, Error> {
+fn stat_for_delta(
+    repo: &Repository,
+    odb: &Odb<'_>,
+    diff: &Diff<'_>,
+    index: usize,
+    path: String,
+    workdir_new: bool,
+) -> Result<DiffFileStats, Error> {
     let patch =
         Patch::from_diff(diff, index).map_err(|error| git_err("diff_count_patch", error))?;
     let delta = diff.get_delta(index).ok_or_else(|| Error::Diff {
         detail: "The selected changed file is no longer available".to_string(),
     })?;
     let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
+    let old_bytes = file_bytes(repo, odb, delta.old_file(), false)?;
+    let new_bytes =
+        file_bytes(repo, odb, delta.new_file(), workdir_new && delta.status() != Delta::Deleted)?;
     let (additions, deletions) = match patch {
         Some(patch) => {
             let (_, additions, deletions) =
@@ -159,7 +208,7 @@ fn stat_for_delta(diff: &Diff<'_>, index: usize, path: String) -> Result<DiffFil
         deletions: u32::try_from(deletions)
             .map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_string() })?,
         binary,
-        old_bytes: delta.old_file().size(),
-        new_bytes: delta.new_file().size(),
+        old_bytes,
+        new_bytes,
     })
 }

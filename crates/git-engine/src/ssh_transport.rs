@@ -326,7 +326,7 @@ fn staged_refspecs(stage: &str, refspecs: &[String]) -> Result<Vec<StagedMapping
             };
             let (source, destination) = body
                 .split_once(REFSPEC_SEPARATOR)
-                .ok_or_else(|| Error::RemoteTransport { reason: STAGING_FAILED })?;
+                .ok_or(Error::RemoteTransport { reason: STAGING_FAILED })?;
             let wildcard = source.ends_with(GLOB);
             let prefix = format!("{stage}{PATH_SEPARATOR}{index}{PATH_SEPARATOR}");
             let staged = if wildcard {

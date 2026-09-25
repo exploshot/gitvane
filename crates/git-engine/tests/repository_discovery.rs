@@ -10,3 +10,12 @@ fn git_dir_without_work_tree_discovers_the_invocation_directory() {
     let discovered = git_engine::discover_repository_root(&invocation, true).unwrap();
     assert_eq!(discovered, invocation.canonicalize().unwrap());
 }
+
+#[test]
+fn bare_repository_has_no_worktree_root() {
+    let fixture = tempfile::tempdir().unwrap();
+    let path = fixture.path().join("bare.git");
+    git2::Repository::init_bare(&path).unwrap();
+    let error = git_engine::discover_repository_root(&path, false).unwrap_err();
+    assert!(matches!(error, shared_errors::Error::Validation { .. }));
+}

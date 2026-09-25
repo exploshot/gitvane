@@ -40,6 +40,8 @@ const GITIGNORE_ESCAPED: [char; 8] = ['\\', '#', '!', '[', ']', '*', '?', ' '];
 const READ_GITIGNORE: &str = "read_gitignore";
 const WRITE_GITIGNORE: &str = "write_gitignore";
 const GITIGNORE_WORKDIR_REQUIRED: &str = "repository must have a working directory";
+const PATHSPEC_UNMATCHED: &str = "pathspec did not match any files";
+const INDEX_STAGES: [i32; 4] = [0, 1, 2, 3];
 
 pub fn stage_file(repo_path: &str, path: &str) -> Result<(), Error> {
     stage_file_with_retry(repo_path, path, &mut SystemIndexLockWait, || Ok(()))
@@ -60,6 +62,25 @@ pub fn stage_file_with_retry(
         match std::fs::symlink_metadata(target) {
             Ok(_) => index.add_path(Path::new(path)).map_err(|err| staging_err("add_path", err))?,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                let indexed = INDEX_STAGES
+                    .iter()
+                    .any(|stage| index.get_path(Path::new(path), *stage).is_some());
+                let tracked = match head_commit(&repo)? {
+                    Some(commit) => {
+                        let tree = commit.tree().map_err(|error| git_err("head_tree", error))?;
+                        match tree.get_path(Path::new(path)) {
+                            Ok(_) => true,
+                            Err(error) if error.code() == git2::ErrorCode::NotFound => false,
+                            Err(error) => return Err(git_err("head_tree_path", error)),
+                        }
+                    }
+                    None => false,
+                };
+                if !indexed && !tracked {
+                    return Err(Error::Validation {
+                        reason: format!("{PATHSPEC_UNMATCHED}: {path}"),
+                    });
+                }
                 index
                     .remove_path(Path::new(path))
                     .map_err(|err| staging_err("remove_path", err))?;

@@ -3,13 +3,28 @@ use git2::{ErrorCode, Repository};
 use shared_errors::Error;
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 const DISCOVER_OPERATION: &str = "discover";
 const GIT_DIR_ENV: &str = "GIT_DIR";
 const GIT_WORK_TREE_ENV: &str = "GIT_WORK_TREE";
+const GIT_INDEX_FILE_ENV: &str = "GIT_INDEX_FILE";
 const GIT_CEILING_DIRECTORIES_ENV: &str = "GIT_CEILING_DIRECTORIES";
 const GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV: &str = "GIT_DISCOVERY_ACROSS_FILESYSTEM";
 const ENABLED_ENV_VALUES: [&str; 4] = ["1", "true", "yes", "on"];
+const WORKDIR_REQUIRED: &str = "repository must have a working directory";
+const SELECTION_CONFLICT: &str = "repository selection changed during this operation";
+const SELECT_OPERATION: &str = "select_repository";
+const INDEX_OPERATION: &str = "open_index";
+
+#[derive(PartialEq, Eq)]
+struct RepositorySelection {
+    root: PathBuf,
+    git_dir: Option<PathBuf>,
+    index_file: Option<PathBuf>,
+}
+
+static REPOSITORY_SELECTION: OnceLock<RepositorySelection> = OnceLock::new();
 
 pub fn discover_repository_root(
     start: &Path,
@@ -21,10 +36,9 @@ pub fn discover_repository_root(
             path: Some(start.to_path_buf()),
             detail: error.message().to_string(),
         })?;
-    let root = match repository.workdir() {
-        Some(workdir) => workdir,
-        None => repository.path(),
-    };
+    let root = repository
+        .workdir()
+        .ok_or_else(|| Error::Validation { reason: WORKDIR_REQUIRED.to_owned() })?;
     root.canonicalize().map_err(|error| Error::Repo {
         operation: DISCOVER_OPERATION,
         path: Some(root.to_path_buf()),
@@ -63,13 +77,71 @@ fn across_filesystem_enabled(value: &str) -> bool {
     ENABLED_ENV_VALUES.iter().any(|enabled| value.eq_ignore_ascii_case(enabled))
 }
 
+pub fn configure_repository_selection(
+    root: &Path,
+    honor_repository_environment: bool,
+) -> Result<(), Error> {
+    let git_dir = if honor_repository_environment && std::env::var_os(GIT_DIR_ENV).is_some() {
+        let repository =
+            Repository::open_from_env().map_err(|error| git_err(SELECT_OPERATION, error))?;
+        Some(repository.path().canonicalize().map_err(|error| Error::Repo {
+            operation: SELECT_OPERATION,
+            path: Some(repository.path().to_path_buf()),
+            detail: error.to_string(),
+        })?)
+    } else {
+        None
+    };
+    let index_file = match std::env::var_os(GIT_INDEX_FILE_ENV) {
+        Some(path) => {
+            let path = PathBuf::from(path);
+            if path.is_absolute() {
+                Some(path)
+            } else {
+                let current = std::env::current_dir().map_err(|error| Error::Repo {
+                    operation: SELECT_OPERATION,
+                    path: None,
+                    detail: error.to_string(),
+                })?;
+                Some(current.join(path))
+            }
+        }
+        None => None,
+    };
+    if git_dir.is_none() && index_file.is_none() {
+        return Ok(());
+    }
+    let selection = RepositorySelection { root: root.to_path_buf(), git_dir, index_file };
+    match REPOSITORY_SELECTION.set(selection) {
+        Ok(()) => Ok(()),
+        Err(selection) if REPOSITORY_SELECTION.get() == Some(&selection) => Ok(()),
+        Err(_) => Err(Error::Validation { reason: SELECTION_CONFLICT.to_owned() }),
+    }
+}
+
 pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     let path = canonical_input_path(repo_path)?;
-    let repository = Repository::open(&path).map_err(|err| Error::Repo {
+    let selection = REPOSITORY_SELECTION.get().filter(|selection| selection.root == path);
+    let open_path = match selection.and_then(|selection| selection.git_dir.as_ref()) {
+        Some(git_dir) => git_dir,
+        None => &path,
+    };
+    let repository = Repository::open(open_path).map_err(|err| Error::Repo {
         operation: "open",
-        path: Some(path.clone()),
+        path: Some(open_path.to_path_buf()),
         detail: err.message().to_string(),
     })?;
+    if selection.is_some_and(|selection| selection.git_dir.is_some()) {
+        repository.set_workdir(&path, false).map_err(|error| git_err(SELECT_OPERATION, error))?;
+    }
+    if let Some(index_file) = selection.and_then(|selection| selection.index_file.as_ref()) {
+        let mut index = git2::Index::open(index_file).map_err(|error| Error::Repo {
+            operation: INDEX_OPERATION,
+            path: Some(index_file.to_path_buf()),
+            detail: error.to_string(),
+        })?;
+        repository.set_index(&mut index).map_err(|error| git_err(INDEX_OPERATION, error))?;
+    }
     if let Some(workdir) = repository.workdir() {
         let workdir = workdir.canonicalize().map_err(|err| Error::Validation {
             reason: format!("repository root cannot be canonicalized: {err}"),

@@ -35,6 +35,7 @@ const NONCE_BYTES: usize = 16;
 const CLIENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 const CURRENT_DIRECTORY_OPERATION: &str = "cli_current_directory";
 const REPOSITORY_SELECTION_OPERATION: &str = "cli_repository_selection";
+const PATH_ARGUMENT_OPERATION: &str = "cli_path_argument";
 const DAEMON_UNREACHABLE: &str = "gitvane-daemon runtime directory is unreachable";
 const NONCE_OPERATION: &str = "cli_handshake_nonce";
 const REPOSITORY_UNREADABLE: &str = "repository directory is not accessible";
@@ -91,6 +92,7 @@ impl Target {
                     repository,
                     invocation_directory,
                     global.interactive_credentials,
+                    global.repo.is_none(),
                 )?))
             }
         }
@@ -186,9 +188,7 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf), Failu
                 detail: error.to_string(),
             })?;
             let root = git_engine::discover_repository_root(&selected, false)?;
-            let argument_directory =
-                if current.starts_with(&selected) { current } else { selected };
-            Ok((root, argument_directory))
+            Ok((root, selected))
         }
         None => Ok((git_engine::discover_repository_root(&current, true)?, current)),
     }
@@ -199,10 +199,12 @@ impl Local {
         repository: PathBuf,
         invocation_directory: PathBuf,
         interactive_credentials: bool,
+        honor_repository_environment: bool,
     ) -> Result<Self, Failure> {
         let canonical = std::fs::canonicalize(&repository).map_err(|error| Error::Validation {
             reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
         })?;
+        git_engine::configure_repository_selection(&canonical, honor_repository_environment)?;
         let identity = repository_identity_from_directory(&canonical)?;
         let scope = Arc::new(RepositoryScope::default());
         scope.grant_repository_identity(identity, &canonical, GrantSource::HostConfiguration)?;
@@ -245,7 +247,8 @@ impl Local {
             self.invocation_directory.join(supplied)
         };
         let normalized = normalize_absolute_path(&absolute);
-        let relative = normalized.strip_prefix(&self.path).map_err(|_| {
+        let canonical = canonicalize_argument_path(&normalized)?;
+        let relative = canonical.strip_prefix(&self.path).map_err(|_| {
             Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
         })?;
         relative.to_str().map(str::to_owned).ok_or_else(|| {
@@ -399,6 +402,32 @@ fn normalize_absolute_path(path: &Path) -> PathBuf {
         }
     }
     normalized
+}
+
+fn canonicalize_argument_path(path: &Path) -> Result<PathBuf, Failure> {
+    let mut ancestor = path.to_path_buf();
+    let mut missing = Vec::new();
+    while !ancestor.exists() {
+        let segment = ancestor.file_name().ok_or_else(|| {
+            Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
+        })?;
+        missing.push(segment.to_os_string());
+        ancestor = ancestor
+            .parent()
+            .ok_or_else(|| {
+                Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
+            })?
+            .to_path_buf();
+    }
+    let mut canonical = ancestor.canonicalize().map_err(|error| Error::Repo {
+        operation: PATH_ARGUMENT_OPERATION,
+        path: Some(ancestor),
+        detail: error.to_string(),
+    })?;
+    for segment in missing.into_iter().rev() {
+        canonical.push(segment);
+    }
+    Ok(canonical)
 }
 
 pub async fn settle_transport_result(

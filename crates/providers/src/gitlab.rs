@@ -319,13 +319,13 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         number: u64,
         expected_head: &str,
-    ) -> Result<WriteOutcome<ApprovalState>> {
+    ) -> Result<WriteOutcome<()>> {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "approve".into()]);
         map_write(
             self.client.post(&borrow_path(&path), json!({"sha":expected_head})).await?,
-            parse_approvals,
+            |value| parse_approval_confirmation(value, self.scope().account()),
         )
     }
     // see NGG-377: PUT target_branch; re-read the MR and compare, no retry.
@@ -683,11 +683,25 @@ pub fn parse_approvals(value: &Value) -> Result<ApprovalState> {
         .map(|entry| wire::text(wire::object(entry, "user")?, "username"))
         .collect::<Result<Vec<_>>>()?;
     Ok(ApprovalState {
-        required: wire::count(value, "approvals_required")?,
+        required: wire::optional_count(value, "approvals_required")?,
         granted: approvers.len() as u64,
         approvers,
         approved: wire::flag(value, "approved")?,
     })
+}
+
+fn parse_approval_confirmation(value: &Value, account: &AccountId) -> Result<()> {
+    let approvers = wire::list(value, "approved_by")?;
+    let mut caller_approved = false;
+    for entry in approvers {
+        let user = wire::object(entry, "user")?;
+        let id = wire::count(user, "id")?;
+        caller_approved |= id.to_string() == account.as_str();
+    }
+    if !caller_approved || wire::optional_flag(value, "user_has_approved")? == Some(false) {
+        return Err(wire::rejected("approval by authenticated account"));
+    }
+    Ok(())
 }
 fn check_state(value: &Value) -> Result<(CheckStatus, Option<CheckConclusion>)> {
     Ok(match wire::text(value, "status")?.as_str() {

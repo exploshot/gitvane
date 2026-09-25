@@ -153,7 +153,7 @@ pub struct ReviewSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ApprovalState {
-    pub required: u64,
+    pub required: Option<u64>,
     pub granted: u64,
     pub approvers: Vec<String>,
     pub approved: bool,

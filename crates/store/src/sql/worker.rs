@@ -19,7 +19,7 @@ use shared_types::{
 use tokio::sync::{mpsc, oneshot};
 
 use crate::secure_fs::{
-    create_private_directory, create_private_file_if_missing, restrict_existing_file,
+    create_private_directory, create_private_staging_file, restrict_existing_file,
 };
 use crate::sql::backup::{backup_to, RestoreCandidate};
 use crate::sql::conditional_validators;
@@ -29,8 +29,7 @@ use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::local_checks;
 use crate::sql::migrate::{apply_migrations, require_current_migrations};
 use crate::sql::open::{
-    open_migrated, open_migrated_unlocked, restrict_sidecars, sql_database_path,
-    with_migration_lock,
+    open_migrated, restrict_sidecars, sidecar_path, sql_database_path, with_migration_lock,
 };
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
@@ -95,6 +94,9 @@ const STORE_NEEDS_REOPEN: &str = "sql store connection could not be reopened aft
 const PEER_RESTORE_REFUSED: &str = "a peer store cannot restore the shared database";
 const UNRENDERABLE_PANIC: &str = "panic payload is not renderable as text";
 const QUEUE_STEP: u32 = 1;
+const PEER_MIGRATION_OPERATION: &str = "sql_peer_initial_migration";
+const PEER_MIGRATION_STAGE_SUFFIX: &str = "-peer-migration-";
+const PEER_MIGRATION_RANDOM_BYTES: usize = 16;
 
 const _: () = assert!(SQL_WORKER_QUEUE_CAPACITY > 0);
 
@@ -252,8 +254,14 @@ pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     create_private_directory(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
     let connection = with_migration_lock(&path, || {
-        if create_private_file_if_missing(&path)? {
-            return open_migrated_unlocked(&path);
+        match std::fs::symlink_metadata(&path) {
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return create_peer_database(&path);
+            }
+            Err(error) => {
+                return Err(sql_err(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT)(error));
+            }
         }
         restrict_existing_file(&path)?;
         let mut connection = establish(&path)?;
@@ -263,6 +271,26 @@ pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
         Ok(connection)
     })?;
     start_store(connection, path, SchemaPolicy::RequireCurrent)
+}
+
+fn create_peer_database(path: &Path) -> Result<SqliteConnection> {
+    let mut random = [0_u8; PEER_MIGRATION_RANDOM_BYTES];
+    getrandom::fill(&mut random).map_err(|error| {
+        sql_failure(PEER_MIGRATION_OPERATION, SQL_DATABASE_SUBJECT, error.to_string())
+    })?;
+    let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let stage_path = sidecar_path(path, &format!("{PEER_MIGRATION_STAGE_SUFFIX}{suffix}"));
+    let stage = create_private_staging_file(&stage_path)?;
+    let mut connection = establish(&stage_path)?;
+    apply_migrations(&mut connection)?;
+    checkpoint(&mut connection)?;
+    drop(connection);
+    restrict_sidecars(&stage_path)?;
+    stage.publish_as(path)?;
+    let mut connection = establish(path)?;
+    restrict_sidecars(path)?;
+    require_current_migrations(&mut connection)?;
+    Ok(connection)
 }
 
 fn open_app_connection(app_data_dir: &Path) -> Result<(SqliteConnection, PathBuf)> {

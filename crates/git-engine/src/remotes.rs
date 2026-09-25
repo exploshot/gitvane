@@ -620,7 +620,7 @@ fn push_named_branch_with_checkpoint(
             ssh_transport::TransportTarget { repo_path, url: &effective_url },
             &remote_name,
             local_oid,
-            request,
+            target,
             checkpoint,
             source,
         );

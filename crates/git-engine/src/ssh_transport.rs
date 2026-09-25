@@ -17,13 +17,17 @@ use rustix::io::Errno;
 use rustix::process::{kill_process_group, Pid, Signal};
 use shared_errors::{Error, PushRejection};
 
-use super::{classify_remote_url, is_fast_forward, RemoteEndpoint, TransportCheckpointPhase};
+use super::{
+    classify_remote_url, is_fast_forward, PushTarget, RemoteEndpoint, TransportCheckpointPhase,
+};
 use crate::credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity, RemoteIntent,
     RemoteScheme, SshTransport,
 };
 use crate::network_timeouts::{NetworkTimeouts, SERVER_TIMEOUT_ENV};
-use shared_types::{DeleteRemoteBranchOutcome, FetchOutcome, FetchRequest, PushOutcome, RefUpdate};
+use shared_types::{
+    DeleteRemoteBranchOutcome, FetchOutcome, FetchRequest, PushOutcome, PushWarning, RefUpdate,
+};
 
 const GIT: &str = "git";
 const SSH: &str = "ssh";
@@ -286,7 +290,7 @@ pub(super) fn fetch(
             let old_oid = match before.get(ref_name) {
                 Some(old_oid) if old_oid == new_oid => return None,
                 Some(old_oid) => old_oid.to_string(),
-                None => Oid::zero().to_string(),
+                None => Oid::ZERO_SHA1.to_string(),
             };
             Some(RefUpdate { ref_name: ref_name.clone(), old_oid, new_oid: new_oid.to_string() })
         })
@@ -296,7 +300,7 @@ pub(super) fn fetch(
             updates.push(RefUpdate {
                 ref_name,
                 old_oid: old_oid.to_string(),
-                new_oid: Oid::zero().to_string(),
+                new_oid: Oid::ZERO_SHA1.to_string(),
             });
         }
     }
@@ -506,8 +510,12 @@ impl HookGate {
         Ok(gate)
     }
 
-    fn configure(&self, repo: &Repository, command: &mut Command) -> Result<(), Error> {
-        let user_hook = user_pre_push_hook(repo)?;
+    fn configure(
+        &self,
+        repo: &Repository,
+        command: &mut Command,
+    ) -> Result<Option<PushWarning>, Error> {
+        let (user_hook, warning) = user_pre_push_hook(repo)?;
         let mut hooks_path = OsString::from(HOOKS_PATH_CONFIG);
         hooks_path.push(CONFIG_ASSIGNMENT);
         hooks_path.push(self.directory.path().as_os_str());
@@ -521,7 +529,7 @@ impl HookGate {
         } else {
             command.env_remove(USER_HOOK_ENV);
         }
-        Ok(())
+        Ok(warning)
     }
 
     fn poll(
@@ -621,7 +629,7 @@ fn repository_directory(repo: &Repository) -> Result<&Path, Error> {
     repo.workdir().ok_or_else(transport_failed)
 }
 
-fn user_pre_push_hook(repo: &Repository) -> Result<Option<PathBuf>, Error> {
+fn user_pre_push_hook(repo: &Repository) -> Result<(Option<PathBuf>, Option<PushWarning>), Error> {
     let config = repo.config().map_err(|_| hook_gate_failed())?;
     let hooks = match config.get_path(HOOKS_PATH_CONFIG) {
         Ok(path) => path,
@@ -636,14 +644,17 @@ fn user_pre_push_hook(repo: &Repository) -> Result<Option<PathBuf>, Error> {
         Ok(metadata)
             if metadata.is_file() && metadata.permissions().mode() & HOOK_EXECUTABLE_BITS != 0 =>
         {
-            Ok(Some(hook))
+            Ok((Some(hook), None))
         }
-        Ok(_) => Ok(None),
+        Ok(metadata) if metadata.is_file() => {
+            Ok((None, crate::pre_push_hook::ignored_hook(repo, &hook)?))
+        }
+        Ok(_) => Ok((None, None)),
         Err(error)
             if error.kind() == std::io::ErrorKind::NotFound
                 || error.raw_os_error() == Some(libc::ENOTDIR) =>
         {
-            Ok(None)
+            Ok((None, None))
         }
         Err(_) => Err(hook_gate_failed()),
     }
@@ -673,12 +684,17 @@ pub(super) fn push(
     target: TransportTarget<'_>,
     remote_name: &str,
     local_oid: Oid,
-    request: &shared_types::PushRequest,
+    push_target: PushTarget<'_>,
     checkpoint: &dyn Fn(TransportCheckpointPhase) -> Result<(), Error>,
     source: &dyn CredentialSource,
 ) -> Result<PushOutcome, Error> {
     let TransportTarget { repo_path, url } = target;
-    let branch_name = &request.branch_name;
+    let branch_name = push_target.destination_branch;
+    let source_ref = format!(
+        "{}{source_branch}",
+        crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX,
+        source_branch = push_target.source_branch
+    );
     let branch_ref = format!("{}{branch_name}", crate::ref_prefixes::LOCAL_BRANCH_REF_PREFIX);
     let policy = authorize(source, url, RemoteIntent::Push)?;
     if matches!(&policy, SshTransport::UserConfig) {
@@ -689,8 +705,17 @@ pub(super) fn push(
     let advertised_oid =
         advertised(repo, repo_path, remote_name, url, &branch_ref, interactive, &policy)?;
     source.authenticated();
+    if push_target.expected_oid.is_some() && advertised_oid != push_target.expected_oid {
+        return Err(Error::PushRejected {
+            remote_name: remote_name.to_owned(),
+            rejections: vec![PushRejection {
+                ref_name: branch_ref.clone(),
+                reason: super::PUSH_EXPECTED_OID_MISMATCH.to_owned(),
+            }],
+        });
+    }
     if let Some(remote_oid) = advertised_oid {
-        if !request.force && !is_fast_forward(repo, local_oid, remote_oid)? {
+        if !push_target.force && !is_fast_forward(repo, local_oid, remote_oid)? {
             return Err(Error::PushNonFastForward {
                 remote_name: remote_name.to_owned(),
                 branch_name: branch_name.to_owned(),
@@ -701,15 +726,19 @@ pub(super) fn push(
     }
     let mut command = git(repo_path, interactive, &policy);
     let gate = HookGate::new(repo)?;
-    gate.configure(repo, &mut command)?;
+    let warning = gate.configure(repo, &mut command)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
-    if request.force {
+    if push_target.force {
         command.arg(FORCE_FLAG);
+    }
+    if let Some(expected_oid) = push_target.expected_oid {
+        command
+            .arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}{REFSPEC_SEPARATOR}{expected_oid}"));
     }
     command
         .arg(ARGUMENT_END)
         .arg(remote_name)
-        .arg(format!("{branch_ref}{REFSPEC_SEPARATOR}{branch_ref}"));
+        .arg(format!("{source_ref}{REFSPEC_SEPARATOR}{branch_ref}"));
     run_push(&gate, &mut command, interactive, advertised_oid != Some(local_oid), checkpoint)
         .map_err(|error| {
             classify_push_error(
@@ -727,6 +756,7 @@ pub(super) fn push(
         branch_name: branch_name.to_owned(),
         local_oid: local_oid.to_string(),
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
+        warnings: warning.into_iter().collect(),
     })
 }
 
@@ -761,7 +791,7 @@ pub(super) fn delete(
     }
     let mut command = git(repo_path, interactive, &policy);
     let gate = HookGate::new(repo)?;
-    gate.configure(repo, &mut command)?;
+    let warning = gate.configure(repo, &mut command)?;
     command
         .arg(PUSH)
         .arg(NO_FOLLOW_TAGS_FLAG)
@@ -785,6 +815,7 @@ pub(super) fn delete(
         remote_name: remote_name.to_owned(),
         branch_name: branch_name.to_owned(),
         deleted_remote_oid: expected_oid.to_string(),
+        warnings: warning.into_iter().collect(),
     })
 }
 
@@ -1219,7 +1250,10 @@ fn references(repo: &Repository) -> Result<BTreeMap<String, Oid>, Error> {
     {
         let reference =
             reference.map_err(|_| Error::RemoteTransport { reason: SSH_REF_SNAPSHOT_FAILED })?;
-        if let (Some(name), Some(oid)) = (reference.name(), reference.target()) {
+        let name = reference
+            .name()
+            .map_err(|_| Error::RemoteTransport { reason: SSH_REF_SNAPSHOT_FAILED })?;
+        if let Some(oid) = reference.target() {
             result.insert(name.to_owned(), oid);
         }
     }

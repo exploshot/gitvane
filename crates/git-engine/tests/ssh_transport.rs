@@ -23,8 +23,10 @@ use common::bare_remote::{
 use common::{commit_all, write_file};
 use git_engine::{
     delete_remote_branch_with_checkpoint, fetch_remote_with_checkpoint,
-    push_branch_with_checkpoint, DeleteRemoteBranchRequest, PushRequest, TransportCheckpointPhase,
+    push_branch_with_checkpoint, push_refspec_with_checkpoint, DeleteRemoteBranchRequest,
+    PushRefspecRequest, PushRequest, TransportCheckpointPhase,
 };
+use shared_types::PushWarning;
 
 const REMOTE_URL: &str = "git@example.test:repository.git";
 const ENV_KEYS: [&str; 20] = [
@@ -350,6 +352,72 @@ fn ssh_push_and_delete_succeed_with_repository_environment_removed() {
     let observed_delete = delete_phases.lock().unwrap();
     assert!(!observed_delete.is_empty());
     assert!(observed_delete.contains(&TransportCheckpointPhase::PushBeforeUpload));
+}
+
+#[test]
+fn ssh_refspec_push_uses_distinct_source_and_destination_with_expected_oid() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-refspec-push");
+    local_transport(&fixture);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let destination = "refs/heads/published";
+    fixture.remote.reference(destination, old, true, "fixture").unwrap();
+    let new = advance_local(&fixture);
+    let wrong = PushRefspecRequest {
+        remote_name: "origin".to_owned(),
+        source_branch: "main".to_owned(),
+        destination_branch: "published".to_owned(),
+        expected_remote_oid: Some(new.to_string()),
+    };
+    let refused =
+        push_refspec_with_checkpoint(fixture_path(&fixture), &wrong, &NoCredential, &|_| Ok(()));
+    assert!(matches!(refused, Err(Error::PushRejected { .. })));
+    assert_eq!(fixture.remote.refname_to_id(destination).unwrap(), old);
+    let expected = PushRefspecRequest { expected_remote_oid: Some(old.to_string()), ..wrong };
+    let pushed =
+        push_refspec_with_checkpoint(fixture_path(&fixture), &expected, &NoCredential, &|_| Ok(()))
+            .unwrap();
+    assert_eq!(pushed.branch_name, "published");
+    assert_eq!(pushed.advertised_remote_oid, Some(old.to_string()));
+    assert_eq!(fixture.remote.refname_to_id(destination).unwrap(), new);
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn ssh_push_and_delete_report_ignored_hook_warnings() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-ignored-hook-warning");
+    local_transport(&fixture);
+    let hook = fixture.local.path().join("hooks/pre-push");
+    std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o644)).unwrap();
+    let expected = vec![PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }];
+    let new = advance_local(&fixture);
+    let pushed = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(pushed.warnings, expected);
+    let deleted = delete_remote_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &DeleteRemoteBranchRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            expected_remote_oid: new.to_string(),
+        },
+        &NoCredential,
+        &|_| Ok(()),
+    )
+    .unwrap();
+    assert_eq!(deleted.warnings, expected);
 }
 
 #[test]

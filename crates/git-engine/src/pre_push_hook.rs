@@ -115,7 +115,7 @@ pub(crate) fn run(
     Ok(None)
 }
 
-fn ignored_hook(repo: &Repository, hook: &Path) -> Result<Option<PushWarning>, Error> {
+pub(crate) fn ignored_hook(repo: &Repository, hook: &Path) -> Result<Option<PushWarning>, Error> {
     let config = repo.config().map_err(|error| git_err(OP_CONFIG, error))?;
     let enabled = match config.get_bool(ADVICE_KEY) {
         Ok(enabled) => enabled,

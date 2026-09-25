@@ -72,7 +72,7 @@ fn reasons(plan: &MergePlan) -> Vec<ConflictReason> {
     plan.conflicts().iter().map(|conflict| conflict.reason).collect()
 }
 
-fn side_text<'a>(triplet: &'a ParsedTriplet, side: BlobSide, node: usize) -> &'a [u8] {
+fn side_text(triplet: &ParsedTriplet, side: BlobSide, node: usize) -> &[u8] {
     let blob = match side {
         BlobSide::Base => &triplet.base,
         BlobSide::Ours => &triplet.ours,

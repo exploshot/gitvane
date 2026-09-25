@@ -1,4 +1,4 @@
-import { enableAutoUnmount, mount } from '@vue/test-utils'
+import { config, enableAutoUnmount, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -102,12 +102,15 @@ function reducedMotionQuery(query: string): MediaQueryList {
 enableAutoUnmount(afterEach)
 
 beforeEach(() => {
-  setActivePinia(createPinia())
+  const pinia = createPinia()
+  setActivePinia(pinia)
+  config.global.plugins = [pinia]
   vi.stubGlobal('ResizeObserver', ResizeObserverStub)
   vi.stubGlobal('matchMedia', reducedMotionQuery)
 })
 
 afterEach(() => {
+  config.global.plugins = []
   vi.unstubAllGlobals()
 })
 
@@ -314,7 +317,7 @@ function canvasElement(wrapper: Canvas): HTMLElement {
 }
 
 function stageTransform(wrapper: Canvas): string {
-  return wrapper.get('.review-canvas-stage').attributes('style') ?? ''
+  return wrapper.get('.review-canvas-pan').attributes('style') ?? ''
 }
 
 function stageTranslate(wrapper: Canvas): { x: number; y: number } {
@@ -603,7 +606,7 @@ describe('GcReviewConstellation', () => {
     await nextTick()
     expect(zoom.defaultPrevented).toBe(true)
     expect(element.scrollTop).toBe(0)
-    expect(stageTransform(wrapper)).toContain(`scale(${REVIEW_CANVAS_ZOOM_STEP})`)
+    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain(`zoom: ${REVIEW_CANVAS_ZOOM_STEP}`)
     expect(wrapper.get('.review-canvas-zoom').attributes('aria-label'))
       .toBe(REVIEW_CANVAS_ARIA.zoomPercent(Math.round(REVIEW_CANVAS_ZOOM_STEP * PERCENT)))
     const zoomedTranslate = stageTranslate(wrapper)
@@ -617,13 +620,40 @@ describe('GcReviewConstellation', () => {
     expect(pannedTranslate.y).toBeCloseTo(zoomedTranslate.y - WHEEL_DELTA_PX)
   })
 
+  it('lays out card size and position at each zoom without a scaled transform layer', async () => {
+    const wrapper = canvas()
+    const node = wrapper.get('[data-review-canvas-card="handler"]').element.closest<HTMLElement>('[data-review-canvas-node]')
+    expect(node).not.toBeNull()
+    if (node === null) throw new Error('Missing review canvas node')
+    const left = Number.parseFloat(node.style.left)
+    const top = Number.parseFloat(node.style.top)
+    const width = Number.parseFloat(node.style.width)
+    const height = Number.parseFloat(node.style.height)
+    const before = stageTranslate(wrapper)
+    const stage = wrapper.get('.review-canvas-stage')
+    expect(stage.element instanceof HTMLElement ? stage.element.style.zoom : '').toBe('1')
+
+    canvasElement(wrapper).dispatchEvent(wheelEvent(-WHEEL_DELTA_PX, true))
+    await nextTick()
+
+    const zoom = Number((stage.element as HTMLElement).style.zoom)
+    const after = stageTranslate(wrapper)
+    expect(zoom).toBeCloseTo(REVIEW_CANVAS_ZOOM_STEP)
+    expect(stageTransform(wrapper)).not.toContain('scale(')
+    expect(stage.attributes('style')).not.toContain('transform')
+    expect(after.x + left * zoom).toBeCloseTo(VIEWPORT_WIDTH_PX / 2 + (left + before.x - VIEWPORT_WIDTH_PX / 2) * zoom)
+    expect(after.y + top * zoom).toBeCloseTo(VIEWPORT_HEIGHT_PX / 2 + (top + before.y - VIEWPORT_HEIGHT_PX / 2) * zoom)
+    expect(width * zoom).toBeGreaterThan(width)
+    expect(height * zoom).toBeGreaterThan(height)
+  })
+
   it('does not let a delayed first measurement overwrite premeasurement zoom', async () => {
     vi.stubGlobal('ResizeObserver', DelayedResizeObserverStub)
     const wrapper = canvas()
     api(wrapper).zoomIn()
     DelayedResizeObserverStub.flush()
     await nextTick()
-    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain(`scale(${REVIEW_CANVAS_ZOOM_STEP})`)
+    expect(wrapper.get('.review-canvas-stage').attributes('style')).toContain(`zoom: ${REVIEW_CANVAS_ZOOM_STEP}`)
   })
 
   it('drives relation-edge opacity through a custom property so the active class always wins', async () => {

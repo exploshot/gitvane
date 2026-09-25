@@ -13,8 +13,9 @@ use crate::sql_support::{
 const CASE_VERSION: &str = "00000000000033";
 const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
 const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
+const RECORDED_RESOLUTION_VERSION: &str = "00000000000037";
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
-const MIGRATION_COUNT: usize = 36;
+const MIGRATION_COUNT: usize = 37;
 const SECOND_REPOSITORY_SEED: &str = "d5";
 const SECOND_REMOTE_ID: &str = "99002";
 const MIXED_PATH: &str = "GitVane/GitVane";
@@ -169,22 +170,23 @@ fn provider_repository_case_precedes_the_latest_gap_free_migration_and_reverts_c
     let expected_versions: Vec<String> =
         (1..=MIGRATION_COUNT).map(|version| format!("{version:014}")).collect();
     assert_eq!(versions, expected_versions);
-    assert_eq!(versions[MIGRATION_COUNT - 1], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 2], STRUCTURAL_RESOLUTION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 3], FROZEN_BRANCHES_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 4], CASE_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 1], RECORDED_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 2], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 3], STRUCTURAL_RESOLUTION_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 4], FROZEN_BRANCHES_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 5], CASE_VERSION);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());
     let applied = applied_migration_versions(&mut connection);
     assert_eq!(applied.len(), MIGRATION_COUNT);
-    assert_eq!(applied.last().map(String::as_str), Some(STACK_BINDING_SOURCE_REPOSITORY_VERSION));
+    assert_eq!(applied.last().map(String::as_str), Some(RECORDED_RESOLUTION_VERSION));
     revert_after(&mut connection, CASE_VERSION);
     let reverted =
         connection.revert_last_migration(MIGRATIONS).expect("revert provider repository case");
     assert_eq!(reverted.to_string(), CASE_VERSION);
     let after_revert = applied_migration_versions(&mut connection);
-    assert_eq!(after_revert.len(), MIGRATION_COUNT - 4);
+    assert_eq!(after_revert.len(), MIGRATION_COUNT - 5);
     assert_eq!(after_revert.last().map(String::as_str), Some(STEP_DISPATCH_VERSION));
     let reapplied =
         connection.run_next_migration(MIGRATIONS).expect("re-apply provider repository case");

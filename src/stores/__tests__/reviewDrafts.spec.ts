@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, watchEffect } from 'vue'
 
-import { REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
+import { MAX_REVIEW_COMPOSER_BODIES_PER_PR, REVIEW_DRAFT_COPY } from '@/constants/reviewDrafts'
 import { usePullRequestDashboardStore } from '@/stores/pullRequestDashboard'
 import type { ReviewDraftTabState } from '@/stores/reviewDrafts'
 import type { DraftCommentDto, ReviewDraftDto, WorkspaceReview } from '@/types/generated/bindings'
@@ -191,6 +191,61 @@ describe('useReviewDraftsStore session comments', () => {
     store.syncSessionIdentity(TAB_ID, 'a'.repeat(40), 'c'.repeat(40))
     expect(store.pendingCount(TAB_ID)).toBe(0)
     expect(store.records[TAB_ID]?.sessionDraft).toBeNull()
+  })
+})
+
+describe('useReviewDraftsStore composer bodies', () => {
+  const baseOid = 'a'.repeat(40)
+  const oldHeadOid = 'b'.repeat(40)
+  const newHeadOid = 'c'.repeat(40)
+  const path = 'src/index.ts'
+
+  it('prunes a missing anchor after a push and carries a surviving anchor to the new head', () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store)
+    store.setComposerBody(TAB_ID, baseOid, oldHeadOid, path, 'new', 10, 'keep this')
+    store.setComposerBody(TAB_ID, baseOid, oldHeadOid, path, 'new', 11, 'stale text')
+    expect(Object.keys(store.composerBodies[TAB_ID] ?? {})).toHaveLength(2)
+
+    store.syncSessionIdentity(TAB_ID, baseOid, newHeadOid, [{
+      path, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false,
+      patch: '@@ -10,1 +10,1 @@\n-old\n+new',
+    }])
+
+    expect(store.composerBody(TAB_ID, baseOid, oldHeadOid, path, 'new', 10)).toBe('')
+    expect(store.composerBody(TAB_ID, baseOid, newHeadOid, path, 'new', 10)).toBe('keep this')
+    expect(store.composerBody(TAB_ID, baseOid, newHeadOid, path, 'new', 11)).toBe('')
+    expect(Object.keys(store.composerBodies[TAB_ID] ?? {})).toHaveLength(1)
+  })
+
+  it('prunes an anchor removed when the same head is refreshed', () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store)
+    store.setComposerBody(TAB_ID, baseOid, newHeadOid, path, 'new', 10, 'no longer in the diff')
+    expect(Object.keys(store.composerBodies[TAB_ID] ?? {})).toHaveLength(1)
+    store.syncSessionIdentity(TAB_ID, baseOid, newHeadOid, [{
+      path, previousPath: null, kind: 'modified', additions: 1, deletions: 1, binary: false,
+      patch: '@@ -12,1 +12,1 @@\n-old\n+new',
+    }])
+
+    expect(store.composerBody(TAB_ID, baseOid, newHeadOid, path, 'new', 10)).toBe('')
+    expect(Object.keys(store.composerBodies[TAB_ID] ?? {})).toHaveLength(0)
+  })
+
+  it('bounds unsaved composer bodies independently for each PR tab', () => {
+    const store = useReviewDraftsStore()
+    seedAvailableRecord(store)
+    const otherTabId = 'tab-2'
+    store.records[otherTabId] = { ...store.records[TAB_ID]!, context: { ...context(), number: 43 } }
+    store.setComposerBody(otherTabId, baseOid, newHeadOid, path, 'new', 1, 'other PR')
+    for (let line = 1; line <= MAX_REVIEW_COMPOSER_BODIES_PER_PR + 1; line += 1) {
+      store.setComposerBody(TAB_ID, baseOid, newHeadOid, path, 'new', line, `draft ${line}`)
+    }
+
+    expect(Object.keys(store.composerBodies[TAB_ID] ?? {})).toHaveLength(MAX_REVIEW_COMPOSER_BODIES_PER_PR)
+    expect(store.composerBody(TAB_ID, baseOid, newHeadOid, path, 'new', 1)).toBe('')
+    expect(store.composerBody(TAB_ID, baseOid, newHeadOid, path, 'new', MAX_REVIEW_COMPOSER_BODIES_PER_PR + 1)).toBe(`draft ${MAX_REVIEW_COMPOSER_BODIES_PER_PR + 1}`)
+    expect(store.composerBody(otherTabId, baseOid, newHeadOid, path, 'new', 1)).toBe('other PR')
   })
 })
 

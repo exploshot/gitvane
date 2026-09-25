@@ -5,27 +5,31 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use common::{
     bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF, TRACKED_FILE},
     test_signature,
 };
 use git2::{Oid, Repository, RepositoryState, ResetType, WorktreeAddOptions};
+use git_engine::structural_helper::{
+    resolve_structurally, StructuralAttemptDecline, StructuralBlobs, StructuralResolution,
+};
 use git_engine::{
     abort_restack, apply_restack, continue_restack, delete_restore_points,
     evaluate_join_merge_gate, has_abort_residue, inspect_stack_restore_point,
     list_restore_point_operations, list_stack_restore_point_refs, list_worktrees, preview_restack,
     refresh_stack_restore_checkouts, reparent_onto_merged_upstream, restore_stack_backup,
     skip_restack_node, validate_stack, StackMergeDetector, StackOperationJournal,
-    StackOperationsInFlight, StackRepository, StackRestackCancellation, StackRestackContext,
-    ValidatedStack, STACK_ANCESTRY_MAX_COMMITS, STACK_MERGE_DETECTION_MAX_COMMITS,
-    STACK_RESTACK_BACKUP_REF_PREFIX, STACK_RESTACK_BASE_REF_PREFIX,
-    STACK_RESTACK_CANCELLED_REF_PREFIX, STACK_RESTACK_CARRY_REF_PREFIX,
-    STACK_RESTACK_MAX_REPLAY_COMMITS, STACK_RESTACK_PICK_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_BASE_REF_PREFIX, STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX, STACK_RESTACK_REPAUSE_PICK_REF_PREFIX,
-    STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX, STACK_RESTACK_RESTORE_REF_PREFIX,
-    STACK_RESTACK_SECONDARY_REF_PREFIX,
+    StackOperationsInFlight, StackRepository, StackResolutionKey, StackRestackCancellation,
+    StackRestackContext, ValidatedStack, STACK_ANCESTRY_MAX_COMMITS,
+    STACK_MERGE_DETECTION_MAX_COMMITS, STACK_RESTACK_BACKUP_REF_PREFIX,
+    STACK_RESTACK_BASE_REF_PREFIX, STACK_RESTACK_CANCELLED_REF_PREFIX,
+    STACK_RESTACK_CARRY_REF_PREFIX, STACK_RESTACK_MAX_REPLAY_COMMITS,
+    STACK_RESTACK_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_BASE_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_CARRY_REF_PREFIX, STACK_RESTACK_REPAUSE_PICKED_REF_PREFIX,
+    STACK_RESTACK_REPAUSE_PICK_REF_PREFIX, STACK_RESTACK_REPAUSE_SECONDARY_REF_PREFIX,
+    STACK_RESTACK_RESTORE_REF_PREFIX, STACK_RESTACK_SECONDARY_REF_PREFIX,
 };
 use serde::Deserialize;
 use shared_errors::{Error, StackRejection};
@@ -264,6 +268,8 @@ struct RecordingJournal {
     operation: Option<StackOperation>,
     transitions: Vec<StackOperationState>,
     fault: Option<Fault>,
+    resolutions: BTreeMap<StackResolutionKey, Oid>,
+    malformed_resolution: Option<String>,
 }
 
 impl RecordingJournal {
@@ -304,6 +310,19 @@ fn terminal(state: &StackOperationState) -> bool {
 }
 
 impl StackOperationJournal for RecordingJournal {
+    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<String>, Error> {
+        Ok(self
+            .malformed_resolution
+            .clone()
+            .or_else(|| self.resolutions.get(key).map(ToString::to_string)))
+    }
+
+    fn record_resolution(&mut self, key: &StackResolutionKey, tree: String) -> Result<(), Error> {
+        let tree = Oid::from_str(&tree).unwrap();
+        self.resolutions.insert(*key, tree);
+        Ok(())
+    }
+
     fn begin(&mut self, operation: &StackOperation) -> Result<(), Error> {
         assert!(self.operation.is_none(), "an operation may begin only once");
         assert_eq!(operation.state, StackOperationState::Planned);
@@ -850,6 +869,28 @@ fn apply_with(
 
 fn apply_conflicted(scenario: &Scenario, journal: &mut RecordingJournal) -> StackOperation {
     apply_with(scenario, &(), journal).unwrap()
+}
+
+fn repeat_original_restack(scenario: &Scenario, journal: &mut RecordingJournal) -> StackOperation {
+    assert!(!scenario.originals.is_empty());
+    for (branch_name, original) in &scenario.originals {
+        scenario
+            .repo()
+            .reference(&format!("{REF_PREFIX}{branch_name}"), *original, true, REF_LOG)
+            .unwrap();
+    }
+    journal.operation = None;
+    let preview = scenario.preview();
+    let root = scenario.pause_root();
+    apply_restack(
+        context(scenario.repo_path(), &root),
+        &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
+        &scenario.validated,
+        &preview,
+        &(),
+        journal,
+    )
+    .unwrap()
 }
 
 fn apply_under(
@@ -2646,6 +2687,217 @@ fn continue_after_resolution_restacks_the_paused_subtree_and_completes() {
     let expected: Vec<u32> = (0..).take(completed.steps.len()).collect();
     assert_eq!(ordinals, expected);
     assert_no_restack_residue(&scenario, &[OPERATION_ID]);
+}
+
+#[test]
+fn a_recorded_resolution_prefills_the_same_three_way_conflict_on_a_later_restack() {
+    let scenario = conflicted_tree_scenario("restack-recorded-resolution");
+    let mut journal = RecordingJournal::default();
+    let first = apply_conflicted(&scenario, &mut journal);
+    assert!(!paused(&first).is_empty());
+    assert_eq!(paused(&first)[0].branch_name, BRANCH_B);
+    resolve_pause(&first, BRANCH_B, RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &first, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert!(!journal.resolutions.is_empty(), "the hand resolution must be recorded");
+
+    assert!(!scenario.originals.is_empty());
+    for (branch_name, original) in &scenario.originals {
+        scenario
+            .repo()
+            .reference(&format!("{REF_PREFIX}{branch_name}"), *original, true, REF_LOG)
+            .unwrap();
+    }
+    journal.operation = None;
+    let preview = scenario.preview();
+    let root = scenario.pause_root();
+    let second = apply_restack(
+        context(scenario.repo_path(), &root),
+        &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+    assert!(!paused(&second).is_empty());
+    let cached_pause = paused(&second).iter().find(|pause| pause.branch_name == BRANCH_B).unwrap();
+    assert!(cached_pause.conflicted_paths.is_empty());
+    let isolated = Repository::open(&cached_pause.worktree_path).unwrap();
+    assert!(!isolated.index().unwrap().has_conflicts());
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&cached_pause.worktree_path).join(TRACKED_FILE)).unwrap(),
+        RESOLVED_CONTENT
+    );
+
+    let resumed = run_continue(&scenario, &second, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(resumed.state, StackOperationState::Completed);
+    assert_eq!(
+        file_at(scenario.repo(), tip(scenario.repo(), BRANCH_B), TRACKED_FILE),
+        RESOLVED_CONTENT
+    );
+}
+
+#[test]
+fn a_pruned_recorded_tree_returns_to_normal_conflict_handling() {
+    let scenario = conflicted_tree_scenario("restack-pruned-resolution");
+    let mut journal = RecordingJournal::default();
+    let first = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&first, BRANCH_B, RESOLVED_CONTENT);
+    run_continue(&scenario, &first, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(journal.resolutions.len(), 1);
+    let recorded_tree = *journal.resolutions.values().next().unwrap();
+    assert!(!scenario.originals.is_empty());
+    for (branch_name, original) in &scenario.originals {
+        scenario
+            .repo()
+            .reference(&format!("{REF_PREFIX}{branch_name}"), *original, true, REF_LOG)
+            .unwrap();
+    }
+    let expire = Command::new("git")
+        .args([
+            "-C",
+            scenario.repo_path(),
+            "reflog",
+            "expire",
+            "--expire=now",
+            "--expire-unreachable=now",
+            "--all",
+        ])
+        .status()
+        .unwrap();
+    assert!(expire.success());
+    let gc = Command::new("git")
+        .args(["-C", scenario.repo_path(), "gc", "--prune=now"])
+        .status()
+        .unwrap();
+    assert!(gc.success());
+    assert!(Repository::open(scenario.repo_path()).unwrap().find_tree(recorded_tree).is_err());
+    journal.operation = None;
+    let second = apply_restack(
+        context(scenario.repo_path(), &scenario.pause_root()),
+        &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
+        &scenario.validated,
+        &scenario.preview(),
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+    let pause = paused(&second).iter().find(|pause| pause.branch_name == BRANCH_B).unwrap();
+    assert_eq!(pause.conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    resolve_pause(&second, BRANCH_B, RESOLVED_CONTENT);
+    assert_eq!(
+        run_continue(&scenario, &second, BRANCH_B, &mut journal).unwrap().state,
+        StackOperationState::Completed
+    );
+}
+
+#[test]
+fn changed_ours_content_never_reuses_a_recorded_resolution() {
+    let scenario = conflicted_tree_scenario("restack-changed-ours-resolution");
+    let mut journal = RecordingJournal::default();
+    let first = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&first, BRANCH_B, RESOLVED_CONTENT);
+    run_continue(&scenario, &first, BRANCH_B, &mut journal).unwrap();
+    assert_eq!(journal.resolutions.len(), 1);
+    let original_main = scenario.repo().refname_to_id(MAIN_REF).unwrap();
+    let changed_main =
+        commit_file(scenario.repo(), original_main, TRACKED_FILE, SECOND_CONTENT, TRUNK_MESSAGE);
+    scenario.repo().reference(MAIN_REF, changed_main, true, REF_LOG).unwrap();
+    let second = repeat_original_restack(&scenario, &mut journal);
+    let pause = paused(&second).iter().find(|pause| pause.branch_name == BRANCH_B).unwrap();
+    assert_eq!(pause.conflicted_paths, vec![TRACKED_FILE.to_string()]);
+    let content =
+        std::fs::read_to_string(Path::new(&pause.worktree_path).join(TRACKED_FILE)).unwrap();
+    assert_ne!(content, RESOLVED_CONTENT);
+}
+
+#[test]
+fn later_conflicts_on_a_branch_reuse_their_recorded_resolutions() {
+    let scenario = multi_commit_scenario("restack-recorded-repause");
+    let mut journal = RecordingJournal::default();
+    let first = apply_conflicted(&scenario, &mut journal);
+    resolve_pause(&first, BRANCH_B, RESOLVED_CONTENT);
+    let repaused = run_continue(&scenario, &first, BRANCH_B, &mut journal).unwrap();
+    resolve_pause(&repaused, BRANCH_B, SECOND_CONTENT);
+    assert_eq!(
+        run_continue(&scenario, &repaused, BRANCH_B, &mut journal).unwrap().state,
+        StackOperationState::Completed
+    );
+    assert_eq!(journal.resolutions.len(), 2);
+    let second = repeat_original_restack(&scenario, &mut journal);
+    let first_pause = paused(&second).iter().find(|pause| pause.branch_name == BRANCH_B).unwrap();
+    assert!(first_pause.conflicted_paths.is_empty());
+    let next = run_continue(&scenario, &second, BRANCH_B, &mut journal).unwrap();
+    let next_pause = paused(&next).iter().find(|pause| pause.branch_name == BRANCH_B).unwrap();
+    assert!(next_pause.conflicted_paths.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&next_pause.worktree_path).join(TRACKED_FILE)).unwrap(),
+        SECOND_CONTENT
+    );
+    assert_eq!(
+        run_continue(&scenario, &next, BRANCH_B, &mut journal).unwrap().state,
+        StackOperationState::Completed
+    );
+}
+
+#[test]
+fn malformed_recorded_tree_id_is_rejected_before_materializing_a_pause() {
+    let scenario = conflicted_tree_scenario("restack-malformed-resolution");
+    let mut journal = RecordingJournal {
+        malformed_resolution: Some("abcd".to_string()),
+        ..RecordingJournal::default()
+    };
+    assert!(matches!(apply_with(&scenario, &(), &mut journal), Err(Error::Validation { .. })));
+}
+
+#[test]
+fn a_recorded_join_resolution_prefills_the_same_merge_on_a_later_restack() {
+    let scenario = diamond_join_conflict_scenario("restack-recorded-join-resolution");
+    let mut journal = RecordingJournal::default();
+    let first = apply_conflicted(&scenario, &mut journal);
+    assert!(!paused(&first).is_empty());
+    assert_eq!(paused(&first)[0].branch_name, BRANCH_D);
+    resolve_pause_file(&first, BRANCH_D, JOIN_FILE, RESOLVED_CONTENT);
+    let completed = run_continue(&scenario, &first, BRANCH_D, &mut journal).unwrap();
+    assert_eq!(completed.state, StackOperationState::Completed);
+    assert!(!journal.resolutions.is_empty(), "the join resolution must be recorded");
+
+    assert!(!scenario.originals.is_empty());
+    for (branch_name, original) in &scenario.originals {
+        scenario
+            .repo()
+            .reference(&format!("{REF_PREFIX}{branch_name}"), *original, true, REF_LOG)
+            .unwrap();
+    }
+    journal.operation = None;
+    let preview = scenario.preview();
+    let root = scenario.pause_root();
+    let second = apply_restack(
+        context(scenario.repo_path(), &root),
+        &StackOperationId::new(SECOND_RESTACK_OPERATION_ID.to_string()),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    )
+    .unwrap();
+    assert!(!paused(&second).is_empty());
+    let cached_pause = paused(&second).iter().find(|pause| pause.branch_name == BRANCH_D).unwrap();
+    assert!(cached_pause.conflicted_paths.is_empty());
+    let isolated = Repository::open(&cached_pause.worktree_path).unwrap();
+    assert!(!isolated.index().unwrap().has_conflicts());
+    assert_eq!(
+        std::fs::read_to_string(Path::new(&cached_pause.worktree_path).join(JOIN_FILE)).unwrap(),
+        RESOLVED_CONTENT
+    );
+
+    let resumed = run_continue(&scenario, &second, BRANCH_D, &mut journal).unwrap();
+    assert_eq!(resumed.state, StackOperationState::Completed);
+    assert_eq!(
+        file_at(scenario.repo(), tip(scenario.repo(), BRANCH_D), JOIN_FILE),
+        RESOLVED_CONTENT
+    );
 }
 
 #[test]
@@ -7290,6 +7542,7 @@ fn source_language_conflict_corpus_replays_through_restack() {
         }
 
         let scenario = source_conflict_scenario(name, &case.source_file, &base, &ours, &theirs);
+        scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", false).unwrap();
         let original =
             scenario.repo().find_commit(scenario.original(SOURCE_CORPUS_BRANCH)).unwrap();
         let trunk = scenario.repo().find_commit(scenario.trunk).unwrap();
@@ -7331,4 +7584,435 @@ fn source_language_conflict_corpus_replays_through_restack() {
     assert!(false_positive_conflicts > 0);
     assert!(true_conflicts > 0);
     assert_eq!(false_positive_conflicts + true_conflicts + clean_merges, directories.len());
+}
+
+#[test]
+fn structural_source_corpus_verdict_and_linear_replay() {
+    const MIN_CORPUS_CASES: usize = 12;
+    const REPEATS_PER_CASE: usize = 3;
+    const ENABLEMENT_KEY: &str = "gitvane.structuralMerge";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY);
+    let mut directories: Vec<PathBuf> =
+        fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().path()).collect();
+    assert!(!directories.is_empty(), "source corpus is missing or empty");
+    assert!(directories.len() >= MIN_CORPUS_CASES);
+    assert!(directories.iter().all(|path| path.is_dir()));
+    directories.sort();
+    let mut resolved = 0;
+    let mut unresolved = 0;
+    let mut wrong = 0;
+    let mut parser_declines = 0;
+    let mut budget_declines = 0;
+    let mut repeated_equal = 0;
+    let mut replay_mismatches = 0;
+    let mut latency_micros = Vec::new();
+    for directory in &directories {
+        let name = directory.file_name().unwrap().to_str().unwrap();
+        let metadata = fs::read(directory.join(SOURCE_CORPUS_METADATA)).unwrap();
+        let case: SourceConflictCase = serde_json::from_slice(&metadata).unwrap();
+        let extension = Path::new(&case.source_file).extension().unwrap().to_str().unwrap();
+        let [base, ours, theirs, expected] = SOURCE_CORPUS_STATES
+            .map(|state| fs::read(directory.join(format!("{state}.{extension}"))).unwrap());
+        let blobs =
+            StructuralBlobs { path: &case.source_file, base: &base, ours: &ours, theirs: &theirs };
+        let started = std::time::Instant::now();
+        let first = resolve_structurally(&blobs).unwrap();
+        latency_micros.push(started.elapsed().as_micros());
+        for _ in 1..REPEATS_PER_CASE {
+            let repeat = resolve_structurally(&blobs).unwrap();
+            match (&first, &repeat) {
+                (StructuralResolution::Resolved(a), StructuralResolution::Resolved(b)) => {
+                    assert_eq!(a, b, "{name}");
+                }
+                (StructuralResolution::Declined(a), StructuralResolution::Declined(b)) => {
+                    assert_eq!(format!("{a:?}"), format!("{b:?}"), "{name}");
+                }
+                _ => panic!("nondeterministic outcome for {name}"),
+            }
+            repeated_equal += 1;
+        }
+        let direct_output = match &first {
+            StructuralResolution::Resolved(bytes) => Some(bytes.clone()),
+            StructuralResolution::Declined(_) => None,
+        };
+        match first {
+            StructuralResolution::Resolved(bytes) => {
+                if !case.false_positive_conflict || bytes != expected {
+                    wrong += 1;
+                } else {
+                    resolved += 1;
+                }
+            }
+            StructuralResolution::Declined(reason) => {
+                match reason {
+                    StructuralAttemptDecline::Parse => parser_declines += 1,
+                    StructuralAttemptDecline::Budget => budget_declines += 1,
+                    _ => {}
+                }
+                unresolved += 1;
+            }
+        }
+        let base = String::from_utf8(base).unwrap();
+        let ours = String::from_utf8(ours).unwrap();
+        let theirs = String::from_utf8(theirs).unwrap();
+        let expected = String::from_utf8(expected).unwrap();
+        let scenario = source_conflict_scenario(name, &case.source_file, &base, &ours, &theirs);
+        scenario.repo().config().unwrap().set_bool(ENABLEMENT_KEY, true).unwrap();
+        let preview = scenario.preview();
+        let mut journal = RecordingJournal::default();
+        let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+        if let Some(direct_bytes) = direct_output {
+            assert_eq!(
+                verdict(&preview, SOURCE_CORPUS_BRANCH),
+                StackNodePreviewVerdict::AutoResolved,
+                "{name}"
+            );
+            assert_eq!(operation.state, StackOperationState::Completed, "{name}");
+            assert_eq!(
+                tier_of(&operation, SOURCE_CORPUS_BRANCH),
+                Some(StackResolutionTier::Structural),
+                "{name}"
+            );
+            let replayed = file_at(
+                scenario.repo(),
+                tip(scenario.repo(), SOURCE_CORPUS_BRANCH),
+                &case.source_file,
+            );
+            if replayed.as_bytes() != direct_bytes.as_slice() || replayed != expected {
+                replay_mismatches += 1;
+            }
+        } else {
+            assert_eq!(
+                verdict(&preview, SOURCE_CORPUS_BRANCH),
+                StackNodePreviewVerdict::NeedsResolution,
+                "{name}"
+            );
+            assert_eq!(
+                paused(&operation).len(),
+                scenario.validated.ordered_nodes().len(),
+                "{name}"
+            );
+        }
+    }
+    let total = resolved + unresolved + wrong;
+    assert_eq!(total, directories.len());
+    assert_eq!(repeated_equal, directories.len() * (REPEATS_PER_CASE - 1));
+    assert_eq!(latency_micros.len(), directories.len());
+    latency_micros.sort_unstable();
+    let median_micros = latency_micros[latency_micros.len() / 2];
+    let max_micros = latency_micros[latency_micros.len() - 1];
+    println!("NGG-551 corpus denominator={total} resolved={resolved} unresolved={unresolved} wrong={wrong} parser_declines={parser_declines} budget_declines={budget_declines} repeat_equal={repeated_equal} replay_mismatches={replay_mismatches} median_us={median_micros} max_us={max_micros}");
+    assert_eq!(replay_mismatches, 0);
+    assert_eq!(
+        wrong, 0,
+        "automatic structural tier remains disabled until the corpus has zero wrong merges"
+    );
+}
+
+fn structural_join_scenario(name: &str, original_join_content: &str) -> (Scenario, String) {
+    const CASE_DIRECTORY: &str = "rs_adjacent_functions";
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY).join(CASE_DIRECTORY);
+    let metadata: SourceConflictCase =
+        serde_json::from_slice(&fs::read(directory.join(SOURCE_CORPUS_METADATA)).unwrap()).unwrap();
+    let path = metadata.source_file;
+    let base = fs::read_to_string(directory.join("base.rs")).unwrap();
+    let ours = fs::read_to_string(directory.join("ours.rs")).unwrap();
+    let theirs = fs::read_to_string(directory.join("theirs.rs")).unwrap();
+    let expected = fs::read(directory.join("expected.rs")).unwrap();
+    let blobs = StructuralBlobs {
+        path: &path,
+        base: base.as_bytes(),
+        ours: ours.as_bytes(),
+        theirs: theirs.as_bytes(),
+    };
+    match resolve_structurally(&blobs).unwrap() {
+        StructuralResolution::Resolved(bytes) => assert_eq!(bytes, expected),
+        StructuralResolution::Declined(reason) => panic!("join fixture declined: {reason:?}"),
+    }
+    let fixture = BareRemoteFixture::new(name);
+    let repo = &fixture.local;
+    let initial = repo.refname_to_id(MAIN_REF).unwrap();
+    let fork = commit_file(repo, initial, &path, &base, ROOT_MESSAGE);
+    repo.reference(MAIN_REF, fork, true, REF_LOG).unwrap();
+    let a = branch_commit(repo, BRANCH_A, fork);
+    let b = branch_file_commit(repo, BRANCH_B, a, &path, &ours);
+    let c = branch_file_commit(repo, BRANCH_C, a, &path, &theirs);
+    let primary = repo.find_commit(b).unwrap();
+    let secondary = repo.find_commit(c).unwrap();
+    let mut builder = repo.treebuilder(Some(&primary.tree().unwrap())).unwrap();
+    let blob = repo.blob(original_join_content.as_bytes()).unwrap();
+    builder.insert(path.as_str(), blob, FILE_MODE).unwrap();
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    let d = repo
+        .commit(None, &signature, &signature, JOIN_MESSAGE, &tree, &[&primary, &secondary])
+        .unwrap();
+    repo.reference(&format!("{REF_PREFIX}{BRANCH_D}"), d, true, REF_LOG).unwrap();
+    drop(tree);
+    drop(builder);
+    drop(primary);
+    drop(secondary);
+    let scenario = diamond_scenario(fixture, fork, a, b, c, d);
+    scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", true).unwrap();
+    (scenario, path)
+}
+
+#[test]
+fn structural_join_checks_result_blob_even_when_changed_paths_match() {
+    const CASE_DIRECTORY: &str = "rs_adjacent_functions";
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY).join(CASE_DIRECTORY);
+    let expected = fs::read_to_string(directory.join("expected.rs")).unwrap();
+    let divergent = format!("{expected}\nfn manually_added() -> i32 {{ 4 }}\n");
+    let (scenario, path) =
+        structural_join_scenario("structural-join-same-path-different-bytes", &divergent);
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, BRANCH_D), StackNodePreviewVerdict::JoinTreeDiverged);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+    let pauses = paused(&operation);
+    assert!(!pauses.is_empty());
+    assert_eq!(pauses[0].reason, StackPauseReason::JoinTreeDiverged);
+    assert_eq!(pauses[0].diverged_paths, vec![path]);
+    assert_eq!(tip(scenario.repo(), BRANCH_D), scenario.original(BRANCH_D));
+}
+
+#[test]
+fn structural_join_preserves_both_parents_after_matching_the_original_tree() {
+    const CASE_DIRECTORY: &str = "rs_adjacent_functions";
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY).join(CASE_DIRECTORY);
+    let expected = fs::read_to_string(directory.join("expected.rs")).unwrap();
+    let (scenario, path) = structural_join_scenario("structural-join-preserves-parents", &expected);
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, BRANCH_D), StackNodePreviewVerdict::AutoResolved);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert_eq!(tier_of(&operation, BRANCH_D), Some(StackResolutionTier::Structural));
+    let join = scenario.repo().find_commit(tip(scenario.repo(), BRANCH_D)).unwrap();
+    assert_eq!(join.parent_count(), JOIN_PARENT_COUNT);
+    assert_eq!(join.parent_id(FIRST_PARENT_INDEX).unwrap(), tip(scenario.repo(), BRANCH_B));
+    assert_eq!(join.parent_id(SECOND_PARENT_INDEX).unwrap(), tip(scenario.repo(), BRANCH_C));
+    assert_eq!(file_at(scenario.repo(), join.id(), &path), expected);
+    let step = operation.steps.iter().find(|step| step.branch_name == BRANCH_D).unwrap();
+    let detail = step.resolution_detail.unwrap();
+    assert_eq!(detail.engine_version, git_engine::structural_merge::STRUCTURAL_MERGE_VERSION);
+    assert_eq!(detail.provenance, shared_types::StackResolutionProvenance::Automatic);
+}
+
+#[test]
+fn structural_enablement_keeps_clean_libgit2_picks_unchanged() {
+    const SOURCE_PATH: &str = "module.rs";
+    const BASE: &str =
+        "fn first() -> i32 {\n    1\n}\n\n\n\n\n\n\n\n\n\nfn second() -> i32 {\n    2\n}\n";
+    const OURS: &str =
+        "fn first() -> i32 {\n    3\n}\n\n\n\n\n\n\n\n\n\nfn second() -> i32 {\n    2\n}\n";
+    const THEIRS: &str =
+        "fn first() -> i32 {\n    1\n}\n\n\n\n\n\n\n\n\n\nfn second() -> i32 {\n    4\n}\n";
+    const EXPECTED: &str =
+        "fn first() -> i32 {\n    3\n}\n\n\n\n\n\n\n\n\n\nfn second() -> i32 {\n    4\n}\n";
+    let scenario =
+        source_conflict_scenario("structural-clean-pick", SOURCE_PATH, BASE, OURS, THEIRS);
+    scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", true).unwrap();
+    let original = scenario.repo().find_commit(scenario.original(SOURCE_CORPUS_BRANCH)).unwrap();
+    let trunk = scenario.repo().find_commit(scenario.trunk).unwrap();
+    let index = scenario.repo().cherrypick_commit(&original, &trunk, 0, None).unwrap();
+    assert_ne!(original.tree_id(), original.parent(0).unwrap().tree_id());
+    assert_ne!(trunk.tree_id(), trunk.parent(0).unwrap().tree_id());
+    assert!(!index.has_conflicts());
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, SOURCE_CORPUS_BRANCH), StackNodePreviewVerdict::Clean);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+    assert_eq!(operation.state, StackOperationState::Completed);
+    assert_eq!(tier_of(&operation, SOURCE_CORPUS_BRANCH), Some(StackResolutionTier::CherryPick));
+    assert_eq!(
+        file_at(scenario.repo(), tip(scenario.repo(), SOURCE_CORPUS_BRANCH), SOURCE_PATH),
+        EXPECTED
+    );
+}
+
+#[test]
+fn changed_structural_input_rejects_the_old_preview() {
+    const CASE_DIRECTORY: &str = "rs_adjacent_functions";
+    let directory =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY).join(CASE_DIRECTORY);
+    let base = fs::read_to_string(directory.join("base.rs")).unwrap();
+    let ours = fs::read_to_string(directory.join("ours.rs")).unwrap();
+    let theirs = fs::read_to_string(directory.join("theirs.rs")).unwrap();
+    let scenario =
+        source_conflict_scenario("structural-stale-preview", "module.rs", &base, &ours, &theirs);
+    scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", true).unwrap();
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, SOURCE_CORPUS_BRANCH), StackNodePreviewVerdict::AutoResolved);
+    let changed = format!("{ours}\nfn changed_after_preview() -> i32 {{ 5 }}\n");
+    let next = commit_file(scenario.repo(), scenario.trunk, "module.rs", &changed, TRUNK_MESSAGE);
+    scenario.repo().reference(MAIN_REF, next, true, REF_LOG).unwrap();
+    let mut journal = RecordingJournal::default();
+    let root = scenario.pause_root();
+    let error = apply_restack(
+        context(scenario.repo_path(), &root),
+        &scenario.operation_id(),
+        &scenario.validated,
+        &preview,
+        &(),
+        &mut journal,
+    )
+    .unwrap_err();
+    assert!(matches!(stack_rejection(error), StackRejection::RestackPreviewStale { .. }));
+}
+
+#[test]
+fn structural_budget_decline_is_repeatable_under_concurrent_load() {
+    const CONCURRENT_RUNS: usize = 4;
+    const SOURCE_PATH: &str = "module.rs";
+    const VALID_SOURCE: &[u8] = b"fn value() -> i32 { 1 }\n";
+    let oversized = vec![b' '; git_engine::structural_parse::MAX_STRUCTURAL_BLOB_BYTES + 1];
+    let mut runs = Vec::new();
+    for _ in 0..CONCURRENT_RUNS {
+        let base = oversized.clone();
+        runs.push(std::thread::spawn(move || {
+            let blobs = StructuralBlobs {
+                path: SOURCE_PATH,
+                base: &base,
+                ours: VALID_SOURCE,
+                theirs: VALID_SOURCE,
+            };
+            resolve_structurally(&blobs).unwrap()
+        }));
+    }
+    assert_eq!(runs.len(), CONCURRENT_RUNS);
+    for run in runs {
+        assert!(matches!(
+            run.join().unwrap(),
+            StructuralResolution::Declined(StructuralAttemptDecline::Budget)
+        ));
+    }
+}
+
+#[test]
+fn synthetic_anchor_keeps_precedence_when_structural_merge_is_enabled() {
+    let scenario = resolvable_synthetic_anchor_fixture("structural-synthetic-precedence");
+    scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", true).unwrap();
+    let branches = scenario.validated.ordered_nodes();
+    assert!(!branches.is_empty());
+    assert!(tier1_direct_merge_conflicts(&scenario));
+    let preview = scenario.preview();
+    assert_eq!(preview.nodes.len(), branches.len());
+    assert_eq!(verdict(&preview, PR3_BRANCH), StackNodePreviewVerdict::AutoResolved);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+    assert_eq!(tier_of(&operation, PR3_BRANCH), Some(StackResolutionTier::SyntheticAnchor));
+    let step = operation.steps.iter().find(|step| step.branch_name == PR3_BRANCH).unwrap();
+    assert!(step.resolution_detail.is_none());
+}
+
+fn two_file_commit(
+    repo: &Repository,
+    parent: Oid,
+    first: (&str, &str),
+    second: (&str, &str),
+    message: &str,
+) -> Oid {
+    let parent = repo.find_commit(parent).unwrap();
+    let mut builder = repo.treebuilder(Some(&parent.tree().unwrap())).unwrap();
+    for (path, content) in [first, second] {
+        let blob = repo.blob(content.as_bytes()).unwrap();
+        builder.insert(path, blob, FILE_MODE).unwrap();
+    }
+    let tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let signature = test_signature();
+    repo.commit(None, &signature, &signature, message, &tree, &[&parent]).unwrap()
+}
+
+#[test]
+fn a_declined_structural_path_leaves_every_index_conflict_for_the_pause() {
+    const FIRST_PATH: &str = "first.rs";
+    const SECOND_PATH: &str = "second.rs";
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(SOURCE_CORPUS_DIRECTORY);
+    let first = root.join("rs_adjacent_functions");
+    let second = root.join("rs_same_body");
+    let [first_base, first_ours, first_theirs] = ["base", "ours", "theirs"]
+        .map(|state| fs::read_to_string(first.join(format!("{state}.rs"))).unwrap());
+    let [second_base, second_ours, second_theirs] = ["base", "ours", "theirs"]
+        .map(|state| fs::read_to_string(second.join(format!("{state}.rs"))).unwrap());
+    let candidate = StructuralBlobs {
+        path: FIRST_PATH,
+        base: first_base.as_bytes(),
+        ours: first_ours.as_bytes(),
+        theirs: first_theirs.as_bytes(),
+    };
+    assert!(matches!(resolve_structurally(&candidate).unwrap(), StructuralResolution::Resolved(_)));
+    let unresolved = StructuralBlobs {
+        path: SECOND_PATH,
+        base: second_base.as_bytes(),
+        ours: second_ours.as_bytes(),
+        theirs: second_theirs.as_bytes(),
+    };
+    assert!(matches!(
+        resolve_structurally(&unresolved).unwrap(),
+        StructuralResolution::Declined(_)
+    ));
+    let fixture = BareRemoteFixture::new("structural-two-path-decline");
+    let repo = &fixture.local;
+    let initial = repo.refname_to_id(MAIN_REF).unwrap();
+    let fork = two_file_commit(
+        repo,
+        initial,
+        (FIRST_PATH, &first_base),
+        (SECOND_PATH, &second_base),
+        ROOT_MESSAGE,
+    );
+    repo.reference(MAIN_REF, fork, true, REF_LOG).unwrap();
+    let original = two_file_commit(
+        repo,
+        fork,
+        (FIRST_PATH, &first_theirs),
+        (SECOND_PATH, &second_theirs),
+        SOURCE_CORPUS_BRANCH,
+    );
+    repo.reference(&format!("{REF_PREFIX}{SOURCE_CORPUS_BRANCH}"), original, true, REF_LOG)
+        .unwrap();
+    let stack = Stack {
+        id: StackId::new(SOURCE_CORPUS_STACK_ID.to_string()),
+        repository_identity: REPOSITORY_IDENTITY.to_string(),
+        trunk_branch: MAIN_BRANCH.to_string(),
+        schema_version: STACK_SCHEMA_VERSION,
+        provenance: StackProvenance::Native {},
+        nodes: vec![StackNode {
+            branch_name: SOURCE_CORPUS_BRANCH.to_string(),
+            tip_oid: original.to_string(),
+            provider_binding: None,
+        }],
+        edges: vec![stack_edge(SOURCE_CORPUS_BRANCH, MAIN_BRANCH, fork, true)],
+        native_chain_overrides: Vec::new(),
+        frozen_branches: Vec::new(),
+    };
+    let path = repo.workdir().unwrap().to_str().unwrap();
+    let ancestry = StackRepository::open(path, STACK_ANCESTRY_MAX_COMMITS).unwrap();
+    let validated = validate_stack(&stack, &ancestry).unwrap();
+    let trunk = two_file_commit(
+        repo,
+        fork,
+        (FIRST_PATH, &first_ours),
+        (SECOND_PATH, &second_ours),
+        TRUNK_MESSAGE,
+    );
+    repo.reference(MAIN_REF, trunk, true, REF_LOG).unwrap();
+    let scenario = Scenario {
+        fixture,
+        validated,
+        originals: vec![(SOURCE_CORPUS_BRANCH.to_string(), original)],
+        trunk,
+    };
+    scenario.repo().config().unwrap().set_bool("gitvane.structuralMerge", true).unwrap();
+    let preview = scenario.preview();
+    assert_eq!(verdict(&preview, SOURCE_CORPUS_BRANCH), StackNodePreviewVerdict::NeedsResolution);
+    let mut journal = RecordingJournal::default();
+    let operation = apply_with(&scenario, &(), &mut journal).unwrap();
+    let pauses = paused(&operation);
+    assert_eq!(pauses.len(), scenario.validated.ordered_nodes().len());
+    assert_eq!(pauses[0].conflicted_paths, vec![FIRST_PATH.to_string(), SECOND_PATH.to_string()]);
 }

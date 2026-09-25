@@ -91,7 +91,9 @@ const {
   commentsFor,
   publishedThreadFor,
   lineHasExpandedContent,
-  closeComposer,
+  discardComposer,
+  composerBody,
+  setComposerBody,
   openReply,
   closeReply,
   saveActiveComposerComment,
@@ -263,6 +265,7 @@ function publishedResolved(line: DiffLine): boolean {
               v-if="activeComposerMatches(line)"
               :ref="setLineComposerRef"
               inline
+              :initial-body="composerBody(path, line)"
               :context-label="commentLineLabel(line)"
               :context-path="path"
               :status-label="composerStatusLabel"
@@ -271,7 +274,8 @@ function publishedResolved(line: DiffLine): boolean {
               :disabled="commentActionsDisabled"
               :disabled-reason="commentActionTitle()"
               @save="saveActiveComposerComment"
-              @cancel="closeComposer"
+              @update:body="setComposerBody(path, line, $event)"
+              @cancel="discardComposer"
             />
             <p
               v-if="actionError && (activeComposerMatches(line) || replyingKey === lineKey(line))"

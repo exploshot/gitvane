@@ -12,6 +12,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    stack_recorded_resolution (repository_identity, ancestor_tree_oid, ours_tree_oid, theirs_tree_oid) {
+        repository_identity -> Text,
+        ancestor_tree_oid -> Text,
+        ours_tree_oid -> Text,
+        theirs_tree_oid -> Text,
+        resolved_tree_oid -> Text,
+    }
+}
+
+diesel::table! {
     local_check_runs (repository_identity, local_pull_request_id, head_oid, started_at) {
         repository_identity -> Text,
         local_pull_request_id -> Text,
@@ -594,6 +604,7 @@ diesel::joinable!(review_mark_head -> provider_repository (provider_repository_i
 diesel::joinable!(review_mark_head -> pull_request (pull_request_id));
 
 diesel::allow_tables_to_appear_in_same_query!(
+    stack_recorded_resolution,
     local_check_definitions,
     local_check_runs,
     advisory_corpus_pointer,

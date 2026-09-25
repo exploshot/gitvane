@@ -8,6 +8,7 @@ use super::synthetic_anchor::{Anchors, Transport};
 use super::StackRestackCancellation;
 use crate::repository::git_err;
 use crate::stack_graph::{rejected, ValidatedStack};
+use crate::structural_replay as structural;
 
 pub const STACK_RESTACK_MAX_REPLAY_COMMITS: usize = 10_000;
 
@@ -467,6 +468,7 @@ pub(super) fn replay_commits(
     let mut base = onto;
     let mut tier_two: Option<Option<Transport<'_>>> = None;
     let mut tier = StackResolutionTier::CherryPick;
+    let structural_enabled = structural::enabled(repository)?;
     for (position, picked) in commits.iter().enumerate().skip(start) {
         let picked_commit =
             repository.find_commit(*picked).map_err(|err| git_err(OPERATION, err))?;
@@ -475,8 +477,19 @@ pub(super) fn replay_commits(
             let joined = secondary_tip.ok_or_else(missing_line)?;
             let secondary_commit =
                 repository.find_commit(joined).map_err(|err| git_err(OPERATION, err))?;
-            let tree = match join(repository, &picked_commit, &base_commit, &secondary_commit)? {
-                Join::Merged(tree) => tree,
+            let tree = match join(
+                repository,
+                &picked_commit,
+                &base_commit,
+                &secondary_commit,
+                structural_enabled,
+            )? {
+                Join::Merged(tree, accepted_tier) => {
+                    if accepted_tier != StackResolutionTier::CherryPick {
+                        tier = accepted_tier;
+                    }
+                    tree
+                }
                 Join::Conflicted(mut index) => {
                     let carry = carry_conflict(
                         repository,
@@ -517,39 +530,42 @@ pub(super) fn replay_commits(
         let mut index = repository
             .cherrypick_commit(&picked_commit, &base_commit, NON_MERGE_MAINLINE, None)
             .map_err(|err| git_err(OPERATION, err))?;
-        let tree = if index.has_conflicts() {
+        let synthetic = if index.has_conflicts() {
             if tier_two.is_none() {
                 tier_two = Some(anchors.transport(repository, lines, line, commits)?);
             }
-            let replayed = match tier_two.as_mut() {
+            match tier_two.as_mut() {
                 Some(Some(transport)) => {
                     transport.replay(repository, position, base_commit.tree_id())?
                 }
                 Some(None) | None => None,
-            };
-            let Some(tree) = replayed else {
-                let carry = carry_conflict(
-                    repository,
-                    &mut index,
-                    &picked_commit,
-                    &base_commit,
-                    None,
-                    line,
-                    &commits[position + 1..],
-                )?;
-                return Ok(Replay::Halted(Halt {
-                    base,
-                    picked: *picked,
-                    secondary_tip,
-                    cause: HaltCause::Conflict,
-                    carry,
-                }));
-            };
-            tier = StackResolutionTier::SyntheticAnchor;
-            tree
+            }
         } else {
-            index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?
+            None
         };
+        let Some((tree, accepted_tier)) =
+            decide_merge_tree(repository, &mut index, synthetic, structural_enabled)?
+        else {
+            let carry = carry_conflict(
+                repository,
+                &mut index,
+                &picked_commit,
+                &base_commit,
+                None,
+                line,
+                &commits[position + 1..],
+            )?;
+            return Ok(Replay::Halted(Halt {
+                base,
+                picked: *picked,
+                secondary_tip,
+                cause: HaltCause::Conflict,
+                carry,
+            }));
+        };
+        if accepted_tier != StackResolutionTier::CherryPick {
+            tier = accepted_tier;
+        }
         base = commit_like(repository, &picked_commit, tree, &base_commit)?;
     }
     Ok(Replay::Replayed { tip: base, tier })
@@ -724,9 +740,29 @@ pub(super) fn merge_commit_like(
 }
 
 enum Join {
-    Merged(Oid),
+    Merged(Oid, StackResolutionTier),
     Conflicted(Index),
     Diverged(Vec<String>),
+}
+
+fn decide_merge_tree(
+    repository: &Repository,
+    index: &mut Index,
+    synthetic: Option<Oid>,
+    structural_enabled: bool,
+) -> Result<Option<(Oid, StackResolutionTier)>, Error> {
+    if !index.has_conflicts() {
+        let tree = index.write_tree_to(repository).map_err(|error| git_err(OPERATION, error))?;
+        return Ok(Some((tree, StackResolutionTier::CherryPick)));
+    }
+    if let Some(tree) = synthetic {
+        return Ok(Some((tree, StackResolutionTier::SyntheticAnchor)));
+    }
+    if structural_enabled {
+        return Ok(structural::attempt(repository, index)?
+            .map(|tree| (tree, StackResolutionTier::Structural)));
+    }
+    Ok(None)
 }
 
 fn join(
@@ -734,17 +770,24 @@ fn join(
     picked_commit: &Commit<'_>,
     base_commit: &Commit<'_>,
     secondary_commit: &Commit<'_>,
+    structural_enabled: bool,
 ) -> Result<Join, Error> {
     let mut index = repository
         .merge_commits(base_commit, secondary_commit, None)
         .map_err(|err| git_err(OPERATION, err))?;
-    if index.has_conflicts() {
+    let Some((tree, tier)) = decide_merge_tree(repository, &mut index, None, structural_enabled)?
+    else {
         return Ok(Join::Conflicted(index));
-    }
-    let tree = index.write_tree_to(repository).map_err(|err| git_err(OPERATION, err))?;
-    let diverged_paths = join_divergence(repository, picked_commit, base_commit.tree_id(), tree)?;
+    };
+    let diverged_paths = join_divergence_with_content(
+        repository,
+        picked_commit,
+        base_commit.tree_id(),
+        tree,
+        tier == StackResolutionTier::Structural,
+    )?;
     if diverged_paths.is_empty() {
-        return Ok(Join::Merged(tree));
+        return Ok(Join::Merged(tree, tier));
     }
     Ok(Join::Diverged(diverged_paths))
 }
@@ -778,7 +821,13 @@ pub(super) fn recovered_halt(
     }
     let joined = secondary_tip.ok_or_else(missing_line)?;
     let secondary_commit = repository.find_commit(joined).map_err(|err| git_err(OPERATION, err))?;
-    match join(repository, &picked_commit, &base_commit, &secondary_commit)? {
+    match join(
+        repository,
+        &picked_commit,
+        &base_commit,
+        &secondary_commit,
+        structural::enabled(repository)?,
+    )? {
         Join::Conflicted(index) => Ok(RecoveredHalt {
             cause: HaltCause::Conflict,
             conflicted_paths: conflicted_paths(&index)?,
@@ -787,7 +836,7 @@ pub(super) fn recovered_halt(
             cause: HaltCause::JoinTreeDiverged { diverged_paths },
             conflicted_paths: Vec::new(),
         }),
-        Join::Merged(_) => Err(Error::Validation { reason: HALT_WITHOUT_CAUSE.to_string() }),
+        Join::Merged(_, _) => Err(Error::Validation { reason: HALT_WITHOUT_CAUSE.to_string() }),
     }
 }
 
@@ -803,6 +852,45 @@ fn join_divergence(
         changed_paths(repository, original_first_parent.tree_id(), original_join.tree_id())?;
     let replayed_contribution = changed_paths(repository, replayed_base_tree, replayed_tree)?;
     Ok(original_contribution.symmetric_difference(&replayed_contribution).cloned().collect())
+}
+
+fn join_divergence_with_content(
+    repository: &Repository,
+    original_join: &Commit<'_>,
+    replayed_base_tree: Oid,
+    replayed_tree: Oid,
+    structural: bool,
+) -> Result<Vec<String>, Error> {
+    let mut divergence =
+        join_divergence(repository, original_join, replayed_base_tree, replayed_tree)?;
+    if !structural {
+        return Ok(divergence);
+    }
+    let original_first_parent =
+        original_join.parent(FIRST_PARENT).map_err(|error| git_err(OPERATION, error))?;
+    let original_paths =
+        changed_paths(repository, original_first_parent.tree_id(), original_join.tree_id())?;
+    let replayed_paths = changed_paths(repository, replayed_base_tree, replayed_tree)?;
+    let original_tree = original_join.tree().map_err(|error| git_err(OPERATION, error))?;
+    let new_tree =
+        repository.find_tree(replayed_tree).map_err(|error| git_err(OPERATION, error))?;
+    for path in original_paths.intersection(&replayed_paths) {
+        let original = tree_path_oid(&original_tree, path)?;
+        let replayed = tree_path_oid(&new_tree, path)?;
+        if original != replayed {
+            divergence.push(path.clone());
+        }
+    }
+    divergence.sort();
+    Ok(divergence)
+}
+
+fn tree_path_oid(tree: &git2::Tree<'_>, path: &str) -> Result<Option<Oid>, Error> {
+    match tree.get_path(std::path::Path::new(path)) {
+        Ok(entry) => Ok(Some(entry.id())),
+        Err(error) if error.code() == git2::ErrorCode::NotFound => Ok(None),
+        Err(error) => Err(git_err(OPERATION, error)),
+    }
 }
 
 fn changed_paths(

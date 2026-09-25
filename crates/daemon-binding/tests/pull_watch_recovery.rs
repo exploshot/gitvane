@@ -7,8 +7,9 @@ use std::time::Duration;
 use daemon_binding::{DaemonReadBinding, RepositoryOperation, RepositoryResult};
 use git2::{BranchType, Oid, Repository, WorktreeAddOptions};
 use providers_remote::{AuthSecret, HostSshAgent, RemoteClient, RemoteServer, TransportLimits};
+use shared_types::remote_events::InvalidationKind;
 use shared_types::remote_protocol::*;
-use shared_types::{PullPolicy, PullRequest, PullStatus};
+use shared_types::{BranchCreateRequest, PullPolicy, PullRequest, PullStatus};
 use workspace_runtime::jobs::GitScheduler;
 use workspace_runtime::reads::{ReadOperation, ReadResult, ReadServices};
 use workspace_runtime::repository_scope::{
@@ -313,5 +314,71 @@ async fn pull_over_watch_recovers_linked_worktree_recovery_roots() -> TestResult
     assert_eq!(main_head_after, Some(main_head_before));
     let linked_head_after = Repository::open(&linked_path)?.head()?.target();
     assert_ne!(linked_head_after, Some(linked_head_before));
+    Ok(())
+}
+
+#[tokio::test]
+async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestResult {
+    let fixture = Fixture::new()?;
+    let registered = fixture.consumer_path.to_str().ok_or("non-utf8 path")?;
+    let head =
+        Repository::open(&fixture.consumer_path)?.head()?.target().ok_or("missing fixture head")?;
+    let head_text = head.to_string();
+    let binding = build_binding(&fixture.consumer_path)?;
+    let (mut client, serving, binding_handle) = connect(binding, 33).await?;
+    let grants = &client.repository_grants().repositories;
+    assert_eq!(grants.len(), 1);
+    let grant = grants[0].grant_id.clone();
+    let mut events = client.take_invalidations().ok_or("missing invalidation receiver")?;
+    let initial = tokio::time::timeout(WAIT, events.next()).await??;
+    assert_eq!(initial.sequence.value(), 1);
+
+    let first_branch = "topic/first";
+    git_engine::create_branch(
+        registered,
+        &BranchCreateRequest {
+            branch_name: first_branch.to_owned(),
+            start_point: head_text.clone(),
+        },
+    )?;
+    let terminal = tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.next().await?;
+            if event.kind == InvalidationKind::ResyncRequired {
+                return Ok::<_, shared_errors::Error>(event);
+            }
+        }
+    })
+    .await??;
+    assert_eq!(terminal.epoch, initial.epoch);
+    let replacement = tokio::time::timeout(WAIT, events.next()).await??;
+    assert!(replacement.epoch > initial.epoch);
+    assert_eq!(replacement.sequence.value(), 1);
+
+    let second_branch = "topic/second";
+    git_engine::create_branch(
+        registered,
+        &BranchCreateRequest {
+            branch_name: second_branch.to_owned(),
+            start_point: head_text.clone(),
+        },
+    )?;
+    let expected_ref = format!("refs/heads/{second_branch}");
+    let changed = tokio::time::timeout(WAIT, async {
+        loop {
+            let event = events.next().await?;
+            if event.updated_refs.iter().any(|name| name == &expected_ref) {
+                return Ok::<_, shared_errors::Error>(event);
+            }
+        }
+    })
+    .await??;
+    assert_eq!(changed.epoch, replacement.epoch);
+    assert!(!changed.updated_refs.is_empty());
+    assert_eq!(changed.head_oid.as_deref(), Some(head_text.as_str()));
+
+    client.close().await?;
+    tokio::time::timeout(WAIT, serving).await???;
+    tokio::time::timeout(WAIT, binding_handle.shutdown_and_drain()).await??;
     Ok(())
 }

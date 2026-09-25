@@ -12,14 +12,17 @@ use shared_types::{
     StackAffectedRef, StackBackupRestore, StackCheckoutRefresh, StackId, StackMergeBaseCollapse,
     StackNodeMergeBaseCollapse, StackNodePreview, StackNodePreviewVerdict, StackOperation,
     StackOperationId, StackOperationKind, StackOperationState, StackOperationStep, StackPause,
-    StackPauseReason, StackPreview, StackPreviewEdge, StackRefreshedCheckout, StackResolutionTier,
-    StackRestoredRef, StackStepAction, StackStepState,
+    StackPauseReason, StackPreview, StackPreviewEdge, StackRefreshedCheckout,
+    StackResolutionDetail, StackResolutionProvenance, StackResolutionTier, StackRestoredRef,
+    StackStepAction, StackStepState,
 };
 
 use crate::repository::{git_err, open_repository};
 use crate::stack_graph::{rejected, ValidatedStack};
 
-use pause::{materialize, pause_path, recover_site, resolve, Resolution};
+use pause::{
+    cached_tree, materialize, pause_path, recover_site, resolution_key, resolve, Resolution,
+};
 use refs::{
     abort_ref_residue_present, backup_ref, base_ref, branch_ref, branch_tip, cancelled_ref,
     carry_ref, checked_out_branches, delete_abort_refs, delete_backups, delete_ref,
@@ -72,6 +75,10 @@ impl StackRestackCancellation for () {
 }
 
 pub trait StackOperationJournal {
+    fn load_resolution(&self, key: &StackResolutionKey) -> Result<Option<String>, Error>;
+
+    fn record_resolution(&mut self, key: &StackResolutionKey, tree: String) -> Result<(), Error>;
+
     fn begin(&mut self, operation: &StackOperation) -> Result<(), Error>;
 
     fn append_steps(
@@ -95,6 +102,25 @@ pub trait StackOperationJournal {
         state: &StackOperationState,
         updated_at_unix_ms: i64,
     ) -> Result<(), Error>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub struct StackResolutionKey {
+    pub ancestor_tree: Oid,
+    pub ours_tree: Oid,
+    pub theirs_tree: Oid,
+}
+
+const RECORDED_TREE_OID_LENGTH: usize = 40;
+const INVALID_RECORDED_TREE: &str = "recorded stack resolution has invalid tree oid";
+
+fn validate_stack_resolution_oid(value: &str) -> Result<(), Error> {
+    if value.len() != RECORDED_TREE_OID_LENGTH
+        || !value.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return Err(Error::Validation { reason: INVALID_RECORDED_TREE.to_string() });
+    }
+    Ok(())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -275,7 +301,7 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
     if let Some(completed) = recover_completion(context, validated, operation, journal)? {
         return Ok(completed);
     }
-    let session = Session::resume(context, validated, operation, journal, Resumption::Advance)?;
+    let mut session = Session::resume(context, validated, operation, journal, Resumption::Advance)?;
     let PausedNode { line, reason } = session.paused_node(branch_name)?;
     if reason == StackPauseReason::Cancelled {
         return session.advance(&line, Target::Replay);
@@ -295,6 +321,8 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
         &session.operation.id,
         &session.lines,
         &line,
+        reason,
+        &mut *session.journal,
     )? {
         Resolution::Resolved { tip, tier } => Target::Resolved { tip, tier },
         Resolution::Paused { conflicted_paths, cause } => {
@@ -1135,13 +1163,31 @@ impl<'a, J: StackOperationJournal + ?Sized> Session<'a, J> {
                     return Err(error);
                 }
             };
-            match materialize(
-                &self.repository,
-                self.context.worktree_root,
-                &self.operation.id,
-                line,
-                halt,
-            ) {
+            let materialized = match &halt.cause {
+                HaltCause::Conflict => resolution_key(
+                    &self.repository,
+                    line,
+                    halt.picked,
+                    halt.base,
+                    halt.secondary_tip,
+                ),
+                HaltCause::JoinTreeDiverged { .. } => Ok(None),
+            }
+            .and_then(|key| match key {
+                Some(key) => cached_tree(self.journal, &key),
+                None => Ok(None),
+            })
+            .and_then(|cached| {
+                materialize(
+                    &self.repository,
+                    self.context.worktree_root,
+                    &self.operation.id,
+                    line,
+                    halt,
+                    cached,
+                )
+            });
+            match materialized {
                 Ok(materialized) => pauses.push(StackPause {
                     branch_name: line.branch_name.clone(),
                     worktree_path: materialized.worktree_path,
@@ -1635,7 +1681,7 @@ fn build_preview(
                 StackNodePreviewVerdict::Clean
             }
             Outcome::Rewritten { tier: StackResolutionTier::SyntheticAnchor, .. }
-            // see NGG-549/550: no replay path produces this tier yet.
+            // see NGG-549/550: structural outcomes use the auto-resolved verdict.
             | Outcome::Rewritten { tier: StackResolutionTier::Structural, .. } => {
                 StackNodePreviewVerdict::AutoResolved
             }
@@ -1795,8 +1841,14 @@ fn ref_update_steps(
                 },
                 state,
                 resolution: tiers.get(&branch_move.branch_name).copied(),
-                // see NGG-550: the structural engine will fill this in.
-                resolution_detail: None,
+                // see NGG-550: detail is recorded only for accepted trees.
+                resolution_detail: match tiers.get(&branch_move.branch_name) {
+                    Some(StackResolutionTier::Structural) => Some(StackResolutionDetail {
+                        engine_version: crate::structural_merge::STRUCTURAL_MERGE_VERSION,
+                        provenance: StackResolutionProvenance::Automatic,
+                    }),
+                    _ => None,
+                },
             })
         })
         .collect()

@@ -14,6 +14,8 @@ const THEIRS_CONTENT: &str = "their-change\n";
 const OURS_BRANCH: &str = "ours-branch";
 const THEIRS_BRANCH: &str = "theirs-branch";
 const UNRELATED_FILE: &str = "unrelated.txt";
+const LARGE_LINE_COUNT: usize = 600;
+const MAX_JSON_EXPANSION_FACTOR: usize = 3;
 
 struct ConflictFixture {
     temp: tempfile::TempDir,
@@ -29,7 +31,7 @@ fn commit_file(
     repo: &git2::Repository,
     path: &Path,
     file: &str,
-    content: &str,
+    content: &[u8],
     message: &str,
     parent: git2::Oid,
 ) -> git2::Oid {
@@ -44,6 +46,10 @@ fn commit_file(
 }
 
 fn build() -> ConflictFixture {
+    build_with_contents(OURS_CONTENT.as_bytes(), THEIRS_CONTENT.as_bytes())
+}
+
+fn build_with_contents(ours_content: &[u8], theirs_content: &[u8]) -> ConflictFixture {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().canonicalize().unwrap().join("repository");
     let repo = git2::Repository::init(&path).unwrap();
@@ -65,13 +71,13 @@ fn build() -> ConflictFixture {
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force();
     repo.checkout_head(Some(&mut checkout)).unwrap();
-    let theirs_tip = commit_file(&repo, &path, SHARED_FILE, THEIRS_CONTENT, THEIRS_MESSAGE, base);
+    let theirs_tip = commit_file(&repo, &path, SHARED_FILE, theirs_content, THEIRS_MESSAGE, base);
 
     repo.set_head(&format!("refs/heads/{OURS_BRANCH}")).unwrap();
     let mut checkout = git2::build::CheckoutBuilder::new();
     checkout.force();
     repo.checkout_head(Some(&mut checkout)).unwrap();
-    commit_file(&repo, &path, SHARED_FILE, OURS_CONTENT, OURS_MESSAGE, base);
+    commit_file(&repo, &path, SHARED_FILE, ours_content, OURS_MESSAGE, base);
 
     let annotated = repo.find_annotated_commit(theirs_tip).unwrap();
     repo.merge(&[&annotated], None, None).unwrap();
@@ -91,21 +97,97 @@ fn conflict_count(repo: &git2::Repository) -> usize {
 #[test]
 fn conflicts_list_reports_exactly_the_conflicted_path() {
     let fixture = build();
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert!(expected_conflicts > 0);
     let (exit, reply) = json_in(&fixture.path, ["conflicts", "list"]);
     assert_eq!(exit, 0);
     common::assert_success(&reply, "conflicts.list", "mergeConflicts");
     let conflicts = reply["result"]["data"].as_array().unwrap();
-    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts.len(), expected_conflicts);
     assert_eq!(conflicts[0]["path"], SHARED_FILE);
+}
+
+#[test]
+fn conflicts_list_json_renders_utf8_sides_and_hunks_as_text() {
+    let fixture = build();
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert!(expected_conflicts > 0);
+    let (exit, reply) = json_in(&fixture.path, ["conflicts", "list"]);
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "conflicts.list", "mergeConflicts");
+    let conflicts = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(conflicts.len(), expected_conflicts);
+    let conflict = &conflicts[0];
+    for (side, expected) in
+        [("ancestor", "base\n"), ("ours", OURS_CONTENT), ("theirs", THEIRS_CONTENT)]
+    {
+        assert_eq!(conflict[side]["content"], expected);
+        assert!(conflict[side].get("encoding").is_none());
+        assert!(conflict[side]["oid"].is_string());
+        assert!(conflict[side]["mode"].is_number());
+    }
+    let hunks = conflict["hunks"].as_array().unwrap();
+    assert!(!hunks.is_empty());
+    assert_eq!(hunks[0]["ours"], OURS_CONTENT);
+    assert_eq!(hunks[0]["theirs"], THEIRS_CONTENT);
+    assert!(hunks[0].get("oursEncoding").is_none());
+    assert!(hunks[0].get("theirsEncoding").is_none());
+}
+
+#[test]
+fn conflicts_list_json_marks_non_utf8_sides_as_base64() {
+    let fixture = build_with_contents(b"\xff", b"\xfe");
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert!(expected_conflicts > 0);
+    let (exit, reply) = json_in(&fixture.path, ["conflicts", "list"]);
+    assert_eq!(exit, 0);
+    common::assert_success(&reply, "conflicts.list", "mergeConflicts");
+    let conflicts = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(conflicts.len(), expected_conflicts);
+    let conflict = &conflicts[0];
+    assert_eq!(conflict["ancestor"]["content"], "base\n");
+    assert!(conflict["ancestor"].get("encoding").is_none());
+    assert_eq!(conflict["ours"]["content"], "/w==");
+    assert_eq!(conflict["ours"]["encoding"], "base64");
+    assert_eq!(conflict["theirs"]["content"], "/g==");
+    assert_eq!(conflict["theirs"]["encoding"], "base64");
+}
+
+#[test]
+fn conflicts_list_json_size_tracks_source_text() {
+    let ours = format!("{}\n", "ours line\n".repeat(LARGE_LINE_COUNT));
+    let theirs = format!("{}\n", "theirs line\n".repeat(LARGE_LINE_COUNT));
+    let fixture = build_with_contents(ours.as_bytes(), theirs.as_bytes());
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert!(expected_conflicts > 0);
+    let output = gv_in(&fixture.path, ["--json", "conflicts", "list"]);
+    assert!(output.status.success());
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_success(&reply, "conflicts.list", "mergeConflicts");
+    let conflicts = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(conflicts.len(), expected_conflicts);
+    assert_eq!(conflicts[0]["ours"]["content"], ours);
+    assert_eq!(conflicts[0]["theirs"]["content"], theirs);
+    assert!(output.stdout.len() < (ours.len() + theirs.len()) * MAX_JSON_EXPANSION_FACTOR);
 }
 
 #[test]
 fn conflicts_list_prints_human_readable_table() {
     let fixture = build();
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert!(expected_conflicts > 0);
     let output = gv_in(&fixture.path, ["conflicts", "list"]);
     assert!(output.status.success());
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert!(stdout.contains(SHARED_FILE), "{stdout}");
+    assert!(stdout.contains("HUNKS"), "{stdout}");
+    let (exit, reply) = json_in(&fixture.path, ["conflicts", "list"]);
+    assert_eq!(exit, 0);
+    let conflicts = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(conflicts.len(), expected_conflicts);
+    let hunk_count = conflicts[0]["hunks"].as_array().unwrap().len();
+    assert!(hunk_count > 0);
+    assert!(stdout.lines().last().unwrap().ends_with(hunk_count.to_string().as_str()));
 }
 
 #[test]

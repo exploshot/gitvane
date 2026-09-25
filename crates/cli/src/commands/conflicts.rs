@@ -2,9 +2,14 @@ use crate::parse_text;
 use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use clap::{Args, Subcommand};
+use serde::Serialize;
 use shared_errors::Error;
-use shared_types::{ConflictResolution, ConflictResolutionChoice};
+use shared_types::{
+    ConflictBlob, ConflictHunk, ConflictResolution, ConflictResolutionChoice, MergeConflict,
+};
+use std::borrow::Cow;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -16,6 +21,90 @@ const PATH_HELP: &str = "Conflicted path relative to the current directory";
 const OURS_HELP: &str = "Resolve using our side of the conflict";
 const THEIRS_HELP: &str = "Resolve using their side of the conflict";
 const CHOICE_REQUIRED: &str = "pass exactly one of --ours or --theirs";
+const CONFLICT_OPERATION: &str = "mergeConflicts";
+const BASE64_ENCODING: &str = "base64";
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CliConflictResult<'a> {
+    operation: &'static str,
+    data: Vec<CliMergeConflict<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CliMergeConflict<'a> {
+    path: &'a str,
+    ancestor: Option<CliConflictBlob<'a>>,
+    ours: Option<CliConflictBlob<'a>>,
+    theirs: Option<CliConflictBlob<'a>>,
+    hunks: Vec<CliConflictHunk<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CliConflictBlob<'a> {
+    oid: &'a str,
+    mode: u32,
+    content: Cow<'a, str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    encoding: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct CliConflictHunk<'a> {
+    ancestor: Option<Cow<'a, str>>,
+    ours: Cow<'a, str>,
+    theirs: Cow<'a, str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ancestor_encoding: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ours_encoding: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    theirs_encoding: Option<&'static str>,
+}
+
+fn encoded_content(content: &[u8]) -> (Cow<'_, str>, Option<&'static str>) {
+    match std::str::from_utf8(content) {
+        Ok(text) => (Cow::Borrowed(text), None),
+        Err(_) => (Cow::Owned(STANDARD.encode(content)), Some(BASE64_ENCODING)),
+    }
+}
+
+impl<'a> From<&'a ConflictBlob> for CliConflictBlob<'a> {
+    fn from(blob: &'a ConflictBlob) -> Self {
+        let (content, encoding) = encoded_content(&blob.content);
+        Self { oid: &blob.oid, mode: blob.mode, content, encoding }
+    }
+}
+
+impl<'a> From<&'a ConflictHunk> for CliConflictHunk<'a> {
+    fn from(hunk: &'a ConflictHunk) -> Self {
+        let (ancestor, ancestor_encoding) = match &hunk.ancestor {
+            Some(content) => {
+                let (content, encoding) = encoded_content(content);
+                (Some(content), encoding)
+            }
+            None => (None, None),
+        };
+        let (ours, ours_encoding) = encoded_content(&hunk.ours);
+        let (theirs, theirs_encoding) = encoded_content(&hunk.theirs);
+        Self { ancestor, ours, theirs, ancestor_encoding, ours_encoding, theirs_encoding }
+    }
+}
+
+impl<'a> From<&'a MergeConflict> for CliMergeConflict<'a> {
+    fn from(conflict: &'a MergeConflict) -> Self {
+        Self {
+            path: &conflict.path,
+            ancestor: conflict.ancestor.as_ref().map(CliConflictBlob::from),
+            ours: conflict.ours.as_ref().map(CliConflictBlob::from),
+            theirs: conflict.theirs.as_ref().map(CliConflictBlob::from),
+            hunks: conflict.hunks.iter().map(CliConflictHunk::from).collect(),
+        }
+    }
+}
 
 #[derive(Debug, Subcommand, PartialEq, Eq)]
 pub enum ConflictsCommand {
@@ -51,7 +140,11 @@ async fn list(target: &Target) -> Result<Output, Failure> {
         return Err(result_mismatch(LIST_COMMAND));
     };
     let text = views::conflicts_list(conflicts);
-    Output::new(LIST_COMMAND, &result, text)
+    let rendered = CliConflictResult {
+        operation: CONFLICT_OPERATION,
+        data: conflicts.iter().map(CliMergeConflict::from).collect(),
+    };
+    Output::new(LIST_COMMAND, &rendered, text)
 }
 
 async fn resolve(target: &Target, args: ResolveArgs) -> Result<Output, Failure> {

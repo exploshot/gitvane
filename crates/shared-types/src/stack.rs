@@ -418,6 +418,22 @@ pub enum StackStepState {
 pub enum StackResolutionTier {
     CherryPick,
     SyntheticAnchor,
+    // see NGG-548/549: store rejects persisting it until the CHECK migrates.
+    Structural,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackResolutionProvenance {
+    Automatic,
+    HumanApproved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackResolutionDetail {
+    pub engine_version: u32,
+    pub provenance: StackResolutionProvenance,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -428,6 +444,8 @@ pub struct StackOperationStep {
     pub action: StackStepAction,
     pub state: StackStepState,
     pub resolution: Option<StackResolutionTier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_detail: Option<StackResolutionDetail>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

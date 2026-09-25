@@ -1634,7 +1634,9 @@ fn build_preview(
             | Outcome::Rewritten { tier: StackResolutionTier::CherryPick, .. } => {
                 StackNodePreviewVerdict::Clean
             }
-            Outcome::Rewritten { tier: StackResolutionTier::SyntheticAnchor, .. } => {
+            Outcome::Rewritten { tier: StackResolutionTier::SyntheticAnchor, .. }
+            // see NGG-549/550: no replay path produces this tier yet.
+            | Outcome::Rewritten { tier: StackResolutionTier::Structural, .. } => {
                 StackNodePreviewVerdict::AutoResolved
             }
             Outcome::Halted(halt) => match halt.cause {
@@ -1793,6 +1795,8 @@ fn ref_update_steps(
                 },
                 state,
                 resolution: tiers.get(&branch_move.branch_name).copied(),
+                // see NGG-550: the structural engine will fill this in.
+                resolution_detail: None,
             })
         })
         .collect()

@@ -1,5 +1,5 @@
 // see NGG-374: shared_types::stack <-> store::stack_records conversions.
-use shared_errors::{Error, Result};
+use shared_errors::{Error, Result, StackRejection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::Stack as DtoStack;
 use shared_types::{
@@ -115,10 +115,16 @@ pub fn stored_stack_step_state_to_dto(state: store::StoredStackStepState) -> Sta
 
 pub fn stack_resolution_tier_to_stored(
     tier: StackResolutionTier,
-) -> store::StoredStackResolutionTier {
+) -> Result<store::StoredStackResolutionTier> {
     match tier {
-        StackResolutionTier::CherryPick => store::StoredStackResolutionTier::CherryPick,
-        StackResolutionTier::SyntheticAnchor => store::StoredStackResolutionTier::SyntheticAnchor,
+        StackResolutionTier::CherryPick => Ok(store::StoredStackResolutionTier::CherryPick),
+        StackResolutionTier::SyntheticAnchor => {
+            Ok(store::StoredStackResolutionTier::SyntheticAnchor)
+        }
+        // see NGG-549: no stored variant exists until the CHECK migrates.
+        StackResolutionTier::Structural => {
+            Err(Error::Stack { reason: StackRejection::StructuralResolutionPersistenceUnsupported })
+        }
     }
 }
 
@@ -261,7 +267,7 @@ pub fn stack_operation_step_to_stored(
         branch_name: step.branch_name.clone(),
         action: stack_step_action_to_stored(&step.action)?,
         state: stack_step_state_to_stored(step.state),
-        resolution: step.resolution.map(stack_resolution_tier_to_stored),
+        resolution: step.resolution.map(stack_resolution_tier_to_stored).transpose()?,
     })
 }
 
@@ -275,6 +281,8 @@ pub fn stored_stack_operation_step_to_dto(
         action: stored_stack_step_action_to_dto(step.action)?,
         state: stored_stack_step_state_to_dto(step.state),
         resolution: step.resolution.map(stored_stack_resolution_tier_to_dto),
+        // see NGG-549: the store has no provenance/version column yet.
+        resolution_detail: None,
     })
 }
 

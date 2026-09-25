@@ -485,3 +485,31 @@ fn rebase_continue_and_abort_without_a_paused_rebase_are_refused() {
     assert_eq!(abort_exit, 2);
     common::assert_failure(&abort_reply, "validation", "invalid_input");
 }
+
+// NGG-596: rebase run onto an upstream HEAD already matches (zero commits
+// in range) must succeed as a no-op, like stock git, not error.
+#[test]
+fn rebase_run_onto_identical_upstream_matches_stock_git_no_op() {
+    let fixture = build(false);
+    let original_tip = topic_tip(&fixture.repo);
+
+    let (exit, reply) = json_in(&fixture.path, ["rebase", "run", TOPIC_BRANCH]);
+
+    assert_eq!(exit, 0, "{reply}");
+    common::assert_success(&reply, "rebase.run", "runNativeRebase");
+    assert!(reply["result"]["data"]["pause"].is_null());
+    assert_eq!(reply["result"]["data"]["appliedStepCount"], 0);
+    assert_eq!(topic_tip(&fixture.repo), original_tip);
+
+    let git_fixture = build(false);
+    let git_original_tip = topic_tip(&git_fixture.repo);
+    let git_output = Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .arg("rebase")
+        .arg(TOPIC_BRANCH)
+        .output()
+        .unwrap();
+    assert!(git_output.status.success(), "{}", String::from_utf8_lossy(&git_output.stderr));
+    assert_eq!(topic_tip(&git_fixture.repo), git_original_tip);
+}

@@ -5,7 +5,7 @@ use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
 use shared_errors::Error;
-use shared_types::{RebasePause, RebasePlan, RebaseRecoveryEntry};
+use shared_types::{RebasePause, RebaseRecoveryEntry};
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -69,27 +69,11 @@ async fn plan(target: &Target, upstream: &str) -> Result<Output, Failure> {
     Output::new(PLAN_COMMAND, &result, text)
 }
 
-async fn resolved_plan(
-    target: &Target,
-    command: &'static str,
-    upstream: &str,
-) -> Result<RebasePlan, Failure> {
-    let upstream_oid = resolve_revision(target, command, upstream).await?;
-    let head_oid = resolve_revision(target, command, HEAD_ALIAS).await?;
-    let result = target.read(ReadOperation::BuildRebase { upstream_oid, head_oid }).await?;
-    match result {
-        ReadResult::BuildRebase(built) => Ok(built),
-        _ => Err(result_mismatch(command)),
-    }
-}
-
 async fn run_rebase(target: &Target, upstream: &str) -> Result<Output, Failure> {
-    let built = resolved_plan(target, RUN_COMMAND, upstream).await?;
+    let upstream_oid = resolve_revision(target, RUN_COMMAND, upstream).await?;
+    let expected_head_oid = resolve_revision(target, RUN_COMMAND, HEAD_ALIAS).await?;
     let result = target
-        .mutate(MutationOperation::RunNativeRebase {
-            upstream_oid: built.upstream_oid,
-            expected_head_oid: built.head_oid,
-        })
+        .mutate(MutationOperation::RunNativeRebase { upstream_oid, expected_head_oid })
         .await?;
     let MutationResult::RunNativeRebase(execution) = &result else {
         return Err(result_mismatch(RUN_COMMAND));

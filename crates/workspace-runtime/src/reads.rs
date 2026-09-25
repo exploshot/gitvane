@@ -210,6 +210,7 @@ impl ReadOperation {
             Self::DiffContext { .. } => "get_diff_context",
             Self::WorkingFile { .. } => "read_working_file",
             Self::GraphPage { .. } => "get_commit_graph_page",
+            Self::LogPage { .. } => "get_log_page",
         }
     }
 
@@ -247,6 +248,7 @@ impl ReadOperation {
             Self::DiffContext { .. } => GitOperationKind::HeavyRead,
             Self::WorkingFile { .. } => GitOperationKind::Read,
             Self::GraphPage { .. } => GitOperationKind::HeavyRead,
+            Self::LogPage { .. } => GitOperationKind::HeavyRead,
         }
     }
 }

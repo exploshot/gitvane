@@ -102,6 +102,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
             | ReadResult::ParseRebase(_)
             | ReadResult::MergeConflicts(_)
             | ReadResult::RebaseRecoveries(_)
+            | ReadResult::NativeRebaseInProgress(_)
             | ReadResult::Worktrees(_)
             | ReadResult::WorktreeState(_)
             | ReadResult::Submodules(_)

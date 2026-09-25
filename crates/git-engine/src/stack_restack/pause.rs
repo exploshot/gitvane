@@ -242,6 +242,7 @@ fn apply_cached_resolution(
     Ok(CachedTreeApplication::Applied)
 }
 
+#[expect(clippy::too_many_arguments, reason = "resolution threads the pause reason and journal")]
 pub(super) fn resolve<J: StackOperationJournal + ?Sized>(
     repository: &Repository,
     anchors: &mut Anchors<'_>,

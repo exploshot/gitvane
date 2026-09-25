@@ -239,16 +239,16 @@ fn execute_plan_registered(
     reclaim_recovery_journal(source)?;
     ensure_no_active_rebase_in(source)?;
     let upstream = if publication_only {
-        validate_publication_plan(&source, &plan)?
+        validate_publication_plan(source, &plan)?
     } else {
-        validate_rebase_plan(&source, &plan)?
+        validate_rebase_plan(source, &plan)?
     };
-    let source_branch = source_branch(&source)?;
+    let source_branch = source_branch(source)?;
     if expected_branch.is_some_and(|expected| expected != source_branch) {
         return Err(rebase_error(REBASE_CAS_STEP, SOURCE_CHANGED_DETAIL));
     }
-    validate_source_tip(&source, &source_branch, parse_oid(&plan.head_oid)?)?;
-    require_clean_source(&source)?;
+    validate_source_tip(source, &source_branch, parse_oid(&plan.head_oid)?)?;
+    require_clean_source(source)?;
     let mut session = RebaseSession {
         version: SESSION_VERSION,
         publication_only,
@@ -259,7 +259,7 @@ fn execute_plan_registered(
         } else {
             SessionPhase::Replay
         },
-        source_git_dir: canonical_repository_path(&source)?,
+        source_git_dir: canonical_repository_path(source)?,
         edit_commit_oid: plan.head_oid.clone(),
         aborted: false,
         plan,
@@ -270,18 +270,18 @@ fn execute_plan_registered(
     if encoded.len() as u64 > MAX_SESSION_BYTES - SESSION_PROGRESS_RESERVE_BYTES {
         return Err(rebase_error(REBASE_EXECUTE_STEP, SESSION_SIZE_DETAIL));
     }
-    let sequencer = SequencerRepository::new(&source, upstream)?;
+    let sequencer = SequencerRepository::new(source, upstream)?;
     write_rebase_session(&sequencer.repository, &session)?;
-    let path = sequencer.retain_for_pause(&source)?;
+    let path = sequencer.retain_for_pause(source)?;
     let repository = open_repository(path_to_str(&path)?)?;
-    register_recovery(&source, &path).map_err(|error| {
+    register_recovery(source, &path).map_err(|error| {
         rebase_error(
             REBASE_EXECUTE_STEP,
             format!("{error}; {RETAINED_SEQUENCER_HINT}: {}", path.display()),
         )
     })?;
     let operation_lock = lock_session(&repository)?;
-    let result = run_session(&source, &repository, &path, &mut session);
+    let result = run_session(source, &repository, &path, &mut session);
     let result = release_session(result, operation_lock);
     drop(repository);
     finish_session(result, &path, source)

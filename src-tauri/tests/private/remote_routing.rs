@@ -215,7 +215,8 @@ impl Script {
                     warnings: vec![],
                 })
             }
-            TransportOperation::Pull { request } => {
+            TransportOperation::Pull { request }
+            | TransportOperation::PullAbortingConflicts { request } => {
                 let status = match request.policy {
                     PullPolicy::FastForwardOnly => PullStatus::FastForwarded,
                     PullPolicy::Rebase => {
@@ -438,7 +439,9 @@ fn pull(policy: PullPolicy) -> TransportOperation {
 fn rotated(operation: TransportOperation) -> TransportOperation {
     match operation {
         TransportOperation::Fetch { .. } => push(),
-        TransportOperation::Pull { .. } => fetch(),
+        TransportOperation::Pull { .. } | TransportOperation::PullAbortingConflicts { .. } => {
+            fetch()
+        }
         TransportOperation::Push { .. } => pull(PullPolicy::FastForwardOnly),
         TransportOperation::PushRefspec { .. } => pull(PullPolicy::FastForwardOnly),
         TransportOperation::DeleteRemoteBranch { .. } => push(),

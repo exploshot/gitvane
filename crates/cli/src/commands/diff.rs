@@ -45,6 +45,7 @@ pub fn parse_range(value: &str) -> Result<DiffRange, Error> {
     Ok(DiffRange { old: crate::parse_text(old)?, new: crate::parse_text(new)? })
 }
 
+#[expect(clippy::too_many_arguments, reason = "each argument is a distinct diff flag")]
 pub async fn run(
     target: &Target,
     staged: bool,

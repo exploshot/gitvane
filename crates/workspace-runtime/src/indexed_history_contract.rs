@@ -81,7 +81,8 @@ impl ReadOperation {
             | Self::DiffContext { .. }
             | Self::WorkingFile { .. }
             | Self::Stashes { .. }
-            | Self::GraphPage { .. } => true,
+            | Self::GraphPage { .. }
+            | Self::LogPage { .. } => true,
             Self::ResolveRevision { revision } => {
                 !revision.is_empty()
                     && revision.len() <= REVISION_BYTES

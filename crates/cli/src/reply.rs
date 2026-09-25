@@ -1,6 +1,8 @@
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use serde::Serialize;
 use shared_errors::{Error, ErrorClass};
 use shared_types::remote_protocol::{RpcErrorResponse, RpcFailureCode};
+use std::error::Error as StdError;
 
 pub const SCHEMA_VERSION: u32 = 1;
 pub const EXIT_SUCCESS: u8 = 0;
@@ -14,6 +16,8 @@ pub const EXIT_CREDENTIAL: u8 = 7;
 pub const EXIT_TRANSPORT: u8 = 8;
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
+const CLAP_CONTEXT_OPERATION: &str = "cli_clap_error_context";
+const CLAP_ERROR_PREFIX: &str = "error: ";
 
 pub fn exit_code(class: ErrorClass) -> u8 {
     match class {
@@ -42,6 +46,37 @@ impl From<Error> for Failure {
 }
 
 impl Failure {
+    pub fn from_clap(error: &clap::Error) -> Result<Self, Error> {
+        let reason = if error.kind() == ErrorKind::ValueValidation {
+            let Some(ContextValue::String(argument)) = error.get(ContextKind::InvalidArg) else {
+                return Err(Error::Repo {
+                    operation: CLAP_CONTEXT_OPERATION,
+                    path: None,
+                    detail: "value validation has no argument name".to_owned(),
+                });
+            };
+            let source = StdError::source(error).ok_or_else(|| Error::Repo {
+                operation: CLAP_CONTEXT_OPERATION,
+                path: None,
+                detail: "value validation has no parser error".to_owned(),
+            })?;
+            let message = match source.downcast_ref::<Error>() {
+                Some(Error::Validation { reason }) => reason.clone(),
+                _ => source.to_string(),
+            };
+            format!("{argument}: {}", message.split_whitespace().collect::<Vec<_>>().join(" "))
+        } else {
+            let rendered = error.to_string();
+            let first_line = rendered.lines().next().ok_or_else(|| Error::Repo {
+                operation: CLAP_CONTEXT_OPERATION,
+                path: None,
+                detail: "clap error has no message".to_owned(),
+            })?;
+            first_line.trim_start_matches(CLAP_ERROR_PREFIX).to_owned()
+        };
+        Ok(Self::Local(Error::Validation { reason }))
+    }
+
     pub fn code(&self) -> &'static str {
         match self {
             Self::Local(error) => error.code(),

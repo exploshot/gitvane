@@ -183,7 +183,7 @@ pub use stash::{
     apply_stash, drop_stash, list_stashes, pop_stash, save_stash, stash_show_config,
     stash_show_patch, StashShowConfig,
 };
-pub use status::get_repository_status;
+pub use status::{get_repository_status, get_status_snapshot, StatusIdentity, StatusSnapshot};
 pub use submodules::{
     init_submodule, inspect_submodule, list_submodules, remove_submodule, sync_submodule_url,
     update_submodule_to_recorded_commit,

@@ -95,6 +95,7 @@ pub enum ReadOperation {
         revision: String,
     },
     Status {},
+    StatusSnapshot {},
     ChangeToken {},
     Diff {
         target: DiffTarget,
@@ -166,6 +167,7 @@ pub enum ReadResult {
     Branches(Vec<BranchRef>),
     ResolveRevision(String),
     Status(RepositoryStatus),
+    StatusSnapshot(git_engine::StatusSnapshot),
     ChangeToken(String),
     Diff(Vec<DiffFile>),
     DiffFiles(Vec<DiffFileSummary>),
@@ -210,6 +212,7 @@ impl ReadOperation {
             Self::Branches { .. } => "list_branches",
             Self::ResolveRevision { .. } => "resolve_revision",
             Self::Status { .. } => "get_repository_status",
+            Self::StatusSnapshot { .. } => "get_status_snapshot",
             Self::ChangeToken { .. } => "get_repository_change_token",
             Self::Diff { .. } => "get_diff",
             Self::WorktreeWipDiff { .. } => "get_worktree_wip_diff",
@@ -249,6 +252,7 @@ impl ReadOperation {
             Self::Branches { .. } => GitOperationKind::Read,
             Self::ResolveRevision { .. } => GitOperationKind::Read,
             Self::Status { .. } => GitOperationKind::Read,
+            Self::StatusSnapshot { .. } => GitOperationKind::Read,
             Self::ChangeToken { .. } => GitOperationKind::Refresh,
             Self::Diff { .. } => GitOperationKind::HeavyRead,
             Self::WorktreeWipDiff { .. } => GitOperationKind::HeavyRead,
@@ -288,6 +292,7 @@ impl ReadResult {
         into_commit_graph => CommitGraph: Vec<CommitNode>,
         into_branches => Branches: Vec<BranchRef>,
         into_status => Status: RepositoryStatus,
+        into_status_snapshot => StatusSnapshot: git_engine::StatusSnapshot,
         into_change_token => ChangeToken: String,
         into_diff => Diff: Vec<DiffFile>,
         into_diff_files => DiffFiles: Vec<DiffFileSummary>,
@@ -326,6 +331,7 @@ impl ReadResult {
                 | (Self::Branches(_), ReadOperation::Branches { .. })
                 | (Self::ResolveRevision(_), ReadOperation::ResolveRevision { .. })
                 | (Self::Status(_), ReadOperation::Status { .. })
+                | (Self::StatusSnapshot(_), ReadOperation::StatusSnapshot { .. })
                 | (Self::ChangeToken(_), ReadOperation::ChangeToken { .. })
                 | (Self::Diff(_), ReadOperation::Diff { .. })
                 | (Self::Diff(_), ReadOperation::WorktreeWipDiff { .. })
@@ -599,6 +605,9 @@ fn dispatch_read(
         }
         ReadOperation::Status {} => {
             Ok(ReadResult::Status(git_engine::get_repository_status(path)?))
+        }
+        ReadOperation::StatusSnapshot {} => {
+            Ok(ReadResult::StatusSnapshot(git_engine::get_status_snapshot(path)?))
         }
         ReadOperation::ChangeToken {} => {
             Ok(ReadResult::ChangeToken(git_engine::get_repository_change_token(path)?))

@@ -290,6 +290,51 @@ fn stash_apply_excludes_paths_whose_status_did_not_change() {
 }
 
 #[test]
+fn stash_apply_and_pop_report_content_changes_when_status_stays_modified() {
+    const BASE: &str = "first\nsecond\nthird\nfourth\nfifth\nsixth\nlast\n";
+    const STASHED: &str = "stash\nsecond\nthird\nfourth\nfifth\nsixth\nlast\n";
+    const LOCAL: &str = "first\nsecond\nthird\nfourth\nfifth\nsixth\nlocal\n";
+    const MERGED: &str = "stash\nsecond\nthird\nfourth\nfifth\nsixth\nlocal\n";
+
+    for operation in ["apply", "pop"] {
+        let fixture = configured();
+        dirty(&fixture, BASE);
+        let mut index = fixture.repo.index().unwrap();
+        index.add_path(std::path::Path::new(TRACKED)).unwrap();
+        index.write().unwrap();
+        let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+        let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+        let parent = fixture.repo.find_commit(fixture.head).unwrap();
+        fixture
+            .repo
+            .commit(Some("HEAD"), &signature, &signature, "base", &tree, &[&parent])
+            .unwrap();
+        drop(parent);
+        drop(tree);
+        drop(index);
+
+        dirty(&fixture, STASHED);
+        save(&fixture, "different content");
+        dirty(&fixture, LOCAL);
+        let before_status = fixture.repo.status_file(std::path::Path::new(TRACKED)).unwrap();
+        assert!(before_status.contains(git2::Status::WT_MODIFIED));
+        let (exit, reply) = json_in(&fixture.path, ["stash", operation, "0"]);
+        assert_eq!(exit, 0, "{reply}");
+        let result_operation = if operation == "apply" { "applyStash" } else { "popStash" };
+        assert_success(&reply, &format!("stash.{operation}"), result_operation);
+        let changed = reply["result"]["data"]["changedPaths"].as_array().unwrap();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0]["path"], TRACKED);
+        assert_eq!(changed[0]["worktreeStatus"], "modified");
+        let after_status = fixture.repo.status_file(std::path::Path::new(TRACKED)).unwrap();
+        assert!(after_status.contains(git2::Status::WT_MODIFIED));
+        assert_eq!(std::fs::read(fixture.path.join(TRACKED)).unwrap(), MERGED.as_bytes());
+        let expected_stashes = if operation == "apply" { 1 } else { 0 };
+        assert_eq!(stash_count(&fixture), expected_stashes);
+    }
+}
+
+#[test]
 fn stash_show_untracked_only_is_empty_like_stock_git() {
     let fixture = configured();
     std::fs::write(fixture.path.join("extra.txt"), "new\n").unwrap();

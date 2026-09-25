@@ -71,6 +71,7 @@ impl ReadOperation {
             | Self::CommitGraph { .. }
             | Self::Branches { .. }
             | Self::Status { .. }
+            | Self::StatusSnapshot { .. }
             | Self::ChangeToken { .. }
             | Self::Diff { .. }
             | Self::WorktreeWipDiff { .. }
@@ -166,6 +167,7 @@ impl ReadResult {
                 | Self::CommitGraph(_)
                 | Self::Branches(_)
                 | Self::Status(_)
+                | Self::StatusSnapshot(_)
                 | Self::ChangeToken(_)
                 | Self::Diff(_)
                 | Self::DiffFiles(_)

@@ -2,11 +2,12 @@ use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
+use git_engine::{StatusIdentity, StatusSnapshot};
 use serde::Serialize;
 use shared_errors::{Error, StashMutationRefusal};
 use shared_types::{
-    DiffFile, DiffFileStats, DiffTarget, RepositoryStatus, StashApplyRequest, StashDropRequest,
-    StashEntry, StashPopRequest, StashSaveRequest, StatusEntry,
+    DiffFile, DiffFileStats, DiffTarget, StashApplyRequest, StashDropRequest, StashEntry,
+    StashPopRequest, StashSaveRequest, StatusEntry,
 };
 use std::cmp::Ordering;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
@@ -124,7 +125,7 @@ async fn save(
 
 async fn apply(target: &Target, index: usize) -> Result<Output, Failure> {
     let entry = resolve_entry(target, &index.to_string(), APPLY_OPERATION).await?;
-    let before = status(target, APPLY_COMMAND).await?;
+    let before = status_snapshot(target, APPLY_COMMAND).await?;
     let request = StashApplyRequest { index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::ApplyStash { request }).await?;
     let MutationResult::ApplyStash(_) = &result else {
@@ -135,7 +136,7 @@ async fn apply(target: &Target, index: usize) -> Result<Output, Failure> {
 
 async fn pop(target: &Target, index: usize) -> Result<Output, Failure> {
     let entry = resolve_entry(target, &index.to_string(), POP_OPERATION).await?;
-    let before = status(target, POP_COMMAND).await?;
+    let before = status_snapshot(target, POP_COMMAND).await?;
     let request = StashPopRequest { index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::PopStash { request }).await?;
     let MutationResult::PopStash(_) = &result else {
@@ -257,31 +258,53 @@ async fn applied_output(
     target: &Target,
     command: &'static str,
     operation: &'static str,
-    before: &RepositoryStatus,
+    before: &StatusSnapshot,
 ) -> Result<Output, Failure> {
-    let after = status(target, command).await?;
-    let changed_paths = after
-        .entries
-        .into_iter()
-        .filter(|entry| {
-            before
-                .entries
-                .iter()
-                .find(|previous| previous.path == entry.path)
-                .is_none_or(|previous| !same_status(previous, entry))
-        })
-        .collect();
+    let after = status_snapshot(target, command).await?;
+    let mut changed_paths = Vec::new();
+    for entry in after.status.entries {
+        let current_identity = identity(&after.identities, &entry.path, command)?;
+        let changed =
+            match before.status.entries.iter().find(|previous| previous.path == entry.path) {
+                Some(previous) => {
+                    let previous_identity = identity(&before.identities, &entry.path, command)?;
+                    !same_status(previous, &entry)
+                        || !same_identity(previous_identity, current_identity)
+                }
+                None => true,
+            };
+        if changed {
+            changed_paths.push(entry);
+        }
+    }
     let report = AppliedStash { changed_paths };
     let text = views::stash_applied(&report.changed_paths);
     Output::new(command, &OperationResult { operation, data: report }, text)
 }
 
-async fn status(target: &Target, command: &'static str) -> Result<RepositoryStatus, Failure> {
-    let result = target.read(ReadOperation::Status {}).await?;
-    let ReadResult::Status(status) = result else {
+async fn status_snapshot(
+    target: &Target,
+    command: &'static str,
+) -> Result<StatusSnapshot, Failure> {
+    let result = target.read(ReadOperation::StatusSnapshot {}).await?;
+    let ReadResult::StatusSnapshot(snapshot) = result else {
         return Err(result_mismatch(command));
     };
-    Ok(status)
+    Ok(snapshot)
+}
+
+fn identity<'a>(
+    identities: &'a [StatusIdentity],
+    path: &str,
+    command: &'static str,
+) -> Result<&'a StatusIdentity, Failure> {
+    identities.iter().find(|identity| identity.path == path).ok_or_else(|| result_mismatch(command))
+}
+
+fn same_identity(before: &StatusIdentity, after: &StatusIdentity) -> bool {
+    before.index_oid == after.index_oid
+        && before.index_mode == after.index_mode
+        && before.workdir_oid == after.workdir_oid
 }
 
 fn same_status(before: &StatusEntry, after: &StatusEntry) -> bool {

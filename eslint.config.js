@@ -37,6 +37,7 @@ export default [
       'src/types/generated/**',
       'src-tauri/**',
       'ci/**',
+      'crates/**',
       'tools/agent-queue/web/**',
     ],
   },

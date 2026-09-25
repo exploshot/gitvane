@@ -616,7 +616,7 @@ fn portable_snapshot_id(session: &GraphPageSession) -> Result<String, Error> {
     let mut hasher = Sha256::new();
     hash_field(&mut hasher, PORTABLE_CURSOR_VERSION);
     hash_field(&mut hasher, session.snapshot.repository_id().as_bytes());
-    let filter = serde_json::to_vec(session.snapshot.seed_filter())
+    let filter = serde_json::to_vec(&session.snapshot.seed_filter())
         .map_err(|error| invalid(&format!("graph filter serialization failed: {error}")))?;
     hash_field(&mut hasher, &filter);
     let selection =

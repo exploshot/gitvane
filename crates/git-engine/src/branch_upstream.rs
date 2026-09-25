@@ -2,11 +2,12 @@ use git2::{BranchType, Direction, ErrorCode, Reference};
 use shared_errors::{BranchUpstreamRejection as Rejection, Error};
 use shared_types::BranchUpstreamRequest;
 
-use crate::ref_prefixes::REMOTE_BRANCH_REF_PREFIX;
+use crate::ref_prefixes::{LOCAL_BRANCH_REF_PREFIX, REMOTE_BRANCH_REF_PREFIX};
 use crate::repository::{git_err, open_repository};
 use crate::validation::{local_branch_name_is_valid, repository_operation_in_progress};
 
 const OPERATION: &str = "set_branch_upstream";
+const REF_PREFIX: &str = "refs/";
 
 pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> Result<(), Error> {
     let refused = |reason| Error::BranchUpstreamRefused {
@@ -21,12 +22,23 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
     {
         return Err(refused(Rejection::InvalidLocalBranch));
     }
-    let short_target = request
-        .upstream_ref
-        .strip_prefix(REMOTE_BRANCH_REF_PREFIX)
-        .filter(|name| !name.is_empty())
-        .ok_or_else(|| refused(Rejection::InvalidTarget))?;
-    if !Reference::is_valid_name(&request.upstream_ref) {
+    let short_target = match request.upstream_ref.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
+        Some(name) => name,
+        None => match request.upstream_ref.strip_prefix(REMOTE_BRANCH_REF_PREFIX) {
+            Some(name) => name,
+            None => &request.upstream_ref,
+        },
+    };
+    if short_target.is_empty()
+        || request.upstream_ref.starts_with(REF_PREFIX)
+            && !request.upstream_ref.starts_with(LOCAL_BRANCH_REF_PREFIX)
+            && !request.upstream_ref.starts_with(REMOTE_BRANCH_REF_PREFIX)
+    {
+        return Err(refused(Rejection::InvalidTarget));
+    }
+    let local_ref = format!("{LOCAL_BRANCH_REF_PREFIX}{short_target}");
+    let remote_ref = format!("{REMOTE_BRANCH_REF_PREFIX}{short_target}");
+    if !Reference::is_valid_name(&local_ref) || !Reference::is_valid_name(&remote_ref) {
         return Err(refused(Rejection::InvalidTarget));
     }
     let repo = open_repository(repo_path)?;
@@ -40,7 +52,27 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
             git_err(OPERATION, err)
         }
     })?;
-    let target = repo.find_reference(&request.upstream_ref).map_err(|err| {
+    let reference_exists = |name: &str| -> Result<bool, Error> {
+        match repo.find_reference(name) {
+            Ok(_) => Ok(true),
+            Err(err) if err.code() == ErrorCode::NotFound => Ok(false),
+            Err(err) => Err(git_err(OPERATION, err)),
+        }
+    };
+    let local_target = if request.upstream_ref.starts_with(LOCAL_BRANCH_REF_PREFIX) {
+        true
+    } else if request.upstream_ref.starts_with(REMOTE_BRANCH_REF_PREFIX) {
+        false
+    } else {
+        let local_exists = reference_exists(&local_ref)?;
+        let remote_exists = reference_exists(&remote_ref)?;
+        if local_exists && remote_exists {
+            return Err(refused(Rejection::RemoteMappingInvalid));
+        }
+        local_exists
+    };
+    let target_ref = if local_target { &local_ref } else { &remote_ref };
+    let target = repo.find_reference(target_ref).map_err(|err| {
         if err.code() == ErrorCode::NotFound {
             refused(Rejection::TargetMissing)
         } else {
@@ -49,20 +81,20 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
     })?;
     let oid = target.target().ok_or_else(|| refused(Rejection::TargetNotCommit))?;
     repo.find_commit(oid).map_err(|_| refused(Rejection::TargetNotCommit))?;
+    if local_target {
+        return local.set_upstream(Some(short_target)).map_err(|err| git_err(OPERATION, err));
+    }
     let remote_name = repo
-        .branch_remote_name(&request.upstream_ref)
+        .branch_remote_name(target_ref)
         .map_err(|_| refused(Rejection::RemoteMappingInvalid))?;
     let remote = repo
         .find_remote(remote_name.as_str().map_err(|_| refused(Rejection::RemoteMappingInvalid))?)
         .map_err(|err| git_err(OPERATION, err))?;
     let reverse = remote
         .refspecs()
-        .find(|spec| {
-            spec.direction() == Direction::Fetch && spec.dst_matches(&request.upstream_ref)
-        })
+        .find(|spec| spec.direction() == Direction::Fetch && spec.dst_matches(target_ref))
         .ok_or_else(|| refused(Rejection::RemoteMappingInvalid))?;
-    let source =
-        reverse.rtransform(&request.upstream_ref).map_err(|err| git_err(OPERATION, err))?;
+    let source = reverse.rtransform(target_ref).map_err(|err| git_err(OPERATION, err))?;
     let source = source.as_str().map_err(|_| refused(Rejection::RemoteMappingInvalid))?;
     let forward = remote
         .refspecs()
@@ -70,7 +102,7 @@ pub fn set_branch_upstream(repo_path: &str, request: &BranchUpstreamRequest) -> 
         .ok_or_else(|| refused(Rejection::RemoteMappingInvalid))?;
     let resolved = forward.transform(source).map_err(|err| git_err(OPERATION, err))?;
     if resolved.as_str().map_err(|_| refused(Rejection::RemoteMappingInvalid))?
-        != request.upstream_ref
+        != target_ref.as_str()
     {
         return Err(refused(Rejection::RemoteMappingInvalid));
     }

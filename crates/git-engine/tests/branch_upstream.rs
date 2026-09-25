@@ -42,6 +42,58 @@ fn request(target: &str) -> BranchUpstreamRequest {
 }
 
 #[test]
+fn local_branch_upstream_uses_the_local_repository() {
+    let (root, repo) = fixture();
+    let commit = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.branch("base", &commit, false).unwrap();
+    git_engine::set_branch_upstream(root.path().to_str().unwrap(), &request("base")).unwrap();
+    let branch = repo.find_branch("topic", BranchType::Local).unwrap();
+    assert_eq!(branch.upstream().unwrap().get().name().unwrap(), "refs/heads/base");
+    let config = repo.config().unwrap();
+    assert_eq!(config.get_string("branch.topic.remote").unwrap(), ".");
+    assert_eq!(config.get_string("branch.topic.merge").unwrap(), "refs/heads/base");
+}
+
+#[test]
+fn fully_qualified_local_branch_upstream_is_accepted() {
+    let (root, repo) = fixture();
+    let commit = repo.head().unwrap().peel_to_commit().unwrap();
+    repo.branch("base", &commit, false).unwrap();
+    git_engine::set_branch_upstream(root.path().to_str().unwrap(), &request("refs/heads/base"))
+        .unwrap();
+    assert_eq!(
+        repo.find_branch("topic", BranchType::Local)
+            .unwrap()
+            .upstream()
+            .unwrap()
+            .get()
+            .name()
+            .unwrap(),
+        "refs/heads/base"
+    );
+}
+
+#[test]
+fn short_remote_tracking_upstream_selects_the_named_remote() {
+    let (root, repo) = fixture();
+    git_engine::set_branch_upstream(root.path().to_str().unwrap(), &request("other/topic"))
+        .unwrap();
+    assert_eq!(
+        repo.find_branch("topic", BranchType::Local)
+            .unwrap()
+            .upstream()
+            .unwrap()
+            .get()
+            .name()
+            .unwrap(),
+        "refs/remotes/other/topic"
+    );
+    let config = repo.config().unwrap();
+    assert_eq!(config.get_string("branch.topic.remote").unwrap(), "other");
+    assert_eq!(config.get_string("branch.topic.merge").unwrap(), "refs/heads/topic");
+}
+
+#[test]
 fn selects_exact_remote_and_preserves_head_index_worktree_and_other_configuration() {
     let (root, repo) = fixture();
     repo.config().unwrap().set_str("fixture.keep", "unchanged").unwrap();
@@ -90,7 +142,7 @@ fn missing_malformed_symbolic_and_ambiguous_targets_refuse_without_writes() {
     assert!(before.len() > 3);
     let cases = [
         ("refs/remotes/other/missing", BranchUpstreamRejection::TargetMissing),
-        ("refs/heads/topic", BranchUpstreamRejection::InvalidTarget),
+        ("refs/tags/topic", BranchUpstreamRejection::InvalidTarget),
         ("refs/remotes/origin/HEAD", BranchUpstreamRejection::TargetNotCommit),
         ("refs/remotes/origin/topic", BranchUpstreamRejection::RemoteMappingInvalid),
     ];

@@ -169,17 +169,6 @@ pub fn into_cred(
             advertised_kind(allowed.ssh_agent)?;
             Cred::ssh_key_from_agent(&username).map_err(|_| credential_error())
         }
-        GitCredential::SshKey { username, public_key, private_key, passphrase } => {
-            advertised_kind(allowed.ssh_key)?;
-            match passphrase {
-                Some(mut secret) => {
-                    let text = secret_text(&mut secret)?;
-                    Cred::ssh_key(&username, public_key.as_deref(), &private_key, Some(text))
-                }
-                None => Cred::ssh_key(&username, public_key.as_deref(), &private_key, None),
-            }
-            .map_err(|_| credential_error())
-        }
         GitCredential::UserPassPlaintext { username, mut secret } => {
             advertised_kind(allowed.user_pass_plaintext)?;
             let text = secret_text(&mut secret)?;

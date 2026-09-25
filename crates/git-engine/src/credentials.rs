@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use shared_errors::{Error, Result};
 
 const ERASED_SECRET_BYTE: u8 = 0;
@@ -52,22 +50,9 @@ impl Drop for SecretBytes {
 #[derive(Clone)]
 pub enum GitCredential {
     DefaultHelper,
-    Username {
-        username: String,
-    },
-    SshAgent {
-        username: String,
-    },
-    SshKey {
-        username: String,
-        public_key: Option<PathBuf>,
-        private_key: PathBuf,
-        passphrase: Option<SecretBytes>,
-    },
-    UserPassPlaintext {
-        username: String,
-        secret: SecretBytes,
-    },
+    Username { username: String },
+    SshAgent { username: String },
+    UserPassPlaintext { username: String, secret: SecretBytes },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +180,10 @@ pub trait CredentialSource: Send + Sync {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential>;
 
     fn authenticated(&self) {}
+
+    fn interactive_credentials(&self) -> bool {
+        true
+    }
 }
 
 fn scheme_from_name(name: &str) -> Result<RemoteScheme> {

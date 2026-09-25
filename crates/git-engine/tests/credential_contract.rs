@@ -82,21 +82,6 @@ fn sibling_consumer_can_read_all_credential_variants() {
         GitCredential::Username { username } => assert_eq!(username, SSH_USERNAME),
         _ => panic!("expected a username advertisement"),
     }
-    let key = GitCredential::SshKey {
-        username: "git".into(),
-        public_key: Some("key.pub".into()),
-        private_key: "key".into(),
-        passphrase: Some(b"passphrase".to_vec().into()),
-    };
-    match key {
-        GitCredential::SshKey { username, public_key, private_key, passphrase } => {
-            assert_eq!(username, "git");
-            assert_eq!(public_key, Some("key.pub".into()));
-            assert_eq!(private_key, std::path::PathBuf::from("key"));
-            assert_eq!(passphrase.expect("passphrase").as_bytes(), b"passphrase");
-        }
-        _ => panic!("expected SSH key"),
-    }
     let password = GitCredential::UserPassPlaintext {
         username: "user".into(),
         secret: b"password".to_vec().into(),

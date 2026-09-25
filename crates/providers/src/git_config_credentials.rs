@@ -170,6 +170,10 @@ impl GitConfigCredentialSource {
 }
 
 impl CredentialSource for GitConfigCredentialSource {
+    fn interactive_credentials(&self) -> bool {
+        self.interactive
+    }
+
     fn authenticated(&self) {
         match self.pending.lock() {
             Ok(mut pending) => *pending = None,

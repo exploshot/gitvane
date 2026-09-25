@@ -452,11 +452,11 @@ fn fetch_remote_inner(
         return ssh_transport::fetch(
             &repo,
             repo_path,
-            &remote_name,
             &refspecs,
             request,
             cancelled,
             checkpoint,
+            source.interactive_credentials(),
         );
     }
     let session = RemoteSession::open(fetch_url(&remote)?, source)?;
@@ -552,11 +552,10 @@ pub fn push_branch_with_checkpoint(
             &repo,
             repo_path,
             &remote_name,
-            &branch_name,
-            &branch_ref,
             local_oid,
-            request.force,
+            request,
             checkpoint,
+            source.interactive_credentials(),
         );
     }
     let session = RemoteSession::open(push_url(&remote)?, source)?;
@@ -677,10 +676,10 @@ pub fn delete_remote_branch_with_checkpoint(
             &repo,
             repo_path,
             &remote_name,
-            &branch_name,
             &branch_ref,
             expected_oid,
             checkpoint,
+            source.interactive_credentials(),
         );
     }
     let session = RemoteSession::open(push_url(&remote)?, source)?;

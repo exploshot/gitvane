@@ -169,12 +169,6 @@ fn a_credential_kind_the_remote_did_not_advertise_is_refused() {
         GitCredential::DefaultHelper,
         GitCredential::Username { username: SSH_USERNAME.to_string() },
         GitCredential::SshAgent { username: SSH_USERNAME.to_string() },
-        GitCredential::SshKey {
-            username: SSH_USERNAME.to_string(),
-            public_key: None,
-            private_key: "key".into(),
-            passphrase: None,
-        },
         GitCredential::UserPassPlaintext {
             username: SSH_USERNAME.to_string(),
             secret: PLAINTEXT_PASSWORD.to_vec().into(),

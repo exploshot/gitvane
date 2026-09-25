@@ -3,6 +3,57 @@ mod common;
 use clap::Parser;
 use common::{assert_failure, gv_in, json_in, AUTHOR, EMAIL};
 use gitvane_cli::{Cli, Command};
+use shared_types::{CommitNode, GraphLayoutEdge, GraphLayoutRow, Signature};
+
+#[test]
+fn graph_closing_rows_keep_every_open_lane_to_the_left() {
+    let signature =
+        Signature { name: AUTHOR.into(), email: EMAIL.into(), timestamp: 0, offset_minutes: 0 };
+    let commits = [
+        ("merge", vec!["base", "one", "two", "three"]),
+        ("three", vec!["base"]),
+        ("two", vec!["base"]),
+        ("one", vec!["base"]),
+        ("base", vec![]),
+    ]
+    .into_iter()
+    .map(|(sha, parents)| CommitNode {
+        sha: sha.into(),
+        parents: parents.into_iter().map(str::to_owned).collect(),
+        author: signature.clone(),
+        committer: signature.clone(),
+        summary: sha.into(),
+        body: None,
+    })
+    .collect::<Vec<_>>();
+    let edge = |parent_sha: &str, parent_lane, parent_row| GraphLayoutEdge {
+        parent_sha: parent_sha.into(),
+        parent_lane,
+        parent_row,
+    };
+    let layout = vec![
+        GraphLayoutRow {
+            sha: "merge".into(),
+            row: 0,
+            lane: 0,
+            edges: vec![
+                edge("base", 0, 4),
+                edge("one", 1, 3),
+                edge("two", 2, 2),
+                edge("three", 3, 1),
+            ],
+        },
+        GraphLayoutRow { sha: "three".into(), row: 1, lane: 3, edges: vec![edge("base", 0, 4)] },
+        GraphLayoutRow { sha: "two".into(), row: 2, lane: 2, edges: vec![edge("base", 0, 4)] },
+        GraphLayoutRow { sha: "one".into(), row: 3, lane: 1, edges: vec![edge("base", 0, 4)] },
+        GraphLayoutRow { sha: "base".into(), row: 4, lane: 0, edges: vec![] },
+    ];
+
+    let output = gitvane_cli::views::graph(&commits, &layout, &[]);
+    let connectors: Vec<_> = output.lines().skip(1).step_by(2).collect();
+    assert_eq!(connectors.len(), 4);
+    assert_eq!(&connectors[1..], &["| | |/", "| |/", "|/"]);
+}
 
 #[test]
 fn graph_renders_merge_lanes_and_json_edges_from_a_repository() {

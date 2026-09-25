@@ -12,6 +12,8 @@ use shared_types::{RebaseAction, RebasePause, RebasePlan, RebaseRecoveryPhase};
 const FILE: &str = "file.txt";
 const SESSION: &str = ".git/ngg-rebase-session.json";
 const JOURNAL: &str = "ngg-rebase-recoveries";
+const SEQUENCER_ROOT: &str = "ngg-rebase-sequencers";
+const SEQUENCER_MARKER: &str = ".git/.ngg-rebase-sequencer";
 const OPERATION_LOCK: &str = ".git/ngg-rebase-operation.lock";
 const RECOVERY_LIMIT: usize = 64;
 const RECOVERY_SCAN_LIMIT: usize = 2 * RECOVERY_LIMIT;
@@ -229,10 +231,7 @@ fn contended_source_lock_refuses_registration() {
         git_engine::execute_rebase_plan(fixture.path(), plan.clone()),
         Err(shared_errors::Error::RebaseInProgress)
     ));
-    assert!(matches!(
-        git_engine::list_rebase_recoveries(fixture.path()),
-        Err(shared_errors::Error::RebaseInProgress)
-    ));
+    assert!(recovery_entries(fixture.path()).is_empty());
     assert!(!fixture.repository.path().join(JOURNAL).exists());
     lock.unlock().unwrap();
     let pause = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap().pause.unwrap();
@@ -502,7 +501,7 @@ fn unregistered_durable_session_is_discovered_and_registered() {
         recoveries[0].execution.pause.as_ref().unwrap().sequencer_path,
         pause.sequencer_path
     );
-    assert_eq!(journal_files(&fixture).len(), 1);
+    assert!(journal_files(&fixture).is_empty());
     assert!(matches!(
         git_engine::build_rebase_plan(
             fixture.path(),
@@ -511,10 +510,99 @@ fn unregistered_durable_session_is_discovered_and_registered() {
         ),
         Err(shared_errors::Error::RebaseInProgress)
     ));
+    assert!(journal_files(&fixture).is_empty());
     assert_eq!(
         git_engine::abort_rebase(fixture.path(), pause).unwrap().phase,
         RebaseRecoveryPhase::Aborted
     );
+    assert_eq!(journal_files(&fixture).len(), 1);
+}
+
+#[test]
+fn markerless_unjournaled_sequencer_is_reported_cleaned_and_does_not_block_start() {
+    let fixture = Fixture::new();
+    let root = fixture.repository.path().join(SEQUENCER_ROOT);
+    let incomplete = root.join("ngg-rebase-sequencer-interrupted");
+    fs::create_dir(&root).unwrap();
+    fs::create_dir(&incomplete).unwrap();
+    fs::create_dir(incomplete.join(".git")).unwrap();
+    assert!(!incomplete.join(SEQUENCER_MARKER).exists());
+    let entries = recovery_entries(fixture.path());
+    assert_eq!(entries.len(), 1);
+    let shared_types::RebaseRecoveryEntry::Unavailable(abandoned) = &entries[0] else {
+        panic!("markerless sequencer must be unavailable");
+    };
+    assert_eq!(
+        abandoned.reason,
+        shared_types::RebaseRecoveryUnavailableReason::AbandonedIncomplete
+    );
+    assert_eq!(abandoned.sequencer_path, incomplete.to_str().unwrap());
+    assert!(abandoned.registration_path.is_empty());
+    assert!(!fixture.repository.path().join(JOURNAL).exists());
+    assert!(git_engine::build_rebase_plan(
+        fixture.path(),
+        &fixture.plan.upstream_oid,
+        &fixture.plan.head_oid
+    )
+    .is_ok());
+    let pause = fixture.pause();
+    let entries = recovery_entries(fixture.path());
+    assert_eq!(entries.len(), 2);
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
+    let incomplete_pause = RebasePause {
+        sequencer_path: incomplete.to_str().unwrap().to_owned(),
+        edit_commit_oid: fixture.plan.head_oid.clone(),
+        next_step_index: 0,
+    };
+    git_engine::cleanup_rebase_session(fixture.path(), incomplete_pause).unwrap();
+    assert!(!incomplete.exists());
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
+    assert_eq!(
+        git_engine::abort_rebase(fixture.path(), pause).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn listing_recoveries_reads_a_read_only_git_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let source_git = fixture.repository.path();
+    let sequencer_git = Path::new(&pause.sequencer_path).join(".git");
+    let source_lock = fixture.directory.path().join(OPERATION_LOCK);
+    let sequencer_lock = Path::new(&pause.sequencer_path).join(OPERATION_LOCK);
+    let journal = source_git.join(JOURNAL);
+    let protected = [source_git, sequencer_git.as_path(), journal.as_path()];
+    let saved: Vec<_> =
+        protected.iter().map(|path| fs::metadata(path).unwrap().permissions()).collect();
+    let lock_files = [source_lock.as_path(), sequencer_lock.as_path()];
+    let lock_modes: Vec<_> =
+        lock_files.iter().map(|path| fs::metadata(path).unwrap().permissions()).collect();
+    for path in protected {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o555)).unwrap();
+    }
+    for path in lock_files {
+        fs::set_permissions(path, fs::Permissions::from_mode(0o444)).unwrap();
+    }
+    let listing = git_engine::list_rebase_recoveries(fixture.path());
+    let plan = git_engine::build_rebase_plan(
+        fixture.path(),
+        &fixture.plan.upstream_oid,
+        &fixture.plan.head_oid,
+    );
+    for (path, permissions) in protected.into_iter().zip(saved) {
+        fs::set_permissions(path, permissions).unwrap();
+    }
+    for (path, permissions) in lock_files.into_iter().zip(lock_modes) {
+        fs::set_permissions(path, permissions).unwrap();
+    }
+    let entries = listing.unwrap().entries;
+    assert_eq!(entries.len(), 1);
+    assert!(matches!(&entries[0], shared_types::RebaseRecoveryEntry::Available(_)));
+    assert!(matches!(plan, Err(shared_errors::Error::RebaseInProgress)));
 }
 
 #[test]

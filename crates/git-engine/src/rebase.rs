@@ -28,6 +28,7 @@ const REBASE_CHERRY_PICK_STEP: &str = "cherry_pick";
 const REBASE_AMEND_STEP: &str = "amend";
 const SEQUENCER_DIRECTORY_PREFIX: &str = "ngg-rebase-sequencer-";
 const REBASE_SESSION_FILE: &str = "ngg-rebase-session.json";
+const SEQUENCER_GIT_DIRECTORY: &str = ".git";
 const PRIVATE_SEQUENCER_MARKER_FILE: &str = ".git/.ngg-rebase-sequencer";
 const SEQUENCER_MARKER_CONTENT: &str = "ngg-rebase-sequencer-v1";
 const SQUASH_MESSAGE_SEPARATOR: &str = "\n\n";
@@ -87,6 +88,7 @@ const NON_UTF8_PATH_DETAIL: &str = "the repository git directory must be valid U
 const APPLIED_STEP_COUNT_DETAIL: &str = "the applied rebase step count exceeds the supported range";
 const DURABLE_OBJECT_DETAIL: &str = "the durable object database returned an unexpected object id";
 const INVALID_SEQUENCER_DIRECTORY_DETAIL: &str = "the retained sequencer directory is invalid";
+const ABANDONED_SEQUENCER_DETAIL: &str = "sequencer creation was interrupted before its marker was written; explicit cleanup can remove the incomplete directory";
 const NO_APPLIED_COMMITS: usize = 0;
 pub(crate) const MERGE_PARENT_THRESHOLD: usize = 1;
 const NEXT_RANGE_POSITION: usize = 1;
@@ -488,7 +490,16 @@ fn cleanup_registered(source: &Repository, pause: &RebasePause) -> Result<(), Er
         remove_recovery_refs(source, &location)?;
         return remove_journal_entry(&directory, &registered);
     }
+    if path_is_missing(&directory.join(registration_name(&location)?))?
+        && sequencer_marker_is_missing(&location)?
+    {
+        validate_recovery_directory(&location)?;
+        return remove_sequencer_directory(&location);
+    }
     let path = validate_sequencer_path(source, &pause.sequencer_path)?;
+    if path_is_missing(&directory.join(registration_name(&path)?))? {
+        register_recovery(source, &path)?;
+    }
     read_recovery_registration(source, &directory.join(registration_name(&path)?))?;
     let repository = open_repository(path_to_str(&path)?)?;
     let operation_lock = lock_session(&repository)?;
@@ -511,14 +522,33 @@ fn cleanup_registered(source: &Repository, pause: &RebasePause) -> Result<(), Er
 
 pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, Error> {
     let source = open_repository(repo_path)?;
-    let registration_lock = lock_session(&source)?;
-    let result = list_registered_recoveries(&source);
-    release_session(result, registration_lock)
+    list_registered_recoveries(&source)
 }
 
 fn list_registered_recoveries(source: &Repository) -> Result<RebaseRecoveryListing, Error> {
-    register_unjournaled_sequencers(source)?;
     let mut entries = Vec::new();
+    for path in unjournaled_sequencers(source)? {
+        let sequencer_path = path_to_string(&path)?;
+        if sequencer_marker_is_missing(&path)? {
+            entries.push(RebaseRecoveryEntry::Unavailable(RebaseRecoveryUnavailable {
+                registration_path: String::new(),
+                sequencer_path,
+                reason: RebaseRecoveryUnavailableReason::AbandonedIncomplete,
+                detail: ABANDONED_SEQUENCER_DETAIL.to_string(),
+            }));
+            continue;
+        }
+        let entry = match retained_recovery(source, &sequencer_path) {
+            Ok(recovery) => RebaseRecoveryEntry::Available(recovery),
+            Err((reason, error)) => RebaseRecoveryEntry::Unavailable(RebaseRecoveryUnavailable {
+                registration_path: String::new(),
+                sequencer_path,
+                reason,
+                detail: error.to_string(),
+            }),
+        };
+        entries.push(entry);
+    }
     for record in recovery_registrations(source)? {
         let (registration_path, registration) = match record {
             RecoveryRecord::Valid { path, registration } => (path, registration),
@@ -557,10 +587,19 @@ fn list_registered_recoveries(source: &Repository) -> Result<RebaseRecoveryListi
 
 fn ensure_no_active_rebase(repo_path: &str) -> Result<(), Error> {
     let source = open_repository(repo_path)?;
-    let registration_lock = lock_session(&source)?;
-    let result =
-        register_unjournaled_sequencers(&source).and_then(|()| ensure_no_active_rebase_in(&source));
-    release_session(result, registration_lock)
+    for path in unjournaled_sequencers(&source)? {
+        if sequencer_marker_is_missing(&path)? {
+            continue;
+        }
+        match retained_recovery(&source, path_to_str(&path)?) {
+            Ok(recovery) if recovery.can_continue || recovery.can_abort => {
+                return Err(Error::RebaseInProgress);
+            }
+            Ok(_) => {}
+            Err((_, _)) => return Err(Error::RebaseInProgress),
+        }
+    }
+    ensure_no_active_rebase_in(&source)
 }
 
 fn ensure_no_active_rebase_in(source: &Repository) -> Result<(), Error> {
@@ -608,6 +647,17 @@ fn registered_sequencer_is_missing(source: &Repository, value: &str) -> Result<b
 fn path_is_missing(path: &Path) -> Result<bool, Error> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(false),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
+    }
+}
+
+fn sequencer_marker_is_missing(path: &Path) -> Result<bool, Error> {
+    match fs::symlink_metadata(path.join(SEQUENCER_GIT_DIRECTORY)) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {
+            path_is_missing(&path.join(PRIVATE_SEQUENCER_MARKER_FILE))
+        }
+        Ok(_) => Err(invalid_sequencer_path()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
         Err(error) => Err(rebase_error(REBASE_EXECUTE_STEP, error.to_string())),
     }
@@ -664,12 +714,24 @@ fn reclaim_recovery_journal(source: &Repository) -> Result<(), Error> {
 }
 
 fn register_unjournaled_sequencers(source: &Repository) -> Result<(), Error> {
+    for path in unjournaled_sequencers(source)? {
+        if sequencer_marker_is_missing(&path)? {
+            continue;
+        }
+        let path = validate_sequencer_path(source, path_to_str(&path)?)?;
+        register_recovery(source, &path)?;
+    }
+    Ok(())
+}
+
+fn unjournaled_sequencers(source: &Repository) -> Result<Vec<PathBuf>, Error> {
     let root = sequencer_root(source)?;
     if path_is_missing(&root)? {
-        return Ok(());
+        return Ok(Vec::new());
     }
     validate_recovery_directory(&root)?;
     let mut count = 0;
+    let mut unjournaled = Vec::new();
     for entry in
         fs::read_dir(&root).map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?
     {
@@ -682,6 +744,11 @@ fn register_unjournaled_sequencers(source: &Repository) -> Result<(), Error> {
         {
             continue;
         }
+        let metadata = fs::symlink_metadata(&path)
+            .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
+        if !metadata.is_dir() || metadata.file_type().is_symlink() {
+            continue;
+        }
         if count >= MAX_RECOVERY_SESSIONS {
             return Err(rebase_error(REBASE_EXECUTE_STEP, RECOVERY_LIMIT_DETAIL));
         }
@@ -692,10 +759,10 @@ fn register_unjournaled_sequencers(source: &Repository) -> Result<(), Error> {
         {
             continue;
         }
-        let path = validate_sequencer_path(source, path_to_str(&path)?)?;
-        register_recovery(source, &path)?;
+        unjournaled.push(path);
     }
-    Ok(())
+    unjournaled.sort();
+    Ok(unjournaled)
 }
 
 fn complete_recovery_registration(source: &Repository, path: &Path) -> Result<(), Error> {
@@ -773,40 +840,40 @@ fn retained_recovery(
     if initial.source_git_dir != canonical_source {
         return Err((RebaseRecoveryUnavailableReason::SessionForeign, invalid_recovery()));
     }
-    let operation_lock = lock_session(&repository)
-        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionLocked))?;
-    let session = read_rebase_session(&repository)
-        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionUnreadable))?;
-    let execution = paused_execution(&repository, &path, &session)
+    let execution = paused_execution(&repository, &path, &initial)
         .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionNotPaused))?;
     let pause = execution
         .pause
         .as_ref()
         .ok_or_else(|| (RebaseRecoveryUnavailableReason::SessionNotPaused, invalid_recovery()))?;
-    validate_rebase_session(source, &repository, pause, &session)
+    validate_rebase_session(source, &repository, pause, &initial)
         .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionForeign))?;
-    operation_lock
-        .release()
-        .map_err(unavailable(RebaseRecoveryUnavailableReason::SessionLocked))?;
-    Ok(recovery_state(session, execution))
+    Ok(recovery_state(initial, execution))
 }
 
 pub fn abort_rebase(repo_path: &str, pause: RebasePause) -> Result<RebaseRecovery, Error> {
     let source = open_repository(repo_path)?;
-    let path = validate_sequencer_path(&source, &pause.sequencer_path)?;
-    read_recovery_registration(
-        &source,
-        &recovery_directory(&source)?.join(registration_name(&path)?),
-    )?;
+    let registration_lock = lock_session(&source)?;
+    let result = abort_registered(&source, pause);
+    release_session(result, registration_lock)
+}
+
+fn abort_registered(source: &Repository, pause: RebasePause) -> Result<RebaseRecovery, Error> {
+    let path = validate_sequencer_path(source, &pause.sequencer_path)?;
     let repository = open_repository(path_to_str(&path)?)?;
     let initial = read_rebase_session(&repository)?;
-    validate_rebase_session(&source, &repository, &pause, &initial)?;
+    validate_rebase_session(source, &repository, &pause, &initial)?;
     let operation_lock = lock_session(&repository)?;
     let mut session = read_rebase_session(&repository)?;
-    validate_rebase_session(&source, &repository, &pause, &session)?;
+    validate_rebase_session(source, &repository, &pause, &session)?;
     if matches!(session.phase, SessionPhase::Complete { .. }) {
         return Err(rebase_error(REBASE_EXECUTE_STEP, PUBLISHING_DETAIL));
     }
+    let registration = recovery_directory(source)?.join(registration_name(&path)?);
+    if path_is_missing(&registration)? {
+        register_recovery(source, &path)?;
+    }
+    read_recovery_registration(source, &registration)?;
     session.aborted = true;
     write_rebase_session(&repository, &session)?;
     let execution = paused_execution(&repository, &path, &session)?;
@@ -1199,6 +1266,12 @@ fn validate_sequencer_in_root(sequencer_path: &Path, root: &Path) -> Result<Path
     if !name.starts_with(SEQUENCER_DIRECTORY_PREFIX) {
         return Err(invalid_sequencer_path());
     }
+    let git_directory = sequencer_path.join(SEQUENCER_GIT_DIRECTORY);
+    let git_metadata =
+        fs::symlink_metadata(&git_directory).map_err(|_| invalid_sequencer_path())?;
+    if !git_metadata.is_dir() || git_metadata.file_type().is_symlink() {
+        return Err(invalid_sequencer_path());
+    }
     let marker_path = sequencer_path.join(PRIVATE_SEQUENCER_MARKER_FILE);
     let marker_metadata =
         fs::symlink_metadata(&marker_path).map_err(|_| invalid_sequencer_path())?;
@@ -1213,13 +1286,7 @@ fn validate_sequencer_in_root(sequencer_path: &Path, root: &Path) -> Result<Path
         return Err(invalid_sequencer_path());
     }
     let repository = Repository::open(&sequencer_path).map_err(|_| invalid_sequencer_path())?;
-    let git_directory = sequencer_path.join(".git");
-    let git_metadata =
-        fs::symlink_metadata(&git_directory).map_err(|_| invalid_sequencer_path())?;
-    if !git_metadata.is_dir()
-        || git_metadata.file_type().is_symlink()
-        || canonical_repository_path(&repository)? != git_directory
-    {
+    if canonical_repository_path(&repository)? != git_directory {
         return Err(invalid_sequencer_path());
     }
     let workdir = repository.workdir().ok_or_else(invalid_sequencer_path)?;

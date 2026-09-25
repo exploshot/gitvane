@@ -1,8 +1,11 @@
 # Retained rebase recovery
 
 GitVane registers retained sequencers under the repository's Git directory. A
-sequencer in that directory without a journal entry is registered when GitVane
-lists recoveries or starts a rebase. The recovery list then shows its state.
+sequencer in that directory without a journal entry appears in the recovery
+list without changing the repository. Starting a rebase registers marked
+sequencers. A directory without a marker appears as `AbandonedIncomplete`;
+it does not block new rebases and can be removed with
+`cleanup_rebase_session` using its listed sequencer path.
 
 If the list reports `SessionUnreadable`, the sequencer state file is damaged.
 Keep a copy of the listed sequencer directory and registration file before

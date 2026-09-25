@@ -3,10 +3,10 @@ use crate::RebaseRecovery;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub enum RebaseRecoveryUnavailableReason {
+    AbandonedIncomplete,
     RegistrationInvalid,
     SessionUnreadable,
     SessionForeign,
-    SessionLocked,
     SessionNotPaused,
 }
 

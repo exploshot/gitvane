@@ -827,13 +827,31 @@ pub(super) fn delete(
     let gate = HookGate::new(repo)?;
     let warning = gate.configure(repo, &mut command)?;
     command.arg(PUSH).arg(NO_FOLLOW_TAGS_FLAG).arg(PROGRESS_FLAG);
-    if let Some(expected) = expected_oid {
-        command.arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}{REFSPEC_SEPARATOR}{expected}"));
-    }
+    command.arg(format!("{FORCE_WITH_LEASE_FLAG}{branch_ref}{REFSPEC_SEPARATOR}{deleted_oid}"));
     command.arg(ARGUMENT_END).arg(remote_name).arg(format!("{REFSPEC_SEPARATOR}{branch_ref}"));
-    run_push(&gate, &mut command, interactive, true, checkpoint).map_err(|error| {
-        classify_push_error(error, url, remote_name, branch_name, branch_ref, deleted_oid, observed)
-    })?;
+    if let Err(error) = run_push(&gate, &mut command, interactive, true, checkpoint) {
+        if matches!(&error, Error::Git { .. } | Error::RemoteTransport { .. }) {
+            let current_oid =
+                advertised(repo, repo_path, remote_name, url, branch_ref, interactive, &policy)?;
+            if current_oid != Some(deleted_oid) {
+                return Err(Error::RemoteBranchDeleteRefused {
+                    remote_name: remote_name.to_owned(),
+                    branch_name: branch_name.to_owned(),
+                    expected_remote_oid: deleted_oid.to_string(),
+                    advertised_remote_oid: current_oid.map(|oid| oid.to_string()),
+                });
+            }
+        }
+        return Err(classify_push_error(
+            error,
+            url,
+            remote_name,
+            branch_name,
+            branch_ref,
+            deleted_oid,
+            observed,
+        ));
+    }
     Ok(DeleteRemoteBranchOutcome {
         remote_name: remote_name.to_owned(),
         branch_name: branch_name.to_owned(),

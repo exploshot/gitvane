@@ -421,6 +421,7 @@ pub struct DiffFileSummary {
 pub enum DiffFileStats {
     Ready { path: String, additions: u32, deletions: u32, binary: bool },
     Unavailable { path: String, reason: String },
+    Truncated { shown: u32, total: u32 },
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

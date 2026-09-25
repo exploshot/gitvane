@@ -84,8 +84,8 @@ fn reset_refuses_an_unknown_revision_before_moving_the_branch() {
     let branch = current_branch(&fixture);
     let (exit, reply) =
         json_in(&fixture.path, ["reset", &branch, UNKNOWN_REVISION, "--mode", "hard"]);
-    assert_eq!(exit, 2);
-    common::assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(exit, 3);
+    common::assert_failure(&reply, "revision_not_found", "not_found");
     assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
 }
@@ -147,8 +147,8 @@ fn revert_refuses_an_unknown_revision_before_creating_a_commit() {
     let fixture = repository();
     configure_identity(&fixture.repo);
     let (exit, reply) = json_in(&fixture.path, ["revert", UNKNOWN_REVISION]);
-    assert_eq!(exit, 2);
-    common::assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(exit, 3);
+    common::assert_failure(&reply, "revision_not_found", "not_found");
     assert!(reply["message"].as_str().unwrap().contains(UNKNOWN_REVISION));
     assert_eq!(fixture.repo.head().unwrap().target(), Some(fixture.head));
 }

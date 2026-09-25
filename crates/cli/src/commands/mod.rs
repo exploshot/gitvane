@@ -14,6 +14,7 @@ pub mod reset;
 pub mod review;
 pub mod revision;
 pub mod schema;
+pub mod show;
 pub mod stack;
 pub mod stage;
 pub mod stash;
@@ -35,12 +36,13 @@ const LOG_ABOUT: &str = "Show the commit graph as a page";
 const GRAPH_ABOUT: &str = "Show the commit graph with ASCII lanes";
 const LOG_LIMIT_HELP: &str = "Maximum number of commits in this page";
 const LOG_CURSOR_HELP: &str = "Continue a previous page (SNAPSHOT:POSITION); same process only";
-const LOG_REF_HELP: &str = "A fully-qualified ref to start from, or '^ref' to hide it";
+const LOG_REF_HELP: &str = "A revision to start from, or '^revision' to hide it";
+const SHOW_ABOUT: &str = "Show a commit and its first-parent diff";
 const DIFF_ABOUT: &str = "Show a diff";
 const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
 const DIFF_COMMIT_HELP: &str = "Diff the working tree against this commit";
 const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
-const DIFF_STAT_HELP: &str = "Show added and deleted line counts for the given paths (1 to 32)";
+const DIFF_STAT_HELP: &str = "Show line counts for a whole range or 1 to 32 explicit paths";
 const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
 const DIFF_PATH_HELP: &str = "Limit the diff to this path";
 const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
@@ -110,6 +112,11 @@ pub enum Command {
         cursor: Option<GraphCursor>,
         #[arg(value_name = "REF", help = LOG_REF_HELP)]
         refs: Vec<String>,
+    },
+    #[command(about = SHOW_ABOUT)]
+    Show {
+        #[arg(value_parser = crate::parse_text)]
+        revision: String,
     },
     #[command(about = GRAPH_ABOUT)]
     Graph,
@@ -290,6 +297,7 @@ async fn dispatch(
         Command::Status => status::run(target).await,
         Command::Worktree { command } => worktree::run(command, target, placement).await,
         Command::Log { limit, cursor, refs } => log::run(target, limit, cursor, refs).await,
+        Command::Show { revision } => show::run(target, &revision).await,
         Command::Graph => graph::run(target).await,
         Command::Diff { staged, commit, range, hunks: true, paths, .. } => {
             diff::hunks(target, staged, commit, range, paths).await

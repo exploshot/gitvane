@@ -4,6 +4,7 @@ use common::{commit_all, write_file};
 use git2::Repository;
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffFileStatus, DiffTarget};
+use std::cell::Cell;
 
 const CHANGED_FILE_COUNT: usize = 851;
 const FILE_BODY_BYTES: usize = 48 * 1024;
@@ -136,4 +137,73 @@ fn count_batches_reject_empty_duplicate_and_oversized_requests() {
             Err(Error::Validation { .. })
         ));
     }
+}
+
+#[test]
+fn whole_range_stats_report_truncation_and_honor_cancellation() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.invalid").unwrap();
+    let empty_tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+    let old = repo.commit(Some("HEAD"), &signature, &signature, "old", &empty_tree, &[]).unwrap();
+    let blob = repo.blob(b"line\n").unwrap();
+    let mut builder = repo.treebuilder(None).unwrap();
+    for index in 0..=git_engine::MAX_REVIEW_DIFF_FILES {
+        builder.insert(format!("file-{index:04}.txt"), blob, 0o100644).unwrap();
+    }
+    let new_tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let parent = repo.find_commit(old).unwrap();
+    let new =
+        repo.commit(Some("HEAD"), &signature, &signature, "new", &new_tree, &[&parent]).unwrap();
+    let expected =
+        repo.diff_tree_to_tree(Some(&empty_tree), Some(&new_tree), None).unwrap().deltas().len();
+    assert_eq!(expected, git_engine::MAX_REVIEW_DIFF_FILES + 1);
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let path = directory.path().to_str().unwrap();
+    let stats = git_engine::get_diff_file_stats(path, &target, &[]).unwrap();
+    assert_eq!(stats.len(), expected);
+    assert!(matches!(
+        stats.last(),
+        Some(DiffFileStats::Truncated { shown, total })
+            if *shown as usize == git_engine::MAX_REVIEW_DIFF_FILES && *total as usize == expected
+    ));
+    assert!(stats[..git_engine::MAX_REVIEW_DIFF_FILES]
+        .iter()
+        .all(|entry| matches!(entry, DiffFileStats::Ready { .. })));
+
+    let checks = Cell::new(0usize);
+    let cancelled = git_engine::get_diff_file_stats_with_checkpoint(path, &target, &[], &|| {
+        checks.set(checks.get() + 1);
+        if checks.get() == 3 {
+            Err(Error::Validation { reason: "cancelled".into() })
+        } else {
+            Ok(())
+        }
+    });
+    assert!(matches!(cancelled, Err(Error::Validation { .. })));
+    assert_eq!(checks.get(), 3);
+}
+
+#[test]
+fn whole_range_stats_stop_before_loading_a_blob_over_the_byte_budget() {
+    let directory = tempfile::tempdir().unwrap();
+    let repo = Repository::init(directory.path()).unwrap();
+    let signature = git2::Signature::now("Test", "test@example.invalid").unwrap();
+    let empty_tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
+    let old = repo.commit(Some("HEAD"), &signature, &signature, "old", &empty_tree, &[]).unwrap();
+    let body = vec![b'x'; git_engine::MAX_REVIEW_DIFF_PATCH_BYTES + 1];
+    let blob = repo.blob(&body).unwrap();
+    let mut builder = repo.treebuilder(None).unwrap();
+    builder.insert("large.txt", blob, 0o100644).unwrap();
+    let new_tree = repo.find_tree(builder.write().unwrap()).unwrap();
+    let parent = repo.find_commit(old).unwrap();
+    let new =
+        repo.commit(Some("HEAD"), &signature, &signature, "new", &new_tree, &[&parent]).unwrap();
+    let expected =
+        repo.diff_tree_to_tree(Some(&empty_tree), Some(&new_tree), None).unwrap().deltas().len();
+    assert_eq!(expected, 1);
+    let target = DiffTarget::TreeToTree { old_sha: old.to_string(), new_sha: new.to_string() };
+    let stats =
+        git_engine::get_diff_file_stats(directory.path().to_str().unwrap(), &target, &[]).unwrap();
+    assert!(matches!(stats.as_slice(), [DiffFileStats::Truncated { shown: 0, total: 1 }]));
 }

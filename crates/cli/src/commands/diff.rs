@@ -1,3 +1,4 @@
+use crate::commands::revision::resolve_revision;
 use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
@@ -9,6 +10,7 @@ use workspace_runtime::reads::{ReadOperation, ReadResult};
 
 const COMMAND: &str = "diff";
 const RANGE_SEPARATOR: &str = "..";
+const THREE_DOT_SEPARATOR: &str = "...";
 const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
 const NAME_ONLY_WITH_PATHS: &str = "--name-only does not accept an explicit path filter";
 const MULTIPLE_PATHS_UNSUPPORTED: &str =
@@ -31,6 +33,13 @@ pub fn parse_range(value: &str) -> Result<DiffRange, Error> {
     let (old, new) = value
         .split_once(RANGE_SEPARATOR)
         .ok_or_else(|| Error::Validation { reason: MALFORMED_RANGE.to_owned() })?;
+    if old.is_empty()
+        || new.is_empty()
+        || value.contains(THREE_DOT_SEPARATOR)
+        || new.contains(RANGE_SEPARATOR)
+    {
+        return Err(Error::Validation { reason: MALFORMED_RANGE.to_owned() });
+    }
     Ok(DiffRange { old: crate::parse_text(old)?, new: crate::parse_text(new)? })
 }
 
@@ -43,7 +52,7 @@ pub async fn run(
     name_only: bool,
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
-    let diff_target = target_selector(staged, commit, range);
+    let diff_target = target_selector(target, staged, commit, range).await?;
     if stat {
         return stats(target, diff_target, paths).await;
     }
@@ -70,7 +79,7 @@ pub async fn hunks(
     range: Option<DiffRange>,
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
-    let diff_target = target_selector(staged, commit, range);
+    let diff_target = target_selector(target, staged, commit, range).await?;
     let mut requested = paths.into_iter();
     let files = match (requested.next(), requested.next()) {
         (None, _) => match target.read(ReadOperation::Diff { target: diff_target }).await? {
@@ -92,17 +101,25 @@ pub async fn hunks(
     Output::new(COMMAND, &HunkListing { operation: HUNKS_OPERATION, data: entries }, text)
 }
 
-fn target_selector(staged: bool, commit: Option<String>, range: Option<DiffRange>) -> DiffTarget {
+async fn target_selector(
+    target: &Target,
+    staged: bool,
+    commit: Option<String>,
+    range: Option<DiffRange>,
+) -> Result<DiffTarget, Failure> {
     if staged {
-        return DiffTarget::IndexToHead;
+        return Ok(DiffTarget::IndexToHead);
     }
-    if let Some(sha) = commit {
-        return DiffTarget::TreeToWorkdir { sha };
+    if let Some(revision) = commit {
+        let sha = resolve_revision(target, COMMAND, &revision).await?;
+        return Ok(DiffTarget::TreeToWorkdir { sha });
     }
     if let Some(range) = range {
-        return DiffTarget::TreeToTree { old_sha: range.old, new_sha: range.new };
+        let old_sha = resolve_revision(target, COMMAND, &range.old).await?;
+        let new_sha = resolve_revision(target, COMMAND, &range.new).await?;
+        return Ok(DiffTarget::TreeToTree { old_sha, new_sha });
     }
-    DiffTarget::WorkdirToIndex
+    Ok(DiffTarget::WorkdirToIndex)
 }
 
 async fn full(target: &Target, diff_target: DiffTarget) -> Result<Output, Failure> {

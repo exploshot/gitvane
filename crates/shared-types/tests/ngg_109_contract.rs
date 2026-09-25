@@ -550,6 +550,11 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["kind", "path", "reason"]
     );
     check!(
+        DiffFileStats,
+        DiffFileStats::Truncated { shown: 2000, total: 2001 },
+        ["kind", "shown", "total"]
+    );
+    check!(
         DiffContext,
         DiffContext {
             id: "ctx-1".into(),

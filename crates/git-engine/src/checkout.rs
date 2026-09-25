@@ -40,10 +40,7 @@ pub fn checkout_branch(
         && !repo.head_detached().map_err(|err| git_err(CHECKOUT, err))?
     {
         let head = repo.head().map_err(|err| git_err(CHECKOUT, err))?;
-        let branch_name = head
-            .shorthand()
-            .ok_or_else(|| Error::Validation { reason: INVALID_BRANCH.into() })?
-            .to_owned();
+        let branch_name = head.shorthand().map_err(|err| git_err(CHECKOUT, err))?.to_owned();
         let commit = head.peel_to_commit().map_err(|err| git_err(CHECKOUT, err))?;
         return Ok(CheckoutOutcome {
             head_oid: Some(commit.id().to_string()),

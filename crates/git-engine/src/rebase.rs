@@ -311,8 +311,8 @@ pub(crate) fn execute_rebase_with_reflog(
 
 pub fn continue_rebase_plan(repo_path: &str, pause: RebasePause) -> Result<RebaseExecution, Error> {
     let source = open_repository(repo_path)?;
-    let registration_lock = lock_session(source)?;
-    let result = continue_registered(source, pause);
+    let registration_lock = lock_session(&source)?;
+    let result = continue_registered(&source, pause);
     release_session(result, registration_lock)
 }
 

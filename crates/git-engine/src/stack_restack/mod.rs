@@ -301,7 +301,7 @@ pub fn continue_restack<J: StackOperationJournal + ?Sized>(
     if let Some(completed) = recover_completion(context, validated, operation, journal)? {
         return Ok(completed);
     }
-    let mut session = Session::resume(context, validated, operation, journal, Resumption::Advance)?;
+    let session = Session::resume(context, validated, operation, journal, Resumption::Advance)?;
     let PausedNode { line, reason } = session.paused_node(branch_name)?;
     if reason == StackPauseReason::Cancelled {
         return session.advance(&line, Target::Replay);

@@ -431,9 +431,9 @@ fn finish_session(
         other => other,
     })?;
     if execution.pause.is_none() {
+        remove_recovery_registration(source, path)?;
         fs::remove_dir_all(path)
             .map_err(|err| rebase_error(REBASE_EXECUTE_STEP, err.to_string()))?;
-        remove_recovery_registration(source, path)?;
     }
     Ok(execution)
 }
@@ -473,12 +473,12 @@ pub fn cleanup_rebase_session(repo_path: &str, pause: RebasePause) -> Result<(),
     let session = read_rebase_session(&repository)?;
     validate_rebase_session(&source, &repository, &pause, &session)?;
     validate_sequencer_path(&source, &pause.sequencer_path)?;
+    remove_recovery_registration(&source, &path)?;
     remove_recovery_refs(&source, &repository)?;
     drop(repository);
     fs::remove_dir_all(&path)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-    operation_lock.release()?;
-    remove_recovery_registration(&source, &path)
+    operation_lock.release()
 }
 
 pub fn list_rebase_recoveries(repo_path: &str) -> Result<RebaseRecoveryListing, Error> {
@@ -529,14 +529,16 @@ fn ensure_no_active_rebase_in(source: &Repository) -> Result<(), Error> {
                     Err((_, _)) => return Err(Error::RebaseInProgress),
                 }
             }
-            RecoveryRecord::Invalid { path, .. }
-                if path.file_name().is_some_and(|name| {
-                    name.as_encoded_bytes().starts_with(JOURNAL_TEMP_PREFIX.as_bytes())
-                }) => {}
+            RecoveryRecord::Invalid { path, .. } if is_pending_registration(&path) => {}
             RecoveryRecord::Invalid { .. } => return Err(Error::RebaseInProgress),
         }
     }
     Ok(())
+}
+
+fn is_pending_registration(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(JOURNAL_TEMP_PREFIX.as_bytes()))
 }
 
 // NGG-194: non-UTF-8 identities are display-only, lossless hex bytes.
@@ -709,14 +711,18 @@ fn recovery_registrations(source: &Repository) -> Result<Vec<RecoveryRecord>, Er
         Ok(_) => validate_recovery_directory(&directory)?,
     }
     let mut registrations = Vec::new();
+    let mut registration_count = 0;
     let entries = fs::read_dir(&directory)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-    for (index, entry) in entries.enumerate() {
-        if index >= MAX_RECOVERY_SESSIONS {
-            return Err(rebase_error(REBASE_EXECUTE_STEP, RECOVERY_LIMIT_DETAIL));
-        }
+    for entry in entries {
         let entry = entry.map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
         let path = entry.path();
+        if !is_pending_registration(&path) {
+            if registration_count >= MAX_RECOVERY_SESSIONS {
+                return Err(rebase_error(REBASE_EXECUTE_STEP, RECOVERY_LIMIT_DETAIL));
+            }
+            registration_count += 1;
+        }
         let record = match read_recovery_registration(source, &path) {
             Ok(registration) => RecoveryRecord::Valid { path, registration },
             Err(error) => RecoveryRecord::Invalid { path, error },
@@ -739,7 +745,16 @@ fn register_recovery(source: &Repository, path: &Path) -> Result<(), Error> {
     if existing.iter().any(|entry| matches!(entry, RecoveryRecord::Valid { registration, .. } if Path::new(&registration.sequencer_path) == path)) {
         return Ok(());
     }
-    if existing.len() >= MAX_RECOVERY_SESSIONS {
+    if existing
+        .iter()
+        .filter(|record| match record {
+            RecoveryRecord::Valid { path, .. } | RecoveryRecord::Invalid { path, .. } => {
+                !is_pending_registration(path)
+            }
+        })
+        .count()
+        >= MAX_RECOVERY_SESSIONS
+    {
         return Err(rebase_error(REBASE_EXECUTE_STEP, RECOVERY_LIMIT_DETAIL));
     }
     let directory = recovery_directory(source)?;
@@ -861,12 +876,9 @@ fn lock_session(repository: &Repository) -> Result<SessionOperationLock, Error> 
         .truncate(false)
         .open(path)
         .map_err(|error| rebase_error(REBASE_EXECUTE_STEP, error.to_string()))?;
-    file.try_lock().map_err(|error| {
-        if error.kind() == std::io::ErrorKind::WouldBlock {
-            Error::RebaseInProgress
-        } else {
-            rebase_error(REBASE_EXECUTE_STEP, error.to_string())
-        }
+    file.try_lock().map_err(|error| match error {
+        fs::TryLockError::WouldBlock => Error::RebaseInProgress,
+        fs::TryLockError::Error(error) => rebase_error(REBASE_EXECUTE_STEP, error.to_string()),
     })?;
     Ok(SessionOperationLock { file, released: false })
 }

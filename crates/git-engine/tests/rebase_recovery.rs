@@ -13,6 +13,7 @@ const FILE: &str = "file.txt";
 const SESSION: &str = ".git/ngg-rebase-session.json";
 const JOURNAL: &str = "ngg-rebase-recoveries";
 const OPERATION_LOCK: &str = ".git/ngg-rebase-operation.lock";
+const RECOVERY_LIMIT: usize = 64;
 
 struct Fixture {
     directory: tempfile::TempDir,
@@ -251,6 +252,25 @@ fn interrupted_pending_registration_does_not_block_start() {
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
     assert_eq!(recovery_entries(fixture.path()).len(), 2);
     assert_eq!(fs::read(pending).unwrap(), b"partial");
+}
+
+#[test]
+fn pending_registrations_do_not_exhaust_the_recovery_limit() {
+    let fixture = Fixture::new();
+    let journal = fixture.repository.path().join(JOURNAL);
+    fs::create_dir(&journal).unwrap();
+    for index in 0..RECOVERY_LIMIT {
+        fs::write(journal.join(format!(".pending-{index}")), b"partial").unwrap();
+    }
+    assert_eq!(recovery_entries(fixture.path()).len(), RECOVERY_LIMIT);
+    let mut plan = fixture.plan.clone();
+    plan.steps[0].action = RebaseAction::Edit;
+    let execution = git_engine::execute_rebase_plan(fixture.path(), plan).unwrap();
+    let pause = execution.pause.unwrap();
+    fixture.retained.borrow_mut().push(PathBuf::from(&pause.sequencer_path));
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
+    assert_eq!(recovery_entries(fixture.path()).len(), RECOVERY_LIMIT + 1);
+    assert_eq!(fs::read(journal.join(".pending-0")).unwrap(), b"partial");
 }
 
 #[test]

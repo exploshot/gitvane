@@ -59,6 +59,9 @@ GATE_SIZING_ARGS = $(if $(GATE_CARGO_JOBS),--cargo-jobs="$(GATE_CARGO_JOBS)",) $
 ifneq ($(findstring __INVALID_DAGGER_VAR__,$(DAGGER_ENGINE) $(DAGGER_DOCKER_HOST) $(GATE_CARGO_JOBS) $(GATE_LANES)),)
 $(error Invalid .env.dagger assignment)
 endif
+ifneq ($(filter-out 0 1,$(VERIFY_REPORT_ALL)),)
+$(error VERIFY_REPORT_ALL must be 0 or 1)
+endif
 
 .PHONY: fmt lint test test-fe verify-fast verify generate-types check-ipc-bindings capture-ipc-bindings-contract generate-lockfile generate-web-lockfile generate-cargo-lockfile lint-musl typecheck lint-fe gate-lock-acquire gate-lock-release test-repository-leases
 
@@ -323,7 +326,6 @@ verify-fast: gate-lock-acquire
 
 verify: gate-lock-acquire
 	@trap 'python3 tools/ci/gate.py release --lock "$(GATE_LOCK)" --token "$$GATE_LOCK_TOKEN"' EXIT; \
-	case "$(VERIFY_REPORT_ALL)" in 0|1) ;; *) echo "VERIFY_REPORT_ALL must be 0 or 1" >&2; exit 2;; esac; \
 	rm -f .gate.log .gate.sha; \
 	python3 tools/ci/gate.py preflight --engine "$(DAGGER_ENGINE)" --docker-host "$(DAGGER_DOCKER_HOST)" --log .gate.log || exit 1; \
 	if [ -n "$$(git status --porcelain)" ]; then \

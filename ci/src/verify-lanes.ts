@@ -73,12 +73,8 @@ export function verifyLanes(
           active -= 1
           output.set(name, `[${name}] FAILED\n${failureDetail(cause)}`)
           pending.delete(name)
-          if (!failed && !reportAll) {
-            failed = true
-            failureTimer = setTimeout(() => finish('INCOMPLETE'), failureDrainMs)
-          } else {
-            failed = true
-          }
+          if (!failed && !reportAll) failureTimer = setTimeout(() => finish('INCOMPLETE'), failureDrainMs)
+          failed = true
           if (reportAll) {
             if (pending.size === 0) finish('INCOMPLETE')
             else schedule()

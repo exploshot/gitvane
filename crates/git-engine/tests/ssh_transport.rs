@@ -29,7 +29,7 @@ use git_engine::{
 use shared_types::PushWarning;
 
 const REMOTE_URL: &str = "git@example.test:repository.git";
-const ENV_KEYS: [&str; 25] = [
+const ENV_KEYS: [&str; 31] = [
     "PATH",
     "HOME",
     "GIT_CONFIG_GLOBAL",
@@ -55,6 +55,12 @@ const ENV_KEYS: [&str; 25] = [
     "GIT_CONFIG_KEY_0",
     "GIT_CONFIG_VALUE_0",
     "GIT_PREFIX",
+    "GIT_CONFIG",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
 ];
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
@@ -289,7 +295,7 @@ fn ssh_child_does_not_inherit_repository_config_environment() {
     let wrapper = script(
         &temp.path().join("inspect-ssh-env"),
         &format!(
-            "#!/bin/sh\nif [ -n \"${{GIT_CONFIG_PARAMETERS+x}}${{GIT_CONFIG_COUNT+x}}${{GIT_PREFIX+x}}\" ]; then printf leaked > '{}'; exit 1; fi\ncase \"$*\" in *git-upload-pack*) exec git-upload-pack '{}' ;; esac\nexit 1\n",
+            "#!/bin/sh\nif [ -n \"${{GIT_CONFIG_PARAMETERS+x}}${{GIT_CONFIG_COUNT+x}}${{GIT_PREFIX+x}}${{GIT_CONFIG+x}}${{GIT_IMPLICIT_WORK_TREE+x}}${{GIT_GRAFT_FILE+x}}${{GIT_NO_REPLACE_OBJECTS+x}}${{GIT_REPLACE_REF_BASE+x}}${{GIT_SHALLOW_FILE+x}}\" ]; then printf leaked > '{}'; exit 1; fi\ncase \"$*\" in *git-upload-pack*) exec git-upload-pack '{}' ;; esac\nexit 1\n",
             leaked.display(),
             fixture.remote.path().display(),
         ),
@@ -300,6 +306,16 @@ fn ssh_child_does_not_inherit_repository_config_environment() {
     std::env::set_var("GIT_CONFIG_KEY_0", "user.email");
     std::env::set_var("GIT_CONFIG_VALUE_0", "leak@example.test");
     std::env::set_var("GIT_PREFIX", "wrong-prefix");
+    let empty_config = temp.path().join("empty.gitconfig");
+    std::fs::write(&empty_config, "").unwrap();
+    std::env::set_var("GIT_CONFIG", &empty_config);
+    std::env::set_var("GIT_IMPLICIT_WORK_TREE", "1");
+    std::env::set_var("GIT_GRAFT_FILE", temp.path().join("absent-grafts"));
+    std::env::set_var("GIT_NO_REPLACE_OBJECTS", "1");
+    std::env::set_var("GIT_REPLACE_REF_BASE", "refs/replace/");
+    let shallow = temp.path().join("invalid-shallow");
+    std::fs::write(&shallow, "not-an-object-id\n").unwrap();
+    std::env::set_var("GIT_SHALLOW_FILE", &shallow);
     fixture.advance_remote();
     assert!(fetch_remote(fixture_path(&fixture), &request(), &NoCredential).is_ok());
     assert!(!leaked.exists());
@@ -571,6 +587,85 @@ fn user_hook_stderr_cannot_report_an_authentication_failure() {
     );
     assert!(matches!(result, Err(Error::Validation { reason }) if reason.contains("pre-push")));
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn user_hook_stdout_cannot_report_an_authentication_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-hook-stdout");
+    local_transport(&fixture);
+    let hangup = script(
+        &temp.path().join("hangup-ssh"),
+        &format!(
+            "#!/bin/sh\ncase \"$*\" in\n *git-upload-pack*) exec git-upload-pack '{}' ;;\n *git-receive-pack*) git-receive-pack '{}' < /dev/null; exit 0 ;;\nesac\nexit 1\n",
+            fixture.remote.path().display(),
+            fixture.remote.path().display(),
+        ),
+    );
+    std::env::set_var("GIT_SSH_COMMAND", &hangup);
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    let hooks = temp.path().join("hooks");
+    std::fs::create_dir(&hooks).unwrap();
+    fixture.local.config().unwrap().set_str("core.hooksPath", hooks.to_str().unwrap()).unwrap();
+    let ran = temp.path().join("hook-ran");
+    script(
+        &hooks.join("pre-push"),
+        &format!(
+            "#!/bin/sh\nprintf ran > '{}'\nprintf 'permission denied\\n'\nexit 0\n",
+            ran.display()
+        ),
+    );
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+    );
+    assert!(ran.exists());
+    assert!(matches!(result, Err(Error::RemoteTransport { .. })));
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+}
+
+#[test]
+fn inaccessible_stale_hook_gate_is_a_typed_refusal() {
+    if unsafe { libc::geteuid() } == 0 {
+        return;
+    }
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-inaccessible-hook-gate");
+    local_transport(&fixture);
+    let stale =
+        fixture.local.commondir().join(format!("gitvane-hook-{}-sealed", std::process::id()));
+    std::fs::create_dir(&stale).unwrap();
+    let lock = stale.join("owner.lock");
+    std::fs::write(&lock, "").unwrap();
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let old = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    advance_local(&fixture);
+    let result = push_branch_with_checkpoint(
+        fixture_path(&fixture),
+        &PushRequest {
+            remote_name: "origin".to_owned(),
+            branch_name: "main".to_owned(),
+            force: false,
+        },
+        &NoCredential,
+        &|_| Ok(()),
+    );
+    assert!(matches!(
+        result,
+        Err(Error::RemoteTransport { reason }) if reason.contains("not accessible")
+    ));
+    assert!(stale.exists());
+    assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), old);
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
 
 #[test]
@@ -938,6 +1033,49 @@ fn missing_configured_identity_does_not_block_ssh_fallback() {
             invoked.display(),
         ),
     );
+    std::env::set_var("SSH_AUTH_SOCK", temp.path().join("agent.sock"));
+    assert!(fetch(&repo).is_err());
+    assert_eq!(std::fs::read_to_string(&invoked).unwrap(), "invoked");
+}
+
+#[test]
+fn unusable_configured_identity_is_skipped_for_the_next_key() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let repo = repository(temp.path());
+    let directory = temp.path().join("directory-identity");
+    std::fs::create_dir(&directory).unwrap();
+    let unreadable = temp.path().join("unreadable-identity");
+    std::fs::write(&unreadable, "fixture").unwrap();
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let usable = temp.path().join("usable-identity");
+    std::fs::write(&usable, "fixture").unwrap();
+    let listed = temp.path().join("listed-identities");
+    let invoked = temp.path().join("invoked");
+    script(
+        &temp.path().join("ssh"),
+        &format!("#!/bin/sh\ncase \"$*\" in *'-F /dev/null'*) printf 'hostname example.test\\nuser git\\nport 22\\nidentityfile /default-key\\n'; exit 0 ;; *'-G'*) cat '{}'; exit 0 ;; esac\nprintf invoked >> '{}'\nexit 1\n", listed.display(), invoked.display()),
+    );
+    let listing = |paths: &[&Path]| {
+        let identities: String =
+            paths.iter().map(|path| format!("identityfile {}\n", path.display())).collect();
+        std::fs::write(&listed, format!("hostname example.test\nuser git\nport 22\n{identities}"))
+            .unwrap();
+    };
+    listing(&[directory.as_path(), unreadable.as_path(), usable.as_path()]);
+    assert!(fetch(&repo).is_err());
+    assert_eq!(std::fs::read_to_string(&invoked).unwrap(), "invoked");
+    std::fs::remove_file(&invoked).unwrap();
+    listing(&[directory.as_path()]);
+    assert!(matches!(fetch(&repo), Err(Error::RemoteTransport { .. })));
+    assert!(!invoked.exists());
+    if unsafe { libc::geteuid() } != 0 {
+        listing(&[unreadable.as_path()]);
+        assert!(matches!(fetch(&repo), Err(Error::RemoteTransport { .. })));
+        assert!(!invoked.exists());
+    }
+    std::env::set_var("SSH_AUTH_SOCK", temp.path().join("agent.sock"));
+    listing(&[directory.as_path()]);
     assert!(fetch(&repo).is_err());
     assert_eq!(std::fs::read_to_string(&invoked).unwrap(), "invoked");
 }

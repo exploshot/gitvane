@@ -14,7 +14,9 @@ const REMOTE_URL: &str = "https://example.test/repository.git";
 const SECRET: &str = "helper-secret-never-print";
 const PASSWORD_EXPIRY_GIT_VERSION: (u32, u32) = (2, 40);
 const OAUTH_REFRESH_TOKEN_GIT_VERSION: (u32, u32) = (2, 41);
-const TEST_ENV_KEYS: [&str; 7] = [
+const SSH_URL_WITHOUT_USER: &str = "ssh://git.corp.test/repository.git";
+const TEST_ENV_KEYS: [&str; 8] = [
+    "PATH",
     "GIT_CONFIG_GLOBAL",
     "GIT_CONFIG_SYSTEM",
     "GIT_CONFIG_NOSYSTEM",
@@ -548,5 +550,63 @@ fn ssh_callback_supplies_agent_for_libgit2_paths() {
     assert!(matches!(
         source.credential(&request),
         Ok(GitCredential::SshAgent { username }) if username == "git"
+    ));
+}
+
+fn ssh_request_without_user(agent: bool) -> CredentialRequest {
+    CredentialRequest::for_remote_url(
+        SSH_URL_WITHOUT_USER,
+        None,
+        AllowedCredentialKinds {
+            default_helper: false,
+            username: !agent,
+            ssh_agent: agent,
+            user_pass_plaintext: false,
+        },
+        RemoteIntent::Fetch,
+    )
+    .unwrap()
+}
+
+#[test]
+fn ssh_url_without_user_uses_the_ssh_config_user() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = TestEnvironment::new(temp.path());
+    let bin = temp.path().join("bin");
+    std::fs::create_dir(&bin).unwrap();
+    let ssh = bin.join("ssh");
+    std::fs::write(
+        &ssh,
+        "#!/bin/sh\ncase \"$*\" in *'-G git.corp.test'*) printf 'hostname git.corp.test\\nuser configured-user\\nport 22\\n'; exit 0 ;; esac\nexit 1\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+    std::env::set_var("PATH", &bin);
+    let source = GitConfigCredentialSource::with_interaction(temp.path().to_path_buf(), false);
+    assert!(matches!(
+        source.credential(&ssh_request_without_user(true)),
+        Ok(GitCredential::SshAgent { username }) if username == "configured-user"
+    ));
+    assert!(matches!(
+        source.credential(&ssh_request_without_user(false)),
+        Ok(GitCredential::Username { username }) if username == "configured-user"
+    ));
+}
+
+#[test]
+fn ssh_url_without_user_falls_back_to_the_local_account_without_ssh() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = TestEnvironment::new(temp.path());
+    let account = std::process::Command::new("id").arg("-un").output().unwrap();
+    assert!(account.status.success());
+    let expected = String::from_utf8(account.stdout).unwrap().trim().to_owned();
+    assert!(!expected.is_empty());
+    let bin = temp.path().join("empty-bin");
+    std::fs::create_dir(&bin).unwrap();
+    std::env::set_var("PATH", &bin);
+    let source = GitConfigCredentialSource::with_interaction(temp.path().to_path_buf(), false);
+    assert!(matches!(
+        source.credential(&ssh_request_without_user(true)),
+        Ok(GitCredential::SshAgent { username }) if username == expected
     ));
 }

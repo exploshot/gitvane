@@ -27,6 +27,8 @@ use crate::{
 #[path = "ssh_transport.rs"]
 mod ssh_transport;
 
+pub use ssh_transport::ssh_login_user;
+
 const SCHEME_SEPARATOR: &str = "://";
 const FILE_SCHEME_PREFIX: &str = "file://";
 const FORCE_REFSPEC_PREFIX: &str = "+";

@@ -204,16 +204,14 @@ impl CredentialSource for GitConfigCredentialSource {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
         if request.remote().scheme() == RemoteScheme::Ssh {
             if request.allowed().ssh_agent {
-                return match request.username_from_url() {
-                    Some(username) => Ok(GitCredential::SshAgent { username: username.to_owned() }),
-                    None => Err(missing(request)),
-                };
+                return Ok(GitCredential::SshAgent {
+                    username: git_engine::ssh_login_user(request)?,
+                });
             }
             if request.allowed().username {
-                return match request.username_from_url() {
-                    Some(username) => Ok(GitCredential::Username { username: username.to_owned() }),
-                    None => Err(missing(request)),
-                };
+                return Ok(GitCredential::Username {
+                    username: git_engine::ssh_login_user(request)?,
+                });
             }
             return Err(missing(request));
         }

@@ -139,10 +139,11 @@ pub use remotes::{
     capture_remote_tracking_snapshot, delete_remote_branch, delete_remote_branch_with_checkpoint,
     fetch_missing_review_commits, fetch_remote, fetch_remote_with_checkpoint,
     list_remote_push_urls, list_remotes, missing_review_commits, push_branch,
-    push_branch_with_checkpoint, push_refspec_with_checkpoint, DeleteRemoteBranchOutcome,
-    DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision, PushOutcome,
-    PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry, RemotePushUrl, RemoteTrackingSnapshot,
-    RemoteTrackingSnapshotOutcome, ReviewCommitFetch, TransportCheckpointPhase,
+    push_branch_with_checkpoint, push_refspec_with_checkpoint, ssh_login_user,
+    DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,
+    PushOutcome, PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry, RemotePushUrl,
+    RemoteTrackingSnapshot, RemoteTrackingSnapshotOutcome, ReviewCommitFetch,
+    TransportCheckpointPhase,
 };
 pub use repository::repository_identity;
 pub use reset::{reset_branch, reset_hard_consequence};

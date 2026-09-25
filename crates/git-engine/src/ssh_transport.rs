@@ -77,17 +77,23 @@ const NO_TAGS_FLAG: &str = "--no-tags";
 const EMPTY_REFMAP_FLAG: &str = "--refmap=";
 const NO_FETCH_HEAD_FLAG: &str = "--no-write-fetch-head";
 const IDENTITY_NONE: &str = "none";
-const REPOSITORY_ENVIRONMENT: [&str; 10] = [
+const REPOSITORY_ENVIRONMENT: [&str; 16] = [
     "GIT_DIR",
     "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
     "GIT_INDEX_FILE",
     "GIT_OBJECT_DIRECTORY",
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
     "GIT_COMMON_DIR",
     "GIT_NAMESPACE",
+    "GIT_CONFIG",
     "GIT_CONFIG_PARAMETERS",
     "GIT_CONFIG_COUNT",
     "GIT_PREFIX",
+    "GIT_GRAFT_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
 ];
 const POLL_INTERVAL: Duration = Duration::from_millis(20);
 const STDERR_LIMIT: usize = 8192;
@@ -109,6 +115,9 @@ const TIMEOUT_CONFIGURATION_INVALID: &str = "SSH command timeout is invalid";
 const PASSWD_BUFFER_BYTES: usize = 16384;
 const SSH_IDENTITY_UNAVAILABLE: &str = "configured SSH identity is missing or unreadable";
 const SSH_CONFIG_UNAVAILABLE: &str = "SSH configuration could not be resolved";
+const SSH_LOCAL_USER_UNAVAILABLE: &str = "local account name could not be resolved";
+const TRANSPORT_PROGRAM_MISSING: &str = "SSH transport program was not found";
+const SSH_HOOK_GATE_INACCESSIBLE: &str = "SSH push hook checkpoint is not accessible";
 const SSH_TRANSPORT_FAILED: &str = "SSH transport command failed";
 const SSH_ADVERTISEMENT_INVALID: &str = "SSH remote advertised an invalid branch";
 const SSH_REF_SNAPSHOT_FAILED: &str = "SSH reference snapshot failed";
@@ -508,7 +517,7 @@ impl HookGate {
         }
         let hook = directory.path().join(PRE_PUSH_HOOK);
         let hook_poll_seconds = POLL_INTERVAL.as_secs_f64();
-        let script = format!("#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" 2>{SSH_EMPTY_CONFIG} || {{ : > \"${HOOK_FAILED_ENV}\"; exit 1; }}; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n");
+        let script = format!("#!/bin/sh\n: > \"${HOOK_READY_ENV}\"\nwhile [ ! -e \"${HOOK_ALLOW_ENV}\" ]; do\n  if [ -e \"${HOOK_DENY_ENV}\" ]; then exit 1; fi\n  sleep {hook_poll_seconds}\ndone\nif [ -n \"${USER_HOOK_ENV}\" ]; then \"${USER_HOOK_ENV}\" \"$@\" >{SSH_EMPTY_CONFIG} 2>&1 || {{ : > \"${HOOK_FAILED_ENV}\"; exit 1; }}; fi\n: > \"${HOOK_DONE_ENV}\"\nexit 0\n");
         std::fs::write(&hook, script).map_err(|_| hook_gate_failed())?;
         std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(HOOK_EXECUTABLE_MODE))
             .map_err(|_| hook_gate_failed())?;
@@ -605,24 +614,27 @@ fn sweep_stale_hook_gates(repo: &Repository) -> Result<(), Error> {
         {
             Ok(lock) => lock,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(hook_gate_inaccessible());
+            }
             Err(_) => return Err(hook_gate_failed()),
         };
         if !lock.metadata().map_err(|_| hook_gate_failed())?.is_file() {
             continue;
         }
         if unsafe { libc::flock(lock.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == -1 {
-            let error = std::io::Error::last_os_error();
-            if error.kind() == std::io::ErrorKind::WouldBlock
-                || error.kind() == std::io::ErrorKind::PermissionDenied
-            {
-                continue;
+            match std::io::Error::last_os_error().kind() {
+                std::io::ErrorKind::WouldBlock => continue,
+                std::io::ErrorKind::PermissionDenied => return Err(hook_gate_inaccessible()),
+                _ => return Err(hook_gate_failed()),
             }
-            return Err(hook_gate_failed());
         }
         match std::fs::remove_dir_all(entry.path()) {
             Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+                return Err(hook_gate_inaccessible());
+            }
             Err(_) => return Err(hook_gate_failed()),
         }
     }
@@ -631,6 +643,10 @@ fn sweep_stale_hook_gates(repo: &Repository) -> Result<(), Error> {
 
 fn hook_gate_failed() -> Error {
     Error::RemoteTransport { reason: SSH_HOOK_GATE_FAILED }
+}
+
+fn hook_gate_inaccessible() -> Error {
+    Error::RemoteTransport { reason: SSH_HOOK_GATE_INACCESSIBLE }
 }
 
 fn repository_directory(repo: &Repository) -> Result<&Path, Error> {
@@ -913,7 +929,12 @@ fn run(
     } else {
         command.process_group(0);
     }
-    let mut child = command.spawn().map_err(|_| transport_failed())?;
+    let mut child = command.spawn().map_err(|error| match error.kind() {
+        std::io::ErrorKind::NotFound => {
+            Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }
+        }
+        _ => transport_failed(),
+    })?;
     let foreground = if interactive {
         match TerminalForeground::new(&mut child) {
             Ok(foreground) => foreground,
@@ -1316,13 +1337,53 @@ fn prepare(repo: &Repository, url: &str) -> Result<(), Error> {
     for path in selected {
         let Some(path) = expand_identity(path, &configured, identity.host(), repository_directory)?
         else {
-            continue;
+            return Ok(());
         };
-        if path.exists() && (!path.is_file() || std::fs::File::open(path).is_err()) {
-            return Err(Error::RemoteTransport { reason: SSH_IDENTITY_UNAVAILABLE });
+        if identity_usable(&path)? {
+            return Ok(());
         }
     }
-    Ok(())
+    if agent_available() {
+        return Ok(());
+    }
+    Err(Error::RemoteTransport { reason: SSH_IDENTITY_UNAVAILABLE })
+}
+
+fn identity_usable(path: &Path) -> Result<bool, Error> {
+    let metadata = match std::fs::metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) if identity_skipped(&error) => return Ok(false),
+        Err(_) => return Err(Error::RemoteTransport { reason: SSH_IDENTITY_UNAVAILABLE }),
+    };
+    if !metadata.is_file() {
+        return Ok(false);
+    }
+    match File::open(path) {
+        Ok(_) => Ok(true),
+        Err(error) if identity_skipped(&error) => Ok(false),
+        Err(_) => Err(Error::RemoteTransport { reason: SSH_IDENTITY_UNAVAILABLE }),
+    }
+}
+
+fn identity_skipped(error: &std::io::Error) -> bool {
+    matches!(error.kind(), std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied)
+        || error.raw_os_error() == Some(libc::ENOTDIR)
+}
+
+fn agent_available() -> bool {
+    std::env::var_os(SSH_AGENT_VARIABLE).is_some_and(|socket| !socket.is_empty())
+}
+
+pub fn ssh_login_user(request: &CredentialRequest) -> Result<String, Error> {
+    if let Some(user) = request.username_from_url() {
+        return Ok(user.to_owned());
+    }
+    let (_, port) = ssh_url_options(request.url());
+    match ssh_config(request.remote().host(), None, port, None) {
+        Ok(config) => Ok(config.user),
+        Err(Error::RemoteTransport { reason: TRANSPORT_PROGRAM_MISSING }) => current_account_name(),
+        Err(error) => Err(error),
+    }
 }
 
 struct SshConfig {
@@ -1421,6 +1482,16 @@ fn expand_identity(
 }
 
 fn current_user_home() -> Result<PathBuf, Error> {
+    current_account(account_home)
+}
+
+fn current_account_name() -> Result<String, Error> {
+    current_account(account_name)
+}
+
+fn current_account<T>(
+    read: impl FnOnce(libc::c_int, *mut libc::passwd) -> Result<T, Error>,
+) -> Result<T, Error> {
     let uid = unsafe { libc::getuid() };
     let mut account = std::mem::MaybeUninit::<libc::passwd>::uninit();
     let mut result = std::ptr::null_mut();
@@ -1434,7 +1505,7 @@ fn current_user_home() -> Result<PathBuf, Error> {
             &mut result,
         )
     };
-    account_home(status, result)
+    read(status, result)
 }
 
 fn user_home(user: &str) -> Result<PathBuf, Error> {
@@ -1465,4 +1536,20 @@ fn account_home(status: libc::c_int, account: *mut libc::passwd) -> Result<PathB
     }
     let directory = unsafe { CStr::from_ptr(directory_pointer) };
     Ok(PathBuf::from(OsStr::from_bytes(directory.to_bytes())))
+}
+
+fn account_name(status: libc::c_int, account: *mut libc::passwd) -> Result<String, Error> {
+    let unavailable = || Error::RemoteTransport { reason: SSH_LOCAL_USER_UNAVAILABLE };
+    if status != 0 || account.is_null() {
+        return Err(unavailable());
+    }
+    let name_pointer = unsafe { (*account).pw_name };
+    if name_pointer.is_null() {
+        return Err(unavailable());
+    }
+    let name = unsafe { CStr::from_ptr(name_pointer) }.to_str().map_err(|_| unavailable())?;
+    if name.is_empty() {
+        return Err(unavailable());
+    }
+    Ok(name.to_owned())
 }

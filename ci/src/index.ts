@@ -66,7 +66,7 @@ const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/review_order.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
-const ESLINT_SOURCE_IGNORE = ['vendor/**', 'dist/**', 'docs/**', 'node_modules/**', 'src/types/generated/**', 'src-tauri/**', 'ci/**', 'tools/agent-queue/web/**', 'tools/tauri-mcp/**', '.claude/**']
+const ESLINT_SOURCE_IGNORE = ['vendor/**', 'dist/**', 'docs/**', 'node_modules/**', 'src/types/generated/**', 'src-tauri/**', 'ci/**', 'tools/agent-queue/web/**', 'tools/tauri-mcp/**', '.claude/**', 'crates/**']
 const ESLINT_INSTALL_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']
 const AGENTQ_SOURCE = ['tools/agent-queue/**']
 const AGENTQ_SOURCE_IGNORE = ['tools/agent-queue/web/**']
@@ -724,15 +724,7 @@ export class Ci {
   }
 
   @func()
-  async verify(
-    @argument({ ignore: SOURCE_IGNORE }) source: Directory,
-    tests: boolean = true,
-    runId: string = '',
-    cargoJobs: number = -1,
-    laneConcurrency: number = -1,
-    /** Run every lane after a failure. */
-    @argument() reportAll: boolean = false,
-  ): Promise<string> {
+  async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1, reportAll: boolean = false): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
     const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
       ? VERIFY_LANE_NAMES

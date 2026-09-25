@@ -42,8 +42,8 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertEqual(source.count("'tools/ci/resource_observation.py'"), 1)
         verify = self.method(source, 'verify')
         self.assertIn('await this.engineCapacity(source, runId)', verify)
-        self.assertIn('VERIFY_LANE_NAMES.length', verify)
-        self.assertIn('RUST_LANE_NAMES.length', verify)
+        self.assertIn('? VERIFY_LANE_NAMES', verify)
+        self.assertIn('CARGO_LANE_NAMES', verify)
         for name in ['muslClippy', 'repositoryLeaseTests', 'vitest', 'typecheck']:
             self.assertIn('cargoJobs: number = -1', self.method(source, name))
 
@@ -65,7 +65,7 @@ class ResourceSizingWiringTests(unittest.TestCase):
         rust_source = re.search(r'^const RUST_SOURCE = \[(.*?)\]$', source, re.MULTILINE)
         self.assertIsNotNone(rust_source)
         mounted = set(re.findall(r"'([^']+)'", rust_source.group(1)))
-        inputs = ['ci/src/index.ts', 'ci/src/resource-sizing.ts', 'Makefile',
+        inputs = ['ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', 'Makefile',
                   'tools/ci/tests/test_resource_sizing_wiring.py']
         checked = 0
         for path in inputs:
@@ -100,17 +100,29 @@ class ResourceSizingWiringTests(unittest.TestCase):
         self.assertIn('CARGO_NATIVE_BUILD_VOLUME_PREFIX', self.method(source, 'tauriBuild'))
         self.assertIn('CARGO_MACOS_BUILD_VOLUME_PREFIX', self.method(source, 'tauriMacosExperimentalBuild'))
         self.assertNotIn('await this.generatedTypes(source, sizing.cargoJobs).sync()', verify)
-        self.assertIn('ci_lane_time lane=${name} elapsed_s=', verify)
+        self.assertIn('laneTiming(name, started)', verify)
+        self.assertEqual(source.count('ci_lane_time lane=${name} elapsed_s='), 1)
 
-    def test_sizing_counts_all_verify_lanes_that_generate_cargo_artifacts(self):
+    def test_tauri_mcp_rust_uses_its_isolated_volume(self):
         source = SOURCE.read_text()
-        names = re.search(r'^const RUST_LANE_NAMES = \[(.*?)\] as const$', source, re.MULTILINE)
+        body = self.method(source, 'tauriMcpRust')
+        self.assertIn(
+            'this.rustToolchainContainer(source, await this.probedCargoJobs(source), CARGO_TAURI_MCP_VOLUME)',
+            body,
+        )
+
+    def test_sizing_counts_distinct_cargo_artifact_lanes_in_schedule_order(self):
+        source = SOURCE.read_text()
+        lane_source = (ROOT / 'ci/src/verify-lane-names.ts').read_text()
+        names = re.search(r'export const CARGO_LANE_NAMES = new Set<.*?>\(\[(.*?)\]\)', lane_source, re.DOTALL)
         self.assertIsNotNone(names)
         cargo_lanes = re.findall(r"'(\w+)'", names.group(1))
-        self.assertEqual(len(cargo_lanes), 5)
-        self.assertEqual(set(cargo_lanes), {'rust', 'muslClippy', 'repositoryLeaseTests', 'typecheck', 'vitest'})
+        self.assertEqual(len(cargo_lanes), 4)
+        self.assertEqual(set(cargo_lanes), {'rust', 'muslClippy', 'repositoryLeaseTests', 'typecheck'})
         for lane in ('typecheck', 'vitest'):
             body = self.method(source, lane)
             self.assertIn('this.frontendContainer(', body)
         self.assertIn('return this.rawGeneratedTypes(source, cargoJobs)', self.method(source, 'checkedGeneratedTypes'))
-        self.assertIn('RUST_LANE_NAMES.length', self.method(source, 'verify'))
+        self.assertIn('laneNames, CARGO_LANE_NAMES', self.method(source, 'verify'))
+        sizing = (ROOT / 'ci/src/resource-sizing.ts').read_text()
+        self.assertIn('laneNames.slice(0, activeLanes).filter(name => cargoLaneNames.has(name)).length', sizing)

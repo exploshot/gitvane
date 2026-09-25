@@ -1,7 +1,7 @@
 import { Container, Directory, File, type Platform, argument, dag, func, object } from '@dagger.io/dagger'
 import { failureSessionProbe, inspectFailureSessionProbe } from './failure-probe.js'
 import { AUTO_SIZING, sizeGate, type EngineCapacity } from './resource-sizing.js'
-import { VERIFY_LANE_NAMES } from './verify-lane-names.js'
+import { CARGO_LANE_NAMES, VERIFY_LANE_NAMES } from './verify-lane-names.js'
 import { verifyLanes } from './verify-lanes.js'
 
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
@@ -39,7 +39,7 @@ const CARGO_MACOS_BUILD_VOLUME_PREFIX = `${CARGO_CACHE_PREFIX}-macos-build`
 const CARGO_DEBUG_MCP_PROFILE = 'debug-mcp'
 const CARGO_RELEASE_DEFAULT_PROFILE = 'release-default'
 const CARGO_SNAPSHOT = ['python3', '/src/tools/ci/cargo_snapshot.py']
-const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'Makefile']
+const RUST_SOURCE = ['Cargo.toml', 'Cargo.lock', 'rustfmt.toml', 'rust-toolchain.toml', 'crates/**', 'src-tauri/**', 'tools/tauri-mcp/vendor/**', 'vendor/git2/**', 'vendor/libgit2-sys/**', 'tools/ci/**', 'ci/src/index.ts', 'ci/src/resource-sizing.ts', 'ci/src/verify-lane-names.ts', 'Makefile']
 const FRONTEND_SOURCE = ['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'vite.config.ts', 'tsconfig*', 'eslint*', 'postcss.config.cjs', 'tailwind.config.ts', 'src/**', 'qa/**/*.ts', 'index.html']
 const FRONTEND_TEST_SOURCE = ['src-tauri/src/**', 'src-tauri/capabilities/**', 'src-tauri/tauri*.conf.json', 'crates/shared-types/src/remote_connect.rs', 'crates/shared-types/src/remote_protocol.rs', 'crates/shared-types/src/review_order.rs', 'crates/git-engine/src/stack_restack/replay.rs', 'crates/gitvane-core/src/stack_commands.rs', 'crates/shared-errors/src/stack.rs']
 const ESLINT_SOURCE = ['**/*.js', '**/*.mjs', '**/*.cjs', '**/*.ts', '**/*.tsx', '**/*.mts', '**/*.cts', '**/*.vue']
@@ -92,7 +92,12 @@ const LANE_RUN_ID_VARIABLE = 'NGG_LANE_RUN_ID'
 const CAPACITY_PROBE_RUN_ID_VARIABLE = 'NGG_CAPACITY_PROBE_RUN_ID'
 const CAPACITY_PROBE_PATH = '/probe/resource_observation.py'
 const RESOURCE_OBSERVATION_PATH = 'tools/ci/resource_observation.py'
-const RUST_LANE_NAMES = ['rust', 'muslClippy', 'repositoryLeaseTests', 'typecheck', 'vitest'] as const
+const MILLISECONDS_PER_SECOND = 1000
+const LANE_TIMING_DECIMAL_PLACES = 3
+
+function laneTiming(name: string, started: number): string {
+  return `ci_lane_time lane=${name} elapsed_s=${((Date.now() - started) / MILLISECONDS_PER_SECOND).toFixed(LANE_TIMING_DECIMAL_PLACES)}`
+}
 
 function remoteLiveTestExecutablePath(buildLog: string, testName: string): string {
   for (const line of buildLog.split('\n')) {
@@ -662,8 +667,10 @@ export class Ci {
   @func()
   async verify(@argument({ ignore: SOURCE_IGNORE }) source: Directory, tests: boolean = true, runId: string = '', cargoJobs: number = -1, laneConcurrency: number = -1): Promise<string> {
     const capacity = await this.engineCapacity(source, runId)
-    const laneCount = tests ? VERIFY_LANE_NAMES.length : 1
-    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneCount, Math.min(laneCount, RUST_LANE_NAMES.length))
+    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
+      ? VERIFY_LANE_NAMES
+      : VERIFY_LANE_NAMES.slice(0, 1)
+    const sizing = sizeGate(capacity, cargoJobs, laneConcurrency, laneNames, CARGO_LANE_NAMES)
     const sizingReport = `ci_gate_sizing cpu_count=${capacity.cpu_count} memory_bytes=${capacity.memory_bytes} cargo_jobs=${sizing.cargoJobs} lane_concurrency=${sizing.laneConcurrency}`
     let rust = this.withLaneRunId(this.rustToolchainContainer(source, sizing.cargoJobs), runId)
       .withExec(['python3', RESOURCE_OBSERVATION_PATH, '--cargo-jobs', String(sizing.cargoJobs), '--lane-concurrency', String(sizing.laneConcurrency)])
@@ -700,16 +707,13 @@ export class Ci {
       ciTests: () => this.ciTests(source, runId),
       repositoryLeaseTests: () => this.repositoryLeaseTests(source, runId, sizing.cargoJobs),
     }
-    const laneNames: ReadonlyArray<(typeof VERIFY_LANE_NAMES)[number]> = tests
-      ? VERIFY_LANE_NAMES
-      : VERIFY_LANE_NAMES.slice(0, 1)
     const lanes = laneNames.map(name => ({ name, run: async () => {
       const started = Date.now()
       try {
         const output = await laneRunners[name]()
-        return `ci_lane_time lane=${name} elapsed_s=${((Date.now() - started) / 1000).toFixed(3)}\n${output}`
+        return `${laneTiming(name, started)}\n${output}`
       } catch (error) {
-        const timing = `ci_lane_time lane=${name} elapsed_s=${((Date.now() - started) / 1000).toFixed(3)}`
+        const timing = laneTiming(name, started)
         if (error instanceof Error) {
           error.message = `${timing}\n${error.message}`
           throw error

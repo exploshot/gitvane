@@ -11,15 +11,10 @@ const COMMAND: &str = "log";
 pub const DEFAULT_LIMIT: u32 = 50;
 const CURSOR_SEPARATOR: char = ':';
 const HIDDEN_REF_PREFIX: char = '^';
-const REF_PREFIX: &str = "refs/";
 const LIMIT_NOT_A_NUMBER: &str = "limit must be a positive integer";
 const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
-const MULTIPLE_POSITIVE_REFS: &str =
-    "at most one positive ref filter is supported; prefix the rest with '^' to hide them";
-const MIXED_SOLO_AND_HIDDEN: &str =
-    "a single positive ref filter cannot be combined with hidden ref filters";
 
 pub fn parse_limit(value: &str) -> Result<u32, Error> {
     let limit: u32 =
@@ -47,13 +42,9 @@ pub async fn run(
     cursor: Option<GraphCursor>,
     refs: Vec<String>,
 ) -> Result<Output, Failure> {
-    let request = GraphPageRequest {
-        seed_filter: seed_filter(target, &refs).await?,
-        pinned_sha: None,
-        cursor,
-        limit,
-    };
-    let result = target.read(ReadOperation::GraphPage { request }).await?;
+    let (seed_filter, positive_refs) = seed_filter(target, &refs).await?;
+    let request = GraphPageRequest { seed_filter, pinned_sha: None, cursor, limit };
+    let result = target.read(ReadOperation::LogPage { request, positive_refs }).await?;
     let ReadResult::GraphPage(page) = &result else {
         return Err(result_mismatch(COMMAND));
     };
@@ -66,29 +57,26 @@ fn cursor_hint(cursor: &GraphCursor) -> String {
     format!("{}{CURSOR_SEPARATOR}{}", cursor.snapshot_id, cursor.position)
 }
 
-async fn seed_filter(target: &Target, refs: &[String]) -> Result<Option<GraphSeedFilter>, Failure> {
+async fn seed_filter(
+    target: &Target,
+    refs: &[String],
+) -> Result<(Option<GraphSeedFilter>, Vec<String>), Failure> {
     let mut hidden = Vec::new();
     let mut positive = Vec::new();
     for reference in refs {
         match reference.strip_prefix(HIDDEN_REF_PREFIX) {
             Some(rest) if !rest.is_empty() => {
                 let resolved = resolve_revision(target, COMMAND, rest).await?;
-                hidden.push(if rest.starts_with(REF_PREFIX) { rest.to_owned() } else { resolved });
+                hidden.push(resolved);
             }
             Some(_) => return Err(Error::Validation { reason: EMPTY_HIDDEN_REF.to_owned() }.into()),
             None => positive.push(resolve_revision(target, COMMAND, reference).await?),
         }
     }
-    match (positive.len(), hidden.is_empty()) {
-        (0, true) => Ok(None),
-        (0, false) => Ok(Some(GraphSeedFilter { hidden_refs: hidden, solo_ref: None })),
-        (1, true) => {
-            let solo_ref = positive.into_iter().next();
-            Ok(Some(GraphSeedFilter { hidden_refs: Vec::new(), solo_ref }))
-        }
-        (1, false) => Err(Error::Validation { reason: MIXED_SOLO_AND_HIDDEN.to_owned() }.into()),
-        _ => Err(Error::Validation { reason: MULTIPLE_POSITIVE_REFS.to_owned() }.into()),
+    if positive.is_empty() && hidden.is_empty() {
+        return Ok((None, positive));
     }
+    Ok((Some(GraphSeedFilter { hidden_refs: hidden, solo_ref: None }), positive))
 }
 
 async fn decorations(target: &Target) -> Result<HashMap<String, Vec<String>>, Failure> {

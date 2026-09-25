@@ -384,6 +384,36 @@ pub fn capture_commit_graph_refs_filtered(
     })
 }
 
+pub fn capture_commit_graph_refs_for_log(
+    repo_path: &str,
+    positive_refs: &[String],
+) -> Result<CommitGraphRefSnapshot, Error> {
+    let mut snapshot = capture_commit_graph_refs_filtered(repo_path, None)?;
+    if positive_refs.is_empty() {
+        return Ok(snapshot);
+    }
+    if positive_refs.len() > MAX_GRAPH_SEED_TIPS {
+        return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
+    }
+    let repo = open_repository(repo_path)?;
+    let mut tips = Vec::new();
+    for revision in positive_refs {
+        if !is_full_oid(revision) {
+            return Err(Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() });
+        }
+        let oid = Oid::from_str(revision)
+            .map_err(|_| Error::Validation { reason: INVALID_FILTER_DETAIL.to_string() })?;
+        repo.find_commit(oid).map_err(|error| git_err(FIND_COMMIT_OPERATION, error))?;
+        tips.push(CommitGraphSeedTip { name: revision.clone(), target_oid: oid.to_string() });
+    }
+    tips.sort_unstable_by(|left, right| {
+        (&left.name, &left.target_oid).cmp(&(&right.name, &right.target_oid))
+    });
+    tips.dedup();
+    snapshot.tips = tips;
+    Ok(snapshot)
+}
+
 struct SeedTip {
     name: String,
     target_oid: Oid,

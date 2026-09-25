@@ -99,24 +99,69 @@ fn a_limit_above_the_page_bound_is_rejected_as_invalid_input() {
 }
 
 #[test]
-fn more_than_one_positive_ref_filter_is_rejected_as_invalid_input() {
+fn hidden_ref_excludes_reachable_commits_with_or_without_a_positive_ref() {
     let fixture = common::repository();
+    let second = append_commit(&fixture.repo, &fixture.path, "two\n", "second");
+    fixture.repo.reference("refs/heads/old", second, true, "old tip").unwrap();
+    let third = append_commit(&fixture.repo, &fixture.path, "three\n", "third");
     let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
     let full = format!("refs/heads/{branch}");
-    let (exit, reply) = json_in(&fixture.path, ["log", &full, &full]);
-    assert_eq!(exit, 2);
-    assert_failure(&reply, "validation", "invalid_input");
+    let hidden = "^refs/heads/old";
+    for refs in
+        [vec![full.as_str(), hidden], vec![full.as_str(), "refs/heads/old", hidden], vec![hidden]]
+    {
+        let mut args = vec!["log"];
+        args.extend(refs);
+        let (exit, reply) = json_in(&fixture.path, args);
+        assert_eq!(exit, 0, "{reply}");
+        assert_success(&reply, "log", "graphPage");
+        let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0]["sha"], third.to_string());
+    }
+    let (exit, reply) = json_in(&fixture.path, ["log", &full, &format!("^{full}")]);
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "log", "graphPage");
+    let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+    assert_eq!(nodes.len(), 0);
+    assert_ne!(third, second);
+    assert_ne!(second, fixture.head);
 }
 
 #[test]
-fn a_positive_ref_mixed_with_a_hidden_ref_is_rejected_as_invalid_input() {
+fn hidden_ref_log_matches_stock_git_for_positive_revisions() {
     let fixture = common::repository();
-    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
-    let full = format!("refs/heads/{branch}");
-    let hidden = format!("^{full}");
-    let (exit, reply) = json_in(&fixture.path, ["log", &full, &hidden]);
-    assert_eq!(exit, 2);
-    assert_failure(&reply, "validation", "invalid_input");
+    let old = append_commit(&fixture.repo, &fixture.path, "two\n", "old");
+    fixture.repo.reference("refs/heads/old", old, true, "old tip").unwrap();
+    let main = append_commit(&fixture.repo, &fixture.path, "three\n", "main");
+    let head = fixture.repo.head().unwrap().name().unwrap().to_owned();
+    for refs in [
+        vec![head.as_str(), "^refs/heads/old"],
+        vec![head.as_str(), "refs/heads/old", "^refs/heads/old"],
+    ] {
+        let stock = std::process::Command::new("git")
+            .arg("-C")
+            .arg(&fixture.path)
+            .arg("rev-list")
+            .args(&refs)
+            .output()
+            .unwrap();
+        assert!(stock.status.success());
+        let expected: BTreeSet<String> =
+            String::from_utf8(stock.stdout).unwrap().lines().map(str::to_owned).collect();
+        assert_eq!(expected.len(), 1);
+        assert!(expected.contains(&main.to_string()));
+        let mut args = vec!["log"];
+        args.extend(refs);
+        let (exit, reply) = json_in(&fixture.path, args);
+        assert_eq!(exit, stock.status.code().unwrap(), "{reply}");
+        assert_success(&reply, "log", "graphPage");
+        let nodes = reply["result"]["data"]["nodes"].as_array().unwrap();
+        assert_eq!(nodes.len(), expected.len());
+        let actual: BTreeSet<String> =
+            nodes.iter().map(|node| node["sha"].as_str().unwrap().to_owned()).collect();
+        assert_eq!(actual, expected);
+    }
 }
 
 #[test]

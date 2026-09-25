@@ -1,4 +1,4 @@
-use std::collections::{hash_map::RandomState, HashMap};
+use std::collections::{hash_map::RandomState, HashMap, HashSet};
 use std::hash::BuildHasher;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -10,7 +10,9 @@ use shared_types::{
     GraphTruncation,
 };
 
-use crate::commit_graph::{commit_node, order_commit_window, CommitFrontier};
+use crate::commit_graph::{
+    capture_commit_graph_refs_for_log, commit_node, order_commit_window, CommitFrontier,
+};
 use crate::repository::{git_err, open_repository};
 use crate::{capture_commit_graph_refs_filtered, CommitGraphRefSnapshot};
 
@@ -21,6 +23,7 @@ const MAX_SESSIONS: usize = 4;
 const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
 const MAX_PAGE_NODES: u32 = 5_000;
 const MAX_SEED_TIPS: usize = 10_000;
+const MAX_REVISION_BYTES: usize = 4096;
 const RESPONSE_ENVELOPE_BYTES: usize = 1024;
 const MAX_AGE: Duration = Duration::from_secs(600);
 const CHECKPOINT_INTERVAL: usize = 256;
@@ -79,6 +82,9 @@ impl GraphPageLimits {
 
 pub struct GraphPageSession {
     snapshot: CommitGraphRefSnapshot,
+    filter: Option<GraphSeedFilter>,
+    positive_refs: Vec<String>,
+    log_exclusions: bool,
     pinned_sha: Option<String>,
     nodes: Vec<CommitNode>,
     node_bytes: Vec<usize>,
@@ -117,7 +123,43 @@ impl GraphPageSession {
         if page_limit == 0 || page_limit > limits.max_page_nodes {
             return Err(invalid("graph page limit is outside the allowed range"));
         }
-        Self::capture_filtered_pinned(repo_path, limits, seed_filter, pinned_sha, checkpoint)
+        Self::capture_filtered_pinned(
+            repo_path,
+            limits,
+            seed_filter,
+            &[],
+            pinned_sha,
+            false,
+            checkpoint,
+        )
+    }
+
+    pub fn capture_for_log<F>(
+        repo_path: &str,
+        limits: GraphPageLimits,
+        page_limit: u32,
+        seed_filter: Option<&GraphSeedFilter>,
+        positive_refs: &[String],
+        checkpoint: F,
+    ) -> Result<Self, Error>
+    where
+        F: FnMut() -> Result<(), Error>,
+    {
+        if page_limit == 0 || page_limit > limits.max_page_nodes {
+            return Err(invalid("graph page limit is outside the allowed range"));
+        }
+        if seed_filter.is_some_and(|filter| filter.solo_ref.is_some()) {
+            return Err(invalid("log page does not accept a solo graph seed"));
+        }
+        Self::capture_filtered_pinned(
+            repo_path,
+            limits,
+            seed_filter,
+            positive_refs,
+            None,
+            true,
+            checkpoint,
+        )
     }
 
     pub fn capture<F>(
@@ -140,14 +182,16 @@ impl GraphPageSession {
     where
         F: FnMut() -> Result<(), Error>,
     {
-        Self::capture_filtered_pinned(repo_path, limits, seed_filter, None, checkpoint)
+        Self::capture_filtered_pinned(repo_path, limits, seed_filter, &[], None, false, checkpoint)
     }
 
     fn capture_filtered_pinned<F>(
         repo_path: &str,
         limits: GraphPageLimits,
         seed_filter: Option<&GraphSeedFilter>,
+        positive_refs: &[String],
         pinned_sha: Option<&str>,
+        log_exclusions: bool,
         mut checkpoint: F,
     ) -> Result<Self, Error>
     where
@@ -158,12 +202,21 @@ impl GraphPageSession {
             Oid::from_str(sha).map_err(|_| invalid("pinned commit is not an object id"))?;
         }
         checkpoint()?;
-        let snapshot = capture_commit_graph_refs_filtered(repo_path, seed_filter)?;
+        let snapshot = if log_exclusions {
+            capture_commit_graph_refs_for_log(repo_path, positive_refs)?
+        } else {
+            capture_commit_graph_refs_filtered(repo_path, seed_filter)?
+        };
         if snapshot.tips().len() > MAX_SEED_TIPS {
             return Err(invalid("repository exceeds the graph reference budget"));
         }
         let repo = Repository::open(snapshot.repository_id())
             .map_err(|error| git_err(PAGE_OPERATION, error))?;
+        let excluded = if log_exclusions {
+            excluded_ancestry(&repo, seed_filter, &mut checkpoint)?
+        } else {
+            HashSet::new()
+        };
         let odb = repo.odb().map_err(|error| git_err(PAGE_OPERATION, error))?;
         let mut frontier =
             CommitFrontier::seeded(&repo, &snapshot, &std::collections::HashMap::new())?;
@@ -179,6 +232,9 @@ impl GraphPageSession {
         }
         let mut truncation = None;
         while let Some(oid) = frontier.pop() {
+            if excluded.contains(&oid) {
+                continue;
+            }
             if nodes.len() % CHECKPOINT_INTERVAL == 0 {
                 checkpoint()?;
             }
@@ -235,6 +291,9 @@ impl GraphPageSession {
         let node_bytes = nodes.iter().map(encoded_size).collect::<Result<Vec<_>, _>>()?;
         Ok(Self {
             snapshot,
+            filter: seed_filter.cloned(),
+            positive_refs: positive_refs.to_vec(),
+            log_exclusions,
             pinned_sha: pinned_sha.map(str::to_owned),
             nodes,
             node_bytes,
@@ -252,6 +311,48 @@ impl GraphPageSession {
     pub fn node_count(&self) -> usize {
         self.nodes.len()
     }
+}
+
+fn excluded_ancestry<F>(
+    repo: &Repository,
+    seed_filter: Option<&GraphSeedFilter>,
+    checkpoint: &mut F,
+) -> Result<HashSet<Oid>, Error>
+where
+    F: FnMut() -> Result<(), Error>,
+{
+    let Some(filter) = seed_filter else {
+        return Ok(HashSet::new());
+    };
+    if filter.hidden_refs.len() > MAX_SEED_TIPS {
+        return Err(invalid("hidden references exceed the graph reference budget"));
+    }
+    let mut walk = repo.revwalk().map_err(|error| git_err(PAGE_OPERATION, error))?;
+    for reference in &filter.hidden_refs {
+        if reference.len() > MAX_REVISION_BYTES {
+            return Err(invalid("hidden reference exceeds the graph reference budget"));
+        }
+        let commit = if reference.starts_with("refs/") {
+            if !git2::Reference::is_valid_name(reference) {
+                return Err(invalid("invalid hidden reference"));
+            }
+            repo.find_reference(reference)
+                .and_then(|reference| reference.peel_to_commit())
+                .map_err(|error| git_err(PAGE_OPERATION, error))?
+        } else {
+            let oid = Oid::from_str(reference).map_err(|_| invalid("invalid hidden commit"))?;
+            repo.find_commit(oid).map_err(|error| git_err(PAGE_OPERATION, error))?
+        };
+        walk.push(commit.id()).map_err(|error| git_err(PAGE_OPERATION, error))?;
+    }
+    let mut excluded = HashSet::new();
+    for item in walk {
+        if excluded.len().is_multiple_of(CHECKPOINT_INTERVAL) {
+            checkpoint()?;
+        }
+        excluded.insert(item.map_err(|error| git_err(PAGE_OPERATION, error))?);
+    }
+    Ok(excluded)
 }
 
 struct RetainedSession {
@@ -312,6 +413,25 @@ impl GraphPageStore {
         repo_path: &str,
         request: &GraphPageRequest,
     ) -> Result<GraphPage, Error> {
+        self.page_with_mode(repo_path, request, &[], false)
+    }
+
+    pub fn log_page(
+        &mut self,
+        repo_path: &str,
+        request: &GraphPageRequest,
+        positive_refs: &[String],
+    ) -> Result<GraphPage, Error> {
+        self.page_with_mode(repo_path, request, positive_refs, true)
+    }
+
+    fn page_with_mode(
+        &mut self,
+        repo_path: &str,
+        request: &GraphPageRequest,
+        positive_refs: &[String],
+        log_exclusions: bool,
+    ) -> Result<GraphPage, Error> {
         self.validate_limit(request.limit)?;
         let cursor = request
             .cursor
@@ -331,8 +451,14 @@ impl GraphPageStore {
             .sessions
             .get(&cursor.snapshot_id)
             .ok_or_else(|| rejected(cursor, "graph snapshot expired or unknown; reload history"))?;
-        if retained.session.snapshot.seed_filter() != request.seed_filter.as_ref() {
+        if retained.session.filter.as_ref() != request.seed_filter.as_ref() {
             return Err(rejected(cursor, "graph cursor belongs to another seed filter"));
+        }
+        if retained.session.log_exclusions != log_exclusions {
+            return Err(rejected(cursor, "graph cursor belongs to another history mode"));
+        }
+        if retained.session.positive_refs != positive_refs {
+            return Err(rejected(cursor, "graph cursor belongs to another positive selection"));
         }
         if retained.session.pinned_sha != request.pinned_sha {
             return Err(rejected(cursor, "graph cursor belongs to another pinned commit"));

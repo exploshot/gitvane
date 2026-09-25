@@ -4,7 +4,7 @@ use std::time::Duration;
 use git2::{ObjectType, Oid, Repository};
 use git_engine::{GraphPageLimits, GraphPageSession, GraphPageStore};
 use shared_errors::Error;
-use shared_types::{GraphPage, GraphPageRequest, GraphTruncation};
+use shared_types::{GraphPage, GraphPageRequest, GraphSeedFilter, GraphTruncation};
 use tempfile::TempDir;
 
 struct Fixture {
@@ -72,6 +72,53 @@ fn collect_pages(
             .unwrap();
     }
     nodes
+}
+
+#[test]
+fn log_pages_exclude_hidden_ancestry_across_multiple_positive_tips() {
+    let fixture = Fixture::new();
+    let root = fixture.commit(1, &[], "root");
+    let old = fixture.commit(2, &[root], "old");
+    let main = fixture.commit(3, &[old], "main");
+    let side = fixture.commit(4, &[root], "side");
+    fixture.tip("refs/heads/main", main);
+    fixture.tip("refs/heads/old", old);
+    fixture.tip("refs/heads/side", side);
+    let filter = GraphSeedFilter { hidden_refs: vec![old.to_string()], solo_ref: None };
+    let positive_refs = vec![main.to_string(), old.to_string(), side.to_string()];
+    let limits = GraphPageLimits::default();
+    let session = GraphPageSession::capture_for_log(
+        fixture.path(),
+        limits.clone(),
+        1,
+        Some(&filter),
+        &positive_refs,
+        || Ok(()),
+    )
+    .unwrap();
+    assert_eq!(session.node_count(), 2);
+    let mut store = GraphPageStore::new(limits).unwrap();
+    let first = store.insert(session, 1).unwrap();
+    assert_eq!(first.nodes.len(), 1);
+    let cursor = first.next_cursor.unwrap();
+    let second = store
+        .log_page(
+            fixture.path(),
+            &GraphPageRequest {
+                seed_filter: Some(filter),
+                pinned_sha: None,
+                cursor: Some(cursor.clone()),
+                limit: 1,
+            },
+            &positive_refs,
+        )
+        .unwrap();
+    assert_eq!(second.nodes.len(), 1);
+    assert!(!second.has_more);
+    let actual: std::collections::HashSet<_> =
+        [first.nodes[0].sha.as_str(), second.nodes[0].sha.as_str()].into_iter().collect();
+    assert_eq!(actual.len(), 2);
+    assert_eq!(actual, [main.to_string(), side.to_string()].iter().map(String::as_str).collect());
 }
 
 #[test]

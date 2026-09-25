@@ -21,8 +21,9 @@ use super::{
     classify_remote_url, is_fast_forward, PushTarget, RemoteEndpoint, TransportCheckpointPhase,
 };
 use crate::credentials::{
-    AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity, RemoteIntent,
-    RemoteScheme, SshTransport,
+    up_to, AllowedCredentialKinds, CredentialRequest, CredentialSource, RemoteIdentity,
+    RemoteIntent, RemoteScheme, SshTransport, PORT_SEPARATOR, SCHEME_SEPARATOR, SSH_SCHEME,
+    USERINFO_SEPARATOR,
 };
 use crate::network_timeouts::{NetworkTimeouts, SERVER_TIMEOUT_ENV};
 use shared_types::{
@@ -837,7 +838,7 @@ fn authorize(
     url: &str,
     intent: RemoteIntent,
 ) -> Result<SshTransport, Error> {
-    let (user, _) = RemoteIdentity::ssh_url_options(url);
+    let (user, _) = ssh_url_options(url);
     let request = CredentialRequest::for_remote_url(
         url,
         user,
@@ -850,6 +851,20 @@ fn authorize(
         intent,
     )?;
     source.ssh_transport(&request)
+}
+
+fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
+    if let Some(authority) =
+        url.strip_prefix(SSH_SCHEME).and_then(|remainder| remainder.strip_prefix(SCHEME_SEPARATOR))
+    {
+        let authority = up_to(authority, PATH_SEPARATOR);
+        let (user, host_port) = match authority.rsplit_once(USERINFO_SEPARATOR) {
+            Some((user, host_port)) => (Some(user), host_port),
+            None => (None, authority),
+        };
+        return (user, host_port.rsplit_once(PORT_SEPARATOR).map(|(_, port)| port));
+    }
+    (up_to(url, PORT_SEPARATOR).split_once(USERINFO_SEPARATOR).map(|(user, _)| user), None)
 }
 
 fn shell_quoted(value: &str) -> String {
@@ -965,7 +980,7 @@ fn classify_network_error(error: Error, url: &str) -> Error {
         Err(validation) => return validation,
     };
     let host = identity.host().to_owned();
-    let username = RemoteIdentity::ssh_url_options(url).0.map(str::to_owned);
+    let username = ssh_url_options(url).0.map(str::to_owned);
     match detail.as_str() {
         AUTHENTICATION_DENIED | PUBLIC_KEY_DENIED => Error::Authentication { host, username },
         COULD_NOT_RESOLVE_HOST
@@ -1288,7 +1303,7 @@ fn prepare(repo: &Repository, url: &str) -> Result<(), Error> {
         return Ok(());
     }
     let identity = RemoteIdentity::parse(url)?;
-    let (user, port) = RemoteIdentity::ssh_url_options(url);
+    let (user, port) = ssh_url_options(url);
     let configured = ssh_config(identity.host(), user, port, None)?;
     let defaults = ssh_config(identity.host(), user, port, Some(Path::new(SSH_EMPTY_CONFIG)))?;
     if configured.identities == defaults.identities {

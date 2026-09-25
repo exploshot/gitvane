@@ -4,13 +4,13 @@ use std::sync::Arc;
 use shared_errors::{Error, Result};
 
 const ERASED_SECRET_BYTE: u8 = 0;
-const SCHEME_SEPARATOR: &str = "://";
+pub(crate) const SCHEME_SEPARATOR: &str = "://";
 const HTTPS_SCHEME: &str = "https";
-const SSH_SCHEME: &str = "ssh";
+pub(crate) const SSH_SCHEME: &str = "ssh";
 const HTTPS_DEFAULT_PORT: u16 = 443;
 const SSH_DEFAULT_PORT: u16 = 22;
-const USERINFO_SEPARATOR: char = '@';
-const PORT_SEPARATOR: char = ':';
+pub(crate) const USERINFO_SEPARATOR: char = '@';
+pub(crate) const PORT_SEPARATOR: char = ':';
 const PATH_SEPARATOR: char = '/';
 const HOST_LABEL_SEPARATOR: char = '.';
 const HOST_LABEL_HYPHEN: char = '-';
@@ -119,21 +119,6 @@ impl RemoteIdentity {
 
     pub fn port(&self) -> u16 {
         self.port
-    }
-
-    pub(crate) fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
-        if let Some(authority) = url
-            .strip_prefix(SSH_SCHEME)
-            .and_then(|remainder| remainder.strip_prefix(SCHEME_SEPARATOR))
-        {
-            let authority = up_to(authority, PATH_SEPARATOR);
-            let (user, host_port) = match authority.rsplit_once(USERINFO_SEPARATOR) {
-                Some((user, host_port)) => (Some(user), host_port),
-                None => (None, authority),
-            };
-            return (user, host_port.rsplit_once(PORT_SEPARATOR).map(|(_, port)| port));
-        }
-        (up_to(url, PORT_SEPARATOR).split_once(USERINFO_SEPARATOR).map(|(user, _)| user), None)
     }
 }
 
@@ -257,7 +242,7 @@ fn default_port(scheme: RemoteScheme) -> u16 {
     }
 }
 
-fn up_to(value: &str, separator: char) -> &str {
+pub(crate) fn up_to(value: &str, separator: char) -> &str {
     match value.find(separator) {
         Some(index) => &value[..index],
         None => value,

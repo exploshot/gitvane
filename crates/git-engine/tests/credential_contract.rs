@@ -1,5 +1,5 @@
 #[path = "../src/credentials.rs"]
-mod credentials;
+pub mod credentials;
 
 use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,

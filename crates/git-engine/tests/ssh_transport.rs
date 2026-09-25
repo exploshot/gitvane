@@ -14,7 +14,7 @@ use git_engine::{fetch_remote, CredentialRequest, CredentialSource, GitCredentia
 use shared_errors::Error;
 use shared_types::{FetchRequest, PullPolicy, PullRequest, PullStatus};
 
-mod common;
+pub mod common;
 
 use common::bare_remote::{
     BareRemoteFixture, FETCH_REFSPEC, LOCAL_CONTENT, LOCAL_MESSAGE, MAIN_REF, TRACKED_FILE,
@@ -1240,7 +1240,8 @@ fn https_remote_with_multiple_push_urls_never_spawns_git() {
     config
         .set_multivar("remote.origin.pushurl", "^$", "https://127.0.0.1:2/repository.git")
         .unwrap();
-    let count = config.get_multivar("remote.origin.pushurl", None).unwrap().count();
+    let mut count = 0;
+    config.multivar("remote.origin.pushurl", None).unwrap().for_each(|_| count += 1).unwrap();
     assert_eq!(count, 2);
     drop(config);
     advance_local(&fixture);

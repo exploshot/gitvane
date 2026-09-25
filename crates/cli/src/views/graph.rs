@@ -39,24 +39,29 @@ pub fn render(commits: &[CommitNode], layout: &[GraphLayoutRow], branches: &[Bra
         output.push(' ');
         output.push_str(&sanitize(&commit.summary));
         output.push('\n');
-        if row.edges.iter().any(|edge| edge.parent_lane != row.lane) {
-            let mut connectors = vec![' '; lane_count * LANE_SPACING];
-            for edge in &row.edges {
-                let column = edge.parent_lane * LANE_SPACING;
-                connectors[column] = match edge.parent_lane.cmp(&row.lane) {
-                    std::cmp::Ordering::Less => '/',
-                    std::cmp::Ordering::Equal => '|',
-                    std::cmp::Ordering::Greater => '\\',
-                };
-            }
-            output.push_str(connectors.iter().collect::<String>().trim_end());
-            output.push('\n');
-        }
         for edge in &row.edges {
             let end = &mut rail_end[edge.parent_lane];
             if end.is_none_or(|known| edge.parent_row > known) {
                 *end = Some(edge.parent_row);
             }
+        }
+        if row.edges.iter().any(|edge| edge.parent_lane != row.lane) {
+            let mut connectors = vec![' '; lane_count * LANE_SPACING];
+            for (lane, end) in rail_end.iter().enumerate() {
+                if end.is_some_and(|end| end > row.row) {
+                    connectors[lane * LANE_SPACING] = '|';
+                }
+            }
+            for edge in &row.edges {
+                let column = edge.parent_lane * LANE_SPACING;
+                match edge.parent_lane.cmp(&row.lane) {
+                    std::cmp::Ordering::Less => connectors[row.lane * LANE_SPACING - 1] = '/',
+                    std::cmp::Ordering::Equal => connectors[column] = '|',
+                    std::cmp::Ordering::Greater => connectors[column] = '\\',
+                }
+            }
+            output.push_str(connectors.iter().collect::<String>().trim_end());
+            output.push('\n');
         }
     }
     output

@@ -20,7 +20,15 @@ fn schema_lists_every_exit_class_and_error_code_without_a_repository() {
     assert!(errors.len() >= 88);
     let commands = reply["result"]["commands"].as_array().unwrap();
     assert!(!commands.is_empty());
-    for expected in ["merge", "push", "branch.create", "worktree.add"] {
+    for expected in [
+        "merge",
+        "merge.start",
+        "merge.continue",
+        "merge.abort",
+        "push",
+        "branch.create",
+        "worktree.add",
+    ] {
         assert!(commands.iter().any(|name| name == expected));
     }
 }

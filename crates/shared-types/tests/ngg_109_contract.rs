@@ -317,6 +317,34 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
         ["author", "message"]
     );
     check!(CommitOutcome, CommitOutcome { commit_oid: "oid".into() }, ["commitOid"]);
+    check!(
+        PushRefspecRequest,
+        PushRefspecRequest {
+            remote_name: "origin".into(),
+            source_branch: "topic".into(),
+            destination_branch: "main".into(),
+            expected_remote_oid: Some("a".repeat(40)),
+        },
+        ["destinationBranch", "expectedRemoteOid", "remoteName", "sourceBranch"]
+    );
+    for status in [
+        MergeStatus::Merged,
+        MergeStatus::Conflicted,
+        MergeStatus::Paused,
+        MergeStatus::UpToDate,
+        MergeStatus::Aborted,
+    ] {
+        check!(MergeStatus, status, []);
+        check!(
+            MergeOutcome,
+            MergeOutcome { status, head_oid: "b".repeat(40) },
+            ["headOid", "status"]
+        );
+    }
+    assert_eq!(
+        MergeStatus::UpToDate.serialize(WireSerializer).unwrap(),
+        WireValue::String("up_to_date".into())
+    );
     let graph_edge = GraphLayoutEdge { parent_sha: "b".repeat(40), parent_lane: 1, parent_row: 1 };
     check!(GraphLayoutEdge, graph_edge.clone(), ["parentLane", "parentRow", "parentSha"]);
     let graph_row =
@@ -868,6 +896,15 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
     check_input!(
         PushRequest,
         PushRequest { remote_name: "origin".into(), branch_name: "main".into(), force: false }
+    );
+    check_input!(
+        PushRefspecRequest,
+        PushRefspecRequest {
+            remote_name: "origin".into(),
+            source_branch: "topic".into(),
+            destination_branch: "main".into(),
+            expected_remote_oid: None,
+        }
     );
     check_input!(
         BranchCreateRequest,

@@ -12,6 +12,7 @@ use shared_types::{
 
 use crate::stack_commands::{StackImportPlan, STACK_IMPORT_MAX_PULL_REQUESTS};
 
+#[derive(Clone)]
 pub struct StackImportProviderObservation {
     pub provider: ProviderKind,
     pub account_id: String,

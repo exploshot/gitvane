@@ -20,7 +20,7 @@ async fn every_registered_read_runs_headlessly_against_a_granted_repository() {
     index.add_path(std::path::Path::new("sample.txt")).unwrap();
     index.write().unwrap();
     let tree_id = index.write_tree().unwrap();
-    assert!(index.len() > 0);
+    assert!(!index.is_empty());
     let tree = repo.find_tree(tree_id).unwrap();
     let signature = git2::Signature::now("Fixture", "fixture@example.test").unwrap();
     repo.commit(Some("refs/heads/main"), &signature, &signature, "fixture", &tree, &[]).unwrap();

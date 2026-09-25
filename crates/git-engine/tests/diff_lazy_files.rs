@@ -20,7 +20,7 @@ fn path_diff_returns_no_files_for_a_clean_tracked_path() {
     index.add_path(std::path::Path::new("clean.txt")).expect("stage clean file");
     index.write().expect("write index");
     let head = commit_all(&repo, "clean", None);
-    assert!(index.len() > 0);
+    assert!(!index.is_empty());
     let path = directory.path().to_str().expect("UTF-8 path");
     let targets = [
         DiffTarget::WorkdirToIndex,

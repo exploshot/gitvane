@@ -135,11 +135,12 @@ fn parse_gitlab_sync_page(
     if nodes.len() > MAX_PULL_REQUESTS_PER_PAGE {
         return Err(wire::rejected("merge_requests.nodes"));
     }
-    let items = nodes
+    let mut items = nodes
         .iter()
         .map(|node| parse_gitlab_item_for_project(node, repository.remote_id()))
         .collect::<Result<Vec<_>>>()?;
     reject_duplicate_items(items.iter())?;
+    items.sort_unstable_by_key(|item| item.full_database_id.as_i64());
 
     let next = match page_next {
         Some(next_url) => {

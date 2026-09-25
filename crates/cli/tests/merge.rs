@@ -2,7 +2,11 @@ mod common;
 
 use common::{assert_failure, assert_success, json_in, AUTHOR, EMAIL, TRACKED};
 use git2::{build::CheckoutBuilder, Repository, RepositoryState};
+#[cfg(unix)]
+use std::io::Write;
 use std::path::Path;
+#[cfg(unix)]
+use std::process::{Command, Stdio};
 
 const OURS: &str = "ours";
 const THEIRS: &str = "theirs";
@@ -163,6 +167,52 @@ fn gv_merge_ignores_inherited_repository_location_variables() {
     assert_eq!(started["result"]["data"]["status"], "conflicted");
     assert_eq!(fixture.repo.state(), RepositoryState::Merge);
     assert_eq!(other.repo.head().unwrap().target(), other_head);
+}
+
+#[test]
+#[cfg(unix)]
+fn gv_merge_driver_sees_eof_with_parent_stdin_open() {
+    let (fixture, _, _) = conflicting();
+    std::fs::write(fixture.path.join(".gitattributes"), "tracked.txt merge=stdin-probe\n").unwrap();
+    let mut index = refreshed_index(&fixture.repo);
+    index.add_path(Path::new(".gitattributes")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.head().unwrap().peel_to_commit().unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "merge attributes", &tree, &[&parent])
+        .unwrap();
+    std::fs::write(
+        fixture.repo.path().join("stdin-probe.sh"),
+        "if IFS= read -r line; then printf 'stdin consumed\\n' > \"$2\"; else cat \"$3\" > \"$2\"; fi\n",
+    )
+    .unwrap();
+    fixture
+        .repo
+        .config()
+        .unwrap()
+        .set_str("merge.stdin-probe.driver", "sh .git/stdin-probe.sh %O %A %B")
+        .unwrap();
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .args(["merge", "start", THEIRS, "--json", "--repo"])
+        .arg(&fixture.path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = child.stdin.take().unwrap();
+    input.write_all(b"queued MCP frame\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_success(&reply, "merge.start", "startMerge");
+    assert_eq!(reply["result"]["data"]["status"], "merged");
+    assert_eq!(std::fs::read_to_string(fixture.path.join(TRACKED)).unwrap(), THEIRS_CONTENT);
+    drop(input);
 }
 
 #[test]

@@ -109,7 +109,7 @@ fn command(repo: &Repository) -> Result<Command, Error> {
         .ok_or_else(|| Error::Validation { reason: REPOSITORY_PATH_REQUIRED.to_owned() })?;
     command.arg(WORKING_DIRECTORY_FLAG).arg(path);
     scrub_repository_location(&mut command);
-    command.stdin(Stdio::inherit());
+    command.stdin(Stdio::null());
     Ok(command)
 }
 

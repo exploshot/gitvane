@@ -106,7 +106,7 @@ fn configure_repository_helper(directory: &Path) -> (PathBuf, PathBuf) {
     std::fs::write(
         &script,
         format!(
-            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{log}'\nif [ \"$1\" = get ]; then printf 'username={HELPER_USER}\\npassword={SECRET}\\n{EXPIRY_ATTRIBUTE}\\n{REFRESH_ATTRIBUTE}\\n'; else cat > '{dir}/helper-$1'; fi\n",
+            "#!/bin/sh\nprintf '%s\\n' \"$1\" >> '{log}'\nif [ \"$1\" = get ]; then printf 'username={HELPER_USER}\\npassword={SECRET}\\n{EXPIRY_ATTRIBUTE}\\n{REFRESH_ATTRIBUTE}\\n'; else cat > '{dir}/helper-'\"$1\"; fi\n",
             log = log.display(),
             dir = directory.display(),
         ),

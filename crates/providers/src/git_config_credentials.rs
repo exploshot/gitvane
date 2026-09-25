@@ -43,7 +43,6 @@ const HELPER_EXIT: &str = "git credential helper exited unsuccessfully";
 const HELPER_STATE: &str = "git credential helper state is unavailable";
 const HELPER_CANCELLED: &str = "git credential operation was cancelled";
 const GIT_TERMINAL_PROMPT_ENV: &str = "GIT_TERMINAL_PROMPT";
-const GIT_ASKPASS_ENV: &str = "GIT_ASKPASS";
 const TERMINAL_PROMPT_DISABLED: &str = "0";
 const GIT_MISSING_CREDENTIAL_EXIT: i32 = 128;
 const SSH_USER_ENV: &str = "USER";
@@ -351,10 +350,7 @@ fn run_helper(
     if interactive {
         command.stderr(Stdio::inherit());
     } else {
-        command
-            .stderr(Stdio::null())
-            .env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED)
-            .env(GIT_ASKPASS_ENV, "");
+        command.stderr(Stdio::null()).env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED);
     }
     #[cfg(unix)]
     command.process_group(0);

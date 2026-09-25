@@ -4,8 +4,8 @@ use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 use git2::{
-    ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode, Oid, Patch,
-    Repository,
+    ApplyLocation, ApplyOptions, Commit, Delta, Diff, DiffDelta, DiffFile, FileMode,
+    IndexAddOption, Oid, Patch, Repository,
 };
 use shared_errors::Error;
 use shared_types::{HunkLineSelection, HunkSelection};
@@ -13,7 +13,7 @@ use shared_types::{HunkLineSelection, HunkSelection};
 use crate::{
     diff::{live_diff, selection_id},
     repository::{git_err, open_repository},
-    validation::{validated_index_entry_path, validated_repo_path},
+    validation::{validated_index_entry_path, validated_pathspec, validated_repo_path},
 };
 
 const SELECTION_ID_BYTES: usize = 40;
@@ -142,6 +142,63 @@ pub fn unstage_file_with_retry(
             Err(error) => Err(staging_err("index_write", error)),
         }
     })
+}
+
+pub fn stage_pathspec(repo_path: &str, pathspec: &str) -> Result<Vec<String>, Error> {
+    stage_pathspec_with_retry(repo_path, pathspec, &mut SystemIndexLockWait, || Ok(()))
+}
+
+pub fn stage_pathspec_with_retry(
+    repo_path: &str,
+    pathspec: &str,
+    policy: &mut impl IndexLockWait,
+    checkpoint: impl Fn() -> Result<(), Error>,
+) -> Result<Vec<String>, Error> {
+    let repo = open_repository(repo_path)?;
+    let spec = validated_pathspec(pathspec)?;
+    retry_index_lock(repo_path, policy, &checkpoint, || {
+        let mut index = repo.index().map_err(|err| git_err("repo_index", err))?;
+        index.read(true).map_err(|err| staging_err("index_read", err))?;
+        let mut touched: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        {
+            let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
+                touched.insert(path.to_string_lossy().into_owned());
+                0
+            };
+            index
+                .add_all([spec.as_str()], IndexAddOption::DEFAULT, Some(&mut record_touched))
+                .map_err(|err| staging_err("index_add_all", err))?;
+        }
+        {
+            let mut record_touched = |path: &Path, _matched: &[u8]| -> i32 {
+                touched.insert(path.to_string_lossy().into_owned());
+                0
+            };
+            index
+                .update_all([spec.as_str()], Some(&mut record_touched))
+                .map_err(|err| staging_err("index_update_all", err))?;
+        }
+        if touched.is_empty() && !spec.is_empty() && !pathspec_exists(&repo, &spec)? {
+            return Err(Error::Validation { reason: format!("{PATHSPEC_UNMATCHED}: {pathspec}") });
+        }
+        checkpoint()?;
+        match index.write() {
+            Ok(()) => Ok(IndexAttempt::Complete(touched.into_iter().collect())),
+            Err(error) if error.code() == git2::ErrorCode::Locked => Ok(IndexAttempt::Locked),
+            Err(error) => Err(staging_err("index_write", error)),
+        }
+    })
+}
+
+fn pathspec_exists(repo: &Repository, spec: &str) -> Result<bool, Error> {
+    let Some(workdir) = repo.workdir() else {
+        return Ok(false);
+    };
+    match std::fs::symlink_metadata(workdir.join(spec)) {
+        Ok(_) => Ok(true),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(err) => Err(snapshot_io(err)),
+    }
 }
 
 fn gitignore_pattern(path: &str) -> String {

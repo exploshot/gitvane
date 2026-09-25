@@ -473,3 +473,176 @@ fn unstage_hunk_reverses_stage_hunk() {
     assert!(hunk_ids(&fixture.path, true).is_empty());
     assert_eq!(hunk_ids(&fixture.path, false).len(), changed_lines);
 }
+
+fn tracked_directory_repository() -> common::Fixture {
+    let fixture = repository();
+    let nested = fixture.path.join("nested");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join("a.txt"), "a\n").unwrap();
+    fs::write(nested.join("b.txt"), "b\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("nested/a.txt")).unwrap();
+    index.add_path(Path::new("nested/b.txt")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "add nested", &tree, &[&parent])
+        .unwrap();
+    drop(tree);
+    drop(parent);
+    drop(index);
+    fixture
+}
+
+#[test]
+fn glob_pathspec_stages_matches_like_stock_git() {
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::write(fixture.path.join("one.log"), "one\n").unwrap();
+        fs::write(fixture.path.join("two.log"), "two\n").unwrap();
+        fs::write(fixture.path.join("keep.txt"), "keep\n").unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "--", "*.log"]);
+    assert_eq!(exit, 0, "{reply}");
+    let mut paths: Vec<&str> =
+        reply["result"]["paths"].as_array().unwrap().iter().map(|v| v.as_str().unwrap()).collect();
+    paths.sort_unstable();
+    assert_eq!(paths, ["one.log", "two.log"]);
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "--", "*.log"])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(!gv_staged.iter().any(|path| path == "keep.txt"));
+}
+
+#[test]
+fn glob_pathspec_matching_nothing_fails_like_stock_git() {
+    let fixture = repository();
+    let (exit, reply) = json_in(&fixture.path, ["stage", "--", "*.log"]);
+    assert_ne!(exit, 0);
+    common::assert_failure(&reply, "validation", "invalid_input");
+    assert!(reply["message"].as_str().unwrap().contains("pathspec did not match"));
+    let git_output = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["add", "--", "*.log"])
+        .output()
+        .unwrap();
+    assert!(!git_output.status.success());
+    let stderr = String::from_utf8(git_output.stderr).unwrap();
+    assert!(stderr.contains("did not match any files"), "{stderr}");
+}
+
+#[test]
+fn dot_pathspec_stages_whole_repository_like_stock_git() {
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::write(fixture.path.join(TRACKED), "changed\n").unwrap();
+        fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();
+        fs::write(fixture.path.join(".gitignore"), "ignored.log\n").unwrap();
+        fs::write(fixture.path.join("ignored.log"), "ignored\n").unwrap();
+        let nested = fixture.path.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("child.txt"), "child\n").unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "."]);
+    assert_eq!(exit, 0, "{reply}");
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "."])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(gv_staged.iter().any(|path| path == NEW_FILE));
+    assert!(gv_staged.iter().any(|path| path == "nested/child.txt"));
+    assert!(gv_staged.iter().any(|path| path == ".gitignore"));
+    assert!(!gv_staged.iter().any(|path| path == "ignored.log"));
+}
+
+#[test]
+fn subdirectory_pathspec_stages_only_that_directory_like_stock_git() {
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        let nested = fixture.path.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        fs::write(nested.join("child.txt"), "child\n").unwrap();
+        fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "nested"]);
+    assert_eq!(exit, 0, "{reply}");
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "nested"])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(gv_staged.iter().any(|path| path == "nested/child.txt"));
+    assert!(!gv_staged.iter().any(|path| path == NEW_FILE));
+}
+
+#[test]
+fn subdirectory_pathspec_removes_deleted_tracked_files_like_stock_git() {
+    let gv_fixture = tracked_directory_repository();
+    let git_fixture = tracked_directory_repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::remove_file(fixture.path.join("nested/a.txt")).unwrap();
+        fs::write(fixture.path.join("nested/b.txt"), "changed\n").unwrap();
+    }
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", "nested"]);
+    assert_eq!(exit, 0, "{reply}");
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", "nested"])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(!gv_staged.iter().any(|path| path == "nested/a.txt"));
+    assert!(gv_staged.iter().any(|path| path == "nested/b.txt"));
+}
+
+#[test]
+fn dot_slash_prefixed_pathspec_stages_the_file_like_stock_git() {
+    let gv_fixture = repository();
+    let git_fixture = repository();
+    for fixture in [&gv_fixture, &git_fixture] {
+        fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();
+    }
+    let dotted = format!("./{NEW_FILE}");
+    let (exit, reply) = json_in(&gv_fixture.path, ["stage", dotted.as_str()]);
+    assert_eq!(exit, 0, "{reply}");
+    let git_status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&git_fixture.path)
+        .args(["add", dotted.as_str()])
+        .status()
+        .unwrap();
+    assert!(git_status.success());
+    let gv_staged = indexed_paths(&gv_fixture.repo);
+    let git_staged = indexed_paths(&git_fixture.repo);
+    assert_eq!(gv_staged, git_staged);
+    assert!(gv_staged.iter().any(|path| path == NEW_FILE));
+}

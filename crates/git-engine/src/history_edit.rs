@@ -21,7 +21,6 @@ const FIRST_PARENT: usize = 0;
 const NO_PARENTS: usize = 0;
 const NEIGHBOUR_OFFSET: usize = 1;
 const NO_COMMITS_VISITED: usize = 0;
-const INCLUDE_IGNORED_CHANGES: bool = true;
 const DETACHED_HEAD_DETAIL: &str = "history edits require an attached HEAD branch";
 const UNREACHABLE_DETAIL: &str = "the commit is not reachable from the current branch tip";
 const ROOT_COMMIT_DETAIL: &str = "the root commit has no parent to replay onto";
@@ -64,9 +63,7 @@ pub fn preview_drop_commit(
             }
         }
     }
-    if source_has_pending_changes(&repository, INCLUDE_IGNORED_CHANGES)
-        .map_err(|err| git_err(DROP_PREVIEW, err))?
-    {
+    if source_has_pending_changes(&repository).map_err(|err| git_err(DROP_PREVIEW, err))? {
         blockers.push(ConsequenceBlocker::DirtyWorktree);
     }
     Ok(OperationConsequence {

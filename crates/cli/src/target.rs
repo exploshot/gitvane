@@ -48,6 +48,7 @@ const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_REMOTE_MISSING: &str = "the selected remote is not configured";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+const PATH_OUTSIDE_REPOSITORY: &str = "path must be inside the selected repository";
 
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -61,6 +62,7 @@ pub struct Local {
     scheduler: GitScheduler,
     services: ReadServices,
     path: PathBuf,
+    invocation_directory: PathBuf,
     gate: Arc<dyn MutationAdmission>,
     credential_source: Arc<GitConfigCredentialSource>,
     _credential_guard: CredentialOperationGuard,
@@ -82,10 +84,14 @@ impl Target {
             (Some(runtime), Some(label)) => {
                 Ok(Self::Remote(Box::new(Remote::open(runtime, label).await?)))
             }
-            _ => Ok(Self::Local(Local::open(
-                repository_directory(global)?,
-                global.interactive_credentials,
-            )?)),
+            _ => {
+                let (repository, invocation_directory) = repository_directory(global)?;
+                Ok(Self::Local(Local::open(
+                    repository,
+                    invocation_directory,
+                    global.interactive_credentials,
+                )?))
+            }
         }
     }
 
@@ -93,6 +99,13 @@ impl Target {
         match self {
             Self::Local(local) => Ok(local),
             Self::Remote(_) => Err(Error::Validation { reason: LOCAL_ONLY.to_owned() }.into()),
+        }
+    }
+
+    pub fn path_argument(&self, value: &str) -> Result<String, Failure> {
+        match self {
+            Self::Local(local) => local.path_argument(value),
+            Self::Remote(_) => Ok(value.to_owned()),
         }
     }
 
@@ -151,24 +164,34 @@ impl Target {
     }
 }
 
-fn repository_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {
+fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf), Failure> {
+    let current = std::env::current_dir().map_err(|error| {
+        Failure::Local(Error::Repo {
+            operation: CURRENT_DIRECTORY_OPERATION,
+            path: None,
+            detail: error.to_string(),
+        })
+    })?;
+    let current = current.canonicalize().map_err(|error| Error::Repo {
+        operation: CURRENT_DIRECTORY_OPERATION,
+        path: Some(current),
+        detail: error.to_string(),
+    })?;
     match &global.repo {
-        Some(path) => Ok(path.clone()),
-        None => {
-            let current = std::env::current_dir().map_err(|error| {
-                Failure::Local(Error::Repo {
-                    operation: CURRENT_DIRECTORY_OPERATION,
-                    path: None,
-                    detail: error.to_string(),
-                })
-            })?;
-            Ok(git_engine::discover_repository_root(&current)?)
+        Some(path) => {
+            let root = git_engine::discover_repository_root(path)?;
+            Ok((root, current))
         }
+        None => Ok((git_engine::discover_repository_root(&current)?, current)),
     }
 }
 
 impl Local {
-    pub fn open(repository: PathBuf, interactive_credentials: bool) -> Result<Self, Failure> {
+    pub fn open(
+        repository: PathBuf,
+        invocation_directory: PathBuf,
+        interactive_credentials: bool,
+    ) -> Result<Self, Failure> {
         let canonical = std::fs::canonicalize(&repository).map_err(|error| Error::Validation {
             reason: format!("{REPOSITORY_UNREADABLE}: {error}"),
         })?;
@@ -195,6 +218,7 @@ impl Local {
             scheduler: GitScheduler::default(),
             services,
             path: canonical,
+            invocation_directory,
             gate,
             credential_source,
             _credential_guard: credential_guard,
@@ -203,6 +227,22 @@ impl Local {
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    fn path_argument(&self, value: &str) -> Result<String, Failure> {
+        let supplied = Path::new(value);
+        let absolute = if supplied.is_absolute() {
+            supplied.to_path_buf()
+        } else {
+            self.invocation_directory.join(supplied)
+        };
+        let normalized = normalize_absolute_path(&absolute);
+        let relative = normalized.strip_prefix(&self.path).map_err(|_| {
+            Failure::Local(Error::Validation { reason: PATH_OUTSIDE_REPOSITORY.to_owned() })
+        })?;
+        relative.to_str().map(str::to_owned).ok_or_else(|| {
+            Failure::Local(Error::Validation { reason: REPOSITORY_PATH_NOT_UTF8.to_owned() })
+        })
     }
 
     pub fn scope(&self) -> Arc<RepositoryScope> {
@@ -337,6 +377,20 @@ impl Local {
         let remote = git_engine::RemoteIdentity::parse(&url)?;
         Ok(Arc::new(token.source(remote, intent)?))
     }
+}
+
+fn normalize_absolute_path(path: &Path) -> PathBuf {
+    let mut normalized = PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                normalized.pop();
+            }
+            component => normalized.push(component.as_os_str()),
+        }
+    }
+    normalized
 }
 
 pub async fn settle_transport_result(

@@ -148,6 +148,25 @@ fn conflicts_resolve_theirs_clears_conflict_and_keeps_their_content() {
 }
 
 #[test]
+fn conflicts_resolve_path_is_relative_to_the_invocation_directory() {
+    let fixture = build();
+    let expected_conflicts = conflict_count(&fixture.repo);
+    assert!(expected_conflicts > 0);
+    let nested = fixture.path.join("docs");
+    fs::create_dir_all(&nested).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&nested)
+        .args(["conflicts", "resolve", "../shared.txt", "--ours", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    common::assert_success(&reply, "conflicts.resolve", "resolveConflicts");
+    assert_eq!(conflict_count(&fixture.repo), 0);
+    assert_eq!(fs::read_to_string(fixture.path.join(SHARED_FILE)).unwrap(), OURS_CONTENT);
+}
+
+#[test]
 fn conflicts_resolve_refuses_path_with_no_conflict() {
     let fixture = build();
     let (exit, reply) = json_in(&fixture.path, ["conflicts", "resolve", UNRELATED_FILE, "--ours"]);

@@ -1,12 +1,18 @@
+use crate::validation::canonical_input_path;
 use git2::{ErrorCode, Repository};
 use shared_errors::Error;
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 
-use crate::validation::canonical_input_path;
+const DISCOVER_OPERATION: &str = "discover";
+const GIT_DIR_ENV: &str = "GIT_DIR";
+const GIT_CEILING_DIRECTORIES_ENV: &str = "GIT_CEILING_DIRECTORIES";
+const GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV: &str = "GIT_DISCOVERY_ACROSS_FILESYSTEM";
+const ENABLED_ENV_VALUE: &str = "1";
 
 pub fn discover_repository_root(start: &Path) -> Result<PathBuf, Error> {
-    let repository = Repository::discover(start).map_err(|error| Error::Repo {
-        operation: "discover",
+    let repository = discover_repository(start).map_err(|error| Error::Repo {
+        operation: DISCOVER_OPERATION,
         path: Some(start.to_path_buf()),
         detail: error.message().to_string(),
     })?;
@@ -15,10 +21,26 @@ pub fn discover_repository_root(start: &Path) -> Result<PathBuf, Error> {
         None => repository.path(),
     };
     root.canonicalize().map_err(|error| Error::Repo {
-        operation: "discover",
+        operation: DISCOVER_OPERATION,
         path: Some(root.to_path_buf()),
         detail: error.to_string(),
     })
+}
+
+fn discover_repository(start: &Path) -> Result<Repository, git2::Error> {
+    if std::env::var_os(GIT_DIR_ENV).is_some() {
+        return Repository::open_from_env();
+    }
+    let ceilings = match std::env::var_os(GIT_CEILING_DIRECTORIES_ENV) {
+        Some(paths) => std::env::split_paths(&paths).collect::<Vec<_>>(),
+        None => Vec::new(),
+    };
+    let ceilings = ceilings.iter().map(PathBuf::as_os_str).collect::<Vec<&OsStr>>();
+    let flags = match std::env::var_os(GIT_DISCOVERY_ACROSS_FILESYSTEM_ENV).as_deref() {
+        Some(value) if value == ENABLED_ENV_VALUE => git2::RepositoryOpenFlags::CROSS_FS,
+        _ => git2::RepositoryOpenFlags::empty(),
+    };
+    Repository::open_ext(start, flags, ceilings)
 }
 
 pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {

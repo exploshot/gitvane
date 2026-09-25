@@ -61,6 +61,27 @@ fn stage_adds_new_and_modified_paths_to_index() {
 }
 
 #[test]
+fn stage_resolves_paths_from_the_invocation_directory() {
+    let fixture = repository();
+    let nested = fixture.path.join("docs");
+    fs::create_dir_all(&nested).unwrap();
+    fs::write(nested.join(NEW_FILE), "new\n").unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&nested)
+        .args(["stage", NEW_FILE, "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_stage_success(&reply, "stage", &["docs/new.txt"]);
+    let staged = indexed_paths(&fixture.repo);
+    let expected_population = fixture.repo.head().unwrap().peel_to_tree().unwrap().len() + 1;
+    assert_eq!(staged.len(), expected_population);
+    assert!(staged.iter().any(|path| path == "docs/new.txt"));
+    assert!(staged.iter().any(|path| path == TRACKED));
+}
+
+#[test]
 fn stage_stops_after_first_failure_but_keeps_earlier_mutations() {
     let fixture = repository();
     fs::write(fixture.path.join(NEW_FILE), "new\n").unwrap();

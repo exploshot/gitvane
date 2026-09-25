@@ -158,7 +158,7 @@ fn stack_step_dispatch_states_precedes_the_latest_gap_free_migration_and_reverts
     assert_eq!(versions, expected_versions);
     assert_eq!(versions[MIGRATION_COUNT - 1], STACK_BINDING_SOURCE_REPOSITORY_VERSION);
     assert_eq!(versions[MIGRATION_COUNT - 2], STRUCTURAL_RESOLUTION_VERSION);
-    assert_eq!(versions[MIGRATION_COUNT - 4], STEP_DISPATCH_VERSION);
+    assert_eq!(versions[MIGRATION_COUNT - 5], STEP_DISPATCH_VERSION);
 
     let directory = scratch();
     let mut connection = open_in(directory.path());

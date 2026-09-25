@@ -225,6 +225,22 @@ class LaneWiring(unittest.TestCase):
                 self.assertIsNotNone(signature)
                 self.assertIn("runId: string = ''", signature.group(1))
 
+    def test_git_credential_lane_uses_pinned_git_and_runs_populated_provider_tests(self):
+        builder = re.search(r'private gitCredentialBinary\(\): Directory \{(.*?)\n  \}', self.text, re.DOTALL)
+        lane = re.search(r'async gitCredentialAttributes\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
+        self.assertIsNotNone(builder)
+        self.assertIsNotNone(lane)
+        self.assertIn('GIT_CREDENTIAL_SHA256', builder.group(1))
+        self.assertIn('sha256sum -c -', builder.group(1))
+        self.assertIn('this.rustToolchainContainer(source,', lane.group(1))
+        self.assertIn('this.gitCredentialBinary()', lane.group(1))
+        self.assertIn('git --version', lane.group(1))
+        self.assertIn("LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', GIT_CREDENTIAL_TEST", lane.group(1))
+        self.assertIn('gitCredentialAttributes', ts_source.lane_names(ROOT))
+        runners = ts_source.lane_runners(ts_source.function_body(self.text, ts_source.VERIFY_SIGNATURE))
+        self.assertEqual(runners.get('gitCredentialAttributes'),
+                         'this.gitCredentialAttributes(source, runId, sizing.cargoJobs)')
+
     def test_musl_clippy_lints_and_proves_the_gated_file_compiled(self):
         lane = re.search(r'async muslClippy\([^\n]*\n(.*?)\n  \}', self.text, re.DOTALL)
         self.assertIsNotNone(lane)

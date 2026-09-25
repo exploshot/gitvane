@@ -7,6 +7,12 @@ import { verifyLanes } from './verify-lanes.js'
 const YOUTRACK_IMAGE = 'python:3.13-trixie'
 const YOUTRACK_TESTS = 'tools/youtrack/tests'
 const RUST_IMAGE = 'rust:1.98-bookworm'
+const GIT_CREDENTIAL_VERSION = '2.41.0'
+const GIT_CREDENTIAL_SOURCE = `https://www.kernel.org/pub/software/scm/git/git-${GIT_CREDENTIAL_VERSION}.tar.gz`
+const GIT_CREDENTIAL_SHA256 = 'c4a6a3dd1827895a80cbd824e14d94811796ae54037549e0da93f7b84cb45b9f'
+const GIT_CREDENTIAL_ARCHIVE = `/tmp/git-${GIT_CREDENTIAL_VERSION}.tar.gz`
+const GIT_CREDENTIAL_PREFIX = `/opt/git-${GIT_CREDENTIAL_VERSION}`
+const GIT_CREDENTIAL_TEST = 'git_config_credentials'
 const CLI_MACOS_TARGET = 'aarch64-apple-darwin'
 const CLI_LINUX_ARCHITECTURES: Record<string, string | undefined> = { 'x86_64-unknown-linux-gnu': 'x86-64', 'aarch64-unknown-linux-gnu': 'ARM aarch64' }
 const CLI_LINUX_TARGET_UNSUPPORTED = 'native gv builds support only x86_64/aarch64 unknown-linux-gnu targets'
@@ -83,7 +89,7 @@ const LANE_RUN_ID_VARIABLE = 'NGG_LANE_RUN_ID'
 const CAPACITY_PROBE_RUN_ID_VARIABLE = 'NGG_CAPACITY_PROBE_RUN_ID'
 const CAPACITY_PROBE_PATH = '/probe/resource_observation.py'
 const RESOURCE_OBSERVATION_PATH = 'tools/ci/resource_observation.py'
-const RUST_LANE_NAMES = ['rust', 'muslClippy', 'repositoryLeaseTests'] as const
+const RUST_LANE_NAMES = ['rust', 'muslClippy', 'gitCredentialAttributes', 'repositoryLeaseTests'] as const
 
 function remoteLiveTestExecutablePath(buildLog: string, testName: string): string {
   for (const line of buildLog.split('\n')) {
@@ -288,6 +294,33 @@ export class Ci {
       .withMountedDirectory('/src', dag.directory().withDirectory('/', source, { include: RUST_SOURCE }))
       .withMountedCache(CARGO_TARGET_PATH, dag.cacheVolume(CARGO_TARGET_VOLUME))
     return container.withEnvVariable('CARGO_BUILD_JOBS', String(cargoJobs))
+  }
+
+  private gitCredentialBinary(): Directory {
+    return dag.container().from(RUST_IMAGE)
+      .withExec(['apt-get', 'update'])
+      .withExec(['apt-get', 'install', '-y', '--no-install-recommends', 'ca-certificates', 'curl', 'make', 'gcc', 'zlib1g-dev'])
+      .withExec(['curl', '-fsSLo', GIT_CREDENTIAL_ARCHIVE, GIT_CREDENTIAL_SOURCE])
+      .withExec(['sh', '-ec', `printf '%s  %s\n' '${GIT_CREDENTIAL_SHA256}' '${GIT_CREDENTIAL_ARCHIVE}' | sha256sum -c -`])
+      .withExec(['tar', '-xzf', GIT_CREDENTIAL_ARCHIVE, '-C', '/tmp'])
+      .withWorkdir(`/tmp/git-${GIT_CREDENTIAL_VERSION}`)
+      .withExec(['make', '-j2', 'NO_CURL=Yes', 'NO_EXPAT=Yes', 'NO_GETTEXT=Yes', 'NO_TCLTK=Yes', 'NO_PERL=Yes', 'NO_OPENSSL=Yes', 'git'])
+      .withExec(['install', '-D', 'git', `${GIT_CREDENTIAL_PREFIX}/bin/git`])
+      .directory(GIT_CREDENTIAL_PREFIX)
+  }
+
+  @func()
+  async gitCredentialAttributes(@argument({ ignore: SOURCE_IGNORE }) source: Directory, runId: string = '', cargoJobs: number = -1): Promise<string> {
+    const command = [
+      `PATH=${GIT_CREDENTIAL_PREFIX}/bin:$PATH`,
+      'export PATH',
+      `test "$(git --version)" = "git version ${GIT_CREDENTIAL_VERSION}"`,
+      `exec ${[...LANE_POPULATION, LANE_POPULATION_HEADERS, '--locked', '-p', 'providers', '--test', GIT_CREDENTIAL_TEST, '--no-fail-fast'].join(' ')}`,
+    ].join('; ')
+    return this.withLaneRunId(this.rustToolchainContainer(source, await this.probedCargoJobs(source, cargoJobs)), runId)
+      .withDirectory(GIT_CREDENTIAL_PREFIX, this.gitCredentialBinary())
+      .withExec(['sh', '-ec', command])
+      .stdout()
   }
 
   private rawGeneratedTypes(source: Directory, cargoJobs: number): Container {
@@ -683,6 +716,7 @@ export class Ci {
     const laneRunners: Record<(typeof VERIFY_LANE_NAMES)[number], () => Promise<string>> = {
       rust: () => rust.stdout(),
       muslClippy: () => this.muslClippy(source, runId, sizing.cargoJobs),
+      gitCredentialAttributes: () => this.gitCredentialAttributes(source, runId, sizing.cargoJobs),
       typecheck: () => this.typecheck(source, runId, sizing.cargoJobs),
       eslint: () => this.eslint(source, runId),
       vitest: () => this.vitest(source, runId, sizing.cargoJobs),

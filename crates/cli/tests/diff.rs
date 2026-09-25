@@ -164,6 +164,81 @@ fn a_malformed_range_is_rejected_as_invalid_input() {
 }
 
 #[test]
+fn abbreviated_range_resolves_and_whole_range_stat_lists_every_file() {
+    let fixture = common::repository();
+    let added_file_count = 33;
+    let mut index = fixture.repo.index().unwrap();
+    for number in 0..added_file_count {
+        let path = format!("added-{number}.txt");
+        std::fs::write(fixture.path.join(&path), format!("line {number}\n")).unwrap();
+        index.add_path(Path::new(&path)).unwrap();
+    }
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "added files", &tree, &[&parent])
+        .unwrap();
+    let expected = fixture
+        .repo
+        .diff_tree_to_tree(Some(&parent.tree().unwrap()), Some(&tree), None)
+        .unwrap()
+        .deltas()
+        .count();
+    assert!(expected > 32);
+    let short = &fixture.head.to_string()[..8];
+    let range = format!("{short}..HEAD");
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--range", &range, "--stat"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffStats");
+    let stats = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(stats.len(), expected);
+    assert!(stats.iter().all(|entry| entry["kind"] == "ready"));
+    assert!(stats.iter().all(|entry| entry["additions"] == 1));
+
+    let human = gv_in(&fixture.path, ["diff", "--range", &range, "--stat"]);
+    assert!(human.status.success());
+    let text = String::from_utf8(human.stdout).unwrap();
+    assert!(text.starts_with("Diff stats\n"), "{text}");
+    for number in 0..added_file_count {
+        assert!(text.contains(&format!("added-{number}.txt")), "{text}");
+    }
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--range", &range, "--name-only"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffFiles");
+    assert_eq!(reply["result"]["data"].as_array().unwrap().len(), expected);
+
+    let parent_range = "HEAD~1..HEAD";
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--range", parent_range, "--stat"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffStats");
+    assert_eq!(reply["result"]["data"].as_array().unwrap().len(), expected);
+}
+
+#[test]
+fn commit_selector_resolves_parent_expression() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    stage_tracked(&fixture.repo);
+    let tree = fixture.repo.find_tree(fixture.repo.index().unwrap().write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    fixture.repo.commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&parent]).unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--commit", "HEAD~1"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), tree.len());
+    assert!(!files.is_empty());
+    assert_eq!(files[0]["newPath"], TRACKED);
+}
+
+#[test]
 fn name_only_rejects_an_explicit_path_filter() {
     let fixture = common::repository();
     let (exit, reply) = json_in(&fixture.path, ["diff", "--name-only", TRACKED]);

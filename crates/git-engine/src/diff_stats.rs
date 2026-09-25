@@ -1,6 +1,6 @@
 use std::collections::HashSet;
 
-use git2::{Patch, Repository};
+use git2::{Diff, Patch, Repository};
 use shared_errors::Error;
 use shared_types::{DiffFileStats, DiffTarget};
 
@@ -11,22 +11,40 @@ use crate::validation::validated_path;
 const MAX_STATS_PATHS: usize = 32;
 const INVALID_STATS_BATCH: &str = "Diff count requests require 1 to 32 unique file paths";
 const COUNT_OVERFLOW: &str = "Diff line counts exceed the supported range";
+const MISSING_STATS_PATH: &str = "Diff entry has no path";
 
 pub fn get_diff_file_stats(
     repo_path: &str,
     target: &DiffTarget,
     paths: &[String],
 ) -> Result<Vec<DiffFileStats>, Error> {
-    if paths.is_empty()
-        || paths.len() > MAX_STATS_PATHS
-        || paths.iter().collect::<HashSet<_>>().len() != paths.len()
-    {
+    if paths.len() > MAX_STATS_PATHS || paths.iter().collect::<HashSet<_>>().len() != paths.len() {
         return Err(Error::Validation { reason: INVALID_STATS_BATCH.to_string() });
     }
     for path in paths {
         validated_path(path)?;
     }
     let repo = open_repository(repo_path)?;
+    if paths.is_empty() {
+        let DiffTarget::TreeToTree { old_sha, new_sha } = target else {
+            return Err(Error::Validation { reason: INVALID_STATS_BATCH.to_string() });
+        };
+        let diff = tree_diff(&repo, Some(old_sha), new_sha, None)?;
+        return diff
+            .deltas()
+            .enumerate()
+            .map(|(index, delta)| {
+                let path = delta
+                    .new_file()
+                    .path()
+                    .or_else(|| delta.old_file().path())
+                    .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_string() })?
+                    .to_string_lossy()
+                    .into_owned();
+                stat_for_delta(&diff, index, path)
+            })
+            .collect();
+    }
     Ok(paths
         .iter()
         .map(|path| match file_stats(&repo, target, path) {
@@ -49,8 +67,13 @@ fn file_stats(repo: &Repository, target: &DiffTarget, path: &str) -> Result<Diff
         DiffTarget::TreeToWorkdir { sha } => workdir_diff(repo, sha, Some(path))?,
     };
     validate_single_file(&diff, Some(path))?;
-    let patch = Patch::from_diff(&diff, 0).map_err(|error| git_err("diff_count_patch", error))?;
-    let delta = diff.get_delta(0).ok_or_else(|| Error::Diff {
+    stat_for_delta(&diff, 0, path.to_string())
+}
+
+fn stat_for_delta(diff: &Diff<'_>, index: usize, path: String) -> Result<DiffFileStats, Error> {
+    let patch =
+        Patch::from_diff(diff, index).map_err(|error| git_err("diff_count_patch", error))?;
+    let delta = diff.get_delta(index).ok_or_else(|| Error::Diff {
         detail: "The selected changed file is no longer available".to_string(),
     })?;
     let binary = delta.old_file().is_binary() || delta.new_file().is_binary();
@@ -63,7 +86,7 @@ fn file_stats(repo: &Repository, target: &DiffTarget, path: &str) -> Result<Diff
         None => (0, 0),
     };
     Ok(DiffFileStats::Ready {
-        path: path.to_string(),
+        path,
         additions: u32::try_from(additions)
             .map_err(|_| Error::Diff { detail: COUNT_OVERFLOW.to_string() })?,
         deletions: u32::try_from(deletions)

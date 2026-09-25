@@ -1,3 +1,4 @@
+use crate::commands::revision::resolve_revision;
 use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
@@ -14,6 +15,7 @@ const LIMIT_NOT_A_NUMBER: &str = "limit must be a positive integer";
 const LIMIT_OUT_OF_RANGE: &str = "limit must be between 1 and the page bound";
 const MALFORMED_CURSOR: &str = "cursor must be formatted as SNAPSHOT:POSITION";
 const EMPTY_HIDDEN_REF: &str = "hidden ref filter must not be empty after '^'";
+const HIDDEN_REF_MUST_BE_QUALIFIED: &str = "hidden ref filter must be fully qualified";
 const MULTIPLE_POSITIVE_REFS: &str =
     "at most one positive ref filter is supported; prefix the rest with '^' to hide them";
 const MIXED_SOLO_AND_HIDDEN: &str =
@@ -45,8 +47,12 @@ pub async fn run(
     cursor: Option<GraphCursor>,
     refs: Vec<String>,
 ) -> Result<Output, Failure> {
-    let request =
-        GraphPageRequest { seed_filter: seed_filter(&refs)?, pinned_sha: None, cursor, limit };
+    let request = GraphPageRequest {
+        seed_filter: seed_filter(target, &refs).await?,
+        pinned_sha: None,
+        cursor,
+        limit,
+    };
     let result = target.read(ReadOperation::GraphPage { request }).await?;
     let ReadResult::GraphPage(page) = &result else {
         return Err(result_mismatch(COMMAND));
@@ -60,14 +66,23 @@ fn cursor_hint(cursor: &GraphCursor) -> String {
     format!("{}{CURSOR_SEPARATOR}{}", cursor.snapshot_id, cursor.position)
 }
 
-fn seed_filter(refs: &[String]) -> Result<Option<GraphSeedFilter>, Failure> {
+async fn seed_filter(target: &Target, refs: &[String]) -> Result<Option<GraphSeedFilter>, Failure> {
     let mut hidden = Vec::new();
     let mut positive = Vec::new();
     for reference in refs {
         match reference.strip_prefix(HIDDEN_REF_PREFIX) {
-            Some(rest) if !rest.is_empty() => hidden.push(rest.to_owned()),
+            Some(rest) if !rest.is_empty() => {
+                resolve_revision(target, COMMAND, rest).await?;
+                if !rest.starts_with("refs/") {
+                    return Err(Error::Validation {
+                        reason: HIDDEN_REF_MUST_BE_QUALIFIED.to_owned(),
+                    }
+                    .into());
+                }
+                hidden.push(rest.to_owned());
+            }
             Some(_) => return Err(Error::Validation { reason: EMPTY_HIDDEN_REF.to_owned() }.into()),
-            None => positive.push(reference.clone()),
+            None => positive.push(resolve_revision(target, COMMAND, reference).await?),
         }
     }
     match (positive.len(), hidden.is_empty()) {

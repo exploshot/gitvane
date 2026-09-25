@@ -7,10 +7,12 @@ use std::{
 
 use git2::{ErrorCode, Oid, Repository};
 use shared_errors::Error;
+use shared_types::PushWarning;
 
 use crate::repository::git_err;
 
 const CONFIG_KEY: &str = "core.hooksPath";
+const ADVICE_KEY: &str = "advice.ignoredHook";
 const HOOK_NAME: &str = "pre-push";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const OP_CONFIG: &str = "read_pre_push_hook_config";
@@ -22,9 +24,6 @@ const LINE_END: &str = "\n";
 const GIT_DIR: &str = "GIT_DIR";
 const GIT_WORK_TREE: &str = "GIT_WORK_TREE";
 const GIT_COMMON_DIR: &str = "GIT_COMMON_DIR";
-#[cfg(unix)]
-const EXECUTABLE_MASK: u32 = 0o111;
-
 pub(crate) fn run(
     repo: &Repository,
     remote_name: &str,
@@ -33,15 +32,15 @@ pub(crate) fn run(
     local_oid: Option<Oid>,
     remote_ref: &str,
     remote_oid: Option<Oid>,
-) -> Result<(), Error> {
+) -> Result<Option<PushWarning>, Error> {
     let hook = hook_path(repo)?;
     let metadata = match fs::metadata(&hook) {
         Ok(metadata) => metadata,
-        Err(error) if absent_hook(&error) => return Ok(()),
-        Err(_) => return Err(Error::Validation { reason: FAILED.to_owned() }),
+        Err(error) if absent_hook(&error) => return Ok(None),
+        Err(_) => return ignored_hook(repo, &hook),
     };
-    if !executable(&metadata) {
-        return Ok(());
+    if !executable(&hook, &metadata)? {
+        return ignored_hook(repo, &hook);
     }
     let directory = match repo.workdir() {
         Some(path) => path,
@@ -97,7 +96,17 @@ pub(crate) fn run(
     if !status.success() {
         return Err(Error::Validation { reason: FAILED.to_owned() });
     }
-    Ok(())
+    Ok(None)
+}
+
+fn ignored_hook(repo: &Repository, hook: &PathBuf) -> Result<Option<PushWarning>, Error> {
+    let config = repo.config().map_err(|error| git_err(OP_CONFIG, error))?;
+    let enabled = match config.get_bool(ADVICE_KEY) {
+        Ok(enabled) => enabled,
+        Err(error) if error.code() == ErrorCode::NotFound => true,
+        Err(error) => return Err(git_err(OP_CONFIG, error)),
+    };
+    Ok(enabled.then(|| PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }))
 }
 
 fn hook_path(repo: &Repository) -> Result<PathBuf, Error> {
@@ -133,13 +142,15 @@ fn absent_hook(error: &std::io::Error) -> bool {
 }
 
 #[cfg(unix)]
-fn executable(metadata: &fs::Metadata) -> bool {
-    use std::os::unix::fs::PermissionsExt;
+fn executable(hook: &PathBuf, _metadata: &fs::Metadata) -> Result<bool, Error> {
+    use std::{ffi::CString, os::unix::ffi::OsStrExt};
 
-    metadata.permissions().mode() & EXECUTABLE_MASK != 0
+    let path = CString::new(hook.as_os_str().as_bytes())
+        .map_err(|_| Error::Validation { reason: FAILED.to_owned() })?;
+    Ok(unsafe { libc::access(path.as_ptr(), libc::X_OK) == 0 })
 }
 
 #[cfg(not(unix))]
-fn executable(_metadata: &fs::Metadata) -> bool {
-    true
+fn executable(_hook: &PathBuf, _metadata: &fs::Metadata) -> Result<bool, Error> {
+    Ok(true)
 }

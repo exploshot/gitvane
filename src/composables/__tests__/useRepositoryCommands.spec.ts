@@ -83,7 +83,7 @@ describe('repository commands', () => {
     await actions.loadRemotes()
     expect(await actions.push('missing')).toBe(false)
     expect(mocks.pushBranch).not.toHaveBeenCalled()
-    mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null } })
+    mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [] } })
     expect(await actions.push('upstream')).toBe(true)
     expect(mocks.pushBranch).toHaveBeenCalledWith('/repo', { remoteName: 'upstream', branchName: 'main', force: false })
     expect(await actions.deleteBranch('main')).toBe(false)
@@ -200,9 +200,9 @@ it('exposes the exact fetch and push outcomes the engine returned', async () => 
   mocks.fetchRemote.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', updates } })
   expect(await actions.fetch('upstream', true, false)).toBe(true)
   expect(actions.fetchOutcome.value).toEqual({ remoteName: 'upstream', updates })
-  mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null } })
+  mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [] } })
   expect(await actions.push('upstream')).toBe(true)
-  expect(actions.pushOutcome.value).toEqual({ remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null })
+  expect(actions.pushOutcome.value).toEqual({ remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [] })
 })
 
 it('rejects malformed remote outcomes rather than presenting unverified references', async () => {
@@ -212,9 +212,12 @@ it('rejects malformed remote outcomes rather than presenting unverified referenc
   expect(await actions.fetch('upstream', false, false)).toBe(false)
   expect(actions.fetchOutcome.value).toBeNull()
   expect(actions.error.value).toBe(REPOSITORY_COMMAND_COPY.invalid)
-  mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: 'short' } })
+  mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: 'short', warnings: [] } })
   expect(await actions.push('upstream')).toBe(false)
   expect(actions.pushOutcome.value).toBeNull()
+  mocks.pushBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'upstream', branchName: 'main', localOid: sha, advertisedRemoteOid: null, warnings: [{ ignoredHook: { path: 1 } }] } })
+  expect(await actions.push('upstream')).toBe(false)
+  expect(actions.pushWarnings.value).toEqual([])
 })
 
 it('drops a fetch outcome that belongs to the previous repository scope', async () => {

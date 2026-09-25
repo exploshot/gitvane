@@ -3602,7 +3602,19 @@ fn verify_authority_chokepoint(method: &syn::ImplItemFn) -> Result<(), String> {
     let mapped = matches!(method.block.stmts.as_slice(),
         [syn::Stmt::Expr(Expr::MethodCall(mapped), None)]
             if mapped.method == AUTHORITY_REFUSAL_MAPPING
-                && is_self_window_call(&mapped.receiver, AUTHORITY_CHECK));
+                && is_self_window_call(&mapped.receiver, AUTHORITY_CHECK)
+                && matches!(mapped.args.first(), Some(Expr::Closure(closure))
+                    if mapped.args.len() == 1
+                        && closure.inputs.len() == 1
+                        && matches!(closure.inputs.iter().next(), Some(Pat::Wild(_)))
+                        && matches!(closure.body.as_ref(), Expr::Call(call)
+                            if matches!(call.func.as_ref(), Expr::Path(path)
+                                if path.path.segments.len() == 2
+                                    && path.path.segments[0].ident == "super"
+                                    && path.path.segments[1].ident == "transport")
+                                && matches!(call.args.first(), Some(argument)
+                                    if call.args.len() == 1
+                                        && is_ident(argument, "AUTHORITY_REFUSED")))));
     let single = calls.calls.iter().filter(|c| *c == AUTHORITY_CHECK).count() == 1;
     (mapped && single).then_some(()).ok_or_else(|| {
         format!(
@@ -4114,6 +4126,12 @@ fn remote_control_audit_rejects_a_fall_through_redirect_or_dropped_authority() {
         }
     };
     assert!(verify_authority_chokepoint(&swallowed).is_err());
+    let wrong_mapper: syn::ImplItemFn = syn::parse_quote! {
+        fn authorize(&self, window: &RegisteredRemoteWindow) -> shared_errors::Result<()> {
+            self.authority(window).map_err(|_| super::transport("wrong reason"))
+        }
+    };
+    assert!(verify_authority_chokepoint(&wrong_mapper).is_err());
 }
 
 #[test]

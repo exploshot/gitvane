@@ -885,6 +885,13 @@ pub struct PushOutcome {
     pub branch_name: String,
     pub local_oid: String,
     pub advertised_remote_oid: Option<String>,
+    pub warnings: Vec<PushWarning>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum PushWarning {
+    IgnoredHook { path: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -901,6 +908,7 @@ pub struct DeleteRemoteBranchOutcome {
     pub remote_name: String,
     pub branch_name: String,
     pub deleted_remote_oid: String,
+    pub warnings: Vec<PushWarning>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

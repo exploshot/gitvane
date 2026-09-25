@@ -131,7 +131,7 @@ beforeEach(() => {
   commands.resetBranch.mockResolvedValue({ status: 'ok', data: { commitOid: 'f00dbeef' } })
   commands.revertCommit.mockResolvedValue({ status: 'ok', data: { commitOid: 'f00dbeef' } })
   commands.applyHistoryEdit.mockResolvedValue({ status: 'ok', data: COMPLETED_HISTORY_EDIT })
-  commands.deleteRemoteBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'topic', deletedRemoteOid: remoteBranch.targetSha } })
+  commands.deleteRemoteBranch.mockResolvedValue({ status: 'ok', data: { remoteName: 'origin', branchName: 'topic', deletedRemoteOid: remoteBranch.targetSha, warnings: [] } })
   commands.openChangeRequestInBrowser.mockResolvedValue({ status: 'ok', data: null })
   commands.checkStartPullRequest.mockResolvedValue({ status: 'error', error: {
     code: 'pull_request_start_refused', message: 'Remote is not linked',

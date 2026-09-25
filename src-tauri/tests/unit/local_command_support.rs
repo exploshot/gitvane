@@ -11,6 +11,7 @@ struct StructuralUses {
     authorize_calls: usize,
     authority_calls: usize,
     authority_refusal_literals: usize,
+    authority_refusal_refs: usize,
     try_state_calls: usize,
     store_with_reason_calls: usize,
     to_str_calls: usize,
@@ -36,6 +37,9 @@ impl<'ast> Visit<'ast> for StructuralUses {
             .is_some_and(|segment| segment.ident == "PROVIDER_ACCOUNT_NOT_CONNECTED")
         {
             self.provider_account_refs += 1;
+        }
+        if path.path.segments.last().is_some_and(|segment| segment.ident == "AUTHORITY_REFUSED") {
+            self.authority_refusal_refs += 1;
         }
         syn::visit::visit_expr_path(self, path);
     }
@@ -185,6 +189,7 @@ fn remote_authority_errors_have_one_owner() {
     assert!(uses.authorize_calls >= 8, "remote authorization call population shrank");
     assert_eq!(uses.authority_calls, 3);
     assert_eq!(uses.authority_refusal_literals, 1);
+    assert_eq!(uses.authority_refusal_refs, 1);
 }
 
 #[test]

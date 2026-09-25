@@ -139,7 +139,7 @@ describe('GcSettingsEngine', () => {
     const { wrapper } = mountEngine()
     await flushPromises()
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
-      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: null,
+      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: null, warnings: [],
     } })
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await flushPromises()
@@ -154,11 +154,25 @@ describe('GcSettingsEngine', () => {
     const { wrapper } = mountEngine()
     await flushPromises()
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
-      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head,
+      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head, warnings: [],
     } })
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await flushPromises()
     expect(wrapper.get('[data-settings-engine-advertised-oid]').text()).toBe(head)
+  })
+
+  it('shows the ignored hook hint returned with a successful push', async () => {
+    const { wrapper } = mountEngine()
+    await flushPromises()
+    const path = '/repo/hooks/pre-push'
+    mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
+      remoteName: origin.name, branchName: 'main', localOid: pushed, advertisedRemoteOid: head,
+      warnings: [{ ignoredHook: { path } }],
+    } })
+    await wrapper.get('[data-settings-engine-push]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-settings-engine-push-warning]').text()).toContain(path)
+    expect(wrapper.get('[data-settings-engine-push-warning]').text()).toContain('ignored because')
   })
 
   it('refuses to push a detached HEAD while still allowing a fetch', async () => {
@@ -261,7 +275,7 @@ describe('GcSettingsEngine', () => {
     const { wrapper } = mountEngine()
     await flushPromises()
     mocks.pushBranch.mockResolvedValue({ status: 'ok', data: {
-      remoteName: origin.name, branchName: 'main', localOid: 'not-an-oid', advertisedRemoteOid: null,
+      remoteName: origin.name, branchName: 'main', localOid: 'not-an-oid', advertisedRemoteOid: null, warnings: [],
     } })
     await wrapper.get('[data-settings-engine-push]').trigger('click')
     await flushPromises()

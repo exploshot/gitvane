@@ -1,7 +1,7 @@
 use super::{render_table, sanitize};
 use shared_types::{
     DeleteRemoteBranchOutcome, FetchOutcome, PullOutcome, PullRefusalReason, PullStatus,
-    PushOutcome,
+    PushOutcome, PushWarning,
 };
 
 const FETCH_HEADERS: [&str; 3] = ["REF", "OLD", "NEW"];
@@ -80,14 +80,28 @@ pub fn push(outcome: &PushOutcome) -> String {
         sanitize(&outcome.local_oid),
         remote_oid,
     ];
-    render_table(PUSH_TITLE, PUSH_HEADERS, vec![row])
+    format!("{}{}", render_table(PUSH_TITLE, PUSH_HEADERS, vec![row]), warnings(&outcome.warnings))
 }
 
 pub fn push_delete(outcome: &DeleteRemoteBranchOutcome) -> String {
     format!(
-        "{DELETE_TITLE}\n{}/{} was at {}\n",
+        "{DELETE_TITLE}\n{}/{} was at {}\n{}",
         sanitize(&outcome.remote_name),
         sanitize(&outcome.branch_name),
-        sanitize(&outcome.deleted_remote_oid)
+        sanitize(&outcome.deleted_remote_oid),
+        warnings(&outcome.warnings)
     )
+}
+
+fn warnings(items: &[PushWarning]) -> String {
+    items
+        .iter()
+        .map(|warning| match warning {
+            PushWarning::IgnoredHook { path } => format!(
+                "warning: hook '{}' was ignored because it's not set as executable\n",
+                sanitize(path)
+            ),
+        })
+        .collect::<Vec<_>>()
+        .join("")
 }

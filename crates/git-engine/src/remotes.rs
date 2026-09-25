@@ -545,7 +545,7 @@ pub fn push_branch_with_checkpoint(
         }
     }
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
-    pre_push_hook::run(
+    let warning = pre_push_hook::run(
         &repo,
         &remote_name,
         &session.url,
@@ -622,6 +622,7 @@ pub fn push_branch_with_checkpoint(
         branch_name,
         local_oid: local_oid.to_string(),
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
+        warnings: warning.into_iter().collect(),
     })
 }
 
@@ -665,7 +666,15 @@ pub fn delete_remote_branch_with_checkpoint(
         return Err(refused(advertised_oid));
     }
     checkpoint(TransportCheckpointPhase::PushBeforeUpload)?;
-    pre_push_hook::run(&repo, &remote_name, &session.url, None, None, &branch_ref, advertised_oid)?;
+    let warning = pre_push_hook::run(
+        &repo,
+        &remote_name,
+        &session.url,
+        None,
+        None,
+        &branch_ref,
+        advertised_oid,
+    )?;
     let rejections = Cell::new(Vec::new());
     let negotiation_failure = RefCell::new(None);
     let push_result = {
@@ -713,6 +722,7 @@ pub fn delete_remote_branch_with_checkpoint(
         remote_name,
         branch_name,
         deleted_remote_oid: expected_oid.to_string(),
+        warnings: warning.into_iter().collect(),
     })
 }
 

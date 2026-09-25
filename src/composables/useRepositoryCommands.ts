@@ -4,6 +4,7 @@ import { errorMessage } from '@/utils/ipcError'
 import { isRecord as record } from '@/composables/validation'
 import { REPOSITORY_COMMAND_COPY as copy, REPOSITORY_COMMAND_LOCK, SIGNATURE_MILLISECONDS_PER_SECOND, PULL_REFUSAL_COPY, PULL_STATUS_COPY } from '@/constants/repositoryCommands'
 import { isPullOutcome } from '@/composables/usePullOutcome'
+import { pushWarningMessages } from '@/composables/pushWarnings'
 import { useRepositoryStore } from '@/stores/repository'
 import { commands } from '@/types/generated/bindings'
 import type { FetchOutcome, IpcError, JobId, PullOutcome, PullPolicy, PushOutcome, RemoteEntry, Result } from '@/types/generated/bindings'
@@ -28,6 +29,7 @@ export function useRepositoryCommands() {
   const pullJob = ref<JobId | null>(null)
   const fetchOutcome = ref<FetchOutcome | null>(null)
   const pushOutcome = ref<PushOutcome | null>(null)
+  const pushWarnings = ref<string[]>([])
   let epoch = 0
   let remoteRequest = 0
   const busy = computed(() => pending.value || repository.loadState !== 'ready' || repository.repoPath === null
@@ -37,7 +39,7 @@ export function useRepositoryCommands() {
     && !repository.worktreeRows.some(row => row.worktree.branchName === branch.name)))
   watch([() => repository.repoPath, () => repository.activeTabId, () => repository.loadGeneration], () => {
     epoch += 1; remoteRequest += 1; pending.value = false; error.value = null; notice.value = null; remotes.value = []; remotesLoading.value = false; pullOutcome.value = null; pullJob.value = null
-    fetchOutcome.value = null; pushOutcome.value = null
+    fetchOutcome.value = null; pushOutcome.value = null; pushWarnings.value = []
   })
   onScopeDispose(() => { epoch += 1; remoteRequest += 1 })
 
@@ -140,9 +142,14 @@ export function useRepositoryCommands() {
     if (branchName === undefined || !remotes.value.some(remote => remote.name === remoteName)) return invalid()
     const requestEpoch = epoch
     pushOutcome.value = null
+    pushWarnings.value = []
     return execute(path => commands.pushBranch(path, { remoteName, branchName, force: false }), data => {
-      if (!isPushOutcome(data, remoteName, branchName)) return false
-      if (requestEpoch === epoch) pushOutcome.value = data
+      const warnings = pushWarningMessages(data)
+      if (!isPushOutcome(data, remoteName, branchName) || warnings === null) return false
+      if (requestEpoch === epoch) {
+        pushOutcome.value = data
+        pushWarnings.value = warnings
+      }
       return true
     })
   }
@@ -177,5 +184,5 @@ export function useRepositoryCommands() {
       if (requestEpoch === epoch) error.value = errorMessage(reason, copy.error)
     }
   }
-  return { pending, busy, error, notice, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome }
+  return { pending, busy, error, notice, remotes, remotesLoading, stagedCount, deletableBranches, loadRemotes, commit, createBranch, deleteBranch, fetch, push, pull, cancelPull, pullOutcome, pullJob, fetchOutcome, pushOutcome, pushWarnings }
 }

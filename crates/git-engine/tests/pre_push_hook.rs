@@ -11,6 +11,7 @@ use git_engine::{
     DeleteRemoteBranchRequest, GitCredential, PushRequest,
 };
 use shared_errors::{Error, Result};
+use shared_types::PushWarning;
 
 const TOPIC: &str = "topic";
 const TOPIC_REF: &str = "refs/heads/topic";
@@ -155,9 +156,53 @@ fn non_executable_hook_allows_push() {
     let fixture = fixture_with_topic(true, CODE_FILE);
     let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
     let hook = fixture.local.path().join("hooks/pre-push");
-    fs::set_permissions(hook, fs::Permissions::from_mode(0o644)).unwrap();
-    push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap();
+    let outcome = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    assert_eq!(
+        outcome.warnings,
+        vec![PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }]
+    );
     assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+}
+
+#[cfg(unix)]
+#[test]
+fn inaccessible_hook_directory_allows_push_with_warning() {
+    use std::{io::ErrorKind, os::unix::fs::PermissionsExt};
+
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    let local = fixture.local.refname_to_id(TOPIC_REF).unwrap();
+    let directory = fixture.local.workdir().unwrap().join("blocked-hooks");
+    fs::create_dir(&directory).unwrap();
+    let hook = directory.join("pre-push");
+    fs::rename(install_pre_push_hook(&fixture.local, REFUSING_HOOK), &hook).unwrap();
+    fixture.local.config().unwrap().set_str("core.hooksPath", "blocked-hooks").unwrap();
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o000)).unwrap();
+    if !matches!(fs::metadata(&hook), Err(error) if error.kind() == ErrorKind::PermissionDenied) {
+        fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+        return;
+    }
+    let result = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials);
+    fs::set_permissions(&directory, fs::Permissions::from_mode(0o755)).unwrap();
+    let outcome = result.unwrap();
+    assert_eq!(
+        outcome.warnings,
+        vec![PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }]
+    );
+    assert_eq!(fixture.remote.refname_to_id(TOPIC_REF).unwrap(), local);
+}
+
+#[cfg(unix)]
+#[test]
+fn ignored_hook_advice_can_be_disabled() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = fixture_with_topic(true, CODE_FILE);
+    let hook = fixture.local.path().join("hooks/pre-push");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap();
+    fixture.local.config().unwrap().set_bool("advice.ignoredHook", false).unwrap();
+    let outcome = push_branch(repo_path(&fixture), &request(TOPIC, false), &NoCredentials).unwrap();
+    assert!(outcome.warnings.is_empty());
 }
 
 #[cfg(unix)]
@@ -224,6 +269,28 @@ fn remote_branch_delete_is_refused_by_the_hook() {
         format!("{ORIGIN}\n{}\n", fixture.local.find_remote(ORIGIN).unwrap().url().unwrap())
     );
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn remote_branch_delete_reports_ignored_hook() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = BareRemoteFixture::new("pre-push-delete-warning");
+    let hook = fixture.local.path().join("hooks/pre-push");
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o644)).unwrap();
+    let before = fixture.remote.refname_to_id(MAIN_REF).unwrap();
+    let request = DeleteRemoteBranchRequest {
+        remote_name: ORIGIN.to_owned(),
+        branch_name: "main".to_owned(),
+        expected_remote_oid: before.to_string(),
+    };
+    let outcome = delete_remote_branch(repo_path(&fixture), &request, &NoCredentials).unwrap();
+    assert_eq!(
+        outcome.warnings,
+        vec![PushWarning::IgnoredHook { path: hook.to_string_lossy().into_owned() }]
+    );
+    assert!(fixture.remote.find_reference(MAIN_REF).is_err());
 }
 
 #[test]

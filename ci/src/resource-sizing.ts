@@ -5,6 +5,7 @@ const ENGINE_CPU_HEADROOM = 2
 const ENGINE_MEMORY_HEADROOM_BYTES = GIB
 export const AUTO_SIZING = -1
 const DEFAULT_LANE_NAME = 'rust'
+const SHARED_TARGET_CARGO_LANE = 'gitCredentialAttributes'
 
 export type EngineCapacity = { cpu_count: number; memory_bytes: number }
 export type GateSizing = { cargoJobs: number; laneConcurrency: number }
@@ -14,6 +15,11 @@ function positiveSafeInteger(value: unknown, name: string): number {
     throw new Error(`${name} must be a positive safe integer`)
   }
   return value
+}
+
+function concurrentCargoLanes(laneNames: readonly string[], cargoLaneNames: ReadonlySet<string>): number {
+  return new Set(laneNames.filter(name => cargoLaneNames.has(name))
+    .map(name => name === SHARED_TARGET_CARGO_LANE ? DEFAULT_LANE_NAME : name)).size
 }
 
 export function sizeGate(
@@ -39,7 +45,7 @@ export function sizeGate(
   const requestedJobs = cargoJobsOverride === AUTO_SIZING ? availableCpus : cargoJobsOverride
   let best: GateSizing | undefined
   for (let activeLanes = 1; activeLanes <= requestedLanes; activeLanes += 1) {
-    const activeRustLanes = laneNames.slice(0, activeLanes).filter(name => cargoLaneNames.has(name)).length
+    const activeRustLanes = concurrentCargoLanes(laneNames.slice(0, activeLanes), cargoLaneNames)
     if (activeRustLanes === 0) continue
     const memoryJobs = Math.floor((availableMemory - activeLanes * VERIFY_LANE_PROCESS_RESERVE_BYTES)
       / (activeLanes * RUSTC_JOB_PEAK_MEMORY_BUDGET_BYTES))
@@ -52,7 +58,7 @@ export function sizeGate(
       + activeLanes * VERIFY_LANE_PROCESS_RESERVE_BYTES > availableMemory) continue
     const throughput = jobs * activeRustLanes
     const bestThroughput = best === undefined ? 0 : best.cargoJobs
-      * laneNames.slice(0, best.laneConcurrency).filter(name => cargoLaneNames.has(name)).length
+      * concurrentCargoLanes(laneNames.slice(0, best.laneConcurrency), cargoLaneNames)
     if (throughput > bestThroughput
       || (throughput === bestThroughput && best !== undefined && activeLanes > best.laneConcurrency)) {
       best = { cargoJobs: jobs, laneConcurrency: activeLanes }

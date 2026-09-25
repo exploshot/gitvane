@@ -13,7 +13,7 @@ test('engine sizing maximises concurrent cargo jobs within fixed shared headroom
     { capacity: { cpu_count: 64, memory_bytes: 128 * GIB },
       lanes: 12, expected: { cargoJobs: 31, laneConcurrency: 2 } },
     { capacity: { cpu_count: 8, memory_bytes: 16 * GIB },
-      lanes: 12, expected: { cargoJobs: 2, laneConcurrency: 3 } },
+      lanes: 12, expected: { cargoJobs: 2, laneConcurrency: 4 } },
     { capacity: { cpu_count: 64, memory_bytes: 8 * GIB },
       lanes: 12, expected: { cargoJobs: 6, laneConcurrency: 1 } },
     { capacity: { cpu_count: 10, memory_bytes: 12528381952 },
@@ -38,6 +38,12 @@ test('sizing counts the one shared generated bindings job across frontend lanes'
     ...lanes.slice(6), 'vitest']
   assert.equal(reordered.length, lanes.length)
   assert.deepEqual(sizeGate(capacity, -1, -1, reordered, CARGO_LANE_NAMES),
+    { cargoJobs: 10, laneConcurrency: 4 })
+})
+
+test('production thirteen lanes count the shared Rust target once', () => {
+  assert.equal(VERIFY_LANE_NAMES.length, 13)
+  assert.deepEqual(sizeGate({ cpu_count: 32, memory_bytes: 128 * GIB }, -1, -1, VERIFY_LANE_NAMES, CARGO_LANE_NAMES),
     { cargoJobs: 10, laneConcurrency: 4 })
 })
 

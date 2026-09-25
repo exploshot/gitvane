@@ -181,6 +181,6 @@ fn branch_create_refuses_ambiguous_abbreviated_oid() {
     let (exit, reply) =
         json_in(&fixture.path, ["branch", "create", "ambiguous", "--start", &abbreviation]);
     assert_eq!(exit, 2, "{reply}");
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_failure(&reply, "revision_ambiguous", "invalid_input");
     assert!(fixture.repo.find_branch("ambiguous", BranchType::Local).is_err());
 }

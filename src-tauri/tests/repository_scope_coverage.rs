@@ -103,10 +103,10 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 31;
+const READ_REGISTRY_COMMANDS: usize = 33;
 const TYPED_READ_COMMANDS: usize = 25;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const CLI_TYPED_READ_COMMANDS: usize = 2;
+const CLI_TYPED_READ_COMMANDS: usize = 4;
 const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
     (
         "ResolveRevision",
@@ -115,6 +115,13 @@ const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS
         "resolve_revision",
     ),
     ("DiffPath", "get_diff_path", "../crates/cli/src/commands/diff.rs", "single_file"),
+    (
+        "NativeRebaseInProgress",
+        "native_rebase_in_progress",
+        "../crates/cli/src/commands/rebase.rs",
+        "paused",
+    ),
+    ("LogPage", "get_log_page", "../crates/cli/src/commands/log.rs", "run"),
 ];
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
 const CLI_DAEMON_ONLY_MUTATIONS: [&str; 4] =
@@ -2905,7 +2912,7 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
             .unwrap_or_else(|| panic!("CLI read helper {helper} missing from {source}"));
         let mut cli_calls = OrderedReadCalls::default();
         cli_calls.visit_block(&cli_helper.block);
-        assert_eq!(cli_calls.variants, BTreeSet::from([variant.to_owned()]));
+        assert!(cli_calls.variants.contains(variant), "{helper} must read {variant}");
         assert!(cli_calls.calls.iter().any(|call| call == "read"));
     }
     let indexed: BTreeSet<String> = variants

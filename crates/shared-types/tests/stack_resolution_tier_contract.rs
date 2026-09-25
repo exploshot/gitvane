@@ -1,4 +1,4 @@
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use shared_types::{
     StackOperationStep, StackResolutionDetail, StackResolutionProvenance, StackResolutionTier,
 };
@@ -136,7 +136,7 @@ fn step_rejects_missing_or_unrelated_resolution_detail() {
         step_json(Some("syntheticAnchor"), Some(detail.clone())),
         step_json(None, Some(detail)),
     ];
-    assert!(invalid.len() >= tier_index(StackResolutionTier::Structural) + 1);
+    assert!(invalid.len() > tier_index(StackResolutionTier::Structural));
     for document in invalid {
         let result: Result<StackOperationStep, _> = serde_json::from_value(document);
         assert!(result.is_err());

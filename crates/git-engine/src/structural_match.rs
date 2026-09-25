@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 use shared_errors::{Error, Result, StructuralIdentityRejection};
 
 use crate::structural_identity::{
-    base_entity_id, index_triplet, BaseEntityId, EntityKey, RegionIndex, TripletRegions,
+    BaseEntityId, EntityKey, RegionIndex, TripletRegions, base_entity_id, index_triplet,
 };
 use crate::structural_parse::{
     BlobSide, ParsedBlob, ParsedNode, ParsedTriplet, StructuralDecline, StructuralDeclineReason,
@@ -247,6 +247,8 @@ impl From<Error> for Halt {
 }
 
 pub(crate) type Flow<T> = std::result::Result<T, Halt>;
+type IdenticalGroupKey = (Reverse<usize>, NodeDigest);
+type IdenticalGroup = (Vec<usize>, Vec<usize>);
 
 pub(crate) struct Budget {
     pub(crate) limit: usize,
@@ -643,8 +645,7 @@ impl<'t, 'a> SideMatcher<'t, 'a> {
     }
 
     fn match_identical(&mut self, budget: &mut Budget) -> Flow<()> {
-        let mut groups: BTreeMap<(Reverse<usize>, NodeDigest), (Vec<usize>, Vec<usize>)> =
-            BTreeMap::new();
+        let mut groups: BTreeMap<IdenticalGroupKey, IdenticalGroup> = BTreeMap::new();
         for (position, height) in self.base.heights.iter().enumerate() {
             if *height >= MIN_IDENTICAL_HEIGHT {
                 let group = (Reverse(*height), self.base.digest(position)?);
@@ -809,8 +810,10 @@ impl<'t, 'a> SideMatcher<'t, 'a> {
                 let mut scores = Vec::new();
                 for candidate in candidates {
                     let node = side.entity(candidate)?.node;
-                    if !side_tokens.contains_key(&node) {
-                        side_tokens.insert(node, side.tokens(node, budget)?);
+                    if let std::collections::btree_map::Entry::Vacant(vacant) =
+                        side_tokens.entry(node)
+                    {
+                        vacant.insert(side.tokens(node, budget)?);
                     }
                     let tokens = side_tokens.get(&node).ok_or_else(invalid_tree)?;
                     let similarity = Similarity::between(&base_tokens, tokens, budget)?;
@@ -981,7 +984,7 @@ impl<'t, 'a> SideMatcher<'t, 'a> {
         if self.pairs.side_of(base_parent)? != Some(side_parent) {
             return Ok(Placement::Reparented);
         }
-        if !orders.contains_key(&base_parent) {
+        if let std::collections::btree_map::Entry::Vacant(vacant) = orders.entry(base_parent) {
             let mut siblings = Vec::new();
             let mut positions = Vec::new();
             for child in self.base.children(base_parent)? {
@@ -994,7 +997,7 @@ impl<'t, 'a> SideMatcher<'t, 'a> {
             }
             budget.spend(positions.len())?;
             let stable = siblings.into_iter().zip(in_every_longest_run(&positions)).collect();
-            orders.insert(base_parent, stable);
+            vacant.insert(stable);
         }
         let stable = orders
             .get(&base_parent)

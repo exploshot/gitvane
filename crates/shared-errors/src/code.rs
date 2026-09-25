@@ -98,6 +98,7 @@ define_error_codes! {
     Error::WorktreeWipUnrelatedHistories => "worktree_wip_unrelated_histories", InvalidInput,
     Error::Staging { .. } => "staging", Internal,
     Error::Rebase { .. } => "rebase", Internal,
+    Error::RebaseInProgress => "rebase_in_progress", Refused,
     Error::RebasePlanEmpty => "rebase_plan_empty", InvalidInput,
     Error::RebasePlanCommitOutsideRange { .. } => "rebase_plan_commit_outside_range", InvalidInput,
     Error::RebasePlanDuplicateCommit { .. } => "rebase_plan_duplicate_commit", InvalidInput,

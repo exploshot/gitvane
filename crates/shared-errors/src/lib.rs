@@ -158,6 +158,9 @@ pub enum Error {
     #[error("rebase step '{step}' failed: {detail}")]
     Rebase { step: String, detail: String },
 
+    #[error("a rebase is already in progress in this repository")]
+    RebaseInProgress,
+
     #[error("rebase plan must contain at least one step")]
     RebasePlanEmpty,
 

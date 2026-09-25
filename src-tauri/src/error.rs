@@ -125,6 +125,7 @@ define_ipc_error_codes! {
     shared_errors::Error::WorktreeWipUnrelatedHistories => Diff,
     shared_errors::Error::Staging { .. } => Staging,
     shared_errors::Error::Rebase { .. } => Rebase,
+    shared_errors::Error::RebaseInProgress => Rebase,
     shared_errors::Error::RebasePlanEmpty => Unknown,
     shared_errors::Error::RebasePlanCommitOutsideRange { .. } => Unknown,
     shared_errors::Error::RebasePlanDuplicateCommit { .. } => Unknown,

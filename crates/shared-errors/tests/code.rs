@@ -6,7 +6,7 @@ use shared_errors::{
     TransportCause, ERROR_CODES,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 108;
+const EXPECTED_ERROR_CODE_COUNT: usize = 109;
 const EXPECTED_CLASS_COUNT: usize = 8;
 
 #[test]
@@ -39,6 +39,7 @@ fn representative_variants_carry_their_code_and_class() {
             ErrorClass::Conflict,
         ),
         (Error::MergeConflict { head_oid: "a".into() }, "merge_conflict", ErrorClass::Conflict),
+        (Error::RebaseInProgress, "rebase_in_progress", ErrorClass::Refused),
         (
             Error::StackRestackConflict {
                 operation_id: "op".into(),

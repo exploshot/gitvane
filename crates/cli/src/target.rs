@@ -154,13 +154,16 @@ impl Target {
 fn repository_directory(global: &GlobalArgs) -> Result<PathBuf, Failure> {
     match &global.repo {
         Some(path) => Ok(path.clone()),
-        None => std::env::current_dir().map_err(|error| {
-            Failure::Local(Error::Repo {
-                operation: CURRENT_DIRECTORY_OPERATION,
-                path: None,
-                detail: error.to_string(),
-            })
-        }),
+        None => {
+            let current = std::env::current_dir().map_err(|error| {
+                Failure::Local(Error::Repo {
+                    operation: CURRENT_DIRECTORY_OPERATION,
+                    path: None,
+                    detail: error.to_string(),
+                })
+            })?;
+            Ok(git_engine::discover_repository_root(&current)?)
+        }
     }
 }
 

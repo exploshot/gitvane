@@ -14,7 +14,7 @@ use shared_errors::Error;
 use std::path::PathBuf;
 
 const ABOUT: &str = "Standalone GitVane repository operations";
-const REPO_HELP: &str = "Repository directory; defaults to the current directory";
+const REPO_HELP: &str = "Repository directory; defaults to discovery from the current directory";
 const JSON_HELP: &str = "Emit a versioned JSON response";
 const REMOTE_HELP: &str = "Private runtime directory of a running gitvane-daemon";
 const GRANT_HELP: &str = "Label of the daemon repository grant to target";

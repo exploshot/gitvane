@@ -1,7 +1,25 @@
 use git2::{ErrorCode, Repository};
 use shared_errors::Error;
+use std::path::{Path, PathBuf};
 
 use crate::validation::canonical_input_path;
+
+pub fn discover_repository_root(start: &Path) -> Result<PathBuf, Error> {
+    let repository = Repository::discover(start).map_err(|error| Error::Repo {
+        operation: "discover",
+        path: Some(start.to_path_buf()),
+        detail: error.message().to_string(),
+    })?;
+    let root = match repository.workdir() {
+        Some(workdir) => workdir,
+        None => repository.path(),
+    };
+    root.canonicalize().map_err(|error| Error::Repo {
+        operation: "discover",
+        path: Some(root.to_path_buf()),
+        detail: error.to_string(),
+    })
+}
 
 pub(crate) fn open_repository(repo_path: &str) -> Result<Repository, Error> {
     let path = canonical_input_path(repo_path)?;

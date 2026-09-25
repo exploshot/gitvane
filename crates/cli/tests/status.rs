@@ -1,6 +1,7 @@
 mod common;
 
 use common::{assert_success, gv_in, json_in, TRACKED};
+use std::process::Command;
 
 const UNTRACKED: &str = "new file.txt";
 
@@ -46,4 +47,49 @@ fn a_directory_without_a_repository_is_refused_with_a_nonzero_exit() {
     assert_ne!(exit, 0);
     assert_eq!(reply["status"], "failure");
     assert!(reply["code"].as_str().is_some_and(|code| !code.is_empty()));
+}
+
+#[test]
+fn status_discovers_repository_from_nested_directory() {
+    let fixture = common::repository();
+    let nested = fixture.path.join("sub").join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    std::fs::write(nested.join("file.txt"), "new\n").unwrap();
+
+    let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&nested)
+        .args(["status", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(0));
+    assert!(output.stderr.is_empty());
+    let discovered: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    let (root_exit, root) = json_in(&fixture.path, ["status"]);
+    assert_eq!(root_exit, 0);
+    assert_eq!(discovered, root);
+    let entries = discovered["result"]["data"]["entries"].as_array().unwrap();
+    let expected_population = std::fs::read_dir(&nested).unwrap().count();
+    assert!(expected_population > 0);
+    assert_eq!(entries.len(), expected_population);
+    assert_eq!(entries[0]["path"], "sub/nested/file.txt");
+
+    let human =
+        Command::new(env!("CARGO_BIN_EXE_gv")).current_dir(&nested).arg("status").output().unwrap();
+    assert_eq!(human.status.code(), Some(0));
+    assert!(String::from_utf8(human.stdout).unwrap().contains("sub/nested/file.txt"));
+
+    let branch = Command::new(env!("CARGO_BIN_EXE_gv"))
+        .current_dir(&nested)
+        .args(["branch", "list", "--json"])
+        .output()
+        .unwrap();
+    assert_eq!(branch.status.code(), Some(0));
+    let discovered_branches: serde_json::Value = serde_json::from_slice(&branch.stdout).unwrap();
+    let (branch_exit, root_branches) = json_in(&fixture.path, ["branch", "list"]);
+    assert_eq!(branch_exit, 0);
+    assert_eq!(discovered_branches, root_branches);
+    let branches = discovered_branches["result"]["data"].as_array().unwrap();
+    let expected_branches = fixture.repo.branches(Some(git2::BranchType::Local)).unwrap().count();
+    assert!(expected_branches > 0);
+    assert_eq!(branches.len(), expected_branches);
 }

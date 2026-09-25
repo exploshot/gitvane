@@ -2,7 +2,7 @@ mod common;
 
 use clap::{CommandFactory, Parser};
 use common::{assert_failure, assert_success, json_in};
-use gitvane_cli::reply::{Failure, Reply, EXIT_CREDENTIAL};
+use gitvane_cli::reply::{Failure, Output, Reply, EXIT_CREDENTIAL};
 use gitvane_cli::{commands::Command, Cli};
 use shared_types::remote_protocol::{
     JsonRpcVersion, ProtocolText, RemoteGrantId, RemoteIncarnationId, RemoteSessionId, RequestId,
@@ -10,6 +10,122 @@ use shared_types::remote_protocol::{
 };
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use workspace_runtime::transport::TransportResult;
+
+#[cfg(unix)]
+fn credential_source_fixture(
+    script_body: &str,
+) -> (tempfile::TempDir, std::sync::Arc<providers::git_config_credentials::GitConfigCredentialSource>)
+{
+    use std::io::Write;
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = tempfile::tempdir().unwrap();
+    let repository = git2::Repository::init(temp.path().join("repository")).unwrap();
+    let script = temp.path().join("helper.sh");
+    std::fs::write(&script, script_body).unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let mut config =
+        std::fs::OpenOptions::new().append(true).open(repository.path().join("config")).unwrap();
+    writeln!(config, "[credential]\n\thelper =\n\thelper = !{}", script.display()).unwrap();
+    let source =
+        std::sync::Arc::new(providers::git_config_credentials::GitConfigCredentialSource::new(
+            repository.workdir().unwrap().to_path_buf(),
+        ));
+    (temp, source)
+}
+
+#[cfg(unix)]
+fn fixture_credential_request() -> git_engine::CredentialRequest {
+    git_engine::CredentialRequest::for_remote_url(
+        "https://auth-fixture.invalid/repository.git",
+        None,
+        git_engine::AllowedCredentialKinds {
+            default_helper: false,
+            username: false,
+            ssh_agent: false,
+            ssh_key: false,
+            user_pass_plaintext: true,
+        },
+        git_engine::RemoteIntent::Fetch,
+    )
+    .unwrap()
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_auth_failure_erases_helper_credential_without_masking_error() {
+    use git_engine::CredentialSource;
+
+    let script = "#!/bin/sh\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword=secret\\n'; elif [ \"$1\" = erase ]; then echo erase >> ../erased; sleep 6; fi\n";
+    let (temp, source) = credential_source_fixture(script);
+    assert!(matches!(
+        source.credential(&fixture_credential_request()).unwrap(),
+        git_engine::GitCredential::UserPassPlaintext { .. }
+    ));
+    let error = shared_errors::Error::Authentication {
+        host: "auth-fixture.invalid".to_owned(),
+        username: None,
+    };
+    let failure = match gitvane_cli::target::settle_transport_result(source, Err(error)).await {
+        Ok(_) => panic!("authentication failure was masked"),
+        Err(failure) => failure,
+    };
+    assert_eq!(failure.code(), "authentication");
+    assert!(failure.warning().is_some());
+    assert!(temp.path().join("erased").exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn local_success_retains_store_warning_in_transport_response() {
+    use git_engine::CredentialSource;
+
+    let script = "#!/bin/sh\nif [ \"$1\" = get ]; then printf 'username=fixture-user\\npassword=secret\\n'; elif [ \"$1\" = store ]; then sleep 6; fi\n";
+    let (_temp, source) = credential_source_fixture(script);
+    assert!(matches!(
+        source.credential(&fixture_credential_request()).unwrap(),
+        git_engine::GitCredential::UserPassPlaintext { .. }
+    ));
+    source.authenticated();
+    let result = TransportResult::Fetch(shared_types::FetchOutcome {
+        remote_name: "origin".to_owned(),
+        updates: Vec::new(),
+    });
+    let response = gitvane_cli::target::settle_transport_result(source, Ok(result)).await.unwrap();
+    assert!(response.warning.is_some());
+}
+
+#[test]
+fn helper_store_warning_is_in_success_result() {
+    let result = TransportResult::Fetch(shared_types::FetchOutcome {
+        remote_name: "origin".to_owned(),
+        updates: Vec::new(),
+    });
+    let output = Output::new("fetch", &result, String::new())
+        .unwrap()
+        .with_warning(Some("helper store failed".to_owned()));
+    let reply = Reply::success(&output);
+    let json = serde_json::to_value(reply).unwrap();
+    assert_eq!(json["status"], "success");
+    assert_eq!(json["result"]["warning"], "helper store failed");
+    assert_eq!(json["result"]["operation"], "fetch");
+}
+
+#[test]
+fn helper_erase_warning_preserves_authentication_failure() {
+    let failure = Failure::LocalWithWarning {
+        error: shared_errors::Error::Authentication {
+            host: "example.test".to_owned(),
+            username: None,
+        },
+        warning: "helper erase failed".to_owned(),
+    };
+    let json = serde_json::to_value(Reply::failure(&failure)).unwrap();
+    assert_eq!(failure.exit_code(), EXIT_CREDENTIAL);
+    assert_eq!(json["code"], "authentication");
+    assert_eq!(json["warning"], "helper erase failed");
+}
 
 fn init_bare_remote(root: &Path, name: &str) -> PathBuf {
     let bare_path = root.join(name);

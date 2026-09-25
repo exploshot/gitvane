@@ -191,6 +191,8 @@ impl CredentialRequest {
 
 pub trait CredentialSource: Send + Sync {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential>;
+
+    fn authenticated(&self) {}
 }
 
 fn scheme_from_name(name: &str) -> Result<RemoteScheme> {

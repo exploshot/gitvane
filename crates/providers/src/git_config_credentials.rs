@@ -18,37 +18,47 @@ use shared_errors::{Error, Result};
 use crate::{KeychainCredentialSource, OsKeychain};
 
 const GIT_PROGRAM: &str = "git";
+const GIT_DIRECTORY_FLAG: &str = "-C";
 const CREDENTIAL_COMMAND: &str = "credential";
 const FILL_ACTION: &str = "fill";
 const APPROVE_ACTION: &str = "approve";
 const REJECT_ACTION: &str = "reject";
 const HTTPS_PROTOCOL: &str = "https";
 const MAX_HELPER_OUTPUT_BYTES: u64 = 64 * 1024;
-const MAX_HELPER_INPUT_BYTES: usize = 4096;
-const MAX_HELPER_SECRET_BYTES: usize = 2048;
+const MAX_HELPER_INPUT_BYTES: usize = MAX_HELPER_OUTPUT_BYTES as usize + 1;
 const HTTPS_DEFAULT_PORT: u16 = 443;
-const HELPER_TIMEOUT: Duration = Duration::from_secs(5);
+const STORE_TIMEOUT: Duration = Duration::from_secs(5);
 const HELPER_POLL: Duration = Duration::from_millis(10);
 const HELPER_OUTPUT_WAIT: Duration = Duration::from_millis(100);
 const HELPER_INVALID: &str = "git credential helper returned an invalid credential";
 const HELPER_OUTPUT_LIMIT: &str = "git credential helper output exceeded the limit";
 const HELPER_TIMEOUT_REASON: &str = "git credential helper timed out";
 const HELPER_IO: &str = "git credential helper could not be executed";
+const GIT_NOT_FOUND: &str = "git executable was not found";
+const HELPER_EXIT: &str = "git credential helper exited unsuccessfully";
 const HELPER_STATE: &str = "git credential helper state is unavailable";
 const SSH_USER_ENV: &str = "USER";
 const HOME_ENV: &str = "HOME";
+const SSH_DIRECTORY: &str = ".ssh";
+const USERNAME_KEY: &str = "username";
+const PASSWORD_KEY: &str = "password";
+const HOST_KEY: &str = "host";
+const PROTOCOL_KEY: &str = "protocol";
+const URL_KEY: &str = "url";
 const SSH_KEY_NAMES: [&str; 3] = ["id_ed25519", "id_ecdsa", "id_rsa"];
 
 struct FilledCredential {
-    url: String,
     username: String,
     password: Vec<u8>,
+    attributes: Vec<u8>,
 }
 
 impl Drop for FilledCredential {
     fn drop(&mut self) {
         self.password.fill(0);
+        self.attributes.fill(0);
         std::hint::black_box(&mut self.password);
+        std::hint::black_box(&mut self.attributes);
     }
 }
 
@@ -57,6 +67,7 @@ pub struct GitConfigCredentialSource {
     filled: Mutex<Option<FilledCredential>>,
     keychain_attempted: Mutex<bool>,
     ssh_attempts: Mutex<usize>,
+    warning: Mutex<Option<String>>,
 }
 
 impl GitConfigCredentialSource {
@@ -66,34 +77,49 @@ impl GitConfigCredentialSource {
             filled: Mutex::new(None),
             keychain_attempted: Mutex::new(false),
             ssh_attempts: Mutex::new(0),
+            warning: Mutex::new(None),
         }
     }
 
-    pub fn finish(&self, authenticated: Option<bool>) -> Result<()> {
+    pub fn finish(&self, authenticated: bool) -> Result<()> {
         let filled = self.filled.lock().map_err(|_| state_error())?.take();
         let Some(filled) = filled else {
             return Ok(());
         };
-        let Some(authenticated) = authenticated else {
-            return Ok(());
-        };
         let action = if authenticated { APPROVE_ACTION } else { REJECT_ACTION };
-        let mut input = credential_input(&filled.url, Some(&filled));
-        let result = run_helper(&self.repository, action, &input);
+        let mut input = filled.attributes.clone();
+        input.push(b'\n');
+        let result = run_helper(&self.repository, action, &input, Some(STORE_TIMEOUT));
         input.fill(0);
-        let mut output = result?;
-        output.fill(0);
+        if let Some(mut output) = result? {
+            output.fill(0);
+        }
         Ok(())
     }
 
+    pub fn warning(&self) -> Option<String> {
+        match self.warning.lock() {
+            Ok(warning) => warning.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    fn record_warning(&self, error: Error) {
+        match self.warning.lock() {
+            Ok(mut warning) => *warning = Some(error.to_string()),
+            Err(poisoned) => *poisoned.into_inner() = Some(error.to_string()),
+        }
+    }
+
+    pub fn record_finish_warning(&self, error: Error) {
+        self.record_warning(error);
+    }
+
     fn fill(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        let mut input = credential_input(request.url(), None);
-        let result = run_helper(&self.repository, FILL_ACTION, &input);
+        let mut input = credential_input(request.url());
+        let result = run_helper(&self.repository, FILL_ACTION, &input, None);
         input.fill(0);
-        let mut output = result.map_err(|error| match error {
-            Error::Validation { reason } if reason == HELPER_IO => missing(request),
-            other => other,
-        })?;
+        let mut output = result?.ok_or_else(|| missing(request))?;
         let parsed = parse_fill(&output, request);
         output.fill(0);
         let filled = parsed?;
@@ -125,7 +151,7 @@ impl GitConfigCredentialSource {
         let home = std::env::var_os(HOME_ENV).ok_or_else(|| missing(request))?;
         let private_key = SSH_KEY_NAMES
             .iter()
-            .map(|name| PathBuf::from(&home).join(".ssh").join(name))
+            .map(|name| PathBuf::from(&home).join(SSH_DIRECTORY).join(name))
             .filter(|path| path.is_file())
             .nth(attempt - 1)
             .ok_or_else(|| missing(request))?;
@@ -134,6 +160,12 @@ impl GitConfigCredentialSource {
 }
 
 impl CredentialSource for GitConfigCredentialSource {
+    fn authenticated(&self) {
+        if let Err(error) = self.finish(true) {
+            self.record_warning(error);
+        }
+    }
+
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
         if request.remote().scheme() == RemoteScheme::Ssh {
             return self.ssh(request);
@@ -162,17 +194,18 @@ impl CredentialSource for GitConfigCredentialSource {
                 Err(error) => return Err(error),
             }
         }
+        let previous_credential = self.filled.lock().map_err(|_| state_error())?.is_some();
+        if previous_credential {
+            if let Err(error) = self.finish(false) {
+                self.record_warning(error);
+            }
+        }
         self.fill(request)
     }
 }
 
-fn credential_input(url: &str, filled: Option<&FilledCredential>) -> Vec<u8> {
+fn credential_input(url: &str) -> Vec<u8> {
     let mut input = format!("url={url}\n").into_bytes();
-    if let Some(filled) = filled {
-        input.extend_from_slice(format!("username={}\npassword=", filled.username).as_bytes());
-        input.extend_from_slice(&filled.password);
-        input.push(b'\n');
-    }
     input.push(b'\n');
     input
 }
@@ -183,16 +216,24 @@ fn parse_fill(output: &[u8], request: &CredentialRequest) -> Result<FilledCreden
     let mut password = None;
     let mut host = None;
     let mut protocol = None;
-    for line in text.lines().take_while(|line| !line.is_empty()) {
+    let mut returned_url = None;
+    for line in text.lines() {
+        if line.is_empty() {
+            return Err(invalid());
+        }
         let (key, value) = line.split_once('=').ok_or_else(invalid)?;
+        if key.is_empty() || key.chars().any(char::is_control) {
+            return Err(invalid());
+        }
         if value.chars().any(char::is_control) {
             return Err(invalid());
         }
         let slot = match key {
-            "username" => &mut username,
-            "password" => &mut password,
-            "host" => &mut host,
-            "protocol" => &mut protocol,
+            USERNAME_KEY => &mut username,
+            PASSWORD_KEY => &mut password,
+            HOST_KEY => &mut host,
+            PROTOCOL_KEY => &mut protocol,
+            URL_KEY => &mut returned_url,
             _ => continue,
         };
         if slot.replace(value).is_some() {
@@ -200,10 +241,11 @@ fn parse_fill(output: &[u8], request: &CredentialRequest) -> Result<FilledCreden
         }
     }
     let username = username.filter(|value| !value.is_empty()).ok_or_else(invalid)?;
-    let password = password
-        .filter(|value| !value.is_empty() && value.len() <= MAX_HELPER_SECRET_BYTES)
-        .ok_or_else(invalid)?;
+    let password = password.filter(|value| !value.is_empty()).ok_or_else(invalid)?;
     if protocol != Some(HTTPS_PROTOCOL) {
+        return Err(invalid());
+    }
+    if returned_url.is_some_and(|url| url != request.url()) {
         return Err(invalid());
     }
     let authority = request
@@ -221,19 +263,24 @@ fn parse_fill(output: &[u8], request: &CredentialRequest) -> Result<FilledCreden
         return Err(invalid());
     }
     Ok(FilledCredential {
-        url: request.url().to_owned(),
         username: username.to_owned(),
         password: password.as_bytes().to_vec(),
+        attributes: output.to_vec(),
     })
 }
 
-fn run_helper(repository: &Path, action: &str, input: &[u8]) -> Result<Vec<u8>> {
+fn run_helper(
+    repository: &Path,
+    action: &str,
+    input: &[u8],
+    timeout: Option<Duration>,
+) -> Result<Option<Vec<u8>>> {
     if input.len() > MAX_HELPER_INPUT_BYTES {
         return Err(invalid());
     }
     let mut command = Command::new(GIT_PROGRAM);
     command
-        .arg("-C")
+        .arg(GIT_DIRECTORY_FLAG)
         .arg(repository)
         .arg(CREDENTIAL_COMMAND)
         .arg(action)
@@ -242,7 +289,15 @@ fn run_helper(repository: &Path, action: &str, input: &[u8]) -> Result<Vec<u8>> 
         .stderr(Stdio::null());
     #[cfg(unix)]
     command.process_group(0);
-    let mut child = command.spawn().map_err(|_| helper_io())?;
+    let mut child = command.spawn().map_err(|error| Error::Repo {
+        operation: CREDENTIAL_COMMAND,
+        path: None,
+        detail: if error.kind() == std::io::ErrorKind::NotFound {
+            GIT_NOT_FOUND.to_owned()
+        } else {
+            HELPER_IO.to_owned()
+        },
+    })?;
     let mut stdin = child.stdin.take().ok_or_else(helper_io)?;
     if stdin.write_all(input).is_err() {
         terminate(&mut child)?;
@@ -254,7 +309,7 @@ fn run_helper(repository: &Path, action: &str, input: &[u8]) -> Result<Vec<u8>> 
     let reader = std::thread::Builder::new().spawn(move || {
         let mut output = Vec::new();
         let result = stdout.take(MAX_HELPER_OUTPUT_BYTES + 1).read_to_end(&mut output);
-        let _ = sender.send(result.map(|_| output));
+        sender.send(result.map(|_| output)).map_err(|_| helper_io())
     });
     let reader = match reader {
         Ok(reader) => reader,
@@ -263,8 +318,28 @@ fn run_helper(repository: &Path, action: &str, input: &[u8]) -> Result<Vec<u8>> 
             return Err(helper_io());
         }
     };
-    let deadline = Instant::now() + HELPER_TIMEOUT;
+    let deadline = timeout.map(|duration| Instant::now() + duration);
+    let mut early_output = None;
     let status = loop {
+        if early_output.is_none() {
+            match receiver.try_recv() {
+                Ok(Ok(mut output)) if output.len() > MAX_HELPER_OUTPUT_BYTES as usize => {
+                    output.fill(0);
+                    terminate(&mut child)?;
+                    return Err(Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() });
+                }
+                Ok(Ok(output)) => early_output = Some(output),
+                Ok(Err(_)) => {
+                    terminate(&mut child)?;
+                    return Err(helper_io());
+                }
+                Err(mpsc::TryRecvError::Empty) => {}
+                Err(mpsc::TryRecvError::Disconnected) => {
+                    terminate(&mut child)?;
+                    return Err(helper_io());
+                }
+            }
+        }
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
@@ -273,30 +348,36 @@ fn run_helper(repository: &Path, action: &str, input: &[u8]) -> Result<Vec<u8>> 
                 return Err(helper_io());
             }
         }
-        if Instant::now() >= deadline {
+        if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             terminate(&mut child)?;
             return Err(Error::Validation { reason: HELPER_TIMEOUT_REASON.to_owned() });
         }
         std::thread::sleep(HELPER_POLL);
     };
-    let mut output = match receiver.recv_timeout(HELPER_OUTPUT_WAIT) {
-        Ok(Ok(output)) => output,
-        Ok(Err(_)) => return Err(helper_io()),
-        Err(_) => {
-            terminate(&mut child)?;
-            return Err(helper_io());
-        }
+    let mut output = match early_output {
+        Some(output) => output,
+        None => match receiver.recv_timeout(HELPER_OUTPUT_WAIT) {
+            Ok(Ok(output)) => output,
+            Ok(Err(_)) => return Err(helper_io()),
+            Err(_) => {
+                terminate(&mut child)?;
+                return Err(helper_io());
+            }
+        },
     };
-    reader.join().map_err(|_| helper_io())?;
+    reader.join().map_err(|_| helper_io())??;
     if output.len() > MAX_HELPER_OUTPUT_BYTES as usize {
         output.fill(0);
         return Err(Error::Validation { reason: HELPER_OUTPUT_LIMIT.to_owned() });
     }
     if !status.success() {
         output.fill(0);
-        return Err(helper_io());
+        return Err(Error::Git { operation: CREDENTIAL_COMMAND, detail: HELPER_EXIT.to_owned() });
     }
-    Ok(output)
+    if action == FILL_ACTION && output.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(output))
 }
 
 fn terminate(child: &mut std::process::Child) -> Result<()> {

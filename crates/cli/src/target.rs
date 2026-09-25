@@ -45,9 +45,9 @@ const READ_COMMAND: &str = "read";
 const TRANSPORT_COMMAND: &str = "transport";
 const TOKEN_REMOTE_UNSUPPORTED: &str = "token flags require a local gv process";
 const TOKEN_REMOTE_MISSING: &str = "the selected remote is not configured";
-const TOKEN_SOURCE_MISSING: &str = "the selected token source is unavailable";
 const TOKEN_UPSTREAM_MISSING: &str = "token flags require a branch with a remote upstream";
 const REPOSITORY_PATH_NOT_UTF8: &str = "repository path is not UTF-8";
+const CREDENTIAL_REJECT_OPERATION: &str = "git_credential_reject";
 
 type Client = RemoteClient<RepositoryOperation, RepositoryResult>;
 
@@ -67,6 +67,11 @@ pub struct Local {
 pub struct Remote {
     client: Client,
     grant: RemoteGrantId,
+}
+
+pub struct TransportResponse {
+    pub result: TransportResult,
+    pub warning: Option<String>,
 }
 
 impl Target {
@@ -114,7 +119,7 @@ impl Target {
         &self,
         operation: TransportOperation,
         token: &TokenArgs,
-    ) -> Result<TransportResult, Failure> {
+    ) -> Result<TransportResponse, Failure> {
         match self {
             Self::Local(local) => local.transport(operation, token).await,
             Self::Remote(remote) => {
@@ -124,7 +129,9 @@ impl Target {
                     );
                 }
                 match remote.request(RepositoryOperation::Transport(operation)).await? {
-                    RepositoryResult::Transport(result) => Ok(result),
+                    RepositoryResult::Transport(result) => {
+                        Ok(TransportResponse { result, warning: None })
+                    }
                     _ => Err(result_mismatch(TRANSPORT_COMMAND)),
                 }
             }
@@ -234,28 +241,15 @@ impl Local {
         &self,
         operation: TransportOperation,
         token: &TokenArgs,
-    ) -> Result<TransportResult, Failure> {
+    ) -> Result<TransportResponse, Failure> {
         if token.selected() {
             let credentials = self.credentials(&operation, token)?;
-            return self.execute_transport(operation, credentials).await.map_err(Failure::from);
+            let result = self.execute_transport(operation, credentials).await?;
+            return Ok(TransportResponse { result, warning: None });
         }
         let source = Arc::new(GitConfigCredentialSource::new(self.path.clone()));
         let result = self.execute_transport(operation, source.clone()).await;
-        match result {
-            Ok(outcome) => {
-                source.finish(Some(true))?;
-                Ok(outcome)
-            }
-            Err(error) => {
-                let authenticated = matches!(&error, Error::Authentication { .. });
-                if authenticated {
-                    source.finish(Some(false))?;
-                } else {
-                    source.finish(None)?;
-                }
-                Err(error.into())
-            }
-        }
+        settle_transport_result(source, result).await
     }
 
     async fn execute_transport(
@@ -317,9 +311,34 @@ impl Local {
             .map(|(_, url)| url)
             .ok_or_else(|| Error::Validation { reason: TOKEN_REMOTE_MISSING.to_owned() })?;
         let remote = git_engine::RemoteIdentity::parse(&url)?;
-        match token.source(remote, intent)? {
-            Some(source) => Ok(Arc::new(source)),
-            None => Err(Error::Validation { reason: TOKEN_SOURCE_MISSING.to_owned() }.into()),
+        Ok(Arc::new(token.source(remote, intent)?))
+    }
+}
+
+pub async fn settle_transport_result(
+    source: Arc<GitConfigCredentialSource>,
+    result: shared_errors::Result<TransportResult>,
+) -> Result<TransportResponse, Failure> {
+    match result {
+        Ok(outcome) => Ok(TransportResponse { result: outcome, warning: source.warning() }),
+        Err(error) => {
+            if matches!(&error, Error::Authentication { .. }) {
+                let rejected = Arc::clone(&source);
+                let result = tokio::task::spawn_blocking(move || rejected.finish(false)).await;
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(warning)) => source.record_finish_warning(warning),
+                    Err(warning) => source.record_finish_warning(Error::Repo {
+                        operation: CREDENTIAL_REJECT_OPERATION,
+                        path: None,
+                        detail: warning.to_string(),
+                    }),
+                }
+            }
+            match source.warning() {
+                Some(warning) => Err(Failure::LocalWithWarning { error, warning }),
+                None => Err(error.into()),
+            }
         }
     }
 }

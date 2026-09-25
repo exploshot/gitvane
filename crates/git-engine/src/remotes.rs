@@ -478,6 +478,7 @@ fn fetch_remote_inner(
             }
             return Err(session.error(OP_FETCH, err));
         }
+        source.authenticated();
     }
     if cancelled() {
         return Ok((FetchOutcome { remote_name, updates: updates.take() }, false));
@@ -535,6 +536,7 @@ pub fn push_branch_with_checkpoint(
     let mut remote = find_remote(&repo, &remote_name)?;
     let session = RemoteSession::open(push_url(&remote)?, source)?;
     let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
+    source.authenticated();
     if let Some(remote_oid) = advertised_oid {
         if !request.force && !is_fast_forward(&repo, local_oid, remote_oid)? {
             return Err(Error::PushNonFastForward {
@@ -596,6 +598,7 @@ pub fn push_branch_with_checkpoint(
         }
         return Err(session.error(OP_PUSH, err));
     }
+    source.authenticated();
     if non_fast_forward.get() {
         return Err(Error::PushNonFastForward {
             remote_name,
@@ -652,6 +655,7 @@ pub fn delete_remote_branch_with_checkpoint(
         advertised_remote_oid: advertised_oid.map(|oid| oid.to_string()),
     };
     let advertised_oid = advertised_branch_oid(&mut remote, &branch_ref, &session)?;
+    source.authenticated();
     if advertised_oid != Some(expected_oid) {
         return Err(refused(advertised_oid));
     }
@@ -694,6 +698,7 @@ pub fn delete_remote_branch_with_checkpoint(
         return Err(error);
     }
     push_result.map_err(|err| session.error(OP_PUSH, err))?;
+    source.authenticated();
     let rejected = bounded_push_rejections(rejections.take());
     if !rejected.is_empty() {
         return Err(Error::PushRejected { remote_name, rejections: rejected });

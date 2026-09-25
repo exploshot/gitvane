@@ -43,6 +43,7 @@ const VALIDATION_FIXTURE: &str = "remotes-validation";
 const EXPECTED_REMOTE_COUNT: usize = 1;
 const EXPECTED_FETCH_UPDATE_COUNT: usize = 1;
 const NO_CREDENTIAL_REQUESTS: usize = 0;
+const ONE_COMPLETED_AUTHENTICATION: usize = 1;
 const INVALID_REMOTE_NAME: &str = "origin/../evil";
 const INVALID_BRANCH_NAME: &str = "bad..name";
 const INVALID_REFSPEC: &str = "refs/heads/main:refs/remotes/origin/ma in";
@@ -73,9 +74,14 @@ const SANITIZED_PUSH_URL: &str = "https://example.test/org/push.git";
 #[derive(Default)]
 struct CountingCredentialSource {
     requests: AtomicUsize,
+    authenticated: AtomicUsize,
 }
 
 impl CredentialSource for CountingCredentialSource {
+    fn authenticated(&self) {
+        self.authenticated.fetch_add(1, Ordering::SeqCst);
+    }
+
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
         self.requests.fetch_add(1, Ordering::SeqCst);
         Err(Error::MissingCredential {
@@ -88,6 +94,10 @@ impl CredentialSource for CountingCredentialSource {
 impl CountingCredentialSource {
     fn requests(&self) -> usize {
         self.requests.load(Ordering::SeqCst)
+    }
+
+    fn authenticated(&self) -> usize {
+        self.authenticated.load(Ordering::SeqCst)
     }
 }
 
@@ -241,6 +251,7 @@ fn fetch_checkpoint_fences_before_tracking_ref_publication() {
     assert_ne!(advanced, before);
     assert_eq!(fixture.local.refname_to_id(TRACKING_REF).unwrap(), before);
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+    assert_eq!(source.authenticated(), ONE_COMPLETED_AUTHENTICATION);
 }
 
 #[test]
@@ -373,6 +384,7 @@ fn diverged_push_is_refused_as_non_fast_forward() {
     }
     assert_eq!(fixture.remote.refname_to_id(MAIN_REF).unwrap(), remote);
     assert_eq!(source.requests(), NO_CREDENTIAL_REQUESTS);
+    assert_eq!(source.authenticated(), ONE_COMPLETED_AUTHENTICATION);
 }
 
 #[test]

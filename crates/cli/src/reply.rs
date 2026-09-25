@@ -14,6 +14,7 @@ pub const EXIT_CREDENTIAL: u8 = 7;
 pub const EXIT_TRANSPORT: u8 = 8;
 const SERIALIZE_OPERATION: &str = "cli_json_serialize";
 const RESULT_MISMATCH_OPERATION: &str = "cli_result_mismatch";
+const WARNING_FIELD: &str = "warning";
 
 pub fn exit_code(class: ErrorClass) -> u8 {
     match class {
@@ -31,6 +32,7 @@ pub fn exit_code(class: ErrorClass) -> u8 {
 #[derive(Debug)]
 pub enum Failure {
     Local(Error),
+    LocalWithWarning { error: Error, warning: String },
     Remote { code: &'static str, class: ErrorClass, message: String },
 }
 
@@ -43,27 +45,34 @@ impl From<Error> for Failure {
 impl Failure {
     pub fn code(&self) -> &'static str {
         match self {
-            Self::Local(error) => error.code(),
+            Self::Local(error) | Self::LocalWithWarning { error, .. } => error.code(),
             Self::Remote { code, .. } => code,
         }
     }
 
     pub fn class(&self) -> ErrorClass {
         match self {
-            Self::Local(error) => error.class(),
+            Self::Local(error) | Self::LocalWithWarning { error, .. } => error.class(),
             Self::Remote { class, .. } => *class,
         }
     }
 
     pub fn message(&self) -> String {
         match self {
-            Self::Local(error) => error.to_string(),
+            Self::Local(error) | Self::LocalWithWarning { error, .. } => error.to_string(),
             Self::Remote { message, .. } => message.clone(),
         }
     }
 
     pub fn exit_code(&self) -> u8 {
         exit_code(self.class())
+    }
+
+    pub fn warning(&self) -> Option<&str> {
+        match self {
+            Self::LocalWithWarning { warning, .. } => Some(warning),
+            Self::Local(_) | Self::Remote { .. } => None,
+        }
     }
 
     pub fn from_rpc(failure: RpcErrorResponse) -> Self {
@@ -123,6 +132,13 @@ impl Output {
     ) -> Result<Self, Failure> {
         Ok(Self { command, result: to_value(result)?, text })
     }
+
+    pub fn with_warning(mut self, warning: Option<String>) -> Self {
+        if let (Some(warning), serde_json::Value::Object(result)) = (warning, &mut self.result) {
+            result.insert(WARNING_FIELD.to_owned(), serde_json::Value::String(warning));
+        }
+        self
+    }
 }
 
 pub fn to_value<T: Serialize>(value: &T) -> Result<serde_json::Value, Failure> {
@@ -136,8 +152,19 @@ fn serialize_error(error: &serde_json::Error) -> Error {
 #[derive(Debug, Serialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Reply {
-    Success { schema_version: u32, command: &'static str, result: serde_json::Value },
-    Failure { schema_version: u32, code: &'static str, class: &'static str, message: String },
+    Success {
+        schema_version: u32,
+        command: &'static str,
+        result: serde_json::Value,
+    },
+    Failure {
+        schema_version: u32,
+        code: &'static str,
+        class: &'static str,
+        message: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        warning: Option<String>,
+    },
 }
 
 impl Reply {
@@ -155,6 +182,7 @@ impl Reply {
             code: failure.code(),
             class: failure.class().as_str(),
             message: failure.message(),
+            warning: failure.warning().map(str::to_owned),
         }
     }
 

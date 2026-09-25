@@ -55,7 +55,7 @@ fn pull_up_to_date_then_fast_forward_reports_exact_refs_and_oids() {
 }
 
 #[test]
-fn divergent_pull_requires_explicit_rebase_and_retains_conflict_recovery() {
+fn divergent_pull_requires_explicit_rebase_and_retains_native_conflict_recovery() {
     let fixture = BareRemoteFixture::new("pull-diverged");
     let (before, target) = fixture.diverge();
     let refused = pull(&fixture, PullPolicy::FastForwardOnly);
@@ -64,14 +64,12 @@ fn divergent_pull_requires_explicit_rebase_and_retains_conflict_recovery() {
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
     let paused = pull(&fixture, PullPolicy::Rebase);
     assert_eq!(paused.status, PullStatus::Paused);
-    let pause = paused.rebase.unwrap().pause.unwrap();
+    assert!(paused.rebase.unwrap().pause.is_none());
     assert_eq!(fixture.local.refname_to_id(MAIN_REF).unwrap(), before);
-    let listing = git_engine::list_rebase_recoveries(path(&fixture)).unwrap();
-    assert_eq!(listing.entries.len(), 1);
-    let conflicts = git_engine::get_merge_conflicts(&pause.sequencer_path).unwrap();
+    assert_eq!(fixture.local.state(), git2::RepositoryState::RebaseMerge);
+    let conflicts = git_engine::get_merge_conflicts(path(&fixture)).unwrap();
     assert!(!conflicts.is_empty(), "actual conflict population");
-    git_engine::abort_rebase(path(&fixture), pause.clone()).unwrap();
-    git_engine::cleanup_rebase_session(path(&fixture), pause).unwrap();
+    git_engine::abort_native_rebase(path(&fixture)).unwrap();
 }
 
 #[test]

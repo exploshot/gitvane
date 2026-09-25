@@ -21,7 +21,10 @@ const ABORT_COMMAND: &str = "rebase.abort";
 const RECOVERIES_COMMAND: &str = "rebase.recoveries";
 const UPSTREAM_HELP: &str = "Upstream branch, commit or full object id";
 const HEAD_ALIAS: &str = "HEAD";
-const AMBIGUOUS_PAUSE: &str = "more than one paused rebase is recoverable in this repository";
+const AMBIGUOUS_PAUSE: &str =
+    "both a native rebase and an older paused rebase are recoverable in this repository";
+const MULTIPLE_LEGACY_PAUSES: &str =
+    "more than one paused rebase is recoverable in this repository";
 const NATIVE_CONTINUE_TEXT: &str = "Rebase completed at";
 const NATIVE_ABORT_TEXT: &str = "Rebase aborted at";
 
@@ -96,20 +99,33 @@ async fn run_rebase(target: &Target, upstream: &str) -> Result<Output, Failure> 
 }
 
 async fn paused(target: &Target, command: &'static str) -> Result<Option<RebasePause>, Failure> {
+    let native = target.read(ReadOperation::NativeRebaseInProgress {}).await?;
+    let ReadResult::NativeRebaseInProgress(native_active) = native else {
+        return Err(result_mismatch(command));
+    };
     let result = target.read(ReadOperation::RebaseRecoveries {}).await?;
     let ReadResult::RebaseRecoveries(listing) = &result else {
         return Err(result_mismatch(command));
     };
+    if native_active {
+        if !listing.entries.is_empty() {
+            return Err(Error::Validation { reason: AMBIGUOUS_PAUSE.to_owned() }.into());
+        }
+        return Ok(None);
+    }
     let mut pauses = listing.entries.iter().filter_map(|entry| match entry {
         RebaseRecoveryEntry::Available(recovery) if recovery.can_continue || recovery.can_abort => {
             recovery.execution.pause.clone()
         }
         _ => None,
     });
-    match (pauses.next(), pauses.next()) {
+    let first = pauses.next();
+    match (first, pauses.next()) {
         (Some(pause), None) => Ok(Some(pause)),
         (None, _) => Ok(None),
-        (Some(_), Some(_)) => Err(Error::Validation { reason: AMBIGUOUS_PAUSE.to_owned() }.into()),
+        (Some(_), Some(_)) => {
+            Err(Error::Validation { reason: MULTIPLE_LEGACY_PAUSES.to_owned() }.into())
+        }
     }
 }
 

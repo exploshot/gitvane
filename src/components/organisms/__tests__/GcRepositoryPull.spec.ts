@@ -21,7 +21,7 @@ it('requires an explicit policy and presents a paused pull as recoverable work',
   mocks.pullBranch.mockResolvedValue({ status: 'ok', data: {
     branchName: 'main', remoteName: 'origin', upstreamRef: 'refs/remotes/origin/main', previousOid: sha,
     targetOid: 'b'.repeat(40), headOid: sha, status: 'paused', refusalReason: null,
-    rebase: { sequencerHeadOid: 'b'.repeat(40), appliedStepCount: 0, pause: { sequencerPath: '/retained', editCommitOid: sha, nextStepIndex: 0 } },
+    rebase: { sequencerHeadOid: 'b'.repeat(40), appliedStepCount: 0, pause: null },
   } })
   const wrapper = mount(GcRepositoryCommands, { global: { plugins: [pinia] } })
   await wrapper.get('[data-ui="repo.command.pull"]').trigger('click')

@@ -259,6 +259,40 @@ fn rebase_recoveries_lists_and_aborts_a_retained_edit_pause() {
     assert_eq!(topic_tip(&fixture.repo), fixture.topic2);
 }
 
+#[test]
+fn native_and_older_pauses_refuse_ambiguous_cli_recovery() {
+    let fixture = build(true);
+    let path = fixture.path.to_str().unwrap();
+    let mut plan = git_engine::build_rebase_plan(
+        path,
+        &fixture.upstream1.to_string(),
+        &fixture.topic2.to_string(),
+    )
+    .unwrap();
+    assert_eq!(plan.steps.len(), 2);
+    plan.steps[0].action = shared_types::RebaseAction::Edit;
+    let execution = git_engine::execute_rebase_plan(path, plan).unwrap();
+    let pause = execution.pause.unwrap();
+    let native = git_engine::run_native_rebase(
+        path,
+        &fixture.upstream1.to_string(),
+        &fixture.topic2.to_string(),
+    );
+    assert!(matches!(native, Err(shared_errors::Error::RebaseConflict { .. })), "{native:?}");
+
+    for action in ["continue", "abort"] {
+        let (exit, reply) = json_in(&fixture.path, ["rebase", action]);
+        assert_eq!(exit, 2, "{reply}");
+        common::assert_failure(&reply, "validation", "invalid_input");
+        let message = reply["message"].as_str().unwrap();
+        assert!(message.contains("native rebase") && message.contains("older paused rebase"));
+    }
+
+    git_engine::abort_native_rebase(path).unwrap();
+    git_engine::abort_rebase(path, pause.clone()).unwrap();
+    git_engine::cleanup_rebase_session(path, pause).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn rebase_bounds_hook_failure_diagnostic() {

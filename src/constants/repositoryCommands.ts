@@ -33,7 +33,7 @@ export const REPOSITORY_COMMAND_COPY = {
   pullHint: 'Fetch and integrate the current branch’s configured upstream.',
   rebaseHint: 'Replay local commits on the upstream. Conflicts pause in a retained recovery session.',
   pullCurrent: 'Current branch', pullUpstream: 'Upstream reference', pullPrevious: 'Previous commit', pullTarget: 'Fetched commit',
-  pullRecovery: 'Open Rebase to inspect the retained session and resolve conflicts, continue, or abort.',
+  pullRecovery: 'Resolve conflicts, then use Git to continue or abort the rebase.',
   cancelPull: 'Cancel pull', cancellingPull: 'Cancellation requested. Integration already started may finish.',
 } as const
 

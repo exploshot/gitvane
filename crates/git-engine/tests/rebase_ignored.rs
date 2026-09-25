@@ -15,7 +15,8 @@ const LOCAL_CONTENT: &str = "local\n";
 const UPSTREAM_CONTENT: &str = "upstream\n";
 const UPSTREAM_BRANCH: &str = "upstream";
 const EXCLUDE_PATH: &str = "info/exclude";
-const EXCLUDE_CONTENT: &str = "__pycache__/\ncollision.txt\n";
+const EXCLUDE_CONTENT: &str = "__pycache__/\n";
+const EXCLUDE_COLLISION_CONTENT: &str = "__pycache__/\ncollision.txt\n";
 
 struct Fixture {
     directory: TempDir,
@@ -25,10 +26,10 @@ struct Fixture {
 }
 
 impl Fixture {
-    fn new(upstream_path: Option<&str>) -> Self {
+    fn new(upstream_path: Option<&str>, exclude_content: &str) -> Self {
         let directory = tempfile::tempdir().unwrap();
         let repository = Repository::init(directory.path()).unwrap();
-        fs::write(repository.path().join(EXCLUDE_PATH), EXCLUDE_CONTENT).unwrap();
+        fs::write(repository.path().join(EXCLUDE_PATH), exclude_content).unwrap();
         let base = commit_tracked(&repository, "base", BASE_CONTENT);
         let topic = commit_tracked(&repository, "topic", TOPIC_CONTENT);
         let upstream = match upstream_path {
@@ -93,7 +94,7 @@ fn commit_tracked(repository: &Repository, message: &str, content: &str) -> Oid 
 
 #[test]
 fn ignored_files_survive_rebase_and_do_not_block_drop_preview() {
-    let fixture = Fixture::new(None);
+    let fixture = Fixture::new(None, EXCLUDE_CONTENT);
     let ignored = fixture.directory.path().join(IGNORED_PATH);
     fs::create_dir_all(ignored.parent().unwrap()).unwrap();
     fs::write(&ignored, LOCAL_CONTENT).unwrap();
@@ -122,7 +123,7 @@ fn ignored_files_survive_rebase_and_do_not_block_drop_preview() {
 
 #[test]
 fn unrelated_untracked_file_survives_rebase() {
-    let fixture = Fixture::new(None);
+    let fixture = Fixture::new(None, EXCLUDE_CONTENT);
     let path = fixture.directory.path().join(UNTRACKED_PATH);
     fs::write(&path, LOCAL_CONTENT).unwrap();
 
@@ -132,8 +133,8 @@ fn unrelated_untracked_file_survives_rebase() {
 }
 
 #[test]
-fn ignored_file_that_would_be_overwritten_is_named_and_preserved() {
-    let fixture = Fixture::new(Some(COLLISION_PATH));
+fn ignored_file_that_would_be_overwritten_is_replaced() {
+    let fixture = Fixture::new(Some(COLLISION_PATH), EXCLUDE_COLLISION_CONTENT);
     let path = fixture.directory.path().join(COLLISION_PATH);
     fs::write(&path, LOCAL_CONTENT).unwrap();
     assert!(fixture
@@ -141,30 +142,30 @@ fn ignored_file_that_would_be_overwritten_is_named_and_preserved() {
         .status_file(Path::new(COLLISION_PATH))
         .unwrap()
         .contains(git2::Status::IGNORED));
-    let previous_head = fixture.repository.head().unwrap().target();
+    fixture.rebase().unwrap();
 
-    let error = fixture.rebase().unwrap_err();
-
-    assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains(COLLISION_PATH)));
-    assert_eq!(fixture.repository.head().unwrap().target(), previous_head);
-    assert_eq!(fs::read_to_string(path).unwrap(), LOCAL_CONTENT);
+    assert_eq!(fs::read_to_string(path).unwrap(), UPSTREAM_CONTENT);
+    assert_eq!(
+        fs::read_to_string(fixture.directory.path().join(TRACKED_PATH)).unwrap(),
+        TOPIC_CONTENT
+    );
 }
 
 #[test]
 fn untracked_file_that_would_be_overwritten_is_named_and_preserved() {
-    let fixture = Fixture::new(Some(UNTRACKED_PATH));
-    let path = fixture.directory.path().join(UNTRACKED_PATH);
+    let fixture = Fixture::new(Some(COLLISION_PATH), EXCLUDE_CONTENT);
+    let path = fixture.directory.path().join(COLLISION_PATH);
     fs::write(&path, LOCAL_CONTENT).unwrap();
     assert!(fixture
         .repository
-        .status_file(Path::new(UNTRACKED_PATH))
+        .status_file(Path::new(COLLISION_PATH))
         .unwrap()
         .contains(git2::Status::WT_NEW));
     let previous_head = fixture.repository.head().unwrap().target();
 
     let error = fixture.rebase().unwrap_err();
 
-    assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains(UNTRACKED_PATH)));
+    assert!(matches!(error, Error::Rebase { detail, .. } if detail.contains(COLLISION_PATH)));
     assert_eq!(fixture.repository.head().unwrap().target(), previous_head);
     assert_eq!(fs::read_to_string(path).unwrap(), LOCAL_CONTENT);
 }

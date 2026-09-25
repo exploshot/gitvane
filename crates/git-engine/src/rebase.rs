@@ -1500,10 +1500,10 @@ fn persist_rebase_result(
         }
         let mut checkout = git2::build::CheckoutBuilder::new();
         let mut conflicting_paths = Vec::new();
-        checkout
-            .safe()
-            .overwrite_ignored(false)
-            .notify_on(git2::CheckoutNotificationType::CONFLICT);
+        checkout.safe().notify_on(git2::CheckoutNotificationType::CONFLICT);
+        if session.publication_only {
+            checkout.overwrite_ignored(false);
+        }
         checkout.notify(|_, path, _, _, _| {
             if let Some(path) = path {
                 conflicting_paths.push(path.to_path_buf());

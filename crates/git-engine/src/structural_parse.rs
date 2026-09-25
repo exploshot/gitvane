@@ -48,6 +48,7 @@ pub enum StructuralDeclineReason {
     DuplicateJsonKey,
     VueBoundary,
     OpaqueVueChange,
+    ComparisonBudget,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

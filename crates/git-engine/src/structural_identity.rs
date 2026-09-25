@@ -339,6 +339,7 @@ impl JoinRegionIdentity {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct IndexedEntity {
     key: EntityKey,
+    node: usize,
     bytes: ByteSpan,
     lines: LineSpan,
 }
@@ -497,6 +498,10 @@ impl RegionIndex {
         })
     }
 
+    pub(crate) fn entity_nodes(&self) -> impl Iterator<Item = (usize, &EntityKey)> + '_ {
+        self.entities.iter().map(|entity| (entity.node, &entity.key))
+    }
+
     fn collect_entities(
         &mut self,
         grammar: StructuralLanguage,
@@ -560,7 +565,7 @@ impl RegionIndex {
             let lines = self.lines_of_bytes(bytes)?;
             let ordinal = self.entities.len();
             self.occurrences.entry(key.clone()).or_default().push(ordinal);
-            self.entities.push(IndexedEntity { key, bytes, lines });
+            self.entities.push(IndexedEntity { key, node: position, bytes, lines });
             enclosing.push(Some(ordinal));
         }
         Ok(())
@@ -767,7 +772,7 @@ fn line_starts(source: &[u8]) -> Vec<usize> {
         .collect()
 }
 
-fn base_entity_id(ordinal: usize) -> Result<BaseEntityId> {
+pub(crate) fn base_entity_id(ordinal: usize) -> Result<BaseEntityId> {
     u32::try_from(ordinal)
         .map(BaseEntityId)
         .map_err(|_| rejected(StructuralIdentityRejection::NodeTreeInvalid))

@@ -129,7 +129,7 @@ fn gui_pull_conflict_restores_original_checkout() {
     );
     let mut index = fixture.local.index().unwrap();
     index.read(true).unwrap();
-    assert!(index.len() >= 1);
+    assert!(!index.is_empty());
     assert!(!index.has_conflicts());
 }
 

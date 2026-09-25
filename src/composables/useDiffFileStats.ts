@@ -8,7 +8,9 @@ import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
 import { commands } from '@/types/generated/bindings'
 import type { DiffFile, DiffFileStats, DiffFileSummary, DiffTarget } from '@/types/generated/bindings'
 
-type PathDiffFileStats = Exclude<DiffFileStats, { kind: 'truncated' }>
+export type PathDiffFileStats =
+  | Omit<Extract<DiffFileStats, { kind: 'ready' }>, 'oldBytes' | 'newBytes'>
+  | Extract<DiffFileStats, { kind: 'unavailable' }>
 
 let activeJobs = 0
 const waitingScans = new Set<() => void>()

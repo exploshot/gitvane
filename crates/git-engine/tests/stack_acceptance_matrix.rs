@@ -6,7 +6,7 @@ use std::collections::BTreeSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use common::bare_remote::{BareRemoteFixture, MAIN_BRANCH, MAIN_REF};
-use git2::{Oid, WorktreeAddOptions};
+use git2::WorktreeAddOptions;
 use git_engine::{
     apply_restack, confirm_foreign_stack_import, decide_submission_lease, detect_foreign_stack,
     evaluate_join_merge_gate, plan_stack_submission, preview_foreign_stack_import, preview_restack,

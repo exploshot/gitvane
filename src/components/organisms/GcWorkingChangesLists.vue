@@ -8,6 +8,7 @@ import GcIcon from '@/components/atoms/GcIcon.vue'
 import GcCommitFileRow from '@/components/molecules/GcCommitFileRow.vue'
 import GcFileSearch from '@/components/molecules/GcFileSearch.vue'
 import { isDiffFileSummaryArray, useDiffFileStats } from '@/composables/useDiffFileStats'
+import type { PathDiffFileStats } from '@/composables/useDiffFileStats'
 import { diffFilePath } from '@/composables/useDiffStats'
 import { useDiffStatsViewport } from '@/composables/useDiffStatsViewport'
 import { fuzzyFileSearch } from '@/composables/useFuzzyFileSearch'
@@ -20,13 +21,13 @@ import { STAGING_COPY } from '@/constants/staging'
 import { WORKBENCH_COPY as copy } from '@/constants/repositoryWorkbench'
 import type { WorkingComparison } from '@/constants/repositoryWorkbench'
 import { commands } from '@/types/generated/bindings'
-import type { DiffFileStats, DiffFileSummary } from '@/types/generated/bindings'
+import type { DiffFileSummary } from '@/types/generated/bindings'
 
 const props = defineProps<{
   repoPath: string
   activeComparison: WorkingComparison
   entries: DiffFileSummary[]
-  stats: Record<string, DiffFileStats>
+  stats: Record<string, PathDiffFileStats>
   selectedPath: string | null
   activeUpdating?: ReadonlySet<string>
   loading: boolean

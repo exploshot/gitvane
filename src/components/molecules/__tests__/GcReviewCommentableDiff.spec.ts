@@ -135,7 +135,7 @@ describe('GcReviewCommentableDiff session comments', () => {
     await remounted.get(`[aria-label="${REVIEW_DRAFT_COPY.addCommentAt('new', 7)}"]`).trigger('click')
     expect((remounted.get('textarea').element as HTMLTextAreaElement).value).toBe('')
     await remounted.get('textarea').setValue('Discard this')
-    await remounted.findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.cancel)!.trigger('click')
+    await remounted.get('[data-ui="pr-comment-composer"]').findAll('button').find((button) => button.text() === REVIEW_DRAFT_COPY.cancel)!.trigger('click')
     await remounted.findAll('[role="alertdialog"] button')[1]?.trigger('click')
     expect(useReviewDraftsStore().composerBody(TAB_ID, BASE_OID, HEAD_OID, 'src/example.ts', 'new', 7)).toBe('')
   })

@@ -43,6 +43,7 @@ impl Fixture {
             .expect("upstream branch");
         let base_object = repository.find_object(base, None).expect("base object");
         repository.reset(&base_object, ResetType::Hard, None).expect("reset to base");
+        drop(base_object);
         let original = commit(&repository, "topic.txt", "topic\n", "topic", Some(base));
         Self { directory, repository, upstream, original }
     }

@@ -144,7 +144,7 @@ fn failed_completed_session_removal_stays_retryable_and_does_not_block_start() {
     make_removable(&path);
     let pause = RebasePause {
         sequencer_path: path.to_str().unwrap().to_owned(),
-        edit_commit_oid: Oid::zero().to_string(),
+        edit_commit_oid: Oid::ZERO_SHA1.to_string(),
         next_step_index: 0,
     };
     let workdir = directory.path().to_str().unwrap();

@@ -99,11 +99,11 @@ describe('GcRepositorySwitchers', () => {
 
   it('opens the occupying worktree without issuing a checkout', async () => {
     const { wrapper, store, feature, workspace } = mountSwitchers()
-    store.worktreeRows = [{ worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, prunable: false }, state: null, error: null }]
+    store.worktreeRows = [{ worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, lockReason: null, prunable: false }, state: null, error: null }]
     const worktreeState = vi.spyOn(commands, 'getWorktreeState').mockResolvedValue({
       status: 'ok',
       data: {
-        worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, prunable: false },
+        worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, lockReason: null, prunable: false },
         isCurrent: false,
         status: { head: feature.name, headSha: feature.targetSha, detached: false, entries: [] },
       },
@@ -124,7 +124,7 @@ describe('GcRepositorySwitchers', () => {
 
   it('surfaces the grant failure and never opens a tab when the linked worktree is refused', async () => {
     const { wrapper, store, feature, workspace } = mountSwitchers()
-    store.worktreeRows = [{ worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, prunable: false }, state: null, error: null }]
+    store.worktreeRows = [{ worktree: { path: '/linked worktree', branchName: feature.name, headOid: feature.targetSha, locked: false, lockReason: null, prunable: false }, state: null, error: null }]
     vi.spyOn(commands, 'getWorktreeState').mockResolvedValue({ status: 'error', error: { code: 'repo', message: 'repository validate_repository_directory failed: No such file or directory (os error 2)' } })
     const load = vi.spyOn(store, 'loadRepository')
     await wrapper.get('[data-ui="branch.switch"]').trigger('click')

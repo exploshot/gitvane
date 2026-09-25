@@ -23,14 +23,15 @@ const EXPECTED_MOUNTED_ROWS = Math.ceil(VIEWPORT_HEIGHT / INDEX_ROW_HEIGHT) + IN
 it('seeks into million-commit history with bounded IPC ranges and mounted rows', async () => {
   commands.getCommitIndexStatus.mockResolvedValue({ status: 'ok', data: { snapshot: 'scale', indexedCount: COMMIT_COUNT, totalCount: COMMIT_COUNT, isComplete: true } })
   commands.getCommitRange.mockImplementation(async (_path, snapshot, start, count) => ({ status: 'ok', data: {
-    snapshot, start, indexedCount: COMMIT_COUNT, isComplete: true,
+    snapshot, start, layoutPending: false, indexedCount: COMMIT_COUNT, isComplete: true,
     nodes: Array.from({ length: count }, (_, offset) => ({ ...childCommit, sha: (start + offset).toString(16).padStart(40, '0'), parents: [], summary: `Commit ${start + offset}` })),
+    layout: Array.from({ length: count }, (_, offset) => ({ sha: (start + offset).toString(16).padStart(40, '0'), row: offset, lane: 0, edges: [] })),
   } }))
   const pinia = createPinia()
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
       repositoryKey: '/repo', contextKey: 'scale', seedFilter: null,
-      commits: [childCommit], refsBySha: new Map(), selectedSha: null, now: 0,
+      commits: [childCommit], layout: [{ sha: childCommit.sha, row: 0, lane: 0, edges: [] }], refsBySha: new Map(), selectedSha: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
     },

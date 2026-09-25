@@ -253,7 +253,7 @@ describe('graph ref actions', () => {
 
   it('routes inline WIP opening through admission and rejects stale or current-workspace requests', async () => {
     const { store, wrapper, list, request, candidate } = await ready()
-    store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, prunable: false }, state: null, error: null }]
+    store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }, state: null, error: null }]
     await nextTick()
     const opening = { path: '/linked', repositoryKey: REPO_PATH, contextKey: request.contextKey }
     list.vm.$emit('openWorktree', { ...opening, contextKey: 'old-owner' })
@@ -269,7 +269,7 @@ describe('graph ref actions', () => {
 
   it('routes an occupied ref to its exact worktree and refuses checkout', async () => {
     const { store, list, request, candidate } = await ready()
-    store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, prunable: false }, state: null, error: null }]
+    store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }, state: null, error: null }]
     await nextTick()
     const checkout = vi.spyOn(store, 'checkoutBranch')
     const occupied = { ...request, worktreePath: '/linked' }
@@ -285,7 +285,7 @@ describe('graph ref actions', () => {
 
   it('surfaces the admission refusal for an occupied worktree without navigating', async () => {
     const { store, list, request, candidate } = await ready()
-    store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, prunable: false }, state: null, error: null }]
+    store.worktreeRows = [{ worktree: { path: '/linked', branchName: candidate.name, headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }, state: null, error: null }]
     await nextTick()
     navigation.openWorktree.mockResolvedValue({ code: 'repo', message: 'repository validate_repository_directory failed' })
     const occupied = { ...request, worktreePath: '/linked' }

@@ -236,10 +236,10 @@ fn gv_merge_uses_alternate_index_for_the_subprocess() {
     assert_eq!(reply["result"]["data"]["status"], "conflicted");
     let mut alternate_index = git2::Index::open(&alternate).unwrap();
     alternate_index.read(true).unwrap();
-    assert!(alternate_index.len() > 0);
+    assert!(!alternate_index.is_empty());
     assert!(alternate_index.has_conflicts());
     let default_index = refreshed_index(&fixture.repo);
-    assert!(default_index.len() > 0);
+    assert!(!default_index.is_empty());
     assert!(!default_index.has_conflicts());
 }
 

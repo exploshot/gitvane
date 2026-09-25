@@ -22,7 +22,7 @@ const main = { ...makeBranch('main', rootCommit.sha), fullName: 'refs/heads/main
 const topic = { ...makeBranch('topic', childCommit.sha), fullName: 'refs/heads/topic' }
 const status: RepositoryStatus = { head: 'main', headSha: rootCommit.sha, detached: false, entries: [] }
 const outcome = { headOid: childCommit.sha, branchName: 'topic', refusalReason: null }
-const worktree = { path: repoPath, branchName: 'topic', headOid: childCommit.sha, locked: false, prunable: false }
+const worktree = { path: repoPath, branchName: 'topic', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
 
 function deferred<T>() {
   let resolve!: (value: T) => void

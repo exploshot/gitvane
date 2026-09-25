@@ -58,7 +58,6 @@ async fn recorded_resolution_survives_reopen_and_is_scoped_by_all_merge_inputs()
         (REPOSITORY_A, ANCESTOR, DIFFERENT_OURS, THEIRS),
         (REPOSITORY_A, ANCESTOR, OURS, DIFFERENT_THEIRS),
     ];
-    assert!(!misses.is_empty());
     for (repository, ancestor, ours, theirs) in misses {
         assert_eq!(
             reopened

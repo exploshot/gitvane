@@ -322,13 +322,14 @@ fn fetch_token_flags_match_git_for_local_path_and_file_url_remotes() {
         let bare = git2::Repository::open_bare(&bare_path).unwrap();
         bare.reference_symbolic("HEAD", &format!("refs/heads/{branch}"), true, "fixture").unwrap();
         let comparison_path = fixture.temp.path().join("stock-git");
-        let comparison = git2::Repository::clone(&bare_path, &comparison_path).unwrap();
+        let comparison =
+            git2::Repository::clone(bare_path.to_str().unwrap(), &comparison_path).unwrap();
         comparison.remote_set_url("origin", &remote_url).unwrap();
         let advanced = commit_in_bare(&bare, &branch, fixture.head);
 
         let stock = ProcessCommand::new("git")
             .arg("-C")
-            .arg(&comparison_path)
+            .arg(comparison_path)
             .args(["fetch", "origin"])
             .output()
             .unwrap();

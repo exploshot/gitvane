@@ -372,7 +372,7 @@ describe('GcRepositoryView', () => {
     store.$patch({ repoPath: '/repo', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout })
     commands.listDiffFiles.mockResolvedValue({ status: 'ok', data: [] })
     commands.getWorktreeState.mockResolvedValue({ status: 'ok', data: {
-      worktree: { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, prunable: false },
+      worktree: { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false },
       isCurrent: false, status: { head: 'feature', headSha: childCommit.sha, detached: false, entries: [] },
     } })
     const load = vi.spyOn(store, 'loadRepository').mockResolvedValue()
@@ -724,7 +724,7 @@ describe('repository view tab round trips', () => {
     const workspace = useWorkspaceStore(pinia)
     workspace.openRepositoryTab('/repo-a')
     const store = useRepositoryStore(pinia)
-    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, prunable: false }
+    const tree = { path: '/linked', branchName: 'feature', headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
     store.$patch({ repoPath: '/repo-a', loadState: 'ready', worktreeLoadState: 'ready', commitGraph: [childCommit], commitGraphLayout: graphData([childCommit]).layout, worktreeRows: [{ worktree: tree, state: null, error: null }] })
     const saved: WorktreeViewState = {
       worktreePath: '/repo-a', surface: 'history', search: 'saved query', explorerQuery: 'linked',
@@ -939,7 +939,7 @@ describe('remote worktree inspection and submodule coherence', () => {
         },
       },
     })
-    const remoteTree = { path: REMOTE_WT_PATH, branchName: 'feature-remote', headOid: 'sha-remote', locked: false, prunable: false }
+    const remoteTree = { path: REMOTE_WT_PATH, branchName: 'feature-remote', headOid: 'sha-remote', locked: false, lockReason: null, prunable: false }
     store.$patch({
       repoPath: PARENT_ENDPOINT,
       worktreeRows: [{
@@ -981,7 +981,7 @@ describe('remote worktree inspection and submodule coherence', () => {
         },
       },
     })
-    const ungrantedTree = { path: '/remote/ungranted', branchName: 'ungranted', headOid: 'sha-un', locked: false, prunable: false }
+    const ungrantedTree = { path: '/remote/ungranted', branchName: 'ungranted', headOid: 'sha-un', locked: false, lockReason: null, prunable: false }
     store.$patch({
       repoPath: PARENT_ENDPOINT,
       worktreeRows: [{

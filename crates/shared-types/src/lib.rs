@@ -426,6 +426,7 @@ pub struct DiffFileSummary {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DiffFileStats {
+    #[serde(rename_all = "camelCase")]
     Ready {
         path: String,
         additions: u32,

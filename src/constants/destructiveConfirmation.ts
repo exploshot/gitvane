@@ -1,7 +1,7 @@
 import { COMMIT_GRAPH_SHORT_SHA_LENGTH } from '@/constants/graph'
 import type { ConsequenceBlocker, DeleteRemoteBranchRequest, DestructiveOperation, IpcError, LocalMergeStrategy, OperationConsequence } from '@/types/generated/bindings'
 
-export type RemoteDeleteOperation = DeleteRemoteBranchRequest & { kind: 'deleteRemoteBranch' }
+export type RemoteDeleteOperation = Omit<DeleteRemoteBranchRequest, 'expectedRemoteOid'> & { kind: 'deleteRemoteBranch'; expectedRemoteOid: string }
 export type LocalMergeConfirmationOperation = {
   kind: 'mergeLocalPullRequest'
   strategy: LocalMergeStrategy

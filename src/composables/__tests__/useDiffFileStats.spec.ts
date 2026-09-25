@@ -43,7 +43,7 @@ function entries(size: number): DiffFileSummary[] {
 }
 function settle(request: Pending, result?: Result<DiffFileStats[], IpcError>): void {
   request.settled = true
-  request.resolve(result ?? { status: 'ok', data: request.paths.map(path => ({ kind: 'ready', path, additions: 12, deletions: 3, binary: false })) })
+  request.resolve(result ?? { status: 'ok', data: request.paths.map(path => ({ kind: 'ready', path, additions: 12, deletions: 3, binary: false, oldBytes: 120, newBytes: 180 })) })
 }
 
 describe('progressive diff counts', () => {
@@ -135,7 +135,7 @@ describe('progressive diff counts', () => {
     expect(counts.stats.value['file-1.ts']).toBeUndefined()
     await vi.advanceTimersByTimeAsync(0)
     expect(pending).toHaveLength(2)
-    settle(pending[1], { status: 'ok', data: [{ kind: 'ready', path: 'file-0.ts', additions: 7, deletions: 1, binary: false }] })
+    settle(pending[1], { status: 'ok', data: [{ kind: 'ready', path: 'file-0.ts', additions: 7, deletions: 1, binary: false, oldBytes: 70, newBytes: 130 }] })
     await vi.advanceTimersByTimeAsync(0)
     expect(counts.stats.value['file-0.ts']).toMatchObject({ additions: 7, deletions: 1 })
     expect(counts.updating.value.size).toBe(0)

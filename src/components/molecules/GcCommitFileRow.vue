@@ -6,9 +6,10 @@ import { fileDiffStats } from '@/composables/useDiffStats'
 import { REPOSITORY_COPY } from '@/constants/copy'
 import { DIFF_FILE_STATS } from '@/constants/diffFileStats'
 import { COMMIT_ROW_HEIGHT_PX } from '@/constants/graph'
-import type { DiffFile, DiffFileStats, DiffFileSummary } from '@/types/generated/bindings'
+import type { PathDiffFileStats } from '@/composables/useDiffFileStats'
+import type { DiffFile, DiffFileSummary } from '@/types/generated/bindings'
 
-const props = defineProps<{ file: DiffFile | DiffFileSummary; path: string; selected: boolean; stats?: DiffFileStats; updating?: boolean }>()
+const props = defineProps<{ file: DiffFile | DiffFileSummary; path: string; selected: boolean; stats?: PathDiffFileStats; updating?: boolean }>()
 
 const emit = defineEmits<{ select: [path: string] }>()
 

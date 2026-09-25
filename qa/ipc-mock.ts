@@ -381,7 +381,7 @@ function rebasePlan(): RebasePlan {
 }
 function worktreeState(): WorktreeState {
   return {
-    worktree: { path: DEFAULT_PATH, branchName: MAIN_BRANCH, headOid: HEAD_SHA, locked: false, prunable: false },
+    worktree: { path: DEFAULT_PATH, branchName: MAIN_BRANCH, headOid: HEAD_SHA, locked: false, lockReason: null, prunable: false },
     isCurrent: true,
     status,
   }

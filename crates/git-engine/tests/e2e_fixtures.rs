@@ -34,7 +34,7 @@ fn reachable_commits(repository: &Repository) -> usize {
         reference_population += 1;
     }
     assert!(reference_population > 0, "fixture must have refs before counting commits");
-    walk.map(|oid| oid.expect("reachable commit")).count()
+    walk.try_fold(0usize, |count, oid| oid.map(|_| count + 1)).expect("reachable commit")
 }
 
 fn manifest(repository: &Repository) -> Value {

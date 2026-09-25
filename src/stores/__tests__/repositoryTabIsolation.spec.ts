@@ -35,7 +35,7 @@ interface RefreshPlan {
 }
 
 function worktreeAt(path: string, branchName: string): Worktree {
-  return { path, branchName, headOid: childCommit.sha, locked: false, prunable: false }
+  return { path, branchName, headOid: childCommit.sha, locked: false, lockReason: null, prunable: false }
 }
 
 function openTabs() {

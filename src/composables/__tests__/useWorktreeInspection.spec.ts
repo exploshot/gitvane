@@ -17,7 +17,7 @@ const { listDiffFiles, getDiffFile, getDiffFileStats, getWorktreeState } = vi.ho
 vi.mock('@/types/generated/bindings', () => ({ commands: { listDiffFiles, getDiffFile, getDiffFileStats, getWorktreeState } }))
 enableAutoUnmount(afterEach)
 beforeEach(() => { listDiffFiles.mockReset(); getDiffFileStats.mockReset(); getDiffFileStats.mockImplementation((_repo: string, _target: unknown, paths: string[]) => Promise.resolve({ status: 'ok', data: paths.map(path => ({ kind: 'ready', path, additions: 1, deletions: 0, binary: false })) })); getDiffFile.mockReset(); getDiffFile.mockImplementation((_repo: string, _target: unknown, path: string) => Promise.resolve({ status: 'ok', data: path === 'after.ts' ? diffFile : { ...diffFile, oldPath: path, newPath: path } })); getWorktreeState.mockReset(); localStorage.clear() })
-const tree = { path: '/worktree', branchName: 'feature', headOid: 'sha', locked: false, prunable: false }
+const tree = { path: '/worktree', branchName: 'feature', headOid: 'sha', locked: false, lockReason: null, prunable: false }
 function row(): WorktreeRow {
   return { worktree: tree, state: { worktree: tree, isCurrent: false,
     status: { head: 'feature', headSha: 'sha', detached: false, entries: [{ path: 'after.ts', origPath: null, indexStatus: 'unmodified', worktreeStatus: 'modified' }] } }, error: null }
@@ -473,7 +473,7 @@ describe('remote worktree inspection', () => {
     const connections = useRemoteConnectionsStore()
     const workspace = useWorkspaceStore()
 
-    const remoteTree = { path: REMOTE_WT_PATH, branchName: 'feature-remote', headOid: 'sha-remote', locked: false, prunable: false }
+    const remoteTree = { path: REMOTE_WT_PATH, branchName: 'feature-remote', headOid: 'sha-remote', locked: false, lockReason: null, prunable: false }
     const remoteRow: WorktreeRow = {
       worktree: remoteTree,
       state: {
@@ -524,7 +524,7 @@ describe('remote worktree inspection', () => {
   it('refuses an ungranted remote worktree before IPC without calling getWorktreeState or listDiffFiles', async () => {
     const { store, inspection } = remoteSetup()
     const UNGRANTED_PATH = '/remote/ungranted'
-    const ungrantedTree = { path: UNGRANTED_PATH, branchName: 'ungranted', headOid: 'sha-un', locked: false, prunable: false }
+    const ungrantedTree = { path: UNGRANTED_PATH, branchName: 'ungranted', headOid: 'sha-un', locked: false, lockReason: null, prunable: false }
     store.worktreeRows.push({
       worktree: ungrantedTree,
       state: { worktree: ungrantedTree, isCurrent: false, status: { head: 'ungranted', headSha: 'sha-un', detached: false, entries: [] } },

@@ -32,7 +32,7 @@ it('keeps the indexed virtualizer and emits only a Ctrl drag drop on hydrated co
   const commits = Array.from({ length: 3 }, (_, index) => commitAt(index))
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
-      repositoryKey: '/repo', contextKey: 'reorder', seedFilter: null, commits,
+      repositoryKey: '/repo', contextKey: 'reorder', seedFilter: null, commits, layout: layoutFor(commits.length),
       refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,
@@ -68,7 +68,7 @@ it('cancels an indexed Ctrl drag on Escape and dragend without a drop', async ()
   const commits = Array.from({ length: 3 }, (_, index) => commitAt(index))
   const wrapper = mount(GcIndexedCommitGraph, {
     props: {
-      repositoryKey: '/repo', contextKey: 'reorder-cancel', seedFilter: null, commits,
+      repositoryKey: '/repo', contextKey: 'reorder-cancel', seedFilter: null, commits, layout: layoutFor(commits.length),
       refsBySha: new Map(), selectedSha: null, revealTarget: null, now: 0,
       widths: GRAPH_COLUMN_DEFAULTS, worktrees: [], selectedWorktree: null,
       worktreeBranches: [], refActionPending: false, refActionError: null, pinnedRef: null, pinnedSha: null,

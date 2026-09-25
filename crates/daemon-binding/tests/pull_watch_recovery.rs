@@ -331,6 +331,7 @@ async fn new_ref_directory_restarts_push_updates_for_the_same_session() -> TestR
     let grant = grants[0].grant_id.clone();
     let mut events = client.take_invalidations().ok_or("missing invalidation receiver")?;
     let initial = tokio::time::timeout(WAIT, events.next()).await??;
+    assert_eq!(initial.grant_id, grant);
     assert_eq!(initial.sequence.value(), 1);
 
     let first_branch = "topic/first";

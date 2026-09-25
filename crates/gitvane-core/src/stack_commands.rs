@@ -127,6 +127,13 @@ const IMPORTED_PROVENANCE_EXPECTED: &str = "import plan holds a stack without im
 // see NGG-417: keep the N most recently updated operations' restore refs per
 // stack; older ones are pruned after each restack step that can create one.
 const STACK_RESTORE_POINT_RETENTION_PER_STACK: usize = 5;
+const PERSIST_STACK_TIPS_COMMAND: &str = "persist_stack_branch_tips";
+const RESTACK_STEP_REF_TARGET_MISMATCH: &str =
+    "a completed ref-update step targets a ref other than the node's own branch";
+// see NGG-593: merge_base always returns an ancestor of both tips, so this
+// only fires for unrelated histories, which validate_stack would reject too.
+const RESTACK_EDGE_FORK_MERGE_BASE_MISSING: &str =
+    "no merge base exists between the parent and child branch tips";
 
 pub fn path_to_utf8_owned(path: &Path) -> shared_errors::Result<String> {
     path.to_str()
@@ -221,6 +228,59 @@ fn load_operation_stack(
     stack_with_import_to_dto(services, with_import)
 }
 
+// see NGG-593: the fork is recomputed from merge_base(parent tip, child tip)
+// rather than the step's recorded new_oid, so a completed operation whose
+// refs are already published never fails on a stale persistence comparison.
+fn persist_stack_branch_tips(
+    services: &StackServices,
+    store: &store::SqlStore,
+    workspace: &RestackWorkspace,
+    stack: &Stack,
+    touched: &BTreeSet<String>,
+) -> shared_errors::Result<()> {
+    if touched.is_empty() {
+        return Ok(());
+    }
+    let mut stack = stack.clone();
+    let repository = git_engine::StackRepository::open(
+        &workspace.repo_path,
+        git_engine::STACK_ANCESTRY_MAX_COMMITS,
+    )?;
+    for node in &mut stack.nodes {
+        if touched.contains(&node.branch_name) {
+            node.tip_oid = repository.branch_tip(&node.branch_name)?;
+        }
+    }
+    for edge in &mut stack.edges {
+        if !touched.contains(&edge.child_branch) {
+            continue;
+        }
+        let parent_tip = repository.branch_tip(&edge.parent_branch)?;
+        let child_tip = repository.branch_tip(&edge.child_branch)?;
+        edge.fork_oid =
+            repository.merge_base(&parent_tip, &child_tip)?.ok_or_else(|| Error::Validation {
+                reason: format!(
+                    "{RESTACK_EDGE_FORK_MERGE_BASE_MISSING}: {} .. {}",
+                    edge.parent_branch, edge.child_branch
+                ),
+            })?;
+    }
+    git_engine::validate_stack(&stack, &repository)?;
+    let existing = block_on(
+        store.load_stack(stack.id.as_str().to_string(), workspace.repository_identity.clone()),
+    )?
+    .ok_or_else(|| Error::RecordNotFound {
+        table: store::STACK_TABLE,
+        detail: format!("{PERSIST_STACK_TIPS_COMMAND}: {STACK_NOT_FOUND}: {}", stack.id.as_str()),
+    })?;
+    let record = stack_to_stored(services, &stack, existing.created_at_unix_ms, now_unix_ms()?)?;
+    match stack_import_record_for(services, &stack) {
+        Some(import) => block_on(store.import_stack(record, import))?,
+        None => block_on(store.write_stack(record))?,
+    }
+    Ok(())
+}
+
 fn persist_restacked_stack(
     services: &StackServices,
     store: &store::SqlStore,
@@ -231,66 +291,24 @@ fn persist_restacked_stack(
     if !matches!(operation.state, StackOperationState::Completed) {
         return Ok(());
     }
-    let mut stack = stack.clone();
-    let repository = git_engine::StackRepository::open(
-        &workspace.repo_path,
-        git_engine::STACK_ANCESTRY_MAX_COMMITS,
-    )?;
-    let mut changed = BTreeSet::new();
-    for node in &mut stack.nodes {
+    let mut touched = BTreeSet::new();
+    for node in &stack.nodes {
         let applied = operation.steps.iter().rev().find_map(|step| {
             if step.branch_name != node.branch_name || step.state != StackStepState::Applied {
                 return None;
             }
             match &step.action {
-                StackStepAction::RefUpdate { ref_name, new_oid, .. } => Some((ref_name, new_oid)),
+                StackStepAction::RefUpdate { ref_name, .. } => Some(ref_name),
                 _ => None,
             }
         });
-        let Some((ref_name, new_oid)) = applied else { continue };
+        let Some(ref_name) = applied else { continue };
         if ref_name.strip_prefix(LOCAL_BRANCH_REF_PREFIX) != Some(node.branch_name.as_str()) {
-            return Err(Error::Validation { reason: CONTINUE_STACK_RESTACK_COMMAND.to_string() });
+            return Err(Error::Validation { reason: RESTACK_STEP_REF_TARGET_MISMATCH.to_string() });
         }
-        let observed = repository.branch_tip(&node.branch_name)?;
-        if observed != *new_oid {
-            return Err(Error::Stack {
-                reason: shared_errors::StackRejection::ExpectedTipMismatch {
-                    branch_name: node.branch_name.clone(),
-                    expected_oid: new_oid.clone(),
-                    observed_oid: observed,
-                },
-            });
-        }
-        if node.tip_oid != *new_oid {
-            node.tip_oid.clone_from(new_oid);
-            changed.insert(node.branch_name.clone());
-        }
+        touched.insert(node.branch_name.clone());
     }
-    if changed.is_empty() {
-        return Ok(());
-    }
-    for edge in &mut stack.edges {
-        if changed.contains(&edge.child_branch) {
-            edge.fork_oid = repository.branch_tip(&edge.parent_branch)?;
-        }
-    }
-    git_engine::validate_stack(&stack, &repository)?;
-    let existing = block_on(
-        store.load_stack(stack.id.as_str().to_string(), workspace.repository_identity.clone()),
-    )?
-    .ok_or_else(|| Error::RecordNotFound {
-        table: store::STACK_TABLE,
-        detail: format!(
-            "{CONTINUE_STACK_RESTACK_COMMAND}: {STACK_NOT_FOUND}: {}",
-            stack.id.as_str()
-        ),
-    })?;
-    let record = stack_to_stored(services, &stack, existing.created_at_unix_ms, now_unix_ms()?)?;
-    match stack_import_record_for(services, &stack) {
-        Some(import) => block_on(store.import_stack(record, import))?,
-        None => block_on(store.write_stack(record))?,
-    }
-    Ok(())
+    persist_stack_branch_tips(services, store, workspace, stack, &touched)
 }
 
 struct StoredOperationsInFlight<'s> {
@@ -769,7 +787,12 @@ pub fn restore_stack_backup_impl(
         store: store.as_ref(),
         repository_identity: &workspace.repository_identity,
     };
-    git_engine::restore_stack_backup(&workspace.repo_path, &validated, &operation, &in_flight)
+    let restore =
+        git_engine::restore_stack_backup(&workspace.repo_path, &validated, &operation, &in_flight)?;
+    let touched: BTreeSet<String> =
+        restore.restored_refs.iter().map(|entry| entry.branch_name.clone()).collect();
+    persist_stack_branch_tips(services, &store, &workspace, &stack, &touched)?;
+    Ok(restore)
 }
 
 // see NGG-426: the confirmed way out of a partly applied restore; it moves no

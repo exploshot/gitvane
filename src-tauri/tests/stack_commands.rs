@@ -2729,3 +2729,337 @@ async fn restore_stack_backup_queues_behind_an_in_flight_repository_mutation() {
     let restored = restore.await.unwrap().unwrap();
     assert_eq!(restored.operation_id, operation.id);
 }
+
+// see NGG-593: trunk advancing between a pause and its continue must not
+// fail a completed, already-published restack on a stale fork comparison.
+#[tokio::test]
+async fn continue_recomputes_fork_oid_from_merge_base_when_trunk_advances_while_paused() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    advance_trunk(path, "trunk moved\n", "trunk moves ahead of the stack");
+    let paused_trunk_tip = git(path, &["rev-parse", TRUNK_BRANCH]);
+
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+    ngg::stack_commands::create_stack_impl(store.clone(), repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let apply_job = job(200);
+    let source: &'static CancelAtBoundary = Box::leak(Box::new(CancelAtBoundary {
+        boundaries: AtomicU32::new(FIRST_BOUNDARY),
+        request: JobCancelRequest {
+            job: apply_job.clone(),
+            reason: JobCancellationReason::RequestedByUser,
+        },
+        phases: Mutex::new(Vec::new()),
+    }));
+
+    ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack.clone(),
+        preview,
+        apply_job,
+        source,
+    )
+    .await
+    .unwrap_err();
+
+    let recoverable =
+        ngg::stack_commands::list_recoverable_stack_operations_impl(&store, repo_path.clone())
+            .await
+            .unwrap();
+    assert_eq!(recoverable.len(), 1);
+
+    advance_trunk(path, "trunk moved again\n", "trunk moves further while paused");
+    let advanced_trunk_tip = git(path, &["rev-parse", TRUNK_BRANCH]);
+    assert_ne!(advanced_trunk_tip, paused_trunk_tip);
+
+    let resumed = ngg::stack_commands::continue_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        recoverable[0].id.as_str().to_string(),
+        BRANCH_B.to_string(),
+        job(201),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(resumed.state, StackOperationState::Completed));
+
+    let branch_a_tip = git(path, &["rev-parse", BRANCH_A]);
+    let expected_fork = git(path, &["merge-base", TRUNK_BRANCH, BRANCH_A]);
+    assert_eq!(expected_fork, paused_trunk_tip);
+    assert_ne!(expected_fork, advanced_trunk_tip);
+
+    let persisted =
+        ngg::stack_commands::get_stack_impl(&store, repo_path, stack.id.as_str().to_string())
+            .await
+            .unwrap();
+    let edge_to_trunk = persisted
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == BRANCH_A && edge.parent_branch == TRUNK_BRANCH)
+        .unwrap();
+    assert_eq!(edge_to_trunk.fork_oid, expected_fork);
+    let node_a = persisted.nodes.iter().find(|node| node.branch_name == BRANCH_A).unwrap();
+    assert_eq!(node_a.tip_oid, branch_a_tip);
+}
+
+// see NGG-593: restore_stack_backup left the store untouched, so show/list
+// kept reporting the restacked tips and forks after a restore.
+#[tokio::test]
+async fn restore_stack_backup_persists_the_restored_tips_so_show_matches_live_refs() {
+    let (directory, _store_directory, store, repo_path, stack, operation) =
+        completed_linear_restack(600).await;
+    let path = directory.path();
+
+    ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        operation.id.as_str().to_string(),
+        job(601),
+    )
+    .await
+    .unwrap();
+
+    let live_a = git(path, &["rev-parse", BRANCH_A]);
+    let live_b = git(path, &["rev-parse", BRANCH_B]);
+
+    let after_restore = ngg::stack_commands::get_stack_impl(
+        &store,
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+    )
+    .await
+    .unwrap();
+
+    let node_a = after_restore.nodes.iter().find(|node| node.branch_name == BRANCH_A).unwrap();
+    let node_b = after_restore.nodes.iter().find(|node| node.branch_name == BRANCH_B).unwrap();
+    assert_eq!(node_a.tip_oid, live_a);
+    assert_eq!(node_b.tip_oid, live_b);
+    let original_a = stack.nodes.iter().find(|node| node.branch_name == BRANCH_A).unwrap();
+    let original_b = stack.nodes.iter().find(|node| node.branch_name == BRANCH_B).unwrap();
+    assert_eq!(node_a.tip_oid, original_a.tip_oid);
+    assert_eq!(node_b.tip_oid, original_b.tip_oid);
+
+    let edge_a = after_restore
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == BRANCH_A && edge.parent_branch == TRUNK_BRANCH)
+        .unwrap();
+    assert_eq!(edge_a.fork_oid, git(path, &["merge-base", TRUNK_BRANCH, BRANCH_A]));
+
+    let edge_b = after_restore
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == BRANCH_B && edge.parent_branch == BRANCH_A)
+        .unwrap();
+    assert_eq!(edge_b.fork_oid, git(path, &["merge-base", BRANCH_A, BRANCH_B]));
+
+    let listed =
+        ngg::stack_commands::list_stacks_for_repository_impl(&store, repo_path).await.unwrap();
+    let listed_stack = listed.iter().find(|listed| listed.id == stack.id).unwrap();
+    let listed_a = listed_stack.nodes.iter().find(|node| node.branch_name == BRANCH_A).unwrap();
+    let listed_b = listed_stack.nodes.iter().find(|node| node.branch_name == BRANCH_B).unwrap();
+    assert_eq!(listed_a.tip_oid, live_a);
+    assert_eq!(listed_b.tip_oid, live_b);
+}
+
+// see NGG-593: a restore that does not persist leaves the next restack's
+// preview computing "before" tips from the stale, still-restacked store.
+#[tokio::test]
+async fn restore_stack_backup_leaves_a_correct_baseline_for_the_next_restack_preview() {
+    let (directory, _store_directory, store, repo_path, stack, operation) =
+        completed_linear_restack(610).await;
+    let path = directory.path();
+
+    ngg::stack_commands::restore_stack_backup_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        operation.id.as_str().to_string(),
+        job(611),
+    )
+    .await
+    .unwrap();
+
+    let restored_stack = ngg::stack_commands::get_stack_impl(
+        &store,
+        repo_path.clone(),
+        stack.id.as_str().to_string(),
+    )
+    .await
+    .unwrap();
+
+    let live_a = git(path, &["rev-parse", BRANCH_A]);
+    let live_b = git(path, &["rev-parse", BRANCH_B]);
+
+    let preview =
+        ngg::stack_commands::preview_stack_restack_impl(repo_path, restored_stack).await.unwrap();
+
+    let before_a = preview.before_edges.iter().find(|edge| edge.child_branch == BRANCH_A).unwrap();
+    assert_eq!(before_a.child_oid.as_deref(), Some(live_a.as_str()));
+
+    let before_b = preview.before_edges.iter().find(|edge| edge.child_branch == BRANCH_B).unwrap();
+    assert_eq!(before_b.child_oid.as_deref(), Some(live_b.as_str()));
+}
+
+// see NGG-593: the persistence added for a completed restack must also
+// cover a clean, single-call apply, not only a resumed continue.
+#[tokio::test]
+async fn apply_stack_restack_persists_tip_and_fork_oids_on_a_clean_completion() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_linear_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    advance_trunk(path, "trunk moved\n", "trunk moves ahead of the stack");
+
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let operation = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack.clone(),
+        preview,
+        job(620),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(operation.state, StackOperationState::Completed));
+
+    let live_a = git(path, &["rev-parse", BRANCH_A]);
+    let live_b = git(path, &["rev-parse", BRANCH_B]);
+    let expected_edge_a_fork = git(path, &["merge-base", TRUNK_BRANCH, BRANCH_A]);
+    let expected_edge_b_fork = git(path, &["merge-base", BRANCH_A, BRANCH_B]);
+
+    let persisted =
+        ngg::stack_commands::get_stack_impl(&store, repo_path, stack.id.as_str().to_string())
+            .await
+            .unwrap();
+
+    let node_a = persisted.nodes.iter().find(|node| node.branch_name == BRANCH_A).unwrap();
+    let node_b = persisted.nodes.iter().find(|node| node.branch_name == BRANCH_B).unwrap();
+    assert_eq!(node_a.tip_oid, live_a);
+    assert_eq!(node_b.tip_oid, live_b);
+
+    let edge_a = persisted
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == BRANCH_A && edge.parent_branch == TRUNK_BRANCH)
+        .unwrap();
+    assert_eq!(edge_a.fork_oid, expected_edge_a_fork);
+
+    let edge_b = persisted
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == BRANCH_B && edge.parent_branch == BRANCH_A)
+        .unwrap();
+    assert_eq!(edge_b.fork_oid, expected_edge_b_fork);
+}
+
+// see NGG-593: a skip that completes the operation must persist the nodes
+// that did apply, and must leave the skipped node's own record untouched.
+#[tokio::test]
+async fn skip_stack_restack_node_persists_the_completed_nodes_tip_and_fork_oids() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let stack = build_conflicting_two_node_stack(path);
+    enroll(path);
+    let repo_path = path.to_str().unwrap().to_string();
+
+    let original_b = git(path, &["rev-parse", BRANCH_B]);
+
+    advance_trunk(path, "trunk moved\n", "trunk moves conflictingly for skip");
+
+    let preview = ngg::stack_commands::preview_stack_restack_impl(repo_path.clone(), stack.clone())
+        .await
+        .unwrap();
+
+    let store_directory = tempfile::tempdir().unwrap();
+    let store = sql_store_fixture(store_directory.path()).await;
+
+    let operation = ngg::stack_commands::apply_stack_restack_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        stack.clone(),
+        preview,
+        job(630),
+        ngg::stack_commands::NODE_BOUNDARY_CANCELLATION,
+    )
+    .await
+    .unwrap();
+    let pauses = match &operation.state {
+        StackOperationState::Paused { pauses } => pauses.clone(),
+        other => panic!("fixture must pause on the trunk-file conflict, found {other:?}"),
+    };
+    assert_eq!(pauses.len(), 1);
+    assert_eq!(pauses[0].branch_name, BRANCH_B);
+
+    let resumed = ngg::stack_commands::skip_stack_restack_node_impl(
+        None,
+        store.clone(),
+        repo_path.clone(),
+        operation.id.as_str().to_string(),
+        BRANCH_B.to_string(),
+        job(631),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(resumed.state, StackOperationState::Completed));
+
+    let live_a = git(path, &["rev-parse", BRANCH_A]);
+    let live_b = git(path, &["rev-parse", BRANCH_B]);
+    assert_eq!(live_b, original_b, "a skipped node must not move its branch");
+    let expected_edge_a_fork = git(path, &["merge-base", TRUNK_BRANCH, BRANCH_A]);
+
+    let persisted =
+        ngg::stack_commands::get_stack_impl(&store, repo_path, stack.id.as_str().to_string())
+            .await
+            .unwrap();
+
+    let node_a = persisted.nodes.iter().find(|node| node.branch_name == BRANCH_A).unwrap();
+    let node_b = persisted.nodes.iter().find(|node| node.branch_name == BRANCH_B).unwrap();
+    assert_eq!(node_a.tip_oid, live_a);
+    assert_eq!(node_b.tip_oid, original_b);
+
+    let edge_a = persisted
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == BRANCH_A && edge.parent_branch == TRUNK_BRANCH)
+        .unwrap();
+    assert_eq!(edge_a.fork_oid, expected_edge_a_fork);
+
+    let original_edge_b = stack
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == BRANCH_B && edge.parent_branch == BRANCH_A)
+        .unwrap();
+    let edge_b = persisted
+        .edges
+        .iter()
+        .find(|edge| edge.child_branch == BRANCH_B && edge.parent_branch == BRANCH_A)
+        .unwrap();
+    assert_eq!(edge_b.fork_oid, original_edge_b.fork_oid);
+}

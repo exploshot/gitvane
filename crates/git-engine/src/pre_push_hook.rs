@@ -1,6 +1,6 @@
 use std::{
     fs,
-    io::Write,
+    io::{ErrorKind, Write},
     path::PathBuf,
     process::{Command, Stdio},
 };
@@ -35,8 +35,10 @@ pub(crate) fn run(
     remote_oid: Option<Oid>,
 ) -> Result<(), Error> {
     let hook = hook_path(repo)?;
-    let Ok(metadata) = fs::metadata(&hook) else {
-        return Ok(());
+    let metadata = match fs::metadata(&hook) {
+        Ok(metadata) => metadata,
+        Err(error) if absent_hook(&error) => return Ok(()),
+        Err(_) => return Err(Error::Validation { reason: FAILED.to_owned() }),
     };
     if !executable(&metadata) {
         return Ok(());
@@ -91,7 +93,7 @@ pub(crate) fn run(
         .ok_or_else(|| Error::Validation { reason: FAILED.to_owned() })?
         .write_all(input.as_bytes());
     let status = child.wait().map_err(|_| Error::Validation { reason: FAILED.to_owned() })?;
-    written.map_err(|_| Error::Validation { reason: FAILED.to_owned() })?;
+    written.or_else(unread_input)?;
     if !status.success() {
         return Err(Error::Validation { reason: FAILED.to_owned() });
     }
@@ -117,6 +119,17 @@ fn hook_path(repo: &Repository) -> Result<PathBuf, Error> {
         Err(error) => return Err(git_err(OP_CONFIG, error)),
     };
     Ok(directory.join(HOOK_NAME))
+}
+
+fn unread_input(error: std::io::Error) -> Result<(), Error> {
+    match error.kind() {
+        ErrorKind::BrokenPipe => Ok(()),
+        _ => Err(Error::Validation { reason: FAILED.to_owned() }),
+    }
+}
+
+fn absent_hook(error: &std::io::Error) -> bool {
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
 }
 
 #[cfg(unix)]

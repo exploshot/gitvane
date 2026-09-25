@@ -334,7 +334,7 @@ impl RemoteConnectionService {
         endpoint: &str,
         operation: RepositoryOperation,
     ) -> shared_errors::Result<shared_types::remote_protocol::RpcResponse<RepositoryResult>> {
-        self.authority(window).map_err(|_| super::transport(AUTHORITY_REFUSED))?;
+        self.authorize(window)?;
         self.0.registry.request(&window.0.owner, endpoint, operation).await
     }
 
@@ -347,7 +347,7 @@ impl RemoteConnectionService {
         shared_types::remote_protocol::RpcResponse<RepositoryResult>,
         super::workers::RemoteWorkerOrigin,
     )> {
-        self.authority(window).map_err(|_| super::transport(AUTHORITY_REFUSED))?;
+        self.authorize(window)?;
         self.0.registry.request_bound(&window.0.owner, endpoint, operation).await
     }
 

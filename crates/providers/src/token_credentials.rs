@@ -11,6 +11,7 @@ use shared_errors::{Error, Result};
 
 const TOKEN_USERNAME: &str = "oauth2";
 const MAX_TOKEN_BYTES: u64 = crate::contract::auth::MAX_TOKEN_BYTES as u64;
+const MAX_TOKEN_FILE_BYTES: u64 = MAX_TOKEN_BYTES + b"\r\n".len() as u64;
 const UNREADABLE_TOKEN_FILE: &str = "token file cannot be opened or read";
 const INSECURE_TOKEN_FILE: &str =
     "token file must be a regular file owned by this user with mode 0600 or stricter";
@@ -154,9 +155,14 @@ fn read_private_token(path: &Path) -> Result<RedactedToken> {
         return Err(Error::CredentialFile { reason: INSECURE_TOKEN_FILE });
     }
     let mut token = RedactedToken::new(Vec::new());
-    file.take(MAX_TOKEN_BYTES + 1)
+    file.take(MAX_TOKEN_FILE_BYTES + 1)
         .read_to_end(&mut token.0)
         .map_err(|_| Error::CredentialFile { reason: UNREADABLE_TOKEN_FILE })?;
+    if token.0.ends_with(b"\r\n") {
+        token.0.truncate(token.0.len() - b"\r\n".len());
+    } else if token.0.ends_with(b"\n") {
+        token.0.truncate(token.0.len() - b"\n".len());
+    }
     if !valid_token(&token.0) {
         return Err(Error::CredentialFile { reason: INVALID_TOKEN });
     }

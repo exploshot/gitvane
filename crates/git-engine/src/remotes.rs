@@ -1079,8 +1079,7 @@ pub(crate) fn push_url<'a>(remote: &'a Remote<'_>) -> Result<&'a str, Error> {
         .map_err(|_| Error::Validation { reason: NON_UTF8_REMOTE_URL.to_string() })?
     {
         Some(url) if !url.is_empty() => Ok(url),
-        None => fetch_url(remote),
-        Some(_) => fetch_url(remote),
+        _ => fetch_url(remote),
     }
 }
 

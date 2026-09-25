@@ -215,7 +215,7 @@ fn configured_urls(repo_path: &str, remote_name: &str, push: bool) -> Result<Vec
     let output = run(&mut command, REMOTE, &|| false, None, false, None)?;
     let urls = String::from_utf8(output.stdout)
         .map_err(|_| Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })?;
-    if push && (urls.is_empty() || urls.lines().all(str::is_empty)) {
+    if push && urls.lines().all(str::is_empty) {
         return configured_urls(repo_path, remote_name, false);
     }
     if !urls.ends_with(REMOTE_URL_LINE_END) {

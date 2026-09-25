@@ -207,7 +207,7 @@ fn local_transport(fixture: &BareRemoteFixture) -> PathBuf {
     let command = script(
         &fixture.root().join("ssh-local"),
         &format!(
-            "#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_PREFIX GIT_GRAFT_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE\ncase \"$*\" in\n *git-upload-pack*) exec git-upload-pack '{}' ;;\n *git-receive-pack*) exec git-receive-pack '{}' ;;\nesac\nexit 1\n",
+            "#!/bin/sh\ncase \"$*\" in\n *git-upload-pack*) exec git-upload-pack '{}' ;;\n *git-receive-pack*) exec git-receive-pack '{}' ;;\nesac\nexit 1\n",
             fixture.remote.path().display(),
             fixture.remote.path().display(),
         ),
@@ -328,6 +328,28 @@ fn ssh_child_does_not_inherit_repository_config_environment() {
     std::fs::write(&shallow, "not-an-object-id\n").unwrap();
     std::env::set_var("GIT_SHALLOW_FILE", &shallow);
     fixture.advance_remote();
+    assert!(fetch_remote(fixture_path(&fixture), &request(), &NoCredential).is_ok());
+    assert!(!leaked.exists());
+}
+
+#[test]
+fn ssh_child_does_not_inherit_repository_namespace() {
+    let temp = tempfile::tempdir().unwrap();
+    let _environment = Environment::new(temp.path());
+    let fixture = BareRemoteFixture::new("ssh-namespace-env-scrub");
+    local_transport(&fixture);
+    let leaked = temp.path().join("leaked-namespace");
+    let wrapper = script(
+        &temp.path().join("inspect-ssh-namespace"),
+        &format!(
+            "#!/bin/sh\nif [ -n \"${{GIT_NAMESPACE+x}}\" ]; then printf leaked > '{}'; exit 1; fi\ncase \"$*\" in *git-upload-pack*) exec git-upload-pack '{}' ;; esac\nexit 1\n",
+            leaked.display(),
+            fixture.remote.path().display(),
+        ),
+    );
+    std::env::set_var("GIT_SSH_COMMAND", wrapper);
+    fixture.advance_remote();
+    std::env::set_var("GIT_NAMESPACE", "wrong-namespace");
     assert!(fetch_remote(fixture_path(&fixture), &request(), &NoCredential).is_ok());
     assert!(!leaked.exists());
 }

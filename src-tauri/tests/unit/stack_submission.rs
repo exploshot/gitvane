@@ -810,7 +810,7 @@ async fn observed_fork_change_request_is_read_only_until_mutation_persists_it() 
     let directory = tempfile::tempdir().unwrap();
     let store = store::open_app_sql_store(directory.path()).unwrap();
     store
-        .write_stack(crate::stack_convert::stack_to_stored(&fixture_stack, 1, 1).unwrap())
+        .write_stack(gitvane_core::stack_convert::stack_to_stored(&fixture_stack, 1, 1).unwrap())
         .await
         .unwrap();
     let (enriched, observed) =
@@ -919,7 +919,7 @@ async fn gitlab_fork_source_project_persists_on_the_stack_binding() {
     let directory = tempfile::tempdir().unwrap();
     let store = store::open_app_sql_store(directory.path()).unwrap();
     store
-        .write_stack(crate::stack_convert::stack_to_stored(&fixture_stack, 1, 1).unwrap())
+        .write_stack(gitvane_core::stack_convert::stack_to_stored(&fixture_stack, 1, 1).unwrap())
         .await
         .unwrap();
     let mut missing_source = request.clone();
@@ -1116,7 +1116,7 @@ async fn prepared_bound_fork_fixture() -> (
     BareRemoteFixture,
     Arc<store::SqlStore>,
     Arc<ProviderService>,
-    Arc<dyn CredentialSource>,
+    Arc<dyn RepositoryCredentials>,
     Stack,
     Arc<ScriptedProviderTransport>,
 ) {
@@ -1162,7 +1162,10 @@ async fn prepared_bound_fork_fixture() -> (
         target_branch: "main".to_string(),
         state: ProviderRequestState::Open,
     });
-    store.write_stack(crate::stack_convert::stack_to_stored(&stack, 1, 2).unwrap()).await.unwrap();
+    store
+        .write_stack(gitvane_core::stack_convert::stack_to_stored(&stack, 1, 2).unwrap())
+        .await
+        .unwrap();
     provider.install_test_connection(connection, account_id).await;
     git(&fixture.local, &["remote", "set-url", "--push", "origin", BOUND_FORK_PUSH_URL]);
     transport.switch_push_remote_on_next_request(fixture.local.clone(), fixture.remote.clone());

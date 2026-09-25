@@ -36,7 +36,7 @@ fn fixture(case: &str) -> (String, Vec<u8>, Vec<u8>, Vec<u8>, Vec<u8>) {
         .expect("fixture extension");
     let read =
         |name: &str| fs::read(directory.join(format!("{name}.{extension}"))).expect("fixture side");
-    (descriptor.source_file, read("base"), read("ours"), read("theirs"), read("expected"))
+    (descriptor.source_file.clone(), read("base"), read("ours"), read("theirs"), read("expected"))
 }
 
 fn print(path: &str, base: &[u8], ours: &[u8], theirs: &[u8]) -> PrintOutcome {

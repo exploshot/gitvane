@@ -130,7 +130,6 @@ pub fn allowed_credential_kinds(allowed: CredentialType) -> AllowedCredentialKin
         default_helper: allowed.is_default(),
         username: allowed.is_username(),
         ssh_agent: allowed.is_ssh_key(),
-        ssh_key: allowed.is_ssh_key(),
         user_pass_plaintext: allowed.is_user_pass_plaintext(),
     }
 }

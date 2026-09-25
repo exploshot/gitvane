@@ -61,7 +61,6 @@ fn no_kinds() -> AllowedCredentialKinds {
         default_helper: false,
         username: false,
         ssh_agent: false,
-        ssh_key: false,
         user_pass_plaintext: false,
     }
 }
@@ -208,7 +207,6 @@ fn a_username_only_advertisement_is_representable() {
     assert!(kinds.username);
     assert!(!kinds.default_helper);
     assert!(!kinds.ssh_agent);
-    assert!(!kinds.ssh_key);
     assert!(!kinds.user_pass_plaintext);
     let request = credential_request(
         &endpoint(),
@@ -223,7 +221,6 @@ fn a_username_only_advertisement_is_representable() {
     assert_eq!(request.remote().host(), ENDPOINT_HOST);
     assert_eq!(request.intent(), RemoteIntent::Fetch);
     let ssh = allowed_credential_kinds(CredentialType::SSH_KEY);
-    assert!(ssh.ssh_key);
     assert!(ssh.ssh_agent);
     assert!(!ssh.username);
 }

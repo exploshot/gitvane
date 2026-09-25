@@ -20,7 +20,6 @@ impl CredentialSource for CheckingCredentialSource {
         assert!(!request.allowed().default_helper);
         assert!(!request.allowed().username);
         assert!(request.allowed().ssh_agent);
-        assert!(!request.allowed().ssh_key);
         assert!(!request.allowed().user_pass_plaintext);
         Ok(GitCredential::SshAgent { username: "git".into() })
     }
@@ -35,7 +34,6 @@ fn sibling_consumer_constructs_request_and_calls_source() -> Result<()> {
             default_helper: false,
             username: false,
             ssh_agent: true,
-            ssh_key: false,
             user_pass_plaintext: false,
         },
         RemoteIntent::Push,
@@ -57,7 +55,6 @@ fn request_preserves_absent_username_and_https_fetch() {
             default_helper: true,
             username: true,
             ssh_agent: false,
-            ssh_key: true,
             user_pass_plaintext: true,
         },
         RemoteIntent::Fetch,
@@ -70,7 +67,6 @@ fn request_preserves_absent_username_and_https_fetch() {
     assert!(request.allowed().default_helper);
     assert!(request.allowed().username);
     assert!(!request.allowed().ssh_agent);
-    assert!(request.allowed().ssh_key);
     assert!(request.allowed().user_pass_plaintext);
 }
 
@@ -249,7 +245,6 @@ fn a_recording_source_observes_the_request_built_from_a_parsed_url() -> Result<(
             default_helper: false,
             username: false,
             ssh_agent: true,
-            ssh_key: true,
             user_pass_plaintext: false,
         },
         RemoteIntent::Fetch,

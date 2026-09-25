@@ -119,7 +119,10 @@ impl RemoteIdentity {
     }
 
     pub(crate) fn ssh_url_options(url: &str) -> (Option<&str>, Option<&str>) {
-        if let Some(authority) = url.strip_prefix("ssh://") {
+        if let Some(authority) = url
+            .strip_prefix(SSH_SCHEME)
+            .and_then(|remainder| remainder.strip_prefix(SCHEME_SEPARATOR))
+        {
             let authority = up_to(authority, PATH_SEPARATOR);
             let (user, host_port) = match authority.rsplit_once(USERINFO_SEPARATOR) {
                 Some((user, host_port)) => (Some(user), host_port),
@@ -142,7 +145,6 @@ pub struct AllowedCredentialKinds {
     pub default_helper: bool,
     pub username: bool,
     pub ssh_agent: bool,
-    pub ssh_key: bool,
     pub user_pass_plaintext: bool,
 }
 

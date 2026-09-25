@@ -87,7 +87,6 @@ fn keychain_ssh_policy_requires_the_url_username() {
             default_helper: false,
             username: true,
             ssh_agent: true,
-            ssh_key: false,
             user_pass_plaintext: false,
         },
         RemoteIntent::Fetch,

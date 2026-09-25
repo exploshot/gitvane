@@ -97,6 +97,7 @@ pub struct PullRequestCacheCursor {
     scope: PullRequestSyncScope,
     observed_generation: Option<i64>,
     observed_revision: Option<i64>,
+    last_provider_updated_at: Option<i64>,
     last_id: RecordId,
 }
 
@@ -104,12 +105,14 @@ impl PullRequestCacheCursor {
     pub(crate) fn new(
         scope: PullRequestSyncScope,
         observed: Option<(i64, i64)>,
+        last_provider_updated_at: Option<i64>,
         last_id: RecordId,
     ) -> Self {
         Self {
             scope,
             observed_generation: observed.map(|(generation, _)| generation),
             observed_revision: observed.map(|(_, revision)| revision),
+            last_provider_updated_at,
             last_id,
         }
     }
@@ -128,6 +131,10 @@ impl PullRequestCacheCursor {
 
     pub fn last_id(&self) -> &RecordId {
         &self.last_id
+    }
+
+    pub fn last_provider_updated_at(&self) -> Option<i64> {
+        self.last_provider_updated_at
     }
 }
 
@@ -415,11 +422,24 @@ pub fn read_pull_request_cache(
                 .into_boxed();
 
             if let Some(cursor) = after {
-                query = query.filter(pr_dsl::id.gt(&cursor.last_id));
+                query = match cursor.last_provider_updated_at {
+                    Some(updated_at) => query.filter(
+                        pr_dsl::provider_updated_at
+                            .lt(Some(updated_at))
+                            .or(pr_dsl::provider_updated_at
+                                .eq(Some(updated_at))
+                                .and(pr_dsl::id.gt(&cursor.last_id)))
+                            .or(pr_dsl::provider_updated_at.is_null()),
+                    ),
+                    None => query.filter(
+                        pr_dsl::provider_updated_at.is_null().and(pr_dsl::id.gt(&cursor.last_id)),
+                    ),
+                };
             }
 
             let mut rows: Vec<DbPullRequest> = query
-                .order(pr_dsl::id.asc())
+                .order(pr_dsl::provider_updated_at.desc())
+                .then_order_by(pr_dsl::id.asc())
                 .limit(query_limit)
                 .select(DbPullRequest::as_select())
                 .load(conn)?;
@@ -435,7 +455,12 @@ pub fn read_pull_request_cache(
                         reason: CURSOR_EMPTY_PAGE.to_string(),
                     })
                 })?;
-                Some(PullRequestCacheCursor::new(scope.clone(), current_observed, last.id.clone()))
+                Some(PullRequestCacheCursor::new(
+                    scope.clone(),
+                    current_observed,
+                    last.provider_updated_at,
+                    last.id.clone(),
+                ))
             } else {
                 None
             };

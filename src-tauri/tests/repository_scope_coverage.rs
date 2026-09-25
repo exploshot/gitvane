@@ -547,10 +547,11 @@ fn admitted_history_status_preserves_the_capability_inside_read_dispatch() {
 }
 
 const STACK_COMMAND_SOURCES: [&str; 2] = [STACK_COMMANDS_MODULE, STACK_SUBMISSION_MODULE];
-const STACK_ENGINE_HELPERS: [&str; 4] = [
+const STACK_ENGINE_HELPERS: [&str; 5] = [
     // see NGG-235
     "submission_push_remote",
     "submission_observed_provider_state",
+    "submission_observed_and_enriched_stack",
     "submission_run_action",
     "execute_submission_action",
 ];

@@ -414,6 +414,7 @@ fn planned_steps(
                 action: action_step(action, &preview.remote_name),
                 state: StackStepState::Pending,
                 resolution: None,
+                resolution_detail: None,
             })
         })
         .collect()

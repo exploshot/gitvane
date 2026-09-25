@@ -6,6 +6,7 @@ use store::MIGRATIONS;
 use crate::sql_support::{open_in, scratch, stack, stack_node, STACK_REPOSITORY_IDENTITY};
 
 const MIGRATION_VERSION: &str = "00000000000034";
+const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
 
 #[test]
 fn frozen_branch_migration_round_trips_rows_and_reverts_cleanly() {
@@ -26,6 +27,9 @@ fn frozen_branch_migration_round_trips_rows_and_reverts_cleanly() {
         .expect("frozen stack present");
     assert_eq!(loaded.frozen_branches, record.frozen_branches);
 
+    let reverted_structural =
+        connection.revert_last_migration(MIGRATIONS).expect("revert structural resolution");
+    assert_eq!(reverted_structural.to_string(), STRUCTURAL_RESOLUTION_VERSION);
     let reverted = connection.revert_last_migration(MIGRATIONS).expect("revert frozen branches");
     assert_eq!(reverted.to_string(), MIGRATION_VERSION);
     let reapplied = connection.run_next_migration(MIGRATIONS).expect("reapply frozen branches");

@@ -165,6 +165,7 @@ async fn confirm_terminalizes_an_orphaned_dispatching_step_as_uncertain_and_refu
             },
             state: StackStepState::Pending,
             resolution: None,
+            resolution_detail: None,
         }],
         merge_base_collapses: Vec::new(),
         created_at_unix_ms: 1,

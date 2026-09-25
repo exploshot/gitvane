@@ -48,6 +48,7 @@ pub enum StructuralDeclineReason {
     DuplicateJsonKey,
     VueBoundary,
     OpaqueVueChange,
+    ComparisonBudget,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +63,7 @@ pub struct ParsedNode {
     pub span: Range<usize>,
     pub parent: Option<usize>,
     pub named: bool,
+    pub field: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -146,7 +148,7 @@ fn decline(side: Option<BlobSide>, reason: StructuralDeclineReason) -> Structura
     StructuralParseOutcome::Declined(StructuralDecline { side, reason })
 }
 
-fn language_for_path(path: &str) -> Option<StructuralLanguage> {
+pub(crate) fn language_for_path(path: &str) -> Option<StructuralLanguage> {
     if path.ends_with(".rs") {
         Some(StructuralLanguage::Rust)
     } else if path.ends_with(".ts") {
@@ -282,8 +284,8 @@ fn collect_nodes<F: Fn() -> bool>(
     is_cancelled: &F,
 ) -> Result<std::result::Result<Vec<ParsedNode>, StructuralDeclineReason>> {
     let mut nodes = Vec::new();
-    let mut pending = vec![(root, None, 0)];
-    while let Some((node, parent, depth)) = pending.pop() {
+    let mut pending = vec![(root, None, None, 0)];
+    while let Some((node, parent, field, depth)) = pending.pop() {
         if is_cancelled() {
             return Ok(Err(StructuralDeclineReason::Cancelled));
         }
@@ -299,6 +301,7 @@ fn collect_nodes<F: Fn() -> bool>(
             span: (offset + node.start_byte())..(offset + node.end_byte()),
             parent,
             named: node.is_named(),
+            field,
         });
         let child_count = node.child_count();
         let child_count_usize = usize::try_from(child_count).map_err(|error| Error::Git {
@@ -313,7 +316,8 @@ fn collect_nodes<F: Fn() -> bool>(
                 operation: "walk_structural_tree",
                 detail: format!("missing child {child_index} in {}", node.kind()),
             })?;
-            pending.push((child, Some(index), depth + 1));
+            let field = node.field_name_for_child(child_index).map(str::to_owned);
+            pending.push((child, Some(index), field, depth + 1));
         }
     }
     Ok(Ok(nodes))

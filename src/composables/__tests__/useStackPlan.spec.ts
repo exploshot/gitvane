@@ -17,11 +17,13 @@ import {
   isStackOperation,
   isStackOperationList,
   isStackPreview,
+  isStackResolutionProvenance,
   isStackRestorePointList,
   isStackSyntheticAnchorVerdict,
   mergeBaseCollapseForBranch,
   mergeBaseCollapseForOperation,
   orderStackNodes,
+  resolutionDetailForBranch,
   resolutionTierForBranch,
   stackPreviewHasConflicts,
   stackPreviewMovingRefCount,
@@ -32,7 +34,7 @@ import {
   stackUpstreamMergeUnresolvedEdgeCount,
   verdictForBranch,
 } from '@/composables/useStackPlan'
-import { STACK_ANCHOR_VERDICT_TONES, STACK_NODE_VERDICT_LABELS } from '@/constants/stacks'
+import { STACK_ANCHOR_VERDICT_TONES, STACK_NODE_VERDICT_LABELS, STACK_RESOLUTION_TIER_LABELS } from '@/constants/stacks'
 import {
   branchTipsFixture,
   diamondPreviewAllVerdicts,
@@ -53,6 +55,7 @@ import {
   stackNodePreview,
   stackOperationFixture,
   stackPreviewFixture,
+  stackResolutionDetailFixture,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
 
@@ -93,15 +96,48 @@ describe('useStackPlan type guards', () => {
     expect(isStackOperationList([stackOperationFixture(), { id: 'x' }])).toBe(false)
   })
 
-  it('reads back the resolution tier the journal recorded for each branch', () => {
+  it('reads back the resolution tier the journal recorded for each branch, exercising every tier', () => {
     const operation = stackOperationFixture()
     const journalled = operation.steps.filter((step) => step.resolution !== null)
-    expect(journalled.length).toBeGreaterThan(1)
-    expect(new Set(journalled.map((step) => step.resolution)).size).toBeGreaterThan(1)
+    const expectedTierCount = Object.keys(STACK_RESOLUTION_TIER_LABELS).length
+    expect(expectedTierCount).toBeGreaterThan(1)
+    expect(journalled.length).toBeGreaterThanOrEqual(expectedTierCount)
+    expect(new Set(journalled.map((step) => step.resolution)).size).toBe(expectedTierCount)
     journalled.forEach((step) => {
       expect(resolutionTierForBranch(operation, step.branchName)).toBe(step.resolution)
     })
     expect(resolutionTierForBranch(operation, 'feature/never-journalled')).toBeNull()
+  })
+
+  it('reads back the resolution detail the journal recorded only for branches that have one', () => {
+    const operation = stackOperationFixture()
+    const withDetail = operation.steps.filter((step) => step.resolutionDetail !== null && step.resolutionDetail !== undefined)
+    const withoutDetail = operation.steps.filter((step) => step.resolutionDetail === null || step.resolutionDetail === undefined)
+    expect(withDetail.length).toBeGreaterThan(0)
+    expect(withoutDetail.length).toBeGreaterThan(0)
+    withDetail.forEach((step) => {
+      expect(resolutionDetailForBranch(operation, step.branchName)).toEqual(step.resolutionDetail)
+    })
+    withoutDetail.forEach((step) => {
+      expect(resolutionDetailForBranch(operation, step.branchName)).toBeNull()
+    })
+    expect(resolutionDetailForBranch(operation, 'feature/never-journalled')).toBeNull()
+    const structural = withDetail[0]
+    expect(structural).toBeDefined()
+    if (structural === undefined) return
+    const later = { ...structural, ordinal: structural.ordinal + operation.steps.length, resolution: 'cherryPick' as const, resolutionDetail: null }
+    expect(resolutionDetailForBranch({ ...operation, steps: [...operation.steps, later] }, structural.branchName)).toBeNull()
+  })
+
+  it('accepts the modelled resolution provenance kinds and rejects anything else', () => {
+    const provenances = ['automatic', 'humanApproved'] as const
+    expect(provenances.length).toBeGreaterThan(1)
+    provenances.forEach((provenance) => {
+      expect(isStackResolutionProvenance(provenance)).toBe(true)
+    })
+    expect(isStackResolutionProvenance('humanReviewed')).toBe(false)
+    expect(isStackResolutionProvenance(null)).toBe(false)
+    expect(isStackResolutionProvenance(undefined)).toBe(false)
   })
 
   it('reads back the merge base collapse the operation journalled for each branch', () => {
@@ -162,6 +198,32 @@ describe('useStackPlan type guards', () => {
     const [first] = operation.steps
     expect(isStackOperation({ ...operation, steps: [{ ...first, resolution: 'handResolved' }] })).toBe(false)
     expect(isStackOperation({ ...operation, steps: [{ ...first, resolution: null }] })).toBe(true)
+  })
+
+  it('rejects malformed or mismatched resolution detail and accepts a valid structural one', () => {
+    const operation = stackOperationFixture()
+    const detailed = operation.steps.find((step) => step.resolutionDetail !== null && step.resolutionDetail !== undefined)
+    expect(detailed).toBeDefined()
+    if (detailed === undefined) return
+    expect(isStackOperation({
+      ...operation,
+      steps: [{ ...detailed, resolutionDetail: { ...detailed.resolutionDetail, provenance: 'humanReviewed' } }],
+    })).toBe(false)
+    expect(isStackOperation({
+      ...operation,
+      steps: [{ ...detailed, resolutionDetail: { provenance: 'automatic' } }],
+    })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolutionDetail: null }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolutionDetail: undefined }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolution: 'cherryPick' }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolution: 'syntheticAnchor' }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolution: null }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolutionDetail: { ...detailed.resolutionDetail, engineVersion: -1 } }] })).toBe(false)
+    expect(isStackOperation({ ...operation, steps: [{ ...detailed, resolutionDetail: { ...detailed.resolutionDetail, engineVersion: 1.5 } }] })).toBe(false)
+    expect(isStackOperation({
+      ...operation,
+      steps: [{ ...detailed, resolutionDetail: stackResolutionDetailFixture({ provenance: 'automatic' }) }],
+    })).toBe(true)
   })
 
   it('validates a node preview whose merge base collapse is present, absent or malformed', () => {

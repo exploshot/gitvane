@@ -137,9 +137,9 @@ pub use stack_records::{
     StackEdgeRecord, StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord,
     StackOperationRecord, StackOperationStateRecord, StackOperationStepRecord,
     StackProvenanceRecord, StackProviderBindingDetails, StackRecord, StackWithImport,
-    StoredStackMergeBaseCollapse, StoredStackPause, StoredStackPauseReason, StoredStackStepAction,
-    StoredStackSyntheticAnchorVerdict, LEGACY_STACK_STEP_ACTION_VERSION,
-    SUBMISSION_STACK_STEP_ACTION_VERSION,
+    StoredStackMergeBaseCollapse, StoredStackPause, StoredStackPauseReason,
+    StoredStackResolutionDetail, StoredStackStepAction, StoredStackSyntheticAnchorVerdict,
+    LEGACY_STACK_STEP_ACTION_VERSION, SUBMISSION_STACK_STEP_ACTION_VERSION,
 };
 pub use store::{
     advance_pull_request_head, append_draft_comment, begin_pull_request_refresh,
@@ -195,11 +195,12 @@ pub use types::{
     PullRequestSyncFailure, PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState,
     ReviewDraftVerdict, StoredDeployment, StoredForeignStackTool, StoredProviderKind,
     StoredProviderRequestState, StoredStackOperationKind, StoredStackOperationStateTag,
-    StoredStackProvenanceTag, StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
-    CREDENTIAL_REFERENCE_MAX_BYTES, CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES,
-    CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH, MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES,
-    MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
-    RECORD_ID_BYTES, RECORD_ID_LENGTH, SHORT_OID_LENGTH,
+    StoredStackProvenanceTag, StoredStackResolutionProvenance, StoredStackResolutionTier,
+    StoredStackStepState, WorktreePresence, CREDENTIAL_REFERENCE_MAX_BYTES,
+    CREDENTIAL_REFERENCE_MIN_HANDLE_BYTES, CREDENTIAL_REFERENCE_SCHEME, LONG_OID_LENGTH,
+    MAX_PATH_BYTES, MAX_PROVIDER_HOST_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES,
+    MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES, RECORD_ID_BYTES, RECORD_ID_LENGTH,
+    SHORT_OID_LENGTH,
 };
 pub use worker::{
     contain_job_panic, open_app_sql_store, open_peer_sql_store, SqlStore, CONNECTION_CLOSED,

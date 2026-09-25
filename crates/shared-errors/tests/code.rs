@@ -6,7 +6,7 @@ use shared_errors::{
     ERROR_CODES,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 98;
+const EXPECTED_ERROR_CODE_COUNT: usize = 99;
 const EXPECTED_CLASS_COUNT: usize = 8;
 
 #[test]

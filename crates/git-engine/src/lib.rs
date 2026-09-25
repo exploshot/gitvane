@@ -44,6 +44,7 @@ mod stack_submission;
 mod staging;
 mod stash;
 mod status;
+pub mod structural_helper;
 pub mod structural_identity;
 pub mod structural_match;
 pub mod structural_merge;

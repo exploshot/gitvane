@@ -100,7 +100,6 @@ fn fixture_credential_request() -> git_engine::CredentialRequest {
             default_helper: false,
             username: false,
             ssh_agent: false,
-            ssh_key: false,
             user_pass_plaintext: true,
         },
         git_engine::RemoteIntent::Fetch,

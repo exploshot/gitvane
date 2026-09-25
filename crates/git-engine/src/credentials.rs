@@ -1,16 +1,16 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use shared_errors::{Error, Result};
 
 const ERASED_SECRET_BYTE: u8 = 0;
-const SCHEME_SEPARATOR: &str = "://";
+pub(crate) const SCHEME_SEPARATOR: &str = "://";
 const HTTPS_SCHEME: &str = "https";
-const SSH_SCHEME: &str = "ssh";
+pub(crate) const SSH_SCHEME: &str = "ssh";
 const HTTPS_DEFAULT_PORT: u16 = 443;
 const SSH_DEFAULT_PORT: u16 = 22;
-const USERINFO_SEPARATOR: char = '@';
-const PORT_SEPARATOR: char = ':';
+pub(crate) const USERINFO_SEPARATOR: char = '@';
+pub(crate) const PORT_SEPARATOR: char = ':';
 const PATH_SEPARATOR: char = '/';
 const HOST_LABEL_SEPARATOR: char = '.';
 const HOST_LABEL_HYPHEN: char = '-';
@@ -27,6 +27,9 @@ const MALFORMED_REMOTE_HOST: &str = "remote URL host is malformed";
 const UNSUPPORTED_IPV6_HOST: &str =
     "remote URL host is an IPv6 literal, which is not supported; use a hostname";
 const MALFORMED_REMOTE_PORT: &str = "remote URL port is out of range";
+const SSH_AGENT_UNAVAILABLE: &str = "SSH agent socket is unavailable";
+const SSH_CREDENTIAL_UNSUPPORTED: &str = "credential source did not authorize SSH transport";
+const SSH_AGENT_VARIABLE: &str = "SSH_AUTH_SOCK";
 
 #[derive(Clone)]
 pub struct SecretBytes(Vec<u8>);
@@ -53,22 +56,14 @@ impl Drop for SecretBytes {
 #[derive(Clone)]
 pub enum GitCredential {
     DefaultHelper,
-    Username {
-        username: String,
-    },
-    SshAgent {
-        username: String,
-    },
-    SshKey {
-        username: String,
-        public_key: Option<PathBuf>,
-        private_key: PathBuf,
-        passphrase: Option<SecretBytes>,
-    },
-    UserPassPlaintext {
-        username: String,
-        secret: SecretBytes,
-    },
+    Username { username: String },
+    SshAgent { username: String },
+    UserPassPlaintext { username: String, secret: SecretBytes },
+}
+
+pub enum SshTransport {
+    UserConfig,
+    Agent { socket: String },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,7 +133,6 @@ pub struct AllowedCredentialKinds {
     pub default_helper: bool,
     pub username: bool,
     pub ssh_agent: bool,
-    pub ssh_key: bool,
     pub user_pass_plaintext: bool,
 }
 
@@ -196,6 +190,24 @@ pub trait CredentialSource: Send + Sync {
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential>;
 
     fn authenticated(&self) {}
+    fn interactive_credentials(&self) -> bool {
+        false
+    }
+
+    fn ssh_transport(&self, request: &CredentialRequest) -> Result<SshTransport> {
+        match self.credential(request)? {
+            GitCredential::SshAgent { username }
+                if request.username_from_url() == Some(username.as_str()) =>
+            {
+                let socket = std::env::var_os(SSH_AGENT_VARIABLE)
+                    .and_then(|path| path.into_string().ok())
+                    .filter(|path| std::path::Path::new(path).is_absolute())
+                    .ok_or(Error::RemoteTransport { reason: SSH_AGENT_UNAVAILABLE })?;
+                Ok(SshTransport::Agent { socket })
+            }
+            _ => Err(Error::RemoteTransport { reason: SSH_CREDENTIAL_UNSUPPORTED }),
+        }
+    }
 
     fn rejected(&self) {}
 
@@ -230,7 +242,7 @@ fn default_port(scheme: RemoteScheme) -> u16 {
     }
 }
 
-fn up_to(value: &str, separator: char) -> &str {
+pub(crate) fn up_to(value: &str, separator: char) -> &str {
     match value.find(separator) {
         Some(index) => &value[..index],
         None => value,

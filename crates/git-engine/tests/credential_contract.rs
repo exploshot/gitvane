@@ -1,5 +1,5 @@
 #[path = "../src/credentials.rs"]
-mod credentials;
+pub mod credentials;
 
 use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,
@@ -22,7 +22,6 @@ impl CredentialSource for CheckingCredentialSource {
         assert!(!request.allowed().default_helper);
         assert!(!request.allowed().username);
         assert!(request.allowed().ssh_agent);
-        assert!(!request.allowed().ssh_key);
         assert!(!request.allowed().user_pass_plaintext);
         Ok(GitCredential::SshAgent { username: "git".into() })
     }
@@ -37,7 +36,6 @@ fn sibling_consumer_constructs_request_and_calls_source() -> Result<()> {
             default_helper: false,
             username: false,
             ssh_agent: true,
-            ssh_key: false,
             user_pass_plaintext: false,
         },
         RemoteIntent::Push,
@@ -59,7 +57,6 @@ fn request_preserves_absent_username_and_https_fetch() {
             default_helper: true,
             username: true,
             ssh_agent: false,
-            ssh_key: true,
             user_pass_plaintext: true,
         },
         RemoteIntent::Fetch,
@@ -72,7 +69,6 @@ fn request_preserves_absent_username_and_https_fetch() {
     assert!(request.allowed().default_helper);
     assert!(request.allowed().username);
     assert!(!request.allowed().ssh_agent);
-    assert!(request.allowed().ssh_key);
     assert!(request.allowed().user_pass_plaintext);
 }
 
@@ -83,21 +79,6 @@ fn sibling_consumer_can_read_all_credential_variants() {
     match username_only {
         GitCredential::Username { username } => assert_eq!(username, SSH_USERNAME),
         _ => panic!("expected a username advertisement"),
-    }
-    let key = GitCredential::SshKey {
-        username: "git".into(),
-        public_key: Some("key.pub".into()),
-        private_key: "key".into(),
-        passphrase: Some(b"passphrase".to_vec().into()),
-    };
-    match key {
-        GitCredential::SshKey { username, public_key, private_key, passphrase } => {
-            assert_eq!(username, "git");
-            assert_eq!(public_key, Some("key.pub".into()));
-            assert_eq!(private_key, std::path::PathBuf::from("key"));
-            assert_eq!(passphrase.expect("passphrase").as_bytes(), b"passphrase");
-        }
-        _ => panic!("expected SSH key"),
     }
     let password = GitCredential::UserPassPlaintext {
         username: "user".into(),
@@ -266,7 +247,6 @@ fn a_recording_source_observes_the_request_built_from_a_parsed_url() -> Result<(
             default_helper: false,
             username: false,
             ssh_agent: true,
-            ssh_key: true,
             user_pass_plaintext: false,
         },
         RemoteIntent::Fetch,

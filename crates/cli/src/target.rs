@@ -65,6 +65,7 @@ pub struct Local {
     services: ReadServices,
     path: PathBuf,
     invocation_directory: PathBuf,
+    display_directory: PathBuf,
     gate: Arc<dyn MutationAdmission>,
     credential_source: Arc<GitConfigCredentialSource>,
     _credential_guard: CredentialOperationGuard,
@@ -121,10 +122,12 @@ impl Target {
                 Ok(Self::Remote(Box::new(Remote::open(runtime, label).await?)))
             }
             _ => {
-                let (repository, invocation_directory) = repository_directory(global)?;
+                let (repository, invocation_directory, display_directory) =
+                    repository_directory(global)?;
                 Ok(Self::Local(Local::open(
                     repository,
                     invocation_directory,
+                    display_directory,
                     global.interactive_credentials,
                     global.repo.is_none(),
                 )?))
@@ -153,10 +156,12 @@ impl Target {
                 let path = local.path.to_str().ok_or_else(|| Error::Validation {
                     reason: REPOSITORY_PATH_NOT_UTF8.to_owned(),
                 })?;
-                if git_engine::status_relative_paths(path)? {
+                if local.display_directory.starts_with(&local.path)
+                    && git_engine::status_relative_paths(path)?
+                {
                     Ok(PathDisplay::CurrentDirectory {
                         root: local.path.clone(),
-                        directory: local.invocation_directory.clone(),
+                        directory: local.display_directory.clone(),
                     })
                 } else {
                     Ok(PathDisplay::RootRelative)
@@ -220,7 +225,7 @@ impl Target {
     }
 }
 
-fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf), Failure> {
+fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf, PathBuf), Failure> {
     let current = std::env::current_dir().map_err(|error| {
         Failure::Local(Error::Repo {
             operation: CURRENT_DIRECTORY_OPERATION,
@@ -241,9 +246,11 @@ fn repository_directory(global: &GlobalArgs) -> Result<(PathBuf, PathBuf), Failu
                 detail: error.to_string(),
             })?;
             let root = git_engine::discover_repository_root(&selected, false)?;
-            Ok((root, selected))
+            Ok((root, selected, current))
         }
-        None => Ok((git_engine::discover_repository_root(&current, true)?, current)),
+        None => {
+            Ok((git_engine::discover_repository_root(&current, true)?, current.clone(), current))
+        }
     }
 }
 
@@ -251,6 +258,7 @@ impl Local {
     pub fn open(
         repository: PathBuf,
         invocation_directory: PathBuf,
+        display_directory: PathBuf,
         interactive_credentials: bool,
         honor_repository_environment: bool,
     ) -> Result<Self, Failure> {
@@ -283,6 +291,7 @@ impl Local {
             services,
             path: canonical,
             invocation_directory,
+            display_directory,
             gate,
             credential_source,
             _credential_guard: credential_guard,

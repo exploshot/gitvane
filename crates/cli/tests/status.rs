@@ -175,6 +175,39 @@ fn repository_flag_discovers_from_a_nested_directory() {
 }
 
 #[test]
+fn repository_flag_displays_paths_from_process_directory() {
+    let fixture = common::repository();
+    let selected = fixture.path.join("selected");
+    let other = fixture.path.join("other");
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(&selected).unwrap();
+    std::fs::create_dir_all(&other).unwrap();
+    std::fs::write(selected.join("new.txt"), "new\n").unwrap();
+    fixture.repo.config().unwrap().set_bool("status.relativePaths", true).unwrap();
+    let expected_population = std::fs::read_dir(&selected).unwrap().count();
+    assert!(expected_population > 0);
+    assert_eq!(expected_population, 1);
+
+    for (directory, expected_path) in
+        [(outside.path(), "selected/new.txt"), (other.as_path(), "../selected/new.txt")]
+    {
+        let output = Command::new(env!("CARGO_BIN_EXE_gv"))
+            .current_dir(directory)
+            .arg("--repo")
+            .arg(&selected)
+            .arg("status")
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(0));
+        let text = String::from_utf8(output.stdout).unwrap();
+        let paths: Vec<_> =
+            text.lines().skip(3).map(|line| line.split_whitespace().last().unwrap()).collect();
+        assert_eq!(paths.len(), expected_population);
+        assert_eq!(paths[0], expected_path);
+    }
+}
+
+#[test]
 fn git_dir_environment_selects_the_repository_with_an_explicit_worktree() {
     let fixture = common::repository();
     let outside = tempfile::tempdir().unwrap();

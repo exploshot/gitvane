@@ -496,6 +496,44 @@ fn user_chosen_worktree_paths_support_siblings_and_lifecycle() {
 }
 
 #[test]
+#[cfg(unix)]
+fn user_chosen_parent_component_resolves_after_directory_symlink() {
+    let fixture = build_fixture("symlink-parent-component");
+    let destination = fixture.path.join("nested").join("sub");
+    std::fs::create_dir_all(&destination).expect("symlink destination must exist");
+    create_directory_symlink(&destination, &fixture.path.join("alias"));
+    let expected_path = fixture.path.join("nested").join("linked");
+    let added = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        "alias/../linked",
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::UserChosenPath,
+    )
+    .expect("worktree must resolve through the symlink before its parent component");
+    assert_eq!(added.worktree.path, expected_path.to_str().expect("UTF-8 target"));
+    assert!(expected_path.is_dir());
+    assert!(!fixture.path.join("linked").exists());
+}
+
+#[test]
+fn user_chosen_control_character_path_has_an_accurate_error() {
+    let fixture = build_fixture("invalid-control-path");
+    let error = git_engine::add_worktree_with_placement(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        "a\u{0007}b",
+        FEATURE_BRANCH,
+        git_engine::WorktreePlacement::UserChosenPath,
+    )
+    .expect_err("control character path must fail");
+    assert!(
+        matches!(error, Error::Worktree { operation: "add", detail } if detail == "worktree path must not contain control characters")
+    );
+    assert!(fixture.repo.find_branch(FEATURE_BRANCH, git2::BranchType::Local).is_err());
+}
+
+#[test]
 fn failed_worktree_add_preserves_empty_directory_and_new_branch_name() {
     let fixture = build_fixture("placement-rollback");
     git_engine::add_worktree(

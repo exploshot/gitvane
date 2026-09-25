@@ -25,8 +25,10 @@ const BRANCH_NOT_FOUND: &str = "local branch does not exist";
 const BRANCH_OPERATION: &str = "branch";
 const COMMONDIR_FILE: &str = "commondir";
 const CONTROL_LOCK_REASON: &str = "lock reason must not contain control characters";
+const CONTROL_WORKTREE_PATH: &str = "worktree path must not contain control characters";
 const CURRENT_WORKTREE_OPERATION: &str = "current_worktree";
 const EMPTY_LOCK_REASON: &str = "lock reason must not be blank";
+const EMPTY_WORKTREE_PATH: &str = "worktree path cannot be empty";
 const FIND_OPERATION: &str = "find";
 const INVALID_BRANCH_NAME: &str = "branch name is invalid";
 const LIST_OPERATION: &str = "list";
@@ -54,6 +56,16 @@ const ROLLBACK_FAILED: &str = "rollback failed";
 pub enum WorktreePlacement {
     ContainedInRepository,
     UserChosenPath,
+}
+
+struct AddRollback<'a> {
+    name: &'a str,
+    branch_name: &'a str,
+    target: &'a Path,
+    created_parents: &'a [PathBuf],
+    admin_root_existed: bool,
+    existed: bool,
+    created_branch: bool,
 }
 
 pub fn list_worktrees(repo_path: &str) -> Result<Vec<Worktree>, Error> {
@@ -145,60 +157,34 @@ pub fn add_worktree_with_placement(
             return Err(with_rollback(original, rollback_directories(&created_parents)));
         }
     }
+    let mut rollback = AddRollback {
+        name,
+        branch_name,
+        target: &target_path,
+        created_parents: &created_parents,
+        admin_root_existed,
+        existed,
+        created_branch: false,
+    };
     let (branch, created_branch) = match find_or_create_branch(&repo, branch_name) {
         Ok(branch) => branch,
         Err(err) => {
-            return Err(with_rollback(
-                err,
-                rollback_add(
-                    &repo,
-                    name,
-                    branch_name,
-                    false,
-                    &target_path,
-                    existed,
-                    &created_parents,
-                    admin_root_existed,
-                ),
-            ));
+            return Err(with_rollback(err, rollback_add(&repo, &rollback)));
         }
     };
+    rollback.created_branch = created_branch;
     let mut options = WorktreeAddOptions::new();
     options.reference(Some(branch.get()));
     let worktree = match repo.worktree(name, &target_path, Some(&options)) {
         Ok(worktree) => worktree,
         Err(err) => {
             let original = git_err(ADD_OPERATION, err);
-            return Err(with_rollback(
-                original,
-                rollback_add(
-                    &repo,
-                    name,
-                    branch_name,
-                    created_branch,
-                    &target_path,
-                    existed,
-                    &created_parents,
-                    admin_root_existed,
-                ),
-            ));
+            return Err(with_rollback(original, rollback_add(&repo, &rollback)));
         }
     };
     match worktree_state(&repo, &worktree) {
         Ok(state) => Ok(state),
-        Err(original) => Err(with_rollback(
-            original,
-            rollback_add(
-                &repo,
-                name,
-                branch_name,
-                created_branch,
-                &target_path,
-                existed,
-                &created_parents,
-                admin_root_existed,
-            ),
-        )),
+        Err(original) => Err(with_rollback(original, rollback_add(&repo, &rollback))),
     }
 }
 
@@ -252,18 +238,9 @@ fn with_rollback(original: Error, rollback: Result<(), Error>) -> Error {
     }
 }
 
-fn rollback_add(
-    repo: &Repository,
-    name: &str,
-    branch_name: &str,
-    created_branch: bool,
-    target: &Path,
-    existed: bool,
-    created_parents: &[PathBuf],
-    admin_root_existed: bool,
-) -> Result<(), Error> {
+fn rollback_add(repo: &Repository, rollback: &AddRollback<'_>) -> Result<(), Error> {
     let mut failures = Vec::new();
-    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(name);
+    let admin = repo.commondir().join(WORKTREE_ADMIN_DIR).join(rollback.name);
     match directory_missing(&admin, ADD_OPERATION) {
         Ok(false) => {
             if let Err(error) = std::fs::remove_dir_all(&admin) {
@@ -273,7 +250,7 @@ fn rollback_add(
         Ok(true) => {}
         Err(error) => failures.push(error.to_string()),
     }
-    if !admin_root_existed {
+    if !rollback.admin_root_existed {
         let admin_root = repo.commondir().join(WORKTREE_ADMIN_DIR);
         match directory_missing(&admin_root, ADD_OPERATION) {
             Ok(false) => {
@@ -285,26 +262,26 @@ fn rollback_add(
             Err(error) => failures.push(error.to_string()),
         }
     }
-    match directory_missing(target, ADD_OPERATION) {
+    match directory_missing(rollback.target, ADD_OPERATION) {
         Ok(false) => {
-            if let Err(error) = std::fs::remove_dir_all(target) {
+            if let Err(error) = std::fs::remove_dir_all(rollback.target) {
                 failures.push(error.to_string());
             }
         }
         Ok(true) => {}
         Err(error) => failures.push(error.to_string()),
     }
-    if existed {
-        if let Err(error) = std::fs::create_dir(target) {
+    if rollback.existed {
+        if let Err(error) = std::fs::create_dir(rollback.target) {
             failures.push(error.to_string());
         }
     }
-    if created_branch {
-        if let Err(error) = delete_created_branch(repo, branch_name) {
+    if rollback.created_branch {
+        if let Err(error) = delete_created_branch(repo, rollback.branch_name) {
             failures.push(error.to_string());
         }
     }
-    if let Err(error) = rollback_directories(created_parents) {
+    if let Err(error) = rollback_directories(rollback.created_parents) {
         failures.push(error.to_string());
     }
     if failures.is_empty() {
@@ -757,8 +734,11 @@ fn resolve_worktree_path(
     operation: &'static str,
 ) -> Result<PathBuf, Error> {
     let input_path = Path::new(input);
-    if input_path.as_os_str().is_empty() || input.chars().any(char::is_control) {
-        return Err(invalid_worktree(operation, "worktree path cannot be empty"));
+    if input_path.as_os_str().is_empty() {
+        return Err(invalid_worktree(operation, EMPTY_WORKTREE_PATH));
+    }
+    if input.chars().any(char::is_control) {
+        return Err(invalid_worktree(operation, CONTROL_WORKTREE_PATH));
     }
 
     if input_path.is_absolute() {
@@ -851,23 +831,16 @@ fn resolve_user_chosen_path(
     operation: &'static str,
 ) -> Result<PathBuf, Error> {
     let input_path = Path::new(input);
-    if input_path.as_os_str().is_empty() || input.chars().any(char::is_control) {
-        return Err(invalid_worktree(operation, "worktree path cannot be empty"));
+    if input_path.as_os_str().is_empty() {
+        return Err(invalid_worktree(operation, EMPTY_WORKTREE_PATH));
+    }
+    if input.chars().any(char::is_control) {
+        return Err(invalid_worktree(operation, CONTROL_WORKTREE_PATH));
     }
     let root = canonicalize_path(&repository_workdir(repo)?, operation)?;
     let candidate =
         if input_path.is_absolute() { input_path.to_path_buf() } else { root.join(input_path) };
-    let mut normalized = PathBuf::new();
-    for component in candidate.components() {
-        match component {
-            Component::ParentDir => {
-                normalized.pop();
-            }
-            Component::CurDir => {}
-            _ => normalized.push(component.as_os_str()),
-        }
-    }
-    canonicalize_missing_target(&normalized, operation)
+    canonicalize_missing_target(&candidate, operation)
 }
 
 fn canonicalize_missing_target(

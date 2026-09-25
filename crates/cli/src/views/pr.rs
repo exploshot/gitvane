@@ -82,7 +82,7 @@ fn review_decision(value: Option<PrReviewDecision>) -> String {
         Some(PrReviewDecision::Approved) => "approved",
         Some(PrReviewDecision::ChangesRequested) => "changes requested",
         Some(PrReviewDecision::ReviewRequired) => "review required",
-        None => String::new(),
+        None => "",
     }
     .to_owned()
 }

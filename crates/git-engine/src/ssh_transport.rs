@@ -148,6 +148,7 @@ const LEGACY_HOOK_SUFFIX_LENGTH: usize = 6;
 const SSH_REMOTE_URL_INVALID: &str = "SSH remote URL configuration is invalid";
 const SSH_FETCH_BUSY: &str = "SSH fetch staging is busy";
 const SSH_COMMAND_STOPPED: &str = "SSH transport command stopped";
+const REMOTE_URL_LINE_END: char = '\n';
 const REMOTE_CONFIG_PREFIX: &str = "remote.";
 const UPLOAD_PACK_CONFIG_SUFFIX: &str = ".uploadpack";
 const UPLOAD_PACK_FLAG: &str = "--upload-pack=";
@@ -191,7 +192,7 @@ fn configured_urls(repo_path: &str, remote_name: &str, push: bool) -> Result<Vec
     let output = run(&mut command, REMOTE, &|| false, None, false, None)?;
     let urls = String::from_utf8(output.stdout)
         .map_err(|_| Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID })?;
-    if !urls.ends_with('\n') {
+    if !urls.ends_with(REMOTE_URL_LINE_END) {
         return Err(Error::RemoteTransport { reason: SSH_REMOTE_URL_INVALID });
     }
     urls.lines()

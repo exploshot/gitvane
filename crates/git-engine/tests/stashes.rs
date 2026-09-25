@@ -121,6 +121,71 @@ fn save_request() -> StashSaveRequest {
 }
 
 #[test]
+fn status_snapshot_hashes_selected_dirty_file_without_writing_blob() {
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(WORKTREE_BODY);
+    fixture.add_untracked_file();
+    let oid =
+        git2::Oid::hash_file(git2::ObjectType::Blob, &fixture.directory.path().join(README_FILE))
+            .unwrap();
+    let odb = fixture.repository.odb().unwrap();
+    assert!(!odb.exists(oid));
+
+    let snapshot =
+        git_engine::get_status_snapshot(&fixture.path_argument(), &[README_FILE.to_owned()])
+            .unwrap();
+
+    assert_eq!(snapshot.status.entries.len(), 2);
+    assert_eq!(snapshot.identities.len(), 1);
+    assert_eq!(snapshot.identities[0].path, README_FILE);
+    let expected_oid = oid.to_string();
+    assert_eq!(snapshot.identities[0].workdir_oid.as_deref(), Some(expected_oid.as_str()));
+    assert!(!odb.exists(oid));
+}
+
+#[test]
+fn status_snapshot_hashes_selected_clean_stash_path() {
+    let fixture = Fixture::new();
+    let snapshot =
+        git_engine::get_status_snapshot(&fixture.path_argument(), &[README_FILE.to_owned()])
+            .unwrap();
+
+    assert_eq!(snapshot.identities.len(), 1);
+    assert_eq!(snapshot.identities[0].path, README_FILE);
+    let expected =
+        git2::Oid::hash_file(git2::ObjectType::Blob, &fixture.directory.path().join(README_FILE))
+            .unwrap()
+            .to_string();
+    assert_eq!(snapshot.identities[0].workdir_oid.as_deref(), Some(expected.as_str()));
+}
+
+#[cfg(unix)]
+#[test]
+fn status_snapshot_only_requires_read_access_to_selected_paths() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = Fixture::new();
+    fixture.overwrite_readme(WORKTREE_BODY);
+    fixture.add_untracked_file();
+    let unreadable = fixture.directory.path().join(UNTRACKED_FILE);
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(std::fs::File::open(&unreadable).is_err());
+
+    let snapshot =
+        git_engine::get_status_snapshot(&fixture.path_argument(), &[README_FILE.to_owned()])
+            .unwrap();
+    assert_eq!(snapshot.identities.len(), 1);
+    assert_eq!(snapshot.identities[0].path, README_FILE);
+    assert!(git_engine::get_status_snapshot(
+        &fixture.path_argument(),
+        &[UNTRACKED_FILE.to_owned()]
+    )
+    .is_err());
+
+    std::fs::set_permissions(&unreadable, std::fs::Permissions::from_mode(0o644)).unwrap();
+}
+
+#[test]
 fn save_stash_lists_the_new_entry() {
     let fixture = Fixture::new();
     let head_before = fixture.head_oid();

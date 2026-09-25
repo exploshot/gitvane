@@ -95,7 +95,9 @@ pub enum ReadOperation {
         revision: String,
     },
     Status {},
-    StatusSnapshot {},
+    StatusSnapshot {
+        paths: Vec<String>,
+    },
     ChangeToken {},
     Diff {
         target: DiffTarget,
@@ -606,8 +608,8 @@ fn dispatch_read(
         ReadOperation::Status {} => {
             Ok(ReadResult::Status(git_engine::get_repository_status(path)?))
         }
-        ReadOperation::StatusSnapshot {} => {
-            Ok(ReadResult::StatusSnapshot(git_engine::get_status_snapshot(path)?))
+        ReadOperation::StatusSnapshot { paths } => {
+            Ok(ReadResult::StatusSnapshot(git_engine::get_status_snapshot(path, &paths)?))
         }
         ReadOperation::ChangeToken {} => {
             Ok(ReadResult::ChangeToken(git_engine::get_repository_change_token(path)?))

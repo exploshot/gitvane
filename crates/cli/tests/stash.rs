@@ -334,6 +334,54 @@ fn stash_apply_and_pop_report_content_changes_when_status_stays_modified() {
     }
 }
 
+#[cfg(unix)]
+#[test]
+fn stash_apply_and_pop_ignore_unreadable_unrelated_untracked_files() {
+    use std::os::unix::fs::PermissionsExt;
+
+    for operation in ["apply", "pop"] {
+        let fixture = configured();
+        dirty(&fixture, DIRTY_CONTENT);
+        save(&fixture, "wip");
+        let unrelated = fixture.path.join("unrelated.txt");
+        std::fs::write(&unrelated, "private\n").unwrap();
+        std::fs::set_permissions(&unrelated, std::fs::Permissions::from_mode(0o000)).unwrap();
+        assert!(std::fs::File::open(&unrelated).is_err());
+
+        let (exit, reply) = json_in(&fixture.path, ["stash", operation, "0"]);
+
+        std::fs::set_permissions(&unrelated, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(exit, 0, "{reply}");
+        let result_operation = if operation == "apply" { "applyStash" } else { "popStash" };
+        assert_success(&reply, &format!("stash.{operation}"), result_operation);
+        let changed = reply["result"]["data"]["changedPaths"].as_array().unwrap();
+        assert_eq!(changed.len(), 1);
+        assert_eq!(changed[0]["path"], TRACKED);
+        assert_eq!(std::fs::read(&unrelated).unwrap(), b"private\n");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn stash_apply_rejects_an_unreadable_stash_path_before_mutation() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let fixture = configured();
+    dirty(&fixture, DIRTY_CONTENT);
+    save(&fixture, "wip");
+    let tracked = fixture.path.join(TRACKED);
+    std::fs::set_permissions(&tracked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    assert!(std::fs::File::open(&tracked).is_err());
+
+    let (exit, reply) = json_in(&fixture.path, ["stash", "apply", "0"]);
+
+    std::fs::set_permissions(&tracked, std::fs::Permissions::from_mode(0o644)).unwrap();
+    assert_ne!(exit, 0);
+    assert_failure(&reply, "git", "internal");
+    assert_eq!(std::fs::read(&tracked).unwrap(), CLEAN_CONTENT.as_bytes());
+    assert_eq!(stash_count(&fixture), 1);
+}
+
 #[test]
 fn stash_show_untracked_only_is_empty_like_stock_git() {
     let fixture = configured();

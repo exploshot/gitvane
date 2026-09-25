@@ -10,6 +10,7 @@ use shared_types::{
     StashPopRequest, StashSaveRequest, StatusEntry,
 };
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -125,24 +126,57 @@ async fn save(
 
 async fn apply(target: &Target, index: usize) -> Result<Output, Failure> {
     let entry = resolve_entry(target, &index.to_string(), APPLY_OPERATION).await?;
-    let before = status_snapshot(target, APPLY_COMMAND).await?;
+    let paths = stash_paths(target, &entry, APPLY_COMMAND).await?;
+    let before = status_snapshot(target, &paths, APPLY_COMMAND).await?;
     let request = StashApplyRequest { index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::ApplyStash { request }).await?;
     let MutationResult::ApplyStash(_) = &result else {
         return Err(result_mismatch(APPLY_COMMAND));
     };
-    applied_output(target, APPLY_COMMAND, APPLY_RESULT_OPERATION, &before).await
+    applied_output(target, APPLY_COMMAND, APPLY_RESULT_OPERATION, &before, &paths).await
 }
 
 async fn pop(target: &Target, index: usize) -> Result<Output, Failure> {
     let entry = resolve_entry(target, &index.to_string(), POP_OPERATION).await?;
-    let before = status_snapshot(target, POP_COMMAND).await?;
+    let paths = stash_paths(target, &entry, POP_COMMAND).await?;
+    let before = status_snapshot(target, &paths, POP_COMMAND).await?;
     let request = StashPopRequest { index, oid: entry.oid, reinstate_index: false };
     let result = target.mutate(MutationOperation::PopStash { request }).await?;
     let MutationResult::PopStash(_) = &result else {
         return Err(result_mismatch(POP_COMMAND));
     };
-    applied_output(target, POP_COMMAND, POP_RESULT_OPERATION, &before).await
+    applied_output(target, POP_COMMAND, POP_RESULT_OPERATION, &before, &paths).await
+}
+
+async fn stash_paths(
+    target: &Target,
+    entry: &StashEntry,
+    command: &'static str,
+) -> Result<Vec<String>, Failure> {
+    let mut targets = vec![DiffTarget::TreeToTree {
+        old_sha: entry.parent_oid.clone(),
+        new_sha: entry.oid.clone(),
+    }];
+    if let Some(oid) = &entry.untracked_parent_oid {
+        targets.push(DiffTarget::EmptyTreeToTree { new_sha: oid.clone() });
+    }
+    let mut paths = BTreeSet::new();
+    for diff_target in targets {
+        let result = target
+            .read(ReadOperation::DiffFiles { target: diff_target, tracked_only: true })
+            .await?;
+        let ReadResult::DiffFiles(files) = result else {
+            return Err(result_mismatch(command));
+        };
+        for file in files {
+            if file.old_path.is_none() && file.new_path.is_none() {
+                return Err(result_mismatch(command));
+            }
+            paths.extend(file.old_path);
+            paths.extend(file.new_path);
+        }
+    }
+    Ok(paths.into_iter().collect())
 }
 
 async fn show(
@@ -259,10 +293,13 @@ async fn applied_output(
     command: &'static str,
     operation: &'static str,
     before: &StatusSnapshot,
+    paths: &[String],
 ) -> Result<Output, Failure> {
-    let after = status_snapshot(target, command).await?;
+    let after = status_snapshot(target, paths, command).await?;
     let mut changed_paths = Vec::new();
-    for entry in after.status.entries {
+    for entry in
+        after.status.entries.into_iter().filter(|entry| paths.binary_search(&entry.path).is_ok())
+    {
         let current_identity = identity(&after.identities, &entry.path, command)?;
         let changed =
             match before.status.entries.iter().find(|previous| previous.path == entry.path) {
@@ -284,9 +321,10 @@ async fn applied_output(
 
 async fn status_snapshot(
     target: &Target,
+    paths: &[String],
     command: &'static str,
 ) -> Result<StatusSnapshot, Failure> {
-    let result = target.read(ReadOperation::StatusSnapshot {}).await?;
+    let result = target.read(ReadOperation::StatusSnapshot { paths: paths.to_vec() }).await?;
     let ReadResult::StatusSnapshot(snapshot) = result else {
         return Err(result_mismatch(command));
     };

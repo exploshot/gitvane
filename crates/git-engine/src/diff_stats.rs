@@ -20,6 +20,7 @@ const OP_DIFF_OBJECT_SIZE: &str = "diff_count_object_size";
 const OP_DIFF_WORKDIR_SIZE: &str = "diff_count_workdir_size";
 const NON_RELATIVE_STATS_PATH: &str = "Diff path is not relative to the repository root";
 const MISSING_WORKDIR: &str = "Repository has no working directory";
+const SYMLINKED_STATS_ANCESTOR: &str = "Diff path has a symlinked working directory ancestor";
 
 pub fn get_diff_file_stats(
     repo_path: &str,
@@ -133,7 +134,25 @@ fn file_bytes(
         }
         let root =
             repo.workdir().ok_or_else(|| Error::Diff { detail: MISSING_WORKDIR.to_string() })?;
-        let path = root.join(relative);
+        let file_name = relative
+            .file_name()
+            .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
+        let parent = relative
+            .parent()
+            .ok_or_else(|| Error::Validation { reason: NON_RELATIVE_STATS_PATH.to_string() })?;
+        let mut path = root.to_path_buf();
+        for component in parent.components() {
+            path.push(component.as_os_str());
+            let metadata = std::fs::symlink_metadata(&path).map_err(|error| Error::Repo {
+                operation: OP_DIFF_WORKDIR_SIZE,
+                path: Some(path.clone()),
+                detail: error.to_string(),
+            })?;
+            if metadata.file_type().is_symlink() {
+                return Err(Error::Validation { reason: SYMLINKED_STATS_ANCESTOR.to_string() });
+            }
+        }
+        path.push(file_name);
         return std::fs::symlink_metadata(&path).map(|metadata| metadata.len()).map_err(|error| {
             Error::Repo {
                 operation: OP_DIFF_WORKDIR_SIZE,

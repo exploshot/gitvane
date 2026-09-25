@@ -1,7 +1,7 @@
 mod common;
 
 use common::{assert_failure, assert_success, gv_in, json_in};
-use std::{collections::BTreeMap, path::Path, time::SystemTime};
+use std::{collections::BTreeMap, path::Path, process::Command, time::SystemTime};
 
 fn file_states(root: &Path) -> BTreeMap<std::path::PathBuf, (Vec<u8>, SystemTime)> {
     let mut states = BTreeMap::new();
@@ -230,7 +230,89 @@ fn worktree_remove_of_an_unregistered_path_is_a_worktree_failure() {
     std::fs::create_dir(&bogus).unwrap();
     let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", bogus.to_str().unwrap()]);
     assert_eq!(exit, 1);
+    assert_failure(&reply, "worktree_not_a_working_tree", "not_found");
+    assert_eq!(reply["message"], format!("'{}' is not a working tree", bogus.to_str().unwrap()));
+}
+
+#[test]
+fn worktree_remove_rejects_a_dirty_worktree_without_force_and_matches_git() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-dirty"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    std::fs::write(Path::new(&path).join("untracked.txt"), "dirty\n").unwrap();
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "worktree_remove_dirty", "refused");
+    let expected_message =
+        format!("'{path}' contains modified or untracked files, use --force to delete it");
+    assert_eq!(reply["message"], expected_message);
+    assert!(Path::new(&path).exists());
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", &path])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    let stock_message = String::from_utf8(stock.stderr).unwrap();
+    assert!(stock_message.contains(&expected_message), "{stock_message}");
+    assert!(Path::new(&path).exists());
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "worktree.remove", "removeWorktree");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn worktree_remove_force_still_refuses_a_locked_worktree_matching_git() {
+    let fixture = common::repository();
+    let (_, added) = json_in(&fixture.path, ["worktree", "add", "wt-locked"]);
+    let path = added["result"]["data"]["worktree"]["path"].as_str().unwrap().to_string();
+    let (exit, locked) = json_in(&fixture.path, ["worktree", "lock", &path, "--reason", "keep"]);
+    assert_eq!(exit, 0, "{locked}");
+
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
+    assert_eq!(exit, 1);
     assert_failure(&reply, "worktree", "internal");
+    assert!(Path::new(&path).exists());
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", "--force", &path])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success(), "a single --force must not override a git lock either");
+    assert!(Path::new(&path).exists());
+
+    let (exit, unlocked) = json_in(&fixture.path, ["worktree", "unlock", &path]);
+    assert_eq!(exit, 0, "{unlocked}");
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", &path, "--force"]);
+    assert_eq!(exit, 0, "{reply}");
+    assert!(!Path::new(&path).exists());
+}
+
+#[test]
+fn worktree_remove_resolves_a_relative_nonexistent_path_against_the_current_directory() {
+    let fixture = common::repository();
+    let bogus = fixture.temp.path().canonicalize().unwrap().join("does-not-exist");
+    let (exit, reply) = json_in(&fixture.path, ["worktree", "remove", "../does-not-exist"]);
+    assert_eq!(exit, 1);
+    assert_failure(&reply, "worktree_not_a_working_tree", "not_found");
+    assert_eq!(reply["message"], format!("'{}' is not a working tree", bogus.to_str().unwrap()));
+
+    let stock = Command::new("git")
+        .arg("-C")
+        .arg(&fixture.path)
+        .args(["worktree", "remove", "../does-not-exist"])
+        .output()
+        .unwrap();
+    assert!(!stock.status.success());
+    let stock_message = String::from_utf8(stock.stderr).unwrap();
+    assert!(stock_message.contains("is not a working tree"), "{stock_message}");
 }
 
 #[test]

@@ -94,6 +94,8 @@ pub enum MutationOperation {
     },
     RemoveWorktree {
         worktree_path: String,
+        #[serde(default)]
+        force: bool,
     },
     WorktreeLock {
         request: WorktreeLockRequest,
@@ -581,8 +583,9 @@ fn dispatch_mutation(
             &start_point,
         )
         .map(MutationResult::AddWorktreeFromStart),
-        MutationOperation::RemoveWorktree { worktree_path } => {
-            git_engine::remove_worktree(path, &worktree_path).map(MutationResult::RemoveWorktree)
+        MutationOperation::RemoveWorktree { worktree_path, force } => {
+            git_engine::remove_worktree(path, &worktree_path, force)
+                .map(MutationResult::RemoveWorktree)
         }
         MutationOperation::WorktreeLock { request } => {
             git_engine::set_worktree_lock(path, &request).map(MutationResult::WorktreeLock)

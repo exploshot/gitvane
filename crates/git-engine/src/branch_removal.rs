@@ -146,7 +146,7 @@ pub fn remove_branch_and_worktree(
 
     let removed_worktree_path = match &bound_worktree {
         Some(worktree) => {
-            remove_worktree(repo_path, &worktree.path)?;
+            remove_worktree(repo_path, &worktree.path, false)?;
             Some(worktree.path.clone())
         }
         None => None,

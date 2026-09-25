@@ -699,6 +699,7 @@ pub async fn add_worktree(
 pub async fn remove_worktree(
     repo_path: String,
     worktree_path: String,
+    force: bool,
     window: tauri::Window,
     remote: State<'_, RemoteConnectionService>,
     windows: State<'_, RemoteWindowRegistry>,
@@ -706,7 +707,7 @@ pub async fn remove_worktree(
     run_repository_mutation(
         route(&window, &remote, &windows),
         repo_path,
-        MutationOperation::RemoveWorktree { worktree_path },
+        MutationOperation::RemoveWorktree { worktree_path, force },
         None,
     )
     .await?

@@ -246,7 +246,7 @@ fn remove_worktree_deletes_a_repository_relative_worktree() {
     )
     .expect("worktree must be created");
 
-    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path)
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, false)
         .expect("worktree must be removed");
     assert_eq!(removed.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
     assert!(!worktree_path(&fixture, FEATURE_WORKTREE_PATH).exists());
@@ -295,9 +295,19 @@ fn remove_worktree_rejects_dirty_files_and_preserves_them() {
         "dirty worktree status must include the untracked file"
     );
 
-    let err = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path)
+    let err = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, false)
         .expect_err("dirty worktree removal must be rejected");
-    assert!(matches!(err, Error::Worktree { operation: "prune", .. }));
+    let expected_worktree_path = added.worktree.path.clone();
+    assert!(matches!(
+        &err,
+        Error::WorktreeRemoveDirty { worktree_path } if worktree_path == &expected_worktree_path
+    ));
+    assert_eq!(
+        err.to_string(),
+        format!(
+            "'{expected_worktree_path}' contains modified or untracked files, use --force to delete it"
+        )
+    );
     assert_eq!(
         std::fs::read_to_string(linked_path.join("README.md")).expect("tracked file must survive"),
         "changed\n"
@@ -306,6 +316,52 @@ fn remove_worktree_rejects_dirty_files_and_preserves_them() {
         std::fs::read_to_string(linked_path.join(DIRTY_FILE)).expect("untracked file must survive"),
         "untracked\n"
     );
+
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, true)
+        .expect("forced removal of a dirty worktree must succeed");
+    assert_eq!(removed.worktree.branch_name.as_deref(), Some(FEATURE_BRANCH));
+    assert!(!linked_path.exists());
+}
+
+#[test]
+fn remove_worktree_still_refuses_a_locked_worktree_with_force() {
+    let fixture = build_fixture("remove-locked-forced");
+    let added = git_engine::add_worktree(
+        repo_path(&fixture),
+        FEATURE_WORKTREE_NAME,
+        FEATURE_WORKTREE_PATH,
+        FEATURE_BRANCH,
+    )
+    .expect("worktree must be created");
+    git_engine::set_worktree_lock(
+        repo_path(&fixture),
+        &WorktreeLockRequest {
+            worktree_path: added.worktree.path.clone(),
+            locked: true,
+            reason: None,
+        },
+    )
+    .expect("worktree lock must succeed");
+
+    let err = git_engine::remove_worktree(repo_path(&fixture), &added.worktree.path, true)
+        .expect_err("a single force must not override a locked worktree");
+    assert!(matches!(err, Error::Worktree { operation: "remove", .. }));
+    assert!(worktree_path(&fixture, FEATURE_WORKTREE_PATH).exists());
+}
+
+#[test]
+fn remove_worktree_reports_a_plain_not_a_working_tree_message() {
+    let fixture = build_fixture("remove-missing");
+    let missing_path = fixture.path.join("does-not-exist").join("nested");
+    let missing_path_text = missing_path.to_str().expect("UTF-8 missing path").to_string();
+
+    let err = git_engine::remove_worktree(repo_path(&fixture), &missing_path_text, false)
+        .expect_err("a nonexistent path must not be a working tree");
+    assert!(matches!(
+        &err,
+        Error::WorktreeNotAWorkingTree { worktree_path } if worktree_path == &missing_path_text
+    ));
+    assert_eq!(err.to_string(), format!("'{missing_path_text}' is not a working tree"));
 }
 
 #[test]
@@ -489,7 +545,7 @@ fn user_chosen_worktree_paths_support_siblings_and_lifecycle() {
         &WorktreeLockRequest { worktree_path: relative.clone(), locked: false, reason: None },
     )
     .expect("relative sibling unlock must resolve");
-    let removed = git_engine::remove_worktree(repo_path(&fixture), &relative)
+    let removed = git_engine::remove_worktree(repo_path(&fixture), &relative, false)
         .expect("relative sibling removal must resolve");
     assert_eq!(removed.worktree.path, added.worktree.path);
     assert!(!sibling.exists());
@@ -671,7 +727,7 @@ fn user_chosen_absolute_alias_remains_addressable() {
     let state = git_engine::get_worktree_state(repo_path(&fixture), alias_text)
         .expect("absolute alias state");
     assert_eq!(state.worktree.path, added.worktree.path);
-    let removed = git_engine::remove_worktree(repo_path(&fixture), alias_text)
+    let removed = git_engine::remove_worktree(repo_path(&fixture), alias_text, false)
         .expect("absolute alias remove");
     assert_eq!(removed.worktree.path, added.worktree.path);
 }

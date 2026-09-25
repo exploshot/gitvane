@@ -28,7 +28,7 @@ async fn remove_worktree(
     repo_path: String,
     worktree_path: String,
 ) -> Result<WorktreeState, IpcError> {
-    let operation = MutationOperation::RemoveWorktree { worktree_path };
+    let operation = MutationOperation::RemoveWorktree { worktree_path, force: false };
     Ok(mutate(repo_path, operation).await?.into_remove_worktree()?)
 }
 async fn list_branches(repo_path: String) -> Result<Vec<BranchRef>, IpcError> {

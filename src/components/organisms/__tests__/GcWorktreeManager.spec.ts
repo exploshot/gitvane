@@ -348,7 +348,7 @@ describe('GcWorktreeManager', () => {
     await flushPromises()
     if (kind === 'remove') {
       expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
-      expect(commands.removeWorktree).toHaveBeenCalledWith('/repo', linked.path)
+      expect(commands.removeWorktree).toHaveBeenCalledWith('/repo', linked.path, false)
     } else {
       expect(commands.pruneWorktrees).toHaveBeenCalledTimes(1)
       expect(commands.pruneWorktrees).toHaveBeenCalledWith('/repo')

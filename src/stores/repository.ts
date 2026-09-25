@@ -1114,7 +1114,7 @@ export const useRepositoryStore = defineStore('repository', {
         }
         this.requestWorktreeRemoval(path, scope)
         if (tab.state.worktreeConfirmation === null) return false
-        return this.mutateWorktree(() => commands.removeWorktree(confirmation.repoPath, path), isWorktreeState, scope)
+        return this.mutateWorktree(() => commands.removeWorktree(confirmation.repoPath, path, false), isWorktreeState, scope)
       }
       if (confirmation.kind === 'breakLease') {
         const ok = await this.mutateWorktree(

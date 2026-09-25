@@ -52,6 +52,8 @@ pub enum WorktreeCommand {
         path: String,
         #[arg(long)]
         with_branch: bool,
+        #[arg(short = 'f', long)]
+        force: bool,
     },
     #[command(about = PRUNE_ABOUT)]
     Prune,
@@ -79,7 +81,9 @@ pub async fn run(
         WorktreeCommand::Add { path, branch, new_branch, start, name } => {
             add(target, path, branch, new_branch, start, name, placement).await
         }
-        WorktreeCommand::Remove { path, with_branch } => remove(target, path, with_branch).await,
+        WorktreeCommand::Remove { path, with_branch, force } => {
+            remove(target, path, with_branch, force).await
+        }
         WorktreeCommand::Prune => prune(target).await,
         WorktreeCommand::Lock { path, reason } => lock(target, path, reason).await,
         WorktreeCommand::Unlock { path } => unlock(target, path).await,
@@ -164,10 +168,16 @@ async fn add(
     Output::new(ADD_COMMAND, &result, views::worktree_state(state))
 }
 
-async fn remove(target: &Target, path: String, with_branch: bool) -> Result<Output, Failure> {
+async fn remove(
+    target: &Target,
+    path: String,
+    with_branch: bool,
+    force: bool,
+) -> Result<Output, Failure> {
     if !with_branch {
+        let worktree_path = target.worktree_path_argument(&path)?;
         let result =
-            target.mutate(MutationOperation::RemoveWorktree { worktree_path: path }).await?;
+            target.mutate(MutationOperation::RemoveWorktree { worktree_path, force }).await?;
         let MutationResult::RemoveWorktree(state) = &result else {
             return Err(result_mismatch(REMOVE_COMMAND));
         };

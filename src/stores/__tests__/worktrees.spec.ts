@@ -264,7 +264,7 @@ describe('repository worktree slice', () => {
     expect(commands.getWorktreeState).toHaveBeenCalledTimes(store.worktreeRows.length * (before + 1))
     if (kind === 'remove') {
       expect(commands.removeWorktree).toHaveBeenCalledTimes(1)
-      expect(commands.removeWorktree).toHaveBeenCalledWith('/repo', linked.path)
+      expect(commands.removeWorktree).toHaveBeenCalledWith('/repo', linked.path, false)
     }
     if (kind === 'prune') {
       expect(commands.pruneWorktrees).toHaveBeenCalledTimes(1)

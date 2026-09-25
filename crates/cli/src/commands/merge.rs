@@ -2,6 +2,8 @@ use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
 use clap::Subcommand;
+use shared_errors::Error;
+use shared_types::MergeStatus;
 use workspace_runtime::mutations::{MutationOperation, MutationResult};
 
 const START_COMMAND: &str = "merge.start";
@@ -37,5 +39,8 @@ pub async fn run(target: &Target, command: MergeCommand) -> Result<Output, Failu
         | MutationResult::AbortMerge(outcome) => outcome,
         _ => return Err(result_mismatch(command_name)),
     };
+    if matches!(outcome.status, MergeStatus::Conflicted) {
+        return Err(Error::MergeConflict { head_oid: outcome.head_oid.clone() }.into());
+    }
     Output::new(command_name, &result, views::merge(outcome))
 }

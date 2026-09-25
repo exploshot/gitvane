@@ -144,6 +144,14 @@ pub enum Error {
     #[error("rebase conflict while applying {commit_oid} in {sequencer_path:?}: {paths:?}")]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
 
+    #[error(
+        "merge paused on conflicts at HEAD {head_oid}; resolve conflicts and continue or abort"
+    )]
+    MergeConflict { head_oid: String },
+
+    #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
+    StackRestackConflict { operation_id: String, branches: Vec<String> },
+
     #[error("conflict resolution failed for {path}: {detail}")]
     Conflict { path: PathBuf, detail: String },
 

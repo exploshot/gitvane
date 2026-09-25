@@ -176,6 +176,45 @@ fn tool_input_validation_and_refusal_preserve_typed_codes() {
 }
 
 #[test]
+fn merge_conflict_tool_call_reports_typed_error() {
+    let fixture = common::repository();
+    let base = fixture.repo.find_commit(fixture.head).unwrap();
+    let tree = base.tree().unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let other_blob = fixture.repo.blob(b"other\n").unwrap();
+    let mut other_builder = fixture.repo.treebuilder(Some(&tree)).unwrap();
+    other_builder.insert(common::TRACKED, other_blob, 0o100644).unwrap();
+    let other_tree = fixture.repo.find_tree(other_builder.write().unwrap()).unwrap();
+    fixture
+        .repo
+        .commit(Some("refs/heads/other"), &signature, &signature, "other", &other_tree, &[&base])
+        .unwrap();
+    std::fs::write(fixture.path.join(common::TRACKED), "ours\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(std::path::Path::new(common::TRACKED)).unwrap();
+    index.write().unwrap();
+    let ours_tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "ours", &ours_tree, &[&base])
+        .unwrap();
+    fixture.repo.config().unwrap().set_str("user.name", common::AUTHOR).unwrap();
+    fixture.repo.config().unwrap().set_str("user.email", common::EMAIL).unwrap();
+
+    let mut server = Server::start(&fixture.path);
+    let response = server.send(&json!({
+        "jsonrpc": "2.0", "id": 12, "method": "tools/call",
+        "params": {"name": "merge.start", "arguments": {"argv": ["other"]}}
+    }));
+    assert_eq!(response["result"]["isError"], true);
+    assert_failure(&response["result"]["structuredContent"], "merge_conflict", "conflict");
+    assert_eq!(fixture.repo.state(), git2::RepositoryState::Merge);
+    let mut index = fixture.repo.index().unwrap();
+    index.read(true).unwrap();
+    assert!(index.has_conflicts());
+}
+
+#[test]
 fn mcp_worktree_add_refuses_a_path_outside_the_repository() {
     let fixture = common::repository();
     let outside = fixture.temp.path().join("mcp-outside");

@@ -216,7 +216,7 @@ fn match_sides(
     Ok((ours, theirs))
 }
 
-enum Halt {
+pub(crate) enum Halt {
     Exhausted(BlobSide),
     Failed(Error),
 }
@@ -227,16 +227,16 @@ impl From<Error> for Halt {
     }
 }
 
-type Flow<T> = std::result::Result<T, Halt>;
+pub(crate) type Flow<T> = std::result::Result<T, Halt>;
 
-struct Budget {
-    limit: usize,
-    used: usize,
-    side: BlobSide,
+pub(crate) struct Budget {
+    pub(crate) limit: usize,
+    pub(crate) used: usize,
+    pub(crate) side: BlobSide,
 }
 
 impl Budget {
-    fn spend(&mut self, steps: usize) -> Flow<()> {
+    pub(crate) fn spend(&mut self, steps: usize) -> Flow<()> {
         let used = self.used.checked_add(steps).ok_or(Halt::Exhausted(self.side))?;
         if used > self.limit {
             return Err(Halt::Exhausted(self.side));
@@ -260,15 +260,15 @@ fn tokens_byte_len(tokens: &[Token<'_>]) -> usize {
     tokens.iter().map(|(kind, text)| kind.len() + text.len()).sum()
 }
 
-fn invalid_tree() -> Error {
+pub(crate) fn invalid_tree() -> Error {
     Error::StructuralIdentity { reason: StructuralIdentityRejection::NodeTreeInvalid }
 }
 
-fn slot<T>(items: &[T], position: usize) -> Result<&T> {
+pub(crate) fn slot<T>(items: &[T], position: usize) -> Result<&T> {
     items.get(position).ok_or_else(invalid_tree)
 }
 
-fn slot_mut<T>(items: &mut [T], position: usize) -> Result<&mut T> {
+pub(crate) fn slot_mut<T>(items: &mut [T], position: usize) -> Result<&mut T> {
     items.get_mut(position).ok_or_else(invalid_tree)
 }
 

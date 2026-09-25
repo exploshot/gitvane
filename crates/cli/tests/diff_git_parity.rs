@@ -1,0 +1,124 @@
+mod common;
+
+use common::{assert_success, gv_in, json_in, AUTHOR, EMAIL, TRACKED};
+use std::path::Path;
+use std::process::{Command, Output};
+
+const OTHER: &str = "nested/other.txt";
+const DIRECTORY: &str = "nested";
+
+fn stock_diff(repository: &Path, args: &[&str]) -> Output {
+    Command::new("git").arg("-C").arg(repository).arg("diff").args(args).output().unwrap()
+}
+
+fn expected_paths(repository: &Path, selector: &[&str]) -> Vec<String> {
+    let mut args = selector.to_vec();
+    args.push("--name-only");
+    let output = stock_diff(repository, &args);
+    assert_eq!(output.status.code(), Some(0));
+    let text = String::from_utf8(output.stdout).unwrap();
+    let paths: Vec<_> = text.lines().map(str::to_owned).collect();
+    assert!(!paths.is_empty());
+    paths
+}
+
+fn assert_stat_parity(repository: &Path, selector: &[&str]) {
+    let paths = expected_paths(repository, selector);
+    let mut args = selector.to_vec();
+    args.push("--stat");
+    let stock = stock_diff(repository, &args);
+    assert_eq!(stock.status.code(), Some(0));
+    let stock_text = String::from_utf8(stock.stdout).unwrap();
+    let mut numstat_args = selector.to_vec();
+    numstat_args.push("--numstat");
+    let numstat = stock_diff(repository, &numstat_args);
+    assert_eq!(numstat.status.code(), Some(0));
+    let numstat_text = String::from_utf8(numstat.stdout).unwrap();
+    let counts: Vec<_> = numstat_text
+        .lines()
+        .map(|line| {
+            let columns: Vec<_> = line.split('\t').collect();
+            assert_eq!(columns.len(), 3);
+            (columns[2], columns[0].parse::<u64>().unwrap(), columns[1].parse::<u64>().unwrap())
+        })
+        .collect();
+    assert_eq!(counts.len(), paths.len());
+    let mut gv_args = vec!["diff", "--stat"];
+    gv_args.extend_from_slice(selector);
+    let human = gv_in(repository, &gv_args);
+    assert_eq!(human.status.code(), stock.status.code());
+    let human_text = String::from_utf8(human.stdout).unwrap();
+    let (exit, reply) = json_in(repository, &gv_args);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffStats");
+    let stats = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(stats.len(), paths.len());
+    for (path, (count_path, added, deleted)) in paths.into_iter().zip(counts) {
+        assert_eq!(path, count_path);
+        assert!(stock_text.contains(&path), "{stock_text}");
+        assert!(human_text.contains(&path), "{human_text}");
+        let entry = stats.iter().find(|entry| entry["path"] == path).unwrap();
+        assert_eq!(entry["additions"], added);
+        assert_eq!(entry["deletions"], deleted);
+    }
+}
+
+fn assert_name_parity(repository: &Path, selector: &[&str], path: &str) {
+    let mut stock_args = selector.to_vec();
+    stock_args.extend(["--name-only", "--", path]);
+    let stock = stock_diff(repository, &stock_args);
+    assert_eq!(stock.status.code(), Some(0));
+    let stock_text = String::from_utf8(stock.stdout).unwrap();
+    let expected: Vec<_> = stock_text.lines().collect();
+    assert!(!expected.is_empty());
+    let mut gv_args = vec!["diff", "--name-only"];
+    gv_args.extend_from_slice(selector);
+    gv_args.extend(["--", path]);
+    let human = gv_in(repository, &gv_args);
+    assert_eq!(human.status.code(), stock.status.code());
+    assert_eq!(String::from_utf8(human.stdout).unwrap(), stock_text);
+    let (exit, reply) = json_in(repository, &gv_args);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffFiles");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), expected.len());
+    for (file, path) in files.iter().zip(expected) {
+        assert_eq!(file["newPath"], path);
+    }
+}
+
+#[test]
+fn working_tree_cached_and_range_diff_modes_match_stock_git() {
+    let fixture = common::repository();
+    std::fs::create_dir_all(fixture.path.join(DIRECTORY)).unwrap();
+    std::fs::write(fixture.path.join(OTHER), "base\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new(OTHER)).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    let first = fixture.repo.find_commit(fixture.head).unwrap();
+    let second = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "second", &tree, &[&first])
+        .unwrap();
+    std::fs::write(fixture.path.join(TRACKED), "working\n").unwrap();
+    std::fs::write(fixture.path.join(OTHER), "staged\n").unwrap();
+    index.add_path(Path::new(OTHER)).unwrap();
+    index.write().unwrap();
+
+    assert_stat_parity(&fixture.path, &[]);
+    assert_name_parity(&fixture.path, &[], TRACKED);
+    assert_stat_parity(&fixture.path, &["--cached"]);
+    assert_name_parity(&fixture.path, &["--cached"], OTHER);
+    let range = format!("{}..{second}", fixture.head);
+    assert_stat_parity(&fixture.path, &[&range]);
+    assert_name_parity(&fixture.path, &[&range], OTHER);
+    assert_name_parity(&fixture.path, &[&range], DIRECTORY);
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--stat", &range, "--", DIRECTORY]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffStats");
+    let stats = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0]["path"], OTHER);
+}

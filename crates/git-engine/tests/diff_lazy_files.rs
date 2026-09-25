@@ -151,22 +151,21 @@ fn lazy_staged_and_historical_files_preserve_binary_deletion_and_context() {
 }
 
 #[test]
-fn count_batches_reject_empty_duplicate_and_oversized_requests() {
+fn count_batches_reject_duplicate_and_oversized_requests() {
     let directory = tempfile::tempdir().expect("temporary directory");
     let _repo = Repository::init(directory.path()).expect("repository");
     let path = directory.path().to_str().expect("UTF-8 path");
-    let batches = [
-        Vec::new(),
-        vec!["same.txt".into(), "same.txt".into()],
-        (0..33).map(|index| format!("file-{index}.txt")).collect(),
-    ];
-    assert_eq!(batches.len(), 3);
-    for batch in batches {
-        assert!(matches!(
-            git_engine::get_diff_file_stats(path, &DiffTarget::WorkdirToIndex, &batch),
-            Err(Error::Validation { .. })
-        ));
-    }
+    let duplicate = vec!["same.txt".into(), "same.txt".into()];
+    assert!(matches!(
+        git_engine::get_diff_file_stats(path, &DiffTarget::WorkdirToIndex, &duplicate),
+        Err(Error::Validation { .. })
+    ));
+    let oversized: Vec<_> =
+        (0..=git_engine::MAX_STATS_PATHS).map(|index| format!("file-{index}.txt")).collect();
+    assert!(matches!(
+        git_engine::get_diff_file_stats(path, &DiffTarget::WorkdirToIndex, &oversized),
+        Err(Error::Validation { .. })
+    ));
 }
 
 #[test]

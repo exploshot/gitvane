@@ -42,7 +42,7 @@ const DIFF_ABOUT: &str = "Show a diff";
 const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
 const DIFF_COMMIT_HELP: &str = "Diff the working tree against this commit";
 const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
-const DIFF_STAT_HELP: &str = "Show line counts for a whole range or 1 to 32 explicit paths";
+const DIFF_STAT_HELP: &str = "Show line counts for the selected changes or paths";
 const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
 const DIFF_PATH_HELP: &str = "Limit the diff to this path";
 const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
@@ -122,7 +122,7 @@ pub enum Command {
     Graph,
     #[command(about = DIFF_ABOUT)]
     Diff {
-        #[arg(long, help = DIFF_STAGED_HELP, conflicts_with_all = ["commit", "range"])]
+        #[arg(long, visible_alias = "cached", help = DIFF_STAGED_HELP, conflicts_with_all = ["commit", "range"])]
         staged: bool,
         #[arg(
             long,

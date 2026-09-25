@@ -2,9 +2,11 @@ use crate::commands::revision::resolve_revision;
 use crate::reply::{result_mismatch, Failure, Output};
 use crate::target::Target;
 use crate::views;
+use git_engine::MAX_STATS_PATHS;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::{DiffFileSummary, DiffTarget};
+use shared_types::{DiffFileStats, DiffFileSummary, DiffTarget};
+use std::path::Path;
 use workspace_runtime::hunk_id::{list_hunks, HunkEntry};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -15,6 +17,7 @@ const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
 const MULTIPLE_PATHS_UNSUPPORTED: &str =
     "an explicit path filter accepts at most one path outside --stat";
 const HUNKS_OPERATION: &str = "diffHunks";
+const MISSING_STATS_PATH: &str = "Diff entry has no path";
 
 #[derive(Serialize)]
 struct HunkListing {
@@ -49,8 +52,20 @@ pub async fn run(
     range: Option<DiffRange>,
     stat: bool,
     name_only: bool,
-    paths: Vec<String>,
+    mut paths: Vec<String>,
 ) -> Result<Output, Failure> {
+    let range = if range.is_none() && !staged && commit.is_none() {
+        match paths.first() {
+            Some(first) if first.contains(RANGE_SEPARATOR) => {
+                let parsed = parse_range(first)?;
+                paths.remove(0);
+                Some(parsed)
+            }
+            _ => range,
+        }
+    } else {
+        range
+    };
     let diff_target = target_selector(target, staged, commit, range).await?;
     if stat {
         return stats(target, diff_target, paths).await;
@@ -171,35 +186,51 @@ async fn stats(
     diff_target: DiffTarget,
     paths: Vec<String>,
 ) -> Result<Output, Failure> {
-    if !paths.is_empty() {
-        let listed = target.read(ReadOperation::DiffFiles { target: diff_target.clone() }).await?;
-        let ReadResult::DiffFiles(files) = listed else {
-            return Err(result_mismatch(COMMAND));
-        };
-        let paths: Vec<_> = paths
-            .into_iter()
-            .filter(|path| files.iter().any(|file| path_entry_matches(file, path)))
-            .collect();
-        if paths.is_empty() {
-            return Output::new(COMMAND, &ReadResult::DiffStats(Vec::new()), String::new());
-        }
-        return stats_read(target, diff_target, paths).await;
+    if paths.is_empty() {
+        let stats = stat_entries(target, diff_target, Vec::new()).await?;
+        let text = views::diff_stats(&stats);
+        return Output::new(COMMAND, &ReadResult::DiffStats(stats), text);
     }
-    stats_read(target, diff_target, paths).await
+    let listed = target.read(ReadOperation::DiffFiles { target: diff_target.clone() }).await?;
+    let ReadResult::DiffFiles(files) = listed else {
+        return Err(result_mismatch(COMMAND));
+    };
+    let selected: Vec<_> = files
+        .iter()
+        .filter(|file| matches_path(file, &paths))
+        .map(|file| {
+            file.new_path
+                .as_ref()
+                .or(file.old_path.as_ref())
+                .cloned()
+                .ok_or_else(|| Error::Diff { detail: MISSING_STATS_PATH.to_owned() })
+        })
+        .collect::<Result<_, _>>()?;
+    if selected.is_empty() {
+        return Output::new(COMMAND, &ReadResult::DiffStats(Vec::new()), String::new());
+    }
+    let mut stats = Vec::new();
+    for batch in selected.chunks(MAX_STATS_PATHS) {
+        stats.extend(stat_entries(target, diff_target.clone(), batch.to_vec()).await?);
+    }
+    let text = views::diff_stats(&stats);
+    Output::new(COMMAND, &ReadResult::DiffStats(stats), text)
 }
 
 fn path_entry_matches(file: &DiffFileSummary, path: &str) -> bool {
-    file.old_path.as_deref() == Some(path) || file.new_path.as_deref() == Some(path)
+    let requested = Path::new(path);
+    file.old_path.as_deref().is_some_and(|old| Path::new(old).starts_with(requested))
+        || file.new_path.as_deref().is_some_and(|new| Path::new(new).starts_with(requested))
 }
 
-async fn stats_read(
+async fn stat_entries(
     target: &Target,
     diff_target: DiffTarget,
     paths: Vec<String>,
-) -> Result<Output, Failure> {
+) -> Result<Vec<DiffFileStats>, Failure> {
     let result = target.read(ReadOperation::DiffStats { target: diff_target, paths }).await?;
-    let ReadResult::DiffStats(stats) = &result else {
+    let ReadResult::DiffStats(stats) = result else {
         return Err(result_mismatch(COMMAND));
     };
-    Output::new(COMMAND, &result, views::diff_stats(stats))
+    Ok(stats)
 }

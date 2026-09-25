@@ -92,12 +92,29 @@ fn stat_reports_added_and_deleted_line_counts() {
 }
 
 #[test]
-fn stat_without_a_path_is_rejected_as_invalid_input() {
+fn stat_without_a_path_reports_the_working_tree_change() {
     let fixture = common::repository();
     std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
     let (exit, reply) = json_in(&fixture.path, ["diff", "--stat"]);
-    assert_eq!(exit, 2);
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffStats");
+    let stats = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(stats.len(), 1);
+    assert_eq!(stats[0]["path"], TRACKED);
+    let human = gv_in(&fixture.path, ["diff", "--stat"]);
+    assert!(human.status.success());
+    assert!(String::from_utf8(human.stdout).unwrap().contains(TRACKED));
+}
+
+#[test]
+fn stat_without_a_path_on_a_clean_worktree_is_empty() {
+    let fixture = common::repository();
+    let tracked_count = fixture.repo.index().unwrap().len();
+    assert!(tracked_count > 0);
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--stat"]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffStats");
+    assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 0);
 }
 
 #[test]
@@ -175,11 +192,11 @@ fn three_dot_range_is_rejected_as_invalid_input() {
 }
 
 #[test]
-fn diff_help_describes_stat_path_requirements() {
+fn diff_help_describes_stat_selection() {
     let output = common::gv(["diff", "--help"]);
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
-    assert!(help.contains("whole range or 1 to 32 explicit paths"));
+    assert!(help.contains("selected changes or paths"));
 }
 
 #[test]

@@ -9,8 +9,6 @@ const DEV_NULL: &str = "/dev/null";
 const OLD_PREFIX: &str = "a/";
 const NEW_PREFIX: &str = "b/";
 const BINARY_NOTICE: &str = "Binary files differ\n";
-const NAMES_TITLE: &str = "Diff";
-const NAMES_HEADERS: [&str; 2] = ["STATUS", "PATH"];
 const STATS_TITLE: &str = "Diff stats";
 const STATS_HEADERS: [&str; 4] = ["PATH", "ADDED", "DELETED", "NOTE"];
 const TEXT_NOTE: &str = "-";
@@ -89,33 +87,16 @@ fn render_line(line: &DiffLine) -> String {
 }
 
 pub fn names(files: &[DiffFileSummary]) -> String {
-    if files.is_empty() {
-        return NO_DIFFERENCES.to_owned();
+    let mut output = String::new();
+    for file in files {
+        output.push_str(&path_label(&file.old_path, &file.new_path));
+        output.push('\n');
     }
-    let rows = files
-        .iter()
-        .map(|file| {
-            [status_letter(file.status).to_owned(), path_label(&file.old_path, &file.new_path)]
-        })
-        .collect();
-    render_table(NAMES_TITLE, NAMES_HEADERS, rows)
-}
-
-fn status_letter(status: DiffFileStatus) -> &'static str {
-    match status {
-        DiffFileStatus::Added => "A",
-        DiffFileStatus::Modified => "M",
-        DiffFileStatus::Deleted => "D",
-        DiffFileStatus::Renamed => "R",
-        DiffFileStatus::Copied => "C",
-    }
+    output
 }
 
 fn path_label(old_path: &Option<String>, new_path: &Option<String>) -> String {
     match (old_path, new_path) {
-        (Some(old), Some(new)) if old != new => {
-            format!("{} -> {}", sanitize(old), sanitize(new))
-        }
         (_, Some(new)) => sanitize(new),
         (Some(old), None) => sanitize(old),
         (None, None) => UNKNOWN_PATH.to_owned(),

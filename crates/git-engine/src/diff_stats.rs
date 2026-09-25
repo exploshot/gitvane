@@ -9,8 +9,7 @@ use crate::repository::{git_err, open_repository};
 use crate::review_diff::{MAX_REVIEW_DIFF_FILES, MAX_REVIEW_DIFF_PATCH_BYTES};
 use crate::validation::validated_path;
 
-const MAX_STATS_PATHS: usize = 32;
-const INVALID_STATS_BATCH: &str = "Diff count requests require 1 to 32 unique file paths";
+pub const MAX_STATS_PATHS: usize = 32;
 const COUNT_OVERFLOW: &str = "Diff line counts exceed the supported range";
 const MISSING_STATS_PATH: &str = "Diff entry has no path";
 const STATS_COUNT_OVERFLOW: &str = "Diff file count exceeds the supported range";
@@ -32,17 +31,26 @@ pub fn get_diff_file_stats_with_checkpoint(
 ) -> Result<Vec<DiffFileStats>, Error> {
     checkpoint()?;
     if paths.len() > MAX_STATS_PATHS || paths.iter().collect::<HashSet<_>>().len() != paths.len() {
-        return Err(Error::Validation { reason: INVALID_STATS_BATCH.to_string() });
+        return Err(Error::Validation {
+            reason: format!(
+                "Diff count requests accept at most {MAX_STATS_PATHS} unique file paths"
+            ),
+        });
     }
     for path in paths {
         validated_path(path)?;
     }
     let repo = open_repository(repo_path)?;
     if paths.is_empty() {
-        let DiffTarget::TreeToTree { old_sha, new_sha } = target else {
-            return Err(Error::Validation { reason: INVALID_STATS_BATCH.to_string() });
+        let diff = match target {
+            DiffTarget::WorkdirToIndex => live_diff(&repo, false, false, None)?,
+            DiffTarget::IndexToHead => live_diff(&repo, true, false, None)?,
+            DiffTarget::TreeToTree { old_sha, new_sha } => {
+                tree_diff(&repo, Some(old_sha), new_sha, None)?
+            }
+            DiffTarget::EmptyTreeToTree { new_sha } => tree_diff(&repo, None, new_sha, None)?,
+            DiffTarget::TreeToWorkdir { sha } => workdir_diff(&repo, sha, None)?,
         };
-        let diff = tree_diff(&repo, Some(old_sha), new_sha, None)?;
         let odb = repo.odb().map_err(|error| git_err(OP_DIFF_OBJECT_SIZE, error))?;
         let total = diff.deltas().len();
         let mut stats = Vec::new();

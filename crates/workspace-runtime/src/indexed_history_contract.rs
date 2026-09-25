@@ -76,6 +76,7 @@ impl ReadOperation {
             | Self::DiffFiles { .. }
             | Self::DiffStats { .. }
             | Self::DiffFile { .. }
+            | Self::DiffPath { .. }
             | Self::DiffContext { .. }
             | Self::WorkingFile { .. }
             | Self::Stashes { .. }
@@ -166,6 +167,7 @@ impl ReadResult {
                 | Self::DiffFiles(_)
                 | Self::DiffStats(_)
                 | Self::DiffFile(_)
+                | Self::DiffPath(_)
                 | Self::DiffContext(_)
                 | Self::WorkingFile(_)
                 | Self::Stashes(_)

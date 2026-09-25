@@ -19,8 +19,9 @@ use crate::sql::schema::{
 };
 use crate::sql::stack_records::{
     deserialize_merge_base_collapses, deserialize_pauses, deserialize_step_action,
-    serialize_merge_base_collapses, serialize_pauses, serialize_step_action, StackEdgeRecord,
-    StackImportRecord, StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
+    resolution_detail_from_columns, serialize_merge_base_collapses, serialize_pauses,
+    serialize_step_action, validate_resolution_detail, StackEdgeRecord, StackImportRecord,
+    StackNativeChainOverrideRecord, StackNodeRecord, StackOperationRecord,
     StackOperationStateRecord, StackOperationStepRecord, StackProvenanceRecord,
     StackProviderBindingDetails, StackRecord,
 };
@@ -31,7 +32,8 @@ use crate::sql::types::{
     PullRequestSyncStatus, RecordId, RepoRelativePath, ReviewDraftState, ReviewDraftVerdict,
     StoredDeployment, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
     StoredStackOperationKind, StoredStackOperationStateTag, StoredStackProvenanceTag,
-    StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
+    StoredStackResolutionProvenance, StoredStackResolutionTier, StoredStackStepState,
+    WorktreePresence,
 };
 
 const MISSING_DISCOVERED_PROVIDER: &str = "discovered stack row is missing its provider column";
@@ -824,6 +826,7 @@ pub(crate) struct DbStackProviderBinding {
     pub(crate) provider: StoredProviderKind,
     pub(crate) account_id: String,
     pub(crate) remote_repository_id: String,
+    pub(crate) source_repository_id: Option<String>,
     pub(crate) change_request_number: i64,
     pub(crate) last_seen_head_oid: CommitOid,
     pub(crate) target_branch: String,
@@ -839,6 +842,7 @@ pub(crate) struct DbNewStackProviderBinding {
     pub(crate) provider: StoredProviderKind,
     pub(crate) account_id: String,
     pub(crate) remote_repository_id: String,
+    pub(crate) source_repository_id: Option<String>,
     pub(crate) change_request_number: i64,
     pub(crate) last_seen_head_oid: CommitOid,
     pub(crate) target_branch: String,
@@ -851,6 +855,7 @@ impl DbStackProviderBinding {
             provider: self.provider,
             account_id: self.account_id,
             remote_repository_id: self.remote_repository_id,
+            source_repository_id: self.source_repository_id,
             change_request_number: self.change_request_number,
             last_seen_head_oid: self.last_seen_head_oid,
             target_branch: self.target_branch,
@@ -871,6 +876,7 @@ impl DbNewStackProviderBinding {
             provider: record.provider,
             account_id: record.account_id.clone(),
             remote_repository_id: record.remote_repository_id.clone(),
+            source_repository_id: record.source_repository_id.clone(),
             change_request_number: record.change_request_number,
             last_seen_head_oid: record.last_seen_head_oid.clone(),
             target_branch: record.target_branch.clone(),
@@ -1077,6 +1083,8 @@ pub(crate) struct DbStackOperationStep {
     pub(crate) state: StoredStackStepState,
     pub(crate) resolution: Option<StoredStackResolutionTier>,
     pub(crate) action_version: i32,
+    pub(crate) resolution_engine_version: Option<i64>,
+    pub(crate) resolution_provenance: Option<StoredStackResolutionProvenance>,
 }
 
 #[derive(Debug, Insertable)]
@@ -1090,17 +1098,25 @@ pub(crate) struct DbNewStackOperationStep {
     pub(crate) state: StoredStackStepState,
     pub(crate) resolution: Option<StoredStackResolutionTier>,
     pub(crate) action_version: i32,
+    pub(crate) resolution_engine_version: Option<i64>,
+    pub(crate) resolution_provenance: Option<StoredStackResolutionProvenance>,
 }
 
 impl DbStackOperationStep {
     pub(crate) fn into_record(self) -> Result<StackOperationStepRecord> {
         let action = deserialize_step_action(self.action_version, &self.action_json)?;
+        let resolution_detail = resolution_detail_from_columns(
+            self.resolution_engine_version,
+            self.resolution_provenance,
+        )?;
+        validate_resolution_detail(self.resolution, resolution_detail)?;
         Ok(StackOperationStepRecord {
             ordinal: self.ordinal,
             branch_name: self.branch_name,
             action,
             state: self.state,
             resolution: self.resolution,
+            resolution_detail,
         })
     }
 }
@@ -1119,6 +1135,10 @@ impl DbNewStackOperationStep {
             state: record.state,
             resolution: record.resolution,
             action_version,
+            resolution_engine_version: record
+                .resolution_detail
+                .map(|detail| i64::from(detail.engine_version)),
+            resolution_provenance: record.resolution_detail.map(|detail| detail.provenance),
         })
     }
 }

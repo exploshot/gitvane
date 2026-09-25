@@ -96,6 +96,7 @@ pub struct StackProviderBinding {
     pub provider: ProviderKind,
     pub account_id: String,
     pub remote_repository_id: String,
+    pub source_repository_id: Option<String>,
     pub change_request_number: u64,
     pub last_seen_head_oid: String,
     pub target_branch: String,
@@ -184,6 +185,29 @@ pub struct StackImportBindingHint {
     pub change_request_number: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackImportVerificationReason {
+    NoRemote,
+    NoMatchingAccount,
+    NoMatchingRepository,
+    NoMatchingRequest,
+    Ambiguous,
+    ProviderUnavailable,
+    RateLimited,
+    Unauthorized,
+    Forbidden,
+    ServerError,
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackImportVerificationIssue {
+    pub hint: StackImportBindingHint,
+    pub reason: StackImportVerificationReason,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackImportPreview {
@@ -202,6 +226,7 @@ pub struct StackImportOutcome {
     pub imported_stacks: Vec<Stack>,
     pub rewritten_stacks: Vec<Stack>,
     pub removed_stack_ids: Vec<StackId>,
+    pub verification_issues: Vec<StackImportVerificationIssue>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
@@ -418,16 +443,73 @@ pub enum StackStepState {
 pub enum StackResolutionTier {
     CherryPick,
     SyntheticAnchor,
+    // see NGG-548/549: persisted by store migration 35.
+    Structural,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackResolutionProvenance {
+    Automatic,
+    HumanApproved,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackResolutionDetail {
+    pub engine_version: u32,
+    pub provenance: StackResolutionProvenance,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase", try_from = "StackOperationStepWire")]
 pub struct StackOperationStep {
     pub ordinal: u32,
     pub branch_name: String,
     pub action: StackStepAction,
     pub state: StackStepState,
     pub resolution: Option<StackResolutionTier>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolution_detail: Option<StackResolutionDetail>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StackOperationStepWire {
+    ordinal: u32,
+    branch_name: String,
+    action: StackStepAction,
+    state: StackStepState,
+    resolution: Option<StackResolutionTier>,
+    #[serde(default)]
+    resolution_detail: Option<StackResolutionDetail>,
+}
+
+impl TryFrom<StackOperationStepWire> for StackOperationStep {
+    type Error = &'static str;
+
+    fn try_from(wire: StackOperationStepWire) -> std::result::Result<Self, Self::Error> {
+        if !Self::resolution_detail_matches_tier(wire.resolution, wire.resolution_detail) {
+            return Err("resolution detail must accompany only the structural tier");
+        }
+        Ok(Self {
+            ordinal: wire.ordinal,
+            branch_name: wire.branch_name,
+            action: wire.action,
+            state: wire.state,
+            resolution: wire.resolution,
+            resolution_detail: wire.resolution_detail,
+        })
+    }
+}
+
+impl StackOperationStep {
+    pub fn resolution_detail_matches_tier(
+        resolution: Option<StackResolutionTier>,
+        detail: Option<StackResolutionDetail>,
+    ) -> bool {
+        (resolution == Some(StackResolutionTier::Structural)) == detail.is_some()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

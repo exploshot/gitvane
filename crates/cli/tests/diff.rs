@@ -3,6 +3,9 @@ mod common;
 use common::{assert_failure, assert_success, gv_in, json_in, AUTHOR, EMAIL, TRACKED};
 use std::path::Path;
 
+const ABBREV_LEN: usize = 8;
+const RELEASE_TAG: &str = "v1.0";
+
 fn stage_tracked(repo: &git2::Repository) {
     let mut index = repo.index().unwrap();
     index.add_path(Path::new(TRACKED)).unwrap();
@@ -193,7 +196,7 @@ fn abbreviated_range_resolves_and_whole_range_stat_lists_every_file() {
     let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
     let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
     let parent = fixture.repo.find_commit(fixture.head).unwrap();
-    fixture
+    let new_oid = fixture
         .repo
         .commit(Some("HEAD"), &signature, &signature, "added files", &tree, &[&parent])
         .unwrap();
@@ -204,8 +207,9 @@ fn abbreviated_range_resolves_and_whole_range_stat_lists_every_file() {
         .deltas()
         .count();
     assert!(expected > 32);
-    let short = &fixture.head.to_string()[..8];
-    let range = format!("{short}..HEAD");
+    let old_short = &fixture.head.to_string()[..ABBREV_LEN];
+    let new_short = &new_oid.to_string()[..ABBREV_LEN];
+    let range = format!("{old_short}..{new_short}");
 
     let (exit, reply) = json_in(&fixture.path, ["diff", "--range", &range, "--stat"]);
     assert_eq!(exit, 0);
@@ -255,11 +259,69 @@ fn commit_selector_resolves_parent_expression() {
 }
 
 #[test]
-fn name_only_rejects_an_explicit_path_filter() {
+fn commit_selector_resolves_annotated_tag_commit_expression() {
     let fixture = common::repository();
+    let object = fixture.repo.find_object(fixture.head, None).unwrap();
+    let signature = git2::Signature::now(AUTHOR, EMAIL).unwrap();
+    fixture.repo.tag(RELEASE_TAG, &object, &signature, "release", false).unwrap();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+
+    let revision = format!("{RELEASE_TAG}^{{commit}}");
+    let (exit, reply) = json_in(&fixture.path, ["diff", "--commit", &revision]);
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diff");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert!(!files.is_empty());
+    assert_eq!(files[0]["newPath"], TRACKED);
+}
+
+#[test]
+fn clean_path_has_empty_patch_hunks_stats_and_names() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join("other.txt"), "changed\n").unwrap();
+    let tracked_count = fixture.repo.index().unwrap().len();
+    assert!(tracked_count > 0);
+    let changed = git_engine::list_diff_files(
+        fixture.path.to_str().unwrap(),
+        &shared_types::DiffTarget::WorkdirToIndex,
+    )
+    .unwrap();
+    assert!(!changed.is_empty());
+    let modes = [
+        (vec!["diff", TRACKED], "diff"),
+        (vec!["diff", "--hunks", TRACKED], "diffHunks"),
+        (vec!["diff", "--stat", TRACKED], "diffStats"),
+        (vec!["diff", "--name-only", TRACKED], "diffFiles"),
+    ];
+    assert_eq!(modes.len(), 4);
+    for (mode, operation) in modes {
+        let (exit, reply) = json_in(&fixture.path, &mode);
+        assert_eq!(exit, 0, "{mode:?}: {reply}");
+        assert_success(&reply, "diff", operation);
+        assert_eq!(reply["result"]["data"].as_array().unwrap().len(), 0);
+        let human = gv_in(&fixture.path, &mode);
+        assert!(human.status.success(), "{mode:?}");
+        assert!(human.stdout.is_empty(), "{mode:?}: {:?}", human.stdout);
+    }
+}
+
+#[test]
+fn name_only_path_filter_keeps_only_the_requested_change() {
+    let fixture = common::repository();
+    std::fs::write(fixture.path.join(TRACKED), "two\n").unwrap();
+    std::fs::write(fixture.path.join("other.txt"), "new\n").unwrap();
+    let changed = git_engine::list_diff_files(
+        fixture.path.to_str().unwrap(),
+        &shared_types::DiffTarget::WorkdirToIndex,
+    )
+    .unwrap();
+    assert!(changed.len() > 1);
     let (exit, reply) = json_in(&fixture.path, ["diff", "--name-only", TRACKED]);
-    assert_eq!(exit, 2);
-    assert_failure(&reply, "validation", "invalid_input");
+    assert_eq!(exit, 0);
+    assert_success(&reply, "diff", "diffFiles");
+    let files = reply["result"]["data"].as_array().unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0]["newPath"], TRACKED);
 }
 
 #[test]

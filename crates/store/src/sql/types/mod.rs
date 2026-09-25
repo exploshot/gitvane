@@ -17,9 +17,9 @@ pub use labels::{
     PullRequestReviewerState, PullRequestState, PullRequestSyncFailure, PullRequestSyncStatus,
     ReviewDraftState, ReviewDraftVerdict, StoredDeployment, StoredForeignStackTool,
     StoredProviderKind, StoredProviderRequestState, StoredStackOperationKind,
-    StoredStackOperationStateTag, StoredStackProvenanceTag, StoredStackResolutionTier,
-    StoredStackStepState, WorktreePresence, MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES,
-    MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
+    StoredStackOperationStateTag, StoredStackProvenanceTag, StoredStackResolutionProvenance,
+    StoredStackResolutionTier, StoredStackStepState, WorktreePresence,
+    MAX_PULL_REQUEST_SYNC_FAILURE_CODE_BYTES, MAX_PULL_REQUEST_SYNC_FAILURE_MESSAGE_BYTES,
 };
 pub use oid::{CommitOid, LONG_OID_LENGTH, SHORT_OID_LENGTH};
 pub use paths::{LocalDirectoryPath, RepoRelativePath, MAX_PATH_BYTES};

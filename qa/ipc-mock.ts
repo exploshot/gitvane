@@ -633,6 +633,7 @@ export const fixtures: Record<string, (args?: InvokeArgs) => unknown> = {
     importedStacks: [importedStackFixture()],
     rewrittenStacks: [stackFixture()],
     removedStackIds: [],
+    verificationIssues: [],
   }),
   preview_stack_restack: (): StackPreview => ({
     stackId: STACK_ID, operationKind: 'restack', affectedRefs: [],

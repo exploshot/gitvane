@@ -26,6 +26,8 @@ import type {
   StackPreviewEdge,
   StackProvenance,
   StackRefreshedCheckout,
+  StackResolutionDetail,
+  StackResolutionProvenance,
   StackResolutionTier,
   StackRestoredRef,
   StackRestorePoint,
@@ -150,16 +152,32 @@ function isStackOperationStateKind(value: unknown): value is StackOperationState
   return STACK_OPERATION_STATE_KINDS.some((kind) => kind === value)
 }
 
-const STACK_RESOLUTION_TIERS: readonly StackResolutionTier[] = ['cherryPick', 'syntheticAnchor']
+const STACK_RESOLUTION_TIERS: readonly StackResolutionTier[] = ['cherryPick', 'syntheticAnchor', 'structural']
 
 export function isStackResolutionTier(value: unknown): value is StackResolutionTier {
   return STACK_RESOLUTION_TIERS.some((tier) => tier === value)
 }
 
+const STACK_RESOLUTION_PROVENANCES: readonly StackResolutionProvenance[] = ['automatic', 'humanApproved']
+const MAX_RESOLUTION_ENGINE_VERSION = 0xFFFFFFFF
+
+export function isStackResolutionProvenance(value: unknown): value is StackResolutionProvenance {
+  return STACK_RESOLUTION_PROVENANCES.some((provenance) => provenance === value)
+}
+
+function isStackResolutionDetail(value: unknown): value is StackResolutionDetail {
+  return record(value) && typeof value.engineVersion === 'number' && Number.isInteger(value.engineVersion) &&
+    value.engineVersion >= 0 && value.engineVersion <= MAX_RESOLUTION_ENGINE_VERSION &&
+    isStackResolutionProvenance(value.provenance)
+}
+
 function isStackOperationStep(value: unknown): value is StackOperationStep {
   return record(value) && typeof value.ordinal === 'number' && typeof value.branchName === 'string' &&
     record(value.action) && typeof value.state === 'string' &&
-    (value.resolution === null || isStackResolutionTier(value.resolution))
+    (value.resolution === null || isStackResolutionTier(value.resolution)) &&
+    (value.resolution === 'structural'
+      ? isStackResolutionDetail(value.resolutionDetail)
+      : value.resolutionDetail === null || value.resolutionDetail === undefined)
 }
 
 export function isStackOperation(value: unknown): value is StackOperation {
@@ -177,6 +195,14 @@ export function resolutionTierForBranch(operation: StackOperation, branchName: s
     .map((step) => step.resolution)
     .filter(isStackResolutionTier)
   return journalled.at(-1) ?? null
+}
+
+// see NGG-548/550: use the latest resolved step for the provenance badge.
+export function resolutionDetailForBranch(operation: StackOperation, branchName: string): StackResolutionDetail | null {
+  const journalled = operation.steps
+    .filter((step) => step.branchName === branchName && isStackResolutionTier(step.resolution))
+    .at(-1)
+  return journalled?.resolution === 'structural' ? journalled.resolutionDetail ?? null : null
 }
 
 // see NGG-449: the operation carries the collapse diagnostic computed at apply

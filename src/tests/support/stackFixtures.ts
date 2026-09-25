@@ -18,6 +18,7 @@ import type {
   StackPause,
   StackPreview,
   StackProviderBinding,
+  StackResolutionDetail,
   StackRestoredRef,
 } from '@/types/generated/bindings'
 
@@ -65,6 +66,7 @@ export function providerBinding(changeRequestNumber: number, targetBranch: strin
     provider: 'gitHub',
     accountId: 'account-1',
     remoteRepositoryId: 'gitvane/ngg',
+    sourceRepositoryId: null,
     changeRequestNumber,
     lastSeenHeadOid: NODE_A_SHA,
     targetBranch,
@@ -222,6 +224,10 @@ export function stackPause(branchName: string, overrides: Partial<StackPause> = 
   }
 }
 
+export function stackResolutionDetailFixture(overrides: Partial<StackResolutionDetail> = {}): StackResolutionDetail {
+  return { engineVersion: 1, provenance: 'humanApproved', ...overrides }
+}
+
 function refUpdateStep(
   ordinal: number,
   branchName: string,
@@ -229,6 +235,7 @@ function refUpdateStep(
   newOid: string,
   state: StackOperationStep['state'] = 'applied',
   resolution: StackOperationStep['resolution'] = 'cherryPick',
+  resolutionDetail: StackOperationStep['resolutionDetail'] = null,
 ): StackOperationStep {
   return {
     ordinal,
@@ -242,6 +249,7 @@ function refUpdateStep(
     },
     state,
     resolution,
+    resolutionDetail,
   }
 }
 
@@ -254,6 +262,7 @@ export function stackOperationFixture(overrides: Partial<StackOperation> = {}): 
     steps: [
       refUpdateStep(0, 'feature/b', NODE_B_SHA, RESTACKED_B_SHA),
       refUpdateStep(1, 'feature/c', NODE_C_SHA, RESTACKED_C_SHA, 'applied', 'syntheticAnchor'),
+      refUpdateStep(2, 'feature/join', NODE_JOIN_SHA, RESTACKED_JOIN_SHA, 'applied', 'structural', stackResolutionDetailFixture()),
     ],
     mergeBaseCollapses: [],
     createdAtUnixMs: 1_788_512_400_000,
@@ -363,6 +372,7 @@ export function stackImportOutcomeFixture(preview: StackImportPreview): StackImp
     record: { snapshot: preview.snapshot, importedAtUnixMs: STACK_IMPORTED_AT_UNIX_MS },
     importedStacks: [...preview.stacks],
     rewrittenStacks: [],
+    verificationIssues: preview.bindingHints.map((hint) => ({ hint, reason: 'noMatchingRequest' })),
     removedStackIds: [],
   }
 }

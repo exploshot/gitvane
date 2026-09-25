@@ -18,7 +18,9 @@ use shared_types::{
 };
 use tokio::sync::{mpsc, oneshot};
 
-use crate::secure_fs::{create_private_directory, restrict_existing_file};
+use crate::secure_fs::{
+    create_private_directory, create_private_file_if_missing, restrict_existing_file,
+};
 use crate::sql::backup::{backup_to, RestoreCandidate};
 use crate::sql::conditional_validators;
 use crate::sql::connection::{checkpoint, establish};
@@ -26,7 +28,10 @@ use crate::sql::error::{bounded_value, sql_err, sql_failure};
 use crate::sql::filter::{SavedPrViewLoad, SavedPrViewRecord};
 use crate::sql::local_checks;
 use crate::sql::migrate::{apply_migrations, require_current_migrations};
-use crate::sql::open::{open_migrated, restrict_sidecars, sql_database_path};
+use crate::sql::open::{
+    open_migrated, open_migrated_unlocked, restrict_sidecars, sql_database_path,
+    with_migration_lock,
+};
 use crate::sql::presets::PresetSeedOutcome;
 use crate::sql::provider_account_teams::{self, ProviderAccountTeamRefresh};
 use crate::sql::pull_request_cache::{
@@ -246,11 +251,17 @@ pub fn open_app_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
 pub fn open_peer_sql_store(app_data_dir: &Path) -> Result<SqlStore> {
     create_private_directory(app_data_dir)?;
     let path = sql_database_path(app_data_dir);
-    restrict_existing_file(&path)?;
-    let mut connection = establish(&path)?;
-    restrict_sidecars(&path)?;
-    require_current_migrations(&mut connection)?;
-    restrict_sidecars(&path)?;
+    let connection = with_migration_lock(&path, || {
+        if create_private_file_if_missing(&path)? {
+            return open_migrated_unlocked(&path);
+        }
+        restrict_existing_file(&path)?;
+        let mut connection = establish(&path)?;
+        restrict_sidecars(&path)?;
+        require_current_migrations(&mut connection)?;
+        restrict_sidecars(&path)?;
+        Ok(connection)
+    })?;
     start_store(connection, path, SchemaPolicy::RequireCurrent)
 }
 

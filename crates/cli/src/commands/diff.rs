@@ -4,7 +4,7 @@ use crate::target::Target;
 use crate::views;
 use serde::Serialize;
 use shared_errors::Error;
-use shared_types::DiffTarget;
+use shared_types::{DiffFileSummary, DiffTarget};
 use workspace_runtime::hunk_id::{list_hunks, HunkEntry};
 use workspace_runtime::reads::{ReadOperation, ReadResult};
 
@@ -12,7 +12,6 @@ const COMMAND: &str = "diff";
 const RANGE_SEPARATOR: &str = "..";
 const THREE_DOT_SEPARATOR: &str = "...";
 const MALFORMED_RANGE: &str = "range must be formatted as OLD..NEW";
-const NAME_ONLY_WITH_PATHS: &str = "--name-only does not accept an explicit path filter";
 const MULTIPLE_PATHS_UNSUPPORTED: &str =
     "an explicit path filter accepts at most one path outside --stat";
 const HUNKS_OPERATION: &str = "diffHunks";
@@ -57,10 +56,7 @@ pub async fn run(
         return stats(target, diff_target, paths).await;
     }
     if name_only {
-        if !paths.is_empty() {
-            return Err(Error::Validation { reason: NAME_ONLY_WITH_PATHS.to_owned() }.into());
-        }
-        return files(target, diff_target).await;
+        return files(target, diff_target, paths).await;
     }
     let mut requested = paths.into_iter();
     match (requested.next(), requested.next()) {
@@ -81,14 +77,14 @@ pub async fn hunks(
 ) -> Result<Output, Failure> {
     let diff_target = target_selector(target, staged, commit, range).await?;
     let mut requested = paths.into_iter();
-    let files = match (requested.next(), requested.next()) {
+    let (files, filtered) = match (requested.next(), requested.next()) {
         (None, _) => match target.read(ReadOperation::Diff { target: diff_target }).await? {
-            ReadResult::Diff(files) => files,
+            ReadResult::Diff(files) => (files, false),
             _ => return Err(result_mismatch(COMMAND)),
         },
         (Some(path), None) => {
-            match target.read(ReadOperation::DiffFile { target: diff_target, path }).await? {
-                ReadResult::DiffFile(file) => vec![file],
+            match target.read(ReadOperation::DiffPath { target: diff_target, path }).await? {
+                ReadResult::DiffPath(files) => (files, true),
                 _ => return Err(result_mismatch(COMMAND)),
             }
         }
@@ -97,7 +93,8 @@ pub async fn hunks(
         }
     };
     let entries = list_hunks(&files)?;
-    let text = views::diff_hunks(&entries);
+    let text =
+        if filtered && files.is_empty() { String::new() } else { views::diff_hunks(&entries) };
     Output::new(COMMAND, &HunkListing { operation: HUNKS_OPERATION, data: entries }, text)
 }
 
@@ -135,22 +132,67 @@ async fn single_file(
     diff_target: DiffTarget,
     path: String,
 ) -> Result<Output, Failure> {
-    let result = target.read(ReadOperation::DiffFile { target: diff_target, path }).await?;
-    let ReadResult::DiffFile(file) = &result else {
+    let result = target.read(ReadOperation::DiffPath { target: diff_target, path }).await?;
+    let ReadResult::DiffPath(mut files) = result else {
         return Err(result_mismatch(COMMAND));
     };
-    Output::new(COMMAND, &result, views::diff_patch(std::slice::from_ref(file)))
+    if files.is_empty() {
+        return Output::new(COMMAND, &ReadResult::Diff(files), String::new());
+    }
+    let file = files.remove(0);
+    let text = views::diff_patch(std::slice::from_ref(&file));
+    Output::new(COMMAND, &ReadResult::DiffFile(file), text)
 }
 
-async fn files(target: &Target, diff_target: DiffTarget) -> Result<Output, Failure> {
+async fn files(
+    target: &Target,
+    diff_target: DiffTarget,
+    paths: Vec<String>,
+) -> Result<Output, Failure> {
     let result = target.read(ReadOperation::DiffFiles { target: diff_target }).await?;
-    let ReadResult::DiffFiles(files) = &result else {
+    let ReadResult::DiffFiles(files) = result else {
         return Err(result_mismatch(COMMAND));
     };
-    Output::new(COMMAND, &result, views::diff_names(files))
+    let selected: Vec<_> = files.into_iter().filter(|file| matches_path(file, &paths)).collect();
+    let text = if selected.is_empty() && !paths.is_empty() {
+        String::new()
+    } else {
+        views::diff_names(&selected)
+    };
+    Output::new(COMMAND, &ReadResult::DiffFiles(selected), text)
+}
+
+fn matches_path(file: &DiffFileSummary, paths: &[String]) -> bool {
+    paths.is_empty() || paths.iter().any(|path| path_entry_matches(file, path))
 }
 
 async fn stats(
+    target: &Target,
+    diff_target: DiffTarget,
+    paths: Vec<String>,
+) -> Result<Output, Failure> {
+    if !paths.is_empty() {
+        let listed = target.read(ReadOperation::DiffFiles { target: diff_target.clone() }).await?;
+        let ReadResult::DiffFiles(files) = listed else {
+            return Err(result_mismatch(COMMAND));
+        };
+        let paths: Vec<_> = paths
+            .into_iter()
+            .filter(|path| files.iter().any(|file| path_entry_matches(file, path)))
+            .collect();
+        if paths.is_empty() {
+            return Output::new(COMMAND, &ReadResult::DiffStats(Vec::new()), String::new());
+        }
+        return stats_read(target, diff_target, paths).await;
+    }
+    stats_read(target, diff_target, paths).await
+}
+
+fn path_entry_matches(file: &DiffFileSummary, path: &str) -> bool {
+    file.old_path.as_deref() == Some(path) || file.new_path.as_deref() == Some(path)
+}
+
+async fn stats_read(
     target: &Target,
     diff_target: DiffTarget,
     paths: Vec<String>,

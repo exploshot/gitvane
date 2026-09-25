@@ -12,8 +12,8 @@ use crate::sql::limits::{
 use crate::sql::records::MAX_TEXT_FIELD_BYTES;
 use crate::sql::types::{
     CommitOid, RecordId, StoredForeignStackTool, StoredProviderKind, StoredProviderRequestState,
-    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackResolutionTier,
-    StoredStackStepState,
+    StoredStackOperationKind, StoredStackOperationStateTag, StoredStackResolutionProvenance,
+    StoredStackResolutionTier, StoredStackStepState,
 };
 
 const EMPTY_FIELD: &str = "field must not be empty";
@@ -57,6 +57,12 @@ const OVERSIZED_COLLAPSE_JSON: &str =
     "serialized stack merge base collapse json exceeds byte limit";
 const TOO_MANY_COLLAPSES: &str = "stack merge base collapse count exceeds limit";
 const DUPLICATE_COLLAPSE_BRANCH: &str = "stack merge base collapse branch name is duplicated";
+const RESOLUTION_DETAIL_TIER_MISMATCH: &str =
+    "stack step resolution detail must be recorded exactly for the structural tier";
+const PARTIAL_RESOLUTION_DETAIL: &str =
+    "stored stack step resolution detail is missing its engine version or provenance";
+const OUT_OF_RANGE_RESOLUTION_ENGINE_VERSION: &str =
+    "stored stack step resolution engine version is out of range";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StackProvenanceRecord {
@@ -79,6 +85,7 @@ pub struct StackProviderBindingDetails {
     pub provider: StoredProviderKind,
     pub account_id: String,
     pub remote_repository_id: String,
+    pub source_repository_id: Option<String>,
     pub change_request_number: i64,
     pub last_seen_head_oid: CommitOid,
     pub target_branch: String,
@@ -89,6 +96,9 @@ impl StackProviderBindingDetails {
     pub fn validated(&self) -> Result<()> {
         validate_text_field(&self.account_id)?;
         validate_text_field(&self.remote_repository_id)?;
+        if let Some(source_repository_id) = &self.source_repository_id {
+            validate_text_field(source_repository_id)?;
+        }
         validate_text_field(&self.target_branch)?;
         if self.change_request_number <= 0 {
             return Err(Error::Validation {
@@ -651,6 +661,42 @@ pub struct StackOperationStepRecord {
     pub action: StoredStackStepAction,
     pub state: StoredStackStepState,
     pub resolution: Option<StoredStackResolutionTier>,
+    pub resolution_detail: Option<StoredStackResolutionDetail>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StoredStackResolutionDetail {
+    pub engine_version: u32,
+    pub provenance: StoredStackResolutionProvenance,
+}
+
+pub(crate) fn validate_resolution_detail(
+    resolution: Option<StoredStackResolutionTier>,
+    detail: Option<StoredStackResolutionDetail>,
+) -> Result<()> {
+    let structural = resolution == Some(StoredStackResolutionTier::Structural);
+    if structural != detail.is_some() {
+        return Err(Error::Validation { reason: RESOLUTION_DETAIL_TIER_MISMATCH.to_string() });
+    }
+    Ok(())
+}
+
+pub(crate) fn resolution_detail_from_columns(
+    engine_version: Option<i64>,
+    provenance: Option<StoredStackResolutionProvenance>,
+) -> Result<Option<StoredStackResolutionDetail>> {
+    match (engine_version, provenance) {
+        (None, None) => Ok(None),
+        (Some(engine_version), Some(provenance)) => {
+            let engine_version = u32::try_from(engine_version).map_err(|_| Error::Validation {
+                reason: format!("{OUT_OF_RANGE_RESOLUTION_ENGINE_VERSION}: {engine_version}"),
+            })?;
+            Ok(Some(StoredStackResolutionDetail { engine_version, provenance }))
+        }
+        (Some(_), None) | (None, Some(_)) => {
+            Err(Error::Validation { reason: PARTIAL_RESOLUTION_DETAIL.to_string() })
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -694,6 +740,7 @@ pub(crate) fn validate_steps_from(
     for (offset, step) in steps.iter().enumerate() {
         validate_text_field(&step.branch_name)?;
         step.action.validated_for(operation_kind, &step.branch_name)?;
+        validate_resolution_detail(step.resolution, step.resolution_detail)?;
         let expected = existing_steps
             .checked_add(offset)
             .and_then(|index| i32::try_from(index).ok())

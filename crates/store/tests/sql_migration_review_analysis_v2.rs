@@ -5,7 +5,9 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
-use crate::sql_support::{open_in, scratch, seed_chain, seeded_id, seeded_oid};
+use crate::sql_support::{
+    open_before_stack_binding_source_repository, scratch, seed_chain, seeded_id, seeded_oid,
+};
 
 #[derive(diesel::QueryableByName)]
 struct Count {
@@ -20,6 +22,7 @@ const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const PROVIDER_REPOSITORY_CASE_VERSION: &str = "00000000000033";
 const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
+const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
 
 fn row_count(connection: &mut SqliteConnection, query: &str) -> i64 {
     diesel::sql_query(query).get_result::<Count>(connection).expect("row count query").count
@@ -28,7 +31,10 @@ fn row_count(connection: &mut SqliteConnection, query: &str) -> i64 {
 #[test]
 fn v1_review_analysis_rows_are_purged_and_v2_rows_survive_the_migration() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
+    let reverted_structural =
+        connection.revert_last_migration(MIGRATIONS).expect("revert structural resolution");
+    assert_eq!(reverted_structural.to_string(), STRUCTURAL_RESOLUTION_VERSION);
     let reverted_frozen =
         connection.revert_last_migration(MIGRATIONS).expect("revert frozen branches");
     assert_eq!(reverted_frozen.to_string(), FROZEN_BRANCHES_VERSION);

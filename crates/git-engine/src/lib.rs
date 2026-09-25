@@ -44,7 +44,12 @@ mod stack_submission;
 mod staging;
 mod stash;
 mod status;
+pub mod structural_helper;
+pub mod structural_identity;
+pub mod structural_match;
+pub mod structural_merge;
 pub mod structural_parse;
+pub mod structural_print;
 mod submodules;
 mod subtrees;
 mod tags;
@@ -82,12 +87,13 @@ pub use conflicts::{get_merge_conflicts, resolve_merge_conflicts};
 pub use consequences::preview_destructive_operation;
 pub use credentials::{
     AllowedCredentialKinds, CredentialRequest, CredentialSource, GitCredential, RemoteIdentity,
-    RemoteIntent, RemoteScheme, RepositoryCredentials, SecretBytes, UNSUPPORTED_REMOTE_SCHEME,
+    RemoteIntent, RemoteScheme, RepositoryCredentials, SecretBytes, SshTransport,
+    UNSUPPORTED_REMOTE_SCHEME,
 };
 pub use diff::{
     diff_index_to_head, diff_tree_to_tree, diff_workdir_to_index, get_diff, get_diff_file,
-    get_diff_file_with_checkpoint, get_diff_with_checkpoint, get_worktree_wip_diff,
-    get_worktree_wip_diff_with_checkpoint, list_diff_files,
+    get_diff_file_with_checkpoint, get_diff_path_with_checkpoint, get_diff_with_checkpoint,
+    get_worktree_wip_diff, get_worktree_wip_diff_with_checkpoint, list_diff_files,
 };
 pub use diff_context::get_diff_context;
 pub use diff_stats::{get_diff_file_stats, get_diff_file_stats_with_checkpoint};
@@ -138,10 +144,11 @@ pub use remotes::{
     capture_remote_tracking_snapshot, delete_remote_branch, delete_remote_branch_with_checkpoint,
     fetch_missing_review_commits, fetch_remote, fetch_remote_with_checkpoint,
     list_remote_push_urls, list_remotes, missing_review_commits, push_branch,
-    push_branch_with_checkpoint, push_refspec_with_checkpoint, DeleteRemoteBranchOutcome,
-    DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision, PushOutcome,
-    PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry, RemotePushUrl, RemoteTrackingSnapshot,
-    RemoteTrackingSnapshotOutcome, ReviewCommitFetch, TransportCheckpointPhase,
+    push_branch_with_checkpoint, push_refspec_with_checkpoint, ssh_login_user,
+    DeleteRemoteBranchOutcome, DeleteRemoteBranchRequest, FetchOutcome, FetchRequest, PushDecision,
+    PushOutcome, PushRefspecRequest, PushRequest, RefUpdate, RemoteEntry, RemotePushUrl,
+    RemoteTrackingSnapshot, RemoteTrackingSnapshotOutcome, ReviewCommitFetch,
+    TransportCheckpointPhase,
 };
 pub use repository::repository_identity;
 pub use reset::{reset_branch, reset_hard_consequence};

@@ -111,6 +111,13 @@ pub(crate) fn create_private_file(path: &Path) -> Result<()> {
     open_private(path)
 }
 
+pub(crate) fn create_private_file_if_missing(path: &Path) -> Result<bool> {
+    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
+        create_private_directory(parent)?;
+    }
+    open_private_if_missing(path)
+}
+
 pub(crate) fn prepare_private_file_parent(path: &Path) -> Result<PrivateFileParent> {
     let parent = match path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         Some(parent) => parent,
@@ -218,6 +225,24 @@ fn open_private(path: &Path) -> Result<()> {
     .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
     rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
         .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
+}
+
+#[cfg(unix)]
+fn open_private_if_missing(path: &Path) -> Result<bool> {
+    use rustix::fs::OFlags;
+
+    let file = match rustix::fs::open(
+        path,
+        OFlags::CREATE | OFlags::EXCL | OFlags::RDWR | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        PRIVATE_FILE_PERMISSIONS,
+    ) {
+        Ok(file) => file,
+        Err(error) if error == rustix::io::Errno::EXIST => return Ok(false),
+        Err(error) => return Err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT)(error)),
+    };
+    rustix::fs::fchmod(&file, PRIVATE_FILE_PERMISSIONS)
+        .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))?;
+    Ok(true)
 }
 
 #[cfg(unix)]
@@ -442,6 +467,15 @@ fn open_private(path: &Path) -> Result<()> {
         .open(path)
         .map(drop)
         .map_err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT))
+}
+
+#[cfg(not(unix))]
+fn open_private_if_missing(path: &Path) -> Result<bool> {
+    match std::fs::OpenOptions::new().create_new(true).write(true).open(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => Ok(false),
+        Err(error) => Err(store_err(CREATE_FILE_OPERATION, SECURE_FS_SUBJECT)(error)),
+    }
 }
 
 #[cfg(not(unix))]

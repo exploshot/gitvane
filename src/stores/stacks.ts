@@ -53,6 +53,7 @@ import type {
   StackSubmissionRemoteTip,
   StackEdge,
   StackImportPreview,
+  StackImportVerificationIssue,
   StackMembershipChoice,
   StackMergeDetection,
   StackMergeProviderHint,
@@ -138,6 +139,8 @@ interface StackRepoState {
   importError: IpcError | null
   showHandoffNotice: boolean
   handoffTool: ForeignStackTool | null
+  unverifiedImportHintCount: number
+  verificationIssues: StackImportVerificationIssue[]
 }
 
 function initialRepoState(): StackRepoState {
@@ -159,7 +162,8 @@ function initialRepoState(): StackRepoState {
     upstreamMergeReparentBusy: false, upstreamMergeReparentError: null, upstreamMergeReparentedEdge: null,
     importDetection: { kind: 'none' }, importDismissed: false, dismissedImportDigest: null,
     importReoffered: false, importBusy: false, importError: null,
-    showHandoffNotice: false, handoffTool: null,
+    showHandoffNotice: false, handoffTool: null, unverifiedImportHintCount: 0,
+    verificationIssues: [],
   }
 }
 
@@ -176,6 +180,7 @@ function isSubmissionBinding(value: unknown): boolean {
   return isRecord(value) && typeof value.provider === 'string' &&
     (value.provider === 'gitHub' || value.provider === 'gitLab') &&
     typeof value.accountId === 'string' && typeof value.remoteRepositoryId === 'string' &&
+    (value.sourceRepositoryId === null || typeof value.sourceRepositoryId === 'string') &&
     typeof value.changeRequestNumber === 'number' && Number.isSafeInteger(value.changeRequestNumber) &&
     typeof value.lastSeenHeadOid === 'string' && typeof value.targetBranch === 'string' &&
     (value.state === 'open' || value.state === 'closed' || value.state === 'merged' || value.state === 'locked')
@@ -916,6 +921,8 @@ export const useStacksStore = defineStore('stacks', {
         }
         state.showHandoffNotice = true
         state.handoffTool = tool
+        state.unverifiedImportHintCount = result.data.verificationIssues.length
+        state.verificationIssues = result.data.verificationIssues
         state.importDetection = { kind: 'none' }
         state.importReoffered = false
         await this.load(repoPath)

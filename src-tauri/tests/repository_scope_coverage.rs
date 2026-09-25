@@ -103,10 +103,19 @@ const REQUEST_METHODS: [&str; 3] = ["request", "request_bound", "request_job"];
 
 const REGISTERED_COMMAND_FLOOR: usize = 114;
 const SCOPED_COMMAND_FLOOR: usize = 67;
-const READ_REGISTRY_COMMANDS: usize = 30;
+const READ_REGISTRY_COMMANDS: usize = 31;
 const TYPED_READ_COMMANDS: usize = 25;
 const INDEXED_HISTORY_COMMANDS: usize = 4;
-const CLI_TYPED_READ_COMMANDS: usize = 1;
+const CLI_TYPED_READ_COMMANDS: usize = 2;
+const CLI_TYPED_READ_HELPERS: [(&str, &str, &str, &str); CLI_TYPED_READ_COMMANDS] = [
+    (
+        "ResolveRevision",
+        "resolve_revision",
+        "../crates/cli/src/commands/revision.rs",
+        "resolve_revision",
+    ),
+    ("DiffPath", "get_diff_path", "../crates/cli/src/commands/diff.rs", "single_file"),
+];
 const MUTATION_REGISTRY_COMMANDS: usize = 39;
 const CLI_DAEMON_ONLY_MUTATIONS: [&str; 4] =
     ["StartMerge", "ContinueMerge", "AbortMerge", "AddWorktreeFromStart"];
@@ -538,10 +547,11 @@ fn admitted_history_status_preserves_the_capability_inside_read_dispatch() {
 }
 
 const STACK_COMMAND_SOURCES: [&str; 2] = [STACK_COMMANDS_MODULE, STACK_SUBMISSION_MODULE];
-const STACK_ENGINE_HELPERS: [&str; 4] = [
+const STACK_ENGINE_HELPERS: [&str; 5] = [
     // see NGG-235
     "submission_push_remote",
     "submission_observed_provider_state",
+    "submission_observed_and_enriched_stack",
     "submission_run_action",
     "execute_submission_action",
 ];
@@ -2876,23 +2886,28 @@ fn verified_read_registry_commands() -> BTreeSet<String> {
     }
     assert_eq!(operations.len(), TYPED_READ_COMMANDS, "typed read dispatch population changed");
     assert_eq!(covered.len(), TYPED_READ_COMMANDS);
-    let cli_only = BTreeSet::from(["ResolveRevision".to_owned()]);
+    let cli_only: BTreeSet<String> =
+        CLI_TYPED_READ_HELPERS.iter().map(|(variant, ..)| (*variant).to_owned()).collect();
     assert_eq!(cli_only.len(), CLI_TYPED_READ_COMMANDS);
     assert!(cli_only.is_subset(&variants));
-    assert_eq!(command_names.get("ResolveRevision"), Some(&"resolve_revision".to_owned()));
-    let cli = parse("../crates/cli/src/commands/revision.rs");
-    let cli_helper = cli
-        .items
-        .iter()
-        .find_map(|item| match item {
-            syn::Item::Fn(function) if function.sig.ident == "resolve_revision" => Some(function),
-            _ => None,
-        })
-        .expect("CLI revision read helper");
-    let mut cli_calls = OrderedReadCalls::default();
-    cli_calls.visit_block(&cli_helper.block);
-    assert_eq!(cli_calls.variants, cli_only);
-    assert!(cli_calls.calls.iter().any(|call| call == "read"));
+    assert!(cli_only.is_disjoint(&operations));
+    for (variant, command, source, helper) in CLI_TYPED_READ_HELPERS {
+        assert_eq!(command_names.get(variant), Some(&command.to_owned()));
+        assert!(!universe.commands.contains_key(command), "{variant} is not CLI-only");
+        let cli = parse(source);
+        let cli_helper = cli
+            .items
+            .iter()
+            .find_map(|item| match item {
+                syn::Item::Fn(function) if function.sig.ident == helper => Some(function),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("CLI read helper {helper} missing from {source}"));
+        let mut cli_calls = OrderedReadCalls::default();
+        cli_calls.visit_block(&cli_helper.block);
+        assert_eq!(cli_calls.variants, BTreeSet::from([variant.to_owned()]));
+        assert!(cli_calls.calls.iter().any(|call| call == "read"));
+    }
     let indexed: BTreeSet<String> = variants
         .difference(&operations)
         .filter(|variant| !cli_only.contains(*variant))
@@ -4797,7 +4812,7 @@ fn managed_review_dispatch_requires_root_request_and_control_capabilities() {
     let startup = parse(BINARY_ROOT);
     let startup_functions = free_functions(&startup);
     let main = startup_functions.get("main").expect("startup must exist");
-    let syn::Stmt::Expr(Expr::If(initialization), _) = &main.block.stmts[0] else {
+    let syn::Stmt::Expr(Expr::If(initialization), _) = &main.block.stmts[1] else {
         panic!("network globals must be initialized before runtime startup")
     };
     let calls = history_call_names(&Block {

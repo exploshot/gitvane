@@ -46,6 +46,7 @@ fn binding(number: u64) -> StackProviderBinding {
         provider: ProviderKind::GitHub,
         account_id: "account-1".to_string(),
         remote_repository_id: "repo-1".to_string(),
+        source_repository_id: None,
         change_request_number: number,
         last_seen_head_oid: "a".repeat(40),
         target_branch: "main".to_string(),
@@ -129,6 +130,7 @@ fn submission_steps() -> Vec<StackOperationStepRecord> {
             action,
             state: StoredStackStepState::Pending,
             resolution: None,
+            resolution_detail: None,
         })
         .collect()
 }
@@ -140,6 +142,7 @@ fn step(action: StoredStackStepAction, branch_name: &str) -> StackOperationStepR
         action,
         state: StoredStackStepState::Pending,
         resolution: None,
+        resolution_detail: None,
     }
 }
 
@@ -256,6 +259,8 @@ fn migration_backfills_legacy_actions_as_version_one_without_reinterpretation() 
     assert_eq!(versions.len(), LEGACY_ACTION_COUNT);
     assert!(versions.iter().all(|version| *version == LEGACY_STACK_STEP_ACTION_VERSION));
 
+    use diesel_migrations::MigrationHarness;
+    connection.run_pending_migrations(store::MIGRATIONS).expect("remaining migrations applied");
     let loaded = store::find_stack_operation(
         &mut connection,
         &seeded_id(OPERATION_SEED),
@@ -359,6 +364,7 @@ fn a_submission_payload_tagged_as_legacy_is_refused_without_reinterpretation() {
             action: actions[0].clone(),
             state: StoredStackStepState::Pending,
             resolution: None,
+            resolution_detail: None,
         }],
     );
     store::begin_stack_operation(&mut connection, &operation).expect("submission operation stored");

@@ -23,10 +23,9 @@ const GITLAB_QUERY_STATE_KEY: &str = "state";
 pub(crate) const GITLAB_QUERY_STATE_OPENED: &str = "opened";
 pub(crate) const GITLAB_QUERY_STATE_ALL: &str = "all";
 
-// see NGG-321: pin a stable order so resumed page-offset walks
-// cannot skip or duplicate items when the remote set changes.
+// see NGG-321, NGG-613
 const GITLAB_ORDER_BY_KEY: &str = "order_by";
-const GITLAB_ORDER_BY_ID: &str = "id";
+const GITLAB_ORDER_BY_CREATED_AT: &str = "created_at";
 const GITLAB_SORT_KEY: &str = "sort";
 const GITLAB_SORT_ASCENDING: &str = "asc";
 
@@ -135,9 +134,14 @@ impl GitlabAdapter {
         let mut path = self.repository_path(repository)?;
         path.push("merge_requests".into());
         let query = gitlab_merge_requests_query(GITLAB_QUERY_STATE_OPENED);
-        map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
-            parse_change_request(value, self.scope().instance(), repository.remote_id())
-        })
+        let mut page =
+            map_page(self.client.page(&borrow_path(&path), &query, cursor).await?, |value| {
+                parse_change_request(value, self.scope().instance(), repository.remote_id())
+            })?;
+        page.items.sort_unstable_by(|left, right| {
+            (&left.created_at, left.number).cmp(&(&right.created_at, right.number))
+        });
+        Ok(page)
     }
     pub async fn change_request(
         &self,
@@ -315,13 +319,13 @@ impl GitlabAdapter {
         repository: &RepositoryIdentity,
         number: u64,
         expected_head: &str,
-    ) -> Result<WriteOutcome<ApprovalState>> {
+    ) -> Result<WriteOutcome<()>> {
         let expected_head = wire::commit_oid(expected_head, "expected_head")?;
         let mut path = self.repository_path(repository)?;
         path.extend(["merge_requests".into(), positive_number(number)?, "approve".into()]);
         map_write(
             self.client.post(&borrow_path(&path), json!({"sha":expected_head})).await?,
-            parse_approvals,
+            |value| parse_approval_confirmation(value, self.scope().account()),
         )
     }
     // see NGG-377: PUT target_branch; re-read the MR and compare, no retry.
@@ -679,11 +683,25 @@ pub fn parse_approvals(value: &Value) -> Result<ApprovalState> {
         .map(|entry| wire::text(wire::object(entry, "user")?, "username"))
         .collect::<Result<Vec<_>>>()?;
     Ok(ApprovalState {
-        required: wire::count(value, "approvals_required")?,
+        required: wire::optional_count(value, "approvals_required")?,
         granted: approvers.len() as u64,
         approvers,
         approved: wire::flag(value, "approved")?,
     })
+}
+
+fn parse_approval_confirmation(value: &Value, account: &AccountId) -> Result<()> {
+    let approvers = wire::list(value, "approved_by")?;
+    let mut caller_approved = false;
+    for entry in approvers {
+        let user = wire::object(entry, "user")?;
+        let id = wire::count(user, "id")?;
+        caller_approved |= id.to_string() == account.as_str();
+    }
+    if !caller_approved || wire::optional_flag(value, "user_has_approved")? == Some(false) {
+        return Err(wire::rejected("approval by authenticated account"));
+    }
+    Ok(())
 }
 fn check_state(value: &Value) -> Result<(CheckStatus, Option<CheckConclusion>)> {
     Ok(match wire::text(value, "status")?.as_str() {
@@ -767,7 +785,7 @@ pub fn parse_commit_status(value: &Value, expected_head: &str) -> Result<CheckRu
 pub(crate) fn gitlab_merge_requests_query(state: &'static str) -> Vec<(&'static str, String)> {
     let mut query = page_query();
     query.push((GITLAB_QUERY_STATE_KEY, state.to_owned()));
-    query.push((GITLAB_ORDER_BY_KEY, GITLAB_ORDER_BY_ID.to_owned()));
+    query.push((GITLAB_ORDER_BY_KEY, GITLAB_ORDER_BY_CREATED_AT.to_owned()));
     query.push((GITLAB_SORT_KEY, GITLAB_SORT_ASCENDING.to_owned()));
     query
 }

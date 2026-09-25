@@ -363,6 +363,11 @@ fn handle_run_event(
 }
 
 fn main() {
+    if std::env::args_os().nth(1).as_deref()
+        == Some(std::ffi::OsStr::new(git_engine::structural_helper::HELPER_ARGUMENT))
+    {
+        std::process::exit(git_engine::structural_helper::run_helper_stdio());
+    }
     if let Err(error) = unsafe { ngg::ipc::dispatch::managed_review::initialize_git_network() } {
         eprintln!("fatal: {error}");
         std::process::exit(1);

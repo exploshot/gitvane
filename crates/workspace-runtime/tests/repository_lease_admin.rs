@@ -99,6 +99,29 @@ fn breaking_a_lease_fences_its_holder() {
 }
 
 #[test]
+fn broken_live_holder_does_not_block_successor_or_reclaim_its_lease() {
+    let (_root, scope, admission) = setup();
+    let first =
+        hold_repository_lease(scope.clone(), admission.clone(), HOLD_OWNER, HOLD_TASK).unwrap();
+    let first_fence = first.view().fence;
+    let broken =
+        break_repository_lease(scope.clone(), admission.clone(), &first.view().lease_id).unwrap();
+    assert_eq!(broken.state, RepositoryLeaseState::Broken);
+
+    let successor =
+        hold_repository_lease(scope.clone(), admission.clone(), "successor", "recovery").unwrap();
+    assert!(successor.view().fence > first_fence);
+    assert!(first.release().is_err());
+    let active = inspect_repository_lease(scope.clone(), admission.clone()).unwrap().unwrap();
+    assert_eq!(active.lease_id, successor.view().lease_id);
+    assert_eq!(active.state, RepositoryLeaseState::Active);
+    successor.release().unwrap();
+    let next = hold_repository_lease(scope, admission, "next", "operation").unwrap();
+    assert!(next.view().fence > active.fence);
+    next.release().unwrap();
+}
+
+#[test]
 fn breaking_an_unknown_lease_is_not_found() {
     let (_root, scope, admission) = setup();
     let absent = break_repository_lease(scope.clone(), admission.clone(), UNKNOWN_LEASE_ID);

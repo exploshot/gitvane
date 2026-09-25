@@ -524,6 +524,8 @@ diesel::table! {
         state -> Text,
         resolution -> Nullable<Text>,
         action_version -> Integer,
+        resolution_engine_version -> Nullable<BigInt>,
+        resolution_provenance -> Nullable<Text>,
     }
 }
 
@@ -538,6 +540,7 @@ diesel::table! {
         last_seen_head_oid -> Text,
         target_branch -> Text,
         state -> Text,
+        source_repository_id -> Nullable<Text>,
     }
 }
 

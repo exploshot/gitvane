@@ -1,4 +1,4 @@
-const STACK_CONTRACT_TYPES: [&str; 43] = [
+const STACK_CONTRACT_TYPES: [&str; 45] = [
     "Stack",
     "IpcStackRefusal",
     "StackId",
@@ -12,6 +12,8 @@ const STACK_CONTRACT_TYPES: [&str; 43] = [
     "StackProviderBinding",
     "StackImportPreview",
     "StackImportOutcome",
+    "StackImportVerificationIssue",
+    "StackImportVerificationReason",
     "StackImportRecord",
     "StackNodeOutcome",
     "StackOperation",
@@ -70,6 +72,11 @@ fn stack_contract_exports_camel_case_dag_types_once() {
     {
         assert!(edge.contains(field), "{field}");
     }
+    let binding = declarations
+        .iter()
+        .find(|line| line.starts_with("export type StackProviderBinding ="))
+        .unwrap();
+    assert!(binding.contains("sourceRepositoryId: string | null"));
     let outcome = declarations
         .iter()
         .find(|line| line.starts_with("export type StackNodeOutcome ="))
@@ -91,7 +98,7 @@ fn stack_contract_exports_camel_case_dag_types_once() {
             .unwrap()
             .to_string()
     };
-    let expectations: [(&str, &[&str], &[&str]); 15] = [
+    let expectations: [(&str, &[&str], &[&str]); 17] = [
         (
             "IpcStackRefusal",
             &["\"reparentEdgeMismatch\"", "\"restackCarriedBranchAdvanced\""],
@@ -189,8 +196,25 @@ fn stack_contract_exports_camel_case_dag_types_once() {
                 "importedStacks: Stack[]",
                 "rewrittenStacks: Stack[]",
                 "removedStackIds: StackId[]",
+                "verificationIssues: StackImportVerificationIssue[]",
             ],
-            &["imported_stacks", "rewritten_stacks", "removed_stack_ids"],
+            &[
+                "imported_stacks",
+                "rewritten_stacks",
+                "removed_stack_ids",
+                "unverifiedBindingHints",
+                "verification_issues",
+            ],
+        ),
+        (
+            "StackImportVerificationIssue",
+            &["hint: StackImportBindingHint", "reason: StackImportVerificationReason"],
+            &["change_request_number"],
+        ),
+        (
+            "StackImportVerificationReason",
+            &["\"rateLimited\"", "\"unauthorized\"", "\"ambiguous\""],
+            &["\"RateLimited\""],
         ),
         (
             "Stack",

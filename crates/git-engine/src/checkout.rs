@@ -27,6 +27,8 @@ const NON_UTF8_REMOTE: &str = "remote name is not UTF-8";
 const WORKTREE_REQUIRED: &str = "checkout requires a working directory";
 const OCCUPIED_BRANCH: &str = "branch is checked out in another worktree";
 const WORKTREE_STATE_UNVERIFIED: &str = "worktree reservation state could not be verified";
+const HEAD_REVISION: &str = "HEAD";
+const HEAD_REVISION_ALIAS: &str = "@";
 
 pub fn checkout_branch(
     repo_path: &str,
@@ -34,7 +36,30 @@ pub fn checkout_branch(
 ) -> Result<CheckoutOutcome, Error> {
     let repo = open_repository(repo_path)?;
     require_clean_operation(&repo)?;
-    let (branch, remote) = resolve_branch(&repo, &request.target)?;
+    if matches!(request.target.as_str(), HEAD_REVISION | HEAD_REVISION_ALIAS)
+        && !repo.head_detached().map_err(|err| git_err(CHECKOUT, err))?
+    {
+        let head = repo.head().map_err(|err| git_err(CHECKOUT, err))?;
+        let branch_name = head.shorthand().map_err(|err| git_err(CHECKOUT, err))?.to_owned();
+        let commit = head.peel_to_commit().map_err(|err| git_err(CHECKOUT, err))?;
+        return Ok(CheckoutOutcome {
+            head_oid: Some(commit.id().to_string()),
+            branch_name: Some(branch_name),
+            refusal_reason: None,
+        });
+    }
+    let Some((branch, remote)) = resolve_branch(&repo, &request.target)? else {
+        let oid = crate::revision::resolve_revision(repo_path, &request.target)?;
+        let commit =
+            repo.find_commit(validated_oid(&oid)?).map_err(|err| git_err(CHECKOUT, err))?;
+        safe_checkout(&repo, commit.as_object(), &request.target)?;
+        repo.set_head_detached(commit.id()).map_err(|err| git_err(CHECKOUT, err))?;
+        return Ok(CheckoutOutcome {
+            head_oid: Some(oid),
+            branch_name: None,
+            refusal_reason: None,
+        });
+    };
     let commit = branch.get().peel_to_commit().map_err(|err| git_err(CHECKOUT, err))?;
     let branch_name = match &remote {
         Some((local_name, _)) => local_name.clone(),
@@ -143,25 +168,31 @@ type ResolvedBranch<'repo> = (Branch<'repo>, Option<(String, String)>);
 fn resolve_branch<'repo>(
     repo: &'repo Repository,
     target: &str,
-) -> Result<ResolvedBranch<'repo>, Error> {
+) -> Result<Option<ResolvedBranch<'repo>>, Error> {
     if let Some(name) = target.strip_prefix(LOCAL_BRANCH_REF_PREFIX) {
         validate_branch_name(name)?;
         let branch =
             repo.find_branch(name, BranchType::Local).map_err(|err| git_err(CHECKOUT, err))?;
-        return Ok((branch, None));
+        return Ok(Some((branch, None)));
     }
     let remote_name = if let Some(name) = target.strip_prefix(REMOTE_BRANCH_REF_PREFIX) {
         name
     } else {
-        validate_branch_name(target)?;
+        if !local_branch_name_is_valid(target).map_err(|err| git_err(CHECKOUT, err))? {
+            return Ok(None);
+        }
         match repo.find_branch(target, BranchType::Local) {
-            Ok(branch) => return Ok((branch, None)),
-            Err(err) if err.code() == ErrorCode::NotFound => target,
+            Ok(branch) => return Ok(Some((branch, None))),
+            Err(err) if err.code() == ErrorCode::NotFound => {}
             Err(err) => return Err(git_err(CHECKOUT, err)),
         }
+        target
     };
-    let branch =
-        repo.find_branch(remote_name, BranchType::Remote).map_err(|err| git_err(CHECKOUT, err))?;
+    let branch = match repo.find_branch(remote_name, BranchType::Remote) {
+        Ok(branch) => branch,
+        Err(err) if err.code() == ErrorCode::NotFound => return Ok(None),
+        Err(err) => return Err(git_err(CHECKOUT, err)),
+    };
     if branch.get().symbolic_target().map_err(|err| git_err(CHECKOUT, err))?.is_some() {
         return Err(Error::Validation { reason: INVALID_REMOTE.into() });
     }
@@ -174,7 +205,7 @@ fn resolve_branch<'repo>(
         .strip_prefix(&prefix)
         .ok_or_else(|| Error::Validation { reason: INVALID_REMOTE.into() })?;
     validate_branch_name(local)?;
-    Ok((branch, Some((local.to_string(), remote_name.to_string()))))
+    Ok(Some((branch, Some((local.to_string(), remote_name.to_string())))))
 }
 
 fn require_available_worktree_branch(

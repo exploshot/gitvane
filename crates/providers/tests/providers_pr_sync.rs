@@ -27,7 +27,7 @@ use providers::transport::{
 };
 use reqwest::{
     header::{HeaderMap, HeaderName, HeaderValue},
-    Method, Request, StatusCode,
+    Method, Request, StatusCode, Url,
 };
 use serde_json::{json, Value};
 use shared_errors::{Error, Result};
@@ -68,6 +68,49 @@ impl HttpTransport for ScriptedTransport {
         Box::pin(async move {
             self.requests.lock().unwrap().push(request);
             self.replies.lock().unwrap().pop_front().expect("unexpected provider request")
+        })
+    }
+}
+
+struct GitlabOrderServer {
+    items: Value,
+    requests: Mutex<Vec<Request>>,
+}
+
+impl GitlabOrderServer {
+    fn new(items: Value) -> Arc<Self> {
+        Arc::new(Self { items, requests: Mutex::new(Vec::new()) })
+    }
+}
+
+impl HttpTransport for GitlabOrderServer {
+    fn send(&self, request: Request) -> ResponseFuture<'_> {
+        Box::pin(async move {
+            let order_by: Vec<_> = request
+                .url()
+                .query_pairs()
+                .filter(|(key, _)| key == "order_by")
+                .map(|(_, value)| value.into_owned())
+                .collect();
+            let sort = request
+                .url()
+                .query_pairs()
+                .find(|(key, _)| key == "sort")
+                .map(|(_, value)| value.into_owned());
+            self.requests.lock().unwrap().push(request);
+            if order_by.len() == 1 && order_by[0] == "created_at" && sort.as_deref() == Some("asc")
+            {
+                gitlab_ok_response(self.items.clone(), None, &[])
+            } else {
+                Ok(HttpResponse {
+                    status: StatusCode::BAD_REQUEST,
+                    headers: HeaderMap::new(),
+                    body: serde_json::to_vec(&json!({
+                        "error": "order_by does not have a valid value"
+                    }))
+                    .unwrap(),
+                })
+            }
         })
     }
 }
@@ -213,9 +256,9 @@ fn test_gitlab_scope(account_id: &str) -> AccountScope {
     AccountScope::new(instance, account)
 }
 
-fn test_gitlab_adapter(
+fn test_gitlab_adapter<T: HttpTransport + 'static>(
     scope: AccountScope,
-    transport: Arc<ScriptedTransport>,
+    transport: Arc<T>,
     clock: Arc<dyn Clock>,
     sleeper: Arc<dyn Sleeper>,
 ) -> GitlabAdapter {
@@ -1342,7 +1385,7 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
     let page2_items =
         json!([make_gitlab_mr_node(902, 2, 42, "MR 2", "opened", Some("author2"), &[])]);
     let next_link =
-        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=id&sort=asc>; rel=\"next\"";
+        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc>; rel=\"next\"";
     let replies = vec![
         gitlab_ok_response(page1_items, Some(next_link), &[]),
         gitlab_ok_response(page2_items, None, &[]),
@@ -1361,7 +1404,7 @@ async fn a_gitlab_link_header_advances_to_the_next_page() {
     assert_eq!(
         cursor2.checkpoint(),
         Some(
-            "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=id&sort=asc"
+            "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc"
         )
     );
 
@@ -1389,9 +1432,13 @@ async fn a_gitlab_merge_request_query_pins_a_stable_sort_order() {
     let population = requests.len();
     assert_eq!(population, 1);
     let sent_pairs: Vec<(String, String)> = requests[0].url().query_pairs().into_owned().collect();
+    let pair_population = sent_pairs.len();
+    assert!(pair_population >= 4);
+    let order_by_population = sent_pairs.iter().filter(|(key, _)| key == "order_by").count();
+    assert_eq!(order_by_population, 1);
     assert!(
-        sent_pairs.iter().any(|(key, value)| key == "order_by" && value == "id"),
-        "merge_requests query must pin order_by=id: {sent_pairs:?}"
+        sent_pairs.iter().any(|(key, value)| key == "order_by" && value == "created_at"),
+        "merge_requests query must pin order_by=created_at: {sent_pairs:?}"
     );
     assert!(
         sent_pairs.iter().any(|(key, value)| key == "sort" && value == "asc"),
@@ -1400,15 +1447,43 @@ async fn a_gitlab_merge_request_query_pins_a_stable_sort_order() {
 }
 
 #[tokio::test]
+async fn a_gitlab_server_rejects_id_order_and_accepts_sync_order() {
+    let scope = test_gitlab_scope("12345");
+    let repo = test_repository(&scope, 42);
+    let items = json!([make_gitlab_mr_node(900, 7, 42, "MR Title", "opened", None, &[])]);
+    let server = GitlabOrderServer::new(items);
+    let adapter = test_gitlab_adapter(scope, server.clone(), TestClock::new(), TestSleeper::new());
+
+    let cursor = PullRequestSyncCursor::first(adapter.scope(), repo.remote_id());
+    let page = adapter.sync_pull_requests(&repo, cursor).await.unwrap().into_available().unwrap();
+    let population = page.items.len();
+    assert_eq!(population, 1);
+    assert_eq!(page.items[0].full_database_id.as_i64(), 900);
+
+    let invalid_url = Url::parse(
+        "https://gitlab.com/api/v4/projects/42/merge_requests?per_page=100&state=all&order_by=id&sort=asc",
+    )
+    .unwrap();
+    let response = server.send(Request::new(Method::GET, invalid_url)).await.unwrap();
+    assert_eq!(response.status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&response.body).unwrap(),
+        json!({"error": "order_by does not have a valid value"})
+    );
+    let request_population = server.requests.lock().unwrap().len();
+    assert_eq!(request_population, 2);
+}
+
+#[tokio::test]
 async fn a_resumed_gitlab_walk_observes_a_stable_non_duplicating_order() {
     let scope = test_gitlab_scope("12345");
     let repo = test_repository(&scope, 42);
 
     let page1_items = json!([
-        make_gitlab_mr_node(10, 1, 42, "MR 10", "opened", None, &[]),
         make_gitlab_mr_node(20, 2, 42, "MR 20", "opened", None, &[]),
+        make_gitlab_mr_node(10, 1, 42, "MR 10", "opened", None, &[]),
     ]);
-    let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=id&sort=asc>; rel=\"next\"";
+    let next_link = "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc>; rel=\"next\"";
     let transport1 =
         ScriptedTransport::new(vec![gitlab_ok_response(page1_items, Some(next_link), &[])]);
     let clock1 = TestClock::new();
@@ -1425,8 +1500,8 @@ async fn a_resumed_gitlab_walk_observes_a_stable_non_duplicating_order() {
     // Resume on a fresh adapter/transport, simulating a restarted process
     // reading only the persisted checkpoint, after the remote grew.
     let page2_items = json!([
-        make_gitlab_mr_node(30, 3, 42, "MR 30", "opened", None, &[]),
         make_gitlab_mr_node(40, 4, 42, "MR 40", "opened", None, &[]),
+        make_gitlab_mr_node(30, 3, 42, "MR 30", "opened", None, &[]),
     ]);
     let transport2 = ScriptedTransport::new(vec![gitlab_ok_response(page2_items, None, &[])]);
     let clock2 = TestClock::new();
@@ -1529,7 +1604,7 @@ async fn a_gitlab_link_header_repeating_a_fetched_page_is_rejected() {
     let repo = test_repository(&scope, 42);
     let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
     let repeated_link =
-        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=1&per_page=100&state=all&order_by=id&sort=asc>; rel=\"next\"";
+        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=1&per_page=100&state=all&order_by=created_at&sort=asc>; rel=\"next\"";
     let transport =
         ScriptedTransport::new(vec![gitlab_ok_response(items, Some(repeated_link), &[])]);
     let clock = TestClock::new();
@@ -1552,7 +1627,7 @@ async fn a_gitlab_link_header_changing_query_filters_is_rejected() {
     let repo = test_repository(&scope, 42);
     let items = json!([make_gitlab_mr_node(901, 1, 42, "MR 1", "opened", None, &[])]);
     let modified_link =
-        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=opened&order_by=id&sort=asc>; rel=\"next\"";
+        "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=opened&order_by=created_at&sort=asc>; rel=\"next\"";
     let transport =
         ScriptedTransport::new(vec![gitlab_ok_response(items, Some(modified_link), &[])]);
     let clock = TestClock::new();

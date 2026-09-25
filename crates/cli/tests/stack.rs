@@ -68,7 +68,7 @@ fn advance_trunk(fixture: &common::Fixture, trunk_branch: &str) -> git2::Oid {
     new_tip
 }
 
-fn stacked_fixture() -> StackedFixture {
+fn stacked_fixture_with_node_edit(path: &str, content: &str) -> StackedFixture {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
     let trunk_branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
@@ -77,9 +77,9 @@ fn stacked_fixture() -> StackedFixture {
     fixture.repo.branch(&node_branch, &trunk_commit, false).unwrap();
 
     let head_tree = trunk_commit.tree().unwrap();
-    let blob = fixture.repo.blob(b"feature\n").unwrap();
+    let blob = fixture.repo.blob(content.as_bytes()).unwrap();
     let mut builder = fixture.repo.treebuilder(Some(&head_tree)).unwrap();
-    builder.insert("feature.txt", blob, 0o100644).unwrap();
+    builder.insert(path, blob, 0o100644).unwrap();
     let tree = fixture.repo.find_tree(builder.write().unwrap()).unwrap();
     let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
     let node_ref = format!("refs/heads/{node_branch}");
@@ -128,8 +128,12 @@ fn stacked_fixture() -> StackedFixture {
     StackedFixture { fixture, data_dir, stack_id, trunk_branch, node_branch, payload }
 }
 
+fn stacked_fixture() -> StackedFixture {
+    stacked_fixture_with_node_edit("feature.txt", "feature\n")
+}
+
 #[test]
-fn a_data_directory_without_a_database_is_refused_and_left_uncreated() {
+fn a_data_directory_without_a_database_is_initialized_for_stack_list() {
     let fixture = common::repository();
     let data_dir = tempfile::tempdir().unwrap();
     let database = store::sql_database_path(data_dir.path());
@@ -141,10 +145,10 @@ fn a_data_directory_without_a_database_is_refused_and_left_uncreated() {
         .output()
         .unwrap();
     assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));
-    assert_ne!(output.status.code(), Some(0));
+    assert_eq!(output.status.code(), Some(0));
     let reply: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(reply["status"], "failure", "{reply}");
-    assert!(!database.exists());
+    assert_success(&reply, "stack.list", "list");
+    assert!(database.is_file());
 }
 
 #[test]
@@ -242,6 +246,45 @@ fn preview_and_restack_move_the_stacked_branch_onto_the_advanced_trunk() {
     for point in points {
         assert_eq!(point["stackId"], stacked.stack_id);
     }
+}
+
+#[tokio::test]
+async fn restack_conflict_returns_typed_failure_and_preserves_paused_operation() {
+    let stacked = stacked_fixture_with_node_edit(common::TRACKED, "node edit\n");
+    let original_tip = stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap();
+    advance_trunk(&stacked.fixture, &stacked.trunk_branch);
+
+    let (exit, reply) = json_data(
+        stacked.data_dir.path(),
+        &stacked.fixture.path,
+        &["stack", "restack", stacked.stack_id.as_str()],
+    );
+    assert_eq!(exit, 5, "{reply}");
+    assert_failure(&reply, "stack_restack_conflict", "conflict");
+    assert!(reply["message"].as_str().unwrap().contains(&stacked.node_branch));
+    assert_eq!(stacked.fixture.repo.refname_to_id("refs/heads/feature").unwrap(), original_tip);
+
+    let store = store::open_app_sql_store(stacked.data_dir.path()).unwrap();
+    let identity = git_engine::repository_identity(stacked.fixture.path.to_str().unwrap()).unwrap();
+    let operations = gitvane_core::stack_commands::list_incomplete_stack_operations_impl(
+        &gitvane_core::stack_commands::STACK_SERVICES,
+        &store,
+        identity,
+    )
+    .await
+    .unwrap();
+    assert_eq!(operations.len(), 1, "expected one persisted pause: {operations:?}");
+    let shared_types::StackOperationState::Paused { pauses } = &operations[0].state else {
+        panic!("expected persisted paused restack: {operations:?}");
+    };
+    assert_eq!(pauses.len(), 1, "expected one conflict pause: {pauses:?}");
+    assert_eq!(pauses[0].reason, shared_types::StackPauseReason::Conflict);
+    assert_eq!(pauses[0].conflicted_paths, vec![common::TRACKED.to_owned()]);
+    let pause_repo = git2::Repository::open(&pauses[0].worktree_path).unwrap();
+    let mut pause_index = pause_repo.index().unwrap();
+    pause_index.read(true).unwrap();
+    assert!(pause_index.has_conflicts());
+    assert!(reply["message"].as_str().unwrap().contains(operations[0].id.as_str()));
 }
 
 #[test]

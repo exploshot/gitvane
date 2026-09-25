@@ -4,12 +4,15 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
-use crate::sql_support::{created_table_names, open_in, scratch, user_table_names};
+use crate::sql_support::{
+    created_table_names, open_before_stack_binding_source_repository, scratch, user_table_names,
+};
 
 const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const PROVIDER_REPOSITORY_CASE_VERSION: &str = "00000000000033";
 const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
+const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
 const LOCAL_CHECKS_TABLES: [&str; 2] = ["local_check_definitions", "local_check_runs"];
 const LOCAL_CHECKS_INDEX: &str = "local_check_runs_latest";
 const UP_SQL: &str = include_str!("../migrations/00000000000031_local_checks/up.sql");
@@ -46,7 +49,10 @@ fn local_checks_migration_drops_only_its_own_tables() {
     assert_eq!(declared, expected);
 
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
+    let reverted_structural =
+        connection.revert_last_migration(MIGRATIONS).expect("revert structural resolution");
+    assert_eq!(reverted_structural.to_string(), STRUCTURAL_RESOLUTION_VERSION);
     let reverted_frozen =
         connection.revert_last_migration(MIGRATIONS).expect("revert frozen branches");
     assert_eq!(reverted_frozen.to_string(), FROZEN_BRANCHES_VERSION);

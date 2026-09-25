@@ -100,7 +100,6 @@ fn fixture_credential_request() -> git_engine::CredentialRequest {
             default_helper: false,
             username: false,
             ssh_agent: false,
-            ssh_key: false,
             user_pass_plaintext: true,
         },
         git_engine::RemoteIntent::Fetch,
@@ -591,4 +590,39 @@ fn push_refspec_accepts_matching_expected_oid() {
     assert_success(&reply, "push", "pushRefspec");
     let bare = git2::Repository::open_bare(&bare_path).unwrap();
     assert_eq!(bare.find_reference("refs/heads/release").unwrap().target(), Some(next));
+}
+
+#[test]
+fn push_with_matching_expected_oid_replaces_diverged_remote_branch() {
+    let fixture = common::repository();
+    let branch = fixture.repo.head().unwrap().shorthand().unwrap().to_owned();
+    let bare_path = init_bare_remote(fixture.temp.path(), "diverged-remote.git");
+    add_remote(&fixture.repo, "origin", &bare_path);
+    let seeded = json_in(&fixture.path, ["push", "origin", &branch]);
+    assert_eq!(seeded.0, 0, "{}", seeded.1);
+
+    let bare = git2::Repository::open_bare(&bare_path).unwrap();
+    let advanced = commit_in_bare(&bare, &branch, fixture.head);
+    std::fs::write(fixture.path.join("local.txt"), "local\n").unwrap();
+    let mut index = fixture.repo.index().unwrap();
+    index.add_path(Path::new("local.txt")).unwrap();
+    index.write().unwrap();
+    let tree = fixture.repo.find_tree(index.write_tree().unwrap()).unwrap();
+    let parent = fixture.repo.find_commit(fixture.head).unwrap();
+    let signature = git2::Signature::now(common::AUTHOR, common::EMAIL).unwrap();
+    let local = fixture
+        .repo
+        .commit(Some("HEAD"), &signature, &signature, "local", &tree, &[&parent])
+        .unwrap();
+    assert_ne!(local, advanced);
+
+    let (exit, reply) = json_in(
+        &fixture.path,
+        ["push", "origin", &branch, "--expected-remote-oid", &advanced.to_string()],
+    );
+    assert_eq!(exit, 0, "{reply}");
+    assert_success(&reply, "push", "pushRefspec");
+    assert_eq!(reply["result"]["data"]["advertisedRemoteOid"], advanced.to_string());
+    assert_eq!(reply["result"]["data"]["localOid"], local.to_string());
+    assert_eq!(bare.find_reference(&format!("refs/heads/{branch}")).unwrap().target(), Some(local));
 }

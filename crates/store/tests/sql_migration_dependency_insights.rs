@@ -5,7 +5,9 @@ use diesel::prelude::*;
 use diesel_migrations::MigrationHarness;
 use store::MIGRATIONS;
 
-use crate::sql_support::{created_table_names, open_in, scratch, user_table_names};
+use crate::sql_support::{
+    created_table_names, open_before_stack_binding_source_repository, scratch, user_table_names,
+};
 
 const DEPENDENCY_INSIGHTS_VERSION: &str = "00000000000029";
 const REVIEW_MARKS_VERSION: &str = "00000000000030";
@@ -13,6 +15,7 @@ const LOCAL_CHECKS_VERSION: &str = "00000000000031";
 const STEP_DISPATCH_VERSION: &str = "00000000000032";
 const PROVIDER_REPOSITORY_CASE_VERSION: &str = "00000000000033";
 const FROZEN_BRANCHES_VERSION: &str = "00000000000034";
+const STRUCTURAL_RESOLUTION_VERSION: &str = "00000000000035";
 const UP_SQL: &str = include_str!("../migrations/00000000000029_dependency_insights/up.sql");
 const REVIEW_MARKS_TABLES: [&str; 2] = ["review_mark_head", "review_mark"];
 const LOCAL_CHECKS_TABLES: [&str; 2] = ["local_check_definitions", "local_check_runs"];
@@ -83,7 +86,10 @@ fn dependency_insights_migration_drops_only_its_own_tables() {
     assert_eq!(declared, expected);
 
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
+    let reverted_structural =
+        connection.revert_last_migration(MIGRATIONS).expect("revert structural resolution");
+    assert_eq!(reverted_structural.to_string(), STRUCTURAL_RESOLUTION_VERSION);
     let reverted_frozen =
         connection.revert_last_migration(MIGRATIONS).expect("revert frozen branches");
     assert_eq!(reverted_frozen.to_string(), FROZEN_BRANCHES_VERSION);
@@ -203,7 +209,7 @@ fn dependency_insights_migration_drops_only_its_own_tables() {
 #[test]
 fn the_corpus_pointer_is_a_single_budgeted_row_naming_a_known_source() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
     insert_corpus_pointer(
         &mut connection,
         1,
@@ -271,7 +277,7 @@ fn the_corpus_pointer_is_a_single_budgeted_row_naming_a_known_source() {
 #[test]
 fn analysis_provenance_is_keyed_by_repository_head_and_ecosystem() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
     let ecosystems = ["npm", "cratesIo"];
     assert_eq!(ecosystems.len(), 2, "provenance is recorded per enabled ecosystem");
     for ecosystem in ecosystems {
@@ -307,7 +313,7 @@ fn analysis_provenance_is_keyed_by_repository_head_and_ecosystem() {
 #[test]
 fn invalid_freshness_is_accepted_alongside_the_other_advisory_states() {
     let directory = scratch();
-    let mut connection = open_in(directory.path());
+    let mut connection = open_before_stack_binding_source_repository(directory.path());
     insert_corpus_pointer(
         &mut connection,
         1,

@@ -17,6 +17,8 @@ import {
   STACK_NODE_VERDICT_LABELS,
   STACK_OPERATION_STATE_LABELS,
   STACK_REFUSAL_COPY,
+  STACK_RESOLUTION_PROVENANCE_EXPLAINERS,
+  STACK_RESOLUTION_PROVENANCE_LABELS,
   STACK_RESOLUTION_TIER_EXPLAINERS,
   STACK_RESOLUTION_TIER_LABELS,
   STACK_RESTORE_REFUSAL_COPY,
@@ -57,7 +59,7 @@ import {
   stackPreviewFixture,
   TRUNK_SHA,
 } from '@/tests/support/stackFixtures'
-import type { IpcError, Stack, StackImportPreview, StackNavigationView, StackOperation, StackResolutionTier, StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
+import type { IpcError, Stack, StackImportPreview, StackNavigationView, StackOperation, StackResolutionDetail, StackResolutionTier, StackSubmissionPreview, StackSubmissionReceipt } from '@/types/generated/bindings'
 
 const mockCommands = vi.hoisted(() => ({
   listStacksForRepository: vi.fn(),
@@ -674,6 +676,38 @@ describe('GcStackPanel', () => {
     expect(unjournalled.length).toBeGreaterThan(0)
     unjournalled.forEach((branchName) => {
       expect(wrapper.find(`[data-stack-resolution-tier="${branchName}"]`).exists()).toBe(false)
+    })
+  })
+
+  it('badges each node with the resolution provenance its journalled detail recorded, and none without one', async () => {
+    const { wrapper, operation } = await appliedRestack()
+    const journalled = new Map<string, StackResolutionDetail>(
+      operation.steps
+        .map((step) => [step.branchName, step.resolutionDetail] as const)
+        .filter((entry): entry is readonly [string, StackResolutionDetail] =>
+          entry[1] !== null && entry[1] !== undefined),
+    )
+    expect(journalled.size).toBeGreaterThan(0)
+
+    const rows = stackRows(wrapper)
+    expect(rows.length).toBeGreaterThan(journalled.size)
+    rows.forEach((row) => {
+      const branchName = row.props('branchName') as string
+      expect(row.props('resolutionDetail')).toEqual(journalled.get(branchName) ?? null)
+    })
+
+    journalled.forEach((detail, branchName) => {
+      const badge = wrapper.get(`[data-stack-resolution-provenance="${branchName}"]`)
+      expect(badge.text()).toBe(STACK_RESOLUTION_PROVENANCE_LABELS[detail.provenance])
+      expect(badge.attributes('title')).toBe(STACK_RESOLUTION_PROVENANCE_EXPLAINERS[detail.provenance])
+    })
+
+    const unjournalled = rows
+      .map((row) => row.props('branchName') as string)
+      .filter((branchName) => !journalled.has(branchName))
+    expect(unjournalled.length).toBeGreaterThan(0)
+    unjournalled.forEach((branchName) => {
+      expect(wrapper.find(`[data-stack-resolution-provenance="${branchName}"]`).exists()).toBe(false)
     })
   })
 
@@ -1559,6 +1593,10 @@ describe('GcStackPanel', () => {
     await flushPromises()
 
     expect(mockCommands.confirmStackImport).toHaveBeenCalledTimes(1)
+    expect(wrapper.get('[data-stack-import-unverified-hints]').text()).toContain('1 pull request hint')
+    expect(wrapper.get('[data-stack-import-verification-issues]').text()).toContain(
+      'No pull request matched the imported branch and commit.',
+    )
     const submitted = mockCommands.confirmStackImport.mock.calls[0]
     expect(submitted[0]).toBe(repoPath)
     expect(submitted[1]).toBe(GRAPHITE_TOOL)

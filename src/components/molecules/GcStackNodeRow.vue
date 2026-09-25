@@ -11,6 +11,9 @@ import {
   STACK_JOIN_GATE_TONES,
   STACK_NODE_VERDICT_LABELS,
   STACK_NODE_VERDICT_TONES,
+  STACK_RESOLUTION_PROVENANCE_EXPLAINERS,
+  STACK_RESOLUTION_PROVENANCE_LABELS,
+  STACK_RESOLUTION_PROVENANCE_TONES,
   STACK_RESOLUTION_TIER_EXPLAINERS,
   STACK_RESOLUTION_TIER_LABELS,
   STACK_RESOLUTION_TIER_TONES,
@@ -20,6 +23,7 @@ import type {
   StackMergeBaseCollapse,
   StackNavigationJoin,
   StackNodePreviewVerdict,
+  StackResolutionDetail,
   StackResolutionTier,
 } from '@/types/generated/bindings'
 
@@ -31,6 +35,7 @@ const props = defineProps<{
   trailingOid?: string
   mergeBaseCollapse?: StackMergeBaseCollapse | null
   resolutionTier?: StackResolutionTier | null
+  resolutionDetail?: StackResolutionDetail | null
   join?: StackNavigationJoin | null
 }>()
 
@@ -59,6 +64,11 @@ const collapseExplanation = computed(() => {
   if (collapse === null || collapse === undefined) return null
   return STACK_ANCHOR_VERDICT_EXPLAINERS[collapse.anchorVerdict](collapse)
 })
+
+// see NGG-548/550: provenance is only defined for structural resolution.
+const resolutionProvenance = computed(() => props.resolutionTier === 'structural'
+  ? props.resolutionDetail?.provenance ?? null
+  : null)
 </script>
 
 <template>
@@ -82,6 +92,13 @@ const collapseExplanation = computed(() => {
       :data-stack-resolution-tier="branchName" :tone="STACK_RESOLUTION_TIER_TONES[resolutionTier]"
       :label="STACK_RESOLUTION_TIER_LABELS[resolutionTier]"
       :title="STACK_RESOLUTION_TIER_EXPLAINERS[resolutionTier]"
+    />
+    <GcStatusPill
+      v-if="resolutionProvenance !== null"
+      :data-stack-resolution-provenance="branchName" :data-stack-resolution-provenance-kind="resolutionProvenance"
+      :tone="STACK_RESOLUTION_PROVENANCE_TONES[resolutionProvenance]"
+      :label="STACK_RESOLUTION_PROVENANCE_LABELS[resolutionProvenance]"
+      :title="STACK_RESOLUTION_PROVENANCE_EXPLAINERS[resolutionProvenance]"
     />
     <GcStatusPill
       v-if="joinGate !== null && joinExplanation !== null"

@@ -45,15 +45,13 @@ const HELPER_CANCELLED: &str = "git credential operation was cancelled";
 const GIT_TERMINAL_PROMPT_ENV: &str = "GIT_TERMINAL_PROMPT";
 const TERMINAL_PROMPT_DISABLED: &str = "0";
 const GIT_MISSING_CREDENTIAL_EXIT: i32 = 128;
-const SSH_USER_ENV: &str = "USER";
-const HOME_ENV: &str = "HOME";
-const SSH_DIRECTORY: &str = ".ssh";
+#[cfg(unix)]
+const CONTROLLING_TERMINAL: &str = "/dev/tty";
 const USERNAME_KEY: &str = "username";
 const PASSWORD_KEY: &str = "password";
 const HOST_KEY: &str = "host";
 const PROTOCOL_KEY: &str = "protocol";
 const URL_KEY: &str = "url";
-const SSH_KEY_NAMES: [&str; 3] = ["id_ed25519", "id_ecdsa", "id_rsa"];
 
 struct FilledCredential {
     username: String,
@@ -75,7 +73,6 @@ pub struct GitConfigCredentialSource {
     filled: Mutex<Option<FilledCredential>>,
     cached: Mutex<HashMap<String, GitCredential>>,
     pending: Mutex<Option<String>>,
-    ssh_attempts: Mutex<usize>,
     warning: Mutex<Option<String>>,
     interactive: bool,
     cancelled: Arc<AtomicBool>,
@@ -96,7 +93,6 @@ impl GitConfigCredentialSource {
             filled: Mutex::new(None),
             cached: Mutex::new(HashMap::new()),
             pending: Mutex::new(None),
-            ssh_attempts: Mutex::new(0),
             warning: Mutex::new(None),
             interactive,
             cancelled: Arc::new(AtomicBool::new(false)),
@@ -163,33 +159,6 @@ impl GitConfigCredentialSource {
         *self.filled.lock().map_err(|_| state_error())? = Some(filled);
         Ok(credential)
     }
-
-    fn ssh(&self, request: &CredentialRequest) -> Result<GitCredential> {
-        let username = match request.username_from_url() {
-            Some(username) => username.to_owned(),
-            None => std::env::var(SSH_USER_ENV).map_err(|_| missing(request))?,
-        };
-        if request.allowed().username && !request.allowed().ssh_agent {
-            return Ok(GitCredential::Username { username });
-        }
-        if !request.allowed().ssh_agent {
-            return Err(missing(request));
-        }
-        let mut attempts = self.ssh_attempts.lock().map_err(|_| state_error())?;
-        let attempt = *attempts;
-        *attempts += 1;
-        if attempt == 0 {
-            return Ok(GitCredential::SshAgent { username });
-        }
-        let home = std::env::var_os(HOME_ENV).ok_or_else(|| missing(request))?;
-        let private_key = SSH_KEY_NAMES
-            .iter()
-            .map(|name| PathBuf::from(&home).join(SSH_DIRECTORY).join(name))
-            .filter(|path| path.is_file())
-            .nth(attempt - 1)
-            .ok_or_else(|| missing(request))?;
-        Ok(GitCredential::SshKey { username, public_key: None, private_key, passphrase: None })
-    }
 }
 
 pub struct GitConfigCredentials;
@@ -201,6 +170,14 @@ impl RepositoryCredentials for GitConfigCredentials {
 }
 
 impl CredentialSource for GitConfigCredentialSource {
+    fn ssh_transport(&self, _: &CredentialRequest) -> Result<git_engine::SshTransport> {
+        Ok(git_engine::SshTransport::UserConfig)
+    }
+
+    fn interactive_credentials(&self) -> bool {
+        self.interactive
+    }
+
     fn authenticated(&self) {
         match self.pending.lock() {
             Ok(mut pending) => *pending = None,
@@ -226,7 +203,17 @@ impl CredentialSource for GitConfigCredentialSource {
 
     fn credential(&self, request: &CredentialRequest) -> Result<GitCredential> {
         if request.remote().scheme() == RemoteScheme::Ssh {
-            return self.ssh(request);
+            if request.allowed().ssh_agent {
+                return Ok(GitCredential::SshAgent {
+                    username: git_engine::ssh_login_user(request)?,
+                });
+            }
+            if request.allowed().username {
+                return Ok(GitCredential::Username {
+                    username: git_engine::ssh_login_user(request)?,
+                });
+            }
+            return Err(missing(request));
         }
         if !request.allowed().user_pass_plaintext {
             if request.allowed().username {
@@ -353,9 +340,11 @@ fn run_helper(
         command.stderr(Stdio::null()).env(GIT_TERMINAL_PROMPT_ENV, TERMINAL_PROMPT_DISABLED);
     }
     #[cfg(unix)]
-    command.process_group(0);
+    let isolated_group = !interactive || std::fs::File::open(CONTROLLING_TERMINAL).is_err();
     #[cfg(unix)]
-    let isolated_group = true;
+    if isolated_group {
+        command.process_group(0);
+    }
     #[cfg(not(unix))]
     let isolated_group = false;
     let mut child = command.spawn().map_err(|error| Error::Repo {

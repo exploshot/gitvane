@@ -129,7 +129,6 @@ pub fn allowed_credential_kinds(allowed: CredentialType) -> AllowedCredentialKin
         default_helper: allowed.is_default(),
         username: allowed.is_username(),
         ssh_agent: allowed.is_ssh_key(),
-        ssh_key: allowed.is_ssh_key(),
         user_pass_plaintext: allowed.is_user_pass_plaintext(),
     }
 }
@@ -167,17 +166,6 @@ pub fn into_cred(
         GitCredential::SshAgent { username } => {
             advertised_kind(allowed.ssh_agent)?;
             Cred::ssh_key_from_agent(&username).map_err(|_| credential_error())
-        }
-        GitCredential::SshKey { username, public_key, private_key, passphrase } => {
-            advertised_kind(allowed.ssh_key)?;
-            match passphrase {
-                Some(mut secret) => {
-                    let text = secret_text(&mut secret)?;
-                    Cred::ssh_key(&username, public_key.as_deref(), &private_key, Some(text))
-                }
-                None => Cred::ssh_key(&username, public_key.as_deref(), &private_key, None),
-            }
-            .map_err(|_| credential_error())
         }
         GitCredential::UserPassPlaintext { username, mut secret } => {
             advertised_kind(allowed.user_pass_plaintext)?;

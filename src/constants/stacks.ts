@@ -6,12 +6,28 @@ import type {
   StackMergeBaseCollapse,
   StackNodePreviewVerdict,
   StackOperationState,
+  StackResolutionProvenance,
   StackResolutionTier,
   StackSyntheticAnchorVerdict,
   StackUnimportableReason,
+  StackImportVerificationReason,
 } from '@/types/generated/bindings'
 
 export type StackTone = StatusTone
+
+export const STACK_IMPORT_VERIFICATION_REASON_LABELS = {
+  noRemote: 'No usable Git remote was found.',
+  noMatchingAccount: 'No connected provider account matches the Git remote.',
+  noMatchingRepository: 'The provider repository does not match the Git remote.',
+  noMatchingRequest: 'No pull request matched the imported branch and commit.',
+  ambiguous: 'Several pull requests matched this branch.',
+  providerUnavailable: 'The provider could not be reached or verified.',
+  rateLimited: 'The provider rate limit was reached.',
+  unauthorized: 'The provider account needs to be signed in again.',
+  forbidden: 'The provider account cannot access this repository.',
+  serverError: 'The provider returned a server error.',
+  notFound: 'The pull request or repository was not found.',
+} as const satisfies Record<StackImportVerificationReason, string>
 
 export const STACK_NODE_VERDICT_LABELS = {
   unchanged: 'Unchanged',
@@ -38,17 +54,35 @@ export const STACK_NODE_VERDICT_TONES = {
 export const STACK_RESOLUTION_TIER_LABELS = {
   cherryPick: 'Replayed',
   syntheticAnchor: 'Auto-resolved',
+  structural: 'Structurally merged',
 } as const satisfies Record<StackResolutionTier, string>
 
 export const STACK_RESOLUTION_TIER_TONES = {
   cherryPick: 'neutral',
   syntheticAnchor: 'passed',
+  structural: 'passed',
 } as const satisfies Record<StackResolutionTier, StackTone>
 
 export const STACK_RESOLUTION_TIER_EXPLAINERS = {
   cherryPick: 'GitVane replayed this branch commit by commit onto its new base.',
   syntheticAnchor: 'The parent was rewritten, so GitVane replayed this branch against the recovered content-equivalent commit instead of the graph merge base.',
+  structural: 'GitVane compared the parsed syntax tree on each side and merged this branch structurally instead of replaying a line-based diff.',
 } as const satisfies Record<StackResolutionTier, string>
+
+export const STACK_RESOLUTION_PROVENANCE_LABELS = {
+  automatic: 'Computed automatically',
+  humanApproved: 'Matches an approved resolution',
+} as const satisfies Record<StackResolutionProvenance, string>
+
+export const STACK_RESOLUTION_PROVENANCE_TONES = {
+  automatic: 'neutral',
+  humanApproved: 'passed',
+} as const satisfies Record<StackResolutionProvenance, StackTone>
+
+export const STACK_RESOLUTION_PROVENANCE_EXPLAINERS = {
+  automatic: 'GitVane computed this resolution itself, without reusing an earlier human decision.',
+  humanApproved: 'GitVane reused byte-identical content a human already approved for this exact conflict.',
+} as const satisfies Record<StackResolutionProvenance, string>
 
 export type StackJoinGate = 'open' | 'blocked'
 
@@ -397,6 +431,7 @@ export const STACK_COPY = {
   importPreviewUnimportable: (count: number) => `${count} branch${count === 1 ? '' : 'es'} cannot be imported`,
   importPreviewBindingHints: (count: number) => `${count} pull request binding${count === 1 ? '' : 's'} detected`,
   importPreviewBindingHint: (branch: string, changeRequestNumber: number) => `${branch} → #${changeRequestNumber}`,
+  importUnverifiedBindingHints: (count: number) => `${count} pull request hint${count === 1 ? '' : 's'} could not be verified and remain unbound.`,
   importPreviewMembershipChoice: 'This branch is already in a GitVane stack. Choose which membership to keep.',
   importPreviewFrozen: (count: number) => `${count} branch${count === 1 ? '' : 'es'} frozen by the foreign tool`,
   importConfirm: 'Import',

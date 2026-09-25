@@ -83,7 +83,6 @@ fn request() -> CredentialRequest {
             default_helper: false,
             username: false,
             ssh_agent: false,
-            ssh_key: false,
             user_pass_plaintext: true,
         },
         RemoteIntent::Push,

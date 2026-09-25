@@ -55,7 +55,7 @@ const OID_B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const BASE_TIMESTAMP: i64 = 1_700_000_000;
 const FIXTURE_TOKEN: &str = "fixture-token-never-live";
 const ACCOUNT_LOGIN: &str = "octocat";
-const EXPECTED_ERROR_VARIANT_COUNT: usize = 98;
+const EXPECTED_ERROR_VARIANT_COUNT: usize = 101;
 const TRANSPARENT_ERROR_VARIANT: &str = "Dispatch";
 const EXPECTED_GIT_FAILURE_CODE: &str = "git";
 const EXPECTED_LEASE_SETTLEMENT_FAILURE_CODE: &str = "lease_settlement";
@@ -1587,7 +1587,7 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
     ok_headers.insert(
         reqwest::header::HeaderName::from_static("link"),
         reqwest::header::HeaderValue::from_static(
-            "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=id&sort=asc>; rel=\"next\"",
+            "<https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc>; rel=\"next\"",
         ),
     );
     let replies = vec![
@@ -1631,7 +1631,7 @@ async fn a_rate_limited_refusal_still_leaves_the_refresh_resumable() {
     assert_eq!(state.status, PullRequestSyncStatus::Failed);
     assert_eq!(state.failure, Some(PullRequestSyncFailure::RateLimited));
     let expected_checkpoint =
-        "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=id&sort=asc";
+        "https://gitlab.com/api/v4/projects/42/merge_requests?page=2&per_page=100&state=all&order_by=created_at&sort=asc";
     assert_eq!(state.next_cursor.as_deref(), Some(expected_checkpoint));
 
     let resumed_state =

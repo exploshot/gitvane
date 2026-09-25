@@ -45,11 +45,34 @@ fn binding(number: u64) -> StackProviderBinding {
         provider: ProviderKind::GitHub,
         account_id: "account-1".into(),
         remote_repository_id: "repo-1".into(),
+        source_repository_id: None,
         change_request_number: number,
         last_seen_head_oid: "a".repeat(40),
         target_branch: "main".into(),
         state: ProviderRequestState::Open,
     }
+}
+
+#[test]
+fn source_repository_binding_accepts_legacy_payloads_and_serializes_fork_origin() {
+    let mut current = binding(11);
+    let legacy = serde_json::to_value(&current).expect("binding serialized");
+    let mut legacy_object = legacy.as_object().expect("binding object").clone();
+    assert_eq!(legacy_object.remove("sourceRepositoryId"), Some(Value::Null));
+    let restored: StackProviderBinding =
+        serde_json::from_value(Value::Object(legacy_object)).expect("legacy binding parsed");
+    assert_eq!(restored.source_repository_id, None);
+
+    current.source_repository_id = Some("fork-2".to_string());
+    let encoded = serde_json::to_value(&current).expect("fork binding serialized");
+    assert_eq!(encoded["sourceRepositoryId"], "fork-2");
+    assert_eq!(
+        serde_json::from_value::<StackProviderBinding>(encoded)
+            .expect("fork binding parsed")
+            .source_repository_id
+            .as_deref(),
+        Some("fork-2")
+    );
 }
 
 fn layer(number: u64) -> StackSubmissionLayer {
@@ -202,6 +225,7 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
                         "provider": "gitHub",
                         "accountId": "account-1",
                         "remoteRepositoryId": "repo-1",
+                        "sourceRepositoryId": null,
                         "changeRequestNumber": 11,
                         "lastSeenHeadOid": "a".repeat(40),
                         "targetBranch": "main",
@@ -215,6 +239,7 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
                         "provider": "gitHub",
                         "accountId": "account-1",
                         "remoteRepositoryId": "repo-1",
+                        "sourceRepositoryId": null,
                         "changeRequestNumber": 12,
                         "lastSeenHeadOid": "a".repeat(40),
                         "targetBranch": "main",
@@ -268,6 +293,7 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
                     "provider": "gitHub",
                     "accountId": "account-1",
                     "remoteRepositoryId": "repo-1",
+                    "sourceRepositoryId": null,
                     "changeRequestNumber": 11,
                     "lastSeenHeadOid": "a".repeat(40),
                     "targetBranch": "main",

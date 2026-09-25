@@ -6,7 +6,7 @@ use shared_errors::{
     ERROR_CODES,
 };
 
-const EXPECTED_ERROR_CODE_COUNT: usize = 98;
+const EXPECTED_ERROR_CODE_COUNT: usize = 101;
 const EXPECTED_CLASS_COUNT: usize = 8;
 
 #[test]
@@ -36,6 +36,15 @@ fn representative_variants_carry_their_code_and_class() {
         (
             Error::Conflict { path: PathBuf::from("a"), detail: "both".into() },
             "conflict",
+            ErrorClass::Conflict,
+        ),
+        (Error::MergeConflict { head_oid: "a".into() }, "merge_conflict", ErrorClass::Conflict),
+        (
+            Error::StackRestackConflict {
+                operation_id: "op".into(),
+                branches: vec!["branch".into()],
+            },
+            "stack_restack_conflict",
             ErrorClass::Conflict,
         ),
         (

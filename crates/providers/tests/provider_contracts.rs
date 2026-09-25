@@ -1159,6 +1159,56 @@ async fn unavailable_approval_endpoint_is_an_explicit_capability_outcome() {
     transport.assert_exhausted(1);
 }
 
+fn gitlab_ce_approval() -> Value {
+    serde_json::from_str(include_str!("fixtures/gitlab/approval_ce.json")).unwrap()
+}
+
+#[test]
+fn gitlab_ce_approval_omits_enterprise_requirement_count() {
+    let approval = gitlab::parse_approvals(&gitlab_ce_approval()).unwrap();
+    assert_eq!(approval.required, None);
+    assert_eq!(approval.granted, 1);
+    assert_eq!(approval.approvers, vec!["root".to_owned()]);
+    assert!(approval.approved);
+
+    let mut enterprise = gitlab_ce_approval();
+    enterprise["approvals_required"] = json!(2);
+    assert_eq!(gitlab::parse_approvals(&enterprise).unwrap().required, Some(2));
+    enterprise["approvals_required"] = json!("invalid");
+    assert!(gitlab::parse_approvals(&enterprise).is_err());
+}
+
+#[tokio::test]
+async fn gitlab_ce_approval_submission_confirms_without_enterprise_fields() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+    let mut approval = gitlab_ce_approval();
+    approval.as_object_mut().unwrap().remove("approved");
+    let transport = ScriptedTransport::new(vec![response(approval)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(matches!(
+        adapter.approve(&identity(&scope), 7, HEAD).await.unwrap(),
+        WriteOutcome::Confirmed(_)
+    ));
+    transport.assert_exhausted(1);
+    let requests = transport.requests.lock().unwrap();
+    assert_eq!(requests[0].method(), Method::POST);
+    assert_eq!(requests[0].url().path(), "/forge/api/v4/projects/42/merge_requests/7/approve");
+}
+
+#[tokio::test]
+async fn gitlab_approval_requires_the_authenticated_approver_in_response() {
+    let scope = account_scope(ProviderKind::GitLab, Deployment::SelfHosted, "1");
+    let mut approval = gitlab_ce_approval();
+    approval["approved_by"][0]["user"]["id"] = json!(2);
+    let transport = ScriptedTransport::new(vec![response(approval)]);
+    let adapter = GitlabAdapter::new(client(scope.clone(), transport.clone())).unwrap();
+    assert!(matches!(
+        adapter.approve(&identity(&scope), 7, HEAD).await.unwrap(),
+        WriteOutcome::Uncertain { .. }
+    ));
+    transport.assert_exhausted(1);
+}
+
 #[test]
 fn gitlab_discussions_preserve_diff_version_and_resolution() {
     let value = json!({"id":"discussion","notes":[note()]});

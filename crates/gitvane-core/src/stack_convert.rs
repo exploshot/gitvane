@@ -7,13 +7,15 @@ use shared_types::{
     StackImportRecord as DtoImportRecord, StackMergeBaseCollapse, StackNativeChainOverride,
     StackNode, StackNodeMergeBaseCollapse, StackOperation, StackOperationId, StackOperationKind,
     StackOperationState, StackOperationStep, StackPause, StackPauseReason, StackProvenance,
-    StackProviderBinding, StackResolutionTier, StackStepAction, StackStepState,
-    StackSyntheticAnchorVerdict,
+    StackProviderBinding, StackResolutionDetail, StackResolutionProvenance, StackResolutionTier,
+    StackStepAction, StackStepState, StackSyntheticAnchorVerdict,
 };
 
 const CHANGE_REQUEST_NUMBER_OUT_OF_RANGE: &str = "change request number does not fit its store";
 pub(crate) const STEP_ORDINAL_OUT_OF_RANGE: &str =
     "stack operation step ordinal does not fit its target type";
+const RESOLUTION_DETAIL_TIER_MISMATCH: &str =
+    "stack step resolution detail must accompany only the structural tier";
 const SCHEMA_VERSION_OUT_OF_RANGE: &str = "stack schema version does not fit u32";
 const SCHEMA_VERSION_EXCEEDS_STORE: &str = "stack schema version exceeds its stored i32 column";
 const IMPORTED_PROVENANCE_MISSING_RECORD: &str =
@@ -119,6 +121,7 @@ pub fn stack_resolution_tier_to_stored(
     match tier {
         StackResolutionTier::CherryPick => store::StoredStackResolutionTier::CherryPick,
         StackResolutionTier::SyntheticAnchor => store::StoredStackResolutionTier::SyntheticAnchor,
+        StackResolutionTier::Structural => store::StoredStackResolutionTier::Structural,
     }
 }
 
@@ -128,6 +131,39 @@ pub fn stored_stack_resolution_tier_to_dto(
     match tier {
         store::StoredStackResolutionTier::CherryPick => StackResolutionTier::CherryPick,
         store::StoredStackResolutionTier::SyntheticAnchor => StackResolutionTier::SyntheticAnchor,
+        store::StoredStackResolutionTier::Structural => StackResolutionTier::Structural,
+    }
+}
+
+pub fn stack_resolution_detail_to_stored(
+    detail: StackResolutionDetail,
+) -> store::StoredStackResolutionDetail {
+    store::StoredStackResolutionDetail {
+        engine_version: detail.engine_version,
+        provenance: match detail.provenance {
+            StackResolutionProvenance::Automatic => {
+                store::StoredStackResolutionProvenance::Automatic
+            }
+            StackResolutionProvenance::HumanApproved => {
+                store::StoredStackResolutionProvenance::HumanApproved
+            }
+        },
+    }
+}
+
+pub fn stored_stack_resolution_detail_to_dto(
+    detail: store::StoredStackResolutionDetail,
+) -> StackResolutionDetail {
+    StackResolutionDetail {
+        engine_version: detail.engine_version,
+        provenance: match detail.provenance {
+            store::StoredStackResolutionProvenance::Automatic => {
+                StackResolutionProvenance::Automatic
+            }
+            store::StoredStackResolutionProvenance::HumanApproved => {
+                StackResolutionProvenance::HumanApproved
+            }
+        },
     }
 }
 
@@ -254,6 +290,10 @@ pub fn stored_stack_step_action_to_dto(
 pub fn stack_operation_step_to_stored(
     step: &StackOperationStep,
 ) -> Result<store::StackOperationStepRecord> {
+    if !StackOperationStep::resolution_detail_matches_tier(step.resolution, step.resolution_detail)
+    {
+        return Err(Error::Validation { reason: RESOLUTION_DETAIL_TIER_MISMATCH.to_string() });
+    }
     let ordinal = i32::try_from(step.ordinal)
         .map_err(|_| Error::Validation { reason: STEP_ORDINAL_OUT_OF_RANGE.to_string() })?;
     Ok(store::StackOperationStepRecord {
@@ -262,19 +302,26 @@ pub fn stack_operation_step_to_stored(
         action: stack_step_action_to_stored(&step.action)?,
         state: stack_step_state_to_stored(step.state),
         resolution: step.resolution.map(stack_resolution_tier_to_stored),
+        resolution_detail: step.resolution_detail.map(stack_resolution_detail_to_stored),
     })
 }
 
 pub fn stored_stack_operation_step_to_dto(
     step: store::StackOperationStepRecord,
 ) -> Result<StackOperationStep> {
+    let resolution = step.resolution.map(stored_stack_resolution_tier_to_dto);
+    let resolution_detail = step.resolution_detail.map(stored_stack_resolution_detail_to_dto);
+    if !StackOperationStep::resolution_detail_matches_tier(resolution, resolution_detail) {
+        return Err(Error::Validation { reason: RESOLUTION_DETAIL_TIER_MISMATCH.to_string() });
+    }
     Ok(StackOperationStep {
         ordinal: u32::try_from(step.ordinal)
             .map_err(|_| Error::Validation { reason: STEP_ORDINAL_OUT_OF_RANGE.to_string() })?,
         branch_name: step.branch_name,
         action: stored_stack_step_action_to_dto(step.action)?,
         state: stored_stack_step_state_to_dto(step.state),
-        resolution: step.resolution.map(stored_stack_resolution_tier_to_dto),
+        resolution,
+        resolution_detail,
     })
 }
 
@@ -481,6 +528,7 @@ fn stored_provider_binding_to_dto(
         provider: stored_provider_kind_to_dto(details.provider),
         account_id: details.account_id,
         remote_repository_id: details.remote_repository_id,
+        source_repository_id: details.source_repository_id,
         change_request_number: change_request_number_to_dto(details.change_request_number)?,
         last_seen_head_oid: details.last_seen_head_oid.as_str().to_string(),
         target_branch: details.target_branch,
@@ -564,6 +612,7 @@ fn provider_binding_to_stored(
         provider: provider_kind_to_stored(binding.provider),
         account_id: binding.account_id.clone(),
         remote_repository_id: binding.remote_repository_id.clone(),
+        source_repository_id: binding.source_repository_id.clone(),
         change_request_number: change_request_number_to_stored(binding.change_request_number)?,
         last_seen_head_oid: store::CommitOid::parse(&binding.last_seen_head_oid)?,
         target_branch: binding.target_branch.clone(),

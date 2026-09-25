@@ -17,6 +17,7 @@ pub mod review_repository;
 pub mod saved_pr_view;
 pub mod stack;
 pub mod stash;
+pub mod structural_identity;
 pub mod submodule;
 pub mod subtree;
 
@@ -35,6 +36,7 @@ pub use review_repository::{ReviewRepositoryBudget, ReviewRepositoryRejection};
 pub use saved_pr_view::SavedPrViewRejection;
 pub use stack::StackRejection;
 pub use stash::StashMutationRefusal;
+pub use structural_identity::StructuralIdentityRejection;
 pub use submodule::{SubmoduleRemovalRefusal, SubmoduleUrlRefusal};
 pub use subtree::{SubtreeMutationRefusal, SubtreeTrailerRejection};
 
@@ -143,6 +145,14 @@ pub enum Error {
 
     #[error("rebase conflict while applying {commit_oid} in {sequencer_path:?}: {paths:?}")]
     RebaseConflict { commit_oid: String, paths: Vec<String>, sequencer_path: PathBuf },
+
+    #[error(
+        "merge paused on conflicts at HEAD {head_oid}; resolve conflicts and continue or abort"
+    )]
+    MergeConflict { head_oid: String },
+
+    #[error("stack restack {operation_id} paused on conflicts in branches {branches:?}")]
+    StackRestackConflict { operation_id: String, branches: Vec<String> },
 
     #[error("conflict resolution failed for {path}: {detail}")]
     Conflict { path: PathBuf, detail: String },
@@ -358,6 +368,9 @@ pub enum Error {
 
     #[error("stack rejected: {reason}")]
     Stack { reason: StackRejection },
+
+    #[error("structural region identity rejected: {reason}")]
+    StructuralIdentity { reason: StructuralIdentityRejection },
 
     #[error(
         "checkout refresh failed for branch '{branch}' at '{path}' after refreshing {completed_paths:?}; later checkouts {untouched_paths:?} were untouched; failed checkout may have changed: {source}"

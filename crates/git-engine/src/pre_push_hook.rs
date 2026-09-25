@@ -20,7 +20,7 @@ const ADVICE_KEY: &str = "advice.ignoredHook";
 const HOOK_NAME: &str = "pre-push";
 const DEFAULT_HOOK_DIRECTORY: &str = "hooks";
 const OP_CONFIG: &str = "read_pre_push_hook_config";
-const FAILED: &str = "configured pre-push hook refused or could not run";
+pub(crate) const FAILED: &str = "configured pre-push hook refused or could not run";
 const DELETE_REF: &str = "(delete)";
 const ABSENT_OBJECT_DIGIT: &str = "0";
 const FIELD_SEPARATOR: &str = " ";
@@ -115,7 +115,7 @@ pub(crate) fn run(
     Ok(None)
 }
 
-fn ignored_hook(repo: &Repository, hook: &Path) -> Result<Option<PushWarning>, Error> {
+pub(crate) fn ignored_hook(repo: &Repository, hook: &Path) -> Result<Option<PushWarning>, Error> {
     let config = repo.config().map_err(|error| git_err(OP_CONFIG, error))?;
     let enabled = match config.get_bool(ADVICE_KEY) {
         Ok(enabled) => enabled,

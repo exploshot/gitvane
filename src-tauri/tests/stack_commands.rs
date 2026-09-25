@@ -15,11 +15,11 @@ use rusqlite::{params, Connection};
 use shared_types::provider::{ProviderKind, ProviderRequestState};
 use shared_types::{
     ForeignStackTool, JobCancelRequest, JobCancellationPoint, JobCancellationReason, JobId,
-    JobPhase, Stack, StackEdge, StackId, StackMembershipChoice, StackMembershipKeep,
-    StackMergeDetection, StackMergeKind, StackMergeProviderHint, StackNodeOutcome,
-    StackNodePreviewVerdict, StackOperationState, StackPauseReason, StackProvenance,
-    StackProviderBinding, StackRestorePointRefusal, StackRestorePointStatus,
-    StackSyntheticAnchorVerdict,
+    JobPhase, Stack, StackEdge, StackId, StackImportVerificationIssue,
+    StackImportVerificationReason, StackMembershipChoice, StackMembershipKeep, StackMergeDetection,
+    StackMergeKind, StackMergeProviderHint, StackNodeOutcome, StackNodePreviewVerdict,
+    StackOperationState, StackPauseReason, StackProvenance, StackProviderBinding,
+    StackRestorePointRefusal, StackRestorePointStatus, StackSyntheticAnchorVerdict,
 };
 
 const TEST_IDENTITY: &str = "ngg-374-test-identity";
@@ -47,6 +47,7 @@ const JOIN_SECONDARY_EDGE_COUNT: usize = 1;
 const JOIN_STACK_NODE_COUNT: usize = 3;
 const CANCEL_AT_BOUNDARY: u32 = 2;
 const GH_STACK_METADATA_FILE: &str = "gh-stack";
+const IMPORT_HINT_REQUEST_NUMBER: u64 = 17;
 const GIT_DIRECTORY: &str = ".git";
 const IMPORT_SCHEMA_VERSION: u64 = 1;
 const EXISTING_IMPORT_STACK_ID: &str = "ngg-411-existing-stack";
@@ -1230,6 +1231,10 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
             tool,
             preview.clone(),
             vec![stale],
+            gitvane_core::stack_import_binding::ImportProviderObservations {
+                observations: Vec::new(),
+                issues: Vec::new(),
+            },
         )
         .await
         .unwrap_err();
@@ -1253,6 +1258,10 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
             tool,
             preview.clone(),
             vec![keep_existing],
+            gitvane_core::stack_import_binding::ImportProviderObservations {
+                observations: Vec::new(),
+                issues: Vec::new(),
+            },
         )
         .await
         .unwrap();
@@ -1284,6 +1293,67 @@ async fn typed_ipc_confirms_every_supported_foreign_import_without_changing_meta
     assert_eq!(confirmed.len(), IMPORT_TOOL_COUNT);
     assert_eq!(confirmed_tools.len(), IMPORT_TOOL_COUNT);
     assert_eq!(confirmed_tools, ["GitButler", "Graphite", "gh-stack"].into_iter().collect());
+}
+
+#[tokio::test]
+async fn provider_failures_reach_import_outcome_verification_issues() {
+    let cases = [
+        StackImportVerificationReason::RateLimited,
+        StackImportVerificationReason::Unauthorized,
+        StackImportVerificationReason::NotFound,
+    ];
+    assert!(!cases.is_empty());
+    for reason in cases {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path();
+        build_linear_two_node_stack(path);
+        enroll(path);
+        let document = serde_json::json!({
+            "schemaVersion": IMPORT_SCHEMA_VERSION,
+            "stacks": [{
+                "trunk": { "branch": TRUNK_BRANCH },
+                "branches": [
+                    { "branch": BRANCH_A, "pullRequest": { "number": IMPORT_HINT_REQUEST_NUMBER } },
+                    { "branch": BRANCH_B },
+                ],
+            }],
+        });
+        let metadata = git_directory(path).join(GH_STACK_METADATA_FILE);
+        std::fs::write(metadata, serde_json::to_vec(&document).unwrap()).unwrap();
+        let repo_path = path.to_str().unwrap().to_string();
+        let store_directory = tempfile::tempdir().unwrap();
+        let store = sql_store_fixture(store_directory.path()).await;
+        let preview = ngg::stack_commands::preview_stack_import_impl(
+            store.clone(),
+            repo_path.clone(),
+            ForeignStackTool::GhStack,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(preview.binding_hints.len(), 1);
+        let hint = preview.binding_hints[0].clone();
+        assert_eq!(hint.branch_name, BRANCH_A);
+        assert_eq!(hint.change_request_number, IMPORT_HINT_REQUEST_NUMBER);
+        let outcome = ngg::stack_commands::confirm_stack_import_impl(
+            store,
+            repo_path,
+            ForeignStackTool::GhStack,
+            preview,
+            Vec::new(),
+            gitvane_core::stack_import_binding::ImportProviderObservations {
+                observations: Vec::new(),
+                issues: vec![StackImportVerificationIssue { hint: hint.clone(), reason }],
+            },
+        )
+        .await
+        .unwrap();
+        assert!(!outcome.imported_stacks.is_empty());
+        assert_eq!(
+            outcome.verification_issues,
+            vec![StackImportVerificationIssue { hint, reason }]
+        );
+    }
 }
 
 #[tokio::test]
@@ -1394,6 +1464,7 @@ async fn get_stack_provider_projection_projects_the_stack_and_rejects_a_reposito
             provider: ProviderKind::GitHub,
             account_id: "account-1".to_string(),
             remote_repository_id: "remote-1".to_string(),
+            source_repository_id: None,
             change_request_number,
             last_seen_head_oid: entry.tip_oid.clone(),
             target_branch: TRUNK_BRANCH.to_string(),

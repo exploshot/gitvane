@@ -1498,8 +1498,8 @@ fn persist_rebase_result(
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(rebase_error(REBASE_CHECKOUT_STEP, error.to_string())),
         }
-        let mut checkout = git2::build::CheckoutBuilder::new();
         let mut conflicting_paths = Vec::new();
+        let mut checkout = git2::build::CheckoutBuilder::new();
         checkout.safe().notify_on(git2::CheckoutNotificationType::CONFLICT);
         if session.publication_only {
             checkout.overwrite_ignored(false);

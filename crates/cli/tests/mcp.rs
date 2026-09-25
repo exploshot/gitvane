@@ -1,7 +1,7 @@
 mod common;
 
 use clap::CommandFactory;
-use common::{assert_failure, close_and_wait, json_in, spawn_take};
+use common::{assert_failure, assert_success, close_and_wait, json_in, spawn_take};
 use gitvane_cli::{
     mcp::{MAX_ARGUMENTS, MAX_LINE_BYTES},
     Cli,
@@ -243,15 +243,15 @@ fn tools_list_includes_lease_take() {
 
 // NGG-598
 #[test]
-fn mcp_lease_take_hands_off_the_lease_to_the_trailing_command_then_releases_it() {
+fn mcp_lease_take_runs_the_trailing_gv_subcommand_in_process_then_releases_it() {
     let fixture = common::repository();
     let mut server = Server::start(&fixture.path);
-    let marker = fixture.temp.path().join("mcp-lease-marker");
+    let (_, expected) = json_in(&fixture.path, ["status"]);
     let reply = server.send(&json!({
         "jsonrpc": "2.0", "id": 21, "method": "tools/call",
         "params": {"name": "lease.take", "arguments": {"argv": [
             "--owner", "marc", "--task", "ngg-598",
-            "--", "touch", marker.to_str().unwrap()
+            "--", "status", "--repo", fixture.path.to_str().unwrap(), "--json"
         ]}}
     }));
     assert_eq!(reply["result"]["isError"], false, "{reply}");
@@ -259,7 +259,56 @@ fn mcp_lease_take_hands_off_the_lease_to_the_trailing_command_then_releases_it()
     assert_success(envelope, "lease.release", "lease");
     assert_eq!(envelope["result"]["data"]["owner"], "marc");
     assert_eq!(envelope["result"]["data"]["state"], "released");
-    assert!(marker.exists(), "trailing command did not run under the handed-off lease");
+    let command_output = &envelope["result"]["data"]["commandOutput"];
+    assert_eq!(command_output["exitCode"], 0, "{command_output}");
+    let stdout: Value =
+        serde_json::from_str(command_output["stdout"].as_str().unwrap().trim()).unwrap();
+    assert_eq!(stdout, expected, "trailing command output missing from the mcp result");
+    let followup = server.send(&json!({"jsonrpc": "2.0", "id": 23, "method": "tools/list"}));
+    assert!(
+        followup["result"]["tools"].as_array().unwrap().len() > 0,
+        "json-rpc stream desynchronised after lease.take: {followup}"
+    );
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_refuses_a_non_gv_first_word() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 24, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {"argv": [
+            "--owner", "marc", "--task", "ngg-598",
+            "--", "sh", "-c", "echo hi"
+        ]}}
+    }));
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    let leases = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
+}
+
+// NGG-598
+#[test]
+fn mcp_lease_take_refuses_mcp_as_the_first_word() {
+    let fixture = common::repository();
+    let mut server = Server::start(&fixture.path);
+    let reply = server.send(&json!({
+        "jsonrpc": "2.0", "id": 25, "method": "tools/call",
+        "params": {"name": "lease.take", "arguments": {"argv": [
+            "--owner", "marc", "--task", "ngg-598",
+            "--", "mcp"
+        ]}}
+    }));
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    assert_failure(&reply["result"]["structuredContent"], "validation", "invalid_input");
+    let (list_exit, listed) = json_in(&fixture.path, ["lease", "list"]);
+    assert_eq!(list_exit, 0, "{listed}");
+    let leases = listed["result"]["data"].as_array().unwrap();
+    assert_eq!(leases.len(), 0, "refused take must not have acquired a lease: {leases:?}");
 }
 
 // NGG-598

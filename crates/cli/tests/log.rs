@@ -241,6 +241,7 @@ async fn cursor_pagination_produces_disjoint_pages_covering_the_full_history() {
         remote: None,
         grant: None,
         interactive_credentials: false,
+        mcp_invocation: false,
     };
     let target = Target::open(&global).await.unwrap();
 

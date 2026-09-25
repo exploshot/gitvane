@@ -519,7 +519,7 @@ fn unregistered_durable_session_is_discovered_and_registered() {
 }
 
 #[test]
-fn markerless_unjournaled_sequencer_is_reported_cleaned_and_does_not_block_start() {
+fn markerless_unjournaled_sequencer_is_reported_preserved_and_does_not_block_start() {
     let fixture = Fixture::new();
     let root = fixture.repository.path().join(SEQUENCER_ROOT);
     let incomplete = root.join("ngg-rebase-sequencer-interrupted");
@@ -554,8 +554,145 @@ fn markerless_unjournaled_sequencer_is_reported_cleaned_and_does_not_block_start
         edit_commit_oid: fixture.plan.head_oid.clone(),
         next_step_index: 0,
     };
-    git_engine::cleanup_rebase_session(fixture.path(), incomplete_pause).unwrap();
-    assert!(!incomplete.exists());
+    let refused = git_engine::cleanup_rebase_session(fixture.path(), incomplete_pause).unwrap_err();
+    let shared_errors::Error::Rebase { detail, .. } = &refused else {
+        panic!("unowned sequencer cleanup must be a rebase error, got {refused:?}");
+    };
+    assert!(detail.contains(incomplete.to_str().unwrap()), "refusal must name the path: {detail}");
+    assert!(incomplete.join(".git").is_dir());
+    assert_eq!(recovery_entries(fixture.path()).len(), 2);
+    assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
+    assert_eq!(
+        git_engine::abort_rebase(fixture.path(), pause).unwrap().phase,
+        RebaseRecoveryPhase::Aborted
+    );
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MarkerDamage {
+    WrongContent,
+    WrongLength,
+    GitDirectoryFile,
+}
+
+impl MarkerDamage {
+    const ALL: [Self; 3] = [Self::WrongContent, Self::WrongLength, Self::GitDirectoryFile];
+
+    fn apply(self, sequencer: &Path) {
+        match self {
+            Self::WrongContent => {
+                let marker = sequencer.join(SEQUENCER_MARKER);
+                let length = fs::read(&marker).unwrap().len();
+                fs::write(&marker, vec![b'x'; length]).unwrap();
+            }
+            Self::WrongLength => fs::write(sequencer.join(SEQUENCER_MARKER), b"broken").unwrap(),
+            Self::GitDirectoryFile => {
+                fs::remove_dir_all(sequencer.join(".git")).unwrap();
+                fs::write(sequencer.join(".git"), b"gitdir: /elsewhere\n").unwrap();
+            }
+        }
+    }
+}
+
+fn rebase_is_blocked(fixture: &Fixture) -> bool {
+    matches!(
+        git_engine::build_rebase_plan(
+            fixture.path(),
+            &fixture.plan.upstream_oid,
+            &fixture.plan.head_oid
+        ),
+        Err(shared_errors::Error::RebaseInProgress)
+    )
+}
+
+#[test]
+fn registered_markerless_sequencer_is_reported_cleaned_and_does_not_block_start() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let sequencer = PathBuf::from(&pause.sequencer_path);
+    assert_eq!(journal_files(&fixture).len(), 1);
+    fs::remove_file(sequencer.join(SEQUENCER_MARKER)).unwrap();
+    let unavailable = unavailable_recoveries(fixture.path());
+    assert_eq!(unavailable.len(), 1);
+    assert_eq!(
+        unavailable[0].reason,
+        shared_types::RebaseRecoveryUnavailableReason::AbandonedIncomplete
+    );
+    assert_eq!(unavailable[0].sequencer_path, pause.sequencer_path);
+    assert!(!unavailable[0].registration_path.is_empty());
+    assert!(available_recoveries(fixture.path()).unwrap().is_empty());
+    assert!(!rebase_is_blocked(&fixture));
+    git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+    assert!(!sequencer.exists());
+    assert!(journal_files(&fixture).is_empty());
+    assert!(recovery_entries(fixture.path()).is_empty());
+}
+
+#[test]
+fn registered_sequencer_with_damaged_marker_blocks_until_cleanup() {
+    for damage in MarkerDamage::ALL {
+        let fixture = Fixture::new();
+        let pause = fixture.pause();
+        let before = fixture.snapshot();
+        let sequencer = PathBuf::from(&pause.sequencer_path);
+        assert_eq!(journal_files(&fixture).len(), 1, "{damage:?}");
+        damage.apply(&sequencer);
+        let unavailable = unavailable_recoveries(fixture.path());
+        assert_eq!(unavailable.len(), 1, "{damage:?}");
+        assert_eq!(
+            unavailable[0].reason,
+            shared_types::RebaseRecoveryUnavailableReason::SequencerDamaged,
+            "{damage:?}"
+        );
+        assert_eq!(unavailable[0].sequencer_path, pause.sequencer_path, "{damage:?}");
+        assert!(!unavailable[0].registration_path.is_empty(), "{damage:?}");
+        assert!(rebase_is_blocked(&fixture), "{damage:?}");
+        assert!(git_engine::continue_rebase_plan(fixture.path(), pause.clone()).is_err());
+        git_engine::cleanup_rebase_session(fixture.path(), pause).unwrap();
+        assert!(!sequencer.exists(), "{damage:?}");
+        assert!(journal_files(&fixture).is_empty(), "{damage:?}");
+        assert!(recovery_entries(fixture.path()).is_empty(), "{damage:?}");
+        assert_eq!(fixture.snapshot(), before, "{damage:?}");
+        assert!(!rebase_is_blocked(&fixture), "{damage:?}");
+        let resumed = fixture.pause();
+        assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1, "{damage:?}");
+        assert_eq!(
+            git_engine::abort_rebase(fixture.path(), resumed).unwrap().phase,
+            RebaseRecoveryPhase::Aborted
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn registered_sequencer_replaced_by_symlink_is_refused_by_name_without_mutation() {
+    let fixture = Fixture::new();
+    let pause = fixture.pause();
+    let original = PathBuf::from(&pause.sequencer_path);
+    let moved = original.with_file_name("relocated-session");
+    fs::rename(&original, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &original).unwrap();
+    let journal = journal_files(&fixture);
+    assert_eq!(journal.len(), 1);
+    let registration = fs::read(&journal[0]).unwrap();
+    let state = fs::read(moved.join(SESSION)).unwrap();
+    let unavailable = unavailable_recoveries(fixture.path());
+    assert_eq!(unavailable.len(), 1);
+    assert_eq!(
+        unavailable[0].reason,
+        shared_types::RebaseRecoveryUnavailableReason::SequencerDamaged
+    );
+    let refused = git_engine::cleanup_rebase_session(fixture.path(), pause.clone()).unwrap_err();
+    let shared_errors::Error::Rebase { detail, .. } = &refused else {
+        panic!("symlinked sequencer cleanup must be a rebase error, got {refused:?}");
+    };
+    assert!(detail.contains(&pause.sequencer_path), "refusal must name the path: {detail}");
+    assert!(fs::symlink_metadata(&original).unwrap().file_type().is_symlink());
+    assert_eq!(fs::read(moved.join(SESSION)).unwrap(), state);
+    assert_eq!(journal_files(&fixture), journal);
+    assert_eq!(fs::read(&journal[0]).unwrap(), registration);
+    fs::remove_file(&original).unwrap();
+    fs::rename(&moved, &original).unwrap();
     assert_eq!(available_recoveries(fixture.path()).unwrap().len(), 1);
     assert_eq!(
         git_engine::abort_rebase(fixture.path(), pause).unwrap().phase,

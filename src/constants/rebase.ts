@@ -12,6 +12,7 @@ export const REBASE_RECOVERY_UNAVAILABLE_REASONS = {
   registrationInvalid: 'Journal entry is invalid', sessionUnreadable: 'Session files cannot be read',
   sessionForeign: 'Session belongs to another repository',
   sessionNotPaused: 'Session is not in a resumable pause',
+  sequencerDamaged: 'Sequencer marker is damaged',
 } as const satisfies Record<RebaseRecoveryUnavailableReason, string>
 
 export const REBASE_ACTION_LABELS = {

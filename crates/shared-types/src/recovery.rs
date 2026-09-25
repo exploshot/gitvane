@@ -8,6 +8,7 @@ pub enum RebaseRecoveryUnavailableReason {
     SessionUnreadable,
     SessionForeign,
     SessionNotPaused,
+    SequencerDamaged,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]

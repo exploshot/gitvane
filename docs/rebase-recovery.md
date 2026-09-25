@@ -3,9 +3,16 @@
 GitVane registers retained sequencers under the repository's Git directory. A
 sequencer in that directory without a journal entry appears in the recovery
 list without changing the repository. Starting a rebase registers marked
-sequencers. A directory without a marker appears as `AbandonedIncomplete`;
-it does not block new rebases and can be removed with
-`cleanup_rebase_session` using its listed sequencer path.
+sequencers. A new sequencer is registered in the journal before it is
+populated, so the journal entry proves GitVane created the directory.
+
+A directory without a marker appears as `AbandonedIncomplete` and does not
+block new rebases. A directory whose marker is damaged appears as
+`SequencerDamaged` and blocks new rebases until it is removed. When the listing
+shows a registration path, `cleanup_rebase_session` with the listed sequencer
+path removes the directory and its registration. When the registration path
+is empty, GitVane cannot prove it created the directory: cleanup refuses and
+names the path. Back up that directory and remove it by hand.
 
 If the list reports `SessionUnreadable`, the sequencer state file is damaged.
 Keep a copy of the listed sequencer directory and registration file before

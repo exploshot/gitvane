@@ -42,7 +42,7 @@ const DIFF_ABOUT: &str = "Show a diff";
 const DIFF_STAGED_HELP: &str = "Diff the index against HEAD";
 const DIFF_COMMIT_HELP: &str = "Diff the working tree against this commit";
 const DIFF_RANGE_HELP: &str = "Diff OLD..NEW commits";
-const DIFF_STAT_HELP: &str = "Show line counts for a whole range or 1 to 32 explicit paths";
+const DIFF_STAT_HELP: &str = "Show line counts for the selected changes or paths";
 const DIFF_NAME_ONLY_HELP: &str = "Show only the changed paths";
 const DIFF_PATH_HELP: &str = "Limit the diff to this path relative to the current directory";
 const DIFF_HUNKS_HELP: &str = "List addressable hunks and their ids";
@@ -122,7 +122,9 @@ pub enum Command {
     Graph,
     #[command(about = DIFF_ABOUT)]
     Diff {
-        #[arg(long, help = DIFF_STAGED_HELP, conflicts_with_all = ["commit", "range"])]
+        #[arg(skip)]
+        literal_first_path: bool,
+        #[arg(long, visible_alias = "cached", help = DIFF_STAGED_HELP, conflicts_with_all = ["commit", "range"])]
         staged: bool,
         #[arg(
             long,
@@ -302,8 +304,18 @@ async fn dispatch(
         Command::Diff { staged, commit, range, hunks: true, paths, .. } => {
             diff::hunks(target, staged, commit, range, paths).await
         }
-        Command::Diff { staged, commit, range, stat, name_only, hunks: false, paths } => {
-            diff::run(target, staged, commit, range, stat, name_only, paths).await
+        Command::Diff {
+            staged,
+            commit,
+            range,
+            stat,
+            name_only,
+            hunks: false,
+            paths,
+            literal_first_path,
+        } => {
+            diff::run(target, staged, commit, range, stat, name_only, paths, literal_first_path)
+                .await
         }
         Command::Remote { command } => remote::run(command, target).await,
         Command::Branch { command } => branch::run(command, target).await,

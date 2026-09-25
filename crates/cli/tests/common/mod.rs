@@ -72,9 +72,9 @@ where
     S: AsRef<OsStr>,
 {
     Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(arguments)
         .arg("--repo")
         .arg(repository)
+        .args(arguments)
         .output()
         .unwrap()
 }
@@ -85,10 +85,10 @@ where
     S: AsRef<OsStr>,
 {
     let output = Command::new(env!("CARGO_BIN_EXE_gv"))
-        .args(arguments)
         .arg("--repo")
         .arg(repository)
         .arg("--json")
+        .args(arguments)
         .output()
         .unwrap();
     assert!(output.stderr.is_empty(), "{}", String::from_utf8_lossy(&output.stderr));

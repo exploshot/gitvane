@@ -552,9 +552,11 @@ fn every_ngg_109_dto_round_trips_with_camel_case_fields() {
             path: "source.rs".into(),
             additions: 12,
             deletions: 3,
-            binary: false
+            binary: false,
+            old_bytes: 100,
+            new_bytes: 120,
         },
-        ["additions", "binary", "deletions", "kind", "path"]
+        ["additions", "binary", "deletions", "kind", "newBytes", "oldBytes", "path"]
     );
     check!(
         DiffFileStats,

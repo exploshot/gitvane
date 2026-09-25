@@ -189,21 +189,24 @@ async fn call(
     }
     argv.extend(call.name.split('.').map(OsString::from));
     argv.extend(call.arguments.argv.into_iter().map(OsString::from));
-    let (reply, is_error) = match Cli::try_parse_from(argv) {
+    let (reply, is_error) = match Cli::try_parse_from(&argv) {
         Ok(cli) if overrides_global(&cli.global, global) => {
             let failure = Failure::Local(Error::Validation { reason: GLOBAL_OVERRIDE.to_owned() });
             (Reply::failure(&failure), true)
         }
-        Ok(cli) => match commands::run_with_placement(
-            cli.command,
-            &cli.global,
-            git_engine::WorktreePlacement::ContainedInRepository,
-        )
-        .await
-        {
-            Ok(output) => (Reply::success(&output), false),
-            Err(failure) => (Reply::failure(&failure), true),
-        },
+        Ok(mut cli) => {
+            cli.preserve_diff_path_separator(&argv);
+            match commands::run_with_placement(
+                cli.command,
+                &cli.global,
+                git_engine::WorktreePlacement::ContainedInRepository,
+            )
+            .await
+            {
+                Ok(output) => (Reply::success(&output), false),
+                Err(failure) => (Reply::failure(&failure), true),
+            }
+        }
         Err(error) => {
             let failure =
                 Failure::Local(Error::Validation { reason: format!("{INVALID_COMMAND}: {error}") });

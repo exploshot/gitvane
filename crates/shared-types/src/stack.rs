@@ -184,6 +184,29 @@ pub struct StackImportBindingHint {
     pub change_request_number: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub enum StackImportVerificationReason {
+    NoRemote,
+    NoMatchingAccount,
+    NoMatchingRepository,
+    NoMatchingRequest,
+    Ambiguous,
+    ProviderUnavailable,
+    RateLimited,
+    Unauthorized,
+    Forbidden,
+    ServerError,
+    NotFound,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct StackImportVerificationIssue {
+    pub hint: StackImportBindingHint,
+    pub reason: StackImportVerificationReason,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct StackImportPreview {
@@ -202,6 +225,7 @@ pub struct StackImportOutcome {
     pub imported_stacks: Vec<Stack>,
     pub rewritten_stacks: Vec<Stack>,
     pub removed_stack_ids: Vec<StackId>,
+    pub verification_issues: Vec<StackImportVerificationIssue>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]

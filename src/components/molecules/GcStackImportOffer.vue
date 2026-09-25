@@ -8,6 +8,7 @@ import {
   STACK_COPY,
   STACK_MEMBERSHIP_KEEP_LABELS,
   STACK_MEMBERSHIP_KEEP_OPTIONS,
+  STACK_IMPORT_VERIFICATION_REASON_LABELS,
   STACK_UNIMPORTABLE_REASON_LABELS,
 } from '@/constants/stacks'
 import { stackRefusalMessage, useStacksStore } from '@/stores/stacks'
@@ -74,7 +75,18 @@ function dismissHandoff(): void {
 
 <template>
   <div v-if="state?.showHandoffNotice === true" role="status" data-ui="stacks.import-handoff" class="flex items-center gap-gc-8 border-b border-bd bg-passed px-gc-12 py-gc-8">
-    <p class="min-w-0 flex-1 text-gc-12_5 text-tx">{{ STACK_COPY.importHandoff(state.handoffTool !== null ? FOREIGN_STACK_TOOL_LABELS[state.handoffTool] : '') }}</p>
+    <div class="min-w-0 flex-1 text-gc-12_5 text-tx">
+      <p>{{ STACK_COPY.importHandoff(state.handoffTool !== null ? FOREIGN_STACK_TOOL_LABELS[state.handoffTool] : '') }}</p>
+      <p v-if="state.unverifiedImportHintCount > 0" data-stack-import-unverified-hints>
+        {{ STACK_COPY.importUnverifiedBindingHints(state.unverifiedImportHintCount) }}
+      </p>
+      <ul v-if="state.verificationIssues.length > 0" data-stack-import-verification-issues>
+        <li v-for="issue in state.verificationIssues" :key="`${issue.hint.branchName}:${issue.hint.changeRequestNumber}`">
+          {{ STACK_COPY.importPreviewBindingHint(issue.hint.branchName, issue.hint.changeRequestNumber) }}:
+          {{ STACK_IMPORT_VERIFICATION_REASON_LABELS[issue.reason] }}
+        </li>
+      </ul>
+    </div>
     <GcButton data-stack-dismiss-handoff @click="dismissHandoff">{{ STACK_COPY.importOfferDismiss }}</GcButton>
   </div>
 

@@ -371,6 +371,7 @@ export function stackImportOutcomeFixture(preview: StackImportPreview): StackImp
     record: { snapshot: preview.snapshot, importedAtUnixMs: STACK_IMPORTED_AT_UNIX_MS },
     importedStacks: [...preview.stacks],
     rewrittenStacks: [],
+    verificationIssues: preview.bindingHints.map((hint) => ({ hint, reason: 'noMatchingRequest' })),
     removedStackIds: [],
   }
 }

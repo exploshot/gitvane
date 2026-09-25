@@ -13,7 +13,12 @@ use shared_types::{
     StackReconciliation, StackRestorePoint, StackRestorePointRefusal, StackRestorePointStatus,
 };
 
+use crate::stack_import_binding::{bind_import_hints, ImportProviderObservations};
 use crate::stack_journal::{block_on, SqlStackOperationJournal};
+
+pub type StackImportPlan = git_engine::StackImportPlan;
+pub(crate) const STACK_IMPORT_MAX_PULL_REQUESTS: usize =
+    git_engine::FOREIGN_STACK_MAX_PULL_REQUESTS;
 
 pub struct StackServices {
     pub stack_import_record_for: fn(&Stack) -> Option<store::StackImportRecord>,
@@ -791,6 +796,7 @@ pub fn confirm_stack_import_impl(
     tool: ForeignStackTool,
     preview: StackImportPreview,
     choices: Vec<StackMembershipChoice>,
+    provider_observations: ImportProviderObservations,
 ) -> shared_errors::Result<StackImportOutcome> {
     let StackExecutionScope { services, store, canonical } = scope;
     let workspace = restack_workspace(&canonical)?;
@@ -801,13 +807,35 @@ pub fn confirm_stack_import_impl(
         repository_identity: &workspace.repository_identity,
     };
     let imported_at = now_unix_ms()?;
-    let plan = git_engine::confirm_foreign_stack_import(
+    let mut plan = git_engine::confirm_foreign_stack_import(
         &request,
         &existing_stacks,
         &preview,
         &choices,
         imported_at,
     )?;
+    let binding_issues =
+        bind_import_hints(&mut plan, &preview.binding_hints, &provider_observations.observations);
+    let verification_issues = binding_issues
+        .into_iter()
+        .map(|issue| {
+            if issue.reason == shared_types::StackImportVerificationReason::NoMatchingRequest {
+                match provider_observations
+                    .issues
+                    .iter()
+                    .find(|provider_issue| provider_issue.hint == issue.hint)
+                {
+                    Some(provider_issue) => provider_issue.clone(),
+                    None => issue,
+                }
+            } else {
+                issue
+            }
+        })
+        .collect::<Vec<_>>();
+    for stack in &plan.imported_stacks {
+        validated_stack(&workspace.repo_path, stack)?;
+    }
     let application = stack_import_application(
         services,
         &store,
@@ -823,6 +851,7 @@ pub fn confirm_stack_import_impl(
         imported_stacks: plan.imported_stacks,
         rewritten_stacks: plan.rewritten_existing_stacks,
         removed_stack_ids: plan.emptied_existing_stack_ids,
+        verification_issues,
     })
 }
 

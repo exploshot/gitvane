@@ -10,9 +10,24 @@ import type {
   StackResolutionTier,
   StackSyntheticAnchorVerdict,
   StackUnimportableReason,
+  StackImportVerificationReason,
 } from '@/types/generated/bindings'
 
 export type StackTone = StatusTone
+
+export const STACK_IMPORT_VERIFICATION_REASON_LABELS = {
+  noRemote: 'No usable Git remote was found.',
+  noMatchingAccount: 'No connected provider account matches the Git remote.',
+  noMatchingRepository: 'The provider repository does not match the Git remote.',
+  noMatchingRequest: 'No pull request matched the imported branch and commit.',
+  ambiguous: 'Several pull requests matched this branch.',
+  providerUnavailable: 'The provider could not be reached or verified.',
+  rateLimited: 'The provider rate limit was reached.',
+  unauthorized: 'The provider account needs to be signed in again.',
+  forbidden: 'The provider account cannot access this repository.',
+  serverError: 'The provider returned a server error.',
+  notFound: 'The pull request or repository was not found.',
+} as const satisfies Record<StackImportVerificationReason, string>
 
 export const STACK_NODE_VERDICT_LABELS = {
   unchanged: 'Unchanged',
@@ -416,6 +431,7 @@ export const STACK_COPY = {
   importPreviewUnimportable: (count: number) => `${count} branch${count === 1 ? '' : 'es'} cannot be imported`,
   importPreviewBindingHints: (count: number) => `${count} pull request binding${count === 1 ? '' : 's'} detected`,
   importPreviewBindingHint: (branch: string, changeRequestNumber: number) => `${branch} → #${changeRequestNumber}`,
+  importUnverifiedBindingHints: (count: number) => `${count} pull request hint${count === 1 ? '' : 's'} could not be verified and remain unbound.`,
   importPreviewMembershipChoice: 'This branch is already in a GitVane stack. Choose which membership to keep.',
   importPreviewFrozen: (count: number) => `${count} branch${count === 1 ? '' : 'es'} frozen by the foreign tool`,
   importConfirm: 'Import',

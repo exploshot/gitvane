@@ -517,7 +517,14 @@ impl RegionIndex {
         for (position, node) in blob.nodes.iter().enumerate() {
             let span = ByteSpan::new(node.span.start, node.span.end)
                 .map_err(|_| rejected(StructuralIdentityRejection::NodeSpanInvalid))?;
-            if position == 0 && span != parse_span {
+            if position == 0
+                && (!text
+                    .get(parse_span.start..span.start)
+                    .is_some_and(|prefix| prefix.chars().all(char::is_whitespace))
+                    || !text
+                        .get(span.end..parse_span.end)
+                        .is_some_and(|suffix| suffix.chars().all(char::is_whitespace)))
+            {
                 return Err(rejected(StructuralIdentityRejection::NodeSpanInvalid));
             }
             let parent_span = match node.parent {

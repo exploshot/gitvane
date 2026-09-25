@@ -293,6 +293,7 @@ fn submission_preview_request_and_confirmation_preserve_the_immutable_snapshot()
                     "provider": "gitHub",
                     "accountId": "account-1",
                     "remoteRepositoryId": "repo-1",
+                    "sourceRepositoryId": null,
                     "changeRequestNumber": 11,
                     "lastSeenHeadOid": "a".repeat(40),
                     "targetBranch": "main",

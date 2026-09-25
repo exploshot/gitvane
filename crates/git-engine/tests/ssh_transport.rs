@@ -205,7 +205,7 @@ fn local_transport(fixture: &BareRemoteFixture) -> PathBuf {
     let command = script(
         &fixture.root().join("ssh-local"),
         &format!(
-            "#!/bin/sh\ncase \"$*\" in\n *git-upload-pack*) exec git-upload-pack '{}' ;;\n *git-receive-pack*) exec git-receive-pack '{}' ;;\nesac\nexit 1\n",
+            "#!/bin/sh\nunset GIT_DIR GIT_WORK_TREE GIT_IMPLICIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CONFIG GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT GIT_CONFIG_KEY_0 GIT_CONFIG_VALUE_0 GIT_PREFIX GIT_GRAFT_FILE GIT_NO_REPLACE_OBJECTS GIT_REPLACE_REF_BASE GIT_SHALLOW_FILE\ncase \"$*\" in\n *git-upload-pack*) exec git-upload-pack '{}' ;;\n *git-receive-pack*) exec git-receive-pack '{}' ;;\nesac\nexit 1\n",
             fixture.remote.path().display(),
             fixture.remote.path().display(),
         ),

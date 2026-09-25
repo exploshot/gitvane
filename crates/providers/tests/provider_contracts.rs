@@ -1192,7 +1192,7 @@ async fn gitlab_ce_approval_submission_confirms_without_enterprise_fields() {
     transport.assert_exhausted(1);
     let requests = transport.requests.lock().unwrap();
     assert_eq!(requests[0].method(), Method::POST);
-    assert_eq!(requests[0].url().path(), "/api/v4/projects/42/merge_requests/7/approve");
+    assert_eq!(requests[0].url().path(), "/forge/api/v4/projects/42/merge_requests/7/approve");
 }
 
 #[tokio::test]
